@@ -55,7 +55,7 @@ export interface ThreadTopBarActionsProps {
 }
 
 /**
- * Clean right-side TopBar actions matching the reference header:
+ * Right-side TopBar actions:
  * compact token + USD cost readout (`4.7M $0.39`) with detailed breakdown tooltip
  * and a `...` overflow menu for thread operations.
  */

@@ -151,7 +151,7 @@ export function TargetFooterPopover({
         sideOffset={8}
         className="w-72 gap-0 overflow-hidden p-0"
       >
-        {/* Header block matching reference popover */}
+        {/* Target summary header */}
         <div className="flex flex-col gap-1 border-b border-border-1 px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-label font-semibold text-foreground">
