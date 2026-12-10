@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,14 +11,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/ghcli"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-var (
-	ghAuthLoginRe = regexp.MustCompile(`(?i)Logged in to\s+\S+\s+(?:account|as)\s+([^\s()]+)`)
-	ghSlugRe      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-)
+var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 func (s *Server) resolveHostLocalTarget(nodeID string) (target.ExecutionTarget, error) {
 	rt, ok := s.resolveNodeRuntime(nodeID)
@@ -42,73 +39,11 @@ func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status := probeGitHubStatus(r.Context(), hostTarget)
+	status := ghcli.ProbeStatus(r.Context(), hostTarget)
 	writeJSON(w, http.StatusOK, status)
 }
 
-func probeGitHubStatus(ctx context.Context, hostTarget target.ExecutionTarget) protocol.GitHubStatus {
-	res, err := hostTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "gh",
-		Args:    []string{"auth", "status"},
-		Timeout: 6 * time.Second,
-	})
-	if err != nil {
-		return protocol.GitHubStatus{
-			Available:     false,
-			Installed:     false,
-			Authenticated: false,
-			Error:         "gh CLI unavailable: " + err.Error(),
-		}
-	}
-	combined := strings.TrimSpace(res.Stdout + "\n" + res.Stderr)
-	if res.ExitCode != 0 {
-		errMsg := combined
-		if errMsg == "" {
-			errMsg = fmt.Sprintf("gh auth status exited with status %d", res.ExitCode)
-		}
-		return protocol.GitHubStatus{
-			Available:     false,
-			Installed:     true,
-			Authenticated: false,
-			Error:         firstLine(errMsg),
-		}
-	}
-
-	login := parseGHAuthLogin(combined)
-	if login == "" {
-		if userRes, uerr := hostTarget.ExecOnce(ctx, target.ExecRequest{
-			Command: "gh",
-			Args:    []string{"api", "user", "--jq", ".login"},
-			Timeout: 6 * time.Second,
-		}); uerr == nil && userRes != nil && userRes.ExitCode == 0 {
-			login = strings.TrimSpace(strings.Split(userRes.Stdout, "\n")[0])
-		}
-	}
-
-	return protocol.GitHubStatus{
-		Available:     true,
-		Installed:     true,
-		Authenticated: true,
-		Login:         login,
-		Username:      login,
-	}
-}
-
-func parseGHAuthLogin(output string) string {
-	if m := ghAuthLoginRe.FindStringSubmatch(output); len(m) >= 2 {
-		return strings.TrimSpace(m[1])
-	}
-	return ""
-}
-
-func firstLine(s string) string {
-	for _, line := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			return t
-		}
-	}
-	return ""
-}
+func firstLine(s string) string { return ghcli.FirstLine(s) }
 
 func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))

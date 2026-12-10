@@ -60,6 +60,10 @@ type Account struct {
 	Source       string      `json:"source"`
 	Status       string      `json:"status"`
 	Scopes       []string    `json:"scopes"`
+	// Metadata is connector-private (e.g. the gh host and node a login was found on).
+	Metadata      map[string]any `json:"-"`
+	LastCheckedAt *time.Time     `json:"lastCheckedAt,omitempty"`
+	CreatedAt     time.Time      `json:"createdAt"`
 }
 
 // Connector adapts one external system to the broker.

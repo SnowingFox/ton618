@@ -1,0 +1,282 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/grants"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// withPrincipal stands in for the W4 auth middleware.
+func withPrincipal(h http.Handler, p *auth.Principal) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p != nil {
+			r = r.WithContext(auth.WithPrincipal(r.Context(), *p))
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func jsonKeys(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func TestBillingAndGrantsAPI(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	wsID := "api-w5-" + uuid.NewString()[:8]
+	if _, err := store.CreateWorkspace(ctx, protocol.Workspace{ID: wsID, Slug: wsID, Name: wsID}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+
+	sizes := make([]billing.Size, 0, len(machines.Sizes))
+	for _, s := range machines.Sizes {
+		sizes = append(sizes, billing.Size{ID: s.ID, Label: s.Label, MemoryGB: s.MemoryGB, MachineMinutesPerMinute: s.MachineMinutesPerMinute, MinPlan: s.MinPlan})
+	}
+	ledger := billing.NewLedger(store, billing.Options{Sizes: sizes, AwakeMemory: func(context.Context, string) int { return 16 }})
+
+	gh := &fakeGHTarget{execFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+		switch strings.Join(req.Args, " ") {
+		case "auth status":
+			return &target.ExecResult{Stdout: "github.com\n  ✓ Logged in to github.com account SnowingFox (keyring)\n  - Token scopes: 'repo'\n"}, nil
+		}
+		return &target.ExecResult{ExitCode: 1, Stderr: "unexpected"}, nil
+	}}
+	hub := node.NewNodeHub("default", nil)
+	hub.RegisterEmbedded(&fakeNodeRuntime{tgt: gh})
+	gstore := grants.NewStore(store, grants.StoreOptions{})
+	broker := grants.NewBroker(gstore, grants.BrokerOptions{})
+	broker.RegisterConnector(grants.NewGitHubConnector(grants.HostNodeResolver(hub, "")))
+
+	cfg := config.Load()
+	cfg.AuthMode = "local"
+	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Billing: ledger, Ledger: ledger, Grants: broker, GrantStore: gstore})
+	router := srv.Router()
+
+	admin := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-admin", Role: auth.RoleAdmin, Scopes: []auth.Scope{auth.ScopeAll}}
+	member := &auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: wsID, UserID: "u-member", Role: auth.RoleMember, Scopes: []auth.Scope{auth.ScopeAll}}
+	do := func(p *auth.Principal, method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		rec := httptest.NewRecorder()
+		withPrincipal(router, p).ServeHTTP(rec, httptest.NewRequest(method, path, &buf))
+		return rec
+	}
+
+	// Plans
+	rec := do(admin, http.MethodGet, "/api/billing/plans", nil)
+	var plans []json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &plans) != nil || len(plans) != 5 {
+		t.Fatalf("plans: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, plans[0]), ","); got != "apiRpm,id,includedMachineMinutes,includedModelMicros,maxSize,memoryCapGb,monthlyPriceMicros,name,sortOrder" {
+		t.Fatalf("BillingPlan keys: %s", got)
+	}
+
+	// Account (created lazily, free plan)
+	rec = do(admin, http.MethodGet, "/api/billing/account", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("account: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
+		t.Fatalf("BillingAccount keys: %s", got)
+	}
+	var acct billing.AccountView
+	_ = json.Unmarshal(rec.Body.Bytes(), &acct)
+	if acct.WorkspaceID != wsID || acct.PlanID != "free" || !acct.OutOfCredits || acct.AwakeMemoryGB != 16 || acct.OutOfCreditsPolicy != "block" {
+		t.Fatalf("account: %+v", acct)
+	}
+
+	// Admin-only mutations
+	if rec = do(member, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 5_000_000}); rec.Code != http.StatusForbidden {
+		t.Fatalf("member top-up: %d", rec.Code)
+	}
+	if rec = do(admin, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 0}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("zero top-up: %d", rec.Code)
+	}
+	rec = do(admin, http.MethodPost, "/api/billing/topup", map[string]any{"amountMicros": 5_000_000, "note": "seed"})
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.BalanceMicros != 5_000_000 || acct.OutOfCredits {
+		t.Fatalf("top-up: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(admin, http.MethodPost, "/api/billing/plan", map[string]any{"planId": "platinum"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown plan: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(admin, http.MethodPost, "/api/billing/plan", map[string]any{"planId": "pro"})
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &acct) != nil || acct.PlanID != "pro" || acct.Plan.MemoryCapGB != 512 {
+		t.Fatalf("plan change: %d %s", rec.Code, rec.Body)
+	}
+
+	// Usage + ledger
+	if err := ledger.RecordModelUsage(ctx, billing.ModelUsage{WorkspaceID: wsID, ModelKey: "opus", InputTokens: 10, OutputTokens: 2, CostMicros: 700, IdempotencyKey: "api-" + wsID}); err != nil {
+		t.Fatal(err)
+	}
+	rec = do(admin, http.MethodGet, "/api/billing/ledger?limit=2", nil)
+	var entries []json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &entries) != nil || len(entries) != 2 {
+		t.Fatalf("ledger: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, entries[0]), ","); got != "amountMicros,createdAt,description,entryType,id,machineMinutes,modelKey,quantity,source,workspaceId" {
+		t.Fatalf("LedgerEntry keys: %s", got)
+	}
+	var first struct{ ID int64 }
+	_ = json.Unmarshal(entries[1], &first)
+	rec = do(admin, http.MethodGet, "/api/billing/ledger?before="+jsonNumber(first.ID), nil)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &entries) != nil || len(entries) != 2 { // plan_change and top-up
+		t.Fatalf("ledger page 2: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(admin, http.MethodGet, "/api/billing/ledger?limit=x", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad limit: %d", rec.Code)
+	}
+	rec = do(member, http.MethodGet, "/api/billing/usage?groupBy=model", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("usage: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "buckets,from,groupBy,to,totals" {
+		t.Fatalf("BillingUsageReport keys: %s", got)
+	}
+	var report billing.UsageReport
+	_ = json.Unmarshal(rec.Body.Bytes(), &report)
+	if report.GroupBy != "model" || len(report.Buckets) != 1 || report.Buckets[0].Key != "opus" || report.Totals.ModelMicros != 700 {
+		t.Fatalf("usage report: %+v", report)
+	}
+	if rec = do(admin, http.MethodGet, "/api/billing/usage?groupBy=planet", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad groupBy: %d", rec.Code)
+	}
+	if rec = do(admin, http.MethodGet, "/api/billing/usage?from=yesterday", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad from: %d", rec.Code)
+	}
+
+	// Connectors
+	rec = do(admin, http.MethodGet, "/api/permissions/connectors", nil)
+	var infos []grants.ConnectorInfo
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &infos) != nil || len(infos) != 2 || len(infos[0].Accounts) != 0 {
+		t.Fatalf("connectors: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(member, http.MethodPost, "/api/permissions/connectors/github/discover", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("member discover: %d", rec.Code)
+	}
+	rec = do(admin, http.MethodPost, "/api/permissions/connectors/github/discover", nil)
+	var accts []json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &accts) != nil || len(accts) != 1 {
+		t.Fatalf("discover: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, accts[0]), ","); got != "accountLabel,connector,createdAt,id,lastCheckedAt,scopes,source,status,workspaceId" {
+		t.Fatalf("ConnectorAccount keys: %s", got)
+	}
+	if rec = do(admin, http.MethodPost, "/api/permissions/connectors/jira/discover", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown connector: %d", rec.Code)
+	}
+
+	// Grants
+	check := func(p *auth.Principal, body map[string]any) grants.Decision {
+		t.Helper()
+		rec := do(p, http.MethodPost, "/api/grants/check", body)
+		var d grants.Decision
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &d) != nil {
+			t.Fatalf("check: %d %s", rec.Code, rec.Body)
+		}
+		return d
+	}
+	if d := check(member, map[string]any{"connector": "github", "resource": "https://github.com/acme/api.git", "action": "write", "principalType": "workspace"}); !d.Allowed || !d.Implicit || d.Reason == "" {
+		t.Fatalf("implicit check: %+v", d)
+	}
+	if rec = do(member, http.MethodPost, "/api/grants", map[string]any{"connector": "github", "principalType": "workspace", "actions": []string{"read"}}); rec.Code != http.StatusForbidden {
+		t.Fatalf("member create grant: %d", rec.Code)
+	}
+	if rec = do(admin, http.MethodPost, "/api/grants", map[string]any{"connector": "github", "principalType": "planet", "actions": []string{"read"}}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad grant: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(admin, http.MethodPost, "/api/grants", map[string]any{"connector": "github", "principalType": "machine", "principalId": "m1", "resource": "acme/*", "actions": []string{"read"}, "expiresInDays": 3})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create grant: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "actions,connector,createdAt,createdBy,expiresAt,id,principalId,principalType,resource,workspaceId" {
+		t.Fatalf("PermissionGrant keys: %s", got)
+	}
+	var created grants.Grant
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.CreatedBy != "u-admin" || created.Resource != "repo:acme/*" {
+		t.Fatalf("created grant: %+v", created)
+	}
+	if d := check(member, map[string]any{"connector": "github", "resource": "acme/api", "action": "read", "principalType": "machine", "principalId": "m1"}); !d.Allowed || d.GrantID != created.ID {
+		t.Fatalf("machine read: %+v", d)
+	}
+	if d := check(member, map[string]any{"connector": "github", "resource": "acme/api", "action": "write", "principalType": "machine", "principalId": "m1"}); d.Allowed {
+		t.Fatalf("machine write should be denied: %+v", d)
+	}
+	if rec = do(admin, http.MethodPost, "/api/grants/check", map[string]any{"connector": "github", "resource": "acme/api", "principalType": "machine"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("check without principalId: %d", rec.Code)
+	}
+	rec = do(member, http.MethodGet, "/api/grants", nil)
+	var list []grants.Grant
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list) != 1 {
+		t.Fatalf("list grants: %d %s", rec.Code, rec.Body)
+	}
+	if rec = do(admin, http.MethodDelete, "/api/grants/"+created.ID, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete grant: %d", rec.Code)
+	}
+	if rec = do(admin, http.MethodDelete, "/api/grants/"+created.ID, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("delete again: %d", rec.Code)
+	}
+
+	// Without the auth middleware the caller is anonymous: the local owner in local mode,
+	// refused in jwt mode.
+	local := NewServer(Dependencies{Config: cfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
+	rec = httptest.NewRecorder()
+	local.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("anonymous local top-up: %d %s", rec.Code, rec.Body)
+	}
+	jwtCfg := cfg
+	jwtCfg.AuthMode = "jwt"
+	remote := NewServer(Dependencies{Config: jwtCfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
+	rec = httptest.NewRecorder()
+	remote.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous jwt top-up: %d", rec.Code)
+	}
+
+	// Not configured → 503.
+	bare := NewServer(Dependencies{Config: cfg}).Router()
+	for _, path := range []string{"/api/billing/account", "/api/permissions/connectors"} {
+		rec = httptest.NewRecorder()
+		bare.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s without service: %d", path, rec.Code)
+		}
+	}
+}
+
+func jsonNumber(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
