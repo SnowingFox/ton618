@@ -101,6 +101,10 @@ export const queryKeys = {
   fleet: {
     summary: () => ["fleet", "summary"] as const,
   },
+  bots: {
+    soul: (botId: string) => ["bots", botId, "soul"] as const,
+    memory: (botId: string) => ["bots", botId, "memory"] as const,
+  },
 } as const;
 
 export function applyWorkspaceEventToQueryClient(

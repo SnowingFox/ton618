@@ -46,7 +46,7 @@ export const WORKTREE_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
-      title: 'Captains & scripts',
+      title: 'Bots & scripts',
       examples: [
         ['ton wt create feat/api --thread 2e12067d', 'Give a crew thread its own worktree; its next turn starts there.'],
         ['ton wt list --project ton618', 'Worktrees of a registered project.'],

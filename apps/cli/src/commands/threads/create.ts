@@ -30,7 +30,7 @@ export const runThreadsCreateCommand = async (
     const active = runtime.resolveCaptainId(options);
     if (!active) {
       throw new SilentError(
-        '--crew requires --captain <id> or $TON618_CAPTAIN_ID to be set.'
+        '--crew requires --captain <botId> or $TON618_BOT_ID / $TON618_CAPTAIN_ID to be set.'
       );
     }
     captainId = active;
@@ -81,7 +81,7 @@ export const runThreadsCreateCommand = async (
     `harness=${created.harness}`,
   ];
   if (created.captainId) {
-    parts.push(`captain=${shortId(created.captainId)}`);
+    parts.push(`bot=${shortId(created.captainId)}`);
   }
   writeLine(runtime, parts.join('  '));
   return 0;

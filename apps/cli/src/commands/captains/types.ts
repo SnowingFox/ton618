@@ -4,6 +4,7 @@ import type { GlobalCliOptions } from '../../runtime';
 export type CaptainsCommandOptions = GlobalCliOptions & {
   name?: string;
   description?: string;
+  soulFile?: string;
   project?: string;
   target?: string;
   cwd?: string;

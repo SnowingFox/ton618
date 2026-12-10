@@ -67,7 +67,7 @@ export const formatStatusText = (
     (t) => t.status === 'running' && t.liveActive === false
   );
   lines.push(
-    `${label('Fleet:')}    ${f.totalThreads} threads | ${f.workingCount} working | ${f.waitingCount} waiting | ${f.needsAttentionCount} needs-attention | ${f.idleCount} idle | ${f.activeTasks.length} active tasks | ${f.captains.length} captains`
+    `${label('Fleet:')}    ${f.totalThreads} threads | ${f.workingCount} working | ${f.waitingCount} waiting | ${f.needsAttentionCount} needs-attention | ${f.idleCount} idle | ${f.activeTasks.length} active tasks | ${f.captains.length} bots`
   );
 
   if (staleThreads.length > 0) {

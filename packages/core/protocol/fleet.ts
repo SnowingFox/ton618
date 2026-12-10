@@ -75,6 +75,8 @@ export interface CreateCaptainInput {
   permissionMode?: string;
   pinned?: boolean;
   initialMessage?: string;
+  /** Seeds the bot's SOUL.md (default: a starter built from name + description). */
+  soul?: string;
 }
 
 export interface UpdateCaptainInput {
@@ -88,6 +90,43 @@ export interface UpdateCaptainInput {
   permissionMode?: string;
   pinned?: boolean;
   archived?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Bots (Captains with a home folder) — SOUL.md and MEMORY.md
+// ---------------------------------------------------------------------------
+
+/** A bot's SOUL.md: who it is, how it talks and what it must never do. */
+export interface BotSoul {
+  botId: string;
+  /** Absolute path of the bot's home on its target. */
+  home: string;
+  soul: string;
+  /** True while SOUL.md still holds only the starter line. */
+  starter: boolean;
+}
+
+/** One Markdown note under the bot's memory/ folder. */
+export interface BotMemoryNote {
+  name: string;
+  /** Relative to the bot's home, e.g. `memory/deploys.md`. */
+  path: string;
+  size: number;
+  content: string;
+  truncated?: boolean;
+}
+
+/** A bot's MEMORY.md plus its memory/*.md notes. */
+export interface BotMemory {
+  botId: string;
+  home: string;
+  memory: string;
+  lineCount: number;
+  /** Sessions load the first `lineCap` lines of MEMORY.md. */
+  lineCap: number;
+  notes: BotMemoryNote[];
+  /** Set by addBotMemory: false when the fact was already there. */
+  added?: boolean;
 }
 
 // ---------------------------------------------------------------------------

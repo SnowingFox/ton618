@@ -41,10 +41,10 @@ export const setupHelpOverride = (cli: CAC): void => {
   cli.option('--token <token>', 'Bearer auth token (default: $TON618_TOKEN)');
   cli.option(
     '--captain <id>',
-    'Active captain ID for crew operations (default: $TON618_CAPTAIN_ID)'
+    'Active bot ID for crew operations (default: $TON618_CAPTAIN_ID / $TON618_BOT_ID)'
   );
   cli.option('--json', 'Print machine-readable JSON output');
-  cli.option('--ai', 'Run in strict non-interactive mode for Captains/AI automation');
+  cli.option('--ai', 'Run in strict non-interactive mode for bots/AI automation');
   cli.option('--timeout <sec>', 'HTTP request timeout in seconds');
   cli.option('-h, --help', 'Display this message');
   cli.option('-v, --version', 'Display version number');
@@ -256,6 +256,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   worktree: WORKTREE_GROUP_COMMAND,
   worktrees: WORKTREE_GROUP_COMMAND,
   wt: WORKTREE_GROUP_COMMAND,
+  bots: CAPTAINS_GROUP_COMMAND,
+  bot: CAPTAINS_GROUP_COMMAND,
   captains: CAPTAINS_GROUP_COMMAND,
   captain: CAPTAINS_GROUP_COMMAND,
   cap: CAPTAINS_GROUP_COMMAND,

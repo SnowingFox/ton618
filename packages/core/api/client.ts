@@ -23,6 +23,7 @@ import type {
   UsageAnalyticsResponse,
   UsageQuery,
 } from "../protocol/fleet";
+import type { BotMemory, BotSoul } from "../protocol/fleet";
 import type {
   BootstrapResponse,
   DiscoveredProvider,
@@ -1178,6 +1179,58 @@ export class Ton618ApiClient {
 
   getFleetSummary(signal?: AbortSignal): Promise<FleetSummary> {
     return this.request<FleetSummary>("/api/fleet/summary", { signal });
+  }
+
+  // Bots (Captains with a home folder; /api/bots aliases /api/captains)
+  async listBots(signal?: AbortSignal): Promise<CaptainCard[]> {
+    const data = await this.request<unknown>("/api/bots", { signal });
+    return asArray<CaptainCard>(data);
+  }
+
+  getBot(id: string, signal?: AbortSignal): Promise<CaptainCard> {
+    return this.request<CaptainCard>(`/api/bots/${enc(id)}`, { signal });
+  }
+
+  createBot(input: CreateCaptainInput): Promise<CaptainCard> {
+    return this.request<CaptainCard>("/api/bots", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateBot(id: string, patch: UpdateCaptainInput): Promise<CaptainCard> {
+    return this.request<CaptainCard>(`/api/bots/${enc(id)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  getBotSoul(id: string, signal?: AbortSignal): Promise<BotSoul> {
+    return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, { signal });
+  }
+
+  /** Replace SOUL.md. `by` is the thread making the edit ($TON618_THREAD_ID), if any. */
+  setBotSoul(id: string, soul: string, by?: string): Promise<BotSoul> {
+    return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, {
+      method: "PUT",
+      body: { soul, by },
+    });
+  }
+
+  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> {
+    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, { signal });
+  }
+
+  /** Add one dated fact to MEMORY.md (newest first; a fact already there is not repeated). */
+  addBotMemory(
+    id: string,
+    fact: string,
+    options: { date?: string; by?: string } = {},
+  ): Promise<BotMemory> {
+    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, {
+      method: "POST",
+      body: { fact, date: options.date, by: options.by },
+    });
   }
 
   // Preferences

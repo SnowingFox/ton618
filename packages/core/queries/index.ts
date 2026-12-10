@@ -52,6 +52,7 @@ import type {
   UsageAnalyticsResponse,
   UsageQuery,
 } from "../protocol/fleet";
+import type { BotMemory, BotSoul } from "../protocol/fleet";
 import type { HarnessId } from "../protocol/blocks";
 import type { ModelCatalogEntry, QuotaStatus } from "../protocol/models";
 import type {
@@ -1436,6 +1437,65 @@ export function useReleaseCaptainCrew() {
     mutationFn: ({ captainId, threadId }) =>
       api.releaseCaptainCrew(captainId, threadId),
     onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+// ==================== Bots: SOUL.md & MEMORY.md ====================
+
+/** A bot's SOUL.md (read from its home on its target). */
+export function useBotSoul(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<BotSoul, ReturnType<typeof queryKeys.bots.soul>>,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.soul(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotSoul(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
+/** A bot's MEMORY.md and memory/*.md notes. */
+export function useBotMemory(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    BotMemory,
+    ReturnType<typeof queryKeys.bots.memory>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.memory(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotMemory(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
+export function useSetBotSoul() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<BotSoul, Error, { botId: string; soul: string }>({
+    mutationFn: ({ botId, soul }) => api.setBotSoul(botId, soul),
+    onSuccess: (data, { botId }) => {
+      queryClient.setQueryData(queryKeys.bots.soul(botId), data);
+    },
+  });
+}
+
+export function useAddBotMemory() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<BotMemory, Error, { botId: string; fact: string }>({
+    mutationFn: ({ botId, fact }) => api.addBotMemory(botId, fact),
+    onSuccess: (data, { botId }) => {
+      queryClient.setQueryData(queryKeys.bots.memory(botId), data);
+    },
   });
 }
 
