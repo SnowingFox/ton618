@@ -617,11 +617,11 @@ function SubagentConversation({
           >
             {name}
           </span>
-          {meta.length > 0 && (
-            <span className="min-w-0 shrink truncate text-muted-foreground-3">
-              · {meta.join(" · ")}
+          {task.subagentType || task.role ? (
+            <span className="shrink-0 text-muted-foreground-3">
+              · {task.subagentType ?? task.role}
             </span>
-          )}
+          ) : null}
           <span className="flex-1" />
           {actions.canStop && (
             <button
@@ -666,6 +666,9 @@ function SubagentConversation({
           )}
           <SubagentStatsInline stats={stats} leadingSeparator className="min-w-0" />
           {harnessLabel && <span className="shrink-0">· {harnessLabel}</span>}
+          {resolvedModel && (
+            <span className="min-w-0 truncate font-mono text-[11px]">· {resolvedModel}</span>
+          )}
           {stale && <span className="shrink-0 text-muted-foreground-3">· not in the live stream</span>}
         </div>
       </div>
