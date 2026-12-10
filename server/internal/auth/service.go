@@ -1,0 +1,807 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
+)
+
+// Token shape: prefix + 32 random bytes in base62 (43 chars). The display prefix is the first
+// 13 characters ("ton_sk_" + 6), enough to tell keys apart without revealing them.
+const (
+	secretBytes      = 32
+	secretBase62Len  = 43
+	DisplayPrefixLen = 13
+
+	// MaxTurnTokenTTL caps turn tokens; the coordinator revokes them when the turn ends.
+	MaxTurnTokenTTL = 8 * time.Hour
+	// DefaultAPIRateLimitRPM applies when neither the key nor the workspace plan sets one.
+	DefaultAPIRateLimitRPM = 60
+
+	touchThrottle  = time.Minute
+	turnTokenKVKey = "turntok:"
+	// defaultKeyScope is what a key gets when created without scopes: model gateway only.
+	defaultKeyScope = ScopeGateway
+)
+
+var (
+	ErrInvalidToken = fmt.Errorf("%w: invalid or unknown token", ErrUnauthorized)
+	ErrRevoked      = fmt.Errorf("%w: token revoked", ErrUnauthorized)
+	ErrExpired      = fmt.Errorf("%w: token expired", ErrUnauthorized)
+	// ErrInvalidInput rejects malformed admin requests (bad scope, empty name).
+	ErrInvalidInput = errors.New("invalid input")
+)
+
+// Store is the persistence the service needs (satisfied by *db.DB).
+type Store interface {
+	CreateAPIKey(ctx context.Context, k db.APIKeyRow) (db.APIKeyRow, error)
+	GetAPIKeyBySecretHash(ctx context.Context, secretHash string) (db.APIKeyRow, error)
+	GetAPIKey(ctx context.Context, workspaceID, id string) (db.APIKeyRow, error)
+	ListAPIKeys(ctx context.Context, workspaceID string) ([]db.APIKeyRow, error)
+	RevokeAPIKey(ctx context.Context, workspaceID, id string, at time.Time) (db.APIKeyRow, error)
+	TouchAPIKey(ctx context.Context, id string, at time.Time) error
+	CreateNodeToken(ctx context.Context, t db.NodeTokenRow) (db.NodeTokenRow, error)
+	GetNodeTokenBySecretHash(ctx context.Context, secretHash string) (db.NodeTokenRow, error)
+	RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) (int64, error)
+	TouchNodeToken(ctx context.Context, id string, at time.Time) error
+}
+
+// Options tunes NewService. Zero values use the local defaults.
+type Options struct {
+	// LocalWorkspaceID / LocalUserID name the loopback local owner (db.DefaultWorkspaceID /
+	// db.DefaultUserID).
+	LocalWorkspaceID string
+	LocalUserID      string
+	// Telemetry receives auth.denied audits for refused daemon registrations (optional).
+	Telemetry telemetry.Sink
+	// Now overrides the clock (tests).
+	Now func() time.Time
+}
+
+// Service implements Authenticator over Postgres (API keys, node tokens) and kv + memory (turn
+// tokens), plus API key administration.
+type Service struct {
+	store       Store
+	kv          kv.Store
+	values      kv.ValueStore // nil when the kv store has no value capability
+	authMode    string
+	trusted     []*net.IPNet
+	workspaceID string
+	userID      string
+	sink        telemetry.Sink
+	now         func() time.Time
+
+	turnMu sync.RWMutex
+	turns  map[string]turnEntry // sha256(token) → principal
+
+	touchMu   sync.Mutex
+	lastTouch map[string]time.Time
+}
+
+type turnEntry struct {
+	p       Principal
+	expires time.Time
+}
+
+// NewService returns the auth service. kvStore may be nil (turn tokens then live in memory
+// only). cfg.AuthMode "local" trusts tokenless loopback callers as the local owner.
+func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) *Service {
+	s := &Service{
+		store:       store,
+		kv:          kvStore,
+		authMode:    cfg.AuthMode,
+		workspaceID: firstNonEmpty(opts.LocalWorkspaceID, db.DefaultWorkspaceID),
+		userID:      firstNonEmpty(opts.LocalUserID, db.DefaultUserID),
+		sink:        opts.Telemetry,
+		now:         opts.Now,
+		turns:       map[string]turnEntry{},
+		lastTouch:   map[string]time.Time{},
+	}
+	if s.authMode == "" {
+		s.authMode = config.DefaultAuthMode
+	}
+	s.trusted = ParseNetworks(cfg.AuthTrustedNetworks)
+	if s.now == nil {
+		s.now = func() time.Time { return time.Now().UTC() }
+	}
+	if s.sink == nil {
+		s.sink = telemetry.NoopSink{}
+	}
+	if vs, ok := kvStore.(kv.ValueStore); ok {
+		s.values = vs
+	}
+	return s
+}
+
+var _ Authenticator = (*Service)(nil)
+
+// LocalMode reports whether tokenless loopback callers are the local owner.
+func (s *Service) LocalMode() bool { return s.authMode == config.DefaultAuthMode }
+
+// LocalOwner is the principal of a trusted loopback caller in local mode.
+func (s *Service) LocalOwner() Principal {
+	return Principal{Kind: PrincipalLocalOwner, WorkspaceID: s.workspaceID, UserID: s.userID, Role: RoleOwner, Scopes: []Scope{ScopeAll}}
+}
+
+// --- secrets ---
+
+const base62Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+// NewSecret returns prefix + 32 random bytes encoded in fixed-width base62.
+func NewSecret(prefix string) (string, error) {
+	b := make([]byte, secretBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate secret: %w", err)
+	}
+	n := new(big.Int).SetBytes(b)
+	base := big.NewInt(62)
+	mod := new(big.Int)
+	out := make([]byte, secretBase62Len)
+	for i := secretBase62Len - 1; i >= 0; i-- {
+		n.DivMod(n, base, mod)
+		out[i] = base62Alphabet[mod.Int64()]
+	}
+	return prefix + string(out), nil
+}
+
+// HashSecret returns the sha256 hex digest stored for a secret.
+func HashSecret(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// DisplayPrefix is the part of a secret shown in lists ("ton_sk_ab12cd").
+func DisplayPrefix(secret string) string {
+	if len(secret) <= DisplayPrefixLen {
+		return secret
+	}
+	return secret[:DisplayPrefixLen]
+}
+
+// BearerToken extracts the token from `Authorization: Bearer …` (or a bare token) and from
+// `x-api-key` (Anthropic SDKs send the key there).
+func BearerToken(r *http.Request) string {
+	if h := strings.TrimSpace(r.Header.Get("Authorization")); h != "" {
+		if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+			return strings.TrimSpace(h[7:])
+		}
+		return h
+	}
+	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
+}
+
+// --- loopback detection ---
+
+type peerCtxKey struct{}
+
+// CapturePeer records the TCP peer address before any proxy-header middleware (chi RealIP)
+// rewrites r.RemoteAddr from X-Forwarded-For. Mount it first.
+func CapturePeer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := r.Context().Value(peerCtxKey{}).(string); !ok {
+			r = r.WithContext(context.WithValue(r.Context(), peerCtxKey{}, r.RemoteAddr))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// PeerAddr is the TCP peer of r: the address CapturePeer saved, else r.RemoteAddr (callers
+// outside the API router, such as the /ws/nodes upgrade, see the raw address).
+func PeerAddr(r *http.Request) string {
+	if v, ok := r.Context().Value(peerCtxKey{}).(string); ok {
+		return v
+	}
+	return r.RemoteAddr
+}
+
+// IsLoopback reports whether r arrived over a loopback TCP connection. Forwarding headers
+// are ignored: they are client-controlled. (A Vite dev proxy or the desktop app connect
+// from 127.0.0.1 and stay local; containers reach the host through a bridge address.)
+func IsLoopback(r *http.Request) bool {
+	addr := PeerAddr(r)
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+// ParseNetworks parses a comma-separated CIDR list (bare IPs become /32 or /128); invalid
+// entries are skipped.
+func ParseNetworks(list string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, raw := range strings.Split(list, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if !strings.Contains(raw, "/") {
+			if ip := net.ParseIP(raw); ip != nil {
+				bits := 128
+				if ip.To4() != nil {
+					bits = 32
+				}
+				raw = fmt.Sprintf("%s/%d", raw, bits)
+			}
+		}
+		if _, n, err := net.ParseCIDR(raw); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// TrustedPeer reports whether r's TCP peer is loopback or in TON618_AUTH_TRUSTED_NETWORKS.
+func (s *Service) TrustedPeer(r *http.Request) bool {
+	if IsLoopback(r) {
+		return true
+	}
+	if len(s.trusted) == 0 {
+		return false
+	}
+	addr := PeerAddr(r)
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	for _, n := range s.trusted {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- Authenticator ---
+
+// Resolve returns the principal for r: a bearer token's, else the local owner for loopback
+// (or trusted-network) callers in local mode, else Anonymous. A presented token that fails is an error (callers
+// return 401); it never falls back to the local owner.
+func (s *Service) Resolve(r *http.Request) (Principal, error) {
+	if tok := BearerToken(r); tok != "" {
+		return s.ResolveToken(r.Context(), tok)
+	}
+	if s.LocalMode() && s.TrustedPeer(r) {
+		return s.LocalOwner(), nil
+	}
+	return Principal{Kind: PrincipalAnonymous}, nil
+}
+
+// ResolveToken resolves a raw bearer token (API key, node token or turn token).
+func (s *Service) ResolveToken(ctx context.Context, token string) (Principal, error) {
+	token = strings.TrimSpace(token)
+	switch {
+	case strings.HasPrefix(token, APIKeyPrefix):
+		return s.resolveAPIKey(ctx, token)
+	case strings.HasPrefix(token, TurnTokenPrefix):
+		return s.resolveTurnToken(ctx, token)
+	case strings.HasPrefix(token, NodeTokenPrefix):
+		row, err := s.lookupNodeToken(ctx, token)
+		if err != nil {
+			return Principal{}, err
+		}
+		return Principal{Kind: PrincipalNode, WorkspaceID: row.WorkspaceID, NodeID: row.NodeID, NodeKind: row.Kind,
+			MachineID: row.MachineID, Generation: row.Generation}, nil
+	}
+	return Principal{}, ErrInvalidToken
+}
+
+func (s *Service) resolveAPIKey(ctx context.Context, token string) (Principal, error) {
+	if s.store == nil {
+		return Principal{}, ErrInvalidToken
+	}
+	row, err := s.store.GetAPIKeyBySecretHash(ctx, HashSecret(token))
+	if errors.Is(err, db.ErrNotFound) {
+		return Principal{}, ErrInvalidToken
+	}
+	if err != nil {
+		return Principal{}, fmt.Errorf("resolve api key: %w", err)
+	}
+	now := s.now()
+	if row.RevokedAt != nil {
+		return Principal{}, ErrRevoked
+	}
+	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) {
+		return Principal{}, ErrExpired
+	}
+	s.touch("k:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchAPIKey(ctx, row.ID, now) })
+	role := Role(row.UserRole)
+	if row.Kind == "service" || role == "" {
+		// Service keys act for the workspace, not a person: member rights unless scoped admin.
+		role = RoleMember
+		if containsScope(row.Scopes, ScopeAdmin) || containsScope(row.Scopes, ScopeAll) {
+			role = RoleAdmin
+		}
+	}
+	rpm := row.RateLimitRPM
+	if rpm <= 0 {
+		rpm = row.PlanRPM
+	}
+	if rpm <= 0 {
+		rpm = DefaultAPIRateLimitRPM
+	}
+	scopes := make([]Scope, 0, len(row.Scopes))
+	for _, sc := range row.Scopes {
+		scopes = append(scopes, Scope(sc))
+	}
+	return Principal{Kind: PrincipalUser, WorkspaceID: row.WorkspaceID, UserID: row.UserID, Role: role,
+		APIKeyID: row.ID, Scopes: scopes, RateLimitRPM: rpm}, nil
+}
+
+func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTokenRow, error) {
+	if s.store == nil {
+		return db.NodeTokenRow{}, ErrInvalidToken
+	}
+	row, err := s.store.GetNodeTokenBySecretHash(ctx, HashSecret(token))
+	if errors.Is(err, db.ErrNotFound) {
+		return db.NodeTokenRow{}, ErrInvalidToken
+	}
+	if err != nil {
+		return db.NodeTokenRow{}, fmt.Errorf("resolve node token: %w", err)
+	}
+	now := s.now()
+	if row.RevokedAt != nil {
+		return db.NodeTokenRow{}, ErrRevoked
+	}
+	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) {
+		return db.NodeTokenRow{}, ErrExpired
+	}
+	s.touch("n:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchNodeToken(ctx, row.ID, now) })
+	return row, nil
+}
+
+// touch records last_used_at in the background, at most once a minute per token.
+func (s *Service) touch(key string, now time.Time, fn func(ctx context.Context) error) {
+	s.touchMu.Lock()
+	if last, ok := s.lastTouch[key]; ok && now.Sub(last) < touchThrottle {
+		s.touchMu.Unlock()
+		return
+	}
+	s.lastTouch[key] = now
+	s.touchMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = fn(ctx)
+	}()
+}
+
+// IssueNodeToken mints a token that may only register as nodeID (machine tokens are also
+// fenced to one instance generation). ttl <= 0 means no expiry.
+func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error) {
+	if s.store == nil {
+		return "", errors.New("auth: no token store")
+	}
+	nodeID, kind = strings.TrimSpace(nodeID), strings.TrimSpace(kind)
+	if nodeID == "" {
+		return "", fmt.Errorf("%w: node id is required", ErrInvalidInput)
+	}
+	switch kind {
+	case "machine":
+		if strings.TrimSpace(machineID) == "" {
+			return "", fmt.Errorf("%w: machine tokens need a machine id", ErrInvalidInput)
+		}
+	case "device", "pool":
+		machineID, generation = "", 0
+	default:
+		return "", fmt.Errorf("%w: node token kind must be machine, device or pool", ErrInvalidInput)
+	}
+	secret, err := NewSecret(NodeTokenPrefix)
+	if err != nil {
+		return "", err
+	}
+	now := s.now()
+	row := db.NodeTokenRow{
+		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), NodeID: nodeID, Kind: kind,
+		MachineID: strings.TrimSpace(machineID), Generation: generation, SecretHash: HashSecret(secret),
+		Label: DisplayPrefix(secret), CreatedAt: now,
+	}
+	if ttl > 0 {
+		exp := now.Add(ttl)
+		row.ExpiresAt = &exp
+	}
+	if _, err := s.store.CreateNodeToken(ctx, row); err != nil {
+		return "", err
+	}
+	return secret, nil
+}
+
+// RevokeNodeTokens revokes every token of nodeID (a paired device removed, a machine's old
+// generation). Connected daemons keep their socket until the caller disconnects them.
+func (s *Service) RevokeNodeTokens(ctx context.Context, nodeID string) error {
+	if s.store == nil {
+		return nil
+	}
+	_, err := s.store.RevokeNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
+	return err
+}
+
+// IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route). ttl is
+// capped at 8h; the coordinator revokes it when the turn ends.
+func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID string, ttl time.Duration) (string, error) {
+	if ttl <= 0 || ttl > MaxTurnTokenTTL {
+		ttl = MaxTurnTokenTTL
+	}
+	secret, err := NewSecret(TurnTokenPrefix)
+	if err != nil {
+		return "", err
+	}
+	p := Principal{Kind: PrincipalTurn, WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), ThreadID: threadID,
+		TurnID: turnID, RouteID: routeID}
+	expires := s.now().Add(ttl)
+	hash := HashSecret(secret)
+	s.turnMu.Lock()
+	s.sweepTurnsLocked(s.now())
+	s.turns[hash] = turnEntry{p: p, expires: expires}
+	s.turnMu.Unlock()
+	if s.values != nil {
+		// Shared with other server instances (Redis). A kv failure is not fatal: this
+		// instance still resolves the token from memory.
+		raw, _ := json.Marshal(turnTokenRecord{Principal: p, ExpiresAt: expires})
+		_ = s.values.SetValue(ctx, turnTokenKVKey+hash, raw, ttl)
+	}
+	return secret, nil
+}
+
+type turnTokenRecord struct {
+	Principal Principal `json:"principal"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// RevokeTurnToken forgets a turn token (turn ended).
+func (s *Service) RevokeTurnToken(ctx context.Context, token string) {
+	hash := HashSecret(strings.TrimSpace(token))
+	s.turnMu.Lock()
+	delete(s.turns, hash)
+	s.turnMu.Unlock()
+	if s.values != nil {
+		_ = s.values.DeleteValue(ctx, turnTokenKVKey+hash)
+	}
+}
+
+func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal, error) {
+	hash := HashSecret(token)
+	now := s.now()
+	s.turnMu.RLock()
+	e, ok := s.turns[hash]
+	s.turnMu.RUnlock()
+	if ok {
+		if !now.Before(e.expires) {
+			return Principal{}, ErrExpired
+		}
+		return e.p, nil
+	}
+	if s.values != nil {
+		raw, found, err := s.values.GetValue(ctx, turnTokenKVKey+hash)
+		if err != nil {
+			return Principal{}, fmt.Errorf("resolve turn token: %w", err)
+		}
+		if found {
+			var rec turnTokenRecord
+			if json.Unmarshal(raw, &rec) == nil && rec.Principal.Kind == PrincipalTurn {
+				if !now.Before(rec.ExpiresAt) {
+					return Principal{}, ErrExpired
+				}
+				s.turnMu.Lock()
+				s.turns[hash] = turnEntry{p: rec.Principal, expires: rec.ExpiresAt}
+				s.turnMu.Unlock()
+				return rec.Principal, nil
+			}
+		}
+	}
+	return Principal{}, ErrInvalidToken
+}
+
+func (s *Service) sweepTurnsLocked(now time.Time) {
+	for k, e := range s.turns {
+		if !now.Before(e.expires) {
+			delete(s.turns, k)
+		}
+	}
+}
+
+// --- node registration ---
+
+// NodeAuthenticator returns the /ws/nodes registration check for node.NodeHub.SetAuthenticator.
+//   - A token (Authorization header or register payload) must be a live node token: the node
+//     id, workspace and kind come from the token row, never from the daemon's claims, and a
+//     machine token only admits the generation it was minted for.
+//   - Without a token, local mode admits loopback (or trusted-network) connections — the
+//     desktop app's daemon — as kind "daemon" with the claimed id; anything else is refused.
+func (s *Service) NodeAuthenticator() node.NodeAuthenticator {
+	return func(r *http.Request, reg node.RegisterPayload) (node.NodeIdentity, error) {
+		id, err := s.authenticateNode(r, reg)
+		if err != nil {
+			s.sink.Audit(telemetry.AuditEntry{
+				Time: s.now(), WorkspaceID: firstNonEmpty(reg.WorkspaceID, s.workspaceID), ActorKind: string(PrincipalNode),
+				ActorID: strings.TrimSpace(reg.NodeID), Action: "auth.denied", Resource: "node:" + strings.TrimSpace(reg.NodeID),
+				Outcome: "denied", Detail: map[string]any{"reason": err.Error(), "kind": reg.Kind, "peer": PeerAddr(r)},
+			})
+		}
+		return id, err
+	}
+}
+
+func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (node.NodeIdentity, error) {
+	tok := BearerToken(r)
+	if tok == "" {
+		tok = strings.TrimSpace(reg.Token)
+	}
+	if tok == "" {
+		if s.LocalMode() && s.TrustedPeer(r) {
+			id := strings.TrimSpace(reg.NodeID)
+			if id == "" {
+				id = "daemon-" + uuid.NewString()[:8]
+			}
+			// Ids of token-bound kinds (machines, paired devices, pool hosts) can't be
+			// claimed without their token, so a local process can't take one over.
+			if reg.Kind == "machine" || reg.Kind == "device" || reg.Kind == "pool" || reservedNodeID(id) {
+				return node.NodeIdentity{}, fmt.Errorf("%w: node %s needs a node token", ErrUnauthorized, id)
+			}
+			return node.NodeIdentity{NodeID: id, WorkspaceID: firstNonEmpty(strings.TrimSpace(reg.WorkspaceID), s.workspaceID), Kind: "daemon"}, nil
+		}
+		return node.NodeIdentity{}, fmt.Errorf("%w: a node token is required", ErrUnauthorized)
+	}
+	if !strings.HasPrefix(tok, NodeTokenPrefix) {
+		return node.NodeIdentity{}, ErrInvalidToken
+	}
+	row, err := s.lookupNodeToken(r.Context(), tok)
+	if err != nil {
+		return node.NodeIdentity{}, err
+	}
+	if claimed := strings.TrimSpace(reg.NodeID); claimed != "" && claimed != row.NodeID {
+		return node.NodeIdentity{}, fmt.Errorf("%w: token is for node %s, not %s", ErrUnauthorized, row.NodeID, claimed)
+	}
+	id := node.NodeIdentity{NodeID: row.NodeID, WorkspaceID: row.WorkspaceID, Kind: row.Kind}
+	if row.Kind == "machine" {
+		if reg.Generation != row.Generation {
+			return node.NodeIdentity{}, fmt.Errorf("%w: stale machine generation %d (token is for %d)", ErrUnauthorized, reg.Generation, row.Generation)
+		}
+		if m := strings.TrimSpace(reg.MachineID); m != "" && m != row.MachineID {
+			return node.NodeIdentity{}, fmt.Errorf("%w: token is for machine %s, not %s", ErrUnauthorized, row.MachineID, m)
+		}
+		id.MachineID, id.Generation = row.MachineID, row.Generation
+	}
+	return id, nil
+}
+
+func reservedNodeID(id string) bool {
+	for _, p := range []string{"machine-", "device-", "pool-"} {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// --- API keys ---
+
+// APIKey is the wire shape of a key (packages/core/protocol/auth.ts ApiKey).
+type APIKey struct {
+	ID           string  `json:"id"`
+	WorkspaceID  string  `json:"workspaceId"`
+	UserID       string  `json:"userId,omitempty"`
+	Name         string  `json:"name"`
+	Prefix       string  `json:"prefix"`
+	Scopes       []Scope `json:"scopes"`
+	Kind         string  `json:"kind"`
+	RateLimitRPM int     `json:"rateLimitRpm"`
+	LastUsedAt   string  `json:"lastUsedAt,omitempty"`
+	ExpiresAt    string  `json:"expiresAt,omitempty"`
+	RevokedAt    string  `json:"revokedAt,omitempty"`
+	CreatedAt    string  `json:"createdAt"`
+}
+
+// CreateAPIKeyInput is POST /api/api-keys.
+type CreateAPIKeyInput struct {
+	Name          string  `json:"name"`
+	Scopes        []Scope `json:"scopes,omitempty"`
+	Kind          string  `json:"kind,omitempty"`
+	ExpiresInDays int     `json:"expiresInDays,omitempty"`
+	RateLimitRPM  int     `json:"rateLimitRpm,omitempty"`
+}
+
+// CreatedAPIKey carries the secret, returned once.
+type CreatedAPIKey struct {
+	Key    APIKey `json:"key"`
+	Secret string `json:"secret"`
+}
+
+// ValidScope reports whether s is a known scope.
+func ValidScope(s Scope) bool {
+	switch s {
+	case ScopeAll, ScopeGateway, ScopeThreads, ScopeMachines, ScopeRead, ScopeAdmin:
+		return true
+	}
+	return false
+}
+
+// CreateAPIKey mints a key for creator's workspace. The secret is returned once. A key never
+// gets more than its creator: only admins may mint admin or full-access keys, and an API-key
+// caller may only mint scopes it holds itself.
+func (s *Service) CreateAPIKey(ctx context.Context, creator Principal, in CreateAPIKeyInput) (CreatedAPIKey, error) {
+	if s.store == nil {
+		return CreatedAPIKey{}, errors.New("auth: no token store")
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" || len(name) > 120 {
+		return CreatedAPIKey{}, fmt.Errorf("%w: name is required (at most 120 characters)", ErrInvalidInput)
+	}
+	scopes := normalizeScopes(in.Scopes)
+	if len(scopes) == 0 {
+		scopes = []Scope{defaultKeyScope}
+	}
+	for _, sc := range scopes {
+		if !ValidScope(sc) {
+			return CreatedAPIKey{}, fmt.Errorf("%w: unknown scope %q", ErrInvalidInput, sc)
+		}
+		if (sc == ScopeAdmin || sc == ScopeAll) && !creator.IsAdmin() {
+			return CreatedAPIKey{}, fmt.Errorf("%w: only workspace admins can create %q keys", ErrForbidden, sc)
+		}
+		if creator.Kind == PrincipalUser && !creator.HasScope(sc) {
+			return CreatedAPIKey{}, fmt.Errorf("%w: your key cannot grant scope %q", ErrForbidden, sc)
+		}
+	}
+	kind := strings.TrimSpace(in.Kind)
+	switch kind {
+	case "", "user":
+		kind = "user"
+	case "service":
+		if !creator.IsAdmin() {
+			return CreatedAPIKey{}, fmt.Errorf("%w: only workspace admins can create service keys", ErrForbidden)
+		}
+	default:
+		return CreatedAPIKey{}, fmt.Errorf("%w: kind must be user or service", ErrInvalidInput)
+	}
+	if in.ExpiresInDays < 0 || in.ExpiresInDays > 3650 {
+		return CreatedAPIKey{}, fmt.Errorf("%w: expiresInDays must be between 0 and 3650", ErrInvalidInput)
+	}
+	if in.RateLimitRPM < 0 || in.RateLimitRPM > 100_000 {
+		return CreatedAPIKey{}, fmt.Errorf("%w: rateLimitRpm must be between 0 and 100000", ErrInvalidInput)
+	}
+	secret, err := NewSecret(APIKeyPrefix)
+	if err != nil {
+		return CreatedAPIKey{}, err
+	}
+	now := s.now()
+	row := db.APIKeyRow{
+		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(creator.WorkspaceID, s.workspaceID), Name: name,
+		Prefix: DisplayPrefix(secret), SecretHash: HashSecret(secret), Kind: kind, RateLimitRPM: in.RateLimitRPM,
+		CreatedAt: now,
+	}
+	if kind == "user" {
+		row.UserID = creator.UserID
+	}
+	for _, sc := range scopes {
+		row.Scopes = append(row.Scopes, string(sc))
+	}
+	if in.ExpiresInDays > 0 {
+		exp := now.Add(time.Duration(in.ExpiresInDays) * 24 * time.Hour)
+		row.ExpiresAt = &exp
+	}
+	saved, err := s.store.CreateAPIKey(ctx, row)
+	if err != nil {
+		return CreatedAPIKey{}, err
+	}
+	return CreatedAPIKey{Key: apiKeyView(saved), Secret: secret}, nil
+}
+
+// ListAPIKeys returns the keys caller may see: all of the workspace for admins, their own
+// otherwise.
+func (s *Service) ListAPIKeys(ctx context.Context, caller Principal) ([]APIKey, error) {
+	if s.store == nil {
+		return []APIKey{}, nil
+	}
+	rows, err := s.store.ListAPIKeys(ctx, firstNonEmpty(caller.WorkspaceID, s.workspaceID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]APIKey, 0, len(rows))
+	for _, k := range rows {
+		if canManageKey(caller, k) {
+			out = append(out, apiKeyView(k))
+		}
+	}
+	return out, nil
+}
+
+// RevokeAPIKey revokes a key of the caller's workspace (admins: any; members: their own).
+func (s *Service) RevokeAPIKey(ctx context.Context, caller Principal, id string) (APIKey, error) {
+	if s.store == nil {
+		return APIKey{}, db.ErrNotFound
+	}
+	ws := firstNonEmpty(caller.WorkspaceID, s.workspaceID)
+	k, err := s.store.GetAPIKey(ctx, ws, strings.TrimSpace(id))
+	if err != nil {
+		return APIKey{}, err
+	}
+	if !canManageKey(caller, k) {
+		return APIKey{}, db.ErrNotFound
+	}
+	revoked, err := s.store.RevokeAPIKey(ctx, ws, k.ID, s.now())
+	if err != nil {
+		return APIKey{}, err
+	}
+	return apiKeyView(revoked), nil
+}
+
+func canManageKey(caller Principal, k db.APIKeyRow) bool {
+	return caller.IsAdmin() || (caller.UserID != "" && k.UserID == caller.UserID) || (caller.APIKeyID != "" && k.ID == caller.APIKeyID)
+}
+
+func apiKeyView(k db.APIKeyRow) APIKey {
+	v := APIKey{ID: k.ID, WorkspaceID: k.WorkspaceID, UserID: k.UserID, Name: k.Name, Prefix: k.Prefix,
+		Kind: k.Kind, RateLimitRPM: k.RateLimitRPM, CreatedAt: k.CreatedAt.UTC().Format(time.RFC3339)}
+	v.Scopes = make([]Scope, 0, len(k.Scopes))
+	for _, sc := range k.Scopes {
+		v.Scopes = append(v.Scopes, Scope(sc))
+	}
+	v.LastUsedAt, v.ExpiresAt, v.RevokedAt = rfc3339(k.LastUsedAt), rfc3339(k.ExpiresAt), rfc3339(k.RevokedAt)
+	return v
+}
+
+func rfc3339(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// normalizeScopes dedupes; "*" stands alone.
+func normalizeScopes(in []Scope) []Scope {
+	seen := map[Scope]bool{}
+	out := make([]Scope, 0, len(in))
+	for _, sc := range in {
+		sc = Scope(strings.TrimSpace(string(sc)))
+		if sc == "" || seen[sc] {
+			continue
+		}
+		seen[sc] = true
+		out = append(out, sc)
+	}
+	if seen[ScopeAll] {
+		return []Scope{ScopeAll}
+	}
+	return out
+}
+
+func containsScope(scopes []string, want Scope) bool {
+	for _, s := range scopes {
+		if Scope(s) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
+}

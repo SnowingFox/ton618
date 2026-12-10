@@ -16,6 +16,7 @@ type Memory struct {
 	queues   map[string][][]byte
 	qcond    *sync.Cond
 	subs     map[string]map[chan []byte]struct{}
+	values   map[string]memValue
 	closed   bool
 }
 
