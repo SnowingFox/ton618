@@ -2,6 +2,12 @@ import type { CAC, Command } from 'cac';
 import pc from 'picocolors';
 import { renderLogo } from '../ui/banner';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
+import {
+  AGENT_CONTEXT_COMMANDS,
+  AGENT_CONTEXT_HELP_COMMAND,
+  CONNECTORS_COMMANDS,
+  CONNECTORS_GROUP_COMMAND,
+} from './help-data/connectors';
 import { MODELS_HELP_COMMAND, TELEMETRY_COMMANDS } from './help-data/models';
 import { DETAILED_HELP, getCliVersion, TAGLINE } from './help-data/root';
 import {
@@ -241,6 +247,8 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...THREADS_COMMANDS,
   ...WORKTREE_COMMANDS,
   ...CAPTAINS_COMMANDS,
+  ...CONNECTORS_COMMANDS,
+  ...AGENT_CONTEXT_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
   ...TELEMETRY_COMMANDS,
@@ -277,7 +285,15 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   quota: MODELS_HELP_COMMAND,
   usage: MODELS_HELP_COMMAND,
   mcp: MODELS_HELP_COMMAND,
+  connectors: CONNECTORS_GROUP_COMMAND,
+  connector: CONNECTORS_GROUP_COMMAND,
+  conn: CONNECTORS_GROUP_COMMAND,
+  'agent-context': AGENT_CONTEXT_HELP_COMMAND,
 };
+
+/** Detailed help-data for a command or alias name (used by `ton agent-context`). */
+export const findHelpGroup = (name: string): HelpCommand | undefined =>
+  GROUP_LOOKUP[name.toLowerCase()];
 
 const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {
   const normalized = name.toLowerCase();
