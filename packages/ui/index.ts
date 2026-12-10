@@ -1,4 +1,5 @@
 export * from "./lib/utils"
+export * from "./lib/duration"
 export * from "./lib/motion"
 export * from "./lib/clipboard"
 export * from "./lib/themes"

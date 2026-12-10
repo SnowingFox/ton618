@@ -4,6 +4,12 @@ import * as React from "react"
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { ChevronRight } from "lucide-react"
 
+import {
+  durationSlotWidthCh,
+  formatDuration,
+  splitDuration,
+  type DurationPart,
+} from "../../lib/duration"
 import { cn } from "../../lib/utils"
 import { NumberRoll } from "./number-roll"
 import { THINKING_VERBS, pickSpinnerVerb } from "./spinner-verbs"
@@ -12,58 +18,27 @@ import { StepDetailPartsInline } from "./step-group-summary"
 import { TextRoll } from "./text-roll"
 import { TextShimmer } from "./text-shimmer"
 
-export interface DurationSegment {
-  value: number
-  unit: "h" | "m" | "s"
-}
+export type DurationSegment = DurationPart
 
-/**
- * Split a duration in milliseconds into compact human-readable segments:
- *   `< 1s` -> `[{ value: 1, unit: "s" }]`
- *   `< 60s` -> `[{ value: 59, unit: "s" }]`
- *   `< 1h` -> `[{ value: 4, unit: "m" }, { value: 31, unit: "s" }]` (or `4m` when exact)
- *   `>= 1h` -> `[{ value: 1, unit: "h" }, { value: 5, unit: "m" }]` (or `1h` when exact)
- */
+/** Duration split into per-unit segments (delegates to the shared `splitDuration`). */
 export function splitWorkDuration(ms: number): DurationSegment[] {
-  if (!Number.isFinite(ms) || ms < 1000) return [{ value: 1, unit: "s" }]
-  const totalSecs = Math.ceil(ms / 1000)
-  if (totalSecs < 60) return [{ value: totalSecs, unit: "s" }]
-  if (totalSecs >= 3600) {
-    const hours = Math.floor(totalSecs / 3600)
-    const mins = Math.floor((totalSecs % 3600) / 60)
-    return mins > 0
-      ? [
-          { value: hours, unit: "h" },
-          { value: mins, unit: "m" },
-        ]
-      : [{ value: hours, unit: "h" }]
-  }
-  const mins = Math.floor(totalSecs / 60)
-  const secs = totalSecs % 60
-  return secs > 0
-    ? [
-        { value: mins, unit: "m" },
-        { value: secs, unit: "s" },
-      ]
-    : [{ value: mins, unit: "m" }]
+  return splitDuration(ms)
 }
 
-/**
- * Format duration compactly:
- *   `< 1s` -> "1s"
- *   `< 60s` -> "59s"
- *   `< 1h` -> "4m 31s" (or "4m" when exact)
- *   `>= 1h` -> "1h 5m" (or "1h" when exact)
- */
+/** Compact duration ("59s", "1m 0s", "1h 0m"); delegates to the shared `formatDuration`. */
 export function formatWorkDuration(ms: number): string {
-  return splitWorkDuration(ms)
-    .map((seg) => `${seg.value}${seg.unit}`)
-    .join(" ")
+  return formatDuration(ms)
 }
 
 export interface DurationRollProps {
   /** Duration in milliseconds. */
   ms: number
+  /**
+   * Reserve a fixed-width slot (per segment count) so ticking digits never
+   * shift neighbours. `end` right-aligns (cards, rows); `start` left-aligns
+   * (inline sentences). Default: `start`.
+   */
+  align?: "start" | "end"
   className?: string
 }
 
@@ -74,14 +49,17 @@ export interface DurationRollProps {
  */
 export function DurationRoll({
   ms,
+  align = "start",
   className,
 }: DurationRollProps): React.JSX.Element {
   const segments = splitWorkDuration(ms)
   return (
     <span
       data-slot="duration-roll"
+      style={{ minWidth: `${durationSlotWidthCh(ms)}ch` }}
       className={cn(
         "inline-flex items-baseline whitespace-pre font-sans tabular-nums",
+        align === "end" ? "justify-end" : "justify-start",
         className
       )}
     >

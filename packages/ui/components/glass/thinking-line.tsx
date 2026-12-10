@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { formatDuration } from "../../lib/duration"
 import { cn } from "../../lib/utils"
 import { StreamingMarkdown } from "../../markdown/StreamingMarkdown"
 import { CollapsibleStep } from "./collapsible-step"
@@ -40,8 +41,7 @@ export function parseThinkingHeader(content: string): ParsedThinkingHeader {
 
 function formatDurationSeconds(ms?: number): string | undefined {
   if (ms === undefined || ms < 0) return undefined
-  const secs = Math.max(1, Math.round(ms / 1000))
-  return `${secs}s`
+  return formatDuration(ms)
 }
 
 export interface ThinkingLineProps {

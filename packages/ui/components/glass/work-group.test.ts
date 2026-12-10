@@ -19,24 +19,32 @@ describe("formatWorkDuration", () => {
     expect(formatWorkDuration(1000)).toBe("1s")
     expect(formatWorkDuration(12_000)).toBe("12s")
     expect(formatWorkDuration(59_000)).toBe("59s")
-    expect(formatWorkDuration(60_000)).toBe("1m")
+    expect(formatWorkDuration(60_000)).toBe("1m 0s")
     expect(formatWorkDuration(271_000)).toBe("4m 31s")
-    expect(formatWorkDuration(3_600_000)).toBe("1h")
-    expect(formatWorkDuration(3_900_000)).toBe("1h 5m")
+    expect(formatWorkDuration(3_600_000)).toBe("1h 0m 0s")
+    expect(formatWorkDuration(3_900_000)).toBe("1h 5m 0s")
   })
 
   test("splits durations into per-unit segments for independent rolling", () => {
     expect(splitWorkDuration(0)).toEqual([{ value: 1, unit: "s" }])
     expect(splitWorkDuration(28_000)).toEqual([{ value: 28, unit: "s" }])
-    expect(splitWorkDuration(60_000)).toEqual([{ value: 1, unit: "m" }])
+    expect(splitWorkDuration(60_000)).toEqual([
+      { value: 1, unit: "m" },
+      { value: 0, unit: "s" },
+    ])
     expect(splitWorkDuration(61_000)).toEqual([
       { value: 1, unit: "m" },
       { value: 1, unit: "s" },
     ])
-    expect(splitWorkDuration(3_600_000)).toEqual([{ value: 1, unit: "h" }])
+    expect(splitWorkDuration(3_600_000)).toEqual([
+      { value: 1, unit: "h" },
+      { value: 0, unit: "m" },
+      { value: 0, unit: "s" },
+    ])
     expect(splitWorkDuration(3_900_000)).toEqual([
       { value: 1, unit: "h" },
       { value: 5, unit: "m" },
+      { value: 0, unit: "s" },
     ])
   })
 })

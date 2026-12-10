@@ -4,6 +4,7 @@ import type {
   ModelCatalogEntry,
   ThreadStatus,
 } from "@ton618/core";
+import { formatDuration } from "@ton618/ui";
 
 export const HARNESS_META: Record<
   HarnessId,
@@ -111,14 +112,10 @@ export function formatCostUsd(cost?: number): string {
   return `$${cost.toFixed(2)}`;
 }
 
+/** Static duration label; delegates to the shared `formatDuration` ("1m 0s", "1h 0m"). */
 export function formatDurationMs(ms?: number): string {
   if (ms === undefined || ms < 0) return "";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const secs = ms / 1000;
-  if (secs < 60) return `${secs.toFixed(secs < 10 ? 1 : 0)}s`;
-  const mins = Math.floor(secs / 60);
-  const remSecs = Math.round(secs % 60);
-  return `${mins}m ${remSecs}s`;
+  return formatDuration(ms);
 }
 
 export function formatElapsedClock(ms: number): string {

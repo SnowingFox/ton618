@@ -1,3 +1,4 @@
+import { formatDuration } from "../../lib/duration"
 /**
  * Pure transcript step-grouping projection.
  *
@@ -302,17 +303,7 @@ function pluralize(count: number, singular: string, plural: string): string {
 }
 
 function formatDurationCompact(ms: number): string {
-  if (ms < 1000) return "1s"
-  const totalSecs = Math.ceil(ms / 1000)
-  if (totalSecs < 60) return `${totalSecs}s`
-  if (totalSecs >= 3600) {
-    const h = Math.floor(totalSecs / 3600)
-    const m = Math.floor((totalSecs % 3600) / 60)
-    return m > 0 ? `${h}h ${m}m` : `${h}h`
-  }
-  const m = Math.floor(totalSecs / 60)
-  const s = totalSecs % 60
-  return s > 0 ? `${m}m ${s}s` : `${m}m`
+  return formatDuration(ms)
 }
 
 export function buildStepGroupSummary(
