@@ -26,6 +26,64 @@ type Config struct {
 	MagpieURL         string
 	SSHControlDir     string
 	WorktreeRoot      string
+
+	// Machines round (see docs/machines/PLAN.md).
+	PublicURL              string // TON618_PUBLIC_URL: base URL machines/daemons use to reach this server
+	RedisURL               string // TON618_REDIS_URL: optional; in-memory kv when empty
+	TelemetryDatabaseURL   string // TON618_TELEMETRY_DATABASE_URL: default <DatabaseURL db>_telemetry
+	TelemetryOTLPEndpoint  string // TON618_OTLP_ENDPOINT: optional OTLP/HTTP export in addition to PG
+	TelemetryRetentionDays int    // TON618_TELEMETRY_RETENTION_DAYS (default 30)
+	BlobDriver             string // TON618_BLOB_DRIVER: local (default) | r2
+	BlobDir                string // TON618_BLOB_DIR: local blob root (default ~/.ton618/blobs)
+	R2                     R2Config
+	Machines               MachinesConfig
+	Cloudflare             CloudflareConfig
+	OfficialGateway        OfficialGatewayConfig
+	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
+}
+
+// R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
+type R2Config struct {
+	AccountID       string // TON618_R2_ACCOUNT_ID
+	AccessKeyID     string // TON618_R2_ACCESS_KEY_ID
+	SecretAccessKey string // TON618_R2_SECRET_ACCESS_KEY
+	Bucket          string // TON618_R2_BUCKET
+	Endpoint        string // TON618_R2_ENDPOINT (override, e.g. a local MinIO)
+}
+
+// MachinesConfig configures the machine control plane.
+type MachinesConfig struct {
+	Enabled            bool    // TON618_MACHINES_ENABLED (default true)
+	DefaultProvider    string  // TON618_MACHINE_DEFAULT_PROVIDER: docker (default) | cloudflare
+	DockerPoolNodes    string  // TON618_MACHINE_DOCKER_NODES: comma list of node ids with docker; default: embedded node
+	Image              string  // TON618_MACHINE_IMAGE: base image (default ton618/machine:latest)
+	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: clamp docker --cpus (default: half of host docker CPUs)
+	MaxLocalMemoryMB   int     // TON618_MACHINE_MAX_MEMORY_MB: clamp docker --memory (default 1536)
+	ServerWSURL        string  // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default from PublicURL, loopback → host.docker.internal)
+	DaemonBinary       string  // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
+	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
+	WindDown           string  // TON618_MACHINE_WIND_DOWN (default 2m)
+	HibernateAfter     string  // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
+	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 336h)
+	ReconcileEvery     string  // TON618_MACHINE_RECONCILE_EVERY (default 30s)
+	PrebuildCheckEvery string  // TON618_PREBUILD_CHECK_EVERY (default 1h)
+}
+
+// CloudflareConfig configures the Cloudflare Containers machine provider. Disabled unless
+// WorkerURL and Token are both set.
+type CloudflareConfig struct {
+	WorkerURL string // TON618_CF_WORKER_URL: machines-worker base URL (cf dev: http://127.0.0.1:8787)
+	Token     string // TON618_CF_TOKEN: bearer token the worker expects
+	Image     string // TON618_CF_IMAGE: image name registered in the worker (default "machine")
+}
+
+// Enabled reports whether the Cloudflare provider is configured.
+func (c CloudflareConfig) Enabled() bool { return c.WorkerURL != "" && c.Token != "" }
+
+// OfficialGatewayConfig configures the official model API upstream.
+type OfficialGatewayConfig struct {
+	UpstreamURL string // TON618_OFFICIAL_UPSTREAM_URL: default = Magpie (TON618_MAGPIE_URL or http://127.0.0.1:3425)
+	UpstreamKey string // TON618_OFFICIAL_UPSTREAM_KEY: bearer sent upstream (default "magpie")
 }
 
 // Load reads Config from environment variables using local-first defaults.
@@ -44,6 +102,46 @@ func Load() Config {
 	if cfg.WebDist != "" {
 		cfg.WebDist = ExpandHome(cfg.WebDist)
 	}
+	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/")
+	cfg.RedisURL = strings.TrimSpace(os.Getenv("TON618_REDIS_URL"))
+	cfg.TelemetryDatabaseURL = strings.TrimSpace(os.Getenv("TON618_TELEMETRY_DATABASE_URL"))
+	cfg.TelemetryOTLPEndpoint = strings.TrimSpace(os.Getenv("TON618_OTLP_ENDPOINT"))
+	cfg.TelemetryRetentionDays = envInt("TON618_TELEMETRY_RETENTION_DAYS", 30)
+	cfg.BlobDriver = envOr("TON618_BLOB_DRIVER", "local")
+	cfg.BlobDir = ExpandHome(envOr("TON618_BLOB_DIR", "~/.ton618/blobs"))
+	cfg.R2 = R2Config{
+		AccountID:       strings.TrimSpace(os.Getenv("TON618_R2_ACCOUNT_ID")),
+		AccessKeyID:     strings.TrimSpace(os.Getenv("TON618_R2_ACCESS_KEY_ID")),
+		SecretAccessKey: strings.TrimSpace(os.Getenv("TON618_R2_SECRET_ACCESS_KEY")),
+		Bucket:          strings.TrimSpace(os.Getenv("TON618_R2_BUCKET")),
+		Endpoint:        strings.TrimSpace(os.Getenv("TON618_R2_ENDPOINT")),
+	}
+	cfg.Machines = MachinesConfig{
+		Enabled:            envBool("TON618_MACHINES_ENABLED", true),
+		DefaultProvider:    envOr("TON618_MACHINE_DEFAULT_PROVIDER", "docker"),
+		DockerPoolNodes:    strings.TrimSpace(os.Getenv("TON618_MACHINE_DOCKER_NODES")),
+		Image:              envOr("TON618_MACHINE_IMAGE", "ton618/machine:latest"),
+		MaxLocalCPU:        envFloat("TON618_MACHINE_MAX_CPU", 0),
+		MaxLocalMemoryMB:   envInt("TON618_MACHINE_MAX_MEMORY_MB", 1536),
+		ServerWSURL:        strings.TrimSpace(os.Getenv("TON618_MACHINE_SERVER_WS")),
+		DaemonBinary:       strings.TrimSpace(os.Getenv("TON618_MACHINE_DAEMON_BIN")),
+		IdleSleepAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_IDLE_SLEEP")),
+		WindDown:           strings.TrimSpace(os.Getenv("TON618_MACHINE_WIND_DOWN")),
+		HibernateAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_HIBERNATE_AFTER")),
+		ReclaimAfter:       strings.TrimSpace(os.Getenv("TON618_MACHINE_RECLAIM_AFTER")),
+		ReconcileEvery:     strings.TrimSpace(os.Getenv("TON618_MACHINE_RECONCILE_EVERY")),
+		PrebuildCheckEvery: strings.TrimSpace(os.Getenv("TON618_PREBUILD_CHECK_EVERY")),
+	}
+	cfg.Cloudflare = CloudflareConfig{
+		WorkerURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_CF_WORKER_URL")), "/"),
+		Token:     strings.TrimSpace(os.Getenv("TON618_CF_TOKEN")),
+		Image:     envOr("TON618_CF_IMAGE", "machine"),
+	}
+	cfg.OfficialGateway = OfficialGatewayConfig{
+		UpstreamURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_URL")), "/"),
+		UpstreamKey: strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_KEY")),
+	}
+	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
 	return cfg
 }
 
@@ -89,6 +187,53 @@ func envBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+func envInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+func envFloat(key string, fallback float64) float64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return fallback
+	}
+	return f
+}
+
+// TelemetryDSN returns the telemetry database URL: explicit, or the main DSN with the database
+// name suffixed "_telemetry".
+func (c Config) TelemetryDSN() string {
+	if c.TelemetryDatabaseURL != "" {
+		return c.TelemetryDatabaseURL
+	}
+	return DeriveTelemetryDSN(c.DatabaseURL)
+}
+
+// DeriveTelemetryDSN appends "_telemetry" to the database name of a postgres URL.
+func DeriveTelemetryDSN(dsn string) string {
+	q := ""
+	base := dsn
+	if i := strings.Index(dsn, "?"); i >= 0 {
+		base, q = dsn[:i], dsn[i:]
+	}
+	slash := strings.LastIndex(base, "/")
+	if slash < 0 || slash < strings.Index(base, "://")+3 {
+		return dsn
+	}
+	return base + "_telemetry" + q
 }
 
 func normalizeAuthMode(v string) string {

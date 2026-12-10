@@ -47,6 +47,11 @@ const workspaceEventEnvelopeSchema = z.object({
     "job.failed",
     "git.changed",
     "projects.updated",
+    "machine.updated",
+    "machine.deleted",
+    "prebuild.updated",
+    "billing.updated",
+    "device.pairing",
   ]),
 });
 

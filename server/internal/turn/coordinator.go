@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -119,6 +120,8 @@ type managedTurn struct {
 	// or given up; steers that arrive during launch wait on it.
 	launched     chan struct{}
 	launchedOnce sync.Once
+	// res holds the machine lease, gateway token and trace for the turn (nil for none).
+	res *turnResources
 }
 
 func (m *managedTurn) markLaunched() {
@@ -145,6 +148,9 @@ type Coordinator struct {
 	onTurnFinished func(threadID string)
 	tonProbe       tonCLIProbe
 	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
+	machineGate    machines.Gate
+	turnTokens     TurnTokenIssuer
+	turnTracer     TurnTracer
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
@@ -167,6 +173,49 @@ func NewCoordinator(
 		interactions:  NewInteractionBroker(),
 		active:        make(map[string]*managedTurn),
 	}
+}
+
+// TurnTokenIssuer mints a turn-scoped gateway token (auth.Authenticator.IssueTurnToken) so a
+// harness on a cloud machine calls the server gateway without holding provider keys.
+type TurnTokenIssuer interface {
+	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID string, ttl time.Duration) (string, error)
+	RevokeTurnToken(ctx context.Context, token string)
+}
+
+// TurnTracer records a turn's trace (telemetry). StartTurn returns a finish func called with
+// the terminal status ("completed"|"failed"|"cancelled") and an optional error message.
+type TurnTracer interface {
+	StartTurn(thread protocol.Thread, turnID string) (traceID string, span func(name string, start time.Time, err error, attrs map[string]any), finish func(status, errMsg string))
+}
+
+// SetMachineGate installs the machine control plane gate (wake + run lease for cloud machines).
+func (c *Coordinator) SetMachineGate(g machines.Gate) {
+	c.cfgMu.Lock()
+	c.machineGate = g
+	c.cfgMu.Unlock()
+}
+
+// SetTurnTokenIssuer installs the issuer used for official/relayed gateway routes on machines.
+func (c *Coordinator) SetTurnTokenIssuer(i TurnTokenIssuer) {
+	c.cfgMu.Lock()
+	c.turnTokens = i
+	c.cfgMu.Unlock()
+}
+
+// SetTurnTracer installs the telemetry tracer for turns.
+func (c *Coordinator) SetTurnTracer(t TurnTracer) {
+	c.cfgMu.Lock()
+	c.turnTracer = t
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) gate() machines.Gate {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	if c.machineGate == nil {
+		return machines.NoopGate{}
+	}
+	return c.machineGate
 }
 
 // SetCaptainConfig configures the server API URL (exported to all threads) and live FleetSummary builder
@@ -386,17 +435,22 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	shouldAutoTitle := !thread.IsCaptain && (thread.TitleSource == "" || thread.TitleSource == "default") && (thread.Title == "" || thread.Title == "New Thread")
 
 	// Resolve ExecutionTarget + NodeRuntime (in-memory / one DB read; fails fast when offline).
+	// Managed cloud machines may be asleep (their node is offline until woken), so for them the
+	// node is resolved in launchTurn after the machine gate has woken the machine.
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("load execution target %s: %w", thread.TargetID, err)
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
-		return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+	var execTarget target.ExecutionTarget
+	if tgtCfg.MachineID == "" {
+		rt, ok := c.resolveNode(tgtCfg.NodeID)
+		if !ok {
+			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
+		}
+		execTarget, err = rt.Target(tgtCfg)
+		if err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+		}
 	}
 	runner := c.registry.GetOrDefault(thread.Harness)
 	if runner == nil {
@@ -483,6 +537,42 @@ type turnLaunch struct {
 	shouldAutoTitle bool
 }
 
+// turnResources are acquired during launch and released when the turn ends.
+type turnResources struct {
+	lease     machines.TurnLease
+	token     string
+	tokens    TurnTokenIssuer
+	traceID   string
+	span      func(name string, start time.Time, err error, attrs map[string]any)
+	finish    func(status, errMsg string)
+	releaseMu sync.Once
+}
+
+func (r *turnResources) addSpan(name string, start time.Time, err error, attrs map[string]any) {
+	if r != nil && r.span != nil {
+		r.span(name, start, err, attrs)
+	}
+}
+
+func (r *turnResources) release(status, errMsg string) {
+	if r == nil {
+		return
+	}
+	r.releaseMu.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if r.token != "" && r.tokens != nil {
+			r.tokens.RevokeTurnToken(ctx, r.token)
+		}
+		if r.lease != nil {
+			r.lease.Release(ctx)
+		}
+		if r.finish != nil {
+			r.finish(status, errMsg)
+		}
+	})
+}
+
 // releaseSlot frees the thread's active-turn slot held by m (no-op if another turn owns it).
 func (c *Coordinator) releaseSlot(m *managedTurn) {
 	c.mu.Lock()
@@ -499,6 +589,11 @@ func (c *Coordinator) releaseSlot(m *managedTurn) {
 func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	ctx := context.Background()
 	l.m.cancelCtx()
+	if code == "" {
+		l.m.res.release("cancelled", "")
+	} else {
+		l.m.res.release("failed", launchErr.Error())
+	}
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
 	if code == "" {
@@ -534,6 +629,63 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}()
 	ctx := turnCtx
 	thread, tgtCfg, execTarget, input := l.thread, l.tgtCfg, l.execTarget, l.input
+
+	res := &turnResources{}
+	c.cfgMu.RLock()
+	tracer := c.turnTracer
+	tokens := c.turnTokens
+	c.cfgMu.RUnlock()
+	if tracer != nil {
+		res.traceID, res.span, res.finish = tracer.StartTurn(thread, l.turnRecord.ID)
+	}
+	c.mu.Lock()
+	l.m.res = res
+	c.mu.Unlock()
+
+	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
+	// the whole turn, including turn_waiting on background tasks. Persistent devboxes skip this.
+	if tgtCfg.MachineID != "" {
+		gateStart := time.Now()
+		lease, gateErr := c.gate().EnsureReady(ctx, tgtCfg.ID, thread.ID, l.turnRecord.ID, func(stage, message string) {
+			_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{
+				Type: "machine_status", TurnID: l.turnRecord.ID, Status: stage, Message: message,
+			})
+		})
+		res.addSpan("machine.ensure_ready", gateStart, gateErr, map[string]any{"machineId": tgtCfg.MachineID})
+		if gateErr != nil && !errors.Is(gateErr, machines.ErrNotMachine) {
+			if ctx.Err() != nil {
+				c.failLaunch(l, "", nil)
+				return
+			}
+			code := "machine_unavailable"
+			switch {
+			case errors.Is(gateErr, machines.ErrOutOfCredits):
+				code = "out_of_credits"
+			case errors.Is(gateErr, machines.ErrCapacity):
+				code = "machine_capacity"
+			}
+			c.failLaunch(l, code, gateErr)
+			return
+		}
+		res.lease = lease
+		// Reload: waking may have moved the target to a new node/generation.
+		if fresh, err := c.store.GetTarget(ctx, tgtCfg.ID); err == nil {
+			tgtCfg = fresh
+		}
+		rt, ok := c.resolveNode(tgtCfg.NodeID)
+		if !ok {
+			c.failLaunch(l, "machine_unavailable", fmt.Errorf("machine node %s is not connected", tgtCfg.NodeID))
+			return
+		}
+		built, err := rt.Target(tgtCfg)
+		if err != nil {
+			c.failLaunch(l, "start_turn_failed", fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err))
+			return
+		}
+		execTarget = built
+		l.execTarget = built
+		l.tgtCfg = tgtCfg
+	}
 
 	// Resolve optional project instructions and effective working directory / worktree.
 	var systemInstructions string
@@ -587,6 +739,16 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			if relayURL := strings.TrimSpace(relayFn(ctx, tgtCfg.Kind)); relayURL != "" {
 				routeInfo.Meta.BaseURL = relayURL
 			}
+		}
+	}
+	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
+	// routes are proxied by the server gateway, authenticated with a turn-scoped token.
+	if tgtCfg.MachineID != "" && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
+		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeInfo.Meta.RouteID, 8*time.Hour); err == nil && tok != "" {
+			res.token, res.tokens = tok, tokens
+			routeInfo.Meta.BaseURL = MachineGatewayURL(MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg), routeInfo.RouteKind, routeInfo.Meta.RouteID)
+			routeInfo.Meta.APIKey = tok
+			routeInfo.Meta.Headers = nil
 		}
 	}
 	if routeInfo.Meta.Provider != "" {
@@ -675,6 +837,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.failLaunch(l, "", nil)
 		return
 	}
+	harnessStart := time.Now()
 	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, harness.Callbacks{
 		OnEvent: func(ev protocol.StreamEvent) {
 			_, _ = norm.Emit(context.Background(), ev)
@@ -704,6 +867,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()
 	l.m.active = active
 	c.mu.Unlock()
@@ -831,7 +995,9 @@ func (c *Coordinator) finishTurn(
 	effectiveCwd string,
 	turnReq harness.TurnRequest,
 ) {
+	finalStatus, finalErr := "completed", ""
 	defer func() {
+		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
 		c.mu.Lock()
 		if c.active[thread.ID] == m {
@@ -871,6 +1037,7 @@ func (c *Coordinator) finishTurn(
 
 	switch {
 	case outcome.Cancelled:
+		finalStatus = "cancelled"
 		if m.shutdown.Load() {
 			m.normalizer.InterruptOpenTasks(ctx)
 		} else {
@@ -886,6 +1053,7 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
 	case outcome.ErrorMessage != "":
+		finalStatus, finalErr = "failed", outcome.ErrorMessage
 		m.normalizer.InterruptOpenTasks(ctx)
 		errCode := outcome.ErrorCode
 		if errCode == "" {
@@ -1888,16 +2056,45 @@ func (c *Coordinator) broadcastThreadSnapshot(ctx context.Context, threadID stri
 	})
 }
 
+// resolveNode returns the node for nodeID. A non-empty id that is not connected is offline:
+// the turn must never silently run on another machine. An empty id means the default node.
 func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if c.nodes == nil {
 		return nil, false
 	}
-	if nodeID != "" {
-		if rt, ok := c.nodes.GetNode(nodeID); ok {
-			return rt, true
-		}
+	if strings.TrimSpace(nodeID) != "" {
+		return c.nodes.GetNode(nodeID)
 	}
 	return c.nodes.DefaultNode()
+}
+
+func (c *Coordinator) serverAPIURLSnapshot() string {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.serverAPIURL
+}
+
+// MachineServerURL is the server base URL as reachable from inside a machine: the target's
+// TON618_API_URL (set by the machine controller per provider), else the server URL with
+// loopback rewritten to host.docker.internal (local docker machines).
+func MachineServerURL(serverAPIURL string, tgt protocol.ExecutionTarget) string {
+	if v := strings.TrimSpace(tgt.Env["TON618_API_URL"]); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return ResolveWorkspaceAPIURL(serverAPIURL, protocol.TargetKindDocker)
+}
+
+// MachineGatewayURL is the gateway base URL a harness on a cloud machine uses for a route.
+// Official → /gateway/official; magpie/byok → /gateway/r/<routeId> (server-side upstream).
+func MachineGatewayURL(machineServerURL string, kind protocol.ModelRouteKind, routeID string) string {
+	base := machineServerURL
+	if kind == protocol.RouteKindOfficial {
+		return strings.TrimRight(base, "/") + "/gateway/official"
+	}
+	if routeID == "" {
+		routeID = string(kind)
+	}
+	return strings.TrimRight(base, "/") + "/gateway/r/" + routeID
 }
 
 func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo {

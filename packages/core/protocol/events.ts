@@ -204,6 +204,17 @@ export interface TurnWaitingEvent {
   waitingOn?: number;
 }
 
+/**
+ * The turn is waiting for its cloud machine (admission, waking, restoring a checkpoint, boot
+ * hooks). Reducers mirror it onto `TurnRecord.machineStatus` until the stage is "ready".
+ */
+export interface MachineStatusEvent {
+  type: "machine_status";
+  turnId: string;
+  status: import("./machines").MachineStatusStage;
+  message?: string;
+}
+
 export interface TurnCompletedEvent {
   type: "turn_completed";
   turnId: string;
@@ -327,6 +338,7 @@ export type StreamEvent =
   | RateLimitUpdatedEvent
   | TurnUsageEvent
   | TurnWaitingEvent
+  | MachineStatusEvent
   | TurnCompletedEvent
   | TurnFailedEvent
   | TurnCancelledEvent
@@ -476,6 +488,36 @@ export type WorkspaceEvent =
   | {
       /** Project list or order changed (create, rename, reorder). */
       type: "projects.updated";
+      ts?: string;
+    }
+  | {
+      /** A cloud machine changed state / leases / instance (full detail when available). */
+      type: "machine.updated";
+      machineId: string;
+      machine?: import("./machines").MachineDetail;
+      ts?: string;
+    }
+  | {
+      type: "machine.deleted";
+      machineId: string;
+      ts?: string;
+    }
+  | {
+      /** Prebuild progress for an environment. */
+      type: "prebuild.updated";
+      environmentId: string;
+      prebuild?: import("./machines").Prebuild;
+      ts?: string;
+    }
+  | {
+      /** Balance / usage changed (metering tick, top-up, plan change). */
+      type: "billing.updated";
+      ts?: string;
+    }
+  | {
+      /** A device pairing request arrived or changed state. */
+      type: "device.pairing";
+      pairing?: import("./machines").DevicePairing;
       ts?: string;
     };
 

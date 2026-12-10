@@ -69,12 +69,13 @@ func (d *DB) CreateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL, $14, $14)
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at
+			last_probed_at, created_at, updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
 	`, t.ID, t.WorkspaceID, t.NodeID, t.Name, string(t.Kind), string(t.Status), t.DefaultCwd,
 		sshJSON, dockerJSON, harnessesJSON, envJSON, t.Error, t.IsDefault, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, fmt.Errorf("create target: %w", err)
@@ -92,12 +93,13 @@ func (d *DB) GetTarget(ctx context.Context, id string) (protocol.ExecutionTarget
 	err := d.pool.QueryRow(ctx, `
 		SELECT id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at
+			last_probed_at, created_at, updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
 		FROM execution_targets WHERE id = $1
 	`, id).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)
@@ -112,7 +114,8 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at
+			last_probed_at, created_at, updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
 		FROM execution_targets WHERE workspace_id = $1 ORDER BY is_default DESC, created_at ASC
 	`, workspaceID)
 	if err != nil {
@@ -130,7 +133,7 @@ func (d *DB) ListTargets(ctx context.Context, workspaceID string) ([]protocol.Ex
 		if err := rows.Scan(
 			&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 			&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-			&lastProbedAt, &createdAt, &updatedAt,
+			&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
 		); err != nil {
 			return nil, fmt.Errorf("scan target: %w", err)
 		}
@@ -176,12 +179,13 @@ func (d *DB) UpdateTarget(ctx context.Context, t protocol.ExecutionTarget) (prot
 		WHERE id = $1
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at
+			last_probed_at, created_at, updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
 	`, t.ID, t.Name, t.NodeID, string(t.Kind), string(t.Status), t.DefaultCwd,
 		sshJSON, dockerJSON, envJSON, t.Error, t.IsDefault, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &status, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)
@@ -212,11 +216,12 @@ func (d *DB) UpdateTargetProbe(ctx context.Context, id string, status protocol.T
 		WHERE id = $1
 		RETURNING id, workspace_id, node_id, name, kind, status, default_cwd,
 			ssh_config, docker_config, harnesses, env, error, is_default,
-			last_probed_at, created_at, updated_at
+			last_probed_at, created_at, updated_at,
+			COALESCE((SELECT m.id FROM machines m WHERE m.target_id = execution_targets.id AND m.deleted_at IS NULL LIMIT 1), '')
 	`, id, string(status), probeErr, harnessesJSON, now).Scan(
 		&t.ID, &t.WorkspaceID, &t.NodeID, &t.Name, &kind, &st, &t.DefaultCwd,
 		&rawSSH, &rawDocker, &rawHarnesses, &rawEnv, &t.Error, &t.IsDefault,
-		&lastProbedAt, &createdAt, &updatedAt,
+		&lastProbedAt, &createdAt, &updatedAt, &t.MachineID,
 	)
 	if err != nil {
 		return protocol.ExecutionTarget{}, mapNotFound(err)

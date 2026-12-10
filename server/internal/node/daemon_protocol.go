@@ -38,6 +38,14 @@ const (
 	FrameDiscoverDocker       = "node.discover_docker"
 	FrameDiscoverDockerResult = "node.discover_docker.result"
 
+	// Machines round: daemon → server telemetry and credential brokering.
+	FrameNodeMetrics       = "node.metrics"    // daemon → server, no reply (MetricsPayload)
+	FrameNodeEvent         = "node.event"      // daemon → server, no reply (NodeEventPayload)
+	FrameCredential        = "node.credential" // daemon → server request (CredentialRequestPayload)
+	FrameCredentialResult  = "node.credential.result"
+	FrameReadFileAbs       = "node.read_file_abs" // server → machine daemon: any path under allowed roots
+	FrameReadFileAbsResult = "node.read_file_abs.result"
+
 	FramePing  = "ping"
 	FramePong  = "pong"
 	FrameError = "error"
@@ -60,6 +68,50 @@ type RegisterPayload struct {
 	OS           string   `json:"os"`
 	Arch         string   `json:"arch"`
 	Capabilities []string `json:"capabilities,omitempty"`
+	// Machines round. Token is also accepted as `Authorization: Bearer` on the upgrade request.
+	Token      string `json:"token,omitempty"`
+	Kind       string `json:"kind,omitempty"` // daemon (default) | device | pool | machine
+	MachineID  string `json:"machineId,omitempty"`
+	Generation int64  `json:"generation,omitempty"`
+	Version    string `json:"version,omitempty"`
+}
+
+// MetricsPayload is a periodic resource sample from a daemon (machine mode: cgroup v2 of the
+// container; other modes: host totals).
+type MetricsPayload struct {
+	TS             string  `json:"ts"`
+	CPUPercent     float64 `json:"cpuPercent"`
+	MemUsedBytes   int64   `json:"memUsedBytes"`
+	MemLimitBytes  int64   `json:"memLimitBytes"`
+	DiskUsedBytes  int64   `json:"diskUsedBytes"`
+	DiskTotalBytes int64   `json:"diskTotalBytes"`
+	Processes      int     `json:"processes"`
+	OOMKills       int64   `json:"oomKills"`
+	NetRxBytes     int64   `json:"netRxBytes"`
+	NetTxBytes     int64   `json:"netTxBytes"`
+}
+
+// NodeEventPayload is a lifecycle note from a daemon (e.g. "boot.ready", "process.oom").
+type NodeEventPayload struct {
+	Type string         `json:"type"`
+	Data map[string]any `json:"data,omitempty"`
+}
+
+// CredentialRequestPayload is a git-credential-helper style request from a machine daemon.
+type CredentialRequestPayload struct {
+	Protocol string `json:"protocol"` // https
+	Host     string `json:"host"`     // github.com
+	Path     string `json:"path"`     // owner/repo(.git)
+	Purpose  string `json:"purpose"`  // git-credential | gh-api
+	ThreadID string `json:"threadId,omitempty"`
+}
+
+// CredentialResultPayload carries short-lived credential material (never persisted on disk
+// by the daemon; handed straight to git via the credential helper protocol).
+type CredentialResultPayload struct {
+	Username  string `json:"username,omitempty"`
+	Password  string `json:"password,omitempty"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
 }
 
 // RegisteredPayload is returned by ton618-server upon accepting registration.
