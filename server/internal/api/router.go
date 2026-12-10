@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
@@ -42,6 +43,7 @@ type Server struct {
 	jobs        *jobs.Manager
 	gateway     *gateway.Relay
 	updates     *updateChecker
+	browserHost *browserhost.Hub
 	workspaceID string
 	userID      string
 
@@ -64,6 +66,8 @@ type Dependencies struct {
 	WarmPool    *harness.WarmSessionPool
 	Jobs        *jobs.Manager
 	Gateway     *gateway.Relay
+	// BrowserHost bridges the desktop app's built-in browser (`/ws/browser-host`, `/api/browser/*`).
+	BrowserHost *browserhost.Hub
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -79,6 +83,7 @@ func NewServer(deps Dependencies) *Server {
 		jobs:        deps.Jobs,
 		gateway:     deps.Gateway,
 		updates:     newUpdateChecker(),
+		browserHost: deps.BrowserHost,
 		workspaceID: db.DefaultWorkspaceID,
 		userID:      db.DefaultUserID,
 		ctxCache:    make(map[string]contextCacheEntry),
@@ -192,6 +197,9 @@ func (s *Server) Router() http.Handler {
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.Mount(r)
+	}
+	if s.browserHost != nil {
+		s.browserHost.Mount(r)
 	}
 
 	// Gateway Relay endpoints (`/gateway/v1/*`)
@@ -312,6 +320,13 @@ func (s *Server) Router() http.Handler {
 		api.Get("/mcp-servers", s.handleListMCPServers)
 		api.Post("/mcp-servers", s.handleCreateMCPServer)
 		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
+
+		// Desktop browser (runs in the ton618 desktop app; driven by `ton browser ...`)
+		api.Get("/browser/status", s.handleBrowserStatus)
+		api.Get("/browser/tabs", s.handleListBrowserTabs)
+		api.Post("/browser/tabs", s.handleOpenBrowserTab)
+		api.Post("/browser/tabs/{id}/exec", s.handleExecBrowserTab)
+		api.Delete("/browser/tabs/{id}", s.handleCloseBrowserTab)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).
