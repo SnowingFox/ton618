@@ -45,20 +45,18 @@ describe("getBtwPillState", () => {
 describe("isBtwEntryExpanded", () => {
   const none = new Map<string, boolean>();
 
-  test("answers start collapsed, including history", () => {
-    expect(isBtwEntryExpanded(entry("a", "done"), none, new Set())).toBe(false);
+  test("the newest question stays open and older ones fold", () => {
+    expect(isBtwEntryExpanded(entry("new", "done"), none, "new")).toBe(true);
+    expect(isBtwEntryExpanded(entry("old", "done"), none, "new")).toBe(false);
+    expect(isBtwEntryExpanded(entry("err", "error"), none, "new")).toBe(false);
   });
 
-  test("the question just asked opens once its answer lands", () => {
-    const justAsked = new Set(["a"]);
-    expect(isBtwEntryExpanded(entry("a", "pending"), none, justAsked)).toBe(false);
-    expect(isBtwEntryExpanded(entry("a", "done"), none, justAsked)).toBe(true);
-    expect(isBtwEntryExpanded(entry("b", "done"), none, justAsked)).toBe(false);
+  test("a question still being answered stays open", () => {
+    expect(isBtwEntryExpanded(entry("p", "pending"), none, "new")).toBe(true);
   });
 
-  test("the user's toggle wins", () => {
-    const justAsked = new Set(["a"]);
-    expect(isBtwEntryExpanded(entry("a", "done"), new Map([["a", false]]), justAsked)).toBe(false);
-    expect(isBtwEntryExpanded(entry("b", "done"), new Map([["b", true]]), new Set())).toBe(true);
+  test("a tap wins over the default", () => {
+    expect(isBtwEntryExpanded(entry("new", "done"), new Map([["new", false]]), "new")).toBe(false);
+    expect(isBtwEntryExpanded(entry("old", "done"), new Map([["old", true]]), "new")).toBe(true);
   });
 });
