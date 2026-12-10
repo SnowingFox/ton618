@@ -1,0 +1,1189 @@
+{
+ "url": "file:///tmp/ton618-c/spike/form.html",
+ "nodes": [
+  {
+   "nodeId": "1",
+   "role": {
+    "type": "internalRole",
+    "value": "RootWebArea"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Sign in · Acme"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "2"
+   ],
+   "backendDOMNodeId": 1
+  },
+  {
+   "nodeId": "2",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "childIds": [
+    "5"
+   ],
+   "parentId": "1",
+   "backendDOMNodeId": 2
+  },
+  {
+   "nodeId": "5",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "childIds": [
+    "6",
+    "10",
+    "42"
+   ],
+   "parentId": "2",
+   "backendDOMNodeId": 5
+  },
+  {
+   "nodeId": "6",
+   "role": {
+    "type": "role",
+    "value": "banner"
+   },
+   "childIds": [
+    "7"
+   ],
+   "parentId": "5",
+   "backendDOMNodeId": 6
+  },
+  {
+   "nodeId": "10",
+   "role": {
+    "type": "role",
+    "value": "main"
+   },
+   "childIds": [
+    "11",
+    "12",
+    "13",
+    "31",
+    "35",
+    "66",
+    "40",
+    "68",
+    "41"
+   ],
+   "parentId": "5",
+   "backendDOMNodeId": 10
+  },
+  {
+   "nodeId": "42",
+   "role": {
+    "type": "role",
+    "value": "contentinfo"
+   },
+   "childIds": [
+    "71"
+   ],
+   "parentId": "5",
+   "backendDOMNodeId": 42
+  },
+  {
+   "nodeId": "7",
+   "role": {
+    "type": "role",
+    "value": "navigation"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Primary"
+   },
+   "childIds": [
+    "8",
+    "44",
+    "9"
+   ],
+   "parentId": "6",
+   "backendDOMNodeId": 7
+  },
+  {
+   "nodeId": "11",
+   "role": {
+    "type": "role",
+    "value": "heading"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Sign in"
+   },
+   "properties": [
+    {
+     "name": "level",
+     "value": {
+      "type": "integer",
+      "value": 1
+     }
+    }
+   ],
+   "childIds": [
+    "46"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 11
+  },
+  {
+   "nodeId": "12",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "47"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 12
+  },
+  {
+   "nodeId": "13",
+   "role": {
+    "type": "role",
+    "value": "generic"
+   },
+   "childIds": [
+    "14",
+    "17",
+    "20",
+    "22",
+    "27",
+    "29",
+    "30"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 13
+  },
+  {
+   "nodeId": "31",
+   "role": {
+    "type": "role",
+    "value": "image"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Acme logo"
+   },
+   "parentId": "10",
+   "backendDOMNodeId": 31
+  },
+  {
+   "nodeId": "35",
+   "role": {
+    "type": "role",
+    "value": "list"
+   },
+   "childIds": [
+    "36",
+    "37"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 35
+  },
+  {
+   "nodeId": "66",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Nested text inside presentation"
+   },
+   "childIds": [
+    "-1000000017"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 66
+  },
+  {
+   "nodeId": "40",
+   "role": {
+    "type": "role",
+    "value": "link"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Read more"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "67"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 40
+  },
+  {
+   "nodeId": "68",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": " "
+   },
+   "childIds": [
+    "-1000000019"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 68
+  },
+  {
+   "nodeId": "41",
+   "role": {
+    "type": "role",
+    "value": "link"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Read more"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "69"
+   ],
+   "parentId": "10",
+   "backendDOMNodeId": 41
+  },
+  {
+   "nodeId": "71",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "© 2026 Acme"
+   },
+   "childIds": [
+    "-1000000021"
+   ],
+   "parentId": "42",
+   "backendDOMNodeId": 71
+  },
+  {
+   "nodeId": "8",
+   "role": {
+    "type": "role",
+    "value": "link"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Home"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "43"
+   ],
+   "parentId": "7",
+   "backendDOMNodeId": 8
+  },
+  {
+   "nodeId": "44",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": " "
+   },
+   "childIds": [
+    "-1000000003"
+   ],
+   "parentId": "7",
+   "backendDOMNodeId": 44
+  },
+  {
+   "nodeId": "9",
+   "role": {
+    "type": "role",
+    "value": "link"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Docs"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "45"
+   ],
+   "parentId": "7",
+   "backendDOMNodeId": 9
+  },
+  {
+   "nodeId": "46",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Sign in"
+   },
+   "childIds": [
+    "-1000000005"
+   ],
+   "parentId": "11",
+   "backendDOMNodeId": 46
+  },
+  {
+   "nodeId": "47",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Welcome back. Please enter your details."
+   },
+   "childIds": [
+    "-1000000006"
+   ],
+   "parentId": "12",
+   "backendDOMNodeId": 47
+  },
+  {
+   "nodeId": "14",
+   "role": {
+    "type": "internalRole",
+    "value": "LabelText"
+   },
+   "childIds": [
+    "48",
+    "15"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 14
+  },
+  {
+   "nodeId": "17",
+   "role": {
+    "type": "internalRole",
+    "value": "LabelText"
+   },
+   "childIds": [
+    "51",
+    "18"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 17
+  },
+  {
+   "nodeId": "20",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "childIds": [
+    "21",
+    "53"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 20
+  },
+  {
+   "nodeId": "21",
+   "role": {
+    "type": "role",
+    "value": "checkbox"
+   },
+   "name": {
+    "type": "computedString",
+    "value": " Remember me"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "checked",
+     "value": {
+      "type": "tristate",
+      "value": "true"
+     }
+    }
+   ],
+   "parentId": "20",
+   "backendDOMNodeId": 21
+  },
+  {
+   "nodeId": "53",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "parentId": "20",
+   "backendDOMNodeId": 53
+  },
+  {
+   "nodeId": "22",
+   "role": {
+    "type": "role",
+    "value": "combobox"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Region"
+   },
+   "value": {
+    "type": "string",
+    "value": "US"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "expanded",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": false
+     }
+    }
+   ],
+   "childIds": [
+    "24"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 22
+  },
+  {
+   "nodeId": "27",
+   "role": {
+    "type": "role",
+    "value": "textbox"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Notes"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "readonly",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    },
+    {
+     "name": "required",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    }
+   ],
+   "childIds": [
+    "28"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 27
+  },
+  {
+   "nodeId": "29",
+   "role": {
+    "type": "role",
+    "value": "button"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Continue"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "57"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 29
+  },
+  {
+   "nodeId": "30",
+   "role": {
+    "type": "role",
+    "value": "button"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Disabled action"
+   },
+   "properties": [
+    {
+     "name": "disabled",
+     "value": {
+      "type": "boolean",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "59"
+   ],
+   "parentId": "13",
+   "backendDOMNodeId": 30
+  },
+  {
+   "nodeId": "36",
+   "role": {
+    "type": "role",
+    "value": "listitem"
+   },
+   "properties": [
+    {
+     "name": "level",
+     "value": {
+      "type": "integer",
+      "value": 1
+     }
+    }
+   ],
+   "childIds": [
+    "62",
+    "63"
+   ],
+   "parentId": "35",
+   "backendDOMNodeId": 36
+  },
+  {
+   "nodeId": "37",
+   "role": {
+    "type": "role",
+    "value": "listitem"
+   },
+   "properties": [
+    {
+     "name": "level",
+     "value": {
+      "type": "integer",
+      "value": 1
+     }
+    }
+   ],
+   "childIds": [
+    "64",
+    "65"
+   ],
+   "parentId": "35",
+   "backendDOMNodeId": 37
+  },
+  {
+   "nodeId": "-1000000017",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "66"
+  },
+  {
+   "nodeId": "67",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Read more"
+   },
+   "childIds": [
+    "-1000000018"
+   ],
+   "parentId": "40",
+   "backendDOMNodeId": 67
+  },
+  {
+   "nodeId": "-1000000019",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "68"
+  },
+  {
+   "nodeId": "69",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Read more"
+   },
+   "childIds": [
+    "-1000000020"
+   ],
+   "parentId": "41",
+   "backendDOMNodeId": 69
+  },
+  {
+   "nodeId": "-1000000021",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "71"
+  },
+  {
+   "nodeId": "43",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Home"
+   },
+   "childIds": [
+    "-1000000002"
+   ],
+   "parentId": "8",
+   "backendDOMNodeId": 43
+  },
+  {
+   "nodeId": "-1000000003",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "44"
+  },
+  {
+   "nodeId": "45",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Docs"
+   },
+   "childIds": [
+    "-1000000004"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 45
+  },
+  {
+   "nodeId": "-1000000005",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "46"
+  },
+  {
+   "nodeId": "-1000000006",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "47"
+  },
+  {
+   "nodeId": "48",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Email "
+   },
+   "childIds": [
+    "-1000000007"
+   ],
+   "parentId": "14",
+   "backendDOMNodeId": 48
+  },
+  {
+   "nodeId": "15",
+   "role": {
+    "type": "role",
+    "value": "textbox"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Email "
+   },
+   "value": {
+    "type": "string",
+    "value": "ada@example.com"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "readonly",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    },
+    {
+     "name": "required",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    }
+   ],
+   "childIds": [
+    "16"
+   ],
+   "parentId": "14",
+   "backendDOMNodeId": 15
+  },
+  {
+   "nodeId": "51",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Password "
+   },
+   "childIds": [
+    "-1000000009"
+   ],
+   "parentId": "17",
+   "backendDOMNodeId": 51
+  },
+  {
+   "nodeId": "18",
+   "role": {
+    "type": "role",
+    "value": "textbox"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Password "
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "readonly",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    },
+    {
+     "name": "required",
+     "value": {
+      "type": "boolean",
+      "value": false
+     }
+    }
+   ],
+   "childIds": [
+    "19"
+   ],
+   "parentId": "17",
+   "backendDOMNodeId": 18
+  },
+  {
+   "nodeId": "24",
+   "role": {
+    "type": "internalRole",
+    "value": "MenuListPopup"
+   },
+   "childIds": [
+    "25",
+    "26"
+   ],
+   "parentId": "22",
+   "backendDOMNodeId": 24
+  },
+  {
+   "nodeId": "28",
+   "role": {
+    "type": "role",
+    "value": "generic"
+   },
+   "parentId": "27",
+   "backendDOMNodeId": 28
+  },
+  {
+   "nodeId": "57",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Continue"
+   },
+   "childIds": [
+    "-1000000011"
+   ],
+   "parentId": "29",
+   "backendDOMNodeId": 57
+  },
+  {
+   "nodeId": "59",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Disabled action"
+   },
+   "childIds": [
+    "-1000000012"
+   ],
+   "parentId": "30",
+   "backendDOMNodeId": 59
+  },
+  {
+   "nodeId": "62",
+   "role": {
+    "type": "internalRole",
+    "value": "ListMarker"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "• "
+   },
+   "childIds": [
+    "-1000000013"
+   ],
+   "parentId": "36",
+   "backendDOMNodeId": 62
+  },
+  {
+   "nodeId": "63",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "First item"
+   },
+   "childIds": [
+    "-1000000014"
+   ],
+   "parentId": "36",
+   "backendDOMNodeId": 63
+  },
+  {
+   "nodeId": "64",
+   "role": {
+    "type": "internalRole",
+    "value": "ListMarker"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "• "
+   },
+   "childIds": [
+    "-1000000015"
+   ],
+   "parentId": "37",
+   "backendDOMNodeId": 64
+  },
+  {
+   "nodeId": "65",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Second item"
+   },
+   "childIds": [
+    "-1000000016"
+   ],
+   "parentId": "37",
+   "backendDOMNodeId": 65
+  },
+  {
+   "nodeId": "-1000000018",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "67"
+  },
+  {
+   "nodeId": "-1000000020",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "69"
+  },
+  {
+   "nodeId": "-1000000002",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "43"
+  },
+  {
+   "nodeId": "-1000000004",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "45"
+  },
+  {
+   "nodeId": "-1000000007",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "48"
+  },
+  {
+   "nodeId": "16",
+   "role": {
+    "type": "role",
+    "value": "generic"
+   },
+   "childIds": [
+    "49"
+   ],
+   "parentId": "15",
+   "backendDOMNodeId": 16
+  },
+  {
+   "nodeId": "-1000000009",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "51"
+  },
+  {
+   "nodeId": "19",
+   "role": {
+    "type": "role",
+    "value": "generic"
+   },
+   "parentId": "18",
+   "backendDOMNodeId": 19
+  },
+  {
+   "nodeId": "25",
+   "role": {
+    "type": "role",
+    "value": "option"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "EU"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "selected",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": false
+     }
+    }
+   ],
+   "parentId": "24",
+   "backendDOMNodeId": 25
+  },
+  {
+   "nodeId": "26",
+   "role": {
+    "type": "role",
+    "value": "option"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "US"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    },
+    {
+     "name": "selected",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "parentId": "24",
+   "backendDOMNodeId": 26
+  },
+  {
+   "nodeId": "-1000000011",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "57"
+  },
+  {
+   "nodeId": "-1000000012",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "59"
+  },
+  {
+   "nodeId": "-1000000013",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "parentId": "62"
+  },
+  {
+   "nodeId": "-1000000014",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "63"
+  },
+  {
+   "nodeId": "-1000000015",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "parentId": "64"
+  },
+  {
+   "nodeId": "-1000000016",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "65"
+  },
+  {
+   "nodeId": "49",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "ada@example.com"
+   },
+   "childIds": [
+    "-1000000008"
+   ],
+   "parentId": "16",
+   "backendDOMNodeId": 49
+  },
+  {
+   "nodeId": "-1000000008",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "49"
+  }
+ ]
+}

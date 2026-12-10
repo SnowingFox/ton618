@@ -2,6 +2,7 @@ import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
 import { registerAgentContextCommand } from './agent-context';
 import { registerBotCommand } from './bot';
+import { registerBrowserCommand } from './browser';
 import { registerCaptainsCommand } from './captains';
 import { registerConnectorsCommand } from './connectors';
 import { registerFleetCommand } from './fleet';
@@ -38,4 +39,5 @@ export const registerCoreCommands = (
   registerTelemetryCommands(cli, runtime);
   registerConnectorsCommand(cli, runtime);
   registerAgentContextCommand(cli, runtime);
+  registerBrowserCommand(cli, runtime);
 };

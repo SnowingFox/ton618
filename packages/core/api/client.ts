@@ -76,6 +76,12 @@ import type {
   WorktreeInfo,
   WorktreeList,
 } from "../protocol/targets";
+import type {
+  BrowserCommand,
+  BrowserHostStatus,
+  BrowserTab,
+  OpenBrowserTabInput,
+} from "../protocol/browser";
 
 export interface HealthResponse {
   ok: boolean;
@@ -1223,6 +1229,59 @@ export class Ton618ApiClient {
     return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, {
       method: "PUT",
       body: { soul, by },
+    });
+  }
+
+  // Desktop browser (runs in the ton618 desktop app; 503 browser_host_unavailable without it)
+  getBrowserStatus(
+    threadId?: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserHostStatus> {
+    return this.request<BrowserHostStatus>("/api/browser/status", {
+      query: { threadId },
+      signal,
+    });
+  }
+
+  async listBrowserTabs(
+    threadId?: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserTab[]> {
+    const data = await this.request<unknown>("/api/browser/tabs", {
+      query: { threadId },
+      signal,
+    });
+    return asArray<BrowserTab>(data);
+  }
+
+  openBrowserTab(input: OpenBrowserTabInput): Promise<BrowserTab> {
+    return this.request<BrowserTab>("/api/browser/tabs", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /** Run one command on a tab; the result shape depends on the command (see protocol/browser). */
+  execBrowserCommand<T = unknown>(
+    tabId: string,
+    command: BrowserCommand,
+    args?: Record<string, unknown>,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<T> {
+    return this.request<T>(`/api/browser/tabs/${enc(tabId)}/exec`, {
+      method: "POST",
+      body: {
+        command,
+        ...(args ? { args } : {}),
+        ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+      },
+      signal: options?.signal,
+    });
+  }
+
+  closeBrowserTab(tabId: string): Promise<void> {
+    return this.request<void>(`/api/browser/tabs/${enc(tabId)}`, {
+      method: "DELETE",
     });
   }
 

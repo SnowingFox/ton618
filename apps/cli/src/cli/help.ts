@@ -1,6 +1,7 @@
 import type { CAC, Command } from 'cac';
 import pc from 'picocolors';
 import { renderLogo } from '../ui/banner';
+import { BROWSER_COMMANDS, BROWSER_GROUP_COMMAND } from './help-data/browser';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
 import {
   AGENT_CONTEXT_COMMANDS,
@@ -251,6 +252,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...AGENT_CONTEXT_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
+  ...BROWSER_COMMANDS,
   ...TELEMETRY_COMMANDS,
 ];
 
@@ -291,6 +293,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   connector: CONNECTORS_GROUP_COMMAND,
   conn: CONNECTORS_GROUP_COMMAND,
   'agent-context': AGENT_CONTEXT_HELP_COMMAND,
+  browser: BROWSER_GROUP_COMMAND,
+  br: BROWSER_GROUP_COMMAND,
 };
 
 /** Detailed help-data for a command or alias name (used by `ton agent-context`). */

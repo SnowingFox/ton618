@@ -47,6 +47,10 @@ const workspaceEventEnvelopeSchema = z.object({
     "job.failed",
     "git.changed",
     "projects.updated",
+    // Desktop browser tab list (`ton browser`), so thread views follow agent tabs live.
+    "browser.tabs",
+    // Connector runner status (Settings → Connectors follows it live).
+    "connectors.updated",
   ]),
 });
 

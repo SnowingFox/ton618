@@ -48,4 +48,5 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],
   ['ton help connectors', 'Show Lark/GitHub connectors and how bots reply to external conversations'],
   ['ton agent-context', 'Print every command, flag, and description as JSON (for agents)'],
+  ['ton help browser', 'Show desktop browser commands: open, snapshot, click, fill, read, screenshot'],
 ];
