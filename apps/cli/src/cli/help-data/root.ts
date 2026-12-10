@@ -41,6 +41,7 @@ export const getCliVersion = (): string => {
 export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help status', 'Show workspace overview, fleet, and health commands'],
   ['ton help threads', 'Show thread inspection, spawning, messaging, and gate controls'],
+  ['ton help worktree', 'Show git worktree/branch commands and thread self-awareness'],
   ['ton help captains', 'Show captain and crew supervision commands'],
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
   ['ton help targets', 'Show execution targets, git inspection, and projects'],

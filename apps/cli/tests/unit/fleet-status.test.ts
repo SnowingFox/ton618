@@ -48,6 +48,9 @@ const SAMPLE_FLEET: FleetSummary = {
       status: 'running',
       harness: 'claude-code',
       branch: 'feat/cli',
+      targetId: 'local-target',
+      cwd: '/home/dev/repo',
+      worktreePath: '/home/dev/.ton618/worktrees/repo/wt-cli',
       captainId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
       activeTasksCount: 1,
       needsAttention: false,
@@ -61,6 +64,7 @@ const SAMPLE_FLEET: FleetSummary = {
       title: 'Zombie worker',
       status: 'running',
       harness: 'codex',
+      cwd: '/home/dev/repo',
       activeTasksCount: 0,
       needsAttention: false,
       liveActive: false,
@@ -172,7 +176,7 @@ describe('health, status, and fleet commands', () => {
         path === '/api/fleet/summary'
           ? { body: SAMPLE_FLEET }
           : { status: 404, body: { error: 'not found' } },
-      { env: { TON618_CAPTAIN_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' } }
+      { env: { TON618_CAPTAIN_ID: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', HOME: '/home/dev' } }
     );
 
     expect(await runCli(['node', 'ton', 'fleet'], '/repo', runtime)).toBe(0);
@@ -180,6 +184,9 @@ describe('health, status, and fleet commands', () => {
     expect(output.stdout).toContain('[live]');
     expect(output.stdout).toContain('[stale]');
     expect(output.stdout).toContain('crew:yours');
+    expect(output.stdout).toMatch(/TITLE\s+WHERE\s+INFO/);
+    expect(output.stdout).toMatch(/Live worker\s+wt:wt-cli @feat\/cli\s+claude-code/);
+    expect(output.stdout).toMatch(/Zombie worker\s+~\/repo\s+codex/);
 
     output.stdout = '';
     expect(await runCli(['node', 'ton', 'fleet', '--stale', '--json'], '/repo', runtime)).toBe(0);

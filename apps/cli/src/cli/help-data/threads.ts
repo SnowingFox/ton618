@@ -7,6 +7,8 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['threads list [options]', 'List threads with status/project/target/captain filters'],
     ['threads show <id> [options]', 'Inspect thread summary, turns, blocks, pending gates, and tasks'],
+    ['threads whoami [--thread <id>]', 'Who am I: id, title, status, target, project, cwd, branch, worktree, captain'],
+    ['threads git <id|me>', 'Branch, effective cwd, worktree, and dirty/ahead/behind of a thread'],
     ['threads create [options]', 'Create a thread (optionally as your crew and/or with initial message)'],
     ['threads send <id> <message>', 'Send a new user turn to an idle thread'],
     ['threads steer <id> <text>', 'Steer an actively running turn mid-flight'],
@@ -31,6 +33,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--archived', 'Include archived threads (list)'],
         ['-q, --query <text>', 'Search threads by title (list)'],
         ['--limit <n>', 'Max threads to list (default 50)'],
+        ['--thread <id>', 'Thread for whoami/git (default: $TON618_THREAD_ID)'],
         ['--tail <n>', 'Show last N blocks in `show` (default 12)'],
         ['--full', 'Show full block contents without truncation (show)'],
         ['--blocks', 'Include tool/thinking blocks in `show`'],
@@ -74,6 +77,8 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['ton threads list --status running', 'Show all currently running threads.'],
         ['ton threads show abe88bb5', 'Inspect a thread by short UUID prefix.'],
         ['ton threads show 2e12067d --blocks --tail 20', 'See recent tool calls and pending questions.'],
+        ['ton threads whoami', 'Inside an agent thread: print your own id, role, cwd, branch, and worktree.'],
+        ['ton threads git me', 'Git state of your own thread (branch, worktree, dirty, ahead/behind).'],
       ],
     },
     {
@@ -97,13 +102,16 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
-    'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" for $TON618_CAPTAIN_ID.',
+    'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).',
+    'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',
   ],
 };
 
 export const THREADS_COMMANDS: HelpCommand[] = [
   { name: 'threads list', description: 'List threads with optional filters', options: [] },
   { name: 'threads show', description: 'Inspect thread turns, blocks, pending gates, and tasks', options: [] },
+  { name: 'threads whoami', description: 'Show the calling thread identity and location', options: [] },
+  { name: 'threads git', description: 'Show a thread branch, worktree, and dirty state', options: [] },
   { name: 'threads create', description: 'Spawn a new thread (optionally as captain crew)', options: [] },
   { name: 'threads send', description: 'Send a message turn to a thread', options: [] },
   { name: 'threads steer', description: 'Steer an active turn mid-flight', options: [] },

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +22,30 @@ export type TonConfigFile = {
   token?: string;
 };
 
+/** Result of one local `git` invocation. */
+export type GitRunResult = { stdout: string; stderr: string; exitCode: number };
+
+/** Run `git <args>` in `cwd` on this machine (never throws; failures surface as a non-zero exitCode). */
+export type RunGit = (args: string[], cwd: string) => Promise<GitRunResult>;
+
+/** Default {@link RunGit}: spawns the local `git` binary without a shell or terminal prompts. */
+export const defaultRunGit: RunGit = async (args, cwd) => {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    windowsHide: true,
+  });
+  if (result.error) {
+    return { stdout: '', stderr: result.error.message, exitCode: 127 };
+  }
+  return {
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+    exitCode: result.status ?? 1,
+  };
+};
+
 export type TonCommandRuntime = {
   cwd: string;
   env: Record<string, string | undefined>;
@@ -33,6 +58,8 @@ export type TonCommandRuntime = {
   createClient: (options?: GlobalCliOptions) => Ton618ApiClient;
   resolveApiUrl: (options?: GlobalCliOptions) => string;
   resolveCaptainId: (options?: GlobalCliOptions) => string | undefined;
+  /** Local git runner (`ton worktree current` outside a thread). Stubbed in tests. */
+  runGit: RunGit;
 };
 
 export type TonCommandRuntimeOverrides = Partial<
@@ -155,15 +182,25 @@ export const createTonCommandRuntime = (
     createClient,
     resolveApiUrl,
     resolveCaptainId,
+    runGit: overrides.runGit ?? defaultRunGit,
   };
 };
+
+/**
+ * The thread this CLI runs inside, from `$TON618_THREAD_ID` (set by ton618 for
+ * every agent thread). Undefined when run from a plain terminal.
+ */
+export const resolveCurrentThreadId = (
+  runtime: TonCommandRuntime
+): string | undefined => runtime.env.TON618_THREAD_ID?.trim() || undefined;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Resolve a thread ID or unambiguous short hex prefix (e.g. `abe88bb5`) to a full thread ID.
- * Special token `me` resolves to `$TON618_CAPTAIN_ID` (or `--captain`).
+ * Special token `me` resolves to the calling thread (`$TON618_THREAD_ID`), falling back to
+ * the active captain (`--captain` or `$TON618_CAPTAIN_ID`) when run outside a thread.
  */
 export const resolveThreadId = async (
   client: Ton618ApiClient,
@@ -176,13 +213,14 @@ export const resolveThreadId = async (
     throw new SilentError('Thread ID is required.');
   }
   if (trimmed === 'me') {
-    const capId = runtime.resolveCaptainId(options);
-    if (!capId) {
+    const selfId =
+      resolveCurrentThreadId(runtime) || runtime.resolveCaptainId(options);
+    if (!selfId) {
       throw new SilentError(
-        'Cannot resolve "me": set --captain <id> or $TON618_CAPTAIN_ID.'
+        'Cannot resolve "me": not inside a ton618 thread ($TON618_THREAD_ID is unset) and no captain is set (--captain <id> or $TON618_CAPTAIN_ID).'
       );
     }
-    return capId;
+    return selfId;
   }
   if (UUID_RE.test(trimmed)) {
     return trimmed;

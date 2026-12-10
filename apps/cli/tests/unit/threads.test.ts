@@ -219,6 +219,127 @@ describe('threads command group', () => {
     });
   });
 
+  test('`ton threads list` shows BRANCH and WORKTREE columns', async () => {
+    const inWorktree: Thread = {
+      ...THREAD_A,
+      id: '44444444-4444-4444-4444-444444444444',
+      title: 'Login worker',
+      branch: 'feat/login',
+      worktreePath: '/home/dev/.ton618/worktrees/repo/wt-login',
+    };
+    const { runtime, output } = createTestRuntime(({ path }) =>
+      path === '/api/threads'
+        ? { body: [THREAD_A, inWorktree] }
+        : { status: 404, body: { error: 'not found' } }
+    );
+    expect(await runCli(['node', 'ton', 'threads', 'list'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toMatch(/MODEL\s+BRANCH\s+WORKTREE\s+ROLE/);
+    expect(output.stdout).toMatch(/Reinstall Cage\s+claude-code\s+claude-opus-5-5\s+main\s+-\s+crew:/);
+    expect(output.stdout).toMatch(/Login worker\s+claude-code\s+claude-opus-5-5\s+feat\/login\s+wt-login\s+crew:/);
+  });
+
+  test('`ton threads whoami` reads $TON618_THREAD_ID and prints identity + location', async () => {
+    const self: Thread = {
+      ...THREAD_A,
+      projectId: 'proj-1',
+      branch: 'feat/login',
+      worktreePath: '/home/dev/wt-login',
+      status: 'running',
+    };
+    const { runtime, output, requests } = createTestRuntime(
+      ({ path }) => {
+        if (path === `/api/threads/${THREAD_A.id}`) {
+          return { body: { ...THREAD_DETAIL_A, thread: self } };
+        }
+        if (path === `/api/threads/${THREAD_A.id}/git`) {
+          return {
+            body: {
+              threadId: THREAD_A.id,
+              targetId: 'local-target',
+              projectId: 'proj-1',
+              cwd: '/repo',
+              worktreePath: '/home/dev/wt-login',
+              effectiveCwd: '/home/dev/wt-login',
+              branch: 'feat/login',
+              head: { cwd: '/home/dev/wt-login', isRepo: true, branch: 'feat/login', isWorktree: true },
+            },
+          };
+        }
+        return { status: 404, body: { error: 'not found' } };
+      },
+      {
+        env: {
+          TON618_THREAD_ID: THREAD_A.id,
+          TON618_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111',
+        },
+      }
+    );
+
+    expect(await runCli(['node', 'ton', 'threads', 'whoami'], '/repo', runtime)).toBe(0);
+    expect(requests.every((r) => r.path.startsWith(`/api/threads/${THREAD_A.id}`))).toBe(true);
+    const out = output.stdout;
+    expect(out).toContain(`Thread:        ${THREAD_A.id}`);
+    expect(out).toContain('Title:         Reinstall Cage');
+    expect(out).toContain('Status:        running');
+    expect(out).toContain('Role:          crew');
+    expect(out).toContain('Harness:       claude-code (claude-opus-5-5)');
+    expect(out).toContain('Target:        local-target');
+    expect(out).toContain('Project:       proj-1');
+    expect(out).toContain('Cwd:           /repo');
+    expect(out).toContain('Branch:        feat/login');
+    expect(out).toContain('Worktree:      /home/dev/wt-login');
+    expect(out).toContain('Effective cwd: /home/dev/wt-login');
+    expect(out).toContain('Captain:       cap-1111-1111-1111-111111111111');
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'th', 'whoami', '--json'], '/repo', runtime)).toBe(0);
+    const parsed = JSON.parse(output.stdout);
+    expect(parsed.thread.id).toBe(THREAD_A.id);
+    expect(parsed.git.effectiveCwd).toBe('/home/dev/wt-login');
+    expect(parsed.captainId).toBe('cap-1111-1111-1111-111111111111');
+  });
+
+  test('`ton threads whoami` errors clearly outside a ton618 thread', async () => {
+    const { runtime, output } = createTestRuntime(
+      () => ({ status: 404, body: { error: 'not found' } }),
+      { env: { TON618_CAPTAIN_ID: 'cap-1111-1111-1111-111111111111' } }
+    );
+    expect(await runCli(['node', 'ton', 'threads', 'whoami'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Not inside a ton618 thread');
+  });
+
+  test('`ton threads git <id|me>` prints branch, cwd, worktree, dirty state', async () => {
+    const git = {
+      threadId: THREAD_A.id,
+      targetId: 'local-target',
+      cwd: '/repo',
+      effectiveCwd: '/repo',
+      branch: 'main',
+      head: { cwd: '/repo', isRepo: true, repoRoot: '/repo', branch: 'main' },
+      status: { dirty: false, files: 0, staged: 0, untracked: 0, upstream: 'origin/main', ahead: 0, behind: 3 },
+    };
+    const { runtime, output, requests } = createTestRuntime(
+      ({ path }) => {
+        if (path === '/api/threads') return { body: [THREAD_A] };
+        if (path === `/api/threads/${THREAD_A.id}/git`) return { body: git };
+        return { status: 404, body: { error: 'not found' } };
+      },
+      { env: { TON618_THREAD_ID: THREAD_A.id } }
+    );
+
+    expect(await runCli(['node', 'ton', 'threads', 'git', 'me'], '/repo', runtime)).toBe(0);
+    expect(requests.map((r) => r.path)).toEqual([`/api/threads/${THREAD_A.id}/git`]);
+    expect(output.stdout).toContain('Branch:     main');
+    expect(output.stdout).toContain('Cwd:        /repo');
+    expect(output.stdout).toContain('Worktree:   no');
+    expect(output.stdout).toContain('Dirty:      no');
+    expect(output.stdout).toContain('Sync:       ahead 0, behind 3 (origin/main)');
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'threads', 'git', '2e12067d', '--json'], '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout)).toEqual(git);
+  });
+
   test('parseAnswerPairs supports single and repeated keys', () => {
     expect(parseAnswerPairs(['a=1', 'b=two', 'a=2'])).toEqual({
       a: ['1', '2'],

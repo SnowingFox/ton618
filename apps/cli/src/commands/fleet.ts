@@ -12,6 +12,7 @@ import {
   shortId,
   truncate,
 } from '../ui/format';
+import { formatWhere } from '../ui/git';
 
 export type FleetCommandOptions = GlobalCliOptions & {
   attention?: boolean;
@@ -80,7 +81,8 @@ export const formatFleetSummaryText = (
   options: FleetCommandOptions,
   colorize: boolean,
   now: Date,
-  activeCaptainId?: string
+  activeCaptainId?: string,
+  home?: string
 ): string => {
   const lines: string[] = [];
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
@@ -151,7 +153,6 @@ export const formatFleetSummaryText = (
         const statusCell = `${formatStatus(t.status, colorize)}${liveTag}${staleTag}`;
 
         const metaParts: string[] = [t.harness];
-        if (t.branch) metaParts.push(`@${t.branch}`);
         if (t.activeTasksCount > 0) metaParts.push(`tasks:${t.activeTasksCount}`);
         if (activeCaptainId && t.captainId === activeCaptainId) {
           metaParts.push('crew:yours');
@@ -163,6 +164,7 @@ export const formatFleetSummaryText = (
           shortId(t.threadId),
           statusCell,
           truncate(t.title || 'untitled', 32),
+          formatWhere(t, home, 32),
           metaParts.join(' '),
           formatCost(t.totalCostUsd),
           formatRelativeTime(t.lastActivityAt, now),
@@ -171,7 +173,7 @@ export const formatFleetSummaryText = (
       });
       lines.push(
         renderTable(
-          ['ID', 'STATUS', 'TITLE', 'INFO', 'COST', 'ACTIVE', 'PREVIEW'],
+          ['ID', 'STATUS', 'TITLE', 'WHERE', 'INFO', 'COST', 'ACTIVE', 'PREVIEW'],
           threadRows,
           colorize
         )
@@ -228,7 +230,8 @@ export const runFleetCommand = async (
       options,
       shouldColorize(options, runtime),
       runtime.now(),
-      activeCaptainId
+      activeCaptainId,
+      runtime.env.HOME
     )
   );
   return 0;

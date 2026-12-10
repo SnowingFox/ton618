@@ -69,7 +69,12 @@ export type ThreadsWatchOptions = GlobalCliOptions & {
   waitTimeout?: number;
 };
 
+export type ThreadsGitOptions = GlobalCliOptions & {
+  thread?: string;
+};
+
 export type ThreadsCommandOptions = ThreadsListOptions &
+  ThreadsGitOptions &
   ThreadsShowOptions &
   ThreadsCreateOptions &
   ThreadsControlOptions &

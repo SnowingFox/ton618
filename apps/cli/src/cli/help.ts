@@ -21,6 +21,10 @@ import {
 } from './help-data/tasks';
 import { THREADS_COMMANDS, THREADS_GROUP_COMMAND } from './help-data/threads';
 import type { HelpCommand } from './help-data/types';
+import {
+  WORKTREE_COMMANDS,
+  WORKTREE_GROUP_COMMAND,
+} from './help-data/worktree';
 
 const INDENT = '  ';
 
@@ -235,6 +239,7 @@ const visibleGlobalFlags = (
 const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...OVERVIEW_COMMANDS,
   ...THREADS_COMMANDS,
+  ...WORKTREE_COMMANDS,
   ...CAPTAINS_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
@@ -248,6 +253,9 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   threads: THREADS_GROUP_COMMAND,
   thread: THREADS_GROUP_COMMAND,
   th: THREADS_GROUP_COMMAND,
+  worktree: WORKTREE_GROUP_COMMAND,
+  worktrees: WORKTREE_GROUP_COMMAND,
+  wt: WORKTREE_GROUP_COMMAND,
   captains: CAPTAINS_GROUP_COMMAND,
   captain: CAPTAINS_GROUP_COMMAND,
   cap: CAPTAINS_GROUP_COMMAND,

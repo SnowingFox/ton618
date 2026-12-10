@@ -18,6 +18,7 @@ import {
   shortId,
   truncate,
 } from '../../ui/format';
+import { formatWhere } from '../../ui/git';
 import type { CaptainsCommandOptions } from './types';
 
 export const formatCaptainListText = (
@@ -61,7 +62,8 @@ export const formatCrewListText = (
   captainId: string,
   crew: Thread[],
   colorize: boolean,
-  now: Date
+  now: Date,
+  home?: string
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (crew.length === 0) {
@@ -73,14 +75,14 @@ export const formatCrewListText = (
     formatStatus(t.status, colorize),
     truncate(t.title || 'untitled', 36),
     t.harness,
-    t.branch || '-',
+    formatWhere(t, home, 36),
     formatRelativeTime(t.lastActivityAt, now),
   ]);
 
   return [
     bold(`Crew for captain ${shortId(captainId)} (${crew.length}):`),
     renderTable(
-      ['ID', 'STATUS', 'TITLE', 'HARNESS', 'BRANCH', 'ACTIVE'],
+      ['ID', 'STATUS', 'TITLE', 'HARNESS', 'WHERE', 'ACTIVE'],
       rows,
       colorize
     ),
@@ -206,7 +208,13 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        formatCrewListText(captainId, crew, colorize, runtime.now())
+        formatCrewListText(
+          captainId,
+          crew,
+          colorize,
+          runtime.now(),
+          runtime.env.HOME
+        )
       );
       return 0;
     }
