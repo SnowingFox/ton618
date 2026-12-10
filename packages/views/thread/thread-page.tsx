@@ -2024,6 +2024,7 @@ function ThreadPageContent(): React.JSX.Element {
                         (isLoading && !thread) ||
                         (Boolean(thread?.targetId) && targetsQuery.isLoading)
                       }
+                      isStreaming={isStreaming}
                     />
 
                     {(wsStatus === "reconnecting" ||

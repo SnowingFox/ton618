@@ -29,6 +29,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  useCreateTargetWorktree,
   useBootstrap,
   useComposerStore,
   useDeleteThread,
@@ -61,7 +62,15 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenuTrigger,
+  Input,
   DotGridLoader,
   HarnessLogo,
   MagpieLogo,
@@ -77,6 +86,8 @@ import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
+import { sanitizeBranchName } from "../git/branch-picker-model";
+import { DeleteWorktreeDialog } from "../git/delete-worktree-dialog";
 import { ProjectHoverCard } from "../projects/project-hover-card";
 import { usePinnedProjects } from "../projects/project-ui";
 import { SectionErrorBoundary } from "./route-error-boundary";
@@ -289,6 +300,8 @@ interface SidebarBranchSectionProps {
   onSelectThread?: () => void;
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
+  onNewThreadOnBranch?: (branchName: string) => void;
+  onRemoveWorktree?: (worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
 }
 
 /** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
@@ -300,6 +313,8 @@ function SidebarBranchSection({
   onSelectThread,
   onPinToggle,
   onDelete,
+  onNewThreadOnBranch,
+  onRemoveWorktree,
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const name = branch.branch ?? "";
@@ -307,53 +322,99 @@ function SidebarBranchSection({
   const hasActive = branch.threads.some(
     (t) => activePathname === `/threads/${t.id}`,
   );
+  const worktreePath = React.useMemo(
+    () => branch.threads.find((t) => Boolean(t.worktreePath?.trim()))?.worktreePath?.trim(),
+    [branch.threads],
+  );
+  const hasRunning = branch.threads.some((t) => t.status === "running");
+
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
-      <button
-        type="button"
-        onClick={onToggleCollapse}
-        aria-expanded={!collapsed}
-        aria-controls={panelId}
-        title={
-          branch.inWorktree
-            ? `${name} (isolated worktree)`
-            : name
-        }
-        className="group/branch-header flex h-[22px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-3 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover"
-      >
-        <BranchIcon
-          aria-label={branch.inWorktree ? "worktree" : "branch"}
-          className="size-3 shrink-0 text-muted-foreground-3"
-        />
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate font-mono text-[11px]",
-            hasActive && collapsed
-              ? "text-foreground/85"
-              : "text-muted-foreground-2",
-          )}
+      <div className="group/branch-header relative flex h-[22px] min-w-0 items-center rounded-md pr-1 pl-3 transition-colors hover:bg-row-hover">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={!collapsed}
+          aria-controls={panelId}
+          title={
+            branch.inWorktree
+              ? `${name} (isolated worktree)`
+              : name
+          }
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
         >
-          {name}
-        </span>
-        <span className="relative flex h-4 w-8 shrink-0 items-center justify-end">
+          <BranchIcon
+            aria-label={branch.inWorktree ? "worktree" : "branch"}
+            className="size-3 shrink-0 text-muted-foreground-3"
+          />
           <span
             className={cn(
-              "text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100",
-              !collapsed &&
-                "opacity-0 group-hover/branch-header:opacity-100 group-focus-visible/branch-header:opacity-100",
+              "min-w-0 flex-1 truncate font-mono text-[11px]",
+              hasActive && collapsed
+                ? "text-foreground/85"
+                : "text-muted-foreground-2",
             )}
           >
-            {branch.threads.length}
+            {name}
           </span>
-          <ChevronRight
+          <span className="flex h-4 shrink-0 items-center justify-end gap-0.5 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0">
+            <span
+              className={cn(
+                "text-micro text-muted-foreground-3 tabular-nums",
+                !collapsed && "opacity-0",
+              )}
+            >
+              {branch.threads.length}
+            </span>
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-3 text-muted-foreground-3 transition-transform duration-150",
+                !collapsed && "rotate-90",
+              )}
+            />
+          </span>
+        </button>
+
+        {/* Smooth hover actions: quick + new thread on branch, and Trash for linked worktrees */}
+        <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:opacity-100">
+          {onNewThreadOnBranch && (
+            <button
+              type="button"
+              aria-label={`New thread on ${name}`}
+              title={`New thread on ${name}`}
+              onClick={() => onNewThreadOnBranch(name)}
+              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <Plus className="size-3" />
+            </button>
+          )}
+          {branch.inWorktree && worktreePath && onRemoveWorktree && (
+            <button
+              type="button"
+              aria-label={`Remove worktree ${name}`}
+              title={`Remove worktree ${name}`}
+              onClick={() =>
+                onRemoveWorktree(worktreePath, name, branch.threads.length, hasRunning)
+              }
+              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-3" />
+            </button>
+          )}
+          <span
             aria-hidden="true"
-            className={cn(
-              "ml-0.5 size-3 text-muted-foreground-3 transition-transform duration-150",
-              !collapsed && "rotate-90",
-            )}
-          />
-        </span>
-      </button>
+            className="inline-flex size-4 items-center justify-center text-muted-foreground-3"
+          >
+            <ChevronRight
+              className={cn(
+                "size-3 transition-transform duration-150",
+                !collapsed && "rotate-90",
+              )}
+            />
+          </span>
+        </div>
+      </div>
       {!collapsed && (
         <div id={panelId} className="flex flex-col gap-0.5 pl-2.5">
           {branch.threads.map((thread) => (
@@ -385,7 +446,9 @@ interface SidebarProjectGroupSectionProps {
   onMoveProject?: (direction: -1 | 1) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
-  onNewThread: (project: Project | null) => void;
+  onNewThread: (project: Project | null, branch?: string) => void;
+  onNewWorktree?: (project: Project) => void;
+  onRemoveWorktree?: (project: Project, worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
   onSelectThread?: () => void;
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
@@ -405,6 +468,8 @@ function SidebarProjectGroupSection({
   canMoveUp,
   canMoveDown,
   onNewThread,
+  onNewWorktree,
+  onRemoveWorktree,
   onSelectThread,
   onPinToggle,
   onDelete,
@@ -527,6 +592,15 @@ function SidebarProjectGroupSection({
                   <span>Move down</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                {group.project && onNewWorktree && (
+                  <>
+                    <DropdownMenuItem onClick={() => onNewWorktree(group.project!)}>
+                      <FolderTree className="size-3.5" />
+                      <span>New worktree…</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem onClick={() => onToggleProjectPin?.()}>
                   <Pin className="size-3.5" />
                   <span>{projectPinned ? "Unpin project" : "Pin to top"}</span>
@@ -594,6 +668,17 @@ function SidebarProjectGroupSection({
                 onSelectThread={onSelectThread}
                 onPinToggle={onPinToggle}
                 onDelete={onDelete}
+                onNewThreadOnBranch={
+                  group.project
+                    ? (b) => onNewThread(group.project, b)
+                    : undefined
+                }
+                onRemoveWorktree={
+                  group.project && onRemoveWorktree
+                    ? (wtPath, bName, count, running) =>
+                        onRemoveWorktree(group.project!, wtPath, bName, count, running)
+                    : undefined
+                }
               />
             ),
           )}
@@ -911,15 +996,59 @@ export function MainSidebar({
     });
   };
 
+  const createWorktree = useCreateTargetWorktree();
+  const [newWorktreeProject, setNewWorktreeProject] = React.useState<Project | null>(null);
+  const [newWorktreeBranch, setNewWorktreeBranch] = React.useState("");
+  const [deleteWorktreeState, setDeleteWorktreeState] = React.useState<{
+    project: Project;
+    path: string;
+    branch: string;
+    threadCount: number;
+    hasRunning: boolean;
+  } | null>(null);
+
+  const handleCreateSidebarWorktree = () => {
+    if (!newWorktreeProject) return;
+    const branch = sanitizeBranchName(newWorktreeBranch);
+    if (!branch) {
+      toast.error("Enter a valid branch name");
+      return;
+    }
+    createWorktree.mutate(
+      {
+        targetId: newWorktreeProject.targetId,
+        input: {
+          cwd: newWorktreeProject.cwd,
+          branch,
+          base: newWorktreeProject.defaultBranch || undefined,
+          newBranch: true,
+        },
+      },
+      {
+        onSuccess: (wt) => {
+          toast.success(`Created worktree (${wt.branch || branch})`);
+          setSelectedProjectId(newWorktreeProject.id);
+          setSelectedTargetId(newWorktreeProject.targetId);
+          setSelectedBranch(wt.branch || branch);
+          setNewWorktreeProject(null);
+          setNewWorktreeBranch("");
+          nav.push("/new");
+          onCloseMobile?.();
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
   const handleNewThreadForProject = React.useCallback(
-    (project: Project | null) => {
+    (project: Project | null, branchOverride?: string) => {
       if (!project) {
         setSelectedProjectId(null);
         setSelectedBranch(null);
       } else {
         setSelectedProjectId(project.id);
         setSelectedTargetId(project.targetId);
-        setSelectedBranch(project.defaultBranch ?? null);
+        setSelectedBranch(branchOverride ?? project.defaultBranch ?? null);
         if (project.defaultHarness) {
           setHarness(project.defaultHarness);
         }
@@ -1129,6 +1258,19 @@ export function MainSidebar({
                   : false
               }
               onNewThread={handleNewThreadForProject}
+              onNewWorktree={(proj) => {
+                setNewWorktreeBranch("");
+                setNewWorktreeProject(proj);
+              }}
+              onRemoveWorktree={(proj, wtPath, bName, count, running) =>
+                setDeleteWorktreeState({
+                  project: proj,
+                  path: wtPath,
+                  branch: bName,
+                  threadCount: count,
+                  hasRunning: running,
+                })
+              }
               onSelectThread={onCloseMobile}
               onPinToggle={handlePinToggle}
               onDelete={handleDelete}
@@ -1144,6 +1286,83 @@ export function MainSidebar({
 
       {/* Account footer */}
       <SidebarAccountFooter onCloseMobile={onCloseMobile} />
+
+      {/* Quick new worktree dialog */}
+      <Dialog
+        open={newWorktreeProject !== null}
+        onOpenChange={(next) => {
+          if (!next) setNewWorktreeProject(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[14px]">
+              <FolderTree className="size-4 text-muted-foreground-1" />
+              <span>New worktree</span>
+            </DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Create a new branch &amp; isolated worktree in{" "}
+              <span className="font-medium text-foreground">
+                {newWorktreeProject?.name}
+              </span>
+              .
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateSidebarWorktree();
+            }}
+            className="flex flex-col gap-3"
+          >
+            <Input
+              autoFocus
+              value={newWorktreeBranch}
+              onChange={(e) => setNewWorktreeBranch(e.target.value)}
+              placeholder="feat/my-branch"
+              className="font-mono text-[12.5px]"
+            />
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setNewWorktreeProject(null)}
+                disabled={createWorktree.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={
+                  createWorktree.isPending || !sanitizeBranchName(newWorktreeBranch)
+                }
+              >
+                {createWorktree.isPending ? "Creating…" : "Create worktree"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {deleteWorktreeState && (
+        <DeleteWorktreeDialog
+          open={true}
+          onOpenChange={(next) => {
+            if (!next) setDeleteWorktreeState(null);
+          }}
+          targetId={deleteWorktreeState.project.targetId}
+          repoCwd={deleteWorktreeState.project.cwd}
+          worktree={{
+            path: deleteWorktreeState.path,
+            branch: deleteWorktreeState.branch,
+          }}
+          threadCount={deleteWorktreeState.threadCount}
+          hasRunningThread={deleteWorktreeState.hasRunning}
+          onDeleted={() => setDeleteWorktreeState(null)}
+        />
+      )}
     </aside>
   );
 }

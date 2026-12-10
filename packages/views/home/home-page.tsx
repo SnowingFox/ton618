@@ -35,7 +35,9 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Switch,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Ton618Mark,
   cn,
   toast,
@@ -54,6 +56,7 @@ import {
   type ComposerSubmitMeta,
 } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
+import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
 
@@ -133,6 +136,7 @@ export function HomePage(): React.JSX.Element {
   const setWelcomeDismissed = useShellStore((s) => s.setWelcomeDismissed);
 
   const [createWorktree, setCreateWorktree] = React.useState(false);
+  const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
@@ -450,8 +454,8 @@ export function HomePage(): React.JSX.Element {
                   <span className="truncate">Folder · {folderName}</span>
                 </span>
               ) : (
-              <DropdownMenu>
-                <DropdownMenuTrigger
+              <Popover open={branchPickerOpen} onOpenChange={setBranchPickerOpen}>
+                <PopoverTrigger
                   render={
                     <button
                       type="button"
@@ -474,44 +478,22 @@ export function HomePage(): React.JSX.Element {
                     </span>
                   )}
                   <ChevronDown className="size-3 text-muted-foreground-2" />
-                </DropdownMenuTrigger>
+                </PopoverTrigger>
 
-                <DropdownMenuContent align="end" className="w-64 p-2">
-                  <div className="flex flex-col gap-2.5">
-                    <div className="flex flex-col gap-1">
-                      <span className="text-micro font-medium text-muted-foreground-2">
-                        Base Branch
-                      </span>
-                      <input
-                        type="text"
-                        value={selectedBranch ?? currentBranch}
-                        onChange={(e) => setSelectedBranch(e.target.value)}
-                        onClick={(e) => e.stopPropagation()}
-                        onKeyDown={(e) => e.stopPropagation()}
-                        className="h-7 w-full rounded-md border border-border-2 bg-field-bg px-2 font-mono text-caption text-foreground outline-none focus:border-ring"
-                        placeholder="main"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 border-t border-border-1 pt-2">
-                      <div className="flex flex-col">
-                        <span className="text-caption font-medium text-foreground">
-                          Isolate in git worktree
-                        </span>
-                        <span className="text-micro text-muted-foreground-2">
-                          Create a dedicated branch & directory
-                        </span>
-                      </div>
-                      <Switch
-                        size="sm"
-                        checked={createWorktree}
-                        onCheckedChange={(checked) =>
-                          setCreateWorktree(Boolean(checked))
-                        }
-                      />
-                    </div>
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                <PopoverContent align="end" sideOffset={6} className="w-80 gap-0 overflow-hidden p-0">
+                  <BranchPicker
+                    targetId={activeTarget?.id}
+                    cwd={effectiveCwd}
+                    currentBranch={currentBranch}
+                    context="new-thread"
+                    onSelect={(sel: BranchPickerSelection) => {
+                      setSelectedBranch(sel.branch);
+                      setCreateWorktree(sel.mode === "worktree");
+                      setBranchPickerOpen(false);
+                    }}
+                  />
+                </PopoverContent>
+              </Popover>
               )}
             </div>
           </div>

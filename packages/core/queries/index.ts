@@ -802,6 +802,7 @@ export function useRemoveTargetWorktree() {
       api.removeTargetWorktree(targetId, input),
     onSuccess: (_v, { targetId }) => {
       void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
   });
 }

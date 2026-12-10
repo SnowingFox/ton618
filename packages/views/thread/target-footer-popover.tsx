@@ -1,17 +1,21 @@
 import * as React from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Container,
   Copy,
   FileDiff,
   Folder,
   FolderGit2,
+  FolderTree,
   GitBranch,
   Laptop,
   Server,
 } from "lucide-react";
 import {
+  useSetThreadWorktree,
   useTargetGit,
   type ExecutionTarget,
   type Project,
@@ -27,6 +31,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
+import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats } from "./thread-metrics";
 
@@ -75,6 +80,8 @@ export interface TargetFooterPopoverProps {
   onOpenDiff: () => void;
   /** Thread detail / targets still loading: render a same-size skeleton, never nothing. */
   loading?: boolean;
+  /** True while a turn is active (disables in-place checkout; worktrees remain available). */
+  isStreaming?: boolean;
 }
 
 /** Same footprint as the real strip so switching threads never shifts the composer. */
@@ -106,10 +113,13 @@ export function TargetFooterPopover({
   diffStats,
   onOpenDiff,
   loading = false,
+  isStreaming = false,
 }: TargetFooterPopoverProps): React.JSX.Element | null {
   const nav = useNavigation();
   const [open, setOpen] = React.useState(false);
+  const [view, setView] = React.useState<"summary" | "branches">("summary");
   const [copiedPath, setCopiedPath] = React.useState(false);
+  const setThreadWorktree = useSetThreadWorktree();
 
   // Same cwd (and so the same cached query) as the thread page's git status.
   const effectiveCwd =
@@ -149,8 +159,41 @@ export function TargetFooterPopover({
     }
   };
 
+  const handleSelectBranch = (sel: BranchPickerSelection) => {
+    if (!thread) return;
+    setThreadWorktree.mutate(
+      {
+        id: thread.id,
+        input: {
+          branch: sel.branch,
+          base: sel.base,
+          newBranch: sel.newBranch,
+          mode: sel.mode,
+        },
+      },
+      {
+        onSuccess: (res) => {
+          toast.success(
+            res.thread.worktreePath
+              ? `Switched to worktree (${res.thread.branch || sel.branch})`
+              : `Switched to ${res.thread.branch || sel.branch}`,
+          );
+          setOpen(false);
+          setView("summary");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setView("summary");
+      }}
+    >
       <PopoverTrigger
         render={
           <button
@@ -210,8 +253,39 @@ export function TargetFooterPopover({
         side="top"
         align="start"
         sideOffset={8}
-        className="w-72 gap-0 overflow-hidden p-0"
+        className={cn(
+          "gap-0 overflow-hidden p-0 transition-[width] duration-150",
+          view === "branches" ? "w-80" : "w-72",
+        )}
       >
+        {view === "branches" && !isFolder ? (
+          <div className="flex flex-col">
+            <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 py-2">
+              <button
+                type="button"
+                onClick={() => setView("summary")}
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                aria-label="Back"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="text-[12.5px] font-semibold text-foreground">
+                Branch &amp; Worktrees
+              </span>
+            </div>
+            <BranchPicker
+              targetId={thread.targetId}
+              cwd={project?.cwd || effectiveCwd}
+              currentBranch={effectiveBranch}
+              currentWorktreePath={thread.worktreePath}
+              disableCheckout={isStreaming}
+              busy={setThreadWorktree.isPending}
+              context="thread"
+              onSelect={handleSelectBranch}
+            />
+          </div>
+        ) : (
+        <>
         {/* Target summary header */}
         <div className="flex flex-col gap-1 border-b border-border-1 px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
@@ -253,6 +327,20 @@ export function TargetFooterPopover({
 
         {/* Action rows */}
         <div className="flex flex-col p-1.5">
+          {!isFolder && (
+            <button
+              type="button"
+              data-slot="footer-switch-worktree"
+              onClick={() => setView("branches")}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+            >
+              <FolderTree className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span className="min-w-0 flex-1 truncate">
+                Switch or create worktree
+              </span>
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+            </button>
+          )}
           {project && (
             <button
               type="button"
@@ -320,6 +408,8 @@ export function TargetFooterPopover({
             <span className="min-w-0 flex-1 truncate">Manage devboxes</span>
           </button>
         </div>
+        </>
+        )}
       </PopoverContent>
     </Popover>
   );
