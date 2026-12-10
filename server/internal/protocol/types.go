@@ -750,6 +750,8 @@ type BranchList struct {
 	Current       string   `json:"current"`
 	DefaultBranch string   `json:"defaultBranch,omitempty"`
 	Branches      []string `json:"branches"`
+	// RemoteBranches lists origin/* branches without a local branch of the same name (short names).
+	RemoteBranches []string `json:"remoteBranches,omitempty"`
 }
 
 // WorktreeInfo is one entry of `git worktree list --porcelain` on a target.

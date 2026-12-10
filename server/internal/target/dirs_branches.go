@@ -413,7 +413,7 @@ func ListBranchesViaExec(
 [ -d "$dir" ] || exit 0
 cur=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || git -C "$dir" symbolic-ref --short HEAD 2>/dev/null) || exit 0
 printf '__CUR__\t%%s\n' "$cur"
-git -C "$dir" for-each-ref --sort=-committerdate --format='%%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null || true
+git -C "$dir" for-each-ref --sort=-committerdate --format='%%(refname)' refs/heads refs/remotes/origin 2>/dev/null || true
 `, dirExpr)
 
 	res, err := execFn(ctx, ExecRequest{
@@ -431,11 +431,18 @@ git -C "$dir" for-each-ref --sort=-committerdate --format='%%(refname:short)' re
 		}, nil
 	}
 
-	var current string
-	seen := make(map[string]bool)
-	branches := make([]string, 0, 16)
+	return ParseBranchRefs(res.Stdout), nil
+}
 
-	for _, line := range strings.Split(strings.ReplaceAll(res.Stdout, "\r\n", "\n"), "\n") {
+// ParseBranchRefs parses ListBranchesViaExec output: a `__CUR__\t<branch>` line, then full
+// refnames (refs/heads/*, refs/remotes/origin/*) newest first. Remote branches that also
+// exist locally are folded into the local entry.
+func ParseBranchRefs(out string) *protocol.BranchList {
+	var current string
+	local := make([]string, 0, 16)
+	localSeen := make(map[string]bool)
+	var remote []string
+	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -444,23 +451,45 @@ git -C "$dir" for-each-ref --sort=-committerdate --format='%%(refname:short)' re
 			current = strings.TrimSpace(strings.TrimPrefix(line, "__CUR__\t"))
 			continue
 		}
-		b := strings.TrimPrefix(line, "origin/")
-		b = strings.TrimSpace(b)
-		if b == "" || b == "HEAD" || b == "origin" || seen[b] {
+		switch {
+		case strings.HasPrefix(line, "refs/heads/"):
+			b := strings.TrimPrefix(line, "refs/heads/")
+			if b != "" && !localSeen[b] {
+				localSeen[b] = true
+				local = append(local, b)
+			}
+		case strings.HasPrefix(line, "refs/remotes/origin/"):
+			b := strings.TrimPrefix(line, "refs/remotes/origin/")
+			if b != "" && b != "HEAD" {
+				remote = append(remote, b)
+			}
+		default:
+			// Older output (short names): treat as local.
+			b := strings.TrimPrefix(line, "origin/")
+			if b != "" && b != "HEAD" && b != "origin" && !localSeen[b] {
+				localSeen[b] = true
+				local = append(local, b)
+			}
+		}
+	}
+	if current != "" && current != "HEAD" && !localSeen[current] {
+		localSeen[current] = true
+		local = append([]string{current}, local...)
+	}
+	remoteOnly := make([]string, 0, len(remote))
+	remoteSeen := make(map[string]bool)
+	for _, b := range remote {
+		if localSeen[b] || remoteSeen[b] {
 			continue
 		}
-		seen[b] = true
-		branches = append(branches, b)
+		remoteSeen[b] = true
+		remoteOnly = append(remoteOnly, b)
 	}
-
-	if current != "" && current != "HEAD" && !seen[current] {
-		branches = append([]string{current}, branches...)
+	list := &protocol.BranchList{Current: current, Branches: local}
+	if len(remoteOnly) > 0 {
+		list.RemoteBranches = remoteOnly
 	}
-
-	return &protocol.BranchList{
-		Current:  current,
-		Branches: branches,
-	}, nil
+	return list
 }
 
 // RepoNameFromURL derives a filesystem-friendly repository name from an HTTPS or SSH git URL.
