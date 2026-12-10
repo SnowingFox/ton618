@@ -38,6 +38,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import {
+  isBtwEntryExpanded,
   type BtwEntry,
   type BtwPillState,
 } from "./btw-model";
@@ -411,10 +412,15 @@ function ShellRow({
 
 function BtwRow({
   entry,
+  expanded,
+  onToggle,
   onDismiss,
   onRetry,
 }: {
   entry: BtwEntry;
+  /** Answer shown under the question; folded rows show only the question line. */
+  expanded: boolean;
+  onToggle: (id: string, next: boolean) => void;
   onDismiss?: (id: string) => void;
   onRetry?: (entry: BtwEntry) => void;
 }): React.JSX.Element {
@@ -434,21 +440,46 @@ function BtwRow({
   const iconButton =
     "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100";
 
-  // Question on top; the loading line, answer or error sits underneath it.
+  // Question on top; the loading line, answer or error sits underneath it. Older
+  // entries fold to the question line; tapping it opens or folds the answer.
+  const canFold = entry.status !== "pending";
   return (
     <div
       data-slot="btw-entry"
       data-status={entry.status}
-      className="group/btw flex flex-col gap-2 px-2.5 py-2.5"
+      data-expanded={expanded || undefined}
+      className={cn(
+        "group/btw flex flex-col px-2.5 transition-[padding] duration-150",
+        expanded ? "gap-2 py-2.5" : "py-1.5",
+      )}
     >
       <div className="flex items-start gap-1.5">
-        <span className="shrink-0 text-[13px] leading-[1.45] font-medium text-token-btw decoration-[1.5px] underline-offset-[3px] hover:underline">
-          /btw
-        </span>
-        <p className="min-w-0 flex-1 text-[13px] leading-[1.45] font-medium break-words text-foreground">
-          {entry.question}
-        </p>
+        <button
+          type="button"
+          disabled={!canFold}
+          aria-expanded={canFold ? expanded : undefined}
+          onClick={() => onToggle(entry.id, !expanded)}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-sm text-left outline-none disabled:cursor-default focus-visible:ring-1 focus-visible:ring-ring/40"
+        >
+          <span className="shrink-0 text-[13px] leading-[1.45] font-medium text-token-btw decoration-[1.5px] underline-offset-[3px] hover:underline">
+            /btw
+          </span>
+          <span
+            className={cn(
+              "min-w-0 flex-1 text-[13px] leading-[1.45] font-medium text-foreground",
+              expanded ? "break-words" : "truncate",
+            )}
+          >
+            {entry.question}
+          </span>
+        </button>
         <div className="flex shrink-0 items-center gap-1">
+          {!expanded && entry.status === "error" && (
+            <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
+          )}
+          {!expanded && entry.status === "done" && (
+            <Check aria-label="Answered" className="size-3 text-muted-foreground-3" />
+          )}
           {ageLabel && (
             <span className="text-[11px] text-muted-foreground-3 tabular-nums">
               {ageLabel}
@@ -493,8 +524,8 @@ function BtwRow({
         </div>
       )}
 
-      {entry.status === "done" && entry.answer && (
-        <div className="ml-1 flex flex-col gap-1.5 border-l-2 border-border-2 pl-3">
+      {expanded && entry.status === "done" && entry.answer && (
+        <div className="glass-rise-in ml-1 flex flex-col gap-1.5 border-l-2 border-border-2 pl-3">
           <StreamingMarkdown
             content={entry.answer}
             isStreaming={false}
@@ -516,8 +547,8 @@ function BtwRow({
         </div>
       )}
 
-      {entry.status === "error" && (
-        <div className="ml-1 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/25 px-2.5 py-1.5 text-[12px] text-destructive">
+      {expanded && entry.status === "error" && (
+        <div className="glass-rise-in ml-1 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/25 px-2.5 py-1.5 text-[12px] text-destructive">
           <span className="flex min-w-0 items-center gap-1.5">
             <AlertCircle className="size-3.5 shrink-0" />
             <span className="truncate">
@@ -609,6 +640,12 @@ export function ActivityPanel({
     tab === "all" || tab === "working" ? summary.subagents : [];
   const visibleShells = tab === "all" || tab === "shell" ? summary.shells : [];
   const visibleBtw = tab === "all" || tab === "btw" ? btwEntries : [];
+  // Newest /btw stays open, older ones fold; a tap on a row is remembered per entry.
+  const newestBtwId = visibleBtw[visibleBtw.length - 1]?.id;
+  const [btwToggled, setBtwToggled] = React.useState<Map<string, boolean>>(() => new Map());
+  const toggleBtw = React.useCallback((id: string, next: boolean) => {
+    setBtwToggled((prev) => new Map(prev).set(id, next));
+  }, []);
 
   const runningEntries = [...visibleSubagents, ...visibleShells].filter(
     (e) => e.task.status === "running",
@@ -795,6 +832,8 @@ export function ActivityPanel({
                     <BtwRow
                       key={entry.id}
                       entry={entry}
+                      expanded={isBtwEntryExpanded(entry, btwToggled, newestBtwId)}
+                      onToggle={toggleBtw}
                       onDismiss={onDismissBtw}
                       onRetry={onRetryBtw}
                     />

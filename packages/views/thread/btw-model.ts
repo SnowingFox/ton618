@@ -55,18 +55,18 @@ export function getBtwPillState(
 }
 
 /**
- * Every answer starts collapsed (including history from the server), except
- * the question asked in this browser session: it opens once when its answer
- * lands, then follows the user's toggles like the rest.
+ * Whether a /btw entry shows its answer (pure; unit-tested). The newest question and any
+ * question still being answered stay open; older ones fold to a single line. A tap on an
+ * entry is stored in `toggled` and wins over the default.
  */
 export function isBtwEntryExpanded(
   entry: BtwEntry,
   toggled: ReadonlyMap<string, boolean>,
-  justAskedIds: ReadonlySet<string>,
+  newestId: string | undefined,
 ): boolean {
   const explicit = toggled.get(entry.id);
   if (explicit !== undefined) return explicit;
-  return justAskedIds.has(entry.id) && entry.status !== "pending";
+  return entry.status === "pending" || entry.id === newestId;
 }
 
 // Questions asked from this browser session (local ids and the server ids they
