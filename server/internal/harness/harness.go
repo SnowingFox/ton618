@@ -321,9 +321,12 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 		env[k] = v
 	}
 
-	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK {
+	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK && req.RouteKind != protocol.RouteKindOfficial {
 		return env
 	}
+	// The official gateway speaks both Anthropic (/v1/messages) and OpenAI (/v1/chat/completions,
+	// /v1/responses) wire formats under one base URL, like Magpie.
+	magpieLike := req.RouteKind == protocol.RouteKindMagpie || req.RouteKind == protocol.RouteKindOfficial
 
 	baseURL := strings.TrimRight(strings.TrimSpace(req.RouteMeta.BaseURL), "/")
 	apiKey := strings.TrimSpace(req.RouteMeta.APIKey)
@@ -336,7 +339,7 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 		if apiKey != "" {
 			env["ANTHROPIC_AUTH_TOKEN"] = apiKey
 			env["ANTHROPIC_API_KEY"] = apiKey
-		} else if req.RouteKind == protocol.RouteKindMagpie && baseURL != "" {
+		} else if magpieLike && baseURL != "" {
 			// Magpie local gateway accepts a placeholder bearer token so Claude CLI skips OAuth login prompts.
 			if _, exists := env["ANTHROPIC_AUTH_TOKEN"]; !exists {
 				env["ANTHROPIC_AUTH_TOKEN"] = "magpie"
@@ -346,14 +349,14 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 	case protocol.HarnessCodex:
 		if baseURL != "" {
 			openaiURL := baseURL
-			if req.RouteKind == protocol.RouteKindMagpie && !strings.HasSuffix(openaiURL, "/v1") {
+			if magpieLike && !strings.HasSuffix(openaiURL, "/v1") {
 				openaiURL += "/v1"
 			}
 			env["OPENAI_BASE_URL"] = openaiURL
 		}
 		if apiKey != "" {
 			env["OPENAI_API_KEY"] = apiKey
-		} else if req.RouteKind == protocol.RouteKindMagpie && baseURL != "" {
+		} else if magpieLike && baseURL != "" {
 			if _, exists := env["OPENAI_API_KEY"]; !exists {
 				env["OPENAI_API_KEY"] = "magpie"
 			}
@@ -362,11 +365,11 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 	case protocol.HarnessOpenCode:
 		if baseURL != "" {
 			openaiURL := baseURL
-			if req.RouteKind == protocol.RouteKindMagpie && !strings.HasSuffix(openaiURL, "/v1") {
+			if magpieLike && !strings.HasSuffix(openaiURL, "/v1") {
 				openaiURL += "/v1"
 			}
 			env["OPENAI_BASE_URL"] = openaiURL
-			if req.RouteKind == protocol.RouteKindMagpie || strings.EqualFold(req.RouteMeta.Provider, "anthropic") {
+			if magpieLike || strings.EqualFold(req.RouteMeta.Provider, "anthropic") {
 				env["ANTHROPIC_BASE_URL"] = baseURL
 			}
 		}
@@ -375,7 +378,7 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 			if strings.EqualFold(req.RouteMeta.Provider, "anthropic") {
 				env["ANTHROPIC_API_KEY"] = apiKey
 			}
-		} else if req.RouteKind == protocol.RouteKindMagpie && baseURL != "" {
+		} else if magpieLike && baseURL != "" {
 			if _, exists := env["OPENAI_API_KEY"]; !exists {
 				env["OPENAI_API_KEY"] = "magpie"
 			}

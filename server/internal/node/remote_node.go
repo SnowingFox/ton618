@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	defaultRPCTimeout     = 30 * time.Second
-	heartbeatInterval     = 20 * time.Second
-	wsWriteTimeout        = 10 * time.Second
-	maxAsyncPipeBufBytes  = 16 << 20 // 16 MiB safety cap per stream pipe
+	defaultRPCTimeout    = 30 * time.Second
+	heartbeatInterval    = 20 * time.Second
+	wsWriteTimeout       = 10 * time.Second
+	maxAsyncPipeBufBytes = 16 << 20 // 16 MiB safety cap per stream pipe
 )
 
 // asyncPipe is a non-blocking-write, blocking-read io.ReadCloser so the WebSocket
@@ -158,6 +158,41 @@ type RemoteDaemonNode struct {
 	closeOne sync.Once
 
 	onDisconnect func(nodeID string)
+
+	frameHandler func(Frame) (any, error)
+}
+
+// setFrameHandler installs the handler for unsolicited daemon frames (metrics, events,
+// credential requests).
+func (n *RemoteDaemonNode) setFrameHandler(fh func(Frame) (any, error)) {
+	n.mu.Lock()
+	n.frameHandler = fh
+	n.mu.Unlock()
+}
+
+func (n *RemoteDaemonNode) handleUnsolicited(f Frame) {
+	n.mu.Lock()
+	fh := n.frameHandler
+	n.mu.Unlock()
+	if fh == nil {
+		return
+	}
+	reply, err := fh(f)
+	// Only request/response frames get a reply.
+	if f.Type != FrameCredential {
+		return
+	}
+	resultType := f.Type + ".result"
+	if err != nil {
+		_ = n.writeFrame(Frame{ID: f.ID, Type: resultType, Error: err.Error()})
+		return
+	}
+	out, mErr := marshalFrame(f.ID, resultType, reply, "")
+	if mErr != nil {
+		_ = n.writeFrame(Frame{ID: f.ID, Type: resultType, Error: mErr.Error()})
+		return
+	}
+	_ = n.writeFrame(out)
 }
 
 // NewRemoteDaemonNode attaches a live WebSocket connection to a RemoteDaemonNode runtime.
@@ -345,6 +380,8 @@ func (n *RemoteDaemonNode) readLoop() {
 				}
 				st.finish(err)
 			}
+		case FrameNodeMetrics, FrameNodeEvent, FrameCredential:
+			go n.handleUnsolicited(f)
 		default:
 			n.deliverPending(f)
 		}

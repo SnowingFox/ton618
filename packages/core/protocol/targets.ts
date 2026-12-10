@@ -81,6 +81,8 @@ export interface ExecutionTarget {
   lastProbedAt?: string;
   error?: string;
   isDefault?: boolean;
+  /** Set when this target is the execution target of a managed cloud machine. */
+  machineId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -451,6 +453,8 @@ export interface TurnRecord {
   durationMs?: number;
   /** Live only: number of background tasks the idle main agent is waiting on (turn_waiting). */
   waitingOnTasks?: number;
+  /** Cloud machine wake/boot progress for this turn (machine_status events); cleared at "ready". */
+  machineStatus?: { stage: import("./machines").MachineStatusStage; message?: string };
 }
 
 export interface ThreadDetail {

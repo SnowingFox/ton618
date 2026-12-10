@@ -1,0 +1,216 @@
+# Machines round — shared contract
+
+Read this before touching code. Branch `feat/machines`; the plan is in `~/.claude/plans/cloud-machine-snug-bentley.md`. Capy references: docs.capy.ai/machines, /environment, /async-work, /models-and-pricing, /admin/billing, /desktop, /dock, capy.ai/blog/capy-desktop. Cloudflare references: developers.cloudflare.com/sandbox (lifetime, save-a-sandbox-automatically), /containers (durable-object-container API, snapshots, limits, local-dev).
+
+## Principles
+
+- **Brain/hands.** The control plane (ton618-server) owns all durable state: threads, events, scheduling, credentials, the model gateway, billing and telemetry.
+  - A cloud machine runs `ton618-daemon` in machine mode, which dials `/ws/nodes` as node `machine-<id>` with a node token.
+  - The harness CLI for a turn runs on that node through a `local`-kind target.
+  - Machines never hold provider keys or GitHub tokens:
+    - model calls go to `/gateway/official` or `/gateway/r/<routeId>` with a turn token (`ton_tt_…`);
+    - git calls `ton618-daemon credential`, a git credential helper that asks the server through the `node.credential` frame.
+- **Persistent devboxes are untouched.** SSH targets, paired devices/pool nodes (`ton618-daemon pair`) and this computer are always on, with no lifecycle and no billing. Only `machines` rows get lifecycle.
+- **Local first.** Docker on the embedded node is the default provider. Cloudflare is used only when `TON618_CF_WORKER_URL` and `TON618_CF_TOKEN` are set. Redis is used only when `TON618_REDIS_URL` is set (memory fallback otherwise). The blob store is local FS at `~/.ton618/blobs`.
+- **UI.** Follow CLAUDE.md: skeletons with the same footprint as the content, tabular digits for live numbers (`NumberRoll`/`DurationRoll`, `formatDuration`), stable ordering, `DotGridLoader` and text shimmer (no ring spinners), and keep the established look (cards `rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card`, `TopBar`, `SettingsSection/Card/Row`).
+- **Money.** Integer micro-USD everywhere (`*Micros`). Never floats for money.
+- **Time.** Store UTC `TIMESTAMPTZ`, send RFC3339 on the wire.
+
+## Lifecycle (machines.State)
+
+```
+provisioning → booting → ready ⇄ (display active|idle by leases)
+ready → checkpointing → stopping → sleeping       docker: stop (volume kept) | cf: snapshotContainer + destroy
+sleeping --24h--> hibernated                       docker: rm container, keep volume | cf: keep snapshot (30d TTL)
+hibernated/sleeping --14d--> reclaimed             delete volume/native snapshot; portable checkpoint remains
+sleeping|hibernated|reclaimed → waking → booting → ready (generation++ whenever a new instance is created)
+any → error (reconciler retries / surfaces) ; any → deleting → deleted
+```
+
+- **CAS and fencing.**
+  - Every transition is `UPDATE machines SET state=$new, state_version=state_version+1 … WHERE id=$id AND state_version=$seen`.
+  - Losing the race returns `ErrStateConflict`. Re-read the row and decide again.
+  - Provider calls carry `(machineID, generation)`. Machine node tokens are bound to a generation, so a stale instance's daemon is refused.
+- **Keep-awake = active leases** (`machine_leases.released_at IS NULL AND expires_at > now()`):
+
+  | Lease | Rules |
+  |---|---|
+  | `agent_run` | Acquired by `Gate.EnsureReady`, heartbeat every 30 s, TTL 90 s, max 6 h. Held through turn_waiting because the turn is still active. |
+  | `manual` | "Keep awake" for 4 h; renewable after it expires. |
+  | `checkpoint` / `prebuild` / `boot` | Internal. |
+  | `terminal` / `preview` | Reserved, not implemented this round. |
+
+- **Idle.** The controller ticks every `ReconcileInterval`:
+  - A `ready` machine with no active lease for `IdleSleepAfter` goes to checkpoint, then stop, then `sleeping`.
+  - Billing charges the `WindDown` (2 min) after each sleep.
+  - Defaults: 2m / 2m / 24h / 14d. Override with `TON618_MACHINE_IDLE_SLEEP` etc.
+- **Waking.** `Gate.EnsureReady`:
+  1. `billing.AdmitMachine` (credits, plan size, memory cap); on refusal return `ErrOutOfCredits`/`ErrCapacity`.
+  2. Start or recreate the instance; for hibernated or reclaimed machines restore the portable checkpoint.
+  3. Wait for node `machine-<id>` to connect.
+  4. Run boot hooks: refresh, then startup tasks.
+  5. Acquire the `agent_run` lease.
+  - Stages go to the transcript as `machine_status` StreamEvents: admission, scheduling, provisioning, waking, restoring, booting, setup, ready, failed.
+- **Reconciler.** Runs at boot and every 30 s:
+  - Compare DB state with provider `Inspect`/`List` and node connectivity.
+  - Machines stuck in transitional states past `BootTimeout` are retried or marked `error`.
+  - Orphan provider instances labelled `ton618.machine=<id>` with no live row are destroyed.
+- **Billing ticks.** Every minute, and on each transition out of an awake state, the controller calls `billing.RecordMachineUsage` for each awake machine. Idempotency key: `machine:<id>:<from-unix>`.
+
+## Interfaces (already in the foundation commit; implement, don't rename)
+
+| Package | Contract |
+|---|---|
+| `internal/machines` | `State`, `Size`/`Sizes`/`SizeByID`, `Machine`, `Instance`, `Lease`/`LeaseKind`, `Checkpoint`, `Policy`/`DefaultPolicy`, `Provider` + `Capabilities` + `CreateRequest` + `InstanceStatus` + `NativeSnapshotRef`, `Registry`, `Gate` + `TurnLease` + `NoopGate`, `EnvironmentSpec`… (`environment.go`), errors `ErrNotMachine`, `ErrCapacity`, `ErrOutOfCredits`, `ErrStaleGeneration`, `ErrStateConflict`, `ErrDeleted`, `NodeIDFor`. |
+| `internal/kv` | `Store`, `NewMemory`, `NewRedis`, `Open(ctx, url) (Store, warning)`. |
+| `internal/blobstore` | `Store`, `LocalFS`, `BlobKey`, `PutContent`. |
+| `internal/auth` | `Principal`, `Role`, `Scope`, `WithPrincipal`/`FromContext`, `Authenticator`, `NoopAuthenticator`, token prefixes `ton_sk_` (API key), `ton_nt_` (node), `ton_tt_` (turn). |
+| `internal/billing` | `Service` (`RecordMachineUsage`, `RecordModelUsage`, `AdmitMachine`, `AdmitModel`), `NoopService`, `MachineUsage`, `ModelUsage`, `Admission`. |
+| `internal/grants` | `Broker`, `Connector`, `Request`, `Credential`, `Account`, `NoopBroker`. |
+| `internal/telemetry` | `Sink` (`Event`, `Span`, `Metric`, `Gateway`, `Audit`), `NoopSink`, record types. |
+| `internal/node` | `NodeHub.SetAuthenticator(NodeAuthenticator)`, `SetFrameHandler(NodeFrameHandler)`, `Identity(nodeID)`, `Disconnect(nodeID)`. `RegisterPayload` gains `Token`, `Kind`, `MachineID`, `Generation`, `Version`. New frames: `node.metrics`, `node.event`, `node.credential`/`.result`, `node.read_file_abs`/`.result`. Payloads: `MetricsPayload`, `NodeEventPayload`, `CredentialRequestPayload`, `CredentialResultPayload`. |
+| `internal/turn` | `Coordinator.SetMachineGate(machines.Gate)`, `SetTurnTokenIssuer(TurnTokenIssuer)`, `SetTurnTracer(TurnTracer)`, `MachineGatewayURL`, `MachineServerURL`. For targets with `MachineID`, node resolution is deferred until `EnsureReady` returns. `resolveNode` no longer falls back to the default node for a non-empty id. |
+| `internal/protocol` | `RouteKindOfficial = "official"`, `ExecutionTarget.MachineID` (derived from `machines.target_id`). StreamEvent type `machine_status` uses `Status` (stage) and `Message`. |
+| `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`. |
+
+Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
+
+## Wiring owner (`cmd/ton618-server/main.go`)
+
+The foundation leaves main.go wiring to each workstream as small additive blocks, in this order after `jobManager`:
+1. `kvStore, warn := kv.Open(...)`
+2. telemetry sink (W6)
+3. `auth.Service` (W4) → `nodeHub.SetAuthenticator`, `api` middleware, `coordinator.SetTurnTokenIssuer`
+4. billing (W5)
+5. grants broker (W5)
+6. blob store
+7. machines registry and providers (W1 docker, W10 cloudflare)
+8. env service (W3)
+9. controller (W2) → `coordinator.SetMachineGate`, `nodeHub.SetFrameHandler` (W1 metrics/credential dispatch)
+10. `coordinator.SetTurnTracer` (W6)
+
+Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServer` through new fields on `api.Dependencies`; add, don't reorder.
+
+## REST API (all under `/api`, JSON, errors `{code,error,message}` via `writeError`)
+
+**Machines (W2)**
+- `GET /machines/config` → `MachinesConfig`.
+- `GET /machines` → `MachineDetail[]`; `?projectId=`.
+- `POST /machines` with `CreateMachineInput` → `MachineDetail` (async provisioning; follow via the `machine.updated` WS event).
+- `GET /machines/{id}` → `MachineDetail` (instances, checkpoints, leases, latest metrics).
+- `PATCH /machines/{id}` with `{name?, size?}`. A size change applies on the next boot.
+- `DELETE /machines/{id}`.
+- `POST /machines/{id}/wake`, `/sleep`, `/keep-awake` (`{hours?: 1..4}`), `DELETE /machines/{id}/keep-awake`.
+- `POST /machines/{id}/checkpoint` → `MachineCheckpoint` (W3 does the capture; W2 calls `checkpoint.Service`).
+- `POST /machines/{id}/restore` with `{checkpointId}`.
+- `GET /machines/{id}/events?limit=` (from telemetry), `GET /machines/{id}/metrics?range=1h` (W6 query API).
+
+**Devices and pairing (W1)**
+- `POST /devices/pair/start` (unauthenticated, rate-limited) with `{hostname, os, arch, name, kind}` → `{pairingId, code, pollSecret, expiresAt, approveUrl}`.
+- `POST /devices/pair/poll` with `{pairingId, pollSecret}` → `{status, nodeId?, token?}`. The token is returned once, on the first poll after approval.
+- `GET /devices/pairings` → `DevicePairing[]` (pending).
+- `POST /devices/pairings/{id}/approve` with `{name, access}`; `POST /devices/pairings/{id}/reject`.
+- `GET /devices` → `PairedDevice[]`.
+- `PATCH /devices/{nodeId}` with `{name?, access?}`; `DELETE /devices/{nodeId}` revokes it (and disconnects).
+
+**Environments and prebuilds (W3)**
+- `GET /projects/{id}/environment` → `Environment`. Creates a default from the project (repo URL + default branch) on first read.
+- `PUT /projects/{id}/environment` with `UpdateEnvironmentInput` → `Environment` (new version).
+- `GET /environments/{id}/versions` → `EnvironmentVersion[]`; `POST /environments/{id}/rollback` with `{version}`.
+- `POST /environments/{id}/sync-repo` re-reads `.ton618/setup.json` from the repo default branch.
+- `GET /environments/{id}/prebuilds` → `Prebuild[]`; `POST /environments/{id}/prebuilds` with `{test?: boolean}` → `Prebuild` (`test` = non-activating).
+- `GET /prebuilds/{id}` → `Prebuild` (with log).
+
+**Auth (W4)**
+- `GET /auth/whoami` → `WhoAmI`.
+- `GET /api-keys` → `ApiKey[]`; `POST /api-keys` with `CreateApiKeyInput` → `CreatedApiKey`; `DELETE /api-keys/{id}`.
+
+**Gateway (W4)** at the root, not under `/api`:
+- `/gateway/official/v1/{models,messages,chat/completions,responses}`. Bearer is `ton_sk_` (scope `gateway`) or `ton_tt_`. Upstream: `OfficialGateway.UpstreamURL`, defaulting to Magpie.
+- `/gateway/r/{routeId}/v1/*`. Bearer `ton_tt_` only. Proxies to the route's upstream (Magpie via the existing relay, or the BYOK `base_url` + key held server-side).
+- Both meter usage (`billing.RecordModelUsage` + `telemetry.Gateway`) and enforce rate limits through kv.
+- The existing `/gateway/v1/*` relay stays.
+
+**Billing (W5)**
+- `GET /billing/plans` → `BillingPlan[]`.
+- `GET /billing/account` → `BillingAccount`.
+- `GET /billing/ledger?limit=&before=` → `LedgerEntry[]`.
+- `GET /billing/usage?from=&to=&groupBy=` → `BillingUsageReport`.
+- `POST /billing/topup` with `TopUpInput` (admin) → `BillingAccount`.
+- `POST /billing/plan` with `ChangePlanInput` (admin) → `BillingAccount`.
+
+**Connectors and grants (W5)**
+- `GET /connectors` → `ConnectorInfo[]`; `POST /connectors/{id}/discover` → `ConnectorAccount[]`.
+- `GET /grants` → `PermissionGrant[]`; `POST /grants` with `CreateGrantInput`; `DELETE /grants/{id}`.
+- `POST /grants/check` with `{connector, resource, action, principalType, principalId}` → `{allowed, reason}`.
+
+**Admin (W6)** (`/api/admin/*`, requires `Principal.IsAdmin()`)
+- `GET /admin/overview?range=24h|7d|30d` → `AdminOverview`.
+- `GET /admin/machines` → `MachineDetail[]` across the workspace.
+- `GET /admin/machines/{id}/metrics?range=` → `MachineMetricsSeries`.
+- `GET /admin/events?type=&machineId=&threadId=&severity=&limit=&before=` → `TelemetryEvent[]`.
+- `GET /admin/runs?status=&limit=&before=` → `AdminRun[]`; `GET /admin/runs/{turnId}/trace` → `AdminTrace`.
+- `GET /admin/stability?range=` → `AdminStability`.
+- `GET /admin/gateway?limit=&before=&apiKeyId=` → `GatewayRequestLog[]`.
+- `GET /admin/audit?limit=&before=&action=` → `AuditLogEntry[]`.
+
+**WS workspace events:** `machine.updated` (`{machineId, machine?: MachineDetail}`), `machine.deleted`, `prebuild.updated`, `billing.updated`, `device.pairing`. They are already in the TS union and the zod list. Go broadcasts them through `realtime.Hub.BroadcastWorkspaceEvent`: add fields to `protocol.WorkspaceEvent` as `Machine any \`json:"machine,omitempty"\``, `MachineID`, `EnvironmentID`, `Prebuild any`, `Pairing any`.
+
+## TS client and query naming (W7–W9 add these to `packages/core`)
+
+- Client methods on `Ton618ApiClient`, one per route:
+  - machines: `getMachinesConfig`, `listMachines`, `createMachine`, `getMachine`, `updateMachine`, `deleteMachine`, `wakeMachine`, `sleepMachine`, `keepMachineAwake`, `cancelKeepAwake`, `checkpointMachine`, `restoreMachine`, `listMachineEvents`, `getMachineMetrics`;
+  - devices: `listDevices`, `listDevicePairings`, `approvePairing`, `rejectPairing`, `updateDevice`, `revokeDevice`;
+  - environments: `getProjectEnvironment`, `updateProjectEnvironment`, `listEnvironmentVersions`, `rollbackEnvironment`, `syncEnvironmentRepo`, `listPrebuilds`, `startPrebuild`, `getPrebuild`;
+  - auth: `whoami`, `listApiKeys`, `createApiKey`, `revokeApiKey`;
+  - billing: `listBillingPlans`, `getBillingAccount`, `listLedger`, `getBillingUsage`, `topUp`, `changePlan`;
+  - connectors: `listConnectors`, `discoverConnector`, `listGrants`, `createGrant`, `deleteGrant`, `checkGrant`;
+  - admin: `getAdminOverview`, `listAdminMachines`, `getAdminMachineMetrics`, `listAdminEvents`, `listAdminRuns`, `getAdminTrace`, `getAdminStability`, `listGatewayRequests`, `listAuditLog`.
+- **W7 owns** the client methods and query hooks for machines, devices, environments and api-keys (`packages/core/queries/machines.ts`, re-exported from `queries/index.ts`).
+- **W8 owns** billing, connectors/grants and admin (`packages/core/queries/admin.ts`).
+- **W9 (CLI) consumes** the same client methods. W9 therefore adds any it needs that W7/W8 haven't added yet, in the same file sections, with identical signatures. Duplicates are resolved at merge.
+- `applyWorkspaceEventToQueryClient` handles the new events: invalidate `["machines"]`, `["environments"]`, `["billing"]`, `["devices"]`.
+
+## CLI (W9)
+
+- `ton machines [list] | create [--name --project --size --provider] | show <id> | wake <id> | sleep <id> | keep-awake <id> [--hours N] | cancel-keep-awake <id> | checkpoint <id> | restore <id> <checkpointId> | delete <id> | events <id> | sizes`
+- `ton devices [list] | pairings | approve <code|id> [--name --shared] | reject <id> | revoke <nodeId>`
+- `ton env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
+- `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
+- `ton api-keys [list] | create <name> [--scope ...] | revoke <id>`
+- `ton grants [list] | create ... | delete <id> | check ...`, `ton connectors [list] | discover <id>`
+- `ton admin overview | runs | trace <turnId> | events | stability | gateway | audit`
+- Rules: `--json` prints the raw payload; text uses `renderTable`. ids resolve by prefix where the list is cheap.
+- Daemon CLI (W1, Go): `ton618-daemon pair --server http://… [--name --pool]` (interactive code, stores the token in `~/.ton618/daemon.json`), `ton618-daemon machine` (env-driven machine mode), `ton618-daemon credential get|store|erase` (git credential helper).
+
+## Base image (W1)
+
+- `deploy/machines/Dockerfile`:
+  - `FROM node:22-bookworm`, which is already cached locally. Docker Hub pulls currently fail on this Mac (EOF), so don't depend on new pulls.
+  - Adds git, curl, python3, sudo, a `user` account with passwordless sudo, the claude-code CLI (`npm i -g @anthropic-ai/claude-code`, cached npm OK), the `ton` CLI bundle, and `ton618-daemon` (linux/arm64 + amd64 build, `CGO_ENABLED=0`).
+  - Layout: `/workspace` (volume), `/opt/ton618/bin`, `/var/lib/ton618`. git `credential.helper` = `/opt/ton618/bin/ton618-daemon credential`.
+  - `ENTRYPOINT ["/opt/ton618/bin/ton618-daemon","machine"]`.
+- Build with `make machine-image`, tagged `ton618/machine:latest`.
+- `CLAUDE_CONFIG_DIR=/workspace/.ton618/claude` so session JSONL lives on the volume and goes into the portable checkpoint.
+
+## Portable checkpoint (W3)
+
+- Captured inside the machine by a script run through ExecStream: `/opt/ton618/bin/ton618-daemon checkpoint capture`.
+- It emits a tar stream of a manifest plus files. The server hashes them into `blobs/sha256/..` and writes `checkpoints/<machineId>/<checkpointId>.json`.
+- Contents, per git repo under `/workspace` (`find -maxdepth 3 -name .git`):
+  - HEAD, branch, and remote URL;
+  - a bundle of unpushed commits (`git bundle create - <upstream>..HEAD`, or the full branch if there is no upstream);
+  - staged and unstaged binary diffs;
+  - untracked non-ignored files of 2 MB or less (larger ones are listed as skipped).
+- Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and non-repo files under `/workspace/scratch` (≤ 2 MB each).
+- Skipped when `content_hash` is unchanged.
+- Restore is the reverse, on a fresh instance after clone/prebuild. A failed restore leaves the workspace untouched and marks the checkpoint failed in telemetry.
+
+## Testing rules (all workstreams)
+
+- Go tests use your own DB: `DATABASE_URL=postgres://bytedance@127.0.0.1:5432/ton618_test_machines_w<N>?sslmode=disable`. Create it first with `createdb -h 127.0.0.1 -U bytedance ton618_test_machines_w<N>`; skip if unreachable, as the existing tests do. Never use the `:5438/ton618` live DB.
+- Docker tests: label everything `ton618.test=w<N>`, cap memory at 512 MB, clean up in `t.Cleanup`, and gate behind `TON618_DOCKER_TESTS=1` so `go test ./...` stays fast.
+- TS: `bun run typecheck`, `bun test packages/core packages/views apps/cli`.
+- Smoke servers: port 8650+N, DB `ton618_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/ton618`, never `docker rm` containers you didn't create.
+- Commit on your branch (`feat/machines-w<N>-<slug>`) with conventional commits, ending with:
+  `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No `[TMates]` (GitHub repo).

@@ -4,3 +4,7 @@ export * from "./fleet";
 export * from "./models";
 export * from "./providers";
 export * from "./targets";
+export * from "./machines";
+export * from "./billing";
+export * from "./auth";
+export * from "./admin";

@@ -17,6 +17,24 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// NodeAuthenticator decides whether a daemon may register. It receives the upgrade request
+// (for Authorization / remote address) and the register payload, and returns the node id and
+// workspace the connection is bound to (it may override what the daemon claimed).
+type NodeAuthenticator func(r *http.Request, reg RegisterPayload) (NodeIdentity, error)
+
+// NodeIdentity is the authenticated identity of a daemon connection.
+type NodeIdentity struct {
+	NodeID      string
+	WorkspaceID string
+	Kind        string // daemon|device|pool|machine
+	MachineID   string
+	Generation  int64
+}
+
+// NodeFrameHandler receives unsolicited daemon → server frames (metrics, events, credential
+// requests). For request frames it returns the reply payload (or an error string).
+type NodeFrameHandler func(id NodeIdentity, frame Frame) (reply any, err error)
+
 // NodeHub manages the embedded local node and any connected RemoteDaemonNode tunnels.
 type NodeHub struct {
 	mu           sync.RWMutex
@@ -25,6 +43,41 @@ type NodeHub struct {
 	upgrader     websocket.Upgrader
 	defaultWSID  string
 	onNodeChange func(info protocol.NodeInfo)
+	authn        NodeAuthenticator
+	frameHandler NodeFrameHandler
+	identities   map[string]NodeIdentity
+}
+
+// SetAuthenticator installs daemon registration auth (nil = accept as before).
+func (h *NodeHub) SetAuthenticator(a NodeAuthenticator) {
+	h.mu.Lock()
+	h.authn = a
+	h.mu.Unlock()
+}
+
+// SetFrameHandler installs the handler for unsolicited daemon frames.
+func (h *NodeHub) SetFrameHandler(fh NodeFrameHandler) {
+	h.mu.Lock()
+	h.frameHandler = fh
+	h.mu.Unlock()
+}
+
+// Identity returns the authenticated identity of a connected node.
+func (h *NodeHub) Identity(nodeID string) (NodeIdentity, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	id, ok := h.identities[nodeID]
+	return id, ok
+}
+
+// Disconnect closes a connected daemon node (token revoked, machine stopped).
+func (h *NodeHub) Disconnect(nodeID string) {
+	h.mu.RLock()
+	rt := h.nodes[nodeID]
+	h.mu.RUnlock()
+	if remote, ok := rt.(*RemoteDaemonNode); ok {
+		_ = remote.Close()
+	}
 }
 
 // NewNodeHub creates an empty NodeHub.
@@ -34,6 +87,7 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 	}
 	return &NodeHub{
 		nodes:        make(map[string]NodeRuntime),
+		identities:   make(map[string]NodeIdentity),
 		defaultWSID:  defaultWorkspaceID,
 		onNodeChange: onNodeChange,
 		upgrader: websocket.Upgrader{
@@ -137,6 +191,23 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if wsID == "" {
 		wsID = h.defaultWSID
 	}
+	identity := NodeIdentity{NodeID: nodeID, WorkspaceID: wsID, Kind: strings.TrimSpace(reg.Kind)}
+	if identity.Kind == "" {
+		identity.Kind = "daemon"
+	}
+	h.mu.RLock()
+	authn := h.authn
+	h.mu.RUnlock()
+	if authn != nil {
+		authed, authErr := authn(r, reg)
+		if authErr != nil {
+			_ = conn.WriteJSON(Frame{ID: regFrame.ID, Type: FrameError, Error: "unauthorized: " + authErr.Error()})
+			_ = conn.Close()
+			return
+		}
+		identity = authed
+		nodeID, wsID = authed.NodeID, authed.WorkspaceID
+	}
 	name := strings.TrimSpace(reg.Name)
 	if name == "" {
 		name = reg.Hostname
@@ -177,6 +248,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		if cur, ok := h.nodes[disconnectedID]; ok && cur == remote {
 			delete(h.nodes, disconnectedID)
+			delete(h.identities, disconnectedID)
 		}
 		h.mu.Unlock()
 
@@ -187,6 +259,16 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 
+	remote.setFrameHandler(func(f Frame) (any, error) {
+		h.mu.RLock()
+		fh := h.frameHandler
+		h.mu.RUnlock()
+		if fh == nil {
+			return nil, errors.New("no handler for " + f.Type)
+		}
+		return fh(identity, f)
+	})
+
 	h.mu.Lock()
 	var replaced *RemoteDaemonNode
 	if prev, ok := h.nodes[nodeID]; ok {
@@ -195,6 +277,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.nodes[nodeID] = remote
+	h.identities[nodeID] = identity
 	h.mu.Unlock()
 
 	if replaced != nil {

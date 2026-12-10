@@ -625,6 +625,27 @@ function reduceThreadEventInner(
   event: StreamEvent,
 ): ThreadStreamState {
   switch (event.type) {
+    case "machine_status": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      const { machineStatus: _prevStatus, ...rest } = existingTurn;
+      const done = event.status === "ready";
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: done
+            ? rest
+            : {
+                ...rest,
+                machineStatus: { stage: event.status, message: event.message },
+              },
+        },
+      };
+    }
     case "turn_waiting": {
       const existingTurn = prev.turnsById[event.turnId];
       if (!existingTurn) {

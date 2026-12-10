@@ -56,7 +56,7 @@ func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.Execution
 }
 
 func codexRouteProviderArgs(req TurnRequest) []string {
-	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK {
+	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK && req.RouteKind != protocol.RouteKindOfficial {
 		return nil
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(req.RouteMeta.BaseURL), "/")
@@ -1034,15 +1034,15 @@ func (t *codexAppServerTurn) handleItemStarted(params json.RawMessage) {
 func (t *codexAppServerTurn) handleItemCompleted(params json.RawMessage) {
 	var p struct {
 		Item struct {
-			ID               string         `json:"id"`
-			Type             string         `json:"type"`
-			Text             string         `json:"text"`
-			Status           string         `json:"status"`
-			AggregatedOutput string         `json:"aggregatedOutput"`
-			Output           any            `json:"output"`
-			Result           any            `json:"result"`
-			Error            any            `json:"error"`
-			ExitCode         *int           `json:"exitCode"`
+			ID               string `json:"id"`
+			Type             string `json:"type"`
+			Text             string `json:"text"`
+			Status           string `json:"status"`
+			AggregatedOutput string `json:"aggregatedOutput"`
+			Output           any    `json:"output"`
+			Result           any    `json:"result"`
+			Error            any    `json:"error"`
+			ExitCode         *int   `json:"exitCode"`
 			Changes          []struct {
 				Path string `json:"path"`
 				Kind string `json:"kind"`
@@ -1559,11 +1559,11 @@ type codexExecTurn struct {
 	cancelCtx context.CancelFunc
 	stderr    *cappedBuffer
 
-	sessionID  string
-	finalText  strings.Builder
-	started    map[string]bool
-	usage      *protocol.TurnUsage
-	errCode    string
+	sessionID   string
+	finalText   strings.Builder
+	started     map[string]bool
+	usage       *protocol.TurnUsage
+	errCode     string
 	errMessage  string
 	cancelled   atomic.Bool
 	cleanupImgs func()

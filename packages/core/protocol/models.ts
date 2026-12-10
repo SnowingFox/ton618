@@ -1,6 +1,11 @@
 import type { EffortLevel, HarnessId } from "./blocks";
 
-export type ModelRouteKind = "subscription" | "magpie" | "byok" | "builtin";
+export type ModelRouteKind =
+  | "subscription"
+  | "magpie"
+  | "byok"
+  | "builtin"
+  | "official";
 
 export interface ModelPricing {
   inputPer1M?: number;

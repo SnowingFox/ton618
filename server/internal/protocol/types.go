@@ -285,8 +285,8 @@ type ChatBlock struct {
 	SteerID        string           `json:"steerId,omitempty"`
 	MergedSteerIDs []string         `json:"mergedSteerIds,omitempty"`
 	Text           string           `json:"text,omitempty"`
-	SteerText   string           `json:"steerText,omitempty"`
-	Attachments []TurnAttachment `json:"attachments,omitempty"`
+	SteerText      string           `json:"steerText,omitempty"`
+	Attachments    []TurnAttachment `json:"attachments,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`
@@ -347,8 +347,8 @@ type StreamEvent struct {
 	SteerText      string           `json:"steerText,omitempty"`
 	SteerID        string           `json:"steerId,omitempty"`
 	MergedSteerIDs []string         `json:"mergedSteerIds,omitempty"`
-	Attachments []TurnAttachment `json:"attachments,omitempty"`
-	TS          string           `json:"ts,omitempty"`
+	Attachments    []TurnAttachment `json:"attachments,omitempty"`
+	TS             string           `json:"ts,omitempty"`
 
 	// thread_rewound
 	RemovedTurnIDs []string `json:"removedTurnIds,omitempty"`
@@ -485,7 +485,13 @@ type WorkspaceEvent struct {
 	Cwd       string       `json:"cwd,omitempty"`
 	Head      *GitHeadInfo `json:"head,omitempty"`
 	ThreadIDs []string     `json:"threadIds,omitempty"`
-	TS        string       `json:"ts,omitempty"`
+	// Machines round: machine.updated|deleted, prebuild.updated, billing.updated, device.pairing.
+	MachineID     string `json:"machineId,omitempty"`
+	Machine       any    `json:"machine,omitempty"`
+	EnvironmentID string `json:"environmentId,omitempty"`
+	Prebuild      any    `json:"prebuild,omitempty"`
+	Pairing       any    `json:"pairing,omitempty"`
+	TS            string `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -496,6 +502,9 @@ const (
 	RouteKindMagpie       ModelRouteKind = "magpie"
 	RouteKindBYOK         ModelRouteKind = "byok"
 	RouteKindBuiltin      ModelRouteKind = "builtin"
+	// RouteKindOfficial is the ton618 official gateway (/gateway/official/v1), billed with
+	// workspace credits; upstream is Magpie locally, a managed provider pool in production.
+	RouteKindOfficial ModelRouteKind = "official"
 )
 
 // ModelPricing matches @ton618/core/protocol ModelPricing (USD per 1M tokens).
@@ -683,8 +692,11 @@ type ExecutionTarget struct {
 	LastProbedAt string              `json:"lastProbedAt,omitempty"`
 	Error        string              `json:"error,omitempty"`
 	IsDefault    bool                `json:"isDefault,omitempty"`
-	CreatedAt    string              `json:"createdAt"`
-	UpdatedAt    string              `json:"updatedAt"`
+	// MachineID is set when this target is the execution target of a managed cloud machine
+	// (derived from machines.target_id; not stored on the target row).
+	MachineID string `json:"machineId,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
 }
 
 // HarnessMapToSlice converts a harness probe map into canonical ordered slice form.
