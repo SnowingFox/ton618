@@ -114,6 +114,13 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 // ChatImageHint tells agents the chat renders local images written as Markdown image links.
 const ChatImageHint = "- Show images in chat: write `![alt](/abs/path.png)` (or a path relative to your cwd) in your reply and Ton618 renders the file inline (png/jpg/gif/webp/svg, up to 20 MB); no upload needed."
 
+// CommitCoAuthorTrailer is the co-author trailer every agent commit made through Ton618 carries,
+// so commits from Ton618 runs are identifiable in any repository.
+const CommitCoAuthorTrailer = "Co-Authored-By: Ton618 <noreply@ton618.dev>"
+
+// CommitAttributionNote is appended to every agent turn's system instructions.
+const CommitAttributionNote = "## Commit attribution\nWhen you create a git commit, end the message with this trailer line (keep any other trailers you already add):\n`" + CommitCoAuthorTrailer + "`"
+
 // BuildWorkspaceCLIBrief generates a concise (<=10 lines) Ton618 workspace, worktree,
 // and `ton` CLI brief injected into non-Captain threads so any session can manage branches,
 // worktrees, and workspace state without bloating normal coding prompts.

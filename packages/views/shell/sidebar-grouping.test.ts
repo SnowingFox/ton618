@@ -6,6 +6,7 @@ import {
   computeProjectMove,
   groupSidebarThreads,
   groupThreadsByBranch,
+  isLinkedWorktree,
   sortProjectsStable,
 } from "./sidebar-grouping";
 
@@ -367,5 +368,14 @@ describe("No Project group", () => {
     expect(group.branches).toHaveLength(1);
     expect(group.branches[0]!.branch).toBeNull();
     expect(group.branches[0]!.threads.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("isLinkedWorktree", () => {
+  test("treats a worktreePath equal to the project checkout as the main checkout", () => {
+    expect(isLinkedWorktree({ worktreePath: "/repo" }, "/repo/")).toBe(false);
+    expect(isLinkedWorktree({ worktreePath: "" }, "/repo")).toBe(false);
+    expect(isLinkedWorktree({ worktreePath: "/wt/feat-a" }, "/repo")).toBe(true);
+    expect(isLinkedWorktree({ worktreePath: "/wt/feat-a" }, undefined)).toBe(true);
   });
 });

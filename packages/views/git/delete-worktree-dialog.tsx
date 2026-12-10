@@ -51,12 +51,14 @@ export function DeleteWorktreeDialog({
   const [deleteBranch, setDeleteBranch] = React.useState(false);
   const [force, setForce] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [isMainCheckout, setIsMainCheckout] = React.useState(false);
 
   React.useEffect(() => {
     if (open) {
       setDeleteBranch(false);
       setForce(false);
       setErrorMessage(null);
+      setIsMainCheckout(false);
     }
   }, [open, worktree?.path]);
 
@@ -84,6 +86,15 @@ export function DeleteWorktreeDialog({
           onDeleted?.(worktree);
         },
         onError: (err) => {
+          const code = (err as { code?: string }).code;
+          if (code === "main_worktree") {
+            setIsMainCheckout(true);
+            setForce(false);
+            setErrorMessage(
+              "This is the repository's main checkout, not a linked worktree, so it can't be removed.",
+            );
+            return;
+          }
           const msg = err.message || "Failed to remove worktree";
           setErrorMessage(msg);
           if (/modified|untracked|dirty|contains|force/i.test(msg)) {
@@ -195,7 +206,11 @@ export function DeleteWorktreeDialog({
             variant="destructive"
             size="sm"
             onClick={handleConfirm}
-            disabled={removeWorktree.isPending || (!force && hasRunningThread)}
+            disabled={
+              isMainCheckout ||
+              removeWorktree.isPending ||
+              (!force && hasRunningThread)
+            }
           >
             <Trash2 className="size-3.5" />
             <span>

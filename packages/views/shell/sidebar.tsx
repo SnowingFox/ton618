@@ -94,6 +94,7 @@ import { SectionErrorBoundary } from "./route-error-boundary";
 import {
   computeProjectMove,
   groupSidebarThreads,
+  isLinkedWorktree,
   type SidebarBranchGroup,
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
@@ -302,6 +303,8 @@ interface SidebarBranchSectionProps {
   onDelete: (thread: Thread) => void;
   onNewThreadOnBranch?: (branchName: string) => void;
   onRemoveWorktree?: (worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
+  /** The project's main checkout; a thread "worktree" equal to it is not removable. */
+  projectCwd?: string | null;
 }
 
 /** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
@@ -315,6 +318,7 @@ function SidebarBranchSection({
   onDelete,
   onNewThreadOnBranch,
   onRemoveWorktree,
+  projectCwd,
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const name = branch.branch ?? "";
@@ -323,8 +327,11 @@ function SidebarBranchSection({
     (t) => activePathname === `/threads/${t.id}`,
   );
   const worktreePath = React.useMemo(
-    () => branch.threads.find((t) => Boolean(t.worktreePath?.trim()))?.worktreePath?.trim(),
-    [branch.threads],
+    () =>
+      branch.threads
+        .find((t) => isLinkedWorktree(t, projectCwd))
+        ?.worktreePath?.trim(),
+    [branch.threads, projectCwd],
   );
   const hasRunning = branch.threads.some((t) => t.status === "running");
 
@@ -679,6 +686,7 @@ function SidebarProjectGroupSection({
                         onRemoveWorktree(group.project!, wtPath, bName, count, running)
                     : undefined
                 }
+                projectCwd={group.project?.cwd}
               />
             ),
           )}
