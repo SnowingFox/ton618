@@ -371,6 +371,9 @@ func (t *openCodeACPTurn) Wait() (*TurnOutcome, error) {
 	return t.outcome, nil
 }
 
+// runPrompt drives the turn. There is no turn_waiting signal for OpenCode: `session/prompt`
+// only returns after the task tool's subagent sessions finish (they run synchronously inside
+// the prompt), so the main agent is never idle while tracked background work is still running.
 func (t *openCodeACPTurn) runPrompt() {
 	defer close(t.doneCh)
 	defer t.cancelTurn()
