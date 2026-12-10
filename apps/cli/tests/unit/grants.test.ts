@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConnectorInfo, PermissionGrant } from '@ton618/core/protocol';
-import { runCli } from '../../src/cli/app';
+import { buildCli, runCli } from '../../src/cli/app';
+import { createTonCommandRuntime } from '../../src/runtime';
 import { ALL_MACHINES, MACHINE_A, apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
@@ -77,8 +78,10 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
   if (method === 'GET' && path === '/api/threads') {
     return { body: [{ id: THREAD, title: 'Build API', status: 'idle' }] };
   }
-  if (method === 'GET' && path === '/api/connectors') return { body: connectors };
-  if (method === 'POST' && path === '/api/connectors/github/discover') return { body: connectors[0]!.accounts };
+  if (method === 'GET' && path === '/api/permissions/connectors') return { body: connectors };
+  if (method === 'POST' && path === '/api/permissions/connectors/github/discover') {
+    return { body: connectors[0]!.accounts };
+  }
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
 };
 
@@ -194,34 +197,40 @@ describe('ton grants', () => {
   });
 });
 
-describe('ton connectors', () => {
-  test('list shows connectors and their accounts', async () => {
-    const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('connectors'), '/repo', runtime)).toBe(0);
+describe('ton grants connectors / discover', () => {
+  test('connectors shows connectors and their accounts', async () => {
+    const { runtime, output, requests } = createTestRuntime(handler);
+    expect(await runCli(ton('grants', 'connectors'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'GET', path: '/api/permissions/connectors' });
     const text = plain(output.stdout);
     expect(text).toMatch(/github\s+GitHub\s+repo:owner\/name\s+1/);
     expect(text).toMatch(/lark\s+Lark\s+chat:<id>\s+0/);
     expect(text).toMatch(/acct-gh-1\s+github\s+acme-bot\s+gh_cli\s+connected\s+repo\s+1h ago/);
 
     output.stdout = '';
-    expect(await runCli(ton('connectors', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(ton('grants', 'connectors', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(connectors);
   });
 
   test('discover posts to the connector and lists accounts', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
-    expect(await runCli(ton('connectors', 'discover', 'github'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/connectors/github/discover' });
+    expect(await runCli(ton('grants', 'discover', 'github'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/permissions/connectors/github/discover' });
     expect(plain(output.stdout)).toContain('Discovered github accounts (1):');
 
     output.stderr = '';
-    expect(await runCli(ton('connectors', 'discover'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton connectors discover <connectorId>');
+    expect(await runCli(ton('grants', 'discover'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Usage: ton grants discover <connectorId>');
   });
 
   test('an unknown connector gets a 404 hint', async () => {
     const { runtime, output } = createTestRuntime(() => apiError(404, 'not_found', 'unknown connector'));
-    expect(await runCli(ton('connectors', 'discover', 'gitlab'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Connector "gitlab" not found: unknown connector. Run `ton connectors list`');
+    expect(await runCli(ton('grants', 'discover', 'gitlab'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Connector "gitlab" not found: unknown connector. Run `ton grants connectors`');
+  });
+
+  test('top-level `ton connectors` is left to the bot connectors', () => {
+    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    expect(cli.commands.some((c) => c.name === 'connectors' || c.aliasNames.includes('connectors'))).toBe(false);
   });
 });
