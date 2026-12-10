@@ -213,6 +213,41 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 	return out, rows.Err()
 }
 
+// ListThreadIDsInDir returns ids of non-archived threads on targetID whose effective working
+// directory (worktree_path when set, else cwd) is dir or lies inside it. No row cap: callers
+// use it for safety checks (worktree in use) where missing a thread would be a bug.
+func (d *DB) ListThreadIDsInDir(ctx context.Context, workspaceID, targetID, dir string) ([]string, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	dir = strings.TrimRight(strings.TrimSpace(dir), "/")
+	if dir == "" || strings.TrimSpace(targetID) == "" {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT id FROM (
+			SELECT id, rtrim(CASE WHEN btrim(worktree_path) <> '' THEN btrim(worktree_path) ELSE btrim(cwd) END, '/') AS eff
+			FROM threads
+			WHERE workspace_id = $1 AND target_id = $2 AND archived = FALSE
+		) t
+		WHERE eff = $3 OR left(eff, length($3) + 1) = $3 || '/'
+		ORDER BY id
+	`, workspaceID, targetID, dir)
+	if err != nil {
+		return nil, fmt.Errorf("list threads in dir: %w", err)
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan thread id: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
 	if t.PermissionMode == "" {
 		t.PermissionMode = "bypassPermissions"

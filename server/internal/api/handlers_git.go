@@ -11,13 +11,14 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 // errNodeOffline means the node hosting a target is not connected. It is never papered over
 // by running the command somewhere else.
-var errNodeOffline = errors.New("host node is offline")
+var errNodeOffline = node.ErrNodeUnavailable
 
 // execTargetFor resolves a persisted target to its live ExecutionTarget on its own node.
 func (s *Server) execTargetFor(ctx context.Context, targetID string) (protocol.ExecutionTarget, target.ExecutionTarget, error) {
@@ -28,9 +29,9 @@ func (s *Server) execTargetFor(ctx context.Context, targetID string) (protocol.E
 	if err != nil {
 		return protocol.ExecutionTarget{}, nil, err
 	}
-	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
-	if !ok {
-		return tgtCfg, nil, errNodeOffline
+	rt, err := node.ResolveTargetNode(s.nodeLookup(), tgtCfg)
+	if err != nil {
+		return tgtCfg, nil, err
 	}
 	execTarget, err := rt.Target(tgtCfg)
 	if err != nil {
@@ -45,7 +46,7 @@ func writeTargetResolveError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 	case errors.Is(err, errNodeOffline):
-		writeError(w, http.StatusServiceUnavailable, "node_offline", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 	default:
 		writeError(w, http.StatusBadRequest, "target_error", err.Error())
 	}
@@ -218,17 +219,14 @@ func (s *Server) threadsRunningIn(ctx context.Context, targetID, dir string) []s
 	if s.coordinator == nil {
 		return nil
 	}
-	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: s.workspaceID, TargetID: targetID, Limit: 500})
+	ids, err := s.db.ListThreadIDsInDir(ctx, s.workspaceID, targetID, path.Clean(strings.TrimSpace(dir)))
 	if err != nil {
 		return nil
 	}
 	var out []string
-	for _, t := range threads {
-		if !s.coordinator.IsTurnActive(t.ID) {
-			continue
-		}
-		if pathWithin(threadEffectiveCwd(t, ""), dir) {
-			out = append(out, t.ID)
+	for _, id := range ids {
+		if s.coordinator.IsTurnActive(id) {
+			out = append(out, id)
 		}
 	}
 	return out
@@ -490,7 +488,7 @@ func (s *Server) validateThreadRepoint(ctx context.Context, t protocol.Thread, c
 	_, execTarget, err := s.execTargetFor(ctx, t.TargetID)
 	if err != nil {
 		if errors.Is(err, errNodeOffline) {
-			return t, http.StatusServiceUnavailable, "node_offline", err.Error()
+			return t, http.StatusServiceUnavailable, "node_unavailable", err.Error()
 		}
 		return t, http.StatusBadRequest, "target_error", err.Error()
 	}

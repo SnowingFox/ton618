@@ -1,0 +1,78 @@
+package node_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+type stubRuntime struct {
+	node.NodeRuntime
+	info protocol.NodeInfo
+}
+
+func (s stubRuntime) Info() protocol.NodeInfo { return s.info }
+
+type stubLookup struct {
+	nodes map[string]node.NodeRuntime
+	def   node.NodeRuntime
+}
+
+func (l stubLookup) GetNode(id string) (node.NodeRuntime, bool) {
+	rt, ok := l.nodes[id]
+	return rt, ok
+}
+
+func (l stubLookup) DefaultNode() (node.NodeRuntime, bool) { return l.def, l.def != nil }
+
+func TestResolveTargetNodeNeverFallsBackForUnknownNode(t *testing.T) {
+	embedded := stubRuntime{info: protocol.NodeInfo{ID: "local-node", Embedded: true}}
+	daemon := stubRuntime{info: protocol.NodeInfo{ID: "devbox-1"}}
+	withEmbedded := stubLookup{nodes: map[string]node.NodeRuntime{"local-node": embedded, "devbox-1": daemon}, def: embedded}
+	daemonOnly := stubLookup{nodes: map[string]node.NodeRuntime{"devbox-1": daemon}, def: daemon}
+
+	cases := []struct {
+		name    string
+		lookup  node.NodeLookup
+		tgt     protocol.ExecutionTarget
+		wantID  string
+		wantErr bool
+	}{
+		{"known node", withEmbedded, protocol.ExecutionTarget{NodeID: "devbox-1", Kind: protocol.TargetKindLocal}, "devbox-1", false},
+		{"unknown node is unavailable", withEmbedded, protocol.ExecutionTarget{NodeID: "gone", Kind: protocol.TargetKindLocal}, "", true},
+		{"unknown node for ssh is unavailable", withEmbedded, protocol.ExecutionTarget{NodeID: "gone", Kind: protocol.TargetKindSSH}, "", true},
+		{"empty local -> embedded", withEmbedded, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "local-node", false},
+		{"empty local without embedded is unavailable", daemonOnly, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "", true},
+		{"empty ssh -> server default node", daemonOnly, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "devbox-1", false},
+		{"empty docker -> embedded", withEmbedded, protocol.ExecutionTarget{Kind: protocol.TargetKindDocker}, "local-node", false},
+		{"no nodes at all", stubLookup{}, protocol.ExecutionTarget{Kind: protocol.TargetKindSSH}, "", true},
+		{"nil hub", nil, protocol.ExecutionTarget{Kind: protocol.TargetKindLocal}, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, err := node.ResolveTargetNode(tc.lookup, tc.tgt)
+			if tc.wantErr {
+				if !errors.Is(err, node.ErrNodeUnavailable) {
+					t.Fatalf("want ErrNodeUnavailable, got rt=%v err=%v", rt, err)
+				}
+				return
+			}
+			if err != nil || rt.Info().ID != tc.wantID {
+				t.Fatalf("want node %q, got rt=%v err=%v", tc.wantID, rt, err)
+			}
+		})
+	}
+}
+
+func TestResolveNodeExplicitID(t *testing.T) {
+	embedded := stubRuntime{info: protocol.NodeInfo{ID: "local-node", Embedded: true}}
+	l := stubLookup{nodes: map[string]node.NodeRuntime{"local-node": embedded}, def: embedded}
+	if rt, err := node.ResolveNode(l, ""); err != nil || rt.Info().ID != "local-node" {
+		t.Fatalf("empty id should be the default node: %v %v", rt, err)
+	}
+	if _, err := node.ResolveNode(l, "nope"); !errors.Is(err, node.ErrNodeUnavailable) {
+		t.Fatalf("unknown id must not fall back: %v", err)
+	}
+}

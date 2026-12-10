@@ -2,6 +2,8 @@ package node
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -202,4 +204,53 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if h.onNodeChange != nil {
 		h.onNodeChange(info)
 	}
+}
+
+// ErrNodeUnavailable means the node a target (or request) names is not connected. Callers
+// surface it as 503 node_unavailable; they never run the command on another node instead.
+var ErrNodeUnavailable = errors.New("node unavailable")
+
+// NodeLookup is the read side of NodeHub that resolution needs (fakeable in tests).
+type NodeLookup interface {
+	GetNode(id string) (NodeRuntime, bool)
+	DefaultNode() (NodeRuntime, bool)
+}
+
+// ResolveNode returns the runtime for nodeID. An empty id means "the server's default node"
+// (embedded first); a non-empty id that isn't connected is ErrNodeUnavailable, never a fallback.
+func ResolveNode(r NodeLookup, nodeID string) (NodeRuntime, error) {
+	if r == nil {
+		return nil, fmt.Errorf("%w: no node hub", ErrNodeUnavailable)
+	}
+	if id := strings.TrimSpace(nodeID); id != "" {
+		if rt, ok := r.GetNode(id); ok {
+			return rt, nil
+		}
+		return nil, fmt.Errorf("%w: node %q is not connected", ErrNodeUnavailable, id)
+	}
+	if rt, ok := r.DefaultNode(); ok {
+		return rt, nil
+	}
+	return nil, fmt.Errorf("%w: no node is connected", ErrNodeUnavailable)
+}
+
+// ResolveTargetNode returns the node hosting target tgt.
+//
+//   - NodeID set: exactly that node, or ErrNodeUnavailable (no silent local fallback).
+//   - NodeID empty, kind local: the embedded local node only. A local target never lands on
+//     some daemon's machine just because the embedded node is disabled.
+//   - NodeID empty, kind ssh/docker: the default node. The server process acts as the
+//     control machine and runs ssh/docker itself.
+func ResolveTargetNode(r NodeLookup, tgt protocol.ExecutionTarget) (NodeRuntime, error) {
+	if strings.TrimSpace(tgt.NodeID) != "" {
+		return ResolveNode(r, tgt.NodeID)
+	}
+	rt, err := ResolveNode(r, "")
+	if err != nil {
+		return nil, err
+	}
+	if (tgt.Kind == protocol.TargetKindLocal || tgt.Kind == "") && !rt.Info().Embedded {
+		return nil, fmt.Errorf("%w: local target %q has no node and no embedded local node is running", ErrNodeUnavailable, tgt.ID)
+	}
+	return rt, nil
 }

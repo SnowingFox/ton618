@@ -39,7 +39,7 @@ func (s *Server) handleInstallTargetHarness(w http.ResponseWriter, r *http.Reque
 		case strings.Contains(err.Error(), "unsupported harness"):
 			writeError(w, http.StatusBadRequest, "unsupported_harness", err.Error())
 		case strings.Contains(err.Error(), "offline"):
-			writeError(w, http.StatusServiceUnavailable, "node_offline", err.Error())
+			writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, "install_start_failed", err.Error())
 		}
@@ -67,7 +67,7 @@ func (s *Server) handleProvisionCloudDevbox(w http.ResponseWriter, r *http.Reque
 	job, err := s.jobs.StartCloudDevboxProvision(r.Context(), in.Name, in.Image, in.RepoURL, in.Branch)
 	if err != nil {
 		if strings.Contains(err.Error(), "no online host node") {
-			writeError(w, http.StatusServiceUnavailable, "node_offline", err.Error())
+			writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "provision_failed", err.Error())

@@ -42,7 +42,7 @@ func (s *Server) resolveProjectTarget(ctx context.Context, projectID string) (pr
 	if err != nil {
 		return proj, nil, fmt.Errorf("target not found: %w", err)
 	}
-	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
+	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
 		return proj, nil, fmt.Errorf("host node is offline")
 	}
@@ -359,9 +359,9 @@ func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "target not found")
 		return
 	}
-	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
+	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "node_offline", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)

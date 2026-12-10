@@ -72,7 +72,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var execTarget target.ExecutionTarget
 	if tgtCfg, err := s.db.GetTarget(ctx, targetID); err == nil {
-		if rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID); ok {
+		if rt, ok := s.resolveTargetNode(tgtCfg); ok {
 			if built, buildErr := rt.Target(tgtCfg); buildErr == nil {
 				execTarget = built
 			}

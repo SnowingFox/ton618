@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -195,6 +197,42 @@ func TestGitAndThreadWorktreeEndpoints(t *testing.T) {
 			if ft.ThreadID == thr.ID && (ft.Cwd != repo || ft.TargetID != db.DefaultLocalTargetID) {
 				t.Fatalf("fleet entry lacks location: %+v", ft)
 			}
+		}
+	}
+}
+
+// A target pinned to a node that isn't connected must answer 503 node_unavailable instead of
+// silently running git on the server's own machine.
+func TestUnknownNodeTargetIsUnavailable(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+
+	nodeID := "gone-" + uuid.NewString()[:8]
+	if _, err := store.UpsertNode(ctx, protocol.NodeInfo{ID: nodeID, WorkspaceID: db.DefaultWorkspaceID, Name: nodeID, Status: protocol.NodeStatusOffline}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteNode(context.Background(), nodeID) })
+	tgt, err := store.CreateTarget(ctx, protocol.ExecutionTarget{
+		WorkspaceID: db.DefaultWorkspaceID, NodeID: nodeID, Name: "orphan " + nodeID,
+		Kind: protocol.TargetKindLocal, DefaultCwd: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteTarget(context.Background(), tgt.ID) })
+
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", t.TempDir()))
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: hub})
+
+	for _, url := range []string{
+		"/api/targets/" + tgt.ID + "/head?cwd=" + tgt.DefaultCwd,
+		"/api/targets/" + tgt.ID + "/worktrees?cwd=" + tgt.DefaultCwd,
+	} {
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "node_unavailable") {
+			t.Fatalf("%s: want 503 node_unavailable, got %d %s", url, rec.Code, rec.Body.String())
 		}
 	}
 }
