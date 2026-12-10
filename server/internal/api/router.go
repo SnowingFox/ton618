@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
@@ -61,6 +62,9 @@ type Server struct {
 	grants    grants.Broker
 	pairing   *pairingState
 	metrics   *metricsCache
+	// Machines round (W5): billing ledger and permission grants.
+	ledger     *billing.Ledger
+	grantStore *grants.Store
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -80,6 +84,13 @@ type Dependencies struct {
 	Auth      auth.Authenticator
 	Telemetry telemetry.Sink
 	Grants    grants.Broker
+
+	// Machines round (W5). Billing meters and admits (gateway, machine gate); Ledger is the
+	// same service with the admin operations behind /api/billing. Grants brokers credentials;
+	// GrantStore backs /api/permissions/connectors and /api/grants.
+	Billing    billing.Service
+	Ledger     *billing.Ledger
+	GrantStore *grants.Store
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -103,6 +114,8 @@ func NewServer(deps Dependencies) *Server {
 		grants:      deps.Grants,
 		pairing:     newPairingState(),
 		metrics:     newMetricsCache(),
+		ledger:      deps.Ledger,
+		grantStore:  deps.GrantStore,
 	}
 	if s.auth == nil {
 		s.auth = auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}
@@ -351,6 +364,22 @@ func (s *Server) Router() http.Handler {
 		api.Get("/mcp-servers", s.handleListMCPServers)
 		api.Post("/mcp-servers", s.handleCreateMCPServer)
 		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
+
+		// Billing (W5)
+		api.Get("/billing/plans", s.handleListBillingPlans)
+		api.Get("/billing/account", s.handleGetBillingAccount)
+		api.Get("/billing/ledger", s.handleListBillingLedger)
+		api.Get("/billing/usage", s.handleGetBillingUsage)
+		api.Post("/billing/topup", s.handleBillingTopUp)
+		api.Post("/billing/plan", s.handleChangeBillingPlan)
+
+		// Permission connectors & grants (W5)
+		api.Get("/permissions/connectors", s.handleListPermissionConnectors)
+		api.Post("/permissions/connectors/{id}/discover", s.handleDiscoverPermissionConnector)
+		api.Get("/grants", s.handleListGrants)
+		api.Post("/grants", s.handleCreateGrant)
+		api.Post("/grants/check", s.handleCheckGrant)
+		api.Delete("/grants/{id}", s.handleDeleteGrant)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).
