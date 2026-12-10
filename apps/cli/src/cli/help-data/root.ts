@@ -46,4 +46,6 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
   ['ton help targets', 'Show execution targets, git inspection, and projects'],
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],
+  ['ton help connectors', 'Show Lark/GitHub connectors and how bots reply to external conversations'],
+  ['ton agent-context', 'Print every command, flag, and description as JSON (for agents)'],
 ];
