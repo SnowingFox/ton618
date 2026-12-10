@@ -1,0 +1,261 @@
+// Claude Code stdin lifecycle: NDJSON frame writes, steer queue (mid-turn user messages),
+// and the idle-close policy that keeps stdin open while background tasks or queued steers remain.
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/google/uuid"
+)
+
+func (t *claudeActiveTurn) writeJSONLine(v any) error {
+	return t.writeJSONLines(v)
+}
+
+func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
+	var buf []byte
+	for _, v := range frames {
+		data, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		buf = append(buf, data...)
+		buf = append(buf, '\n')
+	}
+
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.stdinClosed || t.proc.Stdin == nil {
+		return fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
+	}
+	_, err := t.proc.Stdin.Write(buf)
+	return err
+}
+
+func (t *claudeActiveTurn) closeStdin() {
+	t.stateMu.Lock()
+	if t.idleCloseTimer != nil {
+		t.idleCloseTimer.Stop()
+		t.idleCloseTimer = nil
+	}
+	t.stateMu.Unlock()
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if !t.stdinClosed && t.proc.Stdin != nil {
+		t.stdinClosed = true
+		_ = t.proc.Stdin.Close()
+	}
+}
+
+func (t *claudeActiveTurn) hasActiveBackgroundTasksLocked() bool {
+	for _, task := range t.activeTasks {
+		if task == nil {
+			continue
+		}
+		if task.Status == protocol.BackgroundTaskRunning || task.Status == protocol.BackgroundTaskWaiting {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *claudeActiveTurn) hasPendingSteerLocked() bool {
+	for _, st := range t.pendingSteers {
+		if !st.cancelled && !st.completed {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *claudeActiveTurn) cancelIdleCloseLocked() {
+	if t.idleCloseTimer != nil {
+		t.idleCloseTimer.Stop()
+		t.idleCloseTimer = nil
+	}
+}
+
+// scheduleCloseIfIdleLocked schedules a generous safety grace timer to close stdin
+// after all background tasks finish when a `result` has already been seen. Any new
+// model activity, steer, or control frame cancels the timer and clears sawResult so
+// Claude can run follow-up turns with stdin open even on slow TTFT models.
+func (t *claudeActiveTurn) scheduleCloseIfIdleLocked() {
+	if !t.sawResult || t.hasPendingSteerLocked() || t.hasActiveBackgroundTasksLocked() {
+		return
+	}
+	t.cancelIdleCloseLocked()
+	t.idleCloseTimer = time.AfterFunc(45*time.Second, func() {
+		t.stateMu.Lock()
+		shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
+		t.idleCloseTimer = nil
+		t.stateMu.Unlock()
+		if shouldClose {
+			t.closeStdin()
+		}
+	})
+}
+
+func (t *claudeActiveTurn) Steer(ctx context.Context, text string) error {
+	_, err := t.SteerWithOptions(ctx, SteerInput{
+		SteerID: uuid.NewString(),
+		Text:    text,
+	})
+	return err
+}
+
+func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
+	if err := ctx.Err(); err != nil {
+		return SteerReceipt{}, err
+	}
+	if t.cancelled.Load() {
+		return SteerReceipt{}, errors.New("turn already cancelled")
+	}
+	steerID := strings.TrimSpace(input.SteerID)
+	if steerID == "" {
+		steerID = uuid.NewString()
+	}
+	content, err := BuildClaudeUserContent(input.Text, input.Attachments)
+	if err != nil {
+		return SteerReceipt{}, err
+	}
+
+	t.stateMu.Lock()
+	t.cancelIdleCloseLocked()
+	t.pendingSteers[steerID] = &claudePendingSteer{
+		steerID:     steerID,
+		text:        input.Text,
+		attachments: input.Attachments,
+	}
+	t.steers = append(t.steers, input.Text)
+	t.stateMu.Unlock()
+
+	frame := map[string]any{
+		"type": "user",
+		"uuid": steerID,
+		"message": map[string]any{
+			"role":    "user",
+			"content": content,
+		},
+	}
+	if err := t.writeJSONLine(frame); err != nil {
+		t.stateMu.Lock()
+		delete(t.pendingSteers, steerID)
+		t.stateMu.Unlock()
+		return SteerReceipt{}, err
+	}
+	return SteerReceipt{
+		SteerID: steerID,
+		Status:  "queued",
+	}, nil
+}
+
+func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) error {
+	steerID = strings.TrimSpace(steerID)
+	if steerID == "" {
+		return ErrSteerNotFound
+	}
+	t.stateMu.Lock()
+	st, ok := t.pendingSteers[steerID]
+	if !ok {
+		t.stateMu.Unlock()
+		return ErrSteerNotFound
+	}
+	if st.consumed {
+		t.stateMu.Unlock()
+		return ErrSteerAlreadyDelivered
+	}
+	if st.cancelled {
+		t.stateMu.Unlock()
+		return nil
+	}
+	t.stateMu.Unlock()
+
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	raw, err := t.sendControlRequest(callCtx, map[string]any{
+		"subtype":      "cancel_async_message",
+		"message_uuid": steerID,
+	})
+	if err != nil {
+		// Re-check local state in case the message was consumed concurrently.
+		t.stateMu.Lock()
+		if st2, ok2 := t.pendingSteers[steerID]; ok2 && st2.consumed {
+			t.stateMu.Unlock()
+			return ErrSteerAlreadyDelivered
+		}
+		t.stateMu.Unlock()
+		return err
+	}
+
+	var resp struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	_ = json.Unmarshal(raw, &resp)
+	if !resp.Cancelled {
+		return ErrSteerAlreadyDelivered
+	}
+
+	t.stateMu.Lock()
+	if st2, ok2 := t.pendingSteers[steerID]; ok2 {
+		st2.cancelled = true
+	}
+	shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
+	t.stateMu.Unlock()
+	if shouldClose {
+		t.closeStdin()
+	}
+	return nil
+}
+
+func (t *claudeActiveTurn) handleCommandLifecycle(cmdUUID, state string) {
+	cmdUUID = strings.TrimSpace(cmdUUID)
+	if cmdUUID == "" {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "started":
+		t.markSteerConsumed(cmdUUID)
+	case "cancelled":
+		t.stateMu.Lock()
+		if st, ok := t.pendingSteers[cmdUUID]; ok {
+			st.cancelled = true
+		}
+		t.stateMu.Unlock()
+	case "completed":
+		t.stateMu.Lock()
+		if st, ok := t.pendingSteers[cmdUUID]; ok {
+			st.consumed = true
+			st.completed = true
+		}
+		t.stateMu.Unlock()
+	}
+}
+
+func (t *claudeActiveTurn) markSteerConsumed(steerID string) {
+	t.stateMu.Lock()
+	st, ok := t.pendingSteers[steerID]
+	if !ok || st.consumed || st.cancelled {
+		t.stateMu.Unlock()
+		return
+	}
+	st.consumed = true
+	text := st.text
+	attachments := st.attachments
+	t.stateMu.Unlock()
+
+	t.cb.emit(protocol.StreamEvent{
+		Type:        "turn_steered",
+		TurnID:      t.req.TurnID,
+		SteerID:     steerID,
+		Text:        text,
+		SteerText:   text,
+		Attachments: attachments,
+		TS:          nowRFC3339(),
+	})
+}
