@@ -75,6 +75,7 @@ import {
 import { AppLink, useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { useDebouncedValue } from "./combobox";
+import { ProjectEnvironmentTab } from "./project-environment-tab";
 import {
   ProjectMonogram,
   authorInitials,
@@ -86,13 +87,20 @@ import {
   usePinnedProjects,
 } from "./project-ui";
 
-type ProjectTab = "readme" | "threads" | "commits" | "files" | "settings";
+type ProjectTab =
+  | "readme"
+  | "threads"
+  | "commits"
+  | "files"
+  | "environment"
+  | "settings";
 
 const VALID_TABS = new Set<ProjectTab>([
   "readme",
   "threads",
   "commits",
   "files",
+  "environment",
   "settings",
 ]);
 
@@ -960,6 +968,9 @@ export function ProjectDetailPage(): React.JSX.Element {
                     </span>
                   )}
                 </TabsTrigger>
+                <TabsTrigger value="environment" className="px-0.5 pb-2">
+                  Dev environment
+                </TabsTrigger>
                 <TabsTrigger value="settings" className="px-0.5 pb-2">
                   Settings
                 </TabsTrigger>
@@ -1112,6 +1123,11 @@ export function ProjectDetailPage(): React.JSX.Element {
                 project={project}
                 initialPath={overview?.readmePath}
               />
+            </TabsContent>
+
+            {/* Dev environment tab (cloud machine recipe) */}
+            <TabsContent value="environment">
+              {activeTab === "environment" && <ProjectEnvironmentTab project={project} />}
             </TabsContent>
 
             {/* Settings tab */}

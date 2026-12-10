@@ -39,7 +39,7 @@ const workspaceEventEnvelopeSchema = z.object({
     "node.status",
     "quota.updated",
     "providers.updated",
-    // Background jobs (harness installs, cloud devboxes) — previously dropped here,
+    // Background jobs (harness installs) — previously dropped here,
     // so the jobs indicator never saw live progress.
     "job.started",
     "job.progress",

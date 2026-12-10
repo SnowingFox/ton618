@@ -94,7 +94,7 @@ export const registerJobsCommand = (cli: CAC, runtime: TonCommandRuntime) => {
   cli
     .command(
       'jobs [...args]',
-      'List background server jobs (harness installs, cloud devboxes)'
+      'List background server jobs (harness installs)'
     )
     .alias('job')
     .option('--running', 'Show only currently running jobs')
