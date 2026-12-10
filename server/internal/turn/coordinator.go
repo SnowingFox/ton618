@@ -742,11 +742,16 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
-	// routes are proxied by the server gateway, authenticated with a turn-scoped token.
-	if tgtCfg.MachineID != "" && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
+	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
+	// official gateway needs that token on every target (it is the turn's credential).
+	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeInfo.Meta.RouteID, 8*time.Hour); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
-			routeInfo.Meta.BaseURL = MachineGatewayURL(MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg), routeInfo.RouteKind, routeInfo.Meta.RouteID)
+			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
+			if tgtCfg.MachineID != "" {
+				serverBase = MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg)
+			}
+			routeInfo.Meta.BaseURL = MachineGatewayURL(serverBase, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 			routeInfo.Meta.APIKey = tok
 			routeInfo.Meta.Headers = nil
 		}
@@ -782,6 +787,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
+	}
+	if res.token != "" {
+		// The `ton` CLI authenticates with the turn token (threads and read access only).
+		extraEnv["TON618_TOKEN"] = res.token
 	}
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.

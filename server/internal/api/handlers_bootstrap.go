@@ -83,6 +83,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	var gwStatus *protocol.GatewayRelayStatus
 	if s.gateway != nil {
 		st := s.gateway.Status(ctx)
+		st.OfficialAvailable = s.officialAvailable()
 		gwStatus = &st
 	} else {
 		gwStatus = &protocol.GatewayRelayStatus{
