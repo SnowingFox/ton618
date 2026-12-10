@@ -20,6 +20,7 @@ import type {
 import type { QuotaStatus, QuotaWindow } from "./models";
 import type {
   ExecutionTarget,
+  GitHeadInfo,
   NodeInfo,
   NodeStatus,
   TargetStatus,
@@ -439,6 +440,21 @@ export type WorkspaceEvent =
       type: "job.started" | "job.progress" | "job.completed" | "job.failed";
       job: BackgroundJob;
       targetId?: string;
+      ts?: string;
+    }
+  | {
+      /** A watched checkout moved: branch switch, commit, worktree added/removed. */
+      type: "git.changed";
+      targetId: string;
+      cwd: string;
+      head?: GitHeadInfo;
+      /** Threads whose effective cwd is this checkout. */
+      threadIds?: string[];
+      ts?: string;
+    }
+  | {
+      /** Project list or order changed (create, rename, reorder). */
+      type: "projects.updated";
       ts?: string;
     };
 

@@ -42,6 +42,7 @@ import type {
   DockerTargetConfig,
   ExecutionTarget,
   GitHubRepo,
+  GitHeadInfo,
   GitHubStatus,
   GitStatusAndDiff,
   NodeInfo,
@@ -55,9 +56,14 @@ import type {
   TargetKind,
   Thread,
   ThreadDetail,
+  ThreadGitInfo,
   ThreadStatus,
+  ThreadWorktreeMode,
+  ThreadWorktreeResult,
   TurnAttachment,
   TurnRecord,
+  WorktreeInfo,
+  WorktreeList,
 } from "../protocol/targets";
 
 export interface HealthResponse {
@@ -173,6 +179,42 @@ export interface UpdateProjectInput {
   instructions?: string;
   color?: string;
   archived?: boolean;
+  /** Sidebar position (lower first). Projects never reorder on activity. */
+  sortOrder?: number;
+}
+
+export interface CreateBranchInput {
+  cwd: string;
+  name: string;
+  /** Start point; defaults to the current HEAD. */
+  base?: string;
+}
+
+export interface CreateWorktreeInput {
+  cwd: string;
+  branch: string;
+  /** Start point for a new branch; defaults to the current HEAD. */
+  base?: string;
+  /** Create `branch` (fails if it exists). Otherwise reuse an existing branch. */
+  newBranch?: boolean;
+}
+
+export interface RemoveWorktreeInput {
+  cwd: string;
+  path: string;
+  force?: boolean;
+}
+
+export interface SetThreadWorktreeInput {
+  branch: string;
+  base?: string;
+  /** Create `branch` first (fails if it exists). */
+  newBranch?: boolean;
+  /**
+   * `worktree`: run the thread in an isolated checkout for `branch` (reused if one exists).
+   * `checkout`: switch the thread's current checkout to `branch` in place.
+   */
+  mode?: ThreadWorktreeMode;
 }
 
 export interface ListThreadsParams {
@@ -222,6 +264,11 @@ export interface UpdateThreadInput {
   captainDescription?: string;
   pinned?: boolean;
   archived?: boolean;
+  /** Re-point the thread. Validated on the server (must exist on the target). */
+  cwd?: string;
+  branch?: string;
+  /** Linked worktree the thread runs in; "" clears it. */
+  worktreePath?: string;
 }
 
 export interface SendTurnInput {
@@ -621,6 +668,58 @@ export class Ton618ApiClient {
     });
   }
 
+  getTargetHead(
+    targetId: string,
+    cwd: string,
+    signal?: AbortSignal,
+  ): Promise<GitHeadInfo> {
+    return this.request<GitHeadInfo>(`/api/targets/${enc(targetId)}/head`, {
+      query: { cwd },
+      signal,
+    });
+  }
+
+  listTargetWorktrees(
+    targetId: string,
+    cwd: string,
+    signal?: AbortSignal,
+  ): Promise<WorktreeList> {
+    return this.request<WorktreeList>(
+      `/api/targets/${enc(targetId)}/worktrees`,
+      { query: { cwd }, signal },
+    );
+  }
+
+  createTargetBranch(
+    targetId: string,
+    input: CreateBranchInput,
+  ): Promise<GitHeadInfo> {
+    return this.request<GitHeadInfo>(`/api/targets/${enc(targetId)}/branches`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  createTargetWorktree(
+    targetId: string,
+    input: CreateWorktreeInput,
+  ): Promise<WorktreeInfo> {
+    return this.request<WorktreeInfo>(
+      `/api/targets/${enc(targetId)}/worktrees`,
+      { method: "POST", body: input },
+    );
+  }
+
+  removeTargetWorktree(
+    targetId: string,
+    input: RemoveWorktreeInput,
+  ): Promise<void> {
+    return this.request<void>(`/api/targets/${enc(targetId)}/worktrees`, {
+      method: "DELETE",
+      body: input,
+    });
+  }
+
   // GitHub
   getGitHubStatus(signal?: AbortSignal): Promise<GitHubStatus> {
     return this.request<GitHubStatus>("/api/github/status", { signal });
@@ -772,6 +871,22 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/threads/${enc(id)}`, {
       method: "DELETE",
     });
+  }
+
+  getThreadGit(id: string, signal?: AbortSignal): Promise<ThreadGitInfo> {
+    return this.request<ThreadGitInfo>(`/api/threads/${enc(id)}/git`, {
+      signal,
+    });
+  }
+
+  setThreadWorktree(
+    id: string,
+    input: SetThreadWorktreeInput,
+  ): Promise<ThreadWorktreeResult> {
+    return this.request<ThreadWorktreeResult>(
+      `/api/threads/${enc(id)}/worktree`,
+      { method: "POST", body: input },
+    );
   }
 
   // Turns & Thread Controls

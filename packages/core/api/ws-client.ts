@@ -45,6 +45,8 @@ const workspaceEventEnvelopeSchema = z.object({
     "job.progress",
     "job.completed",
     "job.failed",
+    "git.changed",
+    "projects.updated",
   ]),
 });
 

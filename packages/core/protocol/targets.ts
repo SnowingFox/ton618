@@ -142,6 +142,85 @@ export interface BranchList {
   remoteBranches?: string[];
 }
 
+/** One entry of `git worktree list --porcelain` on a target. */
+export interface WorktreeInfo {
+  path: string;
+  head?: string;
+  /** Short branch name (`feat/x`); absent when detached or bare. */
+  branch?: string;
+  detached?: boolean;
+  bare?: boolean;
+  locked?: boolean;
+  lockedReason?: string;
+  prunable?: boolean;
+  /** The primary checkout (first porcelain record). */
+  isMain?: boolean;
+}
+
+/** Worktrees of the repository containing a cwd. `isRepo: false` means a plain folder. */
+export interface WorktreeList {
+  isRepo: boolean;
+  mainWorktree?: string;
+  worktrees: WorktreeInfo[];
+}
+
+/** Where a cwd sits in git: repository, checkout, branch. */
+export interface GitHeadInfo {
+  cwd: string;
+  isRepo: boolean;
+  /** Primary checkout of the repository. */
+  repoRoot?: string;
+  /** Top level of the checkout containing cwd (a linked worktree or the primary). */
+  worktreeRoot?: string;
+  commonDir?: string;
+  gitDir?: string;
+  /** cwd relative to worktreeRoot ("" at the top level). */
+  prefix?: string;
+  /** Empty when detached. */
+  branch?: string;
+  /** Commit sha; empty on an unborn branch. */
+  head?: string;
+  detached?: boolean;
+  /** cwd is inside a linked worktree rather than the primary checkout. */
+  isWorktree?: boolean;
+}
+
+export interface GitStatusSummary {
+  branch?: string;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  dirty: boolean;
+  files: number;
+  staged: number;
+  untracked: number;
+}
+
+/** A thread's effective working directory plus its live git state. */
+export interface ThreadGitInfo {
+  threadId: string;
+  targetId: string;
+  projectId?: string;
+  cwd: string;
+  worktreePath?: string;
+  effectiveCwd: string;
+  /** Persisted thread branch. */
+  branch?: string;
+  head?: GitHeadInfo;
+  status?: GitStatusSummary;
+}
+
+export type ThreadWorktreeMode = "worktree" | "checkout";
+
+export interface ThreadWorktreeResult {
+  thread: Thread;
+  mode: ThreadWorktreeMode;
+  worktree?: WorktreeInfo;
+  head?: GitHeadInfo;
+  /** A new branch or worktree was created. */
+  created?: boolean;
+}
+
 export interface GitHubRepo {
   id?: string | number;
   name: string;
