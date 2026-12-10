@@ -624,6 +624,11 @@ export interface TurnSegment {
   blocks: ChatBlock[];
   workBlocks: ChatBlock[];
   finalTextBlock: TextBlock | null;
+  /**
+   * Earlier messages with images, shown in order between the work group and the final
+   * answer once the segment has ended, so screenshots never hide in a collapsed group.
+   */
+  liftedTextBlocks: TextBlock[];
   pureTextBlocks: TextBlock[];
   endDiffBlocks: DiffBlock[];
   errorBlocks: ErrorBlock[];
@@ -634,6 +639,52 @@ export interface TurnSegment {
   startedAtMs?: number;
   endedAtMs?: number;
   durationMs?: number;
+}
+
+/** A text block this long, or one with an image, reads as a report rather than narration. */
+const REPORT_TEXT_MIN_CHARS = 280;
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]+\)/;
+
+function isReportText(block: TextBlock): boolean {
+  const text = block.content.trim();
+  return text.length >= REPORT_TEXT_MIN_CHARS || MARKDOWN_IMAGE_RE.test(text);
+}
+
+/** Indexes of text blocks with a markdown image, other than the final answer (pure). */
+export function findImageTextIndexes(
+  content: readonly ChatBlock[],
+  finalIdx: number,
+): number[] {
+  const out: number[] = [];
+  content.forEach((block, i) => {
+    if (i !== finalIdx && block.kind === "text" && MARKDOWN_IMAGE_RE.test(block.content)) {
+      out.push(i);
+    }
+  });
+  return out;
+}
+
+/**
+ * Index of the text block shown outside the work group as the segment's answer (pure).
+ * A trailing text block always wins. Otherwise the last report-like text block (long, or
+ * with an image) wins even when tool calls follow it, e.g. a turn that summarized, then
+ * restarted a server, then was cancelled. Short narration ("Running the tests.") followed
+ * by more work stays in the group. Returns -1 when there's no answer to lift out.
+ */
+export function findFinalTextIndex(
+  content: readonly ChatBlock[],
+  /** Still producing output: only a trailing text block counts, so nothing jumps mid-turn. */
+  live = false,
+): number {
+  const lastIdx = content.length - 1;
+  const last = content[lastIdx];
+  if (last?.kind === "text" && last.content.trim()) return lastIdx;
+  if (live) return -1;
+  for (let i = lastIdx; i >= 0; i -= 1) {
+    const block = content[i];
+    if (block?.kind === "text" && isReportText(block)) return i;
+  }
+  return -1;
 }
 
 function finalizeTurnSegment(
@@ -684,6 +735,7 @@ function finalizeTurnSegment(
       blocks: rawBlocks,
       workBlocks: [],
       finalTextBlock: null,
+      liftedTextBlocks: [],
       pureTextBlocks: content.filter((b): b is TextBlock => b.kind === "text"),
       endDiffBlocks: diffs,
       errorBlocks: errors,
@@ -696,13 +748,24 @@ function finalizeTurnSegment(
     };
   }
 
-  const last = content[content.length - 1];
-  if (last && last.kind === "text") {
+  // A segment is live while blocks still stream or tools still run; ended segments
+  // (including cancelled turns) may lift an earlier report out of the work group.
+  const segmentLive = content.some(
+    (b) =>
+      ((b.kind === "text" || b.kind === "thinking") && b.streaming) ||
+      (b.kind === "tool_call" && b.status === "running"),
+  ) || endedAtMs === undefined;
+  const finalIdx = findFinalTextIndex(content, segmentLive);
+  const last = finalIdx >= 0 ? (content[finalIdx] as TextBlock) : undefined;
+  if (last) {
+    const liftedIdx = segmentLive ? [] : findImageTextIndexes(content, finalIdx);
+    const lifted = new Set(liftedIdx);
     return {
       id,
       blocks: rawBlocks,
-      workBlocks: content.slice(0, -1),
+      workBlocks: content.filter((_, i) => i !== finalIdx && !lifted.has(i)),
       finalTextBlock: last,
+      liftedTextBlocks: liftedIdx.map((i) => content[i] as TextBlock),
       pureTextBlocks: [],
       endDiffBlocks: diffs,
       errorBlocks: errors,
@@ -720,6 +783,7 @@ function finalizeTurnSegment(
     blocks: rawBlocks,
     workBlocks: content,
     finalTextBlock: null,
+    liftedTextBlocks: [],
     pureTextBlocks: [],
     endDiffBlocks: diffs,
     errorBlocks: errors,

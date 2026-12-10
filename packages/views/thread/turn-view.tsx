@@ -825,6 +825,20 @@ export const TurnView = React.memo(function TurnView({
                 </AgentTranscriptEnter>
               ))}
 
+              {/* Earlier messages with images: shown in full, never inside the collapsed group */}
+              {seg.liftedTextBlocks.map((block) => (
+                <AgentTranscriptEnter key={block.id} animate={false}>
+                  <StreamingMarkdown
+                    content={block.content}
+                    isStreaming={false}
+                    mode="full"
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                    className="text-[13.5px] leading-[1.65] text-foreground"
+                  />
+                </AgentTranscriptEnter>
+              ))}
+
               {/* Assistant response at the end of this segment */}
               {seg.finalTextBlock && (
                 <AgentTranscriptEnter
