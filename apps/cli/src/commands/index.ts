@@ -1,9 +1,16 @@
 import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
+import { registerAdminCommand } from './admin';
+import { registerApiKeysCommands } from './api-keys';
+import { registerBillingCommand } from './billing';
 import { registerCaptainsCommand } from './captains';
+import { registerDevicesCommand } from './devices';
+import { registerEnvCommand } from './env';
 import { registerFleetCommand } from './fleet';
+import { registerGrantsCommands } from './grants';
 import { registerHelpCommand } from './help';
 import { registerJobsCommand } from './jobs';
+import { registerMachinesCommand } from './machines';
 import { registerTelemetryCommands } from './models';
 import { registerNodesCommands } from './nodes';
 import { registerProjectsCommand } from './projects';
@@ -32,4 +39,11 @@ export const registerCoreCommands = (
   registerProjectsCommand(cli, runtime);
   registerNodesCommands(cli, runtime);
   registerTelemetryCommands(cli, runtime);
+  registerMachinesCommand(cli, runtime);
+  registerDevicesCommand(cli, runtime);
+  registerEnvCommand(cli, runtime);
+  registerBillingCommand(cli, runtime);
+  registerApiKeysCommands(cli, runtime);
+  registerGrantsCommands(cli, runtime);
+  registerAdminCommand(cli, runtime);
 };

@@ -66,6 +66,47 @@ import type {
   WorktreeInfo,
   WorktreeList,
 } from "../protocol/targets";
+import type {
+  CreateMachineInput,
+  DevicePairing,
+  Environment,
+  EnvironmentVersion,
+  MachineCheckpoint,
+  MachineDetail,
+  MachinesConfig,
+  PairedDevice,
+  Prebuild,
+  UpdateEnvironmentInput,
+} from "../protocol/machines";
+import type {
+  BillingAccount,
+  BillingPlan,
+  BillingUsageReport,
+  ChangePlanInput,
+  LedgerEntry,
+  TopUpInput,
+} from "../protocol/billing";
+import type {
+  ApiKey,
+  ConnectorAccount,
+  ConnectorId,
+  ConnectorInfo,
+  CreateApiKeyInput,
+  CreatedApiKey,
+  CreateGrantInput,
+  GrantAction,
+  PermissionGrant,
+  WhoAmI,
+} from "../protocol/auth";
+import type {
+  AdminOverview,
+  AdminRun,
+  AdminStability,
+  AdminTrace,
+  AuditLogEntry,
+  GatewayRequestLog,
+  TelemetryEvent,
+} from "../protocol/admin";
 
 export interface HealthResponse {
   ok: boolean;
@@ -336,6 +377,77 @@ export interface CreateMcpServerInput {
   url?: string;
   headers?: Record<string, string>;
   enabled?: boolean;
+}
+
+/** POST /api/devices/pairings/{id}/approve */
+export interface ApproveDevicePairingInput {
+  name?: string;
+  access?: PairedDevice["access"];
+}
+
+/** POST /api/environments/{id}/prebuilds (`test` builds don't become current). */
+export interface StartPrebuildInput {
+  test?: boolean;
+}
+
+/** GET /api/billing/ledger */
+export interface ListLedgerParams {
+  limit?: number;
+  before?: string | number;
+}
+
+/** GET /api/billing/usage */
+export interface BillingUsageParams {
+  from?: string;
+  to?: string;
+  groupBy?: BillingUsageReport["groupBy"];
+}
+
+/** POST /api/grants/check */
+export interface CheckGrantInput {
+  connector: ConnectorId;
+  resource: string;
+  action: GrantAction;
+  principalType: PermissionGrant["principalType"];
+  principalId?: string;
+}
+
+export interface GrantCheckResult {
+  allowed: boolean;
+  reason: string;
+}
+
+export type AdminRange = "24h" | "7d" | "30d";
+
+/** GET /api/admin/events */
+export interface ListAdminEventsParams {
+  type?: string;
+  machineId?: string;
+  threadId?: string;
+  severity?: TelemetryEvent["severity"];
+  limit?: number;
+  before?: string;
+}
+
+/** GET /api/admin/runs */
+export interface ListAdminRunsParams {
+  status?: string;
+  limit?: number;
+  before?: string;
+}
+
+/** GET /api/admin/gateway */
+export interface ListGatewayRequestsParams {
+  limit?: number;
+  before?: string;
+  apiKeyId?: string;
+}
+
+/** GET /api/admin/audit */
+export interface ListAuditLogParams {
+  limit?: number;
+  before?: string;
+  action?: string;
 }
 
 export interface Ton618ApiClientOptions {
@@ -1211,5 +1323,382 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/mcp-servers/${enc(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Cloud machines
+  getMachinesConfig(signal?: AbortSignal): Promise<MachinesConfig> {
+    return this.request<MachinesConfig>("/api/machines/config", { signal });
+  }
+
+  async listMachines(
+    projectId?: string,
+    signal?: AbortSignal,
+  ): Promise<MachineDetail[]> {
+    const data = await this.request<unknown>("/api/machines", {
+      query: { projectId },
+      signal,
+    });
+    return asArray<MachineDetail>(data);
+  }
+
+  createMachine(input: CreateMachineInput): Promise<MachineDetail> {
+    return this.request<MachineDetail>("/api/machines", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  getMachine(id: string, signal?: AbortSignal): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}`, { signal });
+  }
+
+  deleteMachine(id: string): Promise<void> {
+    return this.request<void>(`/api/machines/${enc(id)}`, { method: "DELETE" });
+  }
+
+  wakeMachine(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/wake`, {
+      method: "POST",
+    });
+  }
+
+  sleepMachine(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/sleep`, {
+      method: "POST",
+    });
+  }
+
+  /** Manual keep-awake lease (`hours` 1..4, server default 4). */
+  keepMachineAwake(id: string, hours?: number): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
+      method: "POST",
+      body: hours === undefined ? {} : { hours },
+    });
+  }
+
+  cancelKeepAwake(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
+      method: "DELETE",
+    });
+  }
+
+  checkpointMachine(id: string): Promise<MachineCheckpoint> {
+    return this.request<MachineCheckpoint>(
+      `/api/machines/${enc(id)}/checkpoint`,
+      { method: "POST" },
+    );
+  }
+
+  restoreMachine(id: string, checkpointId: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/restore`, {
+      method: "POST",
+      body: { checkpointId },
+    });
+  }
+
+  async listMachineEvents(
+    id: string,
+    limit?: number,
+    signal?: AbortSignal,
+  ): Promise<TelemetryEvent[]> {
+    const data = await this.request<unknown>(`/api/machines/${enc(id)}/events`, {
+      query: { limit },
+      signal,
+    });
+    return asArray<TelemetryEvent>(data);
+  }
+
+  // Devices & pairing (persistent devboxes)
+  async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
+    const data = await this.request<unknown>("/api/devices", { signal });
+    return asArray<PairedDevice>(data);
+  }
+
+  async listDevicePairings(signal?: AbortSignal): Promise<DevicePairing[]> {
+    const data = await this.request<unknown>("/api/devices/pairings", { signal });
+    return asArray<DevicePairing>(data);
+  }
+
+  approvePairing(
+    pairingId: string,
+    input: ApproveDevicePairingInput = {},
+  ): Promise<PairedDevice> {
+    return this.request<PairedDevice>(
+      `/api/devices/pairings/${enc(pairingId)}/approve`,
+      { method: "POST", body: input },
+    );
+  }
+
+  rejectPairing(pairingId: string): Promise<void> {
+    return this.request<void>(
+      `/api/devices/pairings/${enc(pairingId)}/reject`,
+      { method: "POST" },
+    );
+  }
+
+  revokeDevice(nodeId: string): Promise<void> {
+    return this.request<void>(`/api/devices/${enc(nodeId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  // Environments & prebuilds
+  getProjectEnvironment(
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/projects/${enc(projectId)}/environment`,
+      { signal },
+    );
+  }
+
+  updateProjectEnvironment(
+    projectId: string,
+    input: UpdateEnvironmentInput,
+  ): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/projects/${enc(projectId)}/environment`,
+      { method: "PUT", body: input },
+    );
+  }
+
+  async listEnvironmentVersions(
+    environmentId: string,
+    signal?: AbortSignal,
+  ): Promise<EnvironmentVersion[]> {
+    const data = await this.request<unknown>(
+      `/api/environments/${enc(environmentId)}/versions`,
+      { signal },
+    );
+    return asArray<EnvironmentVersion>(data);
+  }
+
+  rollbackEnvironment(
+    environmentId: string,
+    version: number,
+  ): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/environments/${enc(environmentId)}/rollback`,
+      { method: "POST", body: { version } },
+    );
+  }
+
+  syncEnvironmentRepo(environmentId: string): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/environments/${enc(environmentId)}/sync-repo`,
+      { method: "POST" },
+    );
+  }
+
+  async listPrebuilds(
+    environmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Prebuild[]> {
+    const data = await this.request<unknown>(
+      `/api/environments/${enc(environmentId)}/prebuilds`,
+      { signal },
+    );
+    return asArray<Prebuild>(data);
+  }
+
+  startPrebuild(
+    environmentId: string,
+    input: StartPrebuildInput = {},
+  ): Promise<Prebuild> {
+    return this.request<Prebuild>(
+      `/api/environments/${enc(environmentId)}/prebuilds`,
+      { method: "POST", body: input },
+    );
+  }
+
+  getPrebuild(id: string, signal?: AbortSignal): Promise<Prebuild> {
+    return this.request<Prebuild>(`/api/prebuilds/${enc(id)}`, { signal });
+  }
+
+  // Auth & API keys
+  whoami(signal?: AbortSignal): Promise<WhoAmI> {
+    return this.request<WhoAmI>("/api/auth/whoami", { signal });
+  }
+
+  async listApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
+    const data = await this.request<unknown>("/api/api-keys", { signal });
+    return asArray<ApiKey>(data);
+  }
+
+  createApiKey(input: CreateApiKeyInput): Promise<CreatedApiKey> {
+    return this.request<CreatedApiKey>("/api/api-keys", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  revokeApiKey(id: string): Promise<void> {
+    return this.request<void>(`/api/api-keys/${enc(id)}`, { method: "DELETE" });
+  }
+
+  // Billing
+  async listBillingPlans(signal?: AbortSignal): Promise<BillingPlan[]> {
+    const data = await this.request<unknown>("/api/billing/plans", { signal });
+    return asArray<BillingPlan>(data);
+  }
+
+  getBillingAccount(signal?: AbortSignal): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/account", { signal });
+  }
+
+  async listLedger(
+    params: ListLedgerParams = {},
+    signal?: AbortSignal,
+  ): Promise<LedgerEntry[]> {
+    const data = await this.request<unknown>("/api/billing/ledger", {
+      query: { limit: params.limit, before: params.before },
+      signal,
+    });
+    return asArray<LedgerEntry>(data);
+  }
+
+  getBillingUsage(
+    params: BillingUsageParams = {},
+    signal?: AbortSignal,
+  ): Promise<BillingUsageReport> {
+    return this.request<BillingUsageReport>("/api/billing/usage", {
+      query: { from: params.from, to: params.to, groupBy: params.groupBy },
+      signal,
+    });
+  }
+
+  topUp(input: TopUpInput): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/topup", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  changePlan(input: ChangePlanInput): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/plan", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  // Connector accounts & permission grants
+  async listConnectors(signal?: AbortSignal): Promise<ConnectorInfo[]> {
+    const data = await this.request<unknown>("/api/connectors", { signal });
+    return asArray<ConnectorInfo>(data);
+  }
+
+  async discoverConnector(id: string): Promise<ConnectorAccount[]> {
+    const data = await this.request<unknown>(
+      `/api/connectors/${enc(id)}/discover`,
+      { method: "POST" },
+    );
+    return asArray<ConnectorAccount>(data);
+  }
+
+  async listGrants(signal?: AbortSignal): Promise<PermissionGrant[]> {
+    const data = await this.request<unknown>("/api/grants", { signal });
+    return asArray<PermissionGrant>(data);
+  }
+
+  createGrant(input: CreateGrantInput): Promise<PermissionGrant> {
+    return this.request<PermissionGrant>("/api/grants", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  deleteGrant(id: string): Promise<void> {
+    return this.request<void>(`/api/grants/${enc(id)}`, { method: "DELETE" });
+  }
+
+  checkGrant(input: CheckGrantInput): Promise<GrantCheckResult> {
+    return this.request<GrantCheckResult>("/api/grants/check", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  // Admin observability
+  getAdminOverview(
+    range?: AdminRange,
+    signal?: AbortSignal,
+  ): Promise<AdminOverview> {
+    return this.request<AdminOverview>("/api/admin/overview", {
+      query: { range },
+      signal,
+    });
+  }
+
+  async listAdminEvents(
+    params: ListAdminEventsParams = {},
+    signal?: AbortSignal,
+  ): Promise<TelemetryEvent[]> {
+    const data = await this.request<unknown>("/api/admin/events", {
+      query: {
+        type: params.type,
+        machineId: params.machineId,
+        threadId: params.threadId,
+        severity: params.severity,
+        limit: params.limit,
+        before: params.before,
+      },
+      signal,
+    });
+    return asArray<TelemetryEvent>(data);
+  }
+
+  async listAdminRuns(
+    params: ListAdminRunsParams = {},
+    signal?: AbortSignal,
+  ): Promise<AdminRun[]> {
+    const data = await this.request<unknown>("/api/admin/runs", {
+      query: { status: params.status, limit: params.limit, before: params.before },
+      signal,
+    });
+    return asArray<AdminRun>(data);
+  }
+
+  getAdminTrace(turnId: string, signal?: AbortSignal): Promise<AdminTrace> {
+    return this.request<AdminTrace>(
+      `/api/admin/runs/${enc(turnId)}/trace`,
+      { signal },
+    );
+  }
+
+  getAdminStability(
+    range?: AdminRange,
+    signal?: AbortSignal,
+  ): Promise<AdminStability> {
+    return this.request<AdminStability>("/api/admin/stability", {
+      query: { range },
+      signal,
+    });
+  }
+
+  async listGatewayRequests(
+    params: ListGatewayRequestsParams = {},
+    signal?: AbortSignal,
+  ): Promise<GatewayRequestLog[]> {
+    const data = await this.request<unknown>("/api/admin/gateway", {
+      query: {
+        limit: params.limit,
+        before: params.before,
+        apiKeyId: params.apiKeyId,
+      },
+      signal,
+    });
+    return asArray<GatewayRequestLog>(data);
+  }
+
+  async listAuditLog(
+    params: ListAuditLogParams = {},
+    signal?: AbortSignal,
+  ): Promise<AuditLogEntry[]> {
+    const data = await this.request<unknown>("/api/admin/audit", {
+      query: { limit: params.limit, before: params.before, action: params.action },
+      signal,
+    });
+    return asArray<AuditLogEntry>(data);
   }
 }

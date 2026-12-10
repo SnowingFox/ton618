@@ -1,7 +1,25 @@
 import type { CAC, Command } from 'cac';
 import pc from 'picocolors';
 import { renderLogo } from '../ui/banner';
+import { ADMIN_COMMANDS, ADMIN_GROUP_COMMAND } from './help-data/admin';
+import {
+  API_KEYS_COMMANDS,
+  API_KEYS_GROUP_COMMAND,
+  WHOAMI_HELP_COMMAND,
+} from './help-data/api-keys';
+import { BILLING_COMMANDS, BILLING_GROUP_COMMAND } from './help-data/billing';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
+import {
+  CONNECTORS_GROUP_COMMAND,
+  GRANTS_COMMANDS,
+  GRANTS_GROUP_COMMAND,
+} from './help-data/grants';
+import {
+  DEVICES_GROUP_COMMAND,
+  ENV_GROUP_COMMAND,
+  MACHINES_COMMANDS,
+  MACHINES_GROUP_COMMAND,
+} from './help-data/machines';
 import { MODELS_HELP_COMMAND, TELEMETRY_COMMANDS } from './help-data/models';
 import { DETAILED_HELP, getCliVersion, TAGLINE } from './help-data/root';
 import {
@@ -243,6 +261,11 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...CAPTAINS_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
+  ...MACHINES_COMMANDS,
+  ...BILLING_COMMANDS,
+  ...API_KEYS_COMMANDS,
+  ...GRANTS_COMMANDS,
+  ...ADMIN_COMMANDS,
   ...TELEMETRY_COMMANDS,
 ];
 
@@ -277,6 +300,24 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   quota: MODELS_HELP_COMMAND,
   usage: MODELS_HELP_COMMAND,
   mcp: MODELS_HELP_COMMAND,
+  machines: MACHINES_GROUP_COMMAND,
+  machine: MACHINES_GROUP_COMMAND,
+  m: MACHINES_GROUP_COMMAND,
+  devices: DEVICES_GROUP_COMMAND,
+  device: DEVICES_GROUP_COMMAND,
+  env: ENV_GROUP_COMMAND,
+  environment: ENV_GROUP_COMMAND,
+  environments: ENV_GROUP_COMMAND,
+  billing: BILLING_GROUP_COMMAND,
+  'api-keys': API_KEYS_GROUP_COMMAND,
+  'api-key': API_KEYS_GROUP_COMMAND,
+  keys: API_KEYS_GROUP_COMMAND,
+  whoami: WHOAMI_HELP_COMMAND,
+  grants: GRANTS_GROUP_COMMAND,
+  grant: GRANTS_GROUP_COMMAND,
+  connectors: CONNECTORS_GROUP_COMMAND,
+  connector: CONNECTORS_GROUP_COMMAND,
+  admin: ADMIN_GROUP_COMMAND,
 };
 
 const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {

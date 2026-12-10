@@ -175,3 +175,86 @@ export const renderTable = (
 
   return lines.join('\n');
 };
+
+/**
+ * Format integer micro-USD (`*Micros`) as dollars: `$1.23`, `$1,234.50`, `-$0.12`.
+ * Sub-cent amounts keep four decimals (`$0.0042`). Integer math, no float rounding drift.
+ */
+export const formatMicros = (micros: number | undefined | null): string => {
+  if (micros === undefined || micros === null || !Number.isFinite(micros)) {
+    return '$0.00';
+  }
+  const sign = micros < 0 ? '-' : '';
+  const abs = Math.abs(Math.round(micros));
+  if (abs === 0) return '$0.00';
+  if (abs < 10_000) {
+    const tenThousandths = Math.round(abs / 100);
+    return `${sign}$0.${String(tenThousandths).padStart(4, '0')}`;
+  }
+  const cents = Math.round(abs / 10_000);
+  const dollars = Math.floor(cents / 100);
+  return `${sign}$${dollars.toLocaleString('en-US')}.${String(cents % 100).padStart(2, '0')}`;
+};
+
+/**
+ * Seconds-inclusive duration (`59s`, `1m 0s`, `1h 0m 5s`, `2d 3h 4m 5s`), floored,
+ * never below `1s`. Mirrors `formatDuration` in @ton618/ui so CLI and app agree.
+ */
+export const formatDuration = (ms: number): string => {
+  const total = Number.isFinite(ms) ? Math.max(1, Math.floor(ms / 1000)) : 1;
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m ${secs}s`;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+};
+
+/** Latency-style milliseconds: `350ms`, `1.5s`, then {@link formatDuration} past a minute. */
+export const formatLatencyMs = (ms: number | undefined | null): string => {
+  if (ms === undefined || ms === null || !Number.isFinite(ms)) return '-';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return formatDuration(ms);
+};
+
+/** Binary byte sizes: `512 B`, `1.5 KB`, `3.2 GB`. */
+export const formatBytes = (bytes: number | undefined | null): string => {
+  if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) return '-';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(1)} ${units[unit]}`;
+};
+
+/** Thousands-grouped integer (`1,234`). */
+export const formatCount = (value: number | undefined | null): string =>
+  value === undefined || value === null || !Number.isFinite(value)
+    ? '0'
+    : Math.round(value).toLocaleString('en-US');
+
+/** A 0..1 ratio (or an already-scaled 0..100 value) as `91.7%`. */
+export const formatPercent = (value: number | undefined | null): string => {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '-';
+  const pct = Math.abs(value) <= 1 ? value * 100 : value;
+  return `${pct.toFixed(1)}%`;
+};
+
+/**
+ * A future timestamp as `in 3h 59m 0s` (seconds-inclusive); past ones fall back to
+ * {@link formatRelativeTime} (`5m ago`).
+ */
+export const formatUntil = (iso: string | undefined, now: Date = new Date()): string => {
+  if (!iso) return '-';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffMs = ts - now.getTime();
+  if (diffMs <= 0) return formatRelativeTime(iso, now);
+  return `in ${formatDuration(diffMs)}`;
+};
