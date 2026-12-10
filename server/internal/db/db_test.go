@@ -541,3 +541,60 @@ func TestMigration003CaptainsPermissionsAndUsageAnalytics(t *testing.T) {
 		t.Fatalf("unexpected codex turn rows: %+v", codexOnly.Turns)
 	}
 }
+
+func TestProjectSortOrderIsStableAndReorderable(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	if err := store.SeedLocalDefaults(ctx); err != nil {
+		t.Fatalf("SeedLocalDefaults: %v", err)
+	}
+	// Isolated workspace so other test projects never affect the expected order.
+	created, err := store.CreateWorkspace(ctx, protocol.Workspace{Name: "Sort Test", Slug: "sort-" + uuid.NewString()[:8]})
+	if err != nil {
+		t.Fatalf("CreateWorkspace: %v", err)
+	}
+	ws := created.ID
+
+	var ids []string
+	for _, name := range []string{"alpha", "bravo", "charlie"} {
+		p, err := store.CreateProject(ctx, protocol.Project{WorkspaceID: ws, TargetID: db.DefaultLocalTargetID, Name: name, Cwd: "/tmp/" + name})
+		if err != nil {
+			t.Fatalf("CreateProject %s: %v", name, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteProject(context.Background(), p.ID) })
+		ids = append(ids, p.ID)
+	}
+
+	names := func() []string {
+		t.Helper()
+		list, err := store.ListProjects(ctx, ws, true)
+		if err != nil {
+			t.Fatalf("ListProjects: %v", err)
+		}
+		out := make([]string, 0, len(list))
+		for _, p := range list {
+			out = append(out, p.Name)
+		}
+		return out
+	}
+	if got := strings.Join(names(), ","); got != "alpha,bravo,charlie" {
+		t.Fatalf("new projects should append in creation order, got %s", got)
+	}
+
+	// Touching a project (updated_at) must not move it.
+	first, _ := store.GetProject(ctx, ids[0])
+	first.Description = "touched"
+	if _, err := store.UpdateProject(ctx, first); err != nil {
+		t.Fatalf("UpdateProject: %v", err)
+	}
+	if got := strings.Join(names(), ","); got != "alpha,bravo,charlie" {
+		t.Fatalf("update must not reorder, got %s", got)
+	}
+
+	if err := store.ReorderProjects(ctx, ws, []string{ids[2], ids[0]}); err != nil {
+		t.Fatalf("ReorderProjects: %v", err)
+	}
+	if got := strings.Join(names(), ","); got != "charlie,alpha,bravo" {
+		t.Fatalf("expected charlie,alpha,bravo after reorder, got %s", got)
+	}
+}

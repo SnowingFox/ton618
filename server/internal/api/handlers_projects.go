@@ -139,6 +139,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "create project failed")
 		return
 	}
+	s.broadcastProjectsUpdated()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -178,6 +179,8 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		Instructions    *string             `json:"instructions"`
 		Color           *string             `json:"color"`
 		Archived        *bool               `json:"archived"`
+		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
+		SortOrder *int `json:"sortOrder"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -226,7 +229,48 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "project not found")
 		return
 	}
+	if in.SortOrder != nil {
+		if err := s.moveProjectTo(r.Context(), updated.ID, *in.SortOrder); err != nil {
+			handleDBError(w, err, "project not found")
+			return
+		}
+		if refreshed, err := s.db.GetProject(r.Context(), updated.ID); err == nil {
+			updated = refreshed
+		}
+	}
+	s.broadcastProjectsUpdated()
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// moveProjectTo places projectID at 1-based position (clamped) among the workspace's active
+// projects in stable order (what the sidebar shows); archived projects keep their order after them.
+func (s *Server) moveProjectTo(ctx context.Context, projectID string, position int) error {
+	all, err := s.db.ListProjects(ctx, s.workspaceID, false)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(all))
+	for _, p := range all {
+		if p.ID != projectID {
+			ids = append(ids, p.ID)
+		}
+	}
+	idx := position - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(ids) {
+		idx = len(ids)
+	}
+	ids = append(ids[:idx], append([]string{projectID}, ids[idx:]...)...)
+	return s.db.ReorderProjects(ctx, s.workspaceID, ids)
+}
+
+func (s *Server) broadcastProjectsUpdated() {
+	if s.realtimeHub == nil {
+		return
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: "projects.updated"})
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
@@ -235,5 +279,6 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "project not found")
 		return
 	}
+	s.broadcastProjectsUpdated()
 	w.WriteHeader(http.StatusNoContent)
 }

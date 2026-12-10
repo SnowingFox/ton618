@@ -3,12 +3,30 @@ import type { Project, Thread } from "@ton618/core";
 export const NO_PROJECT_GROUP_KEY = "__no_project__";
 export const NO_PROJECT_GROUP_LABEL = "No Project";
 
+/** Threads of one project that share a branch (or a non-git folder). */
+export interface SidebarBranchGroup {
+  /** Stable key within the project: `branch:<name>` or `folder`. */
+  key: string;
+  /** Branch name; null for threads without a branch (plain folder / unknown). */
+  branch: string | null;
+  /** At least one thread runs in a linked worktree for this branch. */
+  inWorktree: boolean;
+  threads: Thread[];
+  latestActivityMs: number;
+}
+
 export interface SidebarProjectGroup {
   key: string;
   label: string;
   project: Project | null;
   isNoProject: boolean;
+  /** All threads in the project, most recent activity first. */
   threads: Thread[];
+  /**
+   * Threads split by branch. Branch rows are ordered by most recent activity;
+   * threads without a branch come first, directly under the project.
+   */
+  branches: SidebarBranchGroup[];
   latestActivityMs: number;
   workingCount: number;
   needsYouCount: number;
@@ -50,12 +68,70 @@ function isNeedsYouStatus(status: Thread["status"]): boolean {
 }
 
 /**
- * Partitions sidebar threads into pinned threads and project-grouped recent threads.
+ * Stable project order: explicit `sortOrder` ascending (unset / 0 last), then creation time,
+ * then name. Never depends on thread activity, so projects don't jump around while agents work.
+ */
+export function compareProjectsStable(a: Project, b: Project): number {
+  const ao = a.sortOrder && a.sortOrder > 0 ? a.sortOrder : Number.POSITIVE_INFINITY;
+  const bo = b.sortOrder && b.sortOrder > 0 ? b.sortOrder : Number.POSITIVE_INFINITY;
+  if (ao !== bo) return ao < bo ? -1 : 1;
+  const ac = parseActivityMs(a.createdAt);
+  const bc = parseActivityMs(b.createdAt);
+  if (ac !== bc) return ac - bc;
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
+/** Sort projects into their stable sidebar order (does not mutate the input). */
+export function sortProjectsStable(projects: readonly Project[]): Project[] {
+  return [...projects].sort(compareProjectsStable);
+}
+
+/** Threads in one project grouped by branch; threads without a branch come first. */
+export function groupThreadsByBranch(threads: readonly Thread[]): SidebarBranchGroup[] {
+  const buckets = new Map<string, SidebarBranchGroup>();
+  for (const thread of threads) {
+    const branch = thread.branch?.trim() || null;
+    const key = branch ? `branch:${branch}` : "folder";
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { key, branch, inWorktree: false, threads: [], latestActivityMs: 0 };
+      buckets.set(key, bucket);
+    }
+    bucket.threads.push(thread);
+    if (thread.worktreePath) bucket.inWorktree = true;
+  }
+
+  const out = [...buckets.values()].map((bucket) => {
+    const sorted = sortByRecentActivity(bucket.threads);
+    return {
+      ...bucket,
+      threads: sorted,
+      latestActivityMs: sorted.reduce(
+        (max, t) => Math.max(max, parseActivityMs(t.lastActivityAt)),
+        0,
+      ),
+    };
+  });
+
+  out.sort((a, b) => {
+    if ((a.branch === null) !== (b.branch === null)) return a.branch === null ? -1 : 1;
+    if (b.latestActivityMs !== a.latestActivityMs) {
+      return b.latestActivityMs - a.latestActivityMs;
+    }
+    return (a.branch ?? "").localeCompare(b.branch ?? "");
+  });
+  return out;
+}
+
+/**
+ * Partitions sidebar threads into pinned threads and project groups (Project -> Branch -> threads).
  *
  * - Archived threads, Captains, and crew belonging to known Captains are excluded
  *   (Captains and their crew render in the Captains section).
- * - Named project groups are ordered by most recent thread activity (descending),
- *   with case-insensitive alphabetical tie-breaking.
+ * - Project groups keep a stable order: pinned projects first, then `sortOrder`, then
+ *   creation time. They never reorder on thread activity.
+ * - Inside a project, threads are grouped by branch; threads within a branch are
+ *   ordered by most recent activity.
  * - Threads without a matching active project fall into a trailing "No Project" group.
  */
 export function groupSidebarThreads(
@@ -129,6 +205,7 @@ export function groupSidebarThreads(
       project: bucket.project,
       isNoProject: bucket.project === null,
       threads: sortedThreads,
+      branches: groupThreadsByBranch(sortedThreads),
       latestActivityMs,
       workingCount,
       needsYouCount,
@@ -138,16 +215,31 @@ export function groupSidebarThreads(
 
   groups.sort((a, b) => {
     if (a.isNoProject !== b.isNoProject) return a.isNoProject ? 1 : -1;
+    if (!a.project || !b.project) return 0;
     if (pinnedProjectIds && pinnedProjectIds.size > 0) {
-      const aPinned = a.project !== null && pinnedProjectIds.has(a.project.id);
-      const bPinned = b.project !== null && pinnedProjectIds.has(b.project.id);
+      const aPinned = pinnedProjectIds.has(a.project.id);
+      const bPinned = pinnedProjectIds.has(b.project.id);
       if (aPinned !== bPinned) return aPinned ? -1 : 1;
     }
-    if (b.latestActivityMs !== a.latestActivityMs) {
-      return b.latestActivityMs - a.latestActivityMs;
-    }
-    return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
+    return compareProjectsStable(a.project, b.project);
   });
 
   return { pinned, groups, totalUnpinned };
+}
+
+/**
+ * New 1-based sortOrder for moving `projectId` one step up (-1) or down (+1) within
+ * `projects` in stable order. Returns null when the move is not possible.
+ */
+export function computeProjectMove(
+  projects: readonly Project[],
+  projectId: string,
+  direction: -1 | 1,
+): number | null {
+  const ordered = sortProjectsStable(projects.filter((p) => !p.archived));
+  const idx = ordered.findIndex((p) => p.id === projectId);
+  if (idx === -1) return null;
+  const next = idx + direction;
+  if (next < 0 || next >= ordered.length) return null;
+  return next + 1;
 }
