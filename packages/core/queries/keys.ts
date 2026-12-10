@@ -2,6 +2,12 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ListThreadsParams } from "../api/client";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
+import type {
+  DevicePairing,
+  Environment,
+  MachineDetail,
+  Prebuild,
+} from "../protocol/machines";
 import type { QuotaStatus } from "../protocol/models";
 import type {
   ExecutionTarget,
@@ -9,6 +15,16 @@ import type {
   Thread,
   ThreadDetail,
 } from "../protocol/targets";
+import {
+  applyPairingToList,
+  ingestMachine,
+  mergeMachine,
+  mergePrebuild,
+  removeMachineFromList,
+  upsertMachineInList,
+  upsertPrebuildInList,
+  type MachineView,
+} from "./machines-cache";
 
 export const queryKeys = {
   health: () => ["health"] as const,
@@ -101,7 +117,127 @@ export const queryKeys = {
   fleet: {
     summary: () => ["fleet", "summary"] as const,
   },
+  machines: {
+    all: ["machines"] as const,
+    config: () => ["machines", "config"] as const,
+    lists: () => ["machines", "list"] as const,
+    list: (projectId?: string) => ["machines", "list", projectId ?? ""] as const,
+    detail: (id: string) => ["machines", "detail", id] as const,
+    events: (id: string, limit = 50) =>
+      ["machines", "events", id, limit] as const,
+    metrics: (id: string, range = "1h") =>
+      ["machines", "metrics", id, range] as const,
+  },
+  devices: {
+    all: ["devices"] as const,
+    list: () => ["devices", "list"] as const,
+    pairings: () => ["devices", "pairings"] as const,
+  },
+  environments: {
+    all: ["environments"] as const,
+    project: (projectId: string) =>
+      ["environments", "project", projectId] as const,
+    versions: (environmentId: string) =>
+      ["environments", "versions", environmentId] as const,
+    prebuilds: (environmentId: string) =>
+      ["environments", "prebuilds", environmentId] as const,
+    prebuild: (id: string) => ["environments", "prebuild", id] as const,
+  },
+  auth: {
+    whoami: () => ["auth", "whoami"] as const,
+  },
+  apiKeys: {
+    all: ["apiKeys"] as const,
+  },
 } as const;
+
+/**
+ * Write one machine into every cached list (each scoped by its `?projectId=`) and its
+ * detail entry. Returns the cached view.
+ */
+export function writeMachineToCache(
+  queryClient: QueryClient,
+  machine: MachineDetail,
+  nowMs: number = Date.now(),
+): MachineView {
+  const view = ingestMachine(machine, nowMs);
+  for (const [key] of queryClient.getQueriesData<MachineView[]>({
+    queryKey: queryKeys.machines.lists(),
+  })) {
+    const scope = typeof key[2] === "string" && key[2] ? key[2] : undefined;
+    queryClient.setQueryData<MachineView[]>(key, (prev) =>
+      upsertMachineInList(prev, view, scope),
+    );
+  }
+  queryClient.setQueryData<MachineView>(
+    queryKeys.machines.detail(machine.id),
+    (prev) => (prev ? mergeMachine(prev, view) : view),
+  );
+  return view;
+}
+
+export function removeMachineFromCache(
+  queryClient: QueryClient,
+  machineId: string,
+): void {
+  queryClient.setQueriesData<MachineView[]>(
+    { queryKey: queryKeys.machines.lists() },
+    (prev) => removeMachineFromList(prev, machineId),
+  );
+  queryClient.removeQueries({ queryKey: queryKeys.machines.detail(machineId) });
+  queryClient.removeQueries({
+    predicate: (query) =>
+      query.queryKey[0] === "machines" &&
+      (query.queryKey[1] === "events" || query.queryKey[1] === "metrics") &&
+      query.queryKey[2] === machineId,
+  });
+}
+
+/** Prebuild history, the prebuild's own entry and the environment's current prebuild. */
+export function writePrebuildToCache(
+  queryClient: QueryClient,
+  prebuild: Prebuild,
+): void {
+  queryClient.setQueryData<Prebuild[]>(
+    queryKeys.environments.prebuilds(prebuild.environmentId),
+    (prev) => upsertPrebuildInList(prev, prebuild),
+  );
+  queryClient.setQueryData<Prebuild>(
+    queryKeys.environments.prebuild(prebuild.id),
+    (prev) => (prev ? mergePrebuild(prev, prebuild) : prev),
+  );
+  queryClient.setQueriesData<Environment>(
+    { queryKey: ["environments", "project"] },
+    (prev) => {
+      if (!prev || prev.id !== prebuild.environmentId) return prev;
+      const current = prev.currentPrebuild;
+      if (current?.id === prebuild.id) {
+        return { ...prev, currentPrebuild: mergePrebuild(current, prebuild) };
+      }
+      if (prebuild.isCurrent) {
+        return { ...prev, currentPrebuild: prebuild };
+      }
+      return prev;
+    },
+  );
+}
+
+function applyPairingEvent(
+  queryClient: QueryClient,
+  pairing: DevicePairing | undefined,
+): void {
+  if (pairing) {
+    queryClient.setQueryData<DevicePairing[]>(
+      queryKeys.devices.pairings(),
+      (prev) => applyPairingToList(prev, pairing),
+    );
+  }
+  void queryClient.invalidateQueries({ queryKey: queryKeys.devices.pairings() });
+  if (!pairing || pairing.status === "approved" || pairing.status === "claimed") {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
+  }
+}
 
 export function applyWorkspaceEventToQueryClient(
   queryClient: QueryClient,
@@ -124,7 +260,7 @@ export function applyWorkspaceEventToQueryClient(
         });
       }
       if (event.type === "job.completed" || event.type === "job.failed") {
-        // Harness install / cloud devbox changes target capabilities.
+        // A harness install changes target capabilities.
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
@@ -217,6 +353,8 @@ export function applyWorkspaceEventToQueryClient(
         );
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
+      // Paired devices report online/offline through their node.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
       break;
     }
@@ -284,6 +422,56 @@ export function applyWorkspaceEventToQueryClient(
       void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "machine.updated": {
+      if (event.machine) {
+        const knownTarget =
+          !event.machine.targetId ||
+          (queryClient.getQueryData<ExecutionTarget[]>(queryKeys.targets.all) ?? []).some(
+            (t) => t.id === event.machine?.targetId,
+          );
+        writeMachineToCache(queryClient, event.machine);
+        // A new machine brings its execution target with it.
+        if (!knownTarget) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+        }
+      } else {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.machines.lists() });
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.machines.detail(event.machineId),
+        });
+      }
+      // The status timeline on the detail view.
+      void queryClient.invalidateQueries({
+        queryKey: ["machines", "events", event.machineId],
+      });
+      break;
+    }
+
+    case "machine.deleted": {
+      removeMachineFromCache(queryClient, event.machineId);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      break;
+    }
+
+    case "prebuild.updated": {
+      if (event.prebuild) {
+        writePrebuildToCache(queryClient, event.prebuild);
+      } else {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.environments.prebuilds(event.environmentId),
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["environments", "project"],
+        });
+      }
+      break;
+    }
+
+    case "device.pairing": {
+      applyPairingEvent(queryClient, event.pairing);
       break;
     }
   }

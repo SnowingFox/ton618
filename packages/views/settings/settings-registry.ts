@@ -1,7 +1,7 @@
 export type SettingsGroupId =
   | "personal"
   | "harnesses"
-  | "devboxes"
+  | "machines"
   | "system";
 
 export interface SettingsPageEntry {
@@ -23,7 +23,7 @@ export const SETTINGS_GROUPS: readonly {
 }[] = [
   { id: "personal", label: "Personal" },
   { id: "harnesses", label: "Harnesses & Models" },
-  { id: "devboxes", label: "Devboxes" },
+  { id: "machines", label: "Machines" },
   { id: "system", label: "System" },
 ];
 
@@ -112,28 +112,40 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
-    slug: "devboxes",
-    path: "/settings/devboxes",
-    group: "devboxes",
-    groupLabel: "Devboxes",
-    title: "Execution Targets",
-    description: "Default target, SSH ControlMaster, and remote daemon nodes.",
+    slug: "machines",
+    path: "/settings/machines",
+    group: "machines",
+    groupLabel: "Machines",
+    title: "Machines",
+    description: "Default execution target, connected nodes, and cloud machine lifecycle.",
     rows: [
-      { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud"] },
-      { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded"] },
+      { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine"] },
+      { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded", "paired", "device"] },
     ],
   },
   {
     slug: "git",
     path: "/settings/git",
-    group: "devboxes",
-    groupLabel: "Devboxes",
+    group: "machines",
+    groupLabel: "Machines",
     title: "Git & Worktrees",
     description: "Diff rendering and branch isolation defaults.",
     rows: [
       { title: "Diff view mode", keywords: ["unified", "split", "patch"] },
       { title: "Diff color palette", keywords: ["red-green", "blue-orange"] },
       { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
+    ],
+  },
+  {
+    slug: "api-keys",
+    path: "/settings/api-keys",
+    group: "system",
+    groupLabel: "System",
+    title: "API keys",
+    description: "Keys for the Ton618 API and the official model gateway.",
+    rows: [
+      { title: "Your API keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
+      { title: "Official API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages"] },
     ],
   },
   {

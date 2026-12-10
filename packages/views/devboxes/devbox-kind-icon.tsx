@@ -1,5 +1,5 @@
 import type * as React from "react";
-import { Cloud, Container, Laptop, Server } from "lucide-react";
+import { Container, Laptop, Server } from "lucide-react";
 import type { DevboxKind } from "./devbox-utils";
 
 export function DevboxKindIcon({
@@ -10,8 +10,6 @@ export function DevboxKindIcon({
   className?: string;
 }): React.JSX.Element {
   switch (kind) {
-    case "cloud":
-      return <Cloud className={className} />;
     case "ssh":
       return <Server className={className} />;
     case "docker":
