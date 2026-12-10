@@ -59,6 +59,8 @@ export function isBtwInFlight(id: string): boolean {
 
 export interface ThreadInteractionState {
   btwByThread: Record<string, ThreadBtwEntry[]>;
+  /** Settled /btw entries the user has looked at (drives the activity pill). */
+  btwSeenByThread: Record<string, string[]>;
   steerQueueByThread: Record<string, ThreadQueuedSteer[]>;
 }
 
@@ -72,6 +74,8 @@ export interface ThreadInteractionActions {
   clearBtw: (threadId: string) => void;
   hydrateBtw: (threadId: string, serverEntries: readonly BtwAnswer[]) => void;
   reconcileStalePendingBtw: (threadId: string) => void;
+  /** Mark the thread's settled /btw entries as seen (the user opened the panel). */
+  markBtwSeen: (threadId: string) => void;
 
   // Steer queue actions
   enqueueSteer: (threadId: string, item: ThreadQueuedSteer) => void;
@@ -95,6 +99,7 @@ export type ThreadInteractionStore = ThreadInteractionState &
   ThreadInteractionActions;
 
 export const EMPTY_BTW_ENTRIES: readonly ThreadBtwEntry[] = [];
+export const EMPTY_BTW_SEEN: readonly string[] = [];
 export const EMPTY_STEER_QUEUE: readonly ThreadQueuedSteer[] = [];
 
 function trimBtwList(entries: ThreadBtwEntry[]): ThreadBtwEntry[] {
@@ -126,6 +131,7 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
   persist(
     (set) => ({
       btwByThread: {},
+      btwSeenByThread: {},
       steerQueueByThread: {},
 
       addPendingBtw: (threadId, entry) =>
@@ -294,6 +300,23 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
           };
         }),
 
+      markBtwSeen: (threadId) =>
+        set((state) => {
+          const settled = (state.btwByThread[threadId] ?? [])
+            .filter((item) => item.status !== "pending")
+            .map((item) => item.id);
+          const prev = state.btwSeenByThread[threadId] ?? [];
+          const next = Array.from(new Set([...prev, ...settled])).slice(
+            -MAX_BTW_PER_THREAD * 2,
+          );
+          if (next.length === prev.length && next.every((id, i) => id === prev[i])) {
+            return state;
+          }
+          return {
+            btwSeenByThread: { ...state.btwSeenByThread, [threadId]: next },
+          };
+        }),
+
       enqueueSteer: (threadId, item) =>
         set((state) => {
           const prev = state.steerQueueByThread[threadId] ?? [];
@@ -354,15 +377,21 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
       clearThreadInteractions: (threadId) =>
         set((state) => {
           const nextBtw = { ...state.btwByThread };
+          const nextSeen = { ...state.btwSeenByThread };
           const nextSteer = { ...state.steerQueueByThread };
           delete nextBtw[threadId];
+          delete nextSeen[threadId];
           delete nextSteer[threadId];
-          return { btwByThread: nextBtw, steerQueueByThread: nextSteer };
+          return {
+            btwByThread: nextBtw,
+            btwSeenByThread: nextSeen,
+            steerQueueByThread: nextSteer,
+          };
         }),
 
       reset: () => {
         inFlightBtwIds.clear();
-        set({ btwByThread: {}, steerQueueByThread: {} });
+        set({ btwByThread: {}, btwSeenByThread: {}, steerQueueByThread: {} });
       },
     }),
     {
@@ -370,6 +399,7 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
       storage: createJSONStorage(() => createCoreZustandStorage()),
       partialize: (state) => ({
         btwByThread: state.btwByThread,
+        btwSeenByThread: state.btwSeenByThread,
       }),
     },
   ),

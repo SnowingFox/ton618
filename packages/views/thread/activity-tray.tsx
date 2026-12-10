@@ -5,8 +5,10 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Copy,
+  CornerDownRight,
   MessageCircleQuestion,
   RotateCcw,
   Square,
@@ -21,7 +23,7 @@ import {
   type BackgroundTask,
 } from "@ton618/core";
 import {
-  DotGridLoader,
+  ActivitySpinner,
   DurationRoll,
   StreamingMarkdown,
   SubagentStatusIndicator,
@@ -35,13 +37,20 @@ import {
   type SubagentTaskStatus,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
-import type { BtwEntry } from "./btw-panel";
+import {
+  consumeBtwJustAsked,
+  getBtwJustAskedIds,
+  isBtwEntryExpanded,
+  type BtwEntry,
+  type BtwPillState,
+} from "./btw-model";
 import {
   getShellOutputTail,
   getSubagentDisplayName,
   getTaskDurationMs,
   getTaskExitCode,
   getTaskFamily,
+  deriveSubagentLiveLine,
   isMonitorTask,
   isTaskActive,
   parseTimeMs,
@@ -53,6 +62,8 @@ export type ActivityTab = "all" | "working" | "shell" | "btw";
 export interface ActivitySummary {
   subagents: ThreadTaskEntry[];
   shells: ThreadTaskEntry[];
+  /** Subagents launched by a listed subagent, keyed by the parent's block id. */
+  childrenByParent: Record<string, ThreadTaskEntry[]>;
   activeSubagents: number;
   activeShells: number;
   runningCount: number;
@@ -76,52 +87,77 @@ function pickVisible(entries: ThreadTaskEntry[]): ThreadTaskEntry[] {
 export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySummary {
   const subagents: ThreadTaskEntry[] = [];
   const shells: ThreadTaskEntry[] = [];
+  const nestedSubagents: ThreadTaskEntry[] = [];
   for (const entry of tasks) {
     // Jobs a subagent ran belong to its side view; only surface them here
     // while they're still running (so they can be seen and stopped).
     if (entry.nestedForeground) continue;
+    const isSubagent = getTaskFamily(entry.task) === "subagent";
+    // Subagents a subagent launched nest under their parent's row
+    if (entry.parentBlockId && isSubagent) {
+      nestedSubagents.push(entry);
+      continue;
+    }
     if (entry.parentBlockId && !isTaskActive(entry.task)) continue;
-    if (getTaskFamily(entry.task) === "subagent") subagents.push(entry);
+    if (isSubagent) subagents.push(entry);
     else shells.push(entry);
   }
-  const activeAll = [...subagents, ...shells].filter((e) => isTaskActive(e.task));
+  const visibleSubagents = pickVisible(subagents);
+  const childrenByParent: Record<string, ThreadTaskEntry[]> = {};
+  for (const child of nestedSubagents) {
+    const parentId = child.parentBlockId!;
+    if (!visibleSubagents.some((e) => e.blockId === parentId)) {
+      // Parent not listed: keep a running child reachable on its own
+      if (isTaskActive(child.task)) visibleSubagents.push(child);
+      continue;
+    }
+    (childrenByParent[parentId] ??= []).push(child);
+  }
+  const activeAll = [...subagents, ...nestedSubagents, ...shells].filter((e) =>
+    isTaskActive(e.task),
+  );
   return {
-    subagents: pickVisible(subagents),
+    subagents: visibleSubagents,
     shells: pickVisible(shells),
-    activeSubagents: subagents.filter((e) => isTaskActive(e.task)).length,
+    childrenByParent,
+    activeSubagents: [...subagents, ...nestedSubagents].filter((e) => isTaskActive(e.task))
+      .length,
     activeShells: shells.filter((e) => isTaskActive(e.task)).length,
     runningCount: activeAll.filter((e) => e.task.status === "running").length,
     waitingCount: activeAll.filter((e) => e.task.status === "waiting").length,
   };
 }
 
-/** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card shadow-[var(--sh-card)]`). */
+/** Shared dock pill geometry: hairline card, foreground text (the dock floats over the transcript). */
 export const DOCK_PILL_CLASS =
-  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-2.5 text-[12px] whitespace-nowrap text-muted-foreground-1 shadow-[var(--sh-card)] outline-none transition-colors hover:text-foreground focus-visible:text-foreground";
+  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-2.5 text-[12px] font-medium whitespace-nowrap text-foreground shadow-[var(--sh-card)] outline-none transition-colors hover:bg-card-hover focus-visible:bg-card-hover";
 
 export interface ActivityPillsProps {
   summary: ActivitySummary;
-  btwEntries?: readonly BtwEntry[];
+  /** Which part of `/btw` the pill should mention (pending or unseen answers). */
+  btw?: BtwPillState;
   tab: ActivityTab | null;
   onTabChange: (tab: ActivityTab | null) => void;
 }
 
 /**
- * Unified collapsed activity pill (`⠿ 2 running, 1 waiting ^`).
+ * Unified collapsed activity pill (`◌ 2 running, 1 waiting ^`).
+ * The `/btw` part shows only while a side question is pending or its answer
+ * is new; past answers live in the panel's `/btw` tab.
  * Hides while the unified ActivityPanel is open so no pill floats between cards.
  */
 export function ActivityPills({
   summary,
-  btwEntries = [],
+  btw,
   tab,
   onTabChange,
 }: ActivityPillsProps): React.JSX.Element | null {
-  const pendingBtw = btwEntries.filter((e) => e.status === "pending").length;
-  const totalBtw = btwEntries.length;
+  const pendingBtw = btw?.pending ?? 0;
+  const unseenBtw = btw?.unseen ?? 0;
   const runningTasks = summary.runningCount;
   const hasRunning = runningTasks + pendingBtw > 0;
   const waiting = summary.waitingCount;
-  const hasAnything = hasRunning || waiting > 0 || totalBtw > 0;
+  const hasAnything = hasRunning || waiting > 0 || unseenBtw > 0;
 
   // Hide the collapsed pill while the expanded drawer is open
   if (!hasAnything || tab !== null) return null;
@@ -129,11 +165,12 @@ export function ActivityPills({
   const parts: string[] = [];
   if (runningTasks > 0) parts.push(`${runningTasks} running`);
   if (waiting > 0) parts.push(`${waiting} waiting`);
-  if (totalBtw > 0) parts.push(`${totalBtw} /btw`);
+  if (pendingBtw > 0) parts.push(pendingBtw === 1 ? "/btw answering" : `${pendingBtw} /btw answering`);
+  else if (unseenBtw > 0) parts.push(unseenBtw === 1 ? "/btw answered" : `${unseenBtw} /btw answered`);
   const label = parts.join(", ");
 
   const defaultTab: ActivityTab =
-    runningTasks === 0 && waiting === 0 && totalBtw > 0 ? "btw" : "all";
+    runningTasks === 0 && waiting === 0 && pendingBtw + unseenBtw > 0 ? "btw" : "all";
 
   return (
     <button
@@ -141,29 +178,19 @@ export function ActivityPills({
       data-slot="activity-pill"
       aria-expanded={false}
       onClick={() => onTabChange(defaultTab)}
-      className={cn(DOCK_PILL_CLASS, "glass-rise-in gap-2")}
+      className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {hasRunning ? (
-          <DotGridLoader
-            shape="sine_3x3"
-            size={10}
-            label="Running"
-            className="text-muted-foreground-1"
-          />
-        ) : totalBtw > 0 && waiting === 0 ? (
-          <MessageCircleQuestion className="size-3.5 shrink-0 text-muted-foreground-2" />
+          <ActivitySpinner size={12} label="Running" className="text-foreground/80" />
+        ) : unseenBtw > 0 && waiting === 0 ? (
+          <MessageCircleQuestion className="size-3.5 shrink-0 text-foreground/80" />
         ) : (
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-muted-foreground-2"
-          />
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/60" />
         )}
-        <span className="min-w-0 truncate font-normal text-foreground/90 tabular-nums">
-          {label}
-        </span>
+        <span className="min-w-0 truncate tabular-nums">{label}</span>
       </span>
-      <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-2" />
+      <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-1" />
     </button>
   );
 }
@@ -183,40 +210,51 @@ function ElapsedLabel({ task }: { task: BackgroundTask }): React.JSX.Element | n
     getTaskDurationMs(task),
   );
   if (elapsed === undefined) return null;
-  return <DurationRoll ms={elapsed} />;
+  return <DurationRoll ms={elapsed} align="end" />;
 }
 
 function SubagentRow({
   threadId,
   entry,
   index,
+  nested = false,
 }: {
   threadId: string;
   entry: ThreadTaskEntry;
   index: number;
+  nested?: boolean;
 }): React.JSX.Element {
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const task = entry.task;
   const status = task.status as SubagentTaskStatus;
   const active = isTaskActive(task);
-  const meta = [task.role, task.model].filter((p): p is string => Boolean(p?.trim()));
+  const meta = [task.subagentType ?? task.role, task.model].filter((p): p is string =>
+    Boolean(p?.trim()),
+  );
 
   return (
     <button
       type="button"
       data-slot="activity-subagent-row"
+      data-nested={nested || undefined}
       onClick={() => openRightPanel({ kind: "subagent", threadId, taskId: task.taskId })}
-      className="flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover"
+      className={cn(
+        "flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover",
+        nested && "pl-6",
+      )}
     >
+      {nested && (
+        <CornerDownRight aria-hidden="true" className="-ml-3.5 size-3 shrink-0 text-muted-foreground-3" />
+      )}
       <span className="flex size-3.5 shrink-0 items-center justify-center">
         <SubagentStatusIndicator status={status} size={11} />
       </span>
       <span className="mask-fade-r min-w-[35%] flex-1 overflow-hidden font-medium whitespace-nowrap text-foreground">
         {getSubagentDisplayName(task, index)}
       </span>
-      {active && task.liveActivity && task.liveActivity !== "Thinking" && (
-        <span className="hidden max-w-[32%] min-w-0 truncate text-[12px] text-muted-foreground-2 sm:inline">
-          <TextShimmer tone="tertiary">{task.liveActivity}</TextShimmer>
+      {active && (
+        <span className="hidden max-w-[36%] min-w-0 truncate text-[12px] text-muted-foreground-1 sm:inline">
+          <TextShimmer tone="primary">{deriveSubagentLiveLine(task).text}</TextShimmer>
         </span>
       )}
       {!active && (
@@ -234,7 +272,7 @@ function SubagentRow({
           {meta.join(" · ")}
         </span>
       )}
-      <span className="shrink-0 text-[12px] text-muted-foreground-3">
+      <span className="shrink-0 text-[12px] text-muted-foreground-2 tabular-nums">
         <ElapsedLabel task={task} />
       </span>
     </button>
@@ -289,17 +327,14 @@ function ShellRow({
       data-status={task.status}
       className="group/shell-row flex flex-col rounded-md px-2 py-0.5 transition-colors hover:bg-popover-hover/60"
     >
-      <div className="flex h-7 min-w-0 items-center gap-2 text-[13px]">
+      <div className="flex h-7 min-w-0 items-center gap-2 text-[12.5px]">
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground-2">
           {active ? (
-            <DotGridLoader
-              shape="sine_3x3"
-              size={11}
+            <ActivitySpinner
+              size={12}
+              paused={task.status === "waiting"}
               label="Running"
-              className={cn(
-                "text-muted-foreground-1",
-                task.status === "waiting" && "opacity-50",
-              )}
+              className="text-muted-foreground-1"
             />
           ) : (
             <SquareTerminal className="size-3.5" />
@@ -351,10 +386,14 @@ function ShellRow({
 
 function BtwRow({
   entry,
+  expanded,
+  onToggle,
   onDismiss,
   onRetry,
 }: {
   entry: BtwEntry;
+  expanded: boolean;
+  onToggle: (id: string, next: boolean) => void;
   onDismiss?: (id: string) => void;
   onRetry?: (entry: BtwEntry) => void;
 }): React.JSX.Element {
@@ -362,6 +401,7 @@ function BtwRow({
   const [copied, setCopied] = React.useState(false);
   const handleUrlClick = (url: string) => void platform.openExternal(url);
   const ageLabel = formatRelativeTimeAgo(entry.createdAt);
+  const canExpand = entry.status !== "pending";
 
   const handleCopy = async () => {
     if (!entry.answer) return;
@@ -371,82 +411,91 @@ function BtwRow({
     }
   };
 
+  const iconButton =
+    "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100";
+
   return (
     <div
       data-slot="btw-entry"
       data-status={entry.status}
-      className="group/btw flex flex-col gap-2 px-2.5 py-2.5"
+      data-expanded={expanded || undefined}
+      className="group/btw flex flex-col"
     >
-      <div className="flex items-start gap-2">
-        <span className="mt-[2px] inline-flex shrink-0 items-center rounded-[5px] border border-border-1 bg-section px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-muted-foreground-1">
-          /btw
-        </span>
-        <p className="min-w-0 flex-1 text-[13px] leading-[1.45] font-medium break-words text-foreground">
-          {entry.question}
-        </p>
-        <div className="flex shrink-0 items-center gap-1">
+      <div className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-popover-hover/60">
+        <button
+          type="button"
+          aria-expanded={canExpand ? expanded : undefined}
+          disabled={!canExpand}
+          onClick={() => onToggle(entry.id, !expanded)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none disabled:cursor-default"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150",
+              expanded && "rotate-90",
+              !canExpand && "opacity-0",
+            )}
+          />
+          <span className="shrink-0 rounded-[4px] border-[0.5px] border-border-2 px-1 py-px font-mono text-[10.5px] leading-none text-muted-foreground-1">
+            /btw
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
+            {entry.question}
+          </span>
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
+            {entry.status === "pending" ? (
+              <ActivitySpinner size={11} label="Answering" className="text-muted-foreground-1" />
+            ) : entry.status === "error" ? (
+              <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
+            ) : (
+              <Check aria-label="Answered" className="size-3 text-muted-foreground-2" />
+            )}
+          </span>
           {ageLabel && (
-            <span className="text-[11px] text-muted-foreground-3 tabular-nums">
+            <span className="shrink-0 text-[11px] text-muted-foreground-2 tabular-nums">
               {ageLabel}
             </span>
           )}
-          {entry.status === "done" && entry.answer && (
-            <button
-              type="button"
-              aria-label="Copy answer"
-              title="Copy answer"
-              onClick={() => void handleCopy()}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
-            >
-              {copied ? (
-                <Check className="size-3 text-success" />
-              ) : (
-                <Copy className="size-3" />
-              )}
-            </button>
-          )}
-          {onDismiss && (
-            <button
-              type="button"
-              aria-label="Dismiss side question"
-              title="Dismiss"
-              onClick={() => onDismiss(entry.id)}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
-            >
-              <X className="size-3" />
-            </button>
-          )}
-        </div>
+        </button>
+        {entry.status === "done" && entry.answer && (
+          <button
+            type="button"
+            aria-label="Copy answer"
+            title="Copy answer"
+            onClick={() => void handleCopy()}
+            className={iconButton}
+          >
+            {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            aria-label="Dismiss side question"
+            title="Dismiss"
+            onClick={() => onDismiss(entry.id)}
+            className={iconButton}
+          >
+            <X className="size-3" />
+          </button>
+        )}
       </div>
 
-      {entry.status === "pending" && (
-        <div className="ml-1 flex items-center gap-2 border-l-2 border-border-2 pl-3 text-[12.5px]">
-          <DotGridLoader
-            shape="sine_3x3"
-            size={9}
-            label="Answering"
-            className="text-muted-foreground-2"
-          />
-          <TextShimmer tone="primary" className="font-medium">
-            Answering side question…
-          </TextShimmer>
-        </div>
-      )}
-
-      {entry.status === "done" && entry.answer && (
-        <div className="ml-1 flex flex-col gap-1.5 border-l-2 border-border-2 pl-3">
-          <StreamingMarkdown
-            content={entry.answer}
-            isStreaming={false}
-            mode="full"
-            onUrlClick={handleUrlClick}
-            className="text-[13px] leading-[1.65] text-foreground"
-          />
+      {expanded && entry.status === "done" && entry.answer && (
+        <div className="mb-1.5 ml-6 flex flex-col gap-1 pr-1.5">
+          <div className="max-h-60 overflow-y-auto pr-1">
+            <StreamingMarkdown
+              content={entry.answer}
+              isStreaming={false}
+              mode="full"
+              onUrlClick={handleUrlClick}
+              className="text-[12.5px] leading-[1.6] text-foreground"
+            />
+          </div>
           {(entry.model || entry.durationMs !== undefined) && (
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground-3 tabular-nums">
-              {entry.model && (
-                <span className="truncate font-mono">{entry.model}</span>
-              )}
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground-2 tabular-nums">
+              {entry.model && <span className="truncate font-mono">{entry.model}</span>}
               {entry.model && entry.durationMs !== undefined && (
                 <span aria-hidden="true">·</span>
               )}
@@ -458,13 +507,10 @@ function BtwRow({
         </div>
       )}
 
-      {entry.status === "error" && (
-        <div className="ml-1 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive-soft/30 px-2.5 py-1.5 text-[12px] text-destructive">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <AlertCircle className="size-3.5 shrink-0" />
-            <span className="truncate">
-              {entry.error || "Couldn't answer side question"}
-            </span>
+      {expanded && entry.status === "error" && (
+        <div className="mb-1.5 ml-6 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/25 px-2 py-1 text-[12px] text-destructive">
+          <span className="min-w-0 truncate">
+            {entry.error || "Couldn't answer side question"}
           </span>
           {onRetry && (
             <button
@@ -480,6 +526,31 @@ function BtwRow({
       )}
     </div>
   );
+}
+
+/** Per-entry expand state: collapsed by default, the just-asked answer opens once. */
+function useBtwExpansion(entries: readonly BtwEntry[]) {
+  const [toggled, setToggled] = React.useState<Map<string, boolean>>(() => new Map());
+  // The question asked in this session opens once when its answer lands
+  React.useEffect(() => {
+    const justAsked = getBtwJustAskedIds();
+    const landed = entries.filter((e) => e.status !== "pending" && justAsked.has(e.id));
+    if (landed.length === 0) return;
+    setToggled((prev) => {
+      const next = new Map(prev);
+      for (const entry of landed) {
+        consumeBtwJustAsked(entry.id);
+        if (!next.has(entry.id)) next.set(entry.id, true);
+      }
+      return next;
+    });
+  }, [entries]);
+  const isExpanded = (entry: BtwEntry) =>
+    isBtwEntryExpanded(entry, toggled, getBtwJustAskedIds());
+  const toggle = React.useCallback((id: string, next: boolean) => {
+    setToggled((prev) => new Map(prev).set(id, next));
+  }, []);
+  return { isExpanded, toggle };
 }
 
 export interface ActivityPanelProps {
@@ -513,6 +584,7 @@ export function ActivityPanel({
 }: ActivityPanelProps): React.JSX.Element {
   const panelRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
+  const btwExpansion = useBtwExpansion(btwEntries);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -569,12 +641,22 @@ export function ActivityPanel({
 
   const renderTaskRow = (entry: ThreadTaskEntry) =>
     getTaskFamily(entry.task) === "subagent" ? (
-      <SubagentRow
-        key={entry.blockId}
-        threadId={threadId}
-        entry={entry}
-        index={Math.max(0, indexInTurn(entry))}
-      />
+      <React.Fragment key={entry.blockId}>
+        <SubagentRow
+          threadId={threadId}
+          entry={entry}
+          index={Math.max(0, indexInTurn(entry))}
+        />
+        {(summary.childrenByParent[entry.blockId] ?? []).map((child, childIndex) => (
+          <SubagentRow
+            key={child.blockId}
+            threadId={threadId}
+            entry={child}
+            index={childIndex}
+            nested
+          />
+        ))}
+      </React.Fragment>
     ) : (
       <ShellRow key={entry.blockId} threadId={threadId} entry={entry} />
     );
@@ -721,11 +803,13 @@ export function ActivityPanel({
                     )}
                   </div>
                 )}
-                <div className="flex flex-col divide-y divide-border-1/70">
+                <div className="flex flex-col">
                   {visibleBtw.map((entry) => (
                     <BtwRow
                       key={entry.id}
                       entry={entry}
+                      expanded={btwExpansion.isExpanded(entry)}
+                      onToggle={btwExpansion.toggle}
                       onDismiss={onDismissBtw}
                       onRetry={onRetryBtw}
                     />

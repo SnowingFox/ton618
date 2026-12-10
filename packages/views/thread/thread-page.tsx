@@ -15,6 +15,7 @@ import {
 import {
   EMPTY_ATTACHMENTS,
   EMPTY_BTW_ENTRIES,
+  EMPTY_BTW_SEEN,
   EMPTY_STEER_QUEUE,
   clearBtwInFlight,
   markBtwInFlight,
@@ -59,7 +60,12 @@ import {
   type ActivityTab,
 } from "./activity-tray";
 import { ApprovalTray } from "./approval-tray";
-import type { BtwEntry } from "./btw-panel";
+import {
+  BTW_FRESH_ANSWER_MS,
+  getBtwPillState,
+  markBtwJustAsked,
+  type BtwEntry,
+} from "./btw-model";
 import { ComposerChangesPill } from "./changes-pill";
 import {
   WorkspaceFileTabView,
@@ -360,6 +366,30 @@ export function ThreadPage(): React.JSX.Element {
     (activitySummary.subagents.length > 0 ||
       activitySummary.shells.length > 0 ||
       btwEntries.length > 0);
+
+  // The /btw part of the pill: only while pending or a new answer is unseen
+  const btwSeenIds = useThreadInteractionStore((s) =>
+    threadId ? (s.btwSeenByThread[threadId] ?? EMPTY_BTW_SEEN) : EMPTY_BTW_SEEN,
+  );
+  const [btwClock, setBtwClock] = React.useState(() => Date.now());
+  const btwPill = React.useMemo(
+    () => getBtwPillState(btwEntries, new Set(btwSeenIds), btwClock),
+    [btwEntries, btwSeenIds, btwClock],
+  );
+  // Re-check when a fresh answer ages out
+  React.useEffect(() => {
+    if (btwPill.unseen === 0) return;
+    const timer = window.setTimeout(() => setBtwClock(Date.now()), BTW_FRESH_ANSWER_MS);
+    return () => window.clearTimeout(timer);
+  }, [btwPill.unseen, btwEntries]);
+  React.useEffect(() => setBtwClock(Date.now()), [btwEntries]);
+  // Opening the panel on /btw (or All) counts as seeing the answers
+  const btwPanelShowing =
+    activityVisible && (activityTab === "btw" || activityTab === "all");
+  React.useEffect(() => {
+    if (!threadId || !btwPanelShowing) return;
+    useThreadInteractionStore.getState().markBtwSeen(threadId);
+  }, [threadId, btwPanelShowing, btwEntries]);
 
   const questionRouting = useQuestionComposerRouting(
     threadId,
@@ -788,6 +818,7 @@ export function ThreadPage(): React.JSX.Element {
         .askBtw(targetThreadId, { question })
         .then((res) => {
           clearBtwInFlight(entryId);
+          if (res.id) markBtwJustAsked(res.id);
           useThreadInteractionStore
             .getState()
             .resolveBtw(targetThreadId, entryId, res);
@@ -810,6 +841,7 @@ export function ThreadPage(): React.JSX.Element {
       const trimmed = question.trim();
       if (!trimmed) return;
       const entryId = newQueueId();
+      markBtwJustAsked(entryId);
       useThreadInteractionStore.getState().addPendingBtw(threadId, {
         id: entryId,
         question: trimmed,
@@ -987,7 +1019,7 @@ export function ThreadPage(): React.JSX.Element {
     !activityVisible &&
     (activitySummary.runningCount > 0 ||
       activitySummary.waitingCount > 0 ||
-      btwEntries.length > 0);
+      btwPill.visible);
   const showOtherPills = Boolean(
     hasMinimizedPill || showJumpToLatest || hasActivityPill,
   );
@@ -1378,6 +1410,7 @@ export function ThreadPage(): React.JSX.Element {
                   threadId={threadId ?? ""}
                   cwd={thread?.cwd}
                   stream={stream}
+                  tasks={threadTasks}
                   activeTurnId={activeTurnId}
                   onOpenDiff={handleOpenDiff}
                   onPinnedChange={setPinnedToBottom}
@@ -1436,7 +1469,7 @@ export function ThreadPage(): React.JSX.Element {
                           >
                             <ActivityPills
                               summary={activitySummary}
-                              btwEntries={btwEntries}
+                              btw={btwPill}
                               tab={activityVisible ? activityTab : null}
                               onTabChange={handleActivityTabChange}
                             />
