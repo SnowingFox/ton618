@@ -1,0 +1,36 @@
+// Local development config: `npm run dev` (wrangler dev on :8787, containers on local Docker).
+// Uses a small smoke image (container/dev/Dockerfile, FROM node:22-bookworm) whose main process
+// is `sleep infinity`, so the worker can be exercised without the ton618 daemon image.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ton618-machines-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "vars": {
+    "DEFAULT_IMAGE": "machine",
+    "DEFAULT_ENTRYPOINT": "[\"sleep\",\"infinity\"]",
+    "KEEPALIVE_WINDOW_MS": "600000"
+  },
+  "secrets": { "required": ["TON618_CF_TOKEN"] },
+  "containers": [
+    {
+      "class_name": "MachineSandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "machine": {
+          "dockerfile": "./container/dev/Dockerfile"
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "MACHINES", "class_name": "MachineSandbox" },
+      { "name": "REGISTRY", "class_name": "Registry" }
+    ]
+  },
+  "exports": {
+    "MachineSandbox": { "type": "durable-object", "storage": "sqlite" },
+    "Registry": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
