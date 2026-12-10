@@ -25,6 +25,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -51,6 +52,10 @@ type Server struct {
 
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
+
+	// W6: telemetry sink + admin query API.
+	telemetry      telemetry.Sink
+	telemetryQuery *telemetry.Query
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -64,6 +69,11 @@ type Dependencies struct {
 	WarmPool    *harness.WarmSessionPool
 	Jobs        *jobs.Manager
 	Gateway     *gateway.Relay
+
+	// W6: telemetry sink (nil = NoopSink) and the admin query API over the telemetry database
+	// (nil = empty admin views). Main-database hooks left nil on TelemetryQuery are filled from DB.
+	Telemetry      telemetry.Sink
+	TelemetryQuery *telemetry.Query
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -83,6 +93,13 @@ func NewServer(deps Dependencies) *Server {
 		userID:      db.DefaultUserID,
 		ctxCache:    make(map[string]contextCacheEntry),
 	}
+	// W6: telemetry.
+	s.telemetry = deps.Telemetry
+	if s.telemetry == nil {
+		s.telemetry = telemetry.NoopSink{}
+	}
+	s.telemetryQuery = deps.TelemetryQuery
+	s.wireAdminQuery(s.telemetryQuery)
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 	}
@@ -312,6 +329,9 @@ func (s *Server) Router() http.Handler {
 		api.Get("/mcp-servers", s.handleListMCPServers)
 		api.Post("/mcp-servers", s.handleCreateMCPServer)
 		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
+
+		// W6: Admin observability (/api/admin/*)
+		s.mountAdminRoutes(api)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).

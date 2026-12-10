@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -114,6 +115,36 @@ func main() {
 	})
 	defer jobManager.Close()
 
+	// W6: telemetry store (separate database, auto-created) + async sink + tracer + admin
+	// queries. Falls back to a stderr-only sink when the telemetry database is unreachable.
+	telemetryRT := telemetry.Setup(bootCtx, telemetry.SetupOptions{
+		DSN:            cfg.TelemetryDSN(),
+		OTLPEndpoint:   cfg.TelemetryOTLPEndpoint,
+		RetentionDays:  cfg.TelemetryRetentionDays,
+		ServiceVersion: api.ServerVersion,
+		Logger:         logger,
+	})
+	telemetryRT.StartRetention(24 * time.Hour)
+	telemetryRT.Tracer.MachineForTarget = func(ctx context.Context, targetID string) string {
+		id, _ := store.MachineIDForTarget(ctx, targetID)
+		return id
+	}
+	telemetryRT.Tracer.TargetKind = func(ctx context.Context, targetID string) string {
+		kind, _ := store.TargetKind(ctx, targetID)
+		return kind
+	}
+	telemetryRT.Tracer.TurnCost = func(ctx context.Context, turnID string) (int64, bool) {
+		micros, ok, err := store.TurnCostMicros(ctx, turnID)
+		return micros, ok && err == nil
+	}
+	telemetryRT.Tracer.TurnErrorCode = func(ctx context.Context, turnID string) string {
+		t, err := store.GetTurn(ctx, turnID)
+		if err != nil {
+			return ""
+		}
+		return t.ErrorCode
+	}
+
 	var apiServer *api.Server
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
 		if apiServer == nil {
@@ -136,6 +167,9 @@ func main() {
 		WarmPool:    warmPool,
 		Jobs:        jobManager,
 		Gateway:     gatewayRelay,
+		// W6:
+		Telemetry:      telemetryRT.Sink,
+		TelemetryQuery: telemetryRT.Query,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 
@@ -148,6 +182,20 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	gitWatcher.Start(watchCtx)
+
+	// W6: trace every turn (spans + runs row) and record the boot.
+	coordinator.SetTurnTracer(telemetryRT.Tracer)
+	telemetryRT.Sink.Event(telemetry.Event{
+		Type:     telemetry.EventServerStarted,
+		Source:   "server",
+		Severity: "info",
+		Data: map[string]any{
+			"version":           api.ServerVersion,
+			"addr":              cfg.Addr,
+			"authMode":          cfg.AuthMode,
+			"telemetryDatabase": telemetryRT.Store != nil,
+		},
+	})
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
@@ -186,6 +234,11 @@ func main() {
 	realtimeHub.Close()
 	if err := httpServer.Shutdown(shutCtx); err != nil {
 		logger.Printf("http server shutdown error: %v", err)
+	}
+	// W6: record the stop, flush queued telemetry and close the telemetry database.
+	telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
+	if err := telemetryRT.Close(shutCtx); err != nil {
+		logger.Printf("telemetry shutdown error: %v", err)
 	}
 	logger.Printf("ton618-server stopped cleanly")
 }
