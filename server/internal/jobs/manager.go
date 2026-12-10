@@ -176,9 +176,9 @@ func (m *Manager) StartHarnessInstall(ctx context.Context, targetID string, harn
 	if err != nil {
 		return protocol.BackgroundJob{}, err
 	}
-	rt, ok := m.resolveNode(tgtCfg.NodeID)
-	if !ok {
-		return protocol.BackgroundJob{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
+	rt, err := node.ResolveTargetNode(m.nodes, tgtCfg)
+	if err != nil {
+		return protocol.BackgroundJob{}, fmt.Errorf("target %s: host node is offline: %w", tgtCfg.ID, err)
 	}
 	execTarget, err := rt.Target(tgtCfg)
 	if err != nil {
@@ -824,12 +824,8 @@ func (m *Manager) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if m.nodes == nil {
 		return nil, false
 	}
-	if strings.TrimSpace(nodeID) != "" {
-		if rt, ok := m.nodes.GetNode(nodeID); ok {
-			return rt, true
-		}
-	}
-	return m.nodes.DefaultNode()
+	rt, err := node.ResolveNode(m.nodes, nodeID)
+	return rt, err == nil
 }
 
 func appendJobLog(j *protocol.BackgroundJob, line string) {

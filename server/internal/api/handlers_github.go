@@ -113,7 +113,7 @@ func firstLine(s string) string {
 func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "node_offline", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 		return
 	}
 
@@ -229,7 +229,7 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "node_offline", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 		return
 	}
 

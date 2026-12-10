@@ -389,16 +389,24 @@ func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
 	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 }
 
+// resolveNodeRuntime returns the node for an explicit nodeID (query params such as
+// ?nodeId=): empty means the default node, an unknown id is unavailable (never a fallback).
 func (s *Server) resolveNodeRuntime(nodeID string) (node.NodeRuntime, bool) {
+	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
+	return rt, err == nil
+}
+
+// resolveTargetNode returns the node hosting a persisted target. See node.ResolveTargetNode.
+func (s *Server) resolveTargetNode(tgt protocol.ExecutionTarget) (node.NodeRuntime, bool) {
+	rt, err := node.ResolveTargetNode(s.nodeLookup(), tgt)
+	return rt, err == nil
+}
+
+func (s *Server) nodeLookup() node.NodeLookup {
 	if s.nodeHub == nil {
-		return nil, false
+		return nil
 	}
-	if strings.TrimSpace(nodeID) != "" {
-		if rt, ok := s.nodeHub.GetNode(nodeID); ok {
-			return rt, true
-		}
-	}
-	return s.nodeHub.DefaultNode()
+	return s.nodeHub
 }
 
 func (s *Server) getOrDiscover(ctx context.Context, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
