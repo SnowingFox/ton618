@@ -1,15 +1,20 @@
 import * as React from "react";
 import {
+  ArrowDown,
   ArrowDownCircle,
+  ArrowUp,
   BarChart3,
   ChevronRight,
   ChevronsUpDown,
   Folder,
   FolderGit2,
   FolderKanban,
+  FolderTree,
+  GitBranch,
   Home,
   MessageSquare,
   Monitor,
+  MoreHorizontal,
   Moon,
   PanelLeftClose,
   Pin,
@@ -38,6 +43,7 @@ import {
   useThemeStore,
   useThreads,
   useUpdatePreferences,
+  useUpdateProject,
   useUpdaterStore,
   useUpdateThread,
   useWorkspaceWsStatus,
@@ -75,7 +81,9 @@ import { ProjectHoverCard } from "../projects/project-hover-card";
 import { usePinnedProjects } from "../projects/project-ui";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import {
+  computeProjectMove,
   groupSidebarThreads,
+  type SidebarBranchGroup,
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
 
@@ -273,6 +281,97 @@ function useCollapsedProjectGroups() {
   return { collapsed, toggle };
 }
 
+interface SidebarBranchSectionProps {
+  branch: SidebarBranchGroup;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  activePathname: string;
+  onSelectThread?: () => void;
+  onPinToggle: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
+}
+
+/** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
+function SidebarBranchSection({
+  branch,
+  collapsed,
+  onToggleCollapse,
+  activePathname,
+  onSelectThread,
+  onPinToggle,
+  onDelete,
+}: SidebarBranchSectionProps): React.JSX.Element {
+  const panelId = React.useId();
+  const name = branch.branch ?? "";
+  const BranchIcon = branch.inWorktree ? FolderTree : GitBranch;
+  const hasActive = branch.threads.some(
+    (t) => activePathname === `/threads/${t.id}`,
+  );
+  return (
+    <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        onClick={onToggleCollapse}
+        aria-expanded={!collapsed}
+        aria-controls={panelId}
+        title={
+          branch.inWorktree
+            ? `${name} (isolated worktree)`
+            : name
+        }
+        className="group/branch-header flex h-[22px] min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-3 text-left outline-none transition-colors hover:bg-row-hover focus-visible:bg-row-hover"
+      >
+        <BranchIcon
+          aria-label={branch.inWorktree ? "worktree" : "branch"}
+          className="size-3 shrink-0 text-muted-foreground-3"
+        />
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate font-mono text-[11px]",
+            hasActive && collapsed
+              ? "text-foreground/85"
+              : "text-muted-foreground-2",
+          )}
+        >
+          {name}
+        </span>
+        <span className="relative flex h-4 w-8 shrink-0 items-center justify-end">
+          <span
+            className={cn(
+              "text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100",
+              !collapsed &&
+                "opacity-0 group-hover/branch-header:opacity-100 group-focus-visible/branch-header:opacity-100",
+            )}
+          >
+            {branch.threads.length}
+          </span>
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "ml-0.5 size-3 text-muted-foreground-3 transition-transform duration-150",
+              !collapsed && "rotate-90",
+            )}
+          />
+        </span>
+      </button>
+      {!collapsed && (
+        <div id={panelId} className="flex flex-col gap-0.5 pl-2.5">
+          {branch.threads.map((thread) => (
+            <SidebarThreadRow
+              key={thread.id}
+              thread={thread}
+              active={activePathname === `/threads/${thread.id}`}
+              onSelect={onSelectThread}
+              onPinToggle={onPinToggle}
+              onDelete={onDelete}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface SidebarProjectGroupSectionProps {
   group: SidebarProjectGroup;
   target?: ExecutionTarget;
@@ -281,6 +380,11 @@ interface SidebarProjectGroupSectionProps {
   activePathname: string;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  isCollapsed: (key: string) => boolean;
+  onToggleKey: (key: string) => void;
+  onMoveProject?: (direction: -1 | 1) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
   onNewThread: (project: Project | null) => void;
   onSelectThread?: () => void;
   onPinToggle: (thread: Thread) => void;
@@ -295,12 +399,18 @@ function SidebarProjectGroupSection({
   activePathname,
   collapsed,
   onToggleCollapse,
+  isCollapsed,
+  onToggleKey,
+  onMoveProject,
+  canMoveUp,
+  canMoveDown,
   onNewThread,
   onSelectThread,
   onPinToggle,
   onDelete,
 }: SidebarProjectGroupSectionProps): React.JSX.Element {
   const panelId = React.useId();
+  const [menuOpen, setMenuOpen] = React.useState(false);
 
   let collapsedStatusGlyph: React.ReactNode = null;
   if (group.needsYouCount > 0) {
@@ -383,8 +493,47 @@ function SidebarProjectGroupSection({
           headerButton
         )}
 
-        {/* Hover / keyboard-focus actions overlaid cleanly on bg-chrome */}
-        <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 bg-chrome pl-1.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100">
+        {/* Hover / keyboard-focus actions overlaid cleanly on bg-chrome (kept while the menu is open) */}
+        <div
+          data-menu-open={menuOpen ? "true" : undefined}
+          className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 bg-chrome pl-1.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100 data-[menu-open=true]:opacity-100"
+        >
+          {group.project && onMoveProject && (
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={`${group.label} actions`}
+                    className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
+                  />
+                }
+              >
+                <MoreHorizontal className="size-3" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem
+                  disabled={!canMoveUp}
+                  onClick={() => onMoveProject(-1)}
+                >
+                  <ArrowUp className="size-3.5" />
+                  <span>Move up</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canMoveDown}
+                  onClick={() => onMoveProject(1)}
+                >
+                  <ArrowDown className="size-3.5" />
+                  <span>Move down</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onToggleProjectPin?.()}>
+                  <Pin className="size-3.5" />
+                  <span>{projectPinned ? "Unpin project" : "Pin to top"}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={
@@ -422,16 +571,32 @@ function SidebarProjectGroupSection({
 
       {!collapsed && (
         <div id={panelId} className="flex flex-col gap-0.5">
-          {group.threads.map((thread) => (
-            <SidebarThreadRow
-              key={thread.id}
-              thread={thread}
-              active={activePathname === `/threads/${thread.id}`}
-              onSelect={onSelectThread}
-              onPinToggle={onPinToggle}
-              onDelete={onDelete}
-            />
-          ))}
+          {group.branches.map((branch) =>
+            branch.branch === null ? (
+              // Plain-folder / branchless threads sit directly under the project.
+              branch.threads.map((thread) => (
+                <SidebarThreadRow
+                  key={thread.id}
+                  thread={thread}
+                  active={activePathname === `/threads/${thread.id}`}
+                  onSelect={onSelectThread}
+                  onPinToggle={onPinToggle}
+                  onDelete={onDelete}
+                />
+              ))
+            ) : (
+              <SidebarBranchSection
+                key={branch.key}
+                branch={branch}
+                collapsed={isCollapsed(`${group.key}::${branch.key}`)}
+                onToggleCollapse={() => onToggleKey(`${group.key}::${branch.key}`)}
+                activePathname={activePathname}
+                onSelectThread={onSelectThread}
+                onPinToggle={onPinToggle}
+                onDelete={onDelete}
+              />
+            ),
+          )}
         </div>
       )}
     </div>
@@ -686,6 +851,7 @@ export function MainSidebar({
   const fleetQuery = useFleetSummary();
 
   const updateThread = useUpdateThread();
+  const updateProject = useUpdateProject();
   const deleteThread = useDeleteThread();
   const { collapsed: collapsedProjects, toggle: toggleProjectCollapsed } =
     useCollapsedProjectGroups();
@@ -720,6 +886,15 @@ export function MainSidebar({
       {
         onError: (err) => toast.error(err.message),
       },
+    );
+  };
+
+  const handleMoveProject = (project: Project, direction: -1 | 1) => {
+    const position = computeProjectMove(projects, project.id, direction);
+    if (position === null) return;
+    updateProject.mutate(
+      { id: project.id, patch: { sortOrder: position } },
+      { onError: (err) => toast.error(err.message) },
     );
   };
 
@@ -936,6 +1111,23 @@ export function MainSidebar({
               activePathname={nav.pathname}
               collapsed={Boolean(collapsedProjects[group.key])}
               onToggleCollapse={() => toggleProjectCollapsed(group.key)}
+              isCollapsed={(key) => Boolean(collapsedProjects[key])}
+              onToggleKey={toggleProjectCollapsed}
+              onMoveProject={
+                group.project
+                  ? (direction) => handleMoveProject(group.project!, direction)
+                  : undefined
+              }
+              canMoveUp={
+                group.project
+                  ? computeProjectMove(projects, group.project.id, -1) !== null
+                  : false
+              }
+              canMoveDown={
+                group.project
+                  ? computeProjectMove(projects, group.project.id, 1) !== null
+                  : false
+              }
               onNewThread={handleNewThreadForProject}
               onSelectThread={onCloseMobile}
               onPinToggle={handlePinToggle}

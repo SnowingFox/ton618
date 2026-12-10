@@ -17,6 +17,7 @@ import (
 
 // LocalTarget executes commands directly on the local host OS.
 type LocalTarget struct {
+	GitOps
 	WorkDir      string
 	WorktreeRoot string
 	BaseEnv      map[string]string
@@ -24,11 +25,13 @@ type LocalTarget struct {
 
 // NewLocalTarget constructs a LocalTarget with the given default workdir and worktree root.
 func NewLocalTarget(workDir, worktreeRoot string, baseEnv map[string]string) *LocalTarget {
-	return &LocalTarget{
+	l := &LocalTarget{
 		WorkDir:      workDir,
-		WorktreeRoot: worktreeRoot,
+		WorktreeRoot: WorktreeRootForKind(protocol.TargetKindLocal, worktreeRoot),
 		BaseEnv:      baseEnv,
 	}
+	l.GitOps = NewGitOps(l.ExecOnce, l.WorktreeRoot)
+	return l
 }
 
 func (l *LocalTarget) Kind() string {
@@ -242,16 +245,6 @@ func (l *LocalTarget) ListBranches(ctx context.Context, cwd string) (*protocol.B
 
 func (l *LocalTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
 	return GitStatusAndDiffViaExec(ctx, l.ExecOnce, l.resolveCwd(cwd))
-}
-
-func (l *LocalTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
-	root := l.WorktreeRoot
-	if root == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			root = filepath.Join(home, ".ton618", "worktrees")
-		}
-	}
-	return EnsureWorktreeViaExec(ctx, l.ExecOnce, root, repoPath, branch)
 }
 
 func extractExitCode(err error) int {

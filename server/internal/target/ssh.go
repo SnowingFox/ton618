@@ -24,6 +24,7 @@ const remoteExtraPath = "$HOME/.local/bin:$HOME/.bun/bin:$HOME/.claude/local:/op
 
 // SSHTarget executes commands on a remote host over system OpenSSH with ControlMaster multiplexing.
 type SSHTarget struct {
+	GitOps
 	Host          string
 	HostAlias     string
 	User          string
@@ -69,7 +70,7 @@ func NewSSHTarget(cfg *protocol.SSHTargetConfig, defaultCwd string, baseEnv map[
 		cm = *cfg.ControlMaster
 	}
 
-	return &SSHTarget{
+	st := &SSHTarget{
 		Host:          strings.TrimSpace(cfg.Host),
 		HostAlias:     host,
 		User:          strings.TrimSpace(cfg.User),
@@ -80,9 +81,12 @@ func NewSSHTarget(cfg *protocol.SSHTargetConfig, defaultCwd string, baseEnv map[
 		BaseEnv:       baseEnv,
 		ControlMaster: cm,
 		ControlDir:    controlDir,
-		WorktreeRoot:  worktreeRoot,
+		// The server's TON618_WORKTREE_ROOT is a path on the server, not on the devbox.
+		WorktreeRoot:  WorktreeRootForKind(protocol.TargetKindSSH, ""),
 		SSHBinaryPath: "ssh",
-	}, nil
+	}
+	st.GitOps = NewGitOps(st.ExecOnce, st.WorktreeRoot)
+	return st, nil
 }
 
 // ValidateSSHControlDir ensures `<controlDir>/<40-char %C>` stays within macOS's 104-byte sun_path budget.
@@ -300,8 +304,4 @@ func (s *SSHTarget) ListBranches(ctx context.Context, cwd string) (*protocol.Bra
 
 func (s *SSHTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
 	return GitStatusAndDiffViaExec(ctx, s.ExecOnce, cwd)
-}
-
-func (s *SSHTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
-	return EnsureWorktreeViaExec(ctx, s.ExecOnce, "$HOME/.ton618/worktrees", repoPath, branch)
 }

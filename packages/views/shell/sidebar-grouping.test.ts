@@ -3,7 +3,10 @@ import type { Project, Thread } from "@ton618/core";
 import {
   NO_PROJECT_GROUP_KEY,
   NO_PROJECT_GROUP_LABEL,
+  computeProjectMove,
   groupSidebarThreads,
+  groupThreadsByBranch,
+  sortProjectsStable,
 } from "./sidebar-grouping";
 
 function makeProject(overrides: Partial<Project> & { id: string; name: string }): Project {
@@ -42,7 +45,7 @@ describe("groupSidebarThreads", () => {
     archived: true,
   });
 
-  test("groups threads by project ordered by latest activity and keeps No Project last", () => {
+  test("groups threads by project in stable project order (not activity) and keeps No Project last", () => {
     const threads: Thread[] = [
       makeThread({
         id: "t-no-proj-newest",
@@ -69,16 +72,20 @@ describe("groupSidebarThreads", () => {
       }),
     ];
 
-    const result = groupSidebarThreads(threads, [arch, ton618]);
+    const result = groupSidebarThreads(threads, [
+      { ...arch, sortOrder: 1 },
+      { ...ton618, sortOrder: 2 },
+    ]);
 
     expect(result.pinned).toEqual([]);
     expect(result.totalUnpinned).toBe(4);
+    // ton618 has the most recent thread, but arch is first by sortOrder.
     expect(result.groups.map((g) => g.label)).toEqual([
-      "ton618",
       "arch",
+      "ton618",
       NO_PROJECT_GROUP_LABEL,
     ]);
-    expect(result.groups[0]?.threads.map((t) => t.id)).toEqual([
+    expect(result.groups[1]?.threads.map((t) => t.id)).toEqual([
       "t-ton-newer",
       "t-ton-older",
     ]);
@@ -204,20 +211,96 @@ describe("groupSidebarThreads", () => {
     expect(result.groups[0]?.errorCount).toBe(1);
   });
 
-  test("breaks equal-activity project ties alphabetically", () => {
+  test("orders unsorted projects by creation time, then name, regardless of activity", () => {
     const beta = makeProject({ id: "p-beta", name: "Beta" });
     const alpha = makeProject({ id: "p-alpha", name: "alpha" });
-    const sameTime = "2026-12-10T12:00:00Z";
+    const older = makeProject({
+      id: "p-older",
+      name: "zeta",
+      createdAt: "2026-11-01T00:00:00Z",
+    });
 
     const result = groupSidebarThreads(
       [
-        makeThread({ id: "t1", title: "B", projectId: beta.id, lastActivityAt: sameTime }),
-        makeThread({ id: "t2", title: "A", projectId: alpha.id, lastActivityAt: sameTime }),
+        makeThread({ id: "t1", title: "B", projectId: beta.id, lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "t2", title: "A", projectId: alpha.id, lastActivityAt: "2026-12-10T09:00:00Z" }),
+        makeThread({ id: "t3", title: "Z", projectId: older.id, lastActivityAt: "2026-12-01T00:00:00Z" }),
       ],
-      [beta, alpha],
+      [beta, alpha, older],
     );
 
-    expect(result.groups.map((g) => g.label)).toEqual(["alpha", "Beta"]);
+    expect(result.groups.map((g) => g.label)).toEqual(["zeta", "alpha", "Beta"]);
+  });
+
+  test("project order does not change when a thread becomes active", () => {
+    const a = makeProject({ id: "p-a", name: "A", sortOrder: 1 });
+    const b = makeProject({ id: "p-b", name: "B", sortOrder: 2 });
+    const before = groupSidebarThreads(
+      [
+        makeThread({ id: "ta", title: "a", projectId: a.id, lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "tb", title: "b", projectId: b.id, lastActivityAt: "2026-12-10T11:00:00Z" }),
+      ],
+      [a, b],
+    );
+    const after = groupSidebarThreads(
+      [
+        makeThread({ id: "ta", title: "a", projectId: a.id, lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "tb", title: "b", projectId: b.id, lastActivityAt: "2026-12-10T13:00:00Z", status: "running" }),
+      ],
+      [a, b],
+    );
+    expect(before.groups.map((g) => g.label)).toEqual(["A", "B"]);
+    expect(after.groups.map((g) => g.label)).toEqual(["A", "B"]);
+  });
+
+  test("sortOrder ranks before unsorted projects; sortProjectsStable does not mutate", () => {
+    const input = [
+      makeProject({ id: "u", name: "unsorted", createdAt: "2026-01-01T00:00:00Z" }),
+      makeProject({ id: "s2", name: "second", sortOrder: 2 }),
+      makeProject({ id: "s1", name: "first", sortOrder: 1 }),
+    ];
+    expect(sortProjectsStable(input).map((p) => p.id)).toEqual(["s1", "s2", "u"]);
+    expect(input.map((p) => p.id)).toEqual(["u", "s2", "s1"]);
+  });
+
+  test("splits a project into branch groups; branchless threads first, worktree flagged", () => {
+    const result = groupSidebarThreads(
+      [
+        makeThread({ id: "m1", title: "main old", projectId: ton618.id, branch: "main", lastActivityAt: "2026-12-10T08:00:00Z" }),
+        makeThread({ id: "f1", title: "feat", projectId: ton618.id, branch: "feat/x", worktreePath: "/wt/ton618/feat-x", lastActivityAt: "2026-12-10T12:00:00Z" }),
+        makeThread({ id: "m2", title: "main new", projectId: ton618.id, branch: "main", lastActivityAt: "2026-12-10T10:00:00Z" }),
+        makeThread({ id: "n1", title: "folder", projectId: ton618.id, lastActivityAt: "2026-12-10T09:00:00Z" }),
+      ],
+      [ton618],
+    );
+    const branches = result.groups[0]!.branches;
+    expect(branches.map((b) => b.branch)).toEqual([null, "feat/x", "main"]);
+    expect(branches[1]!.inWorktree).toBe(true);
+    expect(branches[2]!.inWorktree).toBe(false);
+    expect(branches[2]!.threads.map((t) => t.id)).toEqual(["m2", "m1"]);
+  });
+
+  test("groupThreadsByBranch treats blank branch as no branch", () => {
+    const groups = groupThreadsByBranch([
+      makeThread({ id: "x", title: "x", branch: "  ", lastActivityAt: "2026-12-10T08:00:00Z" }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.branch).toBeNull();
+    expect(groups[0]!.key).toBe("folder");
+  });
+
+  test("computeProjectMove returns the neighbouring 1-based position or null at the edges", () => {
+    const ps = [
+      makeProject({ id: "a", name: "a", sortOrder: 1 }),
+      makeProject({ id: "b", name: "b", sortOrder: 2 }),
+      makeProject({ id: "c", name: "c", sortOrder: 3 }),
+      makeProject({ id: "z", name: "z", sortOrder: 4, archived: true }),
+    ];
+    expect(computeProjectMove(ps, "b", -1)).toBe(1);
+    expect(computeProjectMove(ps, "b", 1)).toBe(3);
+    expect(computeProjectMove(ps, "a", -1)).toBeNull();
+    expect(computeProjectMove(ps, "c", 1)).toBeNull();
+    expect(computeProjectMove(ps, "missing", 1)).toBeNull();
   });
 
   test("sorts pinned projects above unpinned projects while keeping No Project last", () => {
