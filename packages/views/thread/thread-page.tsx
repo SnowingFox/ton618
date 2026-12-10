@@ -88,6 +88,7 @@ import {
   SteerQueue,
   acknowledgeSteers,
   findUndeliveredSteers,
+  mergeQueuedSteers,
   type QueuedSteer,
 } from "./steer-queue";
 import { SubagentSideView } from "./subagent-side-view";
@@ -341,14 +342,6 @@ function ThreadPageContent(): React.JSX.Element {
         ? stream.status
         : "running"
       : (stream?.status ?? thread?.status ?? "idle");
-  // The server owning a live turn wins over status: a Claude turn that already emitted an
-  // intermediate `result` (awaiting_plan / idle) while subagents run still accepts steers.
-  const isStreaming =
-    Boolean(detail?.liveActive) ||
-    (!turnIsStale &&
-      (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
-  const statusMeta = getThreadStatusMeta(effectiveStatus);
-
   // Background work (subagents / shells / monitors) for the tray + side view
   const threadTasks = React.useMemo(
     () => collectThreadTasks(stream, Date.now(), turnIsStale ? rawActiveTurnId : null),
@@ -358,6 +351,19 @@ function ThreadPageContent(): React.JSX.Element {
     () => summarizeActivity(threadTasks),
     [threadTasks],
   );
+  const hasActiveTasks =
+    !turnIsStale &&
+    (activitySummary.runningCount > 0 || activitySummary.waitingCount > 0);
+
+  // The server owning a live turn (or running background subagents) wins over status:
+  // a Claude turn waiting on background subagents after an intermediate `result` still
+  // defaults to steering instead of trying to start a conflicting turn.
+  const isStreaming =
+    Boolean(detail?.liveActive) ||
+    hasActiveTasks ||
+    (!turnIsStale &&
+      (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
+  const statusMeta = getThreadStatusMeta(effectiveStatus);
   const subagentPanel =
     rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
       ? rightPanel
@@ -390,12 +396,8 @@ function ThreadPageContent(): React.JSX.Element {
   const btwEntries = useThreadInteractionStore((s) =>
     threadId ? (s.btwByThread[threadId] ?? EMPTY_BTW_ENTRIES) : EMPTY_BTW_ENTRIES,
   );
-  const [pendingInterrupt, setPendingInterrupt] = React.useState<{
-    text: string;
-    attachments?: TurnAttachment[];
-  } | null>(null);
+
   React.useEffect(() => {
-    setPendingInterrupt(null);
     if (threadId) {
       useThreadInteractionStore.getState().reconcileStalePendingBtw(threadId);
     }
@@ -530,24 +532,43 @@ function ThreadPageContent(): React.JSX.Element {
     [threadId, setDraft],
   );
 
+  const enqueueLocalPending = React.useCallback(
+    (targetThreadId: string, text: string, attachments?: TurnAttachment[]) => {
+      const trimmed = text.trim();
+      if (!trimmed && (!attachments || attachments.length === 0)) return;
+      useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+        id: newQueueId(),
+        text: trimmed,
+        attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
+        turnId: activeTurnId,
+        baseline: 0,
+        status: "queued",
+        localOnly: true,
+        createdAt: Date.now(),
+      });
+    },
+    [activeTurnId],
+  );
+
   const sendMessage = React.useCallback(
     (
       text: string,
       options: {
         fromComposer: boolean;
-        attempt?: number;
-        /** For messages that left the composer earlier (queued steers). */
+        /** For messages that left the composer earlier (queued steers / skills). */
         attachments?: TurnAttachment[];
         planMode?: boolean;
+        /** Skip optimistic turn bubble (e.g. flushing an already-visible queued row). */
+        skipOptimistic?: boolean;
       } = {
         fromComposer: true,
       },
     ) => {
       if (!threadId) return;
-      const attempt = options.attempt ?? 0;
+      const targetThreadId = threadId;
       const composer = useComposerStore.getState();
       const baseAttachments = options.fromComposer
-        ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS).filter(
+        ? (composer.attachmentsByThread[targetThreadId] ?? EMPTY_ATTACHMENTS).filter(
             (a) => a.kind !== "skill",
           )
         : [];
@@ -556,9 +577,36 @@ function ThreadPageContent(): React.JSX.Element {
         ? [...baseAttachments, ...extraAttachments]
         : extraAttachments;
       const effectivePlanMode = options.planMode ?? false;
+
+      // Clear composer and paint the user bubble IMMEDIATELY (zero wait on POST /turns).
+      if (options.fromComposer) {
+        clearDraft(targetThreadId);
+        clearAttachments(targetThreadId);
+      }
+
+      const tempTurnId = options.skipOptimistic ? null : `optimistic-${newQueueId()}`;
+      if (tempTurnId) {
+        useThreadStreamStore.getState().addOptimisticTurn(targetThreadId, {
+          id: tempTurnId,
+          threadId: targetThreadId,
+          userMessage: text,
+          attachments:
+            outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+          harness: composer.harness,
+          modelKey: composer.modelKey,
+          routeId: composer.routeId,
+          effort: composer.effort,
+          fastMode: composer.fastMode,
+          planMode: effectivePlanMode,
+          permissionMode: composer.permissionMode,
+          status: "running",
+          startedAt: new Date().toISOString(),
+        });
+      }
+
       sendTurn.mutate(
         {
-          threadId,
+          threadId: targetThreadId,
           input: {
             message: text,
             attachments:
@@ -574,26 +622,27 @@ function ThreadPageContent(): React.JSX.Element {
         },
         {
           onSuccess: (res) => {
-            if (options.fromComposer) {
-              clearDraft(threadId);
-              clearAttachments(threadId);
-            }
             if (isSteeredTurnResponse(res)) {
+              if (tempTurnId) {
+                useThreadStreamStore
+                  .getState()
+                  .removeOptimisticTurn(targetThreadId, tempTurnId);
+              }
               // The server routed the message into the live turn: show it pending → delivered.
               const trimmed = text.trim();
               if (outgoingAttachments.length > 0) {
                 useThreadStreamStore
                   .getState()
                   .rememberSteerAttachments(
-                    threadId,
+                    targetThreadId,
                     [res.steerId, `${res.turnId}:${trimmed}`],
                     [...outgoingAttachments],
                   );
               }
               const turnSteers =
-                useThreadStreamStore.getState().threads[threadId]?.turnsById[res.turnId]
+                useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
                   ?.steers ?? [];
-              useThreadInteractionStore.getState().enqueueSteer(threadId, {
+              useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
                 id: newQueueId(),
                 text: trimmed,
                 attachments:
@@ -604,26 +653,107 @@ function ThreadPageContent(): React.JSX.Element {
                 status: res.status === "delivered" ? "delivered" : "queued",
                 createdAt: Date.now(),
               });
+            } else if (tempTurnId) {
+              useThreadStreamStore
+                .getState()
+                .replaceOptimisticTurn(targetThreadId, tempTurnId, res);
             }
           },
           onError: (err) => {
-            // The previous turn may still be settling server-side; retry briefly.
-            if (errorCode(err) === "turn_already_active" && attempt < 4) {
-              window.setTimeout(
-                () => sendMessage(text, { ...options, attempt: attempt + 1 }),
-                500 * (attempt + 1),
+            if (tempTurnId) {
+              useThreadStreamStore
+                .getState()
+                .removeOptimisticTurn(targetThreadId, tempTurnId);
+            }
+            // A live turn already owns the thread (e.g. older server without SendOrSteer,
+            // or a turn finishing up): seamlessly steer into it, or queue locally to
+            // auto-merge & send as soon as the slot frees — never toast 409!
+            if (errorCode(err) === "turn_already_active") {
+              const trimmed = text.trim();
+              const queueId = newQueueId();
+              const turnId = activeTurnId;
+              const baseline = turnId
+                ? (
+                    useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[turnId]
+                      ?.steers ?? []
+                  ).filter((s) => s.trim() === trimmed).length
+                : 0;
+              const att =
+                outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined;
+              if (att && turnId) {
+                useThreadStreamStore
+                  .getState()
+                  .rememberSteerAttachments(targetThreadId, [`${turnId}:${trimmed}`], att);
+              }
+              useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+                id: queueId,
+                text: trimmed,
+                attachments: att,
+                turnId,
+                baseline,
+                status: "sending",
+                createdAt: Date.now(),
+              });
+              steerTurn.mutate(
+                { threadId: targetThreadId, text: trimmed, attachments: att },
+                {
+                  onSuccess: (receipt) => {
+                    if (att && receipt?.steerId) {
+                      useThreadStreamStore
+                        .getState()
+                        .rememberSteerAttachments(
+                          targetThreadId,
+                          [receipt.steerId, `${receipt.turnId ?? turnId ?? ""}:${trimmed}`],
+                          att,
+                        );
+                    }
+                    useThreadInteractionStore.getState().updateSteer(targetThreadId, queueId, {
+                      status: receipt?.status === "delivered" ? "delivered" : "queued",
+                      steerId: receipt?.steerId,
+                      turnId: receipt?.turnId ?? turnId,
+                    });
+                  },
+                  onError: (steerErr) => {
+                    // Turn is closing/draining its stdin: keep it queued locally so it
+                    // auto-merges with any other queued messages and sends once idle.
+                    if (
+                      errorCode(steerErr) === "no_active_turn" ||
+                      /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
+                        steerErr.message,
+                      )
+                    ) {
+                      useThreadInteractionStore.getState().updateSteer(targetThreadId, queueId, {
+                        status: "queued",
+                        localOnly: true,
+                      });
+                      return;
+                    }
+                    useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
+                    restoreToComposer(text, att);
+                    toast.error(steerErr.message);
+                  },
+                },
               );
               return;
             }
-            if (!options.fromComposer) {
-              restoreToComposer(text, options.attachments);
-            }
+            restoreToComposer(
+              text,
+              outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+            );
             toast.error(err.message);
           },
         },
       );
     },
-    [threadId, sendTurn, clearDraft, clearAttachments, restoreToComposer],
+    [
+      threadId,
+      activeTurnId,
+      sendTurn,
+      steerTurn,
+      clearDraft,
+      clearAttachments,
+      restoreToComposer,
+    ],
   );
 
   const handleSend = (text: string, meta?: ComposerSubmitMeta) => {
@@ -683,6 +813,19 @@ function ThreadPageContent(): React.JSX.Element {
       clearDraft(targetThreadId);
       return;
     }
+    clearDraft(targetThreadId);
+    if (steerAttachments) clearAttachments(targetThreadId);
+
+    // If messages are already held locally waiting for a draining turn to settle,
+    // append here so all pending messages merge into ONE combined turn.
+    const existingLocal = (
+      useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? []
+    ).some((q) => q.localOnly && q.acknowledgedAt === undefined);
+    if (existingLocal) {
+      enqueueLocalPending(targetThreadId, trimmed, steerAttachments);
+      return;
+    }
+
     const turnId = activeTurnId;
     const baseline = turnId
       ? (stream?.turnsById[turnId]?.steers ?? []).filter(
@@ -708,8 +851,6 @@ function ThreadPageContent(): React.JSX.Element {
       status: "sending",
       createdAt: Date.now(),
     });
-    clearDraft(targetThreadId);
-    if (steerAttachments) clearAttachments(targetThreadId);
     steerTurn.mutate(
       { threadId: targetThreadId, text: trimmed, attachments: steerAttachments },
       {
@@ -730,12 +871,15 @@ function ThreadPageContent(): React.JSX.Element {
           });
         },
         onError: (err) => {
-          useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
           if (
             errorCode(err) === "no_active_turn" ||
-            /stdin closed|broken pipe|turn input channel closed/i.test(err.message)
+            /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
+              err.message,
+            )
           ) {
-            // The turn finished or closed its input stream in the meantime: send as a normal message.
+            // Turn finished or closed stdin meanwhile: send as a normal turn (which falls
+            // back to local queue + auto-merge if the turn is still tearing down).
+            useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
             sendMessage(trimmed, {
               fromComposer: false,
               attachments: steerAttachments,
@@ -743,6 +887,7 @@ function ThreadPageContent(): React.JSX.Element {
             });
             return;
           }
+          useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
           restoreToComposer(trimmed, steerAttachments);
           toast.error(err.message);
         },
@@ -750,15 +895,57 @@ function ThreadPageContent(): React.JSX.Element {
     );
   };
 
-  // Delivered once the stream shows the steer on its turn (turn_steered)
+  // Flush all locally-queued messages as ONE combined message once the thread settles
+  const localFlushInFlightRef = React.useRef(false);
+  const flushLocalQueued = React.useCallback(
+    (targetThreadId: string) => {
+      if (localFlushInFlightRef.current) return;
+      const queue =
+        useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? [];
+      const pending = queue.filter(
+        (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+      );
+      if (pending.length === 0) return;
+      localFlushInFlightRef.current = true;
+      const merged = mergeQueuedSteers(pending);
+      const pendingIds = new Set(pending.map((p) => p.id));
+      useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+        prev.filter((q) => !pendingIds.has(q.id)),
+      );
+      sendMessage(merged.text, {
+        fromComposer: false,
+        attachments: merged.attachments,
+      });
+      window.setTimeout(() => {
+        localFlushInFlightRef.current = false;
+      }, 600);
+    },
+    [sendMessage],
+  );
+
+  React.useEffect(() => {
+    if (!threadId) return;
+    const hasLocal = steerQueue.some(
+      (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+    );
+    if (!hasLocal) return;
+    const delayMs = isStreaming ? 1500 : 120;
+    const timer = window.setTimeout(() => flushLocalQueued(threadId), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [threadId, steerQueue, isStreaming, flushLocalQueued]);
+
+  // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
     if (!threadId || steerQueue.length === 0) return;
     const deliveredIds = new Set<string>();
     if (stream) {
       for (const id of stream.blockOrder) {
         const blk = stream.blocksById[id];
-        if (blk?.kind === "steer" && blk.steerId) {
-          deliveredIds.add(blk.steerId);
+        if (blk?.kind === "steer") {
+          if (blk.steerId) deliveredIds.add(blk.steerId);
+          if (blk.mergedSteerIds) {
+            for (const mid of blk.mergedSteerIds) deliveredIds.add(mid);
+          }
         }
       }
     }
@@ -773,27 +960,38 @@ function ThreadPageContent(): React.JSX.Element {
     }
   }, [threadId, stream, steerQueue]);
 
-  // A turn that ended without consuming a queued steer hands it back
+  // When a turn ends without consuming queued steers, combine them and send together
+  // (or restore to composer if the turn was explicitly cancelled).
   React.useEffect(() => {
     if (!threadId) return;
     const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
     if (undelivered.length === 0) return;
-    // Grace period for a late turn_steered
     const timer = window.setTimeout(() => {
       const currentQueue =
         useThreadInteractionStore.getState().steerQueueByThread[threadId] ?? [];
       const still = findUndeliveredSteers(currentQueue, activeTurnId);
       if (still.length === 0) return;
-      for (const item of [...still].reverse()) {
-        restoreToComposer(item.text, item.attachments);
-      }
+      const stillIds = new Set(still.map((s) => s.id));
       useThreadInteractionStore.getState().setSteerQueue(threadId, (queue) =>
-        queue.filter((q) => !still.some((s) => s.id === q.id)),
+        queue.filter((q) => !stillIds.has(q.id)),
       );
-      toast.message("Steer wasn't delivered — edit and send again");
-    }, 1500);
+      const merged = mergeQueuedSteers(still);
+      const lastTurnId = still[still.length - 1]?.turnId;
+      const lastTurnStatus = lastTurnId
+        ? useThreadStreamStore.getState().threads[threadId]?.turnsById[lastTurnId]?.status
+        : undefined;
+      if (lastTurnStatus === "cancelled") {
+        restoreToComposer(merged.text, merged.attachments);
+        toast.message("Turn stopped — queued messages moved back to composer");
+      } else {
+        sendMessage(merged.text, {
+          fromComposer: false,
+          attachments: merged.attachments,
+        });
+      }
+    }, 1200);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerQueue, activeTurnId, restoreToComposer]);
+  }, [threadId, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
 
   // Leaving rows: keep them visible briefly, then let them collapse out
   React.useEffect(() => {
@@ -812,11 +1010,15 @@ function ThreadPageContent(): React.JSX.Element {
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [threadId, steerQueue]);
 
-  /** Withdraw a queued steer on the server; resolves false if it was already consumed. */
+  /** Withdraw a queued steer (locally or on the server); resolves false if already consumed. */
   const withdrawSteer = React.useCallback(
     (item: QueuedSteer, onDone: (ok: boolean) => void) => {
-      if (!threadId || !item.steerId) {
+      if (!threadId) {
         onDone(false);
+        return;
+      }
+      if (item.localOnly || !item.steerId) {
+        onDone(true);
         return;
       }
       updateQueued(item.id, { busy: true });
@@ -853,51 +1055,34 @@ function ThreadPageContent(): React.JSX.Element {
       if (ok) dismissQueued(item.id);
     });
 
-  const interruptAndSend = (text: string, sendAttachments?: TurnAttachment[]) => {
-    if (!threadId) return;
-    if (!isStreaming) {
-      sendMessage(text, { fromComposer: false, attachments: sendAttachments });
-      return;
-    }
-    setPendingInterrupt({ text, attachments: sendAttachments });
-    cancelTurn.mutate(threadId, {
-      onError: (err) => {
-        setPendingInterrupt(null);
-        restoreToComposer(text, sendAttachments);
-        toast.error(err.message);
-      },
-    });
-  };
-
+  // Never cancel/kill the running turn or its subagents when clicking ↑:
+  // merge & flush locally-queued rows, or merge multiple server-queued steers into one.
   const handleSendNowQueued = (item: QueuedSteer) => {
-    if (item.steerId && item.status === "queued") {
-      withdrawSteer(item, (ok) => {
-        if (!ok) return;
-        dismissQueued(item.id);
-        interruptAndSend(item.text, item.attachments);
-      });
+    if (!threadId) return;
+    if (item.localOnly) {
+      flushLocalQueued(threadId);
       return;
     }
-    dismissQueued(item.id);
-    interruptAndSend(item.text, item.attachments);
+    const queuedOnServer = steerQueue.filter(
+      (q) => !q.localOnly && q.acknowledgedAt === undefined && q.status === "queued" && q.steerId,
+    );
+    if (queuedOnServer.length > 1) {
+      const merged = mergeQueuedSteers(queuedOnServer);
+      for (const q of queuedOnServer) {
+        if (q.steerId) {
+          cancelSteer.mutate({ threadId, steerId: q.steerId });
+        }
+        dismissQueued(q.id);
+      }
+      if (merged.attachments && merged.attachments.length > 0) {
+        const existing = useComposerStore.getState().attachmentsByThread[threadId] ?? [];
+        useComposerStore.getState().setAttachments([...merged.attachments, ...existing], threadId);
+      }
+      handleSteer(merged.text);
+      return;
+    }
+    toast.message("Queued — will steer at the next step without stopping subagents");
   };
-
-  // Once the interrupted turn has settled, send the message as a new turn
-  React.useEffect(() => {
-    if (!pendingInterrupt || !threadId) return;
-    if (!isStreaming) {
-      const { text, attachments: pendingAttachments } = pendingInterrupt;
-      setPendingInterrupt(null);
-      sendMessage(text, { fromComposer: false, attachments: pendingAttachments });
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setPendingInterrupt(null);
-      restoreToComposer(pendingInterrupt.text, pendingInterrupt.attachments);
-      toast.error("The agent didn't stop in time — your message is back in the composer.");
-    }, 15_000);
-    return () => window.clearTimeout(timer);
-  }, [pendingInterrupt, isStreaming, threadId, sendMessage, restoreToComposer]);
 
   const handleCancel = () => {
     if (!threadId) return;
@@ -1772,7 +1957,6 @@ function ThreadPageContent(): React.JSX.Element {
                     onEdit={handleEditQueued}
                     onSendNow={handleSendNowQueued}
                     onRemove={handleRemoveQueued}
-                    interruptPending={pendingInterrupt !== null}
                   />
 
                   {/* 4. Composer Card */}

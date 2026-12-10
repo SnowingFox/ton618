@@ -928,3 +928,60 @@ describe("thread_rewound", () => {
     assert.equal(block.task.status, "completed");
   });
 });
+
+describe("optimistic turns & merged steers", () => {
+  it("replaces optimistic placeholder turn on turn_started and preserves attachments", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-opt-test";
+    store.addOptimisticTurn(tid, {
+      id: "optimistic-1",
+      threadId: tid,
+      userMessage: "hello",
+      attachments: [{ id: "img-1", kind: "image", name: "a.png", mimeType: "image/png" }],
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      status: "running",
+      startedAt: "2026-12-10T10:00:00Z",
+    });
+    assert.deepEqual(useThreadStreamStore.getState().threads[tid]?.turnOrder, ["optimistic-1"]);
+
+    store.applyEvent(tid, 1, "2026-12-10T10:00:01Z", {
+      type: "turn_started",
+      turnId: "turn-real-1",
+      userMessage: "hello",
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+    });
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    assert.deepEqual(st.turnOrder, ["turn-real-1"]);
+    assert.equal(st.turnsById["optimistic-1"], undefined);
+    assert.equal(st.turnsById["turn-real-1"]?.attachments?.length, 1);
+  });
+
+  it("keeps mergedSteerIds on the steer block for turn_steered", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-merge-steer";
+    store.applyEvent(tid, 1, "2026-12-10T10:00:00Z", {
+      type: "turn_started",
+      turnId: "turn-1",
+      userMessage: "go",
+      harness: "claude-code",
+    });
+    store.applyEvent(tid, 2, "2026-12-10T10:00:02Z", {
+      type: "turn_steered",
+      turnId: "turn-1",
+      steerId: "s2",
+      mergedSteerIds: ["s1", "s2"],
+      text: "one\n\ntwo",
+      steerText: "one\n\ntwo",
+    });
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    const blk = st.blocksById["steer-s2"];
+    assert.equal(blk?.kind, "steer");
+    if (blk?.kind === "steer") {
+      assert.deepEqual(blk.mergedSteerIds, ["s1", "s2"]);
+    }
+  });
+});

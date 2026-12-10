@@ -42,7 +42,7 @@ import {
   isPhantomSubagentTask,
   type ThreadTaskEntry,
 } from "./transcript-model";
-import { acknowledgeSteers, findUndeliveredSteers, type QueuedSteer } from "./steer-queue";
+import { acknowledgeSteers, findUndeliveredSteers, mergeQueuedSteers, type QueuedSteer } from "./steer-queue";
 import { summarizeActivity } from "./activity-tray";
 
 function toolCall(
@@ -983,5 +983,17 @@ describe("stale proposed plans", () => {
     expect(live[0]?.workBlocks.some((b) => b.kind === "plan")).toBe(false);
     const stale = splitTurnIntoSegments(partition, undefined, undefined, true);
     expect(stale[0]?.workBlocks.some((b) => b.kind === "plan")).toBe(true);
+  });
+});
+
+describe("mergeQueuedSteers", () => {
+  test("joins texts with blank lines and concatenates attachments", () => {
+    const merged = mergeQueuedSteers([
+      { text: "first note", attachments: [{ id: "a1", kind: "image", name: "1.png" }] },
+      { text: "  ", attachments: [{ id: "a2", kind: "image", name: "2.png" }] },
+      { text: "second note" },
+    ]);
+    expect(merged.text).toBe("first note\n\nsecond note");
+    expect(merged.attachments?.map((a) => a.id)).toEqual(["a1", "a2"]);
   });
 });
