@@ -31,6 +31,8 @@ func AgentEnv(thread protocol.Thread, apiURL string) map[string]string {
 	switch {
 	case thread.IsCaptain:
 		env["TON618_CAPTAIN_ID"] = thread.ID
+		// Captains are bots: `ton bot soul|memory` default to this id.
+		env["TON618_BOT_ID"] = thread.ID
 	case strings.TrimSpace(thread.CaptainID) != "":
 		env["TON618_CAPTAIN_ID"] = thread.CaptainID
 	}
