@@ -395,10 +395,13 @@ func (n *RemoteDaemonNode) heartbeatLoop() {
 // --- NodeRuntime implementation ---
 
 func (n *RemoteDaemonNode) Target(cfg protocol.ExecutionTarget) (target.ExecutionTarget, error) {
-	return &remoteExecutionTarget{
+	r := &remoteExecutionTarget{
 		node: n,
 		cfg:  cfg,
-	}, nil
+	}
+	// Every command goes over the daemon tunnel; the worktree root is evaluated on the daemon's host.
+	r.GitOps = target.NewGitOps(r.ExecOnce, target.WorktreeRootForKind(cfg.Kind, ""))
+	return r, nil
 }
 
 func (n *RemoteDaemonNode) ReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -474,6 +477,7 @@ func (n *RemoteDaemonNode) DiscoverDocker(ctx context.Context) ([]protocol.Docke
 
 // remoteExecutionTarget proxies target.ExecutionTarget operations over a RemoteDaemonNode tunnel.
 type remoteExecutionTarget struct {
+	target.GitOps
 	node *RemoteDaemonNode
 	cfg  protocol.ExecutionTarget
 }
@@ -637,8 +641,4 @@ func (r *remoteExecutionTarget) ListBranches(ctx context.Context, cwd string) (*
 
 func (r *remoteExecutionTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
 	return target.GitStatusAndDiffViaExec(ctx, r.ExecOnce, cwd)
-}
-
-func (r *remoteExecutionTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
-	return target.EnsureWorktreeViaExec(ctx, r.ExecOnce, "$HOME/.ton618/worktrees", repoPath, branch)
 }

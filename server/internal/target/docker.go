@@ -15,6 +15,7 @@ import (
 
 // DockerTarget executes commands inside a running Docker container via the Docker CLI.
 type DockerTarget struct {
+	GitOps
 	Container    string
 	User         string
 	WorkDir      string
@@ -39,14 +40,17 @@ func NewDockerTarget(cfg *protocol.DockerTargetConfig, defaultCwd string, baseEn
 	if workdir == "" {
 		workdir = strings.TrimSpace(defaultCwd)
 	}
-	return &DockerTarget{
-		Container:    container,
-		User:         strings.TrimSpace(cfg.User),
-		WorkDir:      workdir,
-		BaseEnv:      baseEnv,
-		WorktreeRoot: worktreeRoot,
+	d := &DockerTarget{
+		Container: container,
+		User:      strings.TrimSpace(cfg.User),
+		WorkDir:   workdir,
+		BaseEnv:   baseEnv,
+		// Container-local path; the server's TON618_WORKTREE_ROOT does not exist inside it.
+		WorktreeRoot: WorktreeRootForKind(protocol.TargetKindDocker, ""),
 		DockerBin:    "docker",
-	}, nil
+	}
+	d.GitOps = NewGitOps(d.ExecOnce, d.WorktreeRoot)
+	return d, nil
 }
 
 func (d *DockerTarget) Kind() string {
@@ -197,10 +201,6 @@ func (d *DockerTarget) ListBranches(ctx context.Context, cwd string) (*protocol.
 
 func (d *DockerTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
 	return GitStatusAndDiffViaExec(ctx, d.ExecOnce, cwd)
-}
-
-func (d *DockerTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
-	return EnsureWorktreeViaExec(ctx, d.ExecOnce, "/tmp/ton618-worktrees", repoPath, branch)
 }
 
 // DiscoverContainers lists local Docker containers via `docker ps -a --format '{{json .}}'`.

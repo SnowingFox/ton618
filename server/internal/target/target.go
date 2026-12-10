@@ -3,11 +3,8 @@ package target
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -112,6 +109,8 @@ type ExecutionTarget interface {
 	ListDirs(ctx context.Context, query string, limit int) ([]protocol.DirEntry, error)
 	ListBranches(ctx context.Context, cwd string) (*protocol.BranchList, error)
 	GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error)
+	// EnsureWorktree returns the worktree checked out on branch for the repository at
+	// repoPath, creating the branch and/or worktree under the target's worktree root.
 	EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error)
 }
 
@@ -668,124 +667,4 @@ func SanitizeBranchName(branch string) string {
 		return "worktree"
 	}
 	return s
-}
-
-// EnsureWorktreeViaExec creates or reuses a git worktree for repoPath/branch under worktreeRoot.
-func EnsureWorktreeViaExec(ctx context.Context, execFn func(context.Context, ExecRequest) (*ExecResult, error), worktreeRoot, repoPath, branch string) (string, error) {
-	if strings.TrimSpace(repoPath) == "" {
-		return "", errors.New("repoPath is required")
-	}
-	if strings.TrimSpace(branch) == "" {
-		return "", errors.New("branch is required")
-	}
-
-	rootRes, err := execFn(ctx, ExecRequest{
-		Command: "git",
-		Args:    []string{"rev-parse", "--show-toplevel"},
-		Cwd:     repoPath,
-		Timeout: 6 * time.Second,
-	})
-	if err != nil || rootRes == nil || rootRes.ExitCode != 0 {
-		return "", fmt.Errorf("not a git repository: %s", repoPath)
-	}
-	repoRoot := strings.TrimSpace(rootRes.Stdout)
-
-	listRes, err := execFn(ctx, ExecRequest{
-		Command: "git",
-		Args:    []string{"worktree", "list", "--porcelain"},
-		Cwd:     repoRoot,
-		Timeout: 6 * time.Second,
-	})
-	if err == nil && listRes != nil && listRes.ExitCode == 0 {
-		if existing := findWorktreeForBranch(listRes.Stdout, branch); existing != "" {
-			return existing, nil
-		}
-	}
-
-	repoBase := path.Base(filepath.ToSlash(repoRoot))
-	if repoBase == "" || repoBase == "." || repoBase == "/" {
-		repoBase = "repo"
-	}
-	slug := SanitizeBranchName(branch)
-
-	rootDir := worktreeRoot
-	if rootDir == "" {
-		rootDir = "$HOME/.ton618/worktrees"
-	}
-	var wtPath string
-	if strings.HasPrefix(rootDir, "$HOME/") {
-		wtPath = rootDir + "/" + repoBase + "/" + slug
-	} else {
-		wtPath = filepath.Join(rootDir, repoBase, slug)
-	}
-
-	var mkdirCmd string
-	if strings.HasPrefix(wtPath, "$HOME/") {
-		parent := path.Dir(wtPath)
-		mkdirCmd = `mkdir -p "$HOME/` + strings.TrimPrefix(parent, "$HOME/") + `"`
-	} else {
-		mkdirCmd = "mkdir -p " + ShellQuote(filepath.Dir(wtPath))
-	}
-
-	refRes, _ := execFn(ctx, ExecRequest{
-		Command: "git",
-		Args:    []string{"show-ref", "--verify", "--quiet", "refs/heads/" + branch},
-		Cwd:     repoRoot,
-		Timeout: 5 * time.Second,
-	})
-	branchExists := refRes != nil && refRes.ExitCode == 0
-
-	var addCmd string
-	wtQuoted := ShellQuote(wtPath)
-	if strings.HasPrefix(wtPath, "$HOME/") {
-		wtQuoted = `"$HOME/` + strings.TrimPrefix(wtPath, "$HOME/") + `"`
-	}
-	if branchExists {
-		addCmd = fmt.Sprintf(`%s && git worktree add %s %s && cd %s && pwd -P`, mkdirCmd, wtQuoted, ShellQuote(branch), wtQuoted)
-	} else {
-		addCmd = fmt.Sprintf(`%s && git worktree add -b %s %s && cd %s && pwd -P`, mkdirCmd, ShellQuote(branch), wtQuoted, wtQuoted)
-	}
-
-	addRes, err := execFn(ctx, ExecRequest{
-		Command: addCmd,
-		Cwd:     repoRoot,
-		Shell:   true,
-		Timeout: 20 * time.Second,
-	})
-	if err != nil {
-		return "", fmt.Errorf("create worktree: %w", err)
-	}
-	if addRes.ExitCode != 0 {
-		return "", fmt.Errorf("git worktree add failed (exit %d): %s", addRes.ExitCode, strings.TrimSpace(addRes.Stderr))
-	}
-
-	lines := strings.Split(strings.TrimSpace(addRes.Stdout), "\n")
-	if len(lines) > 0 {
-		resolved := strings.TrimSpace(lines[len(lines)-1])
-		if resolved != "" {
-			return resolved, nil
-		}
-	}
-	return wtPath, nil
-}
-
-func findWorktreeForBranch(porcelain, branch string) string {
-	wantRef := "refs/heads/" + branch
-	var currentPath string
-	for _, line := range strings.Split(strings.ReplaceAll(porcelain, "\r\n", "\n"), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			currentPath = ""
-			continue
-		}
-		if strings.HasPrefix(line, "worktree ") {
-			currentPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
-		} else if strings.HasPrefix(line, "branch ") {
-			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
-			if ref == wantRef && currentPath != "" {
-				return currentPath
-			}
-		}
-	}
-	return ""
 }
