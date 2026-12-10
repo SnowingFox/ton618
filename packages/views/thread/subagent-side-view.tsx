@@ -793,7 +793,7 @@ function SubagentConversation({
               data-slot="subagent-pane-live"
               className="sticky bottom-0 z-[1] -mx-1 flex h-7 items-center gap-1.5 bg-panel/95 px-1 text-[12.5px] backdrop-blur-xs"
             >
-              <DotGridLoader shape="sine_3x3" size={12} label="Running" className="text-muted-foreground-1" />
+              <DotGridLoader shape="ring_3x3" size={12} label="Running" className="text-muted-foreground-1" />
               <TextShimmer tone="primary" className="min-w-0 truncate">
                 {liveLine.text}
               </TextShimmer>

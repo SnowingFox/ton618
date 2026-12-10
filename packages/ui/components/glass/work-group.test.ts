@@ -69,6 +69,13 @@ describe("DotGridLoader frames & spinner verbs", () => {
       }
     }
     expect(DOT_GRID_LOADER_SHAPES.sine_3x3.dimension).toBe(3)
+    // ring_3x3: the head walks the 8 border cells clockwise (top row left→right first).
+    const ring = DOT_GRID_LOADER_SHAPES.ring_3x3
+    expect(ring.frames).toHaveLength(8)
+    const headCell = (frame: number) =>
+      ring.levels![frame]!.indexOf(Math.max(...ring.levels![frame]!))
+    expect(ring.frames.map((_, i) => headCell(i))).toEqual([0, 1, 2, 5, 8, 7, 6, 3])
+    expect(ring.levels!.every((cells) => cells[4] === Math.min(...cells))).toBe(true)
     expect(DOT_GRID_LOADER_SHAPES.braille_3x3.dimension).toBe(3)
     expect(DOT_GRID_LOADER_SHAPES.braille_3x3.frames).toHaveLength(8)
     expect(DOT_GRID_LOADER_SHAPES.braille_4x4.dimension).toBe(4)

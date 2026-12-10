@@ -199,7 +199,7 @@ export function ActivityPills({
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {view.icon === "running" ? (
           <DotGridLoader
-            shape="sine_3x3"
+            shape="ring_3x3"
             size={10}
             label="Running"
             className="text-muted-foreground-1"
@@ -357,7 +357,7 @@ function ShellRow({
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground-2">
           {active ? (
             <DotGridLoader
-              shape="sine_3x3"
+              shape="ring_3x3"
               size={11}
               label="Running"
               className={cn(
@@ -474,7 +474,7 @@ function BtwRow({
           </span>
           <span className="flex size-3.5 shrink-0 items-center justify-center">
             {entry.status === "pending" ? (
-              <DotGridLoader shape="sine_3x3" size={9} label="Answering" className="text-muted-foreground-2" />
+              <DotGridLoader shape="ring_3x3" size={9} label="Answering" className="text-muted-foreground-2" />
             ) : entry.status === "error" ? (
               <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
             ) : (
