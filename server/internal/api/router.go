@@ -16,15 +16,18 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -51,6 +54,13 @@ type Server struct {
 
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
+
+	// W1: device pairing, node frames (metrics/events/credentials).
+	auth      auth.Authenticator
+	telemetry telemetry.Sink
+	grants    grants.Broker
+	pairing   *pairingState
+	metrics   *metricsCache
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -64,6 +74,12 @@ type Dependencies struct {
 	WarmPool    *harness.WarmSessionPool
 	Jobs        *jobs.Manager
 	Gateway     *gateway.Relay
+	// W1: Auth issues/revokes node tokens for paired devices (default auth.NoopAuthenticator);
+	// Telemetry receives node.metrics / node.event frames (default telemetry.NoopSink); Grants
+	// brokers git credentials for node.credential frames (default grants.NoopBroker).
+	Auth      auth.Authenticator
+	Telemetry telemetry.Sink
+	Grants    grants.Broker
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -82,6 +98,20 @@ func NewServer(deps Dependencies) *Server {
 		workspaceID: db.DefaultWorkspaceID,
 		userID:      db.DefaultUserID,
 		ctxCache:    make(map[string]contextCacheEntry),
+		auth:        deps.Auth,
+		telemetry:   deps.Telemetry,
+		grants:      deps.Grants,
+		pairing:     newPairingState(),
+		metrics:     newMetricsCache(),
+	}
+	if s.auth == nil {
+		s.auth = auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}
+	}
+	if s.telemetry == nil {
+		s.telemetry = telemetry.NoopSink{}
+	}
+	if s.grants == nil {
+		s.grants = grants.NoopBroker{}
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
@@ -237,7 +267,6 @@ func (s *Server) Router() http.Handler {
 		// Execution Targets
 		api.Get("/targets", s.handleListTargets)
 		api.Post("/targets", s.handleCreateTarget)
-		api.Post("/targets/cloud", s.handleProvisionCloudDevbox)
 		api.Get("/targets/discover/ssh", s.handleDiscoverSSH)
 		api.Get("/targets/discover/docker", s.handleDiscoverDocker)
 		api.Patch("/targets/{id}", s.handleUpdateTarget)
@@ -256,6 +285,16 @@ func (s *Server) Router() http.Handler {
 		api.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
 		api.Post("/targets/{id}/worktrees", s.handleCreateTargetWorktree)
 		api.Delete("/targets/{id}/worktrees", s.handleRemoveTargetWorktree)
+
+		// Devices & pairing (W1): paired computers and docker pool hosts.
+		api.Post("/devices/pair/start", s.handlePairStart)
+		api.Post("/devices/pair/poll", s.handlePairPoll)
+		api.Get("/devices/pairings", s.handleListPairings)
+		api.Post("/devices/pairings/{id}/approve", s.handleApprovePairing)
+		api.Post("/devices/pairings/{id}/reject", s.handleRejectPairing)
+		api.Get("/devices", s.handleListDevices)
+		api.Patch("/devices/{nodeId}", s.handleUpdateDevice)
+		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 
 		// GitHub (`gh` CLI integration)
 		api.Get("/github/status", s.handleGitHubStatus)

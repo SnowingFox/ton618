@@ -48,34 +48,6 @@ func (s *Server) handleInstallTargetHarness(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusAccepted, job)
 }
 
-func (s *Server) handleProvisionCloudDevbox(w http.ResponseWriter, r *http.Request) {
-	if s.jobs == nil {
-		writeError(w, http.StatusServiceUnavailable, "jobs_unavailable", "background job manager is not configured")
-		return
-	}
-	var in struct {
-		Name    string `json:"name"`
-		Image   string `json:"image"`
-		RepoURL string `json:"repoUrl"`
-		Branch  string `json:"branch"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-
-	job, err := s.jobs.StartCloudDevboxProvision(r.Context(), in.Name, in.Image, in.RepoURL, in.Branch)
-	if err != nil {
-		if strings.Contains(err.Error(), "no online host node") {
-			writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "provision_failed", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusAccepted, job)
-}
-
 func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
 	if s.gateway == nil {
 		writeJSON(w, http.StatusOK, protocol.GatewayRelayStatus{

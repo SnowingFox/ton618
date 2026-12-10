@@ -1,18 +1,46 @@
+// Command ton618-daemon is the ton618 edge node: it dials a ton618-server's /ws/nodes and
+// runs commands, streams and git operations there on the server's behalf.
+//
+//	ton618-daemon [flags]          desktop app edge node (daemon mode)
+//	ton618-daemon machine          inside a cloud machine container (env-driven)
+//	ton618-daemon pair --server …  pair a computer or pool host by approval code
+//	ton618-daemon run              run with the saved pairing
+//	ton618-daemon credential get   git credential helper (machine mode)
 package main
 
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
+// version is set at build time: -ldflags "-X main.version=<v>".
+var version = "dev"
+
+func versionString() string { return version }
+
 func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func newLogger() *log.Logger {
+	return log.New(os.Stderr, "[ton618-daemon] ", log.LstdFlags)
+}
+
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// runDaemonMode is the original flag-only invocation used by the desktop app.
+func runDaemonMode(args []string) int {
 	hostname, _ := os.Hostname()
 	if hostname == "" {
 		hostname = "localhost"
@@ -26,17 +54,28 @@ func main() {
 	if defaultName == "" {
 		defaultName = hostname
 	}
-	defaultID := os.Getenv("TON618_NODE_ID")
 
-	serverURL := flag.String("server", defaultServer, "WebSocket endpoint of ton618-server (/ws/nodes)")
-	name := flag.String("name", defaultName, "Display name for this edge node")
-	nodeID := flag.String("id", defaultID, "Stable node identifier (defaults to hostname-derived ID)")
-	workspaceID := flag.String("workspace", "default", "Workspace ID to register under")
-	sshControlDir := flag.String("ssh-control-dir", config.DefaultSSHControlDir(), "Short directory for OpenSSH ControlMaster sockets")
-	worktreeRoot := flag.String("worktree-root", config.ExpandHome("~/.ton618/worktrees"), "Root directory for git worktrees")
-	flag.Parse()
+	fs := flag.NewFlagSet("ton618-daemon", flag.ContinueOnError)
+	serverURL := fs.String("server", defaultServer, "WebSocket endpoint of ton618-server (/ws/nodes)")
+	name := fs.String("name", defaultName, "Display name for this edge node")
+	nodeID := fs.String("id", os.Getenv("TON618_NODE_ID"), "Stable node identifier (defaults to hostname-derived ID)")
+	workspaceID := fs.String("workspace", "default", "Workspace ID to register under")
+	token := fs.String("token", os.Getenv("TON618_NODE_TOKEN"), "Node token (also TON618_NODE_TOKEN)")
+	sshControlDir := fs.String("ssh-control-dir", config.DefaultSSHControlDir(), "Short directory for OpenSSH ControlMaster sockets")
+	worktreeRoot := fs.String("worktree-root", config.ExpandHome("~/.ton618/worktrees"), "Root directory for git worktrees")
+	showVersion := fs.Bool("version", false, "Print the version and exit")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *showVersion {
+		fmt.Println(versionString())
+		return 0
+	}
 
-	logger := log.New(os.Stderr, "[ton618-daemon] ", log.LstdFlags)
+	logger := newLogger()
 	client := node.NewDaemonClient(node.DaemonConfig{
 		ServerWSURL:   *serverURL,
 		NodeID:        *nodeID,
@@ -45,14 +84,20 @@ func main() {
 		SSHControlDir: *sshControlDir,
 		WorktreeRoot:  *worktreeRoot,
 		Logger:        logger,
+		Token:         strings.TrimSpace(*token),
+		Kind:          "daemon",
+		Version:       version,
+		Metrics:       node.NewHostMetrics("", ""),
 	})
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	logger.Printf("starting edge daemon (name=%s server=%s)", *name, *serverURL)
 	if err := client.RunWithReconnect(ctx); err != nil && ctx.Err() == nil {
-		logger.Fatalf("daemon exited with error: %v", err)
+		logger.Printf("daemon exited with error: %v", err)
+		return 1
 	}
 	logger.Printf("daemon stopped cleanly")
+	return 0
 }
