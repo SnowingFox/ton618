@@ -139,8 +139,8 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - `POST /billing/topup` with `TopUpInput` (admin) → `BillingAccount`.
 - `POST /billing/plan` with `ChangePlanInput` (admin) → `BillingAccount`.
 
-**Connectors and grants (W5)**
-- `GET /connectors` → `ConnectorInfo[]`; `POST /connectors/{id}/discover` → `ConnectorAccount[]`.
+**Connectors and grants (W5)** (under `/api/permissions` because `/api/connectors` belongs to the bot connectors on feat/cli)
+- `GET /permissions/connectors` → `ConnectorInfo[]`; `POST /permissions/connectors/{id}/discover` → `ConnectorAccount[]`.
 - `GET /grants` → `PermissionGrant[]`; `POST /grants` with `CreateGrantInput`; `DELETE /grants/{id}`.
 - `POST /grants/check` with `{connector, resource, action, principalType, principalId}` → `{allowed, reason}`.
 
@@ -164,7 +164,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
   - environments: `getProjectEnvironment`, `updateProjectEnvironment`, `listEnvironmentVersions`, `rollbackEnvironment`, `syncEnvironmentRepo`, `listPrebuilds`, `startPrebuild`, `getPrebuild`;
   - auth: `whoami`, `listApiKeys`, `createApiKey`, `revokeApiKey`;
   - billing: `listBillingPlans`, `getBillingAccount`, `listLedger`, `getBillingUsage`, `topUp`, `changePlan`;
-  - connectors: `listConnectors`, `discoverConnector`, `listGrants`, `createGrant`, `deleteGrant`, `checkGrant`;
+  - connectors: `listPermissionConnectors`, `discoverPermissionConnector`, `listGrants`, `createGrant`, `deleteGrant`, `checkGrant`;
   - admin: `getAdminOverview`, `listAdminMachines`, `getAdminMachineMetrics`, `listAdminEvents`, `listAdminRuns`, `getAdminTrace`, `getAdminStability`, `listGatewayRequests`, `listAuditLog`.
 - **W7 owns** the client methods and query hooks for machines, devices, environments and api-keys (`packages/core/queries/machines.ts`, re-exported from `queries/index.ts`).
 - **W8 owns** billing, connectors/grants and admin (`packages/core/queries/admin.ts`).
@@ -178,7 +178,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - `ton env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
 - `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
 - `ton api-keys [list] | create <name> [--scope ...] | revoke <id>`
-- `ton grants [list] | create ... | delete <id> | check ...`, `ton connectors [list] | discover <id>`
+- `ton grants [list] | create ... | delete <id> | check ... | connectors | discover <id>` (`ton connectors` belongs to the bot connectors on feat/cli)
 - `ton admin overview | runs | trace <turnId> | events | stability | gateway | audit`
 - Rules: `--json` prints the raw payload; text uses `renderTable`. ids resolve by prefix where the list is cheap.
 - Daemon CLI (W1, Go): `ton618-daemon pair --server http://… [--name --pool]` (interactive code, stores the token in `~/.ton618/daemon.json`), `ton618-daemon machine` (env-driven machine mode), `ton618-daemon credential get|store|erase` (git credential helper).
