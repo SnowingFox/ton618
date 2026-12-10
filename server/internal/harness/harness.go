@@ -82,6 +82,9 @@ var ErrSteerNotFound = errors.New("steer not found")
 // ErrControlUnsupported is returned when a harness does not support a control operation on an active turn.
 var ErrControlUnsupported = errors.New("control operation unsupported")
 
+// ErrTurnClosing is returned when attempting to write to a turn whose input pipe has already closed.
+var ErrTurnClosing = errors.New("turn input channel closed")
+
 // ApprovalRequest represents an interactive tool permission prompt from a harness.
 type ApprovalRequest struct {
 	ApprovalID string

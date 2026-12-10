@@ -91,6 +91,38 @@ export interface CreateProviderInput {
   enabled?: boolean;
 }
 
+export interface UpdateProviderInput {
+  name?: string;
+  kind?: ProviderKind | string;
+  routeKind?: ModelRouteKind;
+  baseUrl?: string;
+  wireApi?: ProviderWireApi;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  headers?: Record<string, string>;
+  models?: string[];
+  enabled?: boolean;
+}
+
+export interface ProbeProviderInput {
+  providerId?: string;
+  kind?: ProviderKind | string;
+  baseUrl?: string;
+  wireApi?: ProviderWireApi;
+  apiKey?: string;
+  headers?: Record<string, string>;
+}
+
+export interface ProbeProviderResult {
+  ok: boolean;
+  statusCode?: number;
+  latencyMs: number;
+  models: string[];
+  endpoint?: string;
+  message?: string;
+  error?: string;
+}
+
 export interface CreateTargetInput {
   nodeId?: string;
   name: string;
@@ -425,6 +457,23 @@ export class Ton618ApiClient {
 
   createProvider(input: CreateProviderInput): Promise<ProviderConfig> {
     return this.request<ProviderConfig>("/api/providers", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateProvider(
+    id: string,
+    input: UpdateProviderInput,
+  ): Promise<ProviderConfig> {
+    return this.request<ProviderConfig>(`/api/providers/${enc(id)}`, {
+      method: "PATCH",
+      body: input,
+    });
+  }
+
+  probeProvider(input: ProbeProviderInput): Promise<ProbeProviderResult> {
+    return this.request<ProbeProviderResult>("/api/providers/probe", {
       method: "POST",
       body: input,
     });
@@ -793,6 +842,19 @@ export class Ton618ApiClient {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
       method: "POST",
       body: input,
+    });
+  }
+
+  deleteBtw(threadId: string, btwId: string): Promise<void> {
+    return this.request<void>(
+      `/api/threads/${enc(threadId)}/btw/${enc(btwId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  clearBtw(threadId: string): Promise<void> {
+    return this.request<void>(`/api/threads/${enc(threadId)}/btw`, {
+      method: "DELETE",
     });
   }
 

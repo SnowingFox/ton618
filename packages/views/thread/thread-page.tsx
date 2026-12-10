@@ -13,7 +13,11 @@ import {
   X,
 } from "lucide-react";
 import {
-  useAskBtw,
+  EMPTY_BTW_ENTRIES,
+  EMPTY_STEER_QUEUE,
+  clearBtwInFlight,
+  markBtwInFlight,
+  useApi,
   useCancelSteer,
   useCancelTurn,
   useCompactThread,
@@ -25,6 +29,7 @@ import {
   useSteerTurn,
   useTargetGit,
   useTargets,
+  useThreadInteractionStore,
   useThreadStream,
   useThreadStreamStore,
   useUpdateThread,
@@ -109,6 +114,7 @@ export function ThreadPage(): React.JSX.Element {
   const targetsQuery = useTargets();
   const projectsQuery = useProjects();
 
+  const api = useApi();
   const updateThread = useUpdateThread();
   const deleteThread = useDeleteThread();
   const sendTurn = useSendTurn();
@@ -116,7 +122,6 @@ export function ThreadPage(): React.JSX.Element {
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
   const compactThread = useCompactThread();
-  const askBtw = useAskBtw();
 
   const diffDrawerOpen = useShellStore((s) => s.diffDrawerOpen);
   const setDiffDrawerOpen = useShellStore((s) => s.setDiffDrawerOpen);
@@ -322,18 +327,28 @@ export function ThreadPage(): React.JSX.Element {
     }
   }, [threadId]);
 
-  // Messages sent while the agent runs ("Steering…" rows above the composer)
-  const [steerQueue, setSteerQueue] = React.useState<QueuedSteer[]>([]);
+  // Persisted /btw side questions & cross-navigation queued steers
+  const steerQueue = useThreadInteractionStore((s) =>
+    threadId ? (s.steerQueueByThread[threadId] ?? EMPTY_STEER_QUEUE) : EMPTY_STEER_QUEUE,
+  );
+  const btwEntries = useThreadInteractionStore((s) =>
+    threadId ? (s.btwByThread[threadId] ?? EMPTY_BTW_ENTRIES) : EMPTY_BTW_ENTRIES,
+  );
   const [pendingInterrupt, setPendingInterrupt] = React.useState<{
     text: string;
     attachments?: TurnAttachment[];
   } | null>(null);
-  const [btwEntries, setBtwEntries] = React.useState<BtwEntry[]>([]);
   React.useEffect(() => {
-    setSteerQueue([]);
     setPendingInterrupt(null);
-    setBtwEntries([]);
+    if (threadId) {
+      useThreadInteractionStore.getState().reconcileStalePendingBtw(threadId);
+    }
   }, [threadId]);
+
+  React.useEffect(() => {
+    if (!threadId || !detail?.btwEntries || detail.btwEntries.length === 0) return;
+    useThreadInteractionStore.getState().hydrateBtw(threadId, detail.btwEntries);
+  }, [threadId, detail?.btwEntries]);
 
   const activityVisible =
     activityTab !== null &&
@@ -504,11 +519,11 @@ export function ThreadPage(): React.JSX.Element {
   };
 
   const updateQueued = React.useCallback(
-    (id: string, patch: Partial<QueuedSteer>) =>
-      setSteerQueue((queue) =>
-        queue.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-      ),
-    [],
+    (id: string, patch: Partial<QueuedSteer>) => {
+      if (!threadId) return;
+      useThreadInteractionStore.getState().updateSteer(threadId, id, patch);
+    },
+    [threadId],
   );
   /** Start a row's exit animation; the cleanup effect below removes it. */
   const dismissQueued = React.useCallback(
@@ -518,6 +533,7 @@ export function ThreadPage(): React.JSX.Element {
 
   const handleSteer = (text: string) => {
     if (!threadId) return;
+    const targetThreadId = threadId;
     const trimmed = text.trim();
     const composer = useComposerStore.getState();
     const steerAttachments =
@@ -528,7 +544,7 @@ export function ThreadPage(): React.JSX.Element {
       questionRouting.answerAsOther &&
       questionRouting.submitText(trimmed)
     ) {
-      clearDraft(threadId);
+      clearDraft(targetThreadId);
       return;
     }
     const turnId = activeTurnId;
@@ -542,46 +558,43 @@ export function ThreadPage(): React.JSX.Element {
       useThreadStreamStore
         .getState()
         .rememberSteerAttachments(
-          threadId,
+          targetThreadId,
           [`${turnId}:${trimmed}`],
           steerAttachments,
         );
     }
-    setSteerQueue((queue) => [
-      ...queue,
-      {
-        id,
-        text: trimmed,
-        attachments: steerAttachments,
-        turnId,
-        baseline,
-        status: "sending",
-        createdAt: Date.now(),
-      },
-    ]);
-    clearDraft(threadId);
+    useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+      id,
+      text: trimmed,
+      attachments: steerAttachments,
+      turnId,
+      baseline,
+      status: "sending",
+      createdAt: Date.now(),
+    });
+    clearDraft(targetThreadId);
     if (steerAttachments) clearAttachments();
     steerTurn.mutate(
-      { threadId, text: trimmed, attachments: steerAttachments },
+      { threadId: targetThreadId, text: trimmed, attachments: steerAttachments },
       {
         onSuccess: (receipt) => {
           if (steerAttachments && receipt?.steerId) {
             useThreadStreamStore
               .getState()
               .rememberSteerAttachments(
-                threadId,
+                targetThreadId,
                 [receipt.steerId, `${receipt.turnId ?? turnId ?? ""}:${trimmed}`],
                 steerAttachments,
               );
           }
-          updateQueued(id, {
+          useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
             status: receipt?.status === "delivered" ? "delivered" : "queued",
             steerId: receipt?.steerId,
             turnId: receipt?.turnId ?? turnId,
           });
         },
         onError: (err) => {
-          setSteerQueue((queue) => queue.filter((item) => item.id !== id));
+          useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
           if (errorCode(err) === "no_active_turn") {
             // The turn finished in the meantime: send it as a normal message.
             sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments });
@@ -596,7 +609,7 @@ export function ThreadPage(): React.JSX.Element {
 
   // Delivered once the stream shows the steer on its turn (turn_steered)
   React.useEffect(() => {
-    if (steerQueue.length === 0) return;
+    if (!threadId || steerQueue.length === 0) return;
     const deliveredIds = new Set<string>();
     if (stream) {
       for (const id of stream.blockOrder) {
@@ -612,35 +625,41 @@ export function ThreadPage(): React.JSX.Element {
       Date.now(),
       deliveredIds,
     );
-    if (next) setSteerQueue(next);
-  }, [stream, steerQueue]);
+    if (next) {
+      useThreadInteractionStore.getState().setSteerQueue(threadId, next);
+    }
+  }, [threadId, stream, steerQueue]);
 
   // A turn that ended without consuming a queued steer hands it back
   React.useEffect(() => {
+    if (!threadId) return;
     const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
     if (undelivered.length === 0) return;
     // Grace period for a late turn_steered
     const timer = window.setTimeout(() => {
-      const still = findUndeliveredSteers(steerQueue, activeTurnId);
+      const currentQueue =
+        useThreadInteractionStore.getState().steerQueueByThread[threadId] ?? [];
+      const still = findUndeliveredSteers(currentQueue, activeTurnId);
       if (still.length === 0) return;
       for (const item of [...still].reverse()) {
         restoreToComposer(item.text, item.attachments);
       }
-      setSteerQueue((queue) =>
+      useThreadInteractionStore.getState().setSteerQueue(threadId, (queue) =>
         queue.filter((q) => !still.some((s) => s.id === q.id)),
       );
       toast.message("Steer wasn't delivered — edit and send again");
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [steerQueue, activeTurnId, restoreToComposer]);
+  }, [threadId, steerQueue, activeTurnId, restoreToComposer]);
 
   // Leaving rows: keep them visible briefly, then let them collapse out
   React.useEffect(() => {
+    if (!threadId) return;
     const leaving = steerQueue.filter((item) => item.acknowledgedAt !== undefined);
     if (leaving.length === 0) return;
     const timers = leaving.map((item) =>
       window.setTimeout(
-        () => setSteerQueue((queue) => queue.filter((q) => q.id !== item.id)),
+        () => useThreadInteractionStore.getState().removeSteer(threadId, item.id),
         Math.max(
           STEER_ROW_EXIT_MS + 20,
           STEER_ROW_MIN_VISIBLE_MS - (Date.now() - item.createdAt),
@@ -648,7 +667,7 @@ export function ThreadPage(): React.JSX.Element {
       ),
     );
     return () => timers.forEach((t) => window.clearTimeout(t));
-  }, [steerQueue]);
+  }, [threadId, steerQueue]);
 
   /** Withdraw a queued steer on the server; resolves false if it was already consumed. */
   const withdrawSteer = React.useCallback(
@@ -753,40 +772,26 @@ export function ThreadPage(): React.JSX.Element {
   };
 
   const runBtw = React.useCallback(
-    (entryId: string, question: string) => {
-      if (!threadId) return;
-      askBtw.mutate(
-        { threadId, question },
-        {
-          onSuccess: (res) => {
-            setBtwEntries((list) =>
-              list.map((item) =>
-                item.id === entryId
-                  ? {
-                      ...item,
-                      status: "done",
-                      answer: res.answer,
-                      model: res.model,
-                      durationMs: res.durationMs,
-                      error: undefined,
-                    }
-                  : item,
-              ),
-            );
-          },
-          onError: (err) => {
-            setBtwEntries((list) =>
-              list.map((item) =>
-                item.id === entryId
-                  ? { ...item, status: "error", error: err.message }
-                  : item,
-              ),
-            );
-          },
-        },
-      );
+    (targetThreadId: string, entryId: string, question: string) => {
+      markBtwInFlight(entryId);
+      void api
+        .askBtw(targetThreadId, { question })
+        .then((res) => {
+          clearBtwInFlight(entryId);
+          useThreadInteractionStore
+            .getState()
+            .resolveBtw(targetThreadId, entryId, res);
+        })
+        .catch((err: unknown) => {
+          clearBtwInFlight(entryId);
+          const msg =
+            err instanceof Error ? err.message : "Couldn't answer side question";
+          useThreadInteractionStore
+            .getState()
+            .failBtw(targetThreadId, entryId, msg);
+        });
     },
-    [threadId, askBtw],
+    [api],
   );
 
   const handleBtw = React.useCallback(
@@ -795,34 +800,26 @@ export function ThreadPage(): React.JSX.Element {
       const trimmed = question.trim();
       if (!trimmed) return;
       const entryId = newQueueId();
-      setBtwEntries((list) => [
-        ...list,
-        {
-          id: entryId,
-          question: trimmed,
-          status: "pending",
-          createdAt: new Date().toISOString(),
-        },
-      ]);
+      useThreadInteractionStore.getState().addPendingBtw(threadId, {
+        id: entryId,
+        question: trimmed,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      });
       openRightPanel({ kind: "tasks", threadId, tab: "all" });
       clearDraft(threadId);
-      runBtw(entryId, trimmed);
+      runBtw(threadId, entryId, trimmed);
     },
     [threadId, clearDraft, openRightPanel, runBtw],
   );
 
   const handleRetryBtw = React.useCallback(
     (entry: BtwEntry) => {
-      setBtwEntries((list) =>
-        list.map((item) =>
-          item.id === entry.id
-            ? { ...item, status: "pending", error: undefined }
-            : item,
-        ),
-      );
-      runBtw(entry.id, entry.question);
+      if (!threadId) return;
+      useThreadInteractionStore.getState().markBtwPending(threadId, entry.id);
+      runBtw(threadId, entry.id, entry.question);
     },
-    [runBtw],
+    [threadId, runBtw],
   );
 
   const handleOpenDiff = React.useCallback(
@@ -1527,21 +1524,28 @@ export function ThreadPage(): React.JSX.Element {
                         btwEntries={btwEntries}
                         tab={activityTab}
                         onTabChange={handleActivityTabChange}
-                        onDismissBtw={(id) =>
-                          setBtwEntries((list) => {
-                            const next = list.filter((item) => item.id !== id);
-                            if (
-                              next.length === 0 &&
-                              activitySummary.subagents.length === 0 &&
-                              activitySummary.shells.length === 0
-                            ) {
-                              closeRightPanel();
-                            }
-                            return next;
-                          })
-                        }
+                        onDismissBtw={(id) => {
+                          useThreadInteractionStore
+                            .getState()
+                            .dismissBtw(threadId, id);
+                          void api.deleteBtw(threadId, id).catch(() => {});
+                          const remaining =
+                            useThreadInteractionStore.getState().btwByThread[
+                              threadId
+                            ] ?? [];
+                          if (
+                            remaining.length === 0 &&
+                            activitySummary.subagents.length === 0 &&
+                            activitySummary.shells.length === 0
+                          ) {
+                            closeRightPanel();
+                          }
+                        }}
                         onClearBtw={() => {
-                          setBtwEntries([]);
+                          useThreadInteractionStore
+                            .getState()
+                            .clearBtw(threadId);
+                          void api.clearBtw(threadId).catch(() => {});
                           if (
                             activitySummary.subagents.length === 0 &&
                             activitySummary.shells.length === 0

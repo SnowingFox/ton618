@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -422,5 +423,129 @@ func TestClaudeTaskUpdatedPatchAndForegroundBashSkip(t *testing.T) {
 	}
 	if len(completed) != 1 || completed[0] != "call_bg_1" {
 		t.Fatalf("expected call_bg_1 completed via patch.status, got %v", completed)
+	}
+}
+
+func TestClaudeKeepsStdinOpenDuringBackgroundTasksAndEmitsSteerWithoutReplayFlag(t *testing.T) {
+	intermediateResultSeen := make(chan struct{})
+	steerReceived := make(chan string, 1)
+
+	mock := &mockExecTarget{
+		handler: func(ctx context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			reader := bufio.NewReader(stdin)
+			_, _ = reader.ReadString('\n') // initialize
+			_, _ = reader.ReadString('\n') // initial user prompt
+
+			writeJSON(stdout, map[string]any{"type": "system", "subtype": "init", "session_id": "sess-bg-steer"})
+			writeJSON(stdout, map[string]any{
+				"type": "assistant",
+				"message": map[string]any{
+					"content": []any{
+						map[string]any{
+							"type":  "tool_use",
+							"id":    "call_sub_bg",
+							"name":  "Agent",
+							"input": map[string]any{"description": "Background explore", "run_in_background": true},
+						},
+					},
+				},
+			})
+			// Intermediate result emitted while background subagent is still running.
+			writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
+			close(intermediateResultSeen)
+
+			// Wait for steer sent AFTER intermediate result — stdin MUST still be open!
+			steerLine, err := reader.ReadString('\n')
+			if err != nil {
+				return err
+			}
+			var steerFrame map[string]any
+			if err := json.Unmarshal([]byte(steerLine), &steerFrame); err != nil {
+				return err
+			}
+			uid, _ := steerFrame["uuid"].(string)
+			steerReceived <- uid
+
+			// Echo user frame WITHOUT isReplay:true (as newer Claude builds do).
+			writeJSON(stdout, map[string]any{
+				"type":    "user",
+				"uuid":    uid,
+				"message": map[string]any{"role": "user", "content": "follow up steer"},
+			})
+			// Complete background subagent and emit final result.
+			writeJSON(stdout, map[string]any{
+				"type":        "system",
+				"subtype":     "task_notification",
+				"tool_use_id": "call_sub_bg",
+				"status":      "completed",
+				"summary":     "done",
+			})
+			writeJSON(stdout, map[string]any{
+				"type":              "result",
+				"subtype":           "success",
+				"is_error":          false,
+				"user_message_uuids": []string{uid},
+			})
+			return nil
+		},
+	}
+
+	var events []protocol.StreamEvent
+	var mu sync.Mutex
+	active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		ThreadID: "thr-bg-steer",
+		TurnID:   "turn-bg-steer",
+		Prompt:   "Explore in background",
+	}, harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+
+	<-intermediateResultSeen
+	// Give handleResult a brief moment to execute before sending steer.
+	time.Sleep(50 * time.Millisecond)
+
+	steerable, ok := active.(harness.SteerableTurn)
+	if !ok {
+		t.Fatalf("expected claude turn to implement SteerableTurn")
+	}
+	receipt, err := steerable.SteerWithOptions(context.Background(), harness.SteerInput{
+		SteerID: "steer-after-bg-result",
+		Text:    "follow up steer",
+	})
+	if err != nil {
+		t.Fatalf("SteerWithOptions failed after intermediate result with running bg task: %v", err)
+	}
+	if receipt.SteerID != "steer-after-bg-result" {
+		t.Fatalf("unexpected steer receipt: %+v", receipt)
+	}
+
+	select {
+	case gotUID := <-steerReceived:
+		if gotUID != "steer-after-bg-result" {
+			t.Fatalf("expected steer uid steer-after-bg-result, got %q", gotUID)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for steer to reach claude stdin")
+	}
+
+	if _, err := active.Wait(); err != nil {
+		t.Fatalf("Wait failed: %v", err)
+	}
+
+	var steeredCount int
+	for _, ev := range events {
+		if ev.Type == "turn_steered" && ev.SteerID == "steer-after-bg-result" {
+			steeredCount++
+		}
+	}
+	if steeredCount != 1 {
+		t.Fatalf("expected exactly 1 turn_steered event for steer-after-bg-result, got %d", steeredCount)
 	}
 }

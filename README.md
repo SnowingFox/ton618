@@ -6,7 +6,7 @@ A local-first AI coding workbench for **Claude Code**, **Codex**, and **OpenCode
 
 - **Pluggable Agent Harnesses** — First-class protocol runners for **Claude Code** (default), **Codex** (`app-server` JSON-RPC + `exec --json`), and **OpenCode** (`acp` + `run`), each with live streaming, session resume, mid-turn steering, process-group cancellation, and dedicated logos.
 - **Minimal Transcript & Tool Call UI** — Pure-CSS text shimmer, streaming `ThinkingLine` that auto-collapses into `Thought Ns`, `StepGrouping` with `144px` live top-faded preview, `NumberRoll` diff odometer, `TextRoll` status ticker, `ApprovalStack`, and collapsible Git Diff sidecar.
-- **Restrained Workbench Shell & 12 OKLCH Themes** — Floating panel shell over a collapsible project-grouped sidebar, 12 built-in light/dark color themes (`default`, `slate`, `terracotta`, `cobalt`, `emerald`, `crimson`, `amber`, `violet`, `oled`, `catppuccin`, `everforest`, `gruvbox`), and a side-by-side **Model Picker Detail Card** with Bayer 4×4 pixel dithering, stepped Reasoning slider, and 7-segment `5h`/`7d` quota meters.
+- **Restrained Workbench Shell & Monochrome Light/Dark Appearance** — Floating panel shell over a collapsible project-grouped sidebar, a focused OKLCH monochrome palette with Light / Dark / System mode switching, and a side-by-side **Model Picker Detail Card** with Bayer 4×4 pixel dithering, stepped Reasoning slider, and 7-segment `5h`/`7d` quota meters.
 - **Basic Plan Mode** — Toggle `/plan` in the composer across any harness to explore read-only, review a structured `PlanCard` (`Approve & Implement` / `Request Changes` / `Edit`), and seamlessly resume into execution mode.
 - **Decoupled Local & Remote Execution** — Unified `ExecutionTarget` interface across Local directories/worktrees, SSH Devboxes (`~/.ssh/config` + `ssh -G` + `ControlMaster` + Kerberos GSSAPI), and Docker containers.
 - **Local Discovery & Edge Daemon** — Auto-discovers local subscriptions (`claude`, `codex`, `opencode`), BYOK endpoints, and local **Magpie** gateways (`~/.config/magpie` / `127.0.0.1:3425`). Run natively as a single server, or run `ton618-server` in Docker / remotely and bridge your laptop with `ton618-daemon`.
@@ -47,7 +47,7 @@ make dev-desktop
 
 ```text
 packages/
-  ui/       # @base-ui/react primitives, OKLCH themes, pure-CSS motion, Bayer/Effort/Quota widgets, TON 618 pixel mark
+  ui/       # @base-ui/react primitives, monochrome OKLCH light/dark tokens, pure-CSS motion, Bayer/Effort/Quota widgets, TON 618 pixel mark
   core/     # Platform-agnostic protocol contracts, REST + replaying WS client, Zustand stores, TanStack Query hooks
   views/    # Shared AppShell, Home (/new), ModelPicker, ThreadView, Devboxes, Settings
 apps/

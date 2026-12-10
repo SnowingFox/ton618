@@ -562,6 +562,29 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ans)
 }
 
+func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	btwID := strings.TrimSpace(chi.URLParam(r, "btwId"))
+	if btwID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "btwId is required")
+		return
+	}
+	if err := s.db.DeleteBtwEntry(r.Context(), threadID, btwID); err != nil {
+		handleDBError(w, err, "delete btw entry failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if err := s.db.ClearBtwEntries(r.Context(), threadID); err != nil {
+		handleDBError(w, err, "clear btw entries failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 func (s *Server) mergedNodes(ctx context.Context) []protocol.NodeInfo {
@@ -121,6 +122,121 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetProviderConfig(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "provider not found")
+		return
+	}
+
+	var in struct {
+		Name        *string                  `json:"name"`
+		Kind        *string                  `json:"kind"`
+		RouteKind   *protocol.ModelRouteKind `json:"routeKind"`
+		BaseURL     *string                  `json:"baseUrl"`
+		WireAPI     *string                  `json:"wireApi"`
+		APIKey      *string                  `json:"apiKey"`
+		ClearAPIKey bool                     `json:"clearApiKey"`
+		Headers     *map[string]string       `json:"headers"`
+		Models      *[]string                `json:"models"`
+		Enabled     *bool                    `json:"enabled"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	updated := existing
+	// Clear in-memory key unless a new key is explicitly supplied, so DB preserves existing secret.
+	updated.APIKey = ""
+
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "name cannot be empty")
+			return
+		}
+		updated.Name = name
+	}
+	if in.Kind != nil {
+		kind := strings.TrimSpace(*in.Kind)
+		if kind != "" {
+			updated.Kind = kind
+		}
+	}
+	if in.RouteKind != nil && *in.RouteKind != "" {
+		updated.RouteKind = *in.RouteKind
+	}
+	if in.BaseURL != nil {
+		updated.BaseURL = strings.TrimSpace(*in.BaseURL)
+	}
+	if in.WireAPI != nil {
+		updated.WireAPI = strings.TrimSpace(*in.WireAPI)
+	}
+	if in.APIKey != nil {
+		updated.APIKey = strings.TrimSpace(*in.APIKey)
+	}
+	if in.Headers != nil {
+		updated.Headers = *in.Headers
+	}
+	if in.Models != nil {
+		updated.Models = *in.Models
+	}
+	if in.Enabled != nil {
+		updated.Enabled = *in.Enabled
+	}
+
+	saved, err := s.db.UpdateProviderConfig(r.Context(), updated, in.ClearAPIKey)
+	if err != nil {
+		handleDBError(w, err, "provider not found")
+		return
+	}
+
+	s.invalidateDiscoveryCache()
+	if s.realtimeHub != nil {
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:       "providers.updated",
+			ProviderID: saved.ID,
+		})
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleProbeProvider(w http.ResponseWriter, r *http.Request) {
+	var in provider.ProbeProviderRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	if pid := strings.TrimSpace(in.ProviderID); pid != "" && s.db != nil {
+		existing, err := s.db.GetProviderConfig(r.Context(), pid)
+		if err != nil {
+			handleDBError(w, err, "provider not found")
+			return
+		}
+		if strings.TrimSpace(in.APIKey) == "" {
+			in.APIKey = existing.APIKey
+		}
+		if strings.TrimSpace(in.BaseURL) == "" {
+			in.BaseURL = existing.BaseURL
+		}
+		if strings.TrimSpace(in.WireAPI) == "" {
+			in.WireAPI = existing.WireAPI
+		}
+		if strings.TrimSpace(in.Kind) == "" {
+			in.Kind = existing.Kind
+		}
+		if in.Headers == nil && len(existing.Headers) > 0 {
+			in.Headers = existing.Headers
+		}
+	}
+
+	res := provider.ProbeProvider(r.Context(), in)
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {

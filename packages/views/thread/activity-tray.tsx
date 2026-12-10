@@ -114,21 +114,18 @@ export function ActivityPills({
 }: ActivityPillsProps): React.JSX.Element | null {
   const pendingBtw = btwEntries.filter((e) => e.status === "pending").length;
   const totalBtw = btwEntries.length;
-  const running = summary.runningCount + pendingBtw;
+  const runningTasks = summary.runningCount;
+  const hasRunning = runningTasks + pendingBtw > 0;
   const waiting = summary.waitingCount;
-  const hasAnything = running > 0 || waiting > 0 || totalBtw > 0;
+  const hasAnything = hasRunning || waiting > 0 || totalBtw > 0;
 
   // Hide the collapsed pill while the expanded drawer is open
   if (!hasAnything || tab !== null) return null;
 
   const parts: string[] = [];
-  if (running > 0) parts.push(`${running} running`);
+  if (runningTasks > 0) parts.push(`${runningTasks} running`);
   if (waiting > 0) parts.push(`${waiting} waiting`);
-  if (totalBtw > 0 && pendingBtw === 0) {
-    parts.push(`${totalBtw} /btw`);
-  } else if (totalBtw > pendingBtw && running > 0) {
-    parts.push(`${totalBtw} /btw`);
-  }
+  if (totalBtw > 0) parts.push(`${totalBtw} /btw`);
   const label = parts.join(", ");
 
   return (
@@ -140,7 +137,7 @@ export function ActivityPills({
       className={cn(DOCK_PILL_CLASS, "glass-rise-in gap-2")}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-        {running > 0 ? (
+        {hasRunning ? (
           <DotGridLoader
             shape="sine_3x3"
             size={10}
@@ -155,7 +152,7 @@ export function ActivityPills({
             className="size-1.5 shrink-0 rounded-full bg-muted-foreground-2"
           />
         )}
-        <span className="mask-fade-r min-w-0 overflow-hidden font-normal text-foreground/90 tabular-nums">
+        <span className="min-w-0 truncate font-normal text-foreground/90 tabular-nums">
           {label}
         </span>
       </span>

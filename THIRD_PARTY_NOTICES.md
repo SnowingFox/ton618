@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 This repository bundles or references the following third-party open-source
-assets and color palettes, each governed by its respective license:
+assets, each governed by its respective license:
 
 ## Bundled Fonts
 
@@ -17,15 +17,6 @@ assets and color palettes, each governed by its respective license:
 - **`@lobehub/icons-static-svg`** — Copyright (c) 2023 LobeHub
   License: MIT (`https://github.com/lobehub/lobe-icons`)
   SVG path data in `packages/ui/icons/logos.tsx` is inlined from this package.
-
-## Community Color Palettes
-
-Selected optional color presets in `packages/ui/styles/tokens.css` use
-well-known open-source editor palettes:
-
-- **Catppuccin** (Latte & Mocha) — Copyright (c) 2021 Catppuccin, MIT License
-- **Everforest** — Copyright (c) 2020 sainnhe, MIT License
-- **Gruvbox** — Copyright (c) 2012 morhetz, MIT License
 
 ## Design Inspiration
 

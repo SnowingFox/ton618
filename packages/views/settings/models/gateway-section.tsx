@@ -57,7 +57,7 @@ export function GatewaySection(): React.JSX.Element {
 
   return (
     <SettingsSection
-      title="Gateway"
+      title="Gateway relay"
       description="ton618 doesn’t host provider keys. Model requests are relayed through the resident ton618-daemon to the Magpie gateway on your own machine."
     >
       <SettingsCard>

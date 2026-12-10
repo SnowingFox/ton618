@@ -2,10 +2,9 @@ import type * as React from "react";
 import { RefreshCw } from "lucide-react";
 import { useDiscoverProviders, useProbeQuotas } from "@ton618/core";
 import { Button, cn, toast } from "@ton618/ui";
-import { ByokSection } from "./models/byok-section";
+import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
-import { SubscriptionsSection } from "./models/subscriptions-section";
 import { SettingsPageHeader } from "./settings-page-header";
 
 export function ModelsSettings(): React.JSX.Element {
@@ -16,7 +15,9 @@ export function ModelsSettings(): React.JSX.Element {
   const handleRefresh = () => {
     discoverProviders.mutate(undefined, {
       onSuccess: (found) =>
-        toast.success(`Refreshed · ${found.length} provider${found.length === 1 ? "" : "s"} found`),
+        toast.success(
+          `Refreshed · ${found.length} ${found.length === 1 ? "provider" : "providers"} found`,
+        ),
       onError: (err) => toast.error(err.message),
     });
     probeQuotas.mutate(undefined);
@@ -25,8 +26,8 @@ export function ModelsSettings(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-8">
       <SettingsPageHeader
-        title="Models & Subscriptions"
-        description="Your plans, the relay that reaches them, and every model you can pick."
+        title="Models"
+        description="Manage provider connections, local relay status, and available models."
         actions={
           <Button
             type="button"
@@ -40,10 +41,9 @@ export function ModelsSettings(): React.JSX.Element {
           </Button>
         }
       />
-      <SubscriptionsSection />
+      <ConnectionsSection />
       <GatewaySection />
       <ModelCatalogSection />
-      <ByokSection />
     </div>
   );
 }

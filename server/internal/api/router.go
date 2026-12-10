@@ -223,7 +223,9 @@ func (s *Server) Router() http.Handler {
 		// Providers
 		api.Get("/providers", s.handleListProviders)
 		api.Post("/providers", s.handleCreateProvider)
+		api.Patch("/providers/{id}", s.handleUpdateProvider)
 		api.Delete("/providers/{id}", s.handleDeleteProvider)
+		api.Post("/providers/probe", s.handleProbeProvider)
 		api.Post("/providers/discover", s.handleDiscoverProviders)
 
 		// Models, Quotas & Usage Analytics
@@ -286,6 +288,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/steer", s.handleSteerTurn)
 		api.Delete("/threads/{id}/steers/{steerId}", s.handleCancelSteer)
 		api.Post("/threads/{id}/btw", s.handleAskBtw)
+		api.Delete("/threads/{id}/btw", s.handleClearBtw)
+		api.Delete("/threads/{id}/btw/{btwId}", s.handleDeleteBtw)
 		api.Post("/threads/{id}/compact", s.handleCompactThread)
 		api.Post("/threads/{id}/plans/{planId}/decide", s.handleDecidePlan)
 		api.Post("/threads/{id}/approvals/{approvalId}/decide", s.handleDecideApproval)

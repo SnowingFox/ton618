@@ -17,7 +17,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  normalizeTonColorTheme,
   useCaptains,
   useComposerStore,
   useDiscoverProviders,
@@ -31,7 +30,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  TON_COLOR_THEMES,
   Command,
   CommandDialog,
   CommandEmpty,
@@ -70,8 +68,6 @@ export function CommandPalette(): React.JSX.Element {
 
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
-  const colorTheme = useThemeStore((s) => s.colorTheme);
-  const setColorTheme = useThemeStore((s) => s.setColorTheme);
   const updateStatus = useUpdaterStore((s) => s.status);
   const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
   const installUpdate = useUpdaterStore((s) => s.installUpdate);
@@ -84,11 +80,6 @@ export function CommandPalette(): React.JSX.Element {
   const applyThemeMode = (mode: ThemeMode) => {
     setThemeMode(mode);
     updatePrefs.mutate({ themeMode: mode });
-  };
-
-  const applyColorTheme = (id: string) => {
-    setColorTheme(id);
-    updatePrefs.mutate({ colorTheme: id });
   };
 
   const selectHarness = (id: HarnessId) => {
@@ -104,7 +95,7 @@ export function CommandPalette(): React.JSX.Element {
       open={open}
       onOpenChange={setOpen}
       title="Command Palette"
-      description="Jump to threads, switch harnesses, change themes, or navigate."
+      description="Jump to threads, switch harnesses, change appearance mode, or navigate."
       className={cn(PHONE_SHEET, "max-sm:bg-popover")}
     >
       <Command className="max-sm:rounded-none max-sm:p-0">
@@ -306,25 +297,6 @@ export function CommandPalette(): React.JSX.Element {
               <Monitor className="size-4 text-muted-foreground-1" />
               <span>System mode</span>
             </CommandItem>
-          </CommandGroup>
-
-          <CommandSeparator />
-
-          <CommandGroup heading="Color Theme">
-            {TON_COLOR_THEMES.map((preset) => (
-              <CommandItem
-                key={preset.id}
-                value={`theme ${preset.label} ${preset.id}`}
-                data-checked={normalizeTonColorTheme(colorTheme) === preset.id}
-                onSelect={() => runAndClose(() => applyColorTheme(preset.id))}
-              >
-                <span
-                  className="size-3.5 shrink-0 rounded-full border border-border-2"
-                  style={{ backgroundColor: preset.darkAccent }}
-                />
-                <span>{preset.label}</span>
-              </CommandItem>
-            ))}
           </CommandGroup>
         </CommandList>
       </Command>

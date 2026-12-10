@@ -1,9 +1,8 @@
 import * as React from "react";
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import {
   CODE_FONT_SIZE_MAX,
   CODE_FONT_SIZE_MIN,
-  normalizeTonColorTheme,
   useThemeStore,
   useUpdatePreferences,
   type BackgroundEffect,
@@ -12,7 +11,6 @@ import {
   type ThemeMode,
 } from "@ton618/core";
 import {
-  TON_COLOR_THEMES,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -33,8 +31,6 @@ const MODE_OPTIONS: readonly {
 export function AppearanceSettings(): React.JSX.Element {
   const mode = useThemeStore((s) => s.mode);
   const setMode = useThemeStore((s) => s.setMode);
-  const colorTheme = useThemeStore((s) => s.colorTheme);
-  const setColorTheme = useThemeStore((s) => s.setColorTheme);
   const codeFontSize = useThemeStore((s) => s.codeFontSize);
   const setCodeFontSize = useThemeStore((s) => s.setCodeFontSize);
   const diffView = useThemeStore((s) => s.diffView);
@@ -49,11 +45,6 @@ export function AppearanceSettings(): React.JSX.Element {
   const handleModeChange = (next: ThemeMode) => {
     setMode(next);
     updatePrefs.mutate({ themeMode: next });
-  };
-
-  const handleColorThemeChange = (id: string) => {
-    setColorTheme(id);
-    updatePrefs.mutate({ colorTheme: id });
   };
 
   const handleFontSizeChange = (size: number) => {
@@ -83,12 +74,12 @@ export function AppearanceSettings(): React.JSX.Element {
           Appearance
         </h1>
         <p className="text-caption text-muted-foreground-2">
-          Customize light/dark mode, color themes, code typography, and diff
-          presentation.
+          Customize light/dark mode, code typography, diff presentation, and
+          surface effects.
         </p>
       </div>
 
-      {/* Theme Mode + Color Theme Grid */}
+      {/* Theme Mode */}
       <SettingsSection title="Theme">
         <SettingsCard>
           <SettingsRow
@@ -113,75 +104,6 @@ export function AppearanceSettings(): React.JSX.Element {
                     >
                       <Icon className="size-3.5" />
                       <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            }
-          />
-
-          <SettingsRow
-            title="Color theme"
-            description="Applies live OKLCH surface and accent tokens across light and dark modes."
-            stacked
-            control={
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-                {TON_COLOR_THEMES.map((preset) => {
-                  const active = normalizeTonColorTheme(colorTheme) === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleColorThemeChange(preset.id)}
-                      className={cn(
-                        "group/theme relative flex cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        active
-                          ? "border-primary ring-2 ring-primary/25"
-                          : "border-border-1 hover:border-border-3",
-                      )}
-                    >
-                      {/* Dual-tone Light / Dark Split Preview */}
-                      <div className="grid h-12 w-full grid-cols-2 overflow-hidden">
-                        {/* Light Half */}
-                        <div
-                          className="relative flex flex-col justify-between p-2"
-                          style={{ backgroundColor: preset.lightBg }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span
-                              className="h-1.5 w-5 rounded-full"
-                              style={{ backgroundColor: preset.lightAccent }}
-                            />
-                            <span className="h-1.5 w-3 rounded-full bg-black/15" />
-                          </div>
-                          <div className="h-2.5 w-full rounded-[3px] bg-white/80 shadow-xs" />
-                        </div>
-
-                        {/* Dark Half */}
-                        <div
-                          className="relative flex flex-col justify-between p-2"
-                          style={{ backgroundColor: preset.darkBg }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <span
-                              className="h-1.5 w-5 rounded-full"
-                              style={{ backgroundColor: preset.darkAccent }}
-                            />
-                            <span className="h-1.5 w-3 rounded-full bg-white/15" />
-                          </div>
-                          <div className="h-2.5 w-full rounded-[3px] bg-white/10" />
-                        </div>
-                      </div>
-
-                      {/* Theme Name */}
-                      <div className="flex items-center justify-between gap-1 border-t border-border-1 bg-card px-2.5 py-1.5">
-                        <span className="truncate text-caption font-medium text-foreground">
-                          {preset.label}
-                        </span>
-                        {active && (
-                          <Check className="size-3.5 shrink-0 text-primary" />
-                        )}
-                      </div>
                     </button>
                   );
                 })}

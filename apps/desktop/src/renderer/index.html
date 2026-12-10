@@ -23,16 +23,7 @@
           var root = document.documentElement;
           root.classList.toggle("dark", resolved === "dark");
           root.style.colorScheme = resolved;
-          var validThemes = {
-            slate: 1, terracotta: 1, cobalt: 1, emerald: 1, crimson: 1,
-            amber: 1, violet: 1, oled: 1, catppuccin: 1, everforest: 1, gruvbox: 1
-          };
-          var colorTheme = state && typeof state.colorTheme === "string" ? state.colorTheme : "";
-          if (colorTheme && validThemes[colorTheme]) {
-            root.setAttribute("data-color-theme", colorTheme);
-          } else {
-            root.removeAttribute("data-color-theme");
-          }
+          root.removeAttribute("data-color-theme");
           if (state && state.diffColors === "blue-orange") {
             root.setAttribute("data-diff-colors", "blue-orange");
           }

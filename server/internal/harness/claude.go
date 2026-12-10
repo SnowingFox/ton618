@@ -283,6 +283,7 @@ type claudeActiveTurn struct {
 	errCode           string
 	errMessage        string
 	sawResult         bool
+	idleCloseTimer    *time.Timer
 
 	cancelled atomic.Bool
 	ctrlWg    sync.WaitGroup
@@ -310,19 +311,73 @@ func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if t.stdinClosed || t.proc.Stdin == nil {
-		return errors.New("claude stdin closed")
+		return fmt.Errorf("%w: claude stdin closed", ErrTurnClosing)
 	}
 	_, err := t.proc.Stdin.Write(buf)
 	return err
 }
 
 func (t *claudeActiveTurn) closeStdin() {
+	t.stateMu.Lock()
+	if t.idleCloseTimer != nil {
+		t.idleCloseTimer.Stop()
+		t.idleCloseTimer = nil
+	}
+	t.stateMu.Unlock()
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 	if !t.stdinClosed && t.proc.Stdin != nil {
 		t.stdinClosed = true
 		_ = t.proc.Stdin.Close()
 	}
+}
+
+func (t *claudeActiveTurn) hasActiveBackgroundTasksLocked() bool {
+	for _, task := range t.activeTasks {
+		if task == nil {
+			continue
+		}
+		if task.Status == protocol.BackgroundTaskRunning || task.Status == protocol.BackgroundTaskWaiting {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *claudeActiveTurn) hasPendingSteerLocked() bool {
+	for _, st := range t.pendingSteers {
+		if !st.cancelled && !st.completed {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *claudeActiveTurn) cancelIdleCloseLocked() {
+	if t.idleCloseTimer != nil {
+		t.idleCloseTimer.Stop()
+		t.idleCloseTimer = nil
+	}
+}
+
+// scheduleCloseIfIdleLocked schedules a short grace timer to close stdin after
+// all background tasks finish when a `result` has already been seen. Any new
+// model activity, steer, or control frame cancels the timer so Claude can
+// continue running follow-up turns with stdin open.
+func (t *claudeActiveTurn) scheduleCloseIfIdleLocked() {
+	if !t.sawResult || t.hasPendingSteerLocked() || t.hasActiveBackgroundTasksLocked() {
+		return
+	}
+	t.cancelIdleCloseLocked()
+	t.idleCloseTimer = time.AfterFunc(3*time.Second, func() {
+		t.stateMu.Lock()
+		shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
+		t.idleCloseTimer = nil
+		t.stateMu.Unlock()
+		if shouldClose {
+			t.closeStdin()
+		}
+	})
 }
 
 func (t *claudeActiveTurn) sendControlRequest(ctx context.Context, reqPayload map[string]any) (json.RawMessage, error) {
@@ -411,6 +466,7 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	}
 
 	t.stateMu.Lock()
+	t.cancelIdleCloseLocked()
 	t.pendingSteers[steerID] = &claudePendingSteer{
 		steerID:     steerID,
 		text:        input.Text,
@@ -489,15 +545,7 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 	if st2, ok2 := t.pendingSteers[steerID]; ok2 {
 		st2.cancelled = true
 	}
-	shouldClose := t.sawResult
-	if shouldClose {
-		for _, st := range t.pendingSteers {
-			if !st.cancelled && !st.completed {
-				shouldClose = false
-				break
-			}
-		}
-	}
+	shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
 	t.stateMu.Unlock()
 	if shouldClose {
 		t.closeStdin()
@@ -796,6 +844,9 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.handleControlResponse(env.Response)
 
 	case "stream_event":
+		t.stateMu.Lock()
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
 			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
 				t.handleSubagentStreamEvent(taskID, env.Event)
@@ -805,6 +856,9 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.handleStreamEvent(env.Event)
 
 	case "assistant":
+		t.stateMu.Lock()
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
 			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
 				t.handleSubagentAssistantMessage(taskID, env.Message)
@@ -819,18 +873,24 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.handleAssistantMessage(env.Message)
 
 	case "user":
+		t.stateMu.Lock()
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
 			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
 				t.handleSubagentUserMessage(taskID, env.Message)
 				return
 			}
 		}
-		if env.IsReplay && env.UUID != "" {
+		if env.UUID != "" {
 			t.markSteerConsumed(env.UUID)
 		}
 		t.handleUserMessage(env.Message, env.ToolUseResult)
 
 	case "control_request":
+		t.stateMu.Lock()
+		t.cancelIdleCloseLocked()
+		t.stateMu.Unlock()
 		reqID := env.RequestID
 		rawReq := append(json.RawMessage(nil), env.Request...)
 		t.ctrlWg.Add(1)
@@ -1878,17 +1938,11 @@ func (t *claudeActiveTurn) handleResult(
 			}
 		}
 	}
-	hasUnconsumedSteer := queuedTurnCount > 0
-	if !hasUnconsumedSteer {
-		for _, st := range t.pendingSteers {
-			if !st.cancelled && !st.completed {
-				hasUnconsumedSteer = true
-				break
-			}
-		}
-	}
+	hasUnconsumedSteer := queuedTurnCount > 0 || t.hasPendingSteerLocked()
+	hasActiveTasks := t.hasActiveBackgroundTasksLocked()
 
 	t.sawResult = true
+	t.cancelIdleCloseLocked()
 	if stopReason != "" {
 		t.stopReason = stopReason
 	} else if subtype != "" && t.stopReason == "" {
@@ -1942,11 +1996,11 @@ func (t *claudeActiveTurn) handleResult(
 		})
 	}
 
-	// Only close stdin after all queued steers have completed (or on error/cancel).
-	// If a steer was queued while the first assistant turn was finishing text, Claude CLI will
-	// immediately dequeue it and run a follow-up turn emitting a final `result`. Closing stdin
-	// prematurely would abort that queued steer before it runs!
-	if !hasUnconsumedSteer || isError {
+	// Only close stdin after all queued steers AND background tasks have finished (or on error/cancel).
+	// When Claude Code launches background subagents or shells, it emits an intermediate `result`
+	// while waiting for `<task-notification>` wakeups; closing stdin early breaks all subsequent
+	// mid-turn steers and control_responses (AskUserQuestion, approvals, ExitPlanMode).
+	if (!hasUnconsumedSteer && !hasActiveTasks) || isError {
 		t.closeStdin()
 	}
 }

@@ -9,32 +9,6 @@ import type {
   UserPreferences,
 } from "../protocol/providers";
 
-export const TON_COLOR_THEMES = [
-  "default",
-  "slate",
-  "terracotta",
-  "cobalt",
-  "emerald",
-  "crimson",
-  "amber",
-  "violet",
-  "oled",
-  "catppuccin",
-  "everforest",
-  "gruvbox",
-] as const;
-
-export type TonColorThemeId = (typeof TON_COLOR_THEMES)[number];
-
-const VALID_COLOR_THEME_SET: ReadonlySet<string> = new Set(TON_COLOR_THEMES);
-
-export function normalizeTonColorTheme(theme?: string | null): TonColorThemeId {
-  if (theme && VALID_COLOR_THEME_SET.has(theme)) {
-    return theme as TonColorThemeId;
-  }
-  return "default";
-}
-
 export const CODE_FONT_SIZE_MIN = 11;
 export const CODE_FONT_SIZE_MAX = 16;
 export const CODE_FONT_SIZE_DEFAULT = 13;
@@ -49,7 +23,6 @@ export function clampCodeFontSize(size: number): number {
 
 export interface ThemeSettings {
   mode: ThemeMode;
-  colorTheme: string;
   codeFontSize: number;
   diffView: DiffViewMode;
   diffColors: DiffColorPalette;
@@ -59,7 +32,6 @@ export interface ThemeSettings {
 
 export interface ThemeActions {
   setMode: (mode: ThemeMode) => void;
-  setColorTheme: (colorTheme: string) => void;
   setCodeFontSize: (size: number) => void;
   setDiffView: (diffView: DiffViewMode) => void;
   setDiffColors: (diffColors: DiffColorPalette) => void;
@@ -73,7 +45,6 @@ export type ThemeStore = ThemeSettings & ThemeActions;
 
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   mode: "system",
-  colorTheme: "default",
   codeFontSize: CODE_FONT_SIZE_DEFAULT,
   diffView: "unified",
   diffColors: "red-green",
@@ -116,13 +87,7 @@ export function applyThemeToDocument(
   const root = targetDoc.documentElement;
   root.classList.toggle("dark", resolved === "dark");
   root.style.colorScheme = resolved;
-
-  const normalizedTheme = normalizeTonColorTheme(current.colorTheme);
-  if (normalizedTheme !== "default") {
-    root.setAttribute("data-color-theme", normalizedTheme);
-  } else {
-    root.removeAttribute("data-color-theme");
-  }
+  root.removeAttribute("data-color-theme");
 
   root.setAttribute("data-diff-colors", current.diffColors);
   root.setAttribute("data-bg-effect", current.bgEffect);
@@ -160,9 +125,6 @@ export const useThemeStore = create<ThemeStore>()(
 
       setMode: (mode) => set({ mode }),
 
-      setColorTheme: (colorTheme) =>
-        set({ colorTheme: normalizeTonColorTheme(colorTheme) }),
-
       setCodeFontSize: (size) =>
         set({ codeFontSize: clampCodeFontSize(size) }),
 
@@ -177,7 +139,6 @@ export const useThemeStore = create<ThemeStore>()(
       applyFromPreferences: (prefs) =>
         set({
           mode: prefs.themeMode,
-          colorTheme: normalizeTonColorTheme(prefs.colorTheme),
           codeFontSize: clampCodeFontSize(prefs.codeFontSize),
           diffView: prefs.diffView,
           diffColors: prefs.diffColors,

@@ -53,6 +53,11 @@ type Store interface {
 	ListProviderConfigs(ctx context.Context, workspaceID string) ([]protocol.ProviderConfig, error)
 }
 
+// BtwStore is an optional extension implemented by *db.DB for persisting /btw answers.
+type BtwStore interface {
+	CreateBtwEntry(ctx context.Context, entry protocol.BtwAnswer) (protocol.BtwAnswer, error)
+}
+
 // Broadcaster pushes live thread events and workspace updates to realtime WS clients (satisfied by *realtime.Hub).
 type Broadcaster interface {
 	BroadcastThreadEvent(rec protocol.ThreadEventRecord)
@@ -1031,6 +1036,9 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 			Attachments: attachments,
 		})
 		if err != nil {
+			if errors.Is(err, harness.ErrTurnClosing) {
+				return protocol.SteerReceipt{}, ErrNoActiveTurn
+			}
 			return protocol.SteerReceipt{}, err
 		}
 		status := receipt.Status
@@ -1049,6 +1057,9 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	}
 
 	if err := m.active.Steer(ctx, trimmed); err != nil {
+		if errors.Is(err, harness.ErrTurnClosing) {
+			return protocol.SteerReceipt{}, ErrNoActiveTurn
+		}
 		return protocol.SteerReceipt{}, err
 	}
 	if m.normalizer != nil {
@@ -1329,7 +1340,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 	}
 
 	dur := time.Since(start).Milliseconds()
-	return protocol.BtwAnswer{
+	ans := protocol.BtwAnswer{
 		ID:         uuid.NewString(),
 		ThreadID:   threadID,
 		Question:   question,
@@ -1337,7 +1348,13 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 		Model:      thread.ModelKey,
 		DurationMS: &dur,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
-	}, nil
+	}
+	if btwStore, ok := c.store.(BtwStore); ok {
+		if saved, saveErr := btwStore.CreateBtwEntry(context.Background(), ans); saveErr == nil {
+			ans = saved
+		}
+	}
+	return ans, nil
 }
 
 // BuildAuxTurnRequest resolves execution target, effective CWD, and route metadata for out-of-band

@@ -12,7 +12,6 @@
           var themeRaw = localStorage.getItem("ton618.theme");
           var shellRaw = localStorage.getItem("ton618.shell");
           var mode = "system";
-          var colorTheme = "default";
           var diffColors = "red-green";
           var codeFontSize = 13;
           var bgEffect = "none";
@@ -23,9 +22,6 @@
             if (st) {
               if (st.mode === "light" || st.mode === "dark" || st.mode === "system") {
                 mode = st.mode;
-              }
-              if (typeof st.colorTheme === "string" && st.colorTheme) {
-                colorTheme = st.colorTheme;
               }
               if (st.diffColors === "blue-orange") {
                 diffColors = "blue-orange";
@@ -46,15 +42,7 @@
 
           root.classList.toggle("dark", resolved === "dark");
           root.style.colorScheme = resolved;
-          var validThemes = {
-            slate: 1, terracotta: 1, cobalt: 1, emerald: 1, crimson: 1,
-            amber: 1, violet: 1, oled: 1, catppuccin: 1, everforest: 1, gruvbox: 1
-          };
-          if (colorTheme && validThemes[colorTheme]) {
-            root.setAttribute("data-color-theme", colorTheme);
-          } else {
-            root.removeAttribute("data-color-theme");
-          }
+          root.removeAttribute("data-color-theme");
           if (diffColors === "blue-orange") {
             root.setAttribute("data-diff-colors", "blue-orange");
           }

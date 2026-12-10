@@ -1011,6 +1011,7 @@ type ThreadDetail struct {
 	Turns        []TurnRecord     `json:"turns"`
 	Blocks       []ChatBlock      `json:"blocks"`
 	Tasks        []BackgroundTask `json:"tasks,omitempty"`
+	BtwEntries   []BtwAnswer      `json:"btwEntries,omitempty"`
 	LiveActive   bool             `json:"liveActive"`
 	ActiveTurnID string           `json:"activeTurnId,omitempty"`
 	LatestSeq    int64            `json:"latestSeq"`

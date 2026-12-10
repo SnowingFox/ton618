@@ -19,6 +19,9 @@ export type ProviderKind =
   | "google"
   | "deepseek"
   | "xai"
+  | "zai"
+  | "kimi"
+  | "ollama"
   | "custom";
 
 export type ProviderWireApi =

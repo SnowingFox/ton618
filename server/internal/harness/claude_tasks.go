@@ -1103,6 +1103,7 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte)
 		if resolvedCallID == "" && task != nil {
 			resolvedCallID = task.CallID
 		}
+		t.scheduleCloseIfIdleLocked()
 		t.stateMu.Unlock()
 
 		// Even if task_updated already marked it terminal, emit task_completed if we have richer summary/output.
@@ -1248,6 +1249,7 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte)
 			task.CompletedAt = completedAt
 			vanished = append(vanished, struct{ canonID, callID string }{canonID: canonID, callID: task.CallID})
 		}
+		t.scheduleCloseIfIdleLocked()
 		t.stateMu.Unlock()
 		for _, v := range vanished {
 			t.cb.emit(protocol.StreamEvent{

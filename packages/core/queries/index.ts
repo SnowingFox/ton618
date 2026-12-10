@@ -17,8 +17,11 @@ import type {
   EditTurnInput,
   HealthResponse,
   ListThreadsParams,
+  ProbeProviderInput,
+  ProbeProviderResult,
   SendTurnInput,
   UpdateProjectInput,
+  UpdateProviderInput,
   UpdateTargetInput,
   UpdateThreadInput,
 } from "../api/client";
@@ -929,6 +932,32 @@ export function useCreateProvider() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },
+  });
+}
+
+export function useUpdateProvider() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ProviderConfig,
+    Error,
+    { id: string; input: UpdateProviderInput }
+  >({
+    mutationFn: ({ id, input }) => api.updateProvider(id, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.providers.all,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useProbeProvider() {
+  const api = useApi();
+  return useMutation<ProbeProviderResult, Error, ProbeProviderInput>({
+    mutationFn: (input) => api.probeProvider(input),
   });
 }
 

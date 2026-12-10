@@ -1,0 +1,186 @@
+import { describe, expect, test } from "bun:test";
+import {
+  PROVIDER_PRESETS,
+  connectionCheckFingerprint,
+  filterProviderPresets,
+  formatHostFromUrl,
+  groupProviderPresets,
+  headersListToRecord,
+  mergeModels,
+  recordToHeadersList,
+  type ConnectionCheckFields,
+} from "./provider-presets";
+
+describe("filterProviderPresets", () => {
+  test("returns all presets when query is empty or whitespace", () => {
+    expect(filterProviderPresets("")).toHaveLength(PROVIDER_PRESETS.length);
+    expect(filterProviderPresets("   ")).toHaveLength(PROVIDER_PRESETS.length);
+  });
+
+  test("filters by name, subtitle domain, and keywords case-insensitively", () => {
+    const byName = filterProviderPresets("OpenRouter");
+    expect(byName.map((p) => p.id)).toEqual(["openrouter"]);
+
+    const byHost = filterProviderPresets("127.0.0.1:11434");
+    expect(byHost.map((p) => p.id)).toEqual(["ollama"]);
+
+    const byKeyword = filterProviderPresets("moonshot");
+    expect(byKeyword.map((p) => p.id)).toEqual(["kimi-code"]);
+
+    const byMagpie = filterProviderPresets("magpie");
+    expect(byMagpie.map((p) => p.id)).toEqual(["magpie"]);
+  });
+
+  test("groups filtered presets and omits empty groups", () => {
+    const groups = groupProviderPresets(filterProviderPresets("deepseek"));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.id).toBe("coding_plans");
+    expect(groups[0]?.items.map((p) => p.id)).toEqual(["deepseek"]);
+
+    const allGroups = groupProviderPresets(PROVIDER_PRESETS);
+    expect(allGroups.map((g) => g.id)).toEqual([
+      "subscriptions",
+      "coding_plans",
+      "api_keys",
+    ]);
+  });
+});
+
+describe("connectionCheckFingerprint", () => {
+  const base: ConnectionCheckFields = {
+    kind: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    wireApi: "chat_completions",
+    apiKey: "sk-or-v1-test",
+    clearApiKey: false,
+    headers: [{ key: "HTTP-Referer", value: "https://ton618.local" }],
+  };
+
+  test("invalidates when baseUrl, wireApi, apiKey, clearApiKey, or headers change", () => {
+    const fp = connectionCheckFingerprint(base);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        baseUrl: "https://api.openai.com/v1",
+      }),
+    ).not.toBe(fp);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        wireApi: "responses",
+      }),
+    ).not.toBe(fp);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        apiKey: "sk-or-v1-different",
+      }),
+    ).not.toBe(fp);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        clearApiKey: true,
+      }),
+    ).not.toBe(fp);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        headers: [{ key: "HTTP-Referer", value: "https://other.local" }],
+      }),
+    ).not.toBe(fp);
+
+    expect(
+      connectionCheckFingerprint({
+        ...base,
+        headers: [
+          ...base.headers,
+          { key: "X-Title", value: "ton618" },
+        ],
+      }),
+    ).not.toBe(fp);
+  });
+
+  test("stays stable across header reordering, trailing slashes, and empty header rows", () => {
+    const fp1 = connectionCheckFingerprint({
+      ...base,
+      baseUrl: "https://openrouter.ai/api/v1/",
+      headers: [
+        { key: "X-Title", value: "ton618" },
+        { key: "HTTP-Referer", value: "https://ton618.local" },
+        { key: "  ", value: "ignored" },
+      ],
+    });
+    const fp2 = connectionCheckFingerprint({
+      ...base,
+      baseUrl: "https://openrouter.ai/api/v1",
+      headers: [
+        { key: "HTTP-Referer", value: "https://ton618.local" },
+        { key: "X-Title", value: "ton618" },
+      ],
+    });
+    expect(fp1).toBe(fp2);
+  });
+
+  test("changing display name or selected models does not alter the credential fingerprint", () => {
+    // Only credential/endpoint inputs participate in connectionCheckFingerprint;
+    // renaming or toggling models leaves the verified fingerprint untouched.
+    const before = {
+      name: "Work OpenRouter",
+      models: ["openai/gpt-5.4"],
+      creds: base,
+    };
+    const after = {
+      name: "Personal OpenRouter",
+      models: ["openai/gpt-5.4", "anthropic/claude-sonnet-4.6"],
+      creds: { ...base },
+    };
+    expect(connectionCheckFingerprint(before.creds)).toBe(
+      connectionCheckFingerprint(after.creds),
+    );
+  });
+});
+
+describe("mergeModels", () => {
+  test("merges discovered and manually added models without duplicates while preserving order", () => {
+    const merged = mergeModels(
+      ["claude-sonnet-4-6", "  custom/local-model  ", ""],
+      ["claude-opus-4-6", "claude-sonnet-4-6", "custom/local-model", "gpt-5.4"],
+    );
+    expect(merged).toEqual([
+      "claude-sonnet-4-6",
+      "custom/local-model",
+      "claude-opus-4-6",
+      "gpt-5.4",
+    ]);
+  });
+});
+
+describe("headers and URL helpers", () => {
+  test("converts header lists to records and back cleanly", () => {
+    const rec = headersListToRecord([
+      { key: " X-Org ", value: " acme " },
+      { key: "   ", value: "skip" },
+    ]);
+    expect(rec).toEqual({ "X-Org": "acme" });
+
+    const rows = recordToHeadersList(rec);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.key).toBe("X-Org");
+    expect(rows[0]?.value).toBe("acme");
+  });
+
+  test("extracts host from valid URLs and handles invalid input safely", () => {
+    expect(formatHostFromUrl("https://openrouter.ai/api/v1")).toBe(
+      "openrouter.ai",
+    );
+    expect(formatHostFromUrl("http://127.0.0.1:3425/v1")).toBe(
+      "127.0.0.1:3425",
+    );
+    expect(formatHostFromUrl("")).toBe("");
+  });
+});

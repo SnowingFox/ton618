@@ -8,18 +8,7 @@ import {
   usePreferences,
   useThemeStore,
 } from "@ton618/core";
-import {
-  applyColorTheme,
-  applyDiffColorMode,
-  applyThemeMode,
-  TON_COLOR_THEMES,
-  type TonColorThemeId,
-} from "@ton618/ui";
-
-function normalizeColorTheme(theme: string): TonColorThemeId {
-  const found = TON_COLOR_THEMES.find((item) => item.id === theme);
-  return found ? found.id : "default";
-}
+import { applyDiffColorMode, applyThemeMode } from "@ton618/ui";
 
 /**
  * Synchronizes local Zustand theme/composer state with server preferences,
@@ -29,7 +18,6 @@ function normalizeColorTheme(theme: string): TonColorThemeId {
 export function AppearanceSync(): null {
   const platform = usePlatform();
   const mode = useThemeStore((s) => s.mode);
-  const colorTheme = useThemeStore((s) => s.colorTheme);
   const codeFontSize = useThemeStore((s) => s.codeFontSize);
   const diffColors = useThemeStore((s) => s.diffColors);
   const bgEffect = useThemeStore((s) => s.bgEffect);
@@ -55,9 +43,8 @@ export function AppearanceSync(): null {
     const root = document.documentElement;
     const resolved = applyThemeMode(mode, root);
     root.style.colorScheme = resolved;
+    root.removeAttribute("data-color-theme");
 
-    const normalizedTheme = normalizeColorTheme(colorTheme);
-    applyColorTheme(normalizedTheme, root);
     applyDiffColorMode(
       diffColors === "blue-orange" ? "blue-orange" : "default",
       root,
@@ -74,7 +61,7 @@ export function AppearanceSync(): null {
       themeMode: resolved,
       backgroundColor: computedBg || undefined,
     });
-  }, [mode, colorTheme, codeFontSize, diffColors, bgEffect, platform]);
+  }, [mode, codeFontSize, diffColors, bgEffect, platform]);
 
   React.useEffect(() => {
     syncDocument();

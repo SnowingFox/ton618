@@ -1438,13 +1438,84 @@ func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.Thr
 			tasks = append(tasks, *b.Task)
 		}
 	}
+	btwEntries, _ := d.ListBtwEntries(ctx, threadID)
 	return protocol.ThreadDetail{
-		Thread:    thread,
-		Turns:     turns,
-		Blocks:    blocks,
-		Tasks:     tasks,
-		LatestSeq: thread.LastSeq,
+		Thread:     thread,
+		Turns:      turns,
+		Blocks:     blocks,
+		Tasks:      tasks,
+		BtwEntries: btwEntries,
+		LatestSeq:  thread.LastSeq,
 	}, nil
+}
+
+func (d *DB) CreateBtwEntry(ctx context.Context, entry protocol.BtwAnswer) (protocol.BtwAnswer, error) {
+	if strings.TrimSpace(entry.ID) == "" {
+		entry.ID = uuid.NewString()
+	}
+	createdAt := time.Now().UTC()
+	if entry.CreatedAt != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, entry.CreatedAt); err == nil {
+			createdAt = parsed.UTC()
+		}
+	}
+	var durMS *int64
+	var outCreated time.Time
+	err := d.pool.QueryRow(ctx, `
+		INSERT INTO thread_btw (id, thread_id, question, answer, model, duration_ms, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO UPDATE
+		SET question = EXCLUDED.question,
+		    answer = EXCLUDED.answer,
+		    model = EXCLUDED.model,
+		    duration_ms = EXCLUDED.duration_ms
+		RETURNING id, thread_id, question, answer, model, duration_ms, created_at
+	`, entry.ID, entry.ThreadID, entry.Question, entry.Answer, entry.Model, entry.DurationMS, createdAt).Scan(
+		&entry.ID, &entry.ThreadID, &entry.Question, &entry.Answer, &entry.Model, &durMS, &outCreated,
+	)
+	if err != nil {
+		return protocol.BtwAnswer{}, fmt.Errorf("create btw entry: %w", err)
+	}
+	entry.DurationMS = durMS
+	entry.CreatedAt = outCreated.UTC().Format(time.RFC3339Nano)
+	return entry, nil
+}
+
+func (d *DB) ListBtwEntries(ctx context.Context, threadID string) ([]protocol.BtwAnswer, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, question, answer, model, duration_ms, created_at
+		FROM thread_btw
+		WHERE thread_id = $1
+		ORDER BY created_at ASC
+	`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []protocol.BtwAnswer
+	for rows.Next() {
+		var item protocol.BtwAnswer
+		var durMS *int64
+		var createdAt time.Time
+		if err := rows.Scan(&item.ID, &item.ThreadID, &item.Question, &item.Answer, &item.Model, &durMS, &createdAt); err != nil {
+			return nil, err
+		}
+		item.DurationMS = durMS
+		item.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) DeleteBtwEntry(ctx context.Context, threadID, btwID string) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM thread_btw WHERE thread_id = $1 AND id = $2`, threadID, btwID)
+	return err
+}
+
+func (d *DB) ClearBtwEntries(ctx context.Context, threadID string) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM thread_btw WHERE thread_id = $1`, threadID)
+	return err
 }
 
 type turnSteerEvent struct {

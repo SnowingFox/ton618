@@ -1,4 +1,4 @@
-import type { CaptainAvatar } from "./fleet";
+import type { BtwAnswer, CaptainAvatar } from "./fleet";
 import type {
   BackgroundTask,
   ChatBlock,
@@ -364,6 +364,7 @@ export interface ThreadDetail {
   turns: TurnRecord[];
   blocks: ChatBlock[];
   tasks?: BackgroundTask[];
+  btwEntries?: BtwAnswer[];
   liveActive?: boolean;
   activeTurnId?: string;
   latestSeq: number;
