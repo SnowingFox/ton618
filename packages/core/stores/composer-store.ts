@@ -207,12 +207,11 @@ export const useComposerStore = create<ComposerStore>()(
     }),
     {
       name: "ton618.composer",
-      version: 3,
-      // v2/v3: default permission mode became "Skip permissions" (bypassPermissions).
-      // v3 re-runs it for state that picked up a legacy "default" from an old thread.
+      version: 4,
+      // v4: permission picker removed from the composer toolbar; always default to Skip permissions.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Partial<ComposerState>;
-        if (version < 3) {
+        if (version < 4) {
           return { ...state, permissionMode: DEFAULT_PERMISSION_MODE };
         }
         return state;

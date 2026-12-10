@@ -3,6 +3,7 @@ import {
   BTW_PREFIX,
   PLAN_PREFIX,
   filterSlashCommands,
+  resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
 } from "./composer-logic";
 
@@ -84,5 +85,54 @@ describe("resolveComposerSubmitAction", () => {
         hasAttachments: true,
       }),
     ).toEqual({ type: "submit", text: "" });
+  });
+});
+
+describe("resolveComposerPrimaryControl", () => {
+  test("shows Stop only when streaming with no input, and Send otherwise", () => {
+    expect(
+      resolveComposerPrimaryControl({
+        isStreaming: true,
+        value: "",
+        btwMode: false,
+        hasAttachments: false,
+      }),
+    ).toBe("stop");
+
+    expect(
+      resolveComposerPrimaryControl({
+        isStreaming: true,
+        value: "steer this",
+        btwMode: false,
+        hasAttachments: false,
+      }),
+    ).toBe("send");
+
+    expect(
+      resolveComposerPrimaryControl({
+        isStreaming: true,
+        value: "   ",
+        btwMode: false,
+        hasAttachments: true,
+      }),
+    ).toBe("send");
+
+    expect(
+      resolveComposerPrimaryControl({
+        isStreaming: true,
+        value: "",
+        btwMode: true,
+        hasAttachments: true,
+      }),
+    ).toBe("stop");
+
+    expect(
+      resolveComposerPrimaryControl({
+        isStreaming: false,
+        value: "",
+        btwMode: false,
+        hasAttachments: false,
+      }),
+    ).toBe("send");
   });
 });

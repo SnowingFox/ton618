@@ -55,12 +55,12 @@ import {
   filterSlashCommands,
   getActiveMentionToken,
   getActiveSlashToken,
+  resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
   type SlashCommandItem,
 } from "./composer-logic";
 import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
-import { PermissionMenu } from "./permission-menu";
 
 export interface ComposerCardProps {
   value: string;
@@ -134,8 +134,6 @@ export function ComposerCard({
   onFastModeChange,
   planMode,
   onPlanModeChange,
-  permissionMode = "bypassPermissions",
-  onPermissionModeChange,
   attachments = [],
   onAddAttachment,
   onRemoveAttachment,
@@ -577,7 +575,12 @@ export function ComposerCard({
         ? "Describe what to plan…"
         : placeholder;
 
-  const showSendButton = !isStreaming || trimmed.length > 0 || hasUploadAttachments;
+  const primaryControl = resolveComposerPrimaryControl({
+    isStreaming,
+    value,
+    btwMode,
+    hasAttachments: hasUploadAttachments,
+  });
 
   return (
     <div
@@ -916,45 +919,13 @@ export function ComposerCard({
             onEffortChange={onEffortChange}
             onFastModeChange={onFastModeChange}
           />
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  onClick={() => {
-                    onPlanModeChange(!planMode);
-                    textareaRef.current?.focus();
-                  }}
-                  aria-pressed={planMode}
-                  aria-label="Plan mode"
-                  data-slot="plan-mode-toggle"
-                  className={cn(
-                    "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/40 @max-[256px]/composer:hidden",
-                    planMode
-                      ? "bg-orange-50 text-orange-700 hover:bg-orange-100/80 [.dark_&]:bg-orange-500/15 [.dark_&]:text-orange-300 [.dark_&]:hover:bg-orange-500/20"
-                      : "text-muted-foreground-2 hover:bg-secondary hover:text-foreground",
-                  )}
-                />
-              }
-            >
-              <ListTodo className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              {planMode ? "Plan mode on · Backspace removes chip" : "Plan mode · /plan"}
-            </TooltipContent>
-          </Tooltip>
-
-          {onPermissionModeChange && (
-            <PermissionMenu value={permissionMode} onChange={onPermissionModeChange} />
-          )}
         </div>
 
-        {/* Right Controls: Context usage ring + Stop while streaming + Send arrow (pinned right, never shrink) */}
+        {/* Right Controls: Context usage ring + single primary action (Stop while streaming with empty input, Send otherwise) */}
         <div className="flex shrink-0 items-center gap-1.5">
           <ContextUsageButton threadId={resolvedThreadId} onCompact={onCompact} />
 
-          {isStreaming && (
+          {primaryControl === "stop" ? (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -971,8 +942,7 @@ export function ComposerCard({
               </TooltipTrigger>
               <TooltipContent side="top">Stop</TooltipContent>
             </Tooltip>
-          )}
-          {showSendButton && (
+          ) : (
             <Tooltip>
               <TooltipTrigger
                 render={

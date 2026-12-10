@@ -85,6 +85,24 @@ export type ComposerSubmitAction =
   | { type: "steer"; text: string }
   | { type: "submit"; text: string };
 
+export type ComposerPrimaryControl = "stop" | "send";
+
+/**
+ * While streaming with an empty input, show only Stop; once the user enters
+ * text (or attaches files outside `/btw` mode), swap directly to Send so both
+ * buttons never appear side by side.
+ */
+export function resolveComposerPrimaryControl(params: {
+  isStreaming: boolean;
+  value: string;
+  btwMode: boolean;
+  hasAttachments: boolean;
+}): ComposerPrimaryControl {
+  const hasText = params.value.trim().length > 0;
+  const hasInput = params.btwMode ? hasText : hasText || params.hasAttachments;
+  return params.isStreaming && !hasInput ? "stop" : "send";
+}
+
 /**
  * Decide what Enter / Send should do given the current input, mode, and
  * streaming state. `/btw` always routes to `btw` (even while streaming) and
