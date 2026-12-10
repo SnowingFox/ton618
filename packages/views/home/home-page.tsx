@@ -441,10 +441,10 @@ export function HomePage(): React.JSX.Element {
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => nav.push("/devboxes")}>
+                <DropdownMenuItem onClick={() => nav.push("/machines")}>
                   <Plus className="size-3.5 text-primary" />
                   <span className="font-medium text-primary-ink">
-                    Manage Devboxes
+                    Manage Machines
                   </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -592,7 +592,7 @@ export function HomePage(): React.JSX.Element {
                   </button>
                   <button
                     type="button"
-                    onClick={() => nav.push("/devboxes")}
+                    onClick={() => nav.push("/machines")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />

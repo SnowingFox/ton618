@@ -33,7 +33,8 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/fleet" element={<FleetPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
-      <Route path="/devboxes" element={<DevboxesPage />} />
+      <Route path="/machines" element={<DevboxesPage />} />
+      <Route path="/devboxes" element={<Navigate to="/machines" replace />} />
       <Route path="/settings/*" element={<SettingsLayout />} />
       <Route path="*" element={<Navigate to="/new" replace />} />
     </Routes>
