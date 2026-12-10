@@ -7,7 +7,15 @@ import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog"
 import { cn } from "../lib/utils"
 import { isLocalImageSrc, localImagePath, type MarkdownImageResolver } from "./image-utils"
 
-const MarkdownImageResolverContext = React.createContext<MarkdownImageResolver | null>(null)
+interface MarkdownImageContextValue {
+  resolve: MarkdownImageResolver | null
+  retryKey: number
+}
+
+const MarkdownImageResolverContext = React.createContext<MarkdownImageContextValue>({
+  resolve: null,
+  retryKey: 0,
+})
 
 /**
  * Lets Markdown below it render local image paths (`![alt](/tmp/shot.png)`) by mapping
@@ -15,13 +23,17 @@ const MarkdownImageResolverContext = React.createContext<MarkdownImageResolver |
  */
 export function MarkdownImageResolverProvider({
   resolve,
+  retryKey = 0,
   children,
 }: {
   resolve: MarkdownImageResolver | null
+  /** Change it to reload images that failed, e.g. after the server reconnects. */
+  retryKey?: number
   children: React.ReactNode
 }): React.JSX.Element {
+  const value = React.useMemo(() => ({ resolve, retryKey }), [resolve, retryKey])
   return (
-    <MarkdownImageResolverContext.Provider value={resolve}>
+    <MarkdownImageResolverContext.Provider value={value}>
       {children}
     </MarkdownImageResolverContext.Provider>
   )
@@ -41,7 +53,7 @@ export function MarkdownImage({
   alt?: string
   title?: string
 }): React.JSX.Element | null {
-  const resolve = React.useContext(MarkdownImageResolverContext)
+  const { resolve, retryKey } = React.useContext(MarkdownImageResolverContext)
   const [failed, setFailed] = React.useState(false)
   const [open, setOpen] = React.useState(false)
   // SVGs with only a viewBox have no intrinsic width and render 0px wide in the button
@@ -63,6 +75,12 @@ export function MarkdownImage({
     setFailed(false)
     setSizeless(false)
   }, [url])
+
+  const failedRef = React.useRef(failed)
+  failedRef.current = failed
+  React.useEffect(() => {
+    if (retryKey > 0 && failedRef.current) setAttempt((n) => n + 1)
+  }, [retryKey])
 
   if (!rawSrc) return null
   const label = alt?.trim() || (local ? localImagePath(rawSrc) : rawSrc)

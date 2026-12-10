@@ -21,6 +21,7 @@ import {
   isSteeredTurnResponse,
   markBtwInFlight,
   useApi,
+  useWorkspaceWsStatus,
   useCancelSteer,
   useCancelTurn,
   useCompactThread,
@@ -126,8 +127,19 @@ export function ThreadPage(): React.JSX.Element {
     (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src) : null),
     [api.baseUrl, threadId],
   );
+  // Images that failed while the server was down reload once the workspace socket reconnects
+  const wsStatus = useWorkspaceWsStatus();
+  const [imageRetryKey, setImageRetryKey] = React.useState(0);
+  const lastWsStatusRef = React.useRef(wsStatus);
+  React.useEffect(() => {
+    const prev = lastWsStatusRef.current;
+    lastWsStatusRef.current = wsStatus;
+    if (wsStatus === "connected" && prev !== "connected" && prev !== "idle") {
+      setImageRetryKey((n) => n + 1);
+    }
+  }, [wsStatus]);
   return (
-    <MarkdownImageResolverProvider resolve={resolveMarkdownImage}>
+    <MarkdownImageResolverProvider resolve={resolveMarkdownImage} retryKey={imageRetryKey}>
       <ThreadPageContent />
     </MarkdownImageResolverProvider>
   );
