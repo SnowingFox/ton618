@@ -790,6 +790,11 @@ func (t *codexAppServerTurn) handleNotification(method string, params json.RawMe
 		t.handleTokenUsageUpdated(params)
 
 	case "turn/completed":
+		// No turn_waiting for Codex: the app-server turn ends here. Background exec items
+		// (run_in_background / unified-exec terminals) never wake the model when they finish;
+		// the model polls them in a later turn, so there is no "main agent idle, waiting on N
+		// background tasks" phase to report. Items still open now are finalized by the
+		// coordinator when the turn ends.
 		var p struct {
 			Status string `json:"status"`
 			Turn   *struct {

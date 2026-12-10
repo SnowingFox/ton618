@@ -4,6 +4,10 @@ package harness
 // only waits for background tasks to send `<task-notification>` wakeups. turn_waiting
 // {waitingOn: N} lets the UI say "Waiting for N tasks" instead of "Working…"; clients clear it
 // on the next main-agent stream event, and a count of 0 clears it explicitly.
+//
+// Only Claude Code has this phase. Codex ends its turn at turn/completed and OpenCode's
+// session/prompt returns only after its subagents finish (see codex.go / opencode.go), so
+// neither emits turn_waiting.
 
 import "github.com/SnowingFox/ton618/server/internal/protocol"
 
