@@ -41,7 +41,7 @@ const FILTERS: readonly { id: FleetFilter; label: string }[] = [
   { id: "idle", label: "Idle" },
 ];
 
-/** `/fleet` — Supervision board across every thread and Captain. */
+/** `/fleet` — Supervision board across every thread and bot. */
 export function FleetPage(): React.JSX.Element {
   const fleetQuery = useFleetSummary();
   const [filter, setFilter] = React.useState<FleetFilter>("all");
@@ -84,7 +84,7 @@ export function FleetPage(): React.JSX.Element {
         actions={
           <Button size="sm" onClick={openNewCaptainDialog}>
             <Plus className="size-3.5" />
-            New Captain
+            New Bot
           </Button>
         }
       />
@@ -149,10 +149,10 @@ export function FleetPage(): React.JSX.Element {
             </section>
           )}
 
-          {/* Captains */}
+          {/* Bots */}
           <section className="flex flex-col gap-2">
             <SectionTitle
-              title="Captains"
+              title="Bots"
               count={summary?.captains.length ?? 0}
               action={
                 <button
@@ -175,9 +175,9 @@ export function FleetPage(): React.JSX.Element {
                   <Plus className="size-4" />
                 </span>
                 <span className="flex flex-col">
-                  <span className="text-label font-medium text-foreground">Create a Captain</span>
+                  <span className="text-label font-medium text-foreground">Create a Bot</span>
                   <span className="text-caption text-muted-foreground-2">
-                    A Captain runs its own thread, recruits crew threads, and tells you when something needs you.
+                    A bot keeps its own soul and memory, hands code to crew threads, and tells you when something needs you.
                   </span>
                 </span>
               </button>
@@ -296,7 +296,7 @@ function FleetThreadRow({
   showPreview?: boolean;
 }): React.JSX.Element {
   const meta = getThreadStatusMeta(thread.status);
-  const to = isCaptain ? `/captains/${thread.threadId}` : `/threads/${thread.threadId}`;
+  const to = isCaptain ? `/bots/${thread.threadId}` : `/threads/${thread.threadId}`;
   return (
     <AppLink
       to={to}
@@ -318,7 +318,7 @@ function FleetThreadRow({
           )}
           {isCaptain && (
             <span className="shrink-0 rounded-sm bg-secondary px-1 text-[10px] leading-4 font-medium text-muted-foreground-1">
-              Captain
+              Bot
             </span>
           )}
         </span>
@@ -368,7 +368,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
   const working = captain.status === "running";
   return (
     <AppLink
-      to={`/captains/${captain.id}`}
+      to={`/bots/${captain.id}`}
       className="group/cap flex min-w-0 items-start gap-3 rounded-xl border border-border-1 bg-card px-3 py-3 transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">
@@ -380,7 +380,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-label font-medium text-foreground">
-            {captain.title || "Captain"}
+            {captain.title || "Bot"}
           </span>
           {working && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
         </span>

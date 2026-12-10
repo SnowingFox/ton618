@@ -228,7 +228,7 @@ export function ThreadsListPage(): React.JSX.Element {
                     <AppLink
                       to={
                         thread.isCaptain
-                          ? `/captains/${thread.id}`
+                          ? `/bots/${thread.id}`
                           : `/threads/${thread.id}`
                       }
                       className="flex min-w-0 flex-1 items-center gap-3 outline-none"
@@ -260,7 +260,7 @@ export function ThreadsListPage(): React.JSX.Element {
                           )}
                           {thread.isCaptain && (
                             <span className="shrink-0 rounded-sm bg-secondary px-1 text-[10px] leading-4 font-medium text-muted-foreground-1">
-                              Captain
+                              Bot
                             </span>
                           )}
                           {thread.pinned && (

@@ -1250,8 +1250,8 @@ function ThreadPageContent(): React.JSX.Element {
       { id: thread.id, patch: { isCaptain: true } },
       {
         onSuccess: () => {
-          toast.success("Promoted thread to Captain");
-          nav.push(`/captains/${thread.id}`);
+          toast.success("Promoted thread to Bot");
+          nav.push(`/bots/${thread.id}`);
         },
         onError: (err) => toast.error(err.message),
       },
