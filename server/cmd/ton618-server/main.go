@@ -14,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/api"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
@@ -23,6 +24,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -126,6 +128,22 @@ func main() {
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	realtimeHub.SetActions(coordinator)
 
+	// Connectors (Lark long connection, GitHub polling) deliver external messages into bot threads.
+	connectorManager := connectors.NewManager(connectors.Deps{
+		Store:       store,
+		Sender:      coordinator,
+		Broadcaster: realtimeHub,
+		GH: &connectors.TargetGH{Resolve: func() (target.ExecutionTarget, error) {
+			rt, err := node.ResolveNode(nodeHub, "")
+			if err != nil {
+				return nil, err
+			}
+			return rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal})
+		}},
+		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
+		WorkspaceID: db.DefaultWorkspaceID,
+	})
+
 	apiServer = api.NewServer(api.Dependencies{
 		Config:      cfg,
 		DB:          store,
@@ -136,6 +154,7 @@ func main() {
 		WarmPool:    warmPool,
 		Jobs:        jobManager,
 		Gateway:     gatewayRelay,
+		Connectors:  connectorManager,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 
@@ -148,6 +167,7 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	gitWatcher.Start(watchCtx)
+	go connectorManager.Start(watchCtx)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
@@ -179,6 +199,7 @@ func main() {
 	defer cancelShut()
 
 	cancelWatch()
+	connectorManager.Close(shutCtx)
 	gitWatcher.Stop(shutCtx)
 	coordinator.Shutdown(shutCtx)
 	jobManager.Close()
