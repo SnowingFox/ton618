@@ -166,10 +166,10 @@
   --orange: oklch(64% 0.17 54);
   --lime: oklch(62% 0.17 130);
 
-  /* Inline composer & transcript slash tokens */
-  --token-plan: oklch(48% 0.165 264);
-  --token-btw: oklch(50% 0.125 185);
+  /* Inline composer & transcript slash tokens: /plan, /btw and /<skill> share one yellow */
   --token-skill: oklch(58% 0.155 78);
+  --token-plan: var(--token-skill);
+  --token-btw: var(--token-skill);
 
   /* Diff colors */
   --diff-add: oklch(55% 0.15 145);
@@ -264,10 +264,10 @@
   --progress: oklch(84% 0.14 94);
   --warning-subtle: color-mix(in oklch, var(--warning) 12%, transparent);
 
-  /* Inline composer & transcript slash tokens */
-  --token-plan: oklch(75% 0.13 263);
-  --token-btw: oklch(77% 0.115 185);
+  /* Inline composer & transcript slash tokens: /plan, /btw and /<skill> share one yellow */
   --token-skill: oklch(83% 0.15 84);
+  --token-plan: var(--token-skill);
+  --token-btw: var(--token-skill);
 
   --diff-add: oklch(67% 0.14 145);
   --diff-del: oklch(66% 0.14 25);
