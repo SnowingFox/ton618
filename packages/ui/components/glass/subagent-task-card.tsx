@@ -300,7 +300,8 @@ export function SubagentTaskCard({
           trailingSeparator={elapsedMs !== undefined}
           className="hidden @[440px]/subagent-card:inline-flex"
         />
-        {elapsedMs !== undefined && <DurationRoll ms={elapsedMs} align="end" />}
+        {/* Start-aligned: the fixed slot's spare width goes after the time, not between it and "·" */}
+        {elapsedMs !== undefined && <DurationRoll ms={elapsedMs} align="start" />}
         {action}
         {onClick && (
           <ChevronRight
