@@ -4,8 +4,12 @@ import {
   IPC_CHANNELS,
   isDesktopShortcutAction,
   normalizePlatformOS,
+  type BrowserViewPlacement,
   type ChromeReportPayload,
   type DaemonStatus,
+  type DesktopBrowserHostStatus,
+  type DesktopBrowserNavAction,
+  type DesktopBrowserTab,
   type DesktopRuntimeConfig,
   type DesktopShortcutAction,
   type DesktopUpdateStatus,
@@ -102,6 +106,40 @@ const ton618Desktop: Ton618DesktopAPI = {
 
     restart: (): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.SERVER_RESTART),
+  },
+
+  browser: {
+    listTabs: (): Promise<DesktopBrowserTab[]> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_LIST_TABS),
+
+    openTab: (input: { threadId?: string; url?: string }): Promise<DesktopBrowserTab> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_OPEN_TAB, input),
+
+    navigate: (tabId: string, url: string): Promise<DesktopBrowserTab> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_NAVIGATE, tabId, url),
+
+    nav: (tabId: string, action: DesktopBrowserNavAction): Promise<DesktopBrowserTab> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_NAV, tabId, action),
+
+    closeTab: (tabId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLOSE_TAB, tabId),
+
+    place: (placement: BrowserViewPlacement): void => {
+      ipcRenderer.send(IPC_CHANNELS.BROWSER_PLACE, placement);
+    },
+
+    onTabs: (listener: (tabs: DesktopBrowserTab[]) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, tabs: DesktopBrowserTab[]) => {
+        listener(tabs);
+      };
+      ipcRenderer.on(IPC_CHANNELS.BROWSER_TABS, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_TABS, handler);
+      };
+    },
+
+    getHostStatus: (): Promise<DesktopBrowserHostStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_HOST_STATUS),
   },
 
   updater: {
