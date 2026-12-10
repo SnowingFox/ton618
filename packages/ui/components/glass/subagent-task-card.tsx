@@ -232,7 +232,12 @@ export function SubagentTaskCard({
   const activityText = interrupted
     ? "Interrupted — session restarted"
     : liveActivity?.trim() || getSubagentStatusText(status)
-  const meta = [role, harness, model].filter(
+  // Omit the noisy default "general-purpose" role when harness/model are already shown so the model name fits cleanly
+  const compactRole =
+    role && role.toLowerCase() === "general-purpose" && (harness || model)
+      ? undefined
+      : role
+  const meta = [compactRole, harness, model].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0
   )
   const promptSnippet = prompt?.replace(/\s+/g, " ").trim()
@@ -246,11 +251,11 @@ export function SubagentTaskCard({
 
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate text-[13px] leading-[18px] font-medium text-foreground">
+          <span className="min-w-0 truncate text-[13px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
           {meta.length > 0 && (
-            <span className="min-w-0 shrink truncate text-[12.5px] leading-[18px] text-muted-foreground-3">
+            <span className="shrink-0 text-[12px] leading-[18px] text-muted-foreground-3">
               {meta.join(" · ")}
             </span>
           )}
