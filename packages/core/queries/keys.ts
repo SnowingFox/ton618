@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ListThreadsParams } from "../api/client";
+import type { BrowserHostStatus } from "../protocol/browser";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { QuotaStatus } from "../protocol/models";
@@ -100,6 +101,9 @@ export const queryKeys = {
   },
   fleet: {
     summary: () => ["fleet", "summary"] as const,
+  },
+  browser: {
+    status: () => ["browser", "status"] as const,
   },
 } as const;
 
@@ -274,6 +278,26 @@ export function applyWorkspaceEventToQueryClient(
     case "projects.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "browser.tabs": {
+      // The desktop host pushes its whole tab list; mirror it into the status query.
+      const online = event.status !== "offline";
+      const prev = queryClient.getQueryData<BrowserHostStatus>(
+        queryKeys.browser.status(),
+      );
+      queryClient.setQueryData<BrowserHostStatus>(queryKeys.browser.status(), {
+        connected: online,
+        host: online ? prev?.host : undefined,
+        tabs: event.tabs ?? [],
+      });
+      if (online && !prev?.host) {
+        // A host just came online: fetch its info.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.browser.status(),
+        });
+      }
       break;
     }
 

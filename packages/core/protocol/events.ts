@@ -1,4 +1,5 @@
 import type { BackgroundJob } from "./fleet";
+import type { BrowserTab } from "./browser";
 import type {
   ApprovalDecision,
   ApprovalStatus,
@@ -476,6 +477,13 @@ export type WorkspaceEvent =
   | {
       /** Project list or order changed (create, rename, reorder). */
       type: "projects.updated";
+      ts?: string;
+    }
+  | {
+      /** The desktop browser's tab list changed (or its host went online/offline). */
+      type: "browser.tabs";
+      status?: "online" | "offline";
+      tabs?: BrowserTab[];
       ts?: string;
     };
 

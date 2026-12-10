@@ -6,6 +6,7 @@ import {
   FileDiff,
   FileText,
   FolderTree,
+  Globe,
   HelpCircle,
   Pencil,
   Plus,
@@ -72,6 +73,12 @@ import {
   markBtwJustAsked,
   type BtwEntry,
 } from "./btw-model";
+import {
+  BrowserWorkspaceView,
+  browserTabLabel,
+  threadBrowserTabs,
+  useBrowserWorkspace,
+} from "./browser-workspace";
 import { ComposerChangesPill } from "./changes-pill";
 import {
   WorkspaceFileTabView,
@@ -217,6 +224,44 @@ function ThreadPageContent(): React.JSX.Element {
   const toggleChangesTab = useThreadWorkspaceStore((s) => s.toggleChangesTab);
   const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
   const closeWorkspaceTab = useThreadWorkspaceStore((s) => s.closeTab);
+  const reconcileBrowserTabs = useThreadWorkspaceStore(
+    (s) => s.reconcileBrowserTabs,
+  );
+  const browserWorkspace = useBrowserWorkspace();
+  const browserTabs = React.useMemo(
+    () => threadBrowserTabs(browserWorkspace.tabs, threadId),
+    [browserWorkspace.tabs, threadId],
+  );
+  // A tab closed elsewhere (agent `ton browser close`, another window): move off it.
+  React.useEffect(() => {
+    if (!threadId || !browserWorkspace.loaded) return;
+    reconcileBrowserTabs(
+      threadId,
+      browserTabs.map((t) => t.tabId),
+    );
+  }, [threadId, browserWorkspace.loaded, browserTabs, reconcileBrowserTabs]);
+  const handleOpenBrowserTab = React.useCallback(() => {
+    if (!threadId) return;
+    void browserWorkspace.open(threadId).then(
+      (tab) => {
+        if (tab) setActiveWorkspaceTab(threadId, { kind: "browser", tabId: tab.tabId });
+      },
+      (err: unknown) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+    );
+  }, [browserWorkspace, setActiveWorkspaceTab, threadId]);
+  const handleCloseBrowserTab = React.useCallback(
+    (tabId: string) => {
+      if (!threadId) return;
+      closeWorkspaceTab(threadId, { kind: "browser", tabId });
+      void browserWorkspace
+        .close(tabId)
+        .catch((err: unknown) =>
+          toast.error(err instanceof Error ? err.message : String(err)),
+        );
+    },
+    [browserWorkspace, closeWorkspaceTab, threadId],
+  );
   const scrollToBottomRef = React.useRef<
     ((behavior?: ScrollBehavior) => void) | null
   >(null);
@@ -1288,7 +1333,18 @@ function ThreadPageContent(): React.JSX.Element {
   const hasSecondaryTabs =
     workspace.filesTabOpen ||
     workspace.changesTabOpen ||
-    workspace.openFilePaths.length > 0;
+    workspace.openFilePaths.length > 0 ||
+    browserTabs.length > 0;
+  const canOpenBrowser = Boolean(
+    threadId && (browserWorkspace.live || browserWorkspace.hostConnected),
+  );
+  const showingBrowserTab =
+    activeWorkspaceTab.kind === "browser" &&
+    browserTabs.some(
+      (t) =>
+        activeWorkspaceTab.kind === "browser" &&
+        t.tabId === activeWorkspaceTab.tabId,
+    );
   const showingFilesTab = activeWorkspaceTab.kind === "files";
   const showingFileTab = activeWorkspaceTab.kind === "file";
   const showingChangesTab =
@@ -1598,6 +1654,92 @@ function ThreadPageContent(): React.JSX.Element {
                 </div>
               )}
 
+              {/* Browser tabs of this thread (user tabs and ones agents opened with `ton browser`) */}
+              {threadId &&
+                browserTabs.map((browserTab) => {
+                  const isActive =
+                    activeWorkspaceTab.kind === "browser" &&
+                    activeWorkspaceTab.tabId === browserTab.tabId;
+                  const label = browserTabLabel(browserTab);
+                  return (
+                    <div
+                      key={browserTab.tabId}
+                      role="tab"
+                      tabIndex={0}
+                      aria-selected={isActive}
+                      title={`${label}\n${browserTab.url}`}
+                      data-slot="workspace-tab-browser"
+                      onClick={() =>
+                        setActiveWorkspaceTab(threadId, {
+                          kind: "browser",
+                          tabId: browserTab.tabId,
+                        })
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          handleCloseBrowserTab(browserTab.tabId);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveWorkspaceTab(threadId, {
+                            kind: "browser",
+                            tabId: browserTab.tabId,
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        isActive
+                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                      )}
+                    >
+                      <Globe
+                        className={cn(
+                          "size-3.5 shrink-0 opacity-80",
+                          browserTab.loading && "animate-pulse",
+                        )}
+                      />
+                      <span className="min-w-0 truncate">{label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close browser tab ${label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseBrowserTab(browserTab.tabId);
+                        }}
+                        className={cn(
+                          "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                          isActive
+                            ? "opacity-75 hover:opacity-100"
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        )}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {/* `+ Browser`: open a browser tab for this thread */}
+              {canOpenBrowser && (
+                <button
+                  type="button"
+                  aria-label="New browser tab"
+                  title="New browser tab"
+                  data-slot="workspace-new-browser-tab"
+                  onClick={handleOpenBrowserTab}
+                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <Plus className="size-3" />
+                  <Globe className="size-3.5" />
+                  {!hasSecondaryTabs && <span>Browser</span>}
+                </button>
+              )}
+
               {/* Quick `+` tab button to browse & open another file */}
               {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
                 <button
@@ -1640,7 +1782,14 @@ function ThreadPageContent(): React.JSX.Element {
         data-side-presentation={threadLayout.mode}
         className="relative flex min-h-0 flex-1 overflow-hidden"
       >
-        {showingChangesTab && threadId ? (
+        {showingBrowserTab && threadId && activeWorkspaceTab.kind === "browser" ? (
+          <BrowserWorkspaceView
+            key={activeWorkspaceTab.tabId}
+            threadId={threadId}
+            tabId={activeWorkspaceTab.tabId}
+            workspace={browserWorkspace}
+          />
+        ) : showingChangesTab && threadId ? (
           <GitDiffDrawer
             targetId={thread?.targetId}
             cwd={effectiveCwd}
