@@ -477,6 +477,12 @@ export type WorkspaceEvent =
       /** Project list or order changed (create, rename, reorder). */
       type: "projects.updated";
       ts?: string;
+    }
+  | {
+      /** A connector was created, changed, deleted, or its runner status changed. */
+      type: "connectors.updated";
+      status?: string;
+      ts?: string;
     };
 
 export type WorkspaceEventType = WorkspaceEvent["type"];

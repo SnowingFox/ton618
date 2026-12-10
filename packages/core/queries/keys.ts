@@ -101,6 +101,11 @@ export const queryKeys = {
   fleet: {
     summary: () => ["fleet", "summary"] as const,
   },
+  connectors: {
+    all: ["connectors"] as const,
+    conversations: (connectorId?: string, botId?: string) =>
+      ["connectors", "conversations", connectorId ?? "", botId ?? ""] as const,
+  },
 } as const;
 
 export function applyWorkspaceEventToQueryClient(
@@ -274,6 +279,11 @@ export function applyWorkspaceEventToQueryClient(
     case "projects.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "connectors.updated": {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
       break;
     }
 
