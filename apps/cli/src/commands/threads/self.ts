@@ -27,7 +27,7 @@ export const formatWhoamiText = (
     return colorize ? pc.bold(padded) : padded;
   };
   const role = thread.isCaptain
-    ? 'captain'
+    ? 'bot'
     : thread.captainId
       ? 'crew'
       : 'standalone';

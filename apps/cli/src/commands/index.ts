@@ -1,5 +1,6 @@
 import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
+import { registerBotCommand } from './bot';
 import { registerCaptainsCommand } from './captains';
 import { registerFleetCommand } from './fleet';
 import { registerHelpCommand } from './help';
@@ -26,6 +27,7 @@ export const registerCoreCommands = (
   registerThreadsCommand(cli, runtime);
   registerWorktreeCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
+  registerBotCommand(cli, runtime);
   registerTasksCommand(cli, runtime);
   registerJobsCommand(cli, runtime);
   registerTargetsCommand(cli, runtime);
