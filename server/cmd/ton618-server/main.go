@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/api"
+	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
+	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/machines"
@@ -25,6 +27,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -116,6 +119,40 @@ func main() {
 	})
 	defer jobManager.Close()
 
+	// W5: billing ledger (metering, admission, /api/billing) and the credential broker
+	// (connector accounts, grants, GitHub via the host's gh login). Both audit to the
+	// telemetry sink; NoopSink until the W6 sink is wired here.
+	var w5Telemetry telemetry.Sink = telemetry.NoopSink{}
+	billingSizes := make([]billing.Size, 0, len(machines.Sizes))
+	for _, sz := range machines.Sizes {
+		billingSizes = append(billingSizes, billing.Size{
+			ID: sz.ID, Label: sz.Label, MemoryGB: sz.MemoryGB,
+			MachineMinutesPerMinute: sz.MachineMinutesPerMinute, MinPlan: sz.MinPlan,
+		})
+	}
+	// The memory cap counts every state that holds an instance's memory: the billable awake
+	// states plus provisioning and stopping.
+	awakeStates := []string{string(machines.StateProvisioning), string(machines.StateBooting), string(machines.StateReady),
+		string(machines.StateCheckpointing), string(machines.StateStopping), string(machines.StateWaking)}
+	billingLedger := billing.NewLedger(store, billing.Options{
+		Sizes:       billingSizes,
+		AwakeMemory: billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
+		Broadcast:   realtimeHub.BroadcastWorkspaceEvent,
+		Telemetry:   w5Telemetry,
+	})
+	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
+		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
+	}
+	var secretBox *grants.SecretBox
+	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
+		logger.Printf("warning: connector secret storage disabled: %v", err)
+	} else if secretBox, err = grants.NewSecretBox(key); err != nil {
+		logger.Printf("warning: connector secret storage disabled: %v", err)
+	}
+	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
+	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
+	credentialBroker.RegisterConnector(grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, "")))
+
 	var apiServer *api.Server
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
 		if apiServer == nil {
@@ -145,6 +182,10 @@ func main() {
 		WarmPool:    warmPool,
 		Jobs:        jobManager,
 		Gateway:     gatewayRelay,
+		Billing:     billingLedger,
+		Ledger:      billingLedger,
+		Grants:      credentialBroker,
+		GrantStore:  grantStore,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
