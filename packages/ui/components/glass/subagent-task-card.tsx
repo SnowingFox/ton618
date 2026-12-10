@@ -85,7 +85,7 @@ export function SubagentStatusIndicator({
   if (status === "running" || status === "waiting") {
     return (
       <DotGridLoader
-        shape="ring_3x3"
+        shape="sweep_3x3"
         size={size}
         label={status === "running" ? "Running" : "Waiting"}
         className={cn(
