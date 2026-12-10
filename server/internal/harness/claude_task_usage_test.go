@@ -83,3 +83,32 @@ func TestClaudeSubagentUsageAgentIDAndActivity(t *testing.T) {
 		t.Fatalf("final usage from notification missing: %+v", final)
 	}
 }
+
+// A SendMessage resume of a subagent from an earlier turn: Claude restarts it under its native
+// agent id. The new row links back to the old task via ResumedFrom instead of a bare "Subagent".
+func TestClaudeResumedSubagentLinksResumedFrom(t *testing.T) {
+	cb := harness.Callbacks{
+		LookupTask: func(id, _ string) *protocol.BackgroundTask {
+			if id == "a158" {
+				return &protocol.BackgroundTask{ID: "toolu_A", TurnID: "turn-old", Kind: protocol.BackgroundTaskSubagent,
+					Title: "Explore git", AgentID: "a158", SubagentType: "Explore", Status: protocol.BackgroundTaskStopped}
+			}
+			return nil
+		},
+	}
+	events := runClaudeFrames(t, cb,
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "call_sm", "name": "SendMessage", "input": map[string]any{"to": "a158", "message": "continue"}},
+		}}},
+		map[string]any{"type": "system", "subtype": "task_started", "task_id": "a158", "task_type": "local_agent", "description": "Subagent"},
+	)
+	var resumed *protocol.BackgroundTask
+	for _, ev := range events {
+		if ev.Task != nil && ev.Task.ResumedFrom != "" {
+			resumed = ev.Task
+		}
+	}
+	if resumed == nil || resumed.ResumedFrom != "toolu_A" || resumed.Title != "Explore git" || resumed.AgentID != "a158" {
+		t.Fatalf("resumed subagent not linked to its prior task: %+v", resumed)
+	}
+}

@@ -2,6 +2,8 @@ package turn_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -75,5 +77,55 @@ func TestPriorTaskInterruptedThenUpdatedInPlace(t *testing.T) {
 	blk = findTask()
 	if blk.TurnID != t1.ID || blk.Task.Summary != "Didn't finish before the previous session ended" || !blk.Task.Resumable {
 		t.Fatalf("prior task should be updated in place on its original turn: %+v", blk)
+	}
+}
+
+func TestResumeTaskStartsTurnWithSendMessagePrompt(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-rs"] = protocol.Thread{ID: "thr-rs", WorkspaceID: "default", TargetID: "local-target",
+		Title: "T", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle}
+	ctx := context.Background()
+	mkTask := func(id string, task protocol.BackgroundTask) {
+		task.ID = id
+		_, _ = store.UpsertBlock(ctx, protocol.ChatBlock{ID: "task-" + id, ThreadID: "thr-rs", TurnID: "turn-old",
+			Kind: protocol.BlockKindTask, Task: &task})
+	}
+	mkTask("toolu_A", protocol.BackgroundTask{Kind: protocol.BackgroundTaskSubagent, Title: "Explore git",
+		AgentID: "a158", Status: protocol.BackgroundTaskStopped, Interrupted: true, Resumable: true})
+	mkTask("toolu_B", protocol.BackgroundTask{Kind: protocol.BackgroundTaskSubagent, Title: "No id", Status: protocol.BackgroundTaskStopped})
+	mkTask("toolu_C", protocol.BackgroundTask{Kind: protocol.BackgroundTaskShell, Title: "npm test", AgentID: "x", Status: protocol.BackgroundTaskStopped})
+
+	var prompts []string
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			prompts = append(prompts, req.Prompt)
+			return &harness.TurnOutcome{}, nil
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+	for _, id := range []string{"toolu_B", "toolu_C"} {
+		if _, err := coord.ResumeTask(ctx, "thr-rs", id, ""); !errors.Is(err, turn.ErrTaskNotResumable) {
+			t.Fatalf("%s: expected ErrTaskNotResumable, got %v", id, err)
+		}
+	}
+	if _, err := coord.ResumeTask(ctx, "thr-rs", "nope", ""); !errors.Is(err, turn.ErrTaskNotFound) {
+		t.Fatalf("expected ErrTaskNotFound, got %v", err)
+	}
+
+	// Resolvable by the native agent id as well as the task id.
+	res, err := coord.ResumeTask(ctx, "thr-rs", "a158", "also check the tests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(ctx, "thr-rs")
+	if res.TaskID != "toolu_A" || res.Send.Turn == nil || res.Send.Steer != nil {
+		t.Fatalf("expected a new turn for task toolu_A, got %+v", res)
+	}
+	want := `Resume the background subagent "Explore git" (agentId a158) using the SendMessage tool (to: "a158") and continue its work: also check the tests.`
+	if len(prompts) != 1 || !strings.Contains(prompts[0], want) {
+		t.Fatalf("unexpected resume prompt: %q", prompts)
 	}
 }

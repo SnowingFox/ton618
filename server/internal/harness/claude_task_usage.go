@@ -142,3 +142,63 @@ func isPlaceholderActivity(s string) bool {
 	}
 	return len(s) > 6 && s[:6] == "Using "
 }
+
+// startResumedSubagent handles a task_started whose task_id is the native agent id of a stopped
+// subagent that the parent resumed with SendMessage. A task of this turn is reopened in place; a
+// task from an earlier turn gets a new row linked through ResumedFrom. Returns false when the
+// frame is not a resume.
+func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) bool {
+	if rawTaskID == "" {
+		return false
+	}
+	t.stateMu.Lock()
+	canon, known := t.taskAliasToCanon[rawTaskID]
+	task := t.activeTasks[canon]
+	if known && task != nil {
+		terminal := task.Status == protocol.BackgroundTaskCompleted || task.Status == protocol.BackgroundTaskError ||
+			task.Status == protocol.BackgroundTaskStopped
+		if !terminal || task.AgentID != rawTaskID {
+			t.stateMu.Unlock()
+			return false
+		}
+		task.Status = protocol.BackgroundTaskRunning
+		task.CompletedAt = ""
+		task.Interrupted = false
+		task.Resumable = false
+		task.LiveActivity = "Resuming…"
+		if callID != "" {
+			t.taskAliasToCanon[callID] = canon
+		}
+		snapshot := cloneBackgroundTask(task)
+		snapshot.Steps = nil
+		t.stateMu.Unlock()
+		t.cb.emit(protocol.StreamEvent{
+			Type:         "task_updated",
+			TurnID:       t.req.TurnID,
+			BlockID:      "task-" + canon,
+			TaskID:       canon,
+			CallID:       snapshot.CallID,
+			Status:       string(protocol.BackgroundTaskRunning),
+			LiveActivity: snapshot.LiveActivity,
+			Task:         snapshot,
+		})
+		return true
+	}
+	t.stateMu.Unlock()
+
+	prior := t.cb.lookupTask(rawTaskID, "")
+	if prior == nil || prior.AgentID != rawTaskID {
+		return false
+	}
+	canonID := t.upsertSystemTaskStart(rawTaskID, callID, protocol.BackgroundTaskSubagent, prior.Title, prior.Role, prior.Model, "", "Resuming…")
+	t.stateMu.Lock()
+	if task := t.activeTasks[canonID]; task != nil {
+		task.ResumedFrom = prior.ID
+		task.AgentID = rawTaskID
+		task.SubagentType = prior.SubagentType
+		t.taskAliasToCanon[rawTaskID] = canonID
+	}
+	t.stateMu.Unlock()
+	t.emitTaskSnapshot(canonID)
+	return true
+}

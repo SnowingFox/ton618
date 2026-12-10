@@ -539,6 +539,9 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				return
 			}
 		}
+		if kind == protocol.BackgroundTaskSubagent && t.startResumedSubagent(rawTaskID, callID) {
+			return
+		}
 		t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
 
 	case "task_updated", "task_progress":
