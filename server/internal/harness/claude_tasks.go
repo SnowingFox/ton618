@@ -80,7 +80,7 @@ func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string,
 			Kind:         info.Kind,
 			Title:        info.Title,
 			Role:         info.Role,
-			Model:        info.Model,
+			Model:        firstNonEmpty(info.Model, func() string { if info.Kind == protocol.BackgroundTaskSubagent { return t.req.Model }; return "" }()),
 			Harness:      protocol.HarnessClaudeCode,
 			Status:       protocol.BackgroundTaskRunning,
 			LiveActivity: info.LiveActivity,
@@ -121,7 +121,7 @@ func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string,
 		existing.Role = info.Role
 		changed = true
 	}
-	if info.Model != "" && existing.Model == "" {
+	if info.Model != "" && existing.Model != info.Model {
 		existing.Model = info.Model
 		changed = true
 	}
@@ -1034,7 +1034,7 @@ func (t *claudeActiveTurn) upsertSystemTaskStart(
 			if role != "" && existing.Role == "" {
 				existing.Role = role
 			}
-			if model != "" && existing.Model == "" {
+			if model != "" && existing.Model != model {
 				existing.Model = model
 			}
 			if command != "" && existing.Command == "" {
@@ -1094,7 +1094,7 @@ func (t *claudeActiveTurn) upsertSystemTaskStart(
 		Kind:         kind,
 		Title:        title,
 		Role:         role,
-		Model:        model,
+		Model:        firstNonEmpty(model, func() string { if kind == protocol.BackgroundTaskSubagent { return t.req.Model }; return "" }()),
 		Harness:      protocol.HarnessClaudeCode,
 		Status:       protocol.BackgroundTaskRunning,
 		LiveActivity: liveAct,

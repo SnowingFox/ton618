@@ -1010,6 +1010,30 @@ export function getTaskPrompt(
   return str(input.prompt) ?? str(input.instruction) ?? str(input.message);
 }
 
+/** Strip leading provider/route prefix (e.g. `claude-2/claude-opus-5-5` → `claude-opus-5-5`). */
+export function formatSubagentModelLabel(model: string | undefined): string | undefined {
+  const raw = str(model);
+  if (!raw) return undefined;
+  const slash = raw.lastIndexOf("/");
+  return slash >= 0 && slash < raw.length - 1 ? raw.slice(slash + 1) : raw;
+}
+
+/** Resolve a subagent's model from its task record, Agent tool input, or parent turn fallback. */
+export function getTaskModel(
+  toolCall: ToolCallBlock | undefined,
+  task?: BackgroundTask,
+  fallbackModel?: string,
+): string | undefined {
+  const fromTask = str(task?.model);
+  if (fromTask) return formatSubagentModelLabel(fromTask);
+  if (toolCall) {
+    const input = normalizeToolInput(toolCall.input);
+    const fromInput = str(input.model);
+    if (fromInput) return formatSubagentModelLabel(fromInput);
+  }
+  return formatSubagentModelLabel(fallbackModel);
+}
+
 export function parseTimeMs(value: string | undefined): number | undefined {
   if (!value) return undefined;
   const ms = Date.parse(value);

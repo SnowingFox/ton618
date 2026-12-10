@@ -170,10 +170,12 @@ export interface BackgroundTaskStep {
 
 export interface BackgroundTask {
   taskId: string;
+  callId?: string;
   kind: BackgroundTaskKind;
   title: string;
   role?: string;
   model?: string;
+  harness?: HarnessId;
   command?: string;
   cwd?: string;
   status: BackgroundTaskStatus;
