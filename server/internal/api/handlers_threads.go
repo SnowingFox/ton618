@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -123,16 +124,23 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var worktreePath string
-	if in.CreateWorktree && cwd != "" && branch != "" {
-		if tgtCfg, err := s.db.GetTarget(ctx, targetID); err == nil {
-			if rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID); ok {
-				if execTarget, err := rt.Target(tgtCfg); err == nil {
-					if wt, err := execTarget.EnsureWorktree(ctx, cwd, branch); err == nil && wt != "" {
-						worktreePath = wt
-					}
-				}
-			}
+	if in.CreateWorktree {
+		if cwd == "" || branch == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
+			return
 		}
+		_, execTarget, err := s.execTargetFor(ctx, targetID)
+		if err != nil {
+			writeTargetResolveError(w, err)
+			return
+		}
+		// Fail loudly: silently running in the main checkout would defeat the isolation the user asked for.
+		wt, _, err := target.Git(execTarget).CreateWorktree(ctx, cwd, branch, "", false)
+		if err != nil {
+			writeGitError(w, err)
+			return
+		}
+		worktreePath = wt.Path
 	}
 
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
@@ -241,10 +249,23 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		CaptainID          *string                 `json:"captainId"`
 		CaptainDescription *string                 `json:"captainDescription"`
 		CaptainAvatar      *protocol.CaptainAvatar `json:"captainAvatar"`
+		// Re-point the thread (validated on the target). worktreePath "" clears it.
+		Cwd          *string `json:"cwd"`
+		Branch       *string `json:"branch"`
+		WorktreePath *string `json:"worktreePath"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+
+	if in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil {
+		repointed, status, code, msg := s.validateThreadRepoint(r.Context(), existing, in.Cwd, in.Branch, in.WorktreePath)
+		if status != 0 {
+			writeError(w, status, code, msg)
+			return
+		}
+		existing = repointed
 	}
 
 	if in.Title != nil {

@@ -215,6 +215,7 @@ export const runTargetsCommand = async (
       const lines = [
         `Current: ${result.current || '-'}  Default: ${result.defaultBranch || '-'}`,
         ...result.branches.map((b) => `  ${b === result.current ? '*' : ' '} ${b}`),
+        ...(result.remoteBranches ?? []).map((b) => `    origin/${b}`),
       ];
       writeLine(runtime, lines.join('\n'));
       return 0;

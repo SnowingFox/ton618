@@ -132,6 +132,7 @@ type Coordinator struct {
 	fleetProvider  FleetSnapshotProvider
 	relayResolver  GatewayRelayURLResolver
 	onTurnFinished func(threadID string)
+	tonProbe       tonCLIProbe
 	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 
 	mu     sync.RWMutex
@@ -459,19 +460,31 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		extraEnv[k] = v
 	}
 
+	// Self-awareness env for every thread (who/where am I, how to reach the API); target Env wins for the URL.
+	c.cfgMu.RLock()
+	apiBase := c.serverAPIURL
+	c.cfgMu.RUnlock()
+	effectiveAPIURL := extraEnv["TON618_API_URL"]
+	if strings.TrimSpace(effectiveAPIURL) == "" {
+		effectiveAPIURL = ResolveCaptainAPIURL(apiBase, tgtCfg.Kind)
+	}
+	for k, v := range AgentEnv(thread, effectiveAPIURL) {
+		extraEnv[k] = v
+	}
+	if !thread.IsCaptain && c.tonProbe.available(ctx, tgtCfg.ID, execTarget) {
+		brief := BuildAgentWorkspaceBrief(thread)
+		if strings.TrimSpace(systemInstructions) != "" {
+			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + brief
+		} else {
+			systemInstructions = brief
+		}
+	}
+
 	// Cross-session supervision injection for Captain threads across all harnesses.
 	if thread.IsCaptain {
 		c.cfgMu.RLock()
-		apiBase := c.serverAPIURL
 		fleetFn := c.fleetProvider
 		c.cfgMu.RUnlock()
-
-		effectiveAPIURL := extraEnv["TON618_API_URL"]
-		if strings.TrimSpace(effectiveAPIURL) == "" {
-			effectiveAPIURL = ResolveCaptainAPIURL(apiBase, tgtCfg.Kind)
-			extraEnv["TON618_API_URL"] = effectiveAPIURL
-		}
-		extraEnv["TON618_CAPTAIN_ID"] = thread.ID
 
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {

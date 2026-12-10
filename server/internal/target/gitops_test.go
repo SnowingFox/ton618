@@ -242,3 +242,18 @@ func TestGitOpsHeadWorktreesBranchesOnLocalTarget(t *testing.T) {
 		t.Fatalf("EnsureWorktree reuse: %q err=%v", p, err)
 	}
 }
+
+func TestParseBranchRefsSplitsRemoteOnly(t *testing.T) {
+	out := "__CUR__\tfeat/a\nrefs/heads/feat/a\nrefs/heads/main\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/remotes/origin/release/1\nrefs/remotes/origin/release/1\n"
+	got := target.ParseBranchRefs(out)
+	if got.Current != "feat/a" || strings.Join(got.Branches, ",") != "feat/a,main" {
+		t.Fatalf("local branches: %+v", got)
+	}
+	if strings.Join(got.RemoteBranches, ",") != "release/1" {
+		t.Fatalf("remote-only branches: %+v", got.RemoteBranches)
+	}
+	unborn := target.ParseBranchRefs("__CUR__\tmain\n")
+	if strings.Join(unborn.Branches, ",") != "main" || len(unborn.RemoteBranches) != 0 {
+		t.Fatalf("unborn: %+v", unborn)
+	}
+}
