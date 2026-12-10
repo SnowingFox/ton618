@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronDown, Cloud, Package, X } from "lucide-react";
+import { Check, ChevronDown, Package, X } from "lucide-react";
 import { useJobs, type BackgroundJob } from "@ton618/core";
 import {
   HarnessLogo,
@@ -214,9 +214,6 @@ function JobKindIcon({ job }: { job: BackgroundJob }): React.JSX.Element {
   if (job.kind === "harness_install" && job.harness) {
     return <HarnessLogo harness={String(job.harness)} size={12} />;
   }
-  if (job.kind === "cloud_devbox") {
-    return <Cloud className="size-3 text-muted-foreground-1" aria-hidden="true" />;
-  }
   return <Package className="size-3 text-muted-foreground-1" aria-hidden="true" />;
 }
 
@@ -338,7 +335,7 @@ function JobCard({
 const MAX_VISIBLE_CARDS = 3;
 
 /**
- * Background jobs (harness installs, cloud devbox provisioning) shown at the
+ * Background jobs (harness installs) shown at the
  * bottom of the main sidebar, directly above the account footer.
  */
 export function SidebarJobsIndicator({

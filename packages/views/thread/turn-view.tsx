@@ -39,10 +39,12 @@ import {
   type WorkGroupAggregateSummary,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { machineFailureCopy } from "../machines/machine-model";
 import {
   getSkillNamesFromAttachments,
   tokenizeComposerText,
 } from "../composer/composer-logic";
+import { MachineFailureNotice, MachineStatusLine } from "./machine-turn-status";
 import { SubagentGroup } from "./subagent-group";
 import {
   deriveLiveActivity,
@@ -605,6 +607,14 @@ export const TurnView = React.memo(function TurnView({
     }
   };
 
+  // The turn's cloud machine is still waking: a status line replaces the empty work group.
+  const machineStatus =
+    turn.machineStatus &&
+    (isActiveTurn || turn.status === "running" || turn.status === "queued")
+      ? turn.machineStatus
+      : undefined;
+  const machineWaking = Boolean(machineStatus && machineStatus.stage !== "failed");
+
   const isSettled =
     !isActiveTurn &&
     (turn.status === "completed" || turn.status === "cancelled");
@@ -734,6 +744,7 @@ export const TurnView = React.memo(function TurnView({
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
+        {machineStatus && <MachineStatusLine status={machineStatus} />}
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
           const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
@@ -741,7 +752,8 @@ export const TurnView = React.memo(function TurnView({
             seg.finalTextBlock && seg.finalTextBlock.content.trim().length > 0,
           );
           const segShowWorkGroup =
-            seg.hasWork || (segIsActive && seg.pureTextBlocks.length === 0);
+            seg.hasWork ||
+            (segIsActive && seg.pureTextBlocks.length === 0 && !machineWaking);
           const segRunningSubagents = seg.subagentTasks.filter((t) =>
             isTaskActive(t.task),
           ).length;
@@ -862,8 +874,15 @@ export const TurnView = React.memo(function TurnView({
                 );
               })}
 
-              {/* Error blocks in this segment */}
-              {seg.errorBlocks.map((block) => (
+              {/* Error blocks in this segment (machine failures get friendly copy + a fix link) */}
+              {seg.errorBlocks.map((block) =>
+                machineFailureCopy(block.code) ? (
+                  <MachineFailureNotice
+                    key={block.id}
+                    code={block.code}
+                    message={block.message}
+                  />
+                ) : (
                 <div
                   key={block.id}
                   data-slot="error-block"
@@ -877,7 +896,8 @@ export const TurnView = React.memo(function TurnView({
                     </span>
                   </div>
                 </div>
-              ))}
+                ),
+              )}
 
               {/* Chronological mid-turn steer bubble: renders exactly where the agent picked it up */}
               {seg.steerAfter &&
@@ -942,13 +962,17 @@ export const TurnView = React.memo(function TurnView({
 
         {/* Turn-level error fallback if no error block exists */}
         {turn.status === "failed" &&
-          turn.errorMessage &&
-          !hasAnyErrorBlock && (
-            <div className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>{turn.errorMessage}</span>
-            </div>
-          )}
+          !hasAnyErrorBlock &&
+          (machineFailureCopy(turn.errorCode) ? (
+            <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
+          ) : (
+            turn.errorMessage && (
+              <div className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive">
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>{turn.errorMessage}</span>
+              </div>
+            )
+          ))}
 
         {/* Quiet turn footer */}
         {isSettled && (fullAssistantText || timestampLabel) && (

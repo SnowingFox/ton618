@@ -1,0 +1,479 @@
+/**
+ * Pure presentation logic for cloud machines (Capy semantics, docs.capy.ai/machines):
+ * display status labels and dots, sleep / keep-awake countdowns, the size table with
+ * plan and provider locks, the wake-stage copy shown in the transcript, and friendly
+ * copy for machine-related turn failures.
+ */
+import type {
+  LeaseKind,
+  MachineDetail,
+  MachineDisplayStatus,
+  MachinePolicy,
+  MachineProviderId,
+  MachineProviderInfo,
+  MachineSize,
+  MachineState,
+  MachineStatusStage,
+} from "@ton618/core";
+
+// ---------------------------------------------------------------------------
+// Display status
+// ---------------------------------------------------------------------------
+
+export type MachineStatusTone =
+  | "awake"
+  | "idle"
+  | "transition"
+  | "asleep"
+  | "gone"
+  | "error";
+
+export interface MachineStatusMeta {
+  label: string;
+  tone: MachineStatusTone;
+  /** Tailwind classes for the 6px status dot. */
+  dotClass: string;
+  /** One line explaining the state (tooltips, detail sheet). */
+  description: string;
+}
+
+export const MACHINE_STATUS_META: Record<MachineDisplayStatus, MachineStatusMeta> = {
+  starting: {
+    label: "Starting",
+    tone: "transition",
+    dotClass: "animate-pulse bg-muted-foreground-2",
+    description: "Creating the machine and running setup.",
+  },
+  active: {
+    label: "Active",
+    tone: "awake",
+    dotClass: "bg-success",
+    description: "Awake and held by an agent run or keep-awake.",
+  },
+  idle: {
+    label: "Idle",
+    tone: "idle",
+    dotClass: "bg-success/45",
+    description: "Awake with nothing running; it sleeps when the idle timer runs out.",
+  },
+  saving: {
+    label: "Saving",
+    tone: "transition",
+    dotClass: "animate-pulse bg-muted-foreground-2",
+    description: "Checkpointing your work before the machine sleeps.",
+  },
+  sleeping: {
+    label: "Sleeping",
+    tone: "asleep",
+    dotClass: "bg-muted-foreground-3",
+    description: "Stopped with its disk kept. Costs nothing; wakes on the next message.",
+  },
+  hibernated: {
+    label: "Hibernated",
+    tone: "asleep",
+    dotClass: "border border-muted-foreground-3 bg-transparent",
+    description: "Asleep for over a day. Waking recreates it from its disk.",
+  },
+  reclaimed: {
+    label: "Reclaimed",
+    tone: "gone",
+    dotClass: "border border-dashed border-muted-foreground-3 bg-transparent",
+    description: "Disk deleted after 14 days asleep. Waking restores the latest checkpoint.",
+  },
+  waking: {
+    label: "Waking",
+    tone: "transition",
+    dotClass: "animate-pulse bg-success/70",
+    description: "Starting back up and refreshing the checkout.",
+  },
+  error: {
+    label: "Error",
+    tone: "error",
+    dotClass: "bg-destructive",
+    description: "Something went wrong. Wake it to retry.",
+  },
+  deleting: {
+    label: "Deleting",
+    tone: "transition",
+    dotClass: "animate-pulse bg-muted-foreground-3",
+    description: "Removing the machine.",
+  },
+};
+
+const STATE_TO_DISPLAY: Record<MachineState, MachineDisplayStatus> = {
+  provisioning: "starting",
+  booting: "starting",
+  ready: "idle",
+  checkpointing: "saving",
+  stopping: "saving",
+  sleeping: "sleeping",
+  hibernated: "hibernated",
+  reclaimed: "reclaimed",
+  waking: "waking",
+  error: "error",
+  deleting: "deleting",
+  deleted: "deleting",
+};
+
+/** Leases that hold a machine awake (Capy's "active"); boot/checkpoint leases are internal. */
+const HOLDING_LEASES: ReadonlySet<LeaseKind> = new Set([
+  "agent_run",
+  "manual",
+  "prebuild",
+  "terminal",
+  "preview",
+]);
+
+/**
+ * The server sends `displayStatus`; fall back to deriving it from `state` and leases for
+ * placeholders and older payloads. A `waking` machine that has booted again but not yet
+ * reached ready still reads as "Waking" (generation > 0 distinguishes it from a first boot).
+ */
+export function resolveDisplayStatus(
+  machine: Pick<MachineDetail, "displayStatus" | "state" | "activeLeases" | "generation">,
+): MachineDisplayStatus {
+  if (machine.displayStatus) return machine.displayStatus;
+  if (machine.state === "ready") {
+    const held = (machine.activeLeases ?? []).some((l) => HOLDING_LEASES.has(l.kind));
+    return held ? "active" : "idle";
+  }
+  if (machine.state === "booting" && machine.generation > 1) return "waking";
+  return STATE_TO_DISPLAY[machine.state] ?? "error";
+}
+
+export function machineStatusMeta(
+  machine: Pick<MachineDetail, "displayStatus" | "state" | "activeLeases" | "generation">,
+): MachineStatusMeta {
+  return MACHINE_STATUS_META[resolveDisplayStatus(machine)];
+}
+
+export function isMachineAwake(status: MachineDisplayStatus): boolean {
+  return status === "active" || status === "idle";
+}
+
+export function isMachineAsleep(status: MachineDisplayStatus): boolean {
+  return status === "sleeping" || status === "hibernated" || status === "reclaimed";
+}
+
+// ---------------------------------------------------------------------------
+// Timers
+// ---------------------------------------------------------------------------
+
+function parseMs(iso?: string | null): number | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/** Milliseconds until an idle machine sleeps; undefined when no idle timer is running. */
+export function sleepCountdownMs(
+  machine: Pick<MachineDetail, "displayStatus" | "state" | "activeLeases" | "generation"> & {
+    sleepsAtMs?: number | null;
+  },
+  nowMs: number,
+): number | undefined {
+  if (resolveDisplayStatus(machine) !== "idle") return undefined;
+  if (typeof machine.sleepsAtMs !== "number") return undefined;
+  return Math.max(0, machine.sleepsAtMs - nowMs);
+}
+
+/** The active manual keep-awake lease's expiry (or `keepAwakeUntil`), if still in the future. */
+export function keepAwakeUntilMs(
+  machine: Pick<MachineDetail, "keepAwakeUntil" | "activeLeases">,
+  nowMs: number,
+): number | undefined {
+  const lease = (machine.activeLeases ?? []).find(
+    (l) => l.kind === "manual" && !l.releasedAt,
+  );
+  const until = parseMs(lease?.expiresAt) ?? parseMs(machine.keepAwakeUntil);
+  return until !== undefined && until > nowMs ? until : undefined;
+}
+
+export function keepAwakeRemainingMs(
+  machine: Pick<MachineDetail, "keepAwakeUntil" | "activeLeases">,
+  nowMs: number,
+): number | undefined {
+  const until = keepAwakeUntilMs(machine, nowMs);
+  return until === undefined ? undefined : until - nowMs;
+}
+
+export function hasAgentRun(machine: Pick<MachineDetail, "activeLeases">): boolean {
+  return (machine.activeLeases ?? []).some((l) => l.kind === "agent_run" && !l.releasedAt);
+}
+
+export interface MachineActionState {
+  canWake: boolean;
+  canSleep: boolean;
+  canKeepAwake: boolean;
+  /** Why "Keep awake 4h" is unavailable (shown as a hint), if it is. */
+  keepAwakeHint?: string;
+  canCancelKeepAwake: boolean;
+  canCheckpoint: boolean;
+  canDelete: boolean;
+}
+
+/**
+ * Which actions a machine offers right now. Capy: "Keep awake 4h" is disabled while the
+ * agent is working and becomes available after the turn ends; it can be renewed once
+ * it has expired.
+ */
+export function machineActionState(
+  machine: Pick<
+    MachineDetail,
+    "displayStatus" | "state" | "activeLeases" | "generation" | "keepAwakeUntil"
+  > & { optimistic?: boolean },
+  nowMs: number,
+): MachineActionState {
+  const status = resolveDisplayStatus(machine);
+  if (machine.optimistic) {
+    return {
+      canWake: false,
+      canSleep: false,
+      canKeepAwake: false,
+      canCancelKeepAwake: false,
+      canCheckpoint: false,
+      canDelete: false,
+    };
+  }
+  const awake = isMachineAwake(status);
+  const keptAwake = keepAwakeUntilMs(machine, nowMs) !== undefined;
+  const agentRunning = hasAgentRun(machine);
+  return {
+    canWake: isMachineAsleep(status) || status === "error",
+    canSleep: awake,
+    canKeepAwake: awake && !keptAwake && !agentRunning,
+    keepAwakeHint: !awake
+      ? "Available while the machine is awake"
+      : agentRunning
+        ? "Available after the current turn ends"
+        : undefined,
+    canCancelKeepAwake: keptAwake,
+    canCheckpoint: awake,
+    canDelete: status !== "deleting",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sizes, pricing, providers
+// ---------------------------------------------------------------------------
+
+export const MACHINE_PROVIDER_LABEL: Record<MachineProviderId, string> = {
+  docker: "Docker",
+  cloudflare: "Cloudflare",
+  aws: "AWS",
+};
+
+export function providerLabel(id: string): string {
+  return MACHINE_PROVIDER_LABEL[id as MachineProviderId] ?? id;
+}
+
+const PLAN_LABEL: Record<string, string> = {
+  free: "Free",
+  lite: "Lite",
+  pro: "Pro",
+  max: "Max",
+  enterprise: "Enterprise",
+};
+
+export function planLabel(id: string): string {
+  return PLAN_LABEL[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+/** Integer micro-USD → "$0.40". Display only; money stays integer everywhere else. */
+export function formatMicrosUsd(micros: number): string {
+  const cents = Math.round(micros / 10_000);
+  const sign = cents < 0 ? "-" : "";
+  const abs = Math.abs(cents);
+  return `${sign}$${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+export function formatSizeSpec(size: Pick<MachineSize, "vcpu" | "memoryGb">): string {
+  return `${size.vcpu} vCPU · ${size.memoryGb} GB`;
+}
+
+export interface MachineSizeOption {
+  size: MachineSize;
+  disabled: boolean;
+  /** Why the size can't be picked (plan or provider limits). */
+  reason?: string;
+}
+
+/**
+ * The size table for one provider: sizes the plan doesn't include show a lock and the
+ * plan that unlocks them; sizes above the provider's limits (or outside its explicit size
+ * list) are disabled with the provider named.
+ */
+export function resolveSizeOptions(
+  sizes: readonly MachineSize[],
+  provider?: Pick<MachineProviderInfo, "id" | "capabilities">,
+): MachineSizeOption[] {
+  return sizes.map((size) => {
+    if (size.locked) {
+      return {
+        size,
+        disabled: true,
+        reason: size.lockedReason || `Requires ${planLabel(size.minPlan)}`,
+      };
+    }
+    if (provider) {
+      const caps = provider.capabilities;
+      const listed = caps.sizes && caps.sizes.length > 0 ? caps.sizes.includes(size.id) : true;
+      const fits =
+        (!caps.maxVcpu || size.vcpu <= caps.maxVcpu) &&
+        (!caps.maxMemoryGb || size.memoryGb <= caps.maxMemoryGb) &&
+        (!caps.maxDiskGb || size.diskGb <= caps.maxDiskGb);
+      if (!listed || !fits) {
+        return {
+          size,
+          disabled: true,
+          reason: `Not available on ${providerLabel(provider.id)}`,
+        };
+      }
+    }
+    return { size, disabled: false };
+  });
+}
+
+/** Preferred size if it can be picked, else Large (Capy's default), else the first open size. */
+export function pickDefaultSize(
+  options: readonly MachineSizeOption[],
+  preferred?: string,
+): string | undefined {
+  const open = options.filter((o) => !o.disabled);
+  return (
+    open.find((o) => o.size.id === preferred)?.size.id ??
+    open.find((o) => o.size.id === "large")?.size.id ??
+    open[0]?.size.id
+  );
+}
+
+/** Providers the user can pick; Cloudflare appears only when the server has it configured. */
+export function availableProviders(
+  providers: readonly MachineProviderInfo[],
+): MachineProviderInfo[] {
+  return providers.filter((p) => p.available);
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle policy
+// ---------------------------------------------------------------------------
+
+/** "2 min", "24h", "14 days" — for policy sentences, not live timers. */
+export function humanizeSpan(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  if (s < 2 * 86_400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86_400)} days`;
+}
+
+export function describeLifecyclePolicy(
+  policy: Pick<
+    MachinePolicy,
+    "idleSleepAfterSeconds" | "hibernateAfterSeconds" | "reclaimAfterSeconds"
+  >,
+): string {
+  return [
+    `Sleeps after ${humanizeSpan(policy.idleSleepAfterSeconds)} idle`,
+    `hibernates after ${humanizeSpan(policy.hibernateAfterSeconds)}`,
+    `deleted after ${humanizeSpan(policy.reclaimAfterSeconds)} asleep; your latest checkpoint is kept`,
+  ].join(" · ");
+}
+
+// ---------------------------------------------------------------------------
+// Transcript: wake stages and machine failures
+// ---------------------------------------------------------------------------
+
+export const MACHINE_STAGE_COPY: Record<MachineStatusStage, string> = {
+  admission: "Checking machine credits…",
+  scheduling: "Finding room for the machine…",
+  provisioning: "Starting machine…",
+  waking: "Waking machine…",
+  restoring: "Restoring checkpoint…",
+  booting: "Booting machine…",
+  setup: "Running setup…",
+  ready: "Machine ready",
+  failed: "Machine couldn't start",
+};
+
+export function machineStageCopy(stage: MachineStatusStage | string): string {
+  return MACHINE_STAGE_COPY[stage as MachineStatusStage] ?? "Preparing machine…";
+}
+
+export interface MachineFailureCopy {
+  title: string;
+  body: string;
+  link: { label: string; to: string };
+}
+
+const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
+  out_of_credits: {
+    title: "Out of machine credits",
+    body: "This workspace has used its included machine minutes and has no balance left. Top up or change plan, then send a message to run the turn again.",
+    link: { label: "Open billing", to: "/admin/billing" },
+  },
+  machine_capacity: {
+    title: "Cloud machine couldn't start",
+    body: "Your plan's memory for awake machines is in use. Let other threads finish, or put idle machines to sleep, then send a message to run the turn again.",
+    link: { label: "Open machines", to: "/machines" },
+  },
+  machine_unavailable: {
+    title: "Machine unavailable",
+    body: "The machine couldn't be started or reached. Check it on the Machines page, then send a message to try again.",
+    link: { label: "Open machines", to: "/machines" },
+  },
+};
+
+/** Friendly copy for machine-related turn failure codes; undefined for anything else. */
+export function machineFailureCopy(code?: string): MachineFailureCopy | undefined {
+  return code ? MACHINE_FAILURES[code] : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------
+
+function humanizeToken(value: string): string {
+  const words = value.replace(/[._]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** One line for a machine telemetry event (status timeline in the detail sheet). */
+export function describeMachineEvent(event: {
+  type: string;
+  data?: Record<string, unknown>;
+}): string {
+  const data = event.data ?? {};
+  const from = typeof data.from === "string" ? data.from : undefined;
+  const to = typeof data.to === "string" ? data.to : undefined;
+  const reason = typeof data.reason === "string" ? data.reason : undefined;
+  const base = event.type.replace(/^machine\./, "");
+  const display = to ? STATE_TO_DISPLAY[to as MachineState] : undefined;
+  let line: string;
+  if (to && display) {
+    line = from
+      ? `${humanizeToken(from)} → ${humanizeToken(to)}`
+      : MACHINE_STATUS_META[display].label;
+  } else {
+    line = humanizeToken(base);
+  }
+  return reason ? `${line} · ${reason}` : line;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+}
+
+/** 0..100, guarding against a zero limit. */
+export function percentOf(used: number, total: number): number {
+  if (!total || total <= 0) return 0;
+  return Math.max(0, Math.min(100, (used / total) * 100));
+}

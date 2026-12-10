@@ -27,7 +27,7 @@ export const TASKS_GROUP_COMMAND: HelpCommand = {
 
 export const JOBS_HELP_COMMAND: HelpCommand = {
   name: 'jobs',
-  description: 'List server background jobs (harness installations, cloud devbox provisioning)',
+  description: 'List server background jobs (harness installations)',
   usageText: 'ton jobs [list] [options]',
   options: [
     ['--running', 'Show only currently running jobs'],
@@ -48,5 +48,5 @@ export const JOBS_HELP_COMMAND: HelpCommand = {
 export const TASKS_COMMANDS: HelpCommand[] = [
   { name: 'tasks list', description: 'List active background subagent/shell tasks', options: [] },
   { name: 'tasks stop', description: 'Stop a running background task on a thread', options: [] },
-  { name: 'jobs', description: 'List server background jobs (installs, devboxes)', options: [] },
+  { name: 'jobs', description: 'List server background jobs (harness installs)', options: [] },
 ];

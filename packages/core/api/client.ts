@@ -14,7 +14,6 @@ import type {
   GatewayRelayStatus,
   BtwAnswer,
   BtwQuestionInput,
-  ProvisionCloudDevboxInput,
   RewindTurnInput,
   RewindTurnResult,
   SteerReceipt,
@@ -105,6 +104,7 @@ import type {
   AdminTrace,
   AuditLogEntry,
   GatewayRequestLog,
+  MachineMetricsSeries,
   TelemetryEvent,
 } from "../protocol/admin";
 
@@ -275,6 +275,8 @@ export interface ListThreadsParams {
 export interface CreateThreadInput {
   projectId?: string;
   targetId?: string;
+  /** Run on this cloud machine (woken on send when asleep). */
+  machineId?: string;
   cwd?: string;
   branch?: string;
   createWorktree?: boolean;
@@ -379,8 +381,22 @@ export interface CreateMcpServerInput {
   enabled?: boolean;
 }
 
-/** POST /api/devices/pairings/{id}/approve */
-export interface ApproveDevicePairingInput {
+export interface ListMachinesParams {
+  projectId?: string;
+}
+
+export interface UpdateMachineInput {
+  name?: string;
+  /** Applies on the next boot. */
+  size?: string;
+}
+
+export interface ApprovePairingInput {
+  name: string;
+  access: PairedDevice["access"];
+}
+
+export interface UpdateDeviceInput {
   name?: string;
   access?: PairedDevice["access"];
 }
@@ -1197,7 +1213,7 @@ export class Ton618ApiClient {
     );
   }
 
-  // Background jobs (harness install, cloud devbox provisioning)
+  // Background jobs (harness install)
   async listJobs(signal?: AbortSignal): Promise<BackgroundJob[]> {
     const data = await this.request<unknown>("/api/jobs", { signal });
     return asArray<BackgroundJob>(data);
@@ -1210,12 +1226,243 @@ export class Ton618ApiClient {
     );
   }
 
-  provisionCloudDevbox(
-    input: ProvisionCloudDevboxInput = {},
-  ): Promise<BackgroundJob> {
-    return this.request<BackgroundJob>("/api/targets/cloud", {
+  // Cloud machines
+  getMachinesConfig(signal?: AbortSignal): Promise<MachinesConfig> {
+    return this.request<MachinesConfig>("/api/machines/config", { signal });
+  }
+
+  async listMachines(
+    params?: ListMachinesParams,
+    signal?: AbortSignal,
+  ): Promise<MachineDetail[]> {
+    const data = await this.request<unknown>("/api/machines", {
+      query: { projectId: params?.projectId },
+      signal,
+    });
+    return asArray<MachineDetail>(data);
+  }
+
+  createMachine(input: CreateMachineInput): Promise<MachineDetail> {
+    return this.request<MachineDetail>("/api/machines", {
       method: "POST",
       body: input,
+    });
+  }
+
+  getMachine(id: string, signal?: AbortSignal): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}`, { signal });
+  }
+
+  updateMachine(id: string, patch: UpdateMachineInput): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  deleteMachine(id: string): Promise<void> {
+    return this.request<void>(`/api/machines/${enc(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  wakeMachine(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/wake`, {
+      method: "POST",
+    });
+  }
+
+  sleepMachine(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/sleep`, {
+      method: "POST",
+    });
+  }
+
+  /** Hold the machine awake for `hours` (1..4, server default 4). */
+  keepMachineAwake(id: string, hours?: number): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
+      method: "POST",
+      body: hours === undefined ? {} : { hours },
+    });
+  }
+
+  cancelKeepAwake(id: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
+      method: "DELETE",
+    });
+  }
+
+  checkpointMachine(id: string): Promise<MachineCheckpoint> {
+    return this.request<MachineCheckpoint>(
+      `/api/machines/${enc(id)}/checkpoint`,
+      { method: "POST" },
+    );
+  }
+
+  restoreMachine(id: string, checkpointId: string): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}/restore`, {
+      method: "POST",
+      body: { checkpointId },
+    });
+  }
+
+  async listMachineEvents(
+    id: string,
+    limit?: number,
+    signal?: AbortSignal,
+  ): Promise<TelemetryEvent[]> {
+    const data = await this.request<unknown>(
+      `/api/machines/${enc(id)}/events`,
+      { query: { limit }, signal },
+    );
+    return asArray<TelemetryEvent>(data);
+  }
+
+  getMachineMetrics(
+    id: string,
+    range?: string,
+    signal?: AbortSignal,
+  ): Promise<MachineMetricsSeries> {
+    return this.request<MachineMetricsSeries>(
+      `/api/machines/${enc(id)}/metrics`,
+      { query: { range }, signal },
+    );
+  }
+
+  // Paired devices (always-on devboxes running ton618-daemon)
+  async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
+    const data = await this.request<unknown>("/api/devices", { signal });
+    return asArray<PairedDevice>(data);
+  }
+
+  async listDevicePairings(signal?: AbortSignal): Promise<DevicePairing[]> {
+    const data = await this.request<unknown>("/api/devices/pairings", {
+      signal,
+    });
+    return asArray<DevicePairing>(data);
+  }
+
+  approvePairing(id: string, input: ApprovePairingInput): Promise<DevicePairing> {
+    return this.request<DevicePairing>(
+      `/api/devices/pairings/${enc(id)}/approve`,
+      { method: "POST", body: input },
+    );
+  }
+
+  rejectPairing(id: string): Promise<void> {
+    return this.request<void>(`/api/devices/pairings/${enc(id)}/reject`, {
+      method: "POST",
+    });
+  }
+
+  updateDevice(nodeId: string, patch: UpdateDeviceInput): Promise<PairedDevice> {
+    return this.request<PairedDevice>(`/api/devices/${enc(nodeId)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  /** Revoke the device's token and disconnect it. */
+  revokeDevice(nodeId: string): Promise<void> {
+    return this.request<void>(`/api/devices/${enc(nodeId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  // Environments & prebuilds
+  getProjectEnvironment(
+    projectId: string,
+    signal?: AbortSignal,
+  ): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/projects/${enc(projectId)}/environment`,
+      { signal },
+    );
+  }
+
+  updateProjectEnvironment(
+    projectId: string,
+    input: UpdateEnvironmentInput,
+  ): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/projects/${enc(projectId)}/environment`,
+      { method: "PUT", body: input },
+    );
+  }
+
+  async listEnvironmentVersions(
+    environmentId: string,
+    signal?: AbortSignal,
+  ): Promise<EnvironmentVersion[]> {
+    const data = await this.request<unknown>(
+      `/api/environments/${enc(environmentId)}/versions`,
+      { signal },
+    );
+    return asArray<EnvironmentVersion>(data);
+  }
+
+  rollbackEnvironment(environmentId: string, version: number): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/environments/${enc(environmentId)}/rollback`,
+      { method: "POST", body: { version } },
+    );
+  }
+
+  /** Re-read `.ton618/setup.json` from the repository's default branch. */
+  syncEnvironmentRepo(environmentId: string): Promise<Environment> {
+    return this.request<Environment>(
+      `/api/environments/${enc(environmentId)}/sync-repo`,
+      { method: "POST" },
+    );
+  }
+
+  async listPrebuilds(
+    environmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Prebuild[]> {
+    const data = await this.request<unknown>(
+      `/api/environments/${enc(environmentId)}/prebuilds`,
+      { signal },
+    );
+    return asArray<Prebuild>(data);
+  }
+
+  startPrebuild(
+    environmentId: string,
+    input: StartPrebuildInput = {},
+  ): Promise<Prebuild> {
+    return this.request<Prebuild>(
+      `/api/environments/${enc(environmentId)}/prebuilds`,
+      { method: "POST", body: input },
+    );
+  }
+
+  /** One prebuild, including its build log. */
+  getPrebuild(id: string, signal?: AbortSignal): Promise<Prebuild> {
+    return this.request<Prebuild>(`/api/prebuilds/${enc(id)}`, { signal });
+  }
+
+  // Auth & API keys
+  whoami(signal?: AbortSignal): Promise<WhoAmI> {
+    return this.request<WhoAmI>("/api/auth/whoami", { signal });
+  }
+
+  async listApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
+    const data = await this.request<unknown>("/api/api-keys", { signal });
+    return asArray<ApiKey>(data);
+  }
+
+  /** The returned `secret` is shown once and never again. */
+  createApiKey(input: CreateApiKeyInput): Promise<CreatedApiKey> {
+    return this.request<CreatedApiKey>("/api/api-keys", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  revokeApiKey(id: string): Promise<void> {
+    return this.request<void>(`/api/api-keys/${enc(id)}`, {
+      method: "DELETE",
     });
   }
 
@@ -1323,218 +1570,6 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/mcp-servers/${enc(id)}`, {
       method: "DELETE",
     });
-  }
-
-  // Cloud machines
-  getMachinesConfig(signal?: AbortSignal): Promise<MachinesConfig> {
-    return this.request<MachinesConfig>("/api/machines/config", { signal });
-  }
-
-  async listMachines(
-    projectId?: string,
-    signal?: AbortSignal,
-  ): Promise<MachineDetail[]> {
-    const data = await this.request<unknown>("/api/machines", {
-      query: { projectId },
-      signal,
-    });
-    return asArray<MachineDetail>(data);
-  }
-
-  createMachine(input: CreateMachineInput): Promise<MachineDetail> {
-    return this.request<MachineDetail>("/api/machines", {
-      method: "POST",
-      body: input,
-    });
-  }
-
-  getMachine(id: string, signal?: AbortSignal): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}`, { signal });
-  }
-
-  deleteMachine(id: string): Promise<void> {
-    return this.request<void>(`/api/machines/${enc(id)}`, { method: "DELETE" });
-  }
-
-  wakeMachine(id: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/wake`, {
-      method: "POST",
-    });
-  }
-
-  sleepMachine(id: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/sleep`, {
-      method: "POST",
-    });
-  }
-
-  /** Manual keep-awake lease (`hours` 1..4, server default 4). */
-  keepMachineAwake(id: string, hours?: number): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
-      method: "POST",
-      body: hours === undefined ? {} : { hours },
-    });
-  }
-
-  cancelKeepAwake(id: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
-      method: "DELETE",
-    });
-  }
-
-  checkpointMachine(id: string): Promise<MachineCheckpoint> {
-    return this.request<MachineCheckpoint>(
-      `/api/machines/${enc(id)}/checkpoint`,
-      { method: "POST" },
-    );
-  }
-
-  restoreMachine(id: string, checkpointId: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/restore`, {
-      method: "POST",
-      body: { checkpointId },
-    });
-  }
-
-  async listMachineEvents(
-    id: string,
-    limit?: number,
-    signal?: AbortSignal,
-  ): Promise<TelemetryEvent[]> {
-    const data = await this.request<unknown>(`/api/machines/${enc(id)}/events`, {
-      query: { limit },
-      signal,
-    });
-    return asArray<TelemetryEvent>(data);
-  }
-
-  // Devices & pairing (persistent devboxes)
-  async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
-    const data = await this.request<unknown>("/api/devices", { signal });
-    return asArray<PairedDevice>(data);
-  }
-
-  async listDevicePairings(signal?: AbortSignal): Promise<DevicePairing[]> {
-    const data = await this.request<unknown>("/api/devices/pairings", { signal });
-    return asArray<DevicePairing>(data);
-  }
-
-  approvePairing(
-    pairingId: string,
-    input: ApproveDevicePairingInput = {},
-  ): Promise<PairedDevice> {
-    return this.request<PairedDevice>(
-      `/api/devices/pairings/${enc(pairingId)}/approve`,
-      { method: "POST", body: input },
-    );
-  }
-
-  rejectPairing(pairingId: string): Promise<void> {
-    return this.request<void>(
-      `/api/devices/pairings/${enc(pairingId)}/reject`,
-      { method: "POST" },
-    );
-  }
-
-  revokeDevice(nodeId: string): Promise<void> {
-    return this.request<void>(`/api/devices/${enc(nodeId)}`, {
-      method: "DELETE",
-    });
-  }
-
-  // Environments & prebuilds
-  getProjectEnvironment(
-    projectId: string,
-    signal?: AbortSignal,
-  ): Promise<Environment> {
-    return this.request<Environment>(
-      `/api/projects/${enc(projectId)}/environment`,
-      { signal },
-    );
-  }
-
-  updateProjectEnvironment(
-    projectId: string,
-    input: UpdateEnvironmentInput,
-  ): Promise<Environment> {
-    return this.request<Environment>(
-      `/api/projects/${enc(projectId)}/environment`,
-      { method: "PUT", body: input },
-    );
-  }
-
-  async listEnvironmentVersions(
-    environmentId: string,
-    signal?: AbortSignal,
-  ): Promise<EnvironmentVersion[]> {
-    const data = await this.request<unknown>(
-      `/api/environments/${enc(environmentId)}/versions`,
-      { signal },
-    );
-    return asArray<EnvironmentVersion>(data);
-  }
-
-  rollbackEnvironment(
-    environmentId: string,
-    version: number,
-  ): Promise<Environment> {
-    return this.request<Environment>(
-      `/api/environments/${enc(environmentId)}/rollback`,
-      { method: "POST", body: { version } },
-    );
-  }
-
-  syncEnvironmentRepo(environmentId: string): Promise<Environment> {
-    return this.request<Environment>(
-      `/api/environments/${enc(environmentId)}/sync-repo`,
-      { method: "POST" },
-    );
-  }
-
-  async listPrebuilds(
-    environmentId: string,
-    signal?: AbortSignal,
-  ): Promise<Prebuild[]> {
-    const data = await this.request<unknown>(
-      `/api/environments/${enc(environmentId)}/prebuilds`,
-      { signal },
-    );
-    return asArray<Prebuild>(data);
-  }
-
-  startPrebuild(
-    environmentId: string,
-    input: StartPrebuildInput = {},
-  ): Promise<Prebuild> {
-    return this.request<Prebuild>(
-      `/api/environments/${enc(environmentId)}/prebuilds`,
-      { method: "POST", body: input },
-    );
-  }
-
-  getPrebuild(id: string, signal?: AbortSignal): Promise<Prebuild> {
-    return this.request<Prebuild>(`/api/prebuilds/${enc(id)}`, { signal });
-  }
-
-  // Auth & API keys
-  whoami(signal?: AbortSignal): Promise<WhoAmI> {
-    return this.request<WhoAmI>("/api/auth/whoami", { signal });
-  }
-
-  async listApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
-    const data = await this.request<unknown>("/api/api-keys", { signal });
-    return asArray<ApiKey>(data);
-  }
-
-  createApiKey(input: CreateApiKeyInput): Promise<CreatedApiKey> {
-    return this.request<CreatedApiKey>("/api/api-keys", {
-      method: "POST",
-      body: input,
-    });
-  }
-
-  revokeApiKey(id: string): Promise<void> {
-    return this.request<void>(`/api/api-keys/${enc(id)}`, { method: "DELETE" });
   }
 
   // Billing

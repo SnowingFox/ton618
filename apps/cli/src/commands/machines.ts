@@ -430,7 +430,7 @@ export const runMachinesCommand = async (
       case 'ls': {
         const project = optString(options.project);
         const projectId = project ? await resolveProjectId(client, project) : undefined;
-        const machines = await client.listMachines(projectId);
+        const machines = await client.listMachines({ projectId });
         if (json) {
           writeJson(runtime, machines);
           return 0;

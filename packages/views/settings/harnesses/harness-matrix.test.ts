@@ -41,7 +41,7 @@ describe("latestHarnessJob", () => {
       job({ id: "old", startedAt: "2026-12-10T10:00:00Z", status: "failed" }),
       job({ id: "new", startedAt: "2026-12-10T11:00:00Z" }),
       job({ id: "other", harness: "opencode", startedAt: "2026-12-10T11:30:00Z" }),
-      job({ id: "cloud", kind: "cloud_devbox", startedAt: "2026-12-10T11:40:00Z" }),
+      job({ id: "other-kind", kind: "image_pull", startedAt: "2026-12-10T11:40:00Z" }),
     ];
     expect(latestHarnessJob(jobs, "t1", "codex")?.id).toBe("new");
     expect(latestHarnessJob(jobs, "t2", "codex")).toBeUndefined();

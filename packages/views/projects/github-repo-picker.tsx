@@ -272,7 +272,7 @@ function GitHubSetupNotice({
             {installed ? "Sign in to GitHub" : "Install the GitHub CLI"}
           </span>
           <span className="text-caption leading-relaxed text-muted-foreground-2">
-            Cloud devboxes clone from GitHub using the <code className="font-mono">gh</code> CLI
+            Projects clone from GitHub using the <code className="font-mono">gh</code> CLI
             on this machine. Run this in a terminal, then check again.
           </span>
         </div>

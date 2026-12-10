@@ -3,8 +3,8 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useThread } from "@ton618/core";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
-import { DevboxesPage } from "./devboxes/devboxes-page";
 import { HomePage } from "./home/home-page";
+import { MachinesPage } from "./machines/machines-page";
 import { ProjectDetailPage } from "./projects/project-detail-page";
 import { ProjectsPage } from "./projects/projects-page";
 import { SettingsLayout } from "./settings/settings-layout";
@@ -33,7 +33,9 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/fleet" element={<FleetPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
-      <Route path="/devboxes" element={<DevboxesPage />} />
+      <Route path="/machines" element={<MachinesPage />} />
+      <Route path="/machines/:machineId" element={<MachinesPage />} />
+      <Route path="/devboxes" element={<Navigate to="/machines" replace />} />
       <Route path="/settings/*" element={<SettingsLayout />} />
       <Route path="*" element={<Navigate to="/new" replace />} />
     </Routes>

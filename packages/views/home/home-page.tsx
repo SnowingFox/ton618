@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   Check,
   ChevronDown,
+  Cloud,
   Container,
   Folder,
   FolderGit2,
@@ -19,12 +20,14 @@ import {
   NEW_THREAD_DRAFT_KEY,
   useComposerStore,
   useCreateThread,
+  useMachines,
   useModels,
   useProjects,
   useShellStore,
   useTargetGit,
   useTargets,
   type ExecutionTarget,
+  type MachineView,
   type ModelCatalogEntry,
   type Project,
 } from "@ton618/core";
@@ -57,6 +60,9 @@ import {
 } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
+import { isMachineAwake, resolveDisplayStatus } from "../machines/machine-model";
+import { MachineStatusDot, MachineStatusLabel } from "../machines/machine-status";
+import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
 
@@ -97,6 +103,7 @@ export function HomePage(): React.JSX.Element {
   const nav = useNavigation();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
+  const machinesQuery = useMachines();
   const modelsQuery = useModels();
   const createThread = useCreateThread();
 
@@ -138,18 +145,44 @@ export function HomePage(): React.JSX.Element {
   const [createWorktree, setCreateWorktree] = React.useState(false);
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  // A machine picked before its execution target exists (just created) is tracked by id.
+  const [machineChoice, setMachineChoice] = React.useState<string | null>(null);
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
-  const targets = targetsQuery.data ?? [];
+  const allTargets = targetsQuery.data ?? [];
+  // Cloud machines are listed from /machines (with their lifecycle), not as plain targets.
+  const targets = allTargets.filter((t) => !t.machineId);
+  const machines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
   const models = modelsQuery.data ?? [];
+
+  const selectedMachine = React.useMemo<MachineView | undefined>(() => {
+    if (machineChoice) {
+      const chosen = machines.find((m) => m.id === machineChoice);
+      if (chosen) return chosen;
+    }
+    if (!selectedTargetId) return undefined;
+    const target = allTargets.find((t) => t.id === selectedTargetId);
+    return target?.machineId
+      ? machines.find((m) => m.id === target.machineId)
+      : machines.find((m) => m.targetId === selectedTargetId);
+  }, [allTargets, machineChoice, machines, selectedTargetId]);
+  const machineTarget = selectedMachine?.targetId
+    ? allTargets.find((t) => t.id === selectedMachine.targetId)
+    : undefined;
+  // Git on a sleeping machine would wake nothing and just fail: only ask while it is awake.
+  const machineAwake = selectedMachine
+    ? isMachineAwake(resolveDisplayStatus(selectedMachine))
+    : false;
 
   const selectedProject = React.useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId],
   );
 
-  // Auto-resolve target: selected -> project's target -> default target -> first target
+  // Auto-resolve target: machine -> selected -> project's target -> default target -> first target
   const activeTarget = React.useMemo(() => {
+    if (selectedMachine) return machineTarget;
     if (selectedTargetId) {
       const exact = targets.find((t) => t.id === selectedTargetId);
       if (exact) return exact;
@@ -159,7 +192,7 @@ export function HomePage(): React.JSX.Element {
       if (projTarget) return projTarget;
     }
     return targets.find((t) => t.isDefault) ?? targets[0];
-  }, [targets, selectedTargetId, selectedProject]);
+  }, [targets, selectedTargetId, selectedProject, selectedMachine, machineTarget]);
 
   // Initial / harness-compatible model selection is handled inside ComposerCard
   // (pickCompatibleModel), so a model the harness can't run is never submitted.
@@ -174,7 +207,7 @@ export function HomePage(): React.JSX.Element {
     activeTarget?.defaultCwd ||
     "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
-    enabled: Boolean(activeTarget?.id && effectiveCwd),
+    enabled: Boolean(activeTarget?.id && effectiveCwd) && (!selectedMachine || machineAwake),
   });
 
   // Plain folders (no git) get no branch and no worktree option at all.
@@ -196,7 +229,7 @@ export function HomePage(): React.JSX.Element {
       return;
     }
     setSelectedProjectId(project.id);
-    setSelectedTargetId(project.targetId);
+    if (!selectedMachine) setSelectedTargetId(project.targetId);
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {
       setHarness(project.defaultHarness);
@@ -210,9 +243,19 @@ export function HomePage(): React.JSX.Element {
     setModel(entry.key, entry.routeId);
   };
 
+  const selectTarget = (target: ExecutionTarget) => {
+    setMachineChoice(null);
+    setSelectedTargetId(target.id);
+  };
+
+  const selectMachine = (machine: Pick<MachineView, "id" | "targetId">) => {
+    setMachineChoice(machine.id);
+    setSelectedTargetId(machine.targetId ?? null);
+  };
+
   const handleSubmit = (text: string, meta?: ComposerSubmitMeta) => {
-    if (!activeTarget) {
-      toast.error("No execution target available. Add a Devbox first.");
+    if (!activeTarget && !selectedMachine) {
+      toast.error("No machine available. Add one on the Machines page first.");
       return;
     }
 
@@ -254,7 +297,9 @@ export function HomePage(): React.JSX.Element {
     createThread.mutate(
       {
         projectId: selectedProject?.id,
-        targetId: activeTarget.id,
+        targetId: activeTarget?.id,
+        // A sleeping machine is fine: it wakes when the first turn starts.
+        machineId: selectedMachine?.id,
         cwd: effectiveCwd || undefined,
         branch: currentBranch || undefined,
         createWorktree: createWorktree && !isFolder,
@@ -376,7 +421,13 @@ export function HomePage(): React.JSX.Element {
                   />
                 }
               >
-                {activeTarget ? (
+                {selectedMachine ? (
+                  <>
+                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
+                    <span className="truncate">{selectedMachine.name}</span>
+                    <MachineStatusDot machine={selectedMachine} />
+                  </>
+                ) : activeTarget ? (
                   <>
                     <TargetKindIcon
                       kind={activeTarget.kind}
@@ -403,12 +454,39 @@ export function HomePage(): React.JSX.Element {
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent align="start" className="w-64">
-                <DropdownMenuLabel>Execution Target</DropdownMenuLabel>
+              <DropdownMenuContent align="start" className="w-72">
+                <DropdownMenuLabel>Cloud machines</DropdownMenuLabel>
+                {machines.map((machine) => (
+                  <DropdownMenuItem
+                    key={machine.id}
+                    onClick={() => selectMachine(machine)}
+                    className="flex items-start gap-2"
+                  >
+                    <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate font-medium text-foreground">
+                        {machine.name}
+                      </span>
+                      <MachineStatusLabel
+                        machine={machine}
+                        className="text-[10px] text-muted-foreground-2"
+                      />
+                    </div>
+                    {selectedMachine?.id === machine.id && (
+                      <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                    )}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuItem onClick={() => setNewMachineOpen(true)}>
+                  <Plus className="size-3.5 text-muted-foreground-1" />
+                  <span className="text-foreground">New cloud machine…</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Devboxes</DropdownMenuLabel>
                 {targets.map((target) => (
                   <DropdownMenuItem
                     key={target.id}
-                    onClick={() => setSelectedTargetId(target.id)}
+                    onClick={() => selectTarget(target)}
                     className="flex items-start gap-2"
                   >
                     <TargetKindIcon
@@ -435,16 +513,16 @@ export function HomePage(): React.JSX.Element {
                             : compactPath(target.defaultCwd) || "Local machine"}
                       </span>
                     </div>
-                    {activeTarget?.id === target.id && (
+                    {!selectedMachine && activeTarget?.id === target.id && (
                       <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
                     )}
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => nav.push("/devboxes")}>
+                <DropdownMenuItem onClick={() => nav.push("/machines")}>
                   <Plus className="size-3.5 text-primary" />
                   <span className="font-medium text-primary-ink">
-                    Manage Devboxes
+                    Manage machines
                   </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -592,7 +670,7 @@ export function HomePage(): React.JSX.Element {
                   </button>
                   <button
                     type="button"
-                    onClick={() => nav.push("/devboxes")}
+                    onClick={() => nav.push("/machines")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />
@@ -633,6 +711,13 @@ export function HomePage(): React.JSX.Element {
           )}
         </div>
       </div>
+
+      <NewMachineDialog
+        open={newMachineOpen}
+        onOpenChange={setNewMachineOpen}
+        defaultProjectId={selectedProject?.id}
+        onCreated={selectMachine}
+      />
 
       <AddProjectDialog
         open={addProjectOpen}

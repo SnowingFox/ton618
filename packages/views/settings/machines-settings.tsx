@@ -18,7 +18,7 @@ import {
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 
-export function DevboxesSettings(): React.JSX.Element {
+export function MachinesSettings(): React.JSX.Element {
   const nav = useNavigation();
   const targetsQuery = useTargets();
   const nodesQuery = useNodes();
@@ -32,16 +32,17 @@ export function DevboxesSettings(): React.JSX.Element {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-            Execution Targets
+            Machines
           </h1>
           <p className="text-caption text-muted-foreground-2">
-            Configure your default Devbox target and inspect connected daemon
-            nodes.
+            Choose the default execution target and inspect connected daemon
+            nodes. Cloud machines, devboxes and paired devices live on the
+            Machines page.
           </p>
         </div>
 
-        <Button size="sm" variant="outline" onClick={() => nav.push("/devboxes")}>
-          <span>Manage Devboxes</span>
+        <Button size="sm" variant="outline" onClick={() => nav.push("/machines")}>
+          <span>Manage machines</span>
           <ArrowRight className="size-3.5" />
         </Button>
       </div>

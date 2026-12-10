@@ -91,10 +91,10 @@ export interface UpdateCaptainInput {
 }
 
 // ---------------------------------------------------------------------------
-// Background jobs (harness install, cloud devbox provisioning)
+// Background jobs (harness install)
 // ---------------------------------------------------------------------------
 
-export type BackgroundJobKind = "harness_install" | "cloud_devbox" | string;
+export type BackgroundJobKind = "harness_install" | string;
 export type BackgroundJobStatus = "running" | "completed" | "failed";
 
 export interface BackgroundJob {
@@ -112,13 +112,6 @@ export interface BackgroundJob {
   error?: string;
   startedAt: string;
   completedAt?: string;
-}
-
-export interface ProvisionCloudDevboxInput {
-  name?: string;
-  image?: string;
-  repoUrl?: string;
-  branch?: string;
 }
 
 // ---------------------------------------------------------------------------

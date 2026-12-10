@@ -1,7 +1,5 @@
 import * as React from "react";
 import {
-  ArrowLeft,
-  ArrowRight,
   Check,
   Container,
   Copy,
@@ -42,95 +40,44 @@ import {
   PHONE_SHEET_HEADER,
   useIsPhone,
 } from "../settings/responsive";
-import { CloudDevboxCard } from "./cloud-devbox-card";
-import { resolveDaemonCommand } from "./devbox-utils";
+import { resolvePairCommand } from "./devbox-utils";
 
-export type AddDevboxStep = "cloud" | "custom";
 type CustomTab = "ssh" | "docker" | "manual";
 
 export interface AddDevboxDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialStep?: AddDevboxStep;
   defaultNodeId?: string;
 }
 
+/** Add an always-on devbox: an SSH host from ~/.ssh/config, a Docker container, or a manual host. */
 export function AddDevboxDialog({
   open,
   onOpenChange,
-  initialStep = "cloud",
   defaultNodeId,
 }: AddDevboxDialogProps): React.JSX.Element {
-  const [step, setStep] = React.useState<AddDevboxStep>(initialStep);
   const isPhone = useIsPhone();
-
-  React.useEffect(() => {
-    if (open) setStep(initialStep);
-  }, [open, initialStep]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={cn("gap-0 sm:max-w-xl", PHONE_SHEET)} initialFocus={!isPhone}>
-        {step === "cloud" ? (
-          <CloudStep
-            onCustom={() => setStep("custom")}
-            onClose={() => onOpenChange(false)}
-          />
-        ) : (
-          <CustomStep
-            open={open}
-            defaultNodeId={defaultNodeId}
-            onBack={() => setStep("cloud")}
-            onDone={() => onOpenChange(false)}
-          />
-        )}
+        <CustomStep
+          open={open}
+          defaultNodeId={defaultNodeId}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
-  );
-}
-
-function CloudStep({
-  onCustom,
-  onClose,
-}: {
-  onCustom: () => void;
-  onClose: () => void;
-}): React.JSX.Element {
-  return (
-    <>
-      <DialogHeader className={cn("pb-4", PHONE_SHEET_HEADER)}>
-        <DialogTitle>Add a devbox</DialogTitle>
-        <DialogDescription className="text-caption">
-          Agents run inside a devbox. Start with a cloud devbox we host for you,
-          or connect a machine you already have.
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className={cn("flex min-w-0 flex-col", PHONE_SHEET_BODY)}>
-        <CloudDevboxCard onReady={onClose} />
-
-        <button
-          type="button"
-          onClick={onCustom}
-          className="mt-3 mb-1 inline-flex w-fit cursor-pointer items-center gap-1 text-caption text-muted-foreground-2 underline-offset-4 transition-colors hover:text-foreground hover:underline max-sm:min-h-10"
-        >
-          <span>Use your own devbox (SSH / Docker)</span>
-          <ArrowRight className="size-3" />
-        </button>
-      </div>
-    </>
   );
 }
 
 function CustomStep({
   open,
   defaultNodeId,
-  onBack,
   onDone,
 }: {
   open: boolean;
   defaultNodeId?: string;
-  onBack: () => void;
   onDone: () => void;
 }): React.JSX.Element {
   const platform = usePlatform();
@@ -156,7 +103,7 @@ function CustomStep({
   const targets = targetsQuery.data ?? [];
   const sshHosts = sshHostsQuery.data ?? [];
   const containers = dockerQuery.data ?? [];
-  const daemonCmd = resolveDaemonCommand(platform.wsBaseUrl);
+  const daemonCmd = resolvePairCommand(platform.apiBaseUrl);
 
   const addedSshAliases = React.useMemo(
     () =>
@@ -293,22 +240,10 @@ function CustomStep({
   return (
     <>
       <DialogHeader className={cn("pb-3", PHONE_SHEET_HEADER)}>
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Back"
-            onClick={onBack}
-            className="-ml-1"
-          >
-            <ArrowLeft className="size-3.5" />
-          </Button>
-          <DialogTitle>Use your own devbox</DialogTitle>
-        </div>
+        <DialogTitle>Add SSH devbox</DialogTitle>
         <DialogDescription className="text-caption">
-          Connect a machine over SSH or attach a running Docker container on
-          this node.
+          Connect an always-on machine over SSH, or attach a running Docker
+          container on this node.
         </DialogDescription>
       </DialogHeader>
 
@@ -545,10 +480,10 @@ function CustomStep({
         <button
           type="button"
           onClick={() => void handleCopyDaemon()}
-          title="Copy daemon command"
+          title="Copy pairing command"
           className="group inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 text-left text-micro text-muted-foreground-2 transition-colors hover:text-foreground"
         >
-          <span className="shrink-0">Another machine? Run</span>
+          <span className="shrink-0">Pair a machine instead? Run</span>
           <code className="min-w-0 truncate rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-1 group-hover:text-foreground">
             {daemonCmd}
           </code>
