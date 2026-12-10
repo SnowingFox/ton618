@@ -191,6 +191,17 @@ export interface TurnUsageEvent {
   contextWindow?: number;
 }
 
+/**
+ * The main agent is idle and only waiting on `waitingOn` background tasks (subagents/shells)
+ * to report back. Reducers mirror it onto `TurnRecord.waitingOnTasks`; it is cleared by the
+ * next main-agent stream event, by turn completion, or by `waitingOn: 0`.
+ */
+export interface TurnWaitingEvent {
+  type: "turn_waiting";
+  turnId: string;
+  waitingOn?: number;
+}
+
 export interface TurnCompletedEvent {
   type: "turn_completed";
   turnId: string;
@@ -305,6 +316,7 @@ export type StreamEvent =
   | QuestionAnsweredEvent
   | RateLimitUpdatedEvent
   | TurnUsageEvent
+  | TurnWaitingEvent
   | TurnCompletedEvent
   | TurnFailedEvent
   | TurnCancelledEvent

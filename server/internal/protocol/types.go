@@ -382,6 +382,9 @@ type StreamEvent struct {
 	ContextWindow      *int       `json:"contextWindow,omitempty"`
 	StopReason         string     `json:"stopReason,omitempty"`
 
+	// turn_waiting: the main agent is idle, waiting on N background tasks (0 clears).
+	WaitingOn *int `json:"waitingOn,omitempty"`
+
 	// task_started / task_updated / task_completed
 	Task         *BackgroundTask    `json:"task,omitempty"`
 	TaskID       string             `json:"taskId,omitempty"`

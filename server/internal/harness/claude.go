@@ -291,7 +291,9 @@ type claudeActiveTurn struct {
 	errCode              string
 	errMessage           string
 	sawResult            bool
-	idleCloseTimer       *time.Timer
+	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
+	waitingOn      int
+	idleCloseTimer *time.Timer
 
 	cancelled atomic.Bool
 	// inputClosed mirrors stdinClosed without taking writeMu (which is held during writes).
@@ -500,6 +502,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			}
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
 			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
+			t.refreshWaitingSignal()
 		}
 
 	case "command_lifecycle":
@@ -519,6 +522,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				return
 			}
 		}
+		t.markMainAgentActive()
 		t.handleStreamEvent(env.Event)
 
 	case "assistant":
@@ -537,6 +541,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			t.lastAssistantUUID = env.UUID
 			t.stateMu.Unlock()
 		}
+		t.markMainAgentActive()
 		t.handleAssistantMessage(env.Message)
 
 	case "user":
@@ -553,6 +558,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			t.markSteerConsumed(env.UUID)
 		}
 		t.handleUserMessage(env.Message, env.ToolUseResult)
+		t.refreshWaitingSignal()
 
 	case "control_request":
 		t.stateMu.Lock()

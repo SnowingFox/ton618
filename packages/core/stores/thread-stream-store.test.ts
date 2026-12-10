@@ -846,4 +846,52 @@ describe("thread_rewound", () => {
     assert.ok(getOrderedBlocks(state).every((b) => b.turnId === "turn_a"));
     assert.equal(state.lastAppliedSeq, 5);
   });
+
+  it("tracks turn_waiting on the turn and clears it on main-agent activity", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 2,
+    });
+    let turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, 2);
+
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "task_1",
+      liveActivity: "Read: a.go",
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, 2, "subagent activity keeps the waiting state");
+
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      blockId: "text-1",
+      delta: "Back to work",
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, undefined);
+
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:04.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 1,
+    });
+    store.applyEvent(THREAD_ID, 6, "2026-12-09T10:00:05.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 0,
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, undefined);
+    assert.equal(useThreadStreamStore.getState().threads[THREAD_ID]!.lastAppliedSeq, 6);
+  });
 });

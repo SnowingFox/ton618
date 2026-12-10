@@ -542,6 +542,17 @@ function mergeTaskSteps(
   return result;
 }
 
+/** Main-agent activity (or turn end) that ends a turn's idle-waiting phase. */
+const CLEARS_TURN_WAITING = new Set<StreamEvent["type"]>([
+  "text_delta",
+  "thinking_delta",
+  "tool_call_started",
+  "turn_steered",
+  "turn_completed",
+  "turn_failed",
+  "turn_cancelled",
+]);
+
 export function reduceThreadEvent(
   prev: ThreadStreamState,
   seq: number,
@@ -552,8 +563,44 @@ export function reduceThreadEvent(
   if (seq <= prev.lastAppliedSeq) {
     return prev;
   }
+  const next = reduceThreadEventInner(prev, seq, ts, event);
+  if (!CLEARS_TURN_WAITING.has(event.type) || !("turnId" in event)) {
+    return next;
+  }
+  const turnId = event.turnId;
+  const turn = turnId ? next.turnsById[turnId] : undefined;
+  if (!turnId || !turn || turn.waitingOnTasks === undefined) {
+    return next;
+  }
+  const { waitingOnTasks: _cleared, ...rest } = turn;
+  return { ...next, turnsById: { ...next.turnsById, [turnId]: rest } };
+}
 
+function reduceThreadEventInner(
+  prev: ThreadStreamState,
+  seq: number,
+  ts: string,
+  event: StreamEvent,
+): ThreadStreamState {
   switch (event.type) {
+    case "turn_waiting": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      const waitingOn = event.waitingOn ?? 0;
+      const { waitingOnTasks: _previous, ...rest } = existingTurn;
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]:
+            waitingOn > 0 ? { ...rest, waitingOnTasks: waitingOn } : rest,
+        },
+      };
+    }
+
     case "turn_started": {
       const existingTurn = prev.turnsById[event.turnId];
       const turn: TurnRecord = {
