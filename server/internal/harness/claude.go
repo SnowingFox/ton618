@@ -564,7 +564,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
 			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
-				t.handleSubagentUserMessage(taskID, env.Message)
+				t.handleSubagentUserMessage(taskID, env.Message, env.ToolUseResult)
 				return
 			}
 		}

@@ -10,7 +10,7 @@ import "github.com/SnowingFox/ton618/server/internal/protocol"
 func (t *claudeActiveTurn) countActiveBackgroundTasksLocked() int {
 	n := 0
 	for _, task := range t.activeTasks {
-		if task != nil && (task.Status == protocol.BackgroundTaskRunning || task.Status == protocol.BackgroundTaskWaiting) {
+		if t.isWaitedOnTaskLocked(task) {
 			n++
 		}
 	}

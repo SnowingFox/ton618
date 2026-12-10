@@ -138,6 +138,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 			t.subToolMeta[callID] = &claudeToolMeta{toolName: toolName, input: input}
 			t.stateMu.Unlock()
 
+			childTitle := t.launchNestedSubagent(taskID, callID, toolName, input)
 			now := nowRFC3339()
 			step := &protocol.ChatBlock{
 				ID:        "tool-" + callID,
@@ -149,6 +150,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 				Category:  NormalizeToolCategory(toolName),
 				Status:    string(protocol.ToolCallRunning),
 				Input:     input,
+				Title:     childTitle,
 				StartedAt: now,
 				CreatedAt: now,
 			}
@@ -279,6 +281,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 			}
 			t.stateMu.Unlock()
 			if len(parsed) > 0 {
+				childTitle := t.launchNestedSubagent(taskID, callID, toolName, parsed)
 				step := &protocol.ChatBlock{
 					ID:       "tool-" + callID,
 					ThreadID: t.req.ThreadID,
@@ -289,6 +292,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 					Category: NormalizeToolCategory(toolName),
 					Status:   string(protocol.ToolCallRunning),
 					Input:    parsed,
+					Title:    childTitle,
 				}
 				t.emitSubagentUpdate(taskID, claudeevents.ToolActivity(toolName, parsed), step)
 			}
@@ -391,6 +395,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 			t.subToolMeta[callID] = &claudeToolMeta{toolName: block.Name, input: input}
 			t.stateMu.Unlock()
 
+			childTitle := t.launchNestedSubagent(taskID, callID, block.Name, input)
 			now := nowRFC3339()
 			step := &protocol.ChatBlock{
 				ID:        "tool-" + callID,
@@ -402,6 +407,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 				Category:  NormalizeToolCategory(block.Name),
 				Status:    string(protocol.ToolCallRunning),
 				Input:     input,
+				Title:     childTitle,
 				StartedAt: now,
 				CreatedAt: now,
 			}
@@ -410,7 +416,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 	}
 }
 
-func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.RawMessage) {
+func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw, toolUseResult json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
@@ -420,8 +426,14 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.Raw
 	if err := json.Unmarshal(raw, &msg); err != nil || len(msg.Content) == 0 {
 		return
 	}
+	var plainText string
+	if json.Unmarshal(msg.Content, &plainText) == nil {
+		t.applyTrackedTaskNotifications(plainText)
+		return
+	}
 	var blocks []struct {
 		Type      string          `json:"type"`
+		Text      string          `json:"text"`
 		ToolUseID string          `json:"tool_use_id"`
 		IsError   bool            `json:"is_error"`
 		Content   json.RawMessage `json:"content"`
@@ -431,6 +443,10 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.Raw
 	}
 
 	for _, b := range blocks {
+		if b.Type == "text" && b.Text != "" {
+			t.applyTrackedTaskNotifications(b.Text)
+			continue
+		}
 		if b.Type != "tool_result" || b.ToolUseID == "" {
 			continue
 		}
@@ -457,6 +473,16 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.Raw
 			}
 		}
 
+		stepTitle, stepOutput := "", outputText
+		if childID, childTitle, ok := t.nestedChildTask(taskID, b.ToolUseID); ok {
+			// The child task carries the full result; the parent's launch step stays compact.
+			t.applyNestedToolResult(childID, b.ToolUseID, b.IsError, outputText, b.Content, toolUseResult)
+			stepTitle, stepOutput = childTitle, summarizeTaskOutput(outputText)
+			if b.IsError {
+				errText = stepOutput
+			}
+		}
+
 		step := &protocol.ChatBlock{
 			ID:          "tool-" + b.ToolUseID,
 			ThreadID:    t.req.ThreadID,
@@ -466,8 +492,9 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.Raw
 			ToolName:    toolName,
 			Category:    NormalizeToolCategory(toolName),
 			Status:      status,
+			Title:       stepTitle,
 			Input:       input,
-			Output:      outputText,
+			Output:      stepOutput,
 			Error:       errText,
 			CompletedAt: nowRFC3339(),
 			Diff:        diffRaw,
