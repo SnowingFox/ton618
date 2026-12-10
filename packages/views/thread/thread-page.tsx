@@ -18,6 +18,7 @@ import {
   EMPTY_BTW_SEEN,
   EMPTY_STEER_QUEUE,
   clearBtwInFlight,
+  isSteeredTurnResponse,
   markBtwInFlight,
   useApi,
   useCancelSteer,
@@ -310,9 +311,12 @@ export function ThreadPage(): React.JSX.Element {
         ? stream.status
         : "running"
       : (stream?.status ?? thread?.status ?? "idle");
+  // The server owning a live turn wins over status: a Claude turn that already emitted an
+  // intermediate `result` (awaiting_plan / idle) while subagents run still accepts steers.
   const isStreaming =
-    !turnIsStale &&
-    (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive);
+    Boolean(detail?.liveActive) ||
+    (!turnIsStale &&
+      (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
   const statusMeta = getThreadStatusMeta(effectiveStatus);
 
   // Background work (subagents / shells / monitors) for the tray + side view
@@ -531,14 +535,41 @@ export function ThreadPage(): React.JSX.Element {
           },
         },
         {
-          onSuccess: () => {
+          onSuccess: (res) => {
             if (options.fromComposer) {
               clearDraft(threadId);
               clearAttachments(threadId);
             }
+            if (isSteeredTurnResponse(res)) {
+              // The server routed the message into the live turn: show it pending → delivered.
+              const trimmed = text.trim();
+              if (outgoingAttachments.length > 0) {
+                useThreadStreamStore
+                  .getState()
+                  .rememberSteerAttachments(
+                    threadId,
+                    [res.steerId, `${res.turnId}:${trimmed}`],
+                    [...outgoingAttachments],
+                  );
+              }
+              const turnSteers =
+                useThreadStreamStore.getState().threads[threadId]?.turnsById[res.turnId]
+                  ?.steers ?? [];
+              useThreadInteractionStore.getState().enqueueSteer(threadId, {
+                id: newQueueId(),
+                text: trimmed,
+                attachments:
+                  outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+                turnId: res.turnId,
+                baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
+                steerId: res.steerId,
+                status: res.status === "delivered" ? "delivered" : "queued",
+                createdAt: Date.now(),
+              });
+            }
           },
           onError: (err) => {
-            // The cancelled turn may still be settling server-side; retry briefly.
+            // The previous turn may still be settling server-side; retry briefly.
             if (errorCode(err) === "turn_already_active" && attempt < 4) {
               window.setTimeout(
                 () => sendMessage(text, { ...options, attempt: attempt + 1 }),

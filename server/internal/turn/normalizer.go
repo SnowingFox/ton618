@@ -16,15 +16,15 @@ import (
 // coalesces streaming ChatBlocks in memory and flushes them cleanly to thread_blocks on boundaries,
 // persists turn_usage & live subscription quotas, and broadcasts live frames via realtime.Hub.
 type Normalizer struct {
-	store     Store
+	store       Store
 	broadcaster Broadcaster
-	threadID  string
-	turnID    string
-	targetID  string
-	nodeID    string
+	threadID    string
+	turnID      string
+	targetID    string
+	nodeID      string
 	workspaceID string
-	modelKey  string
-	provider  string
+	modelKey    string
+	provider    string
 
 	mu                    sync.Mutex
 	blocks                map[string]*protocol.ChatBlock
@@ -155,47 +155,56 @@ func (n *Normalizer) FlushDirty(ctx context.Context) {
 // Tasks that finished without an explicit completion event are marked `stopped` because their harness
 // process has ended (unless already finalized via tool_result / task_notification).
 func (n *Normalizer) FinalizeOpenTasks(ctx context.Context, status protocol.BackgroundTaskStatus) {
+	n.finalizeOpenTasks(ctx, status, false)
+}
+
+// InterruptOpenTasks finalizes still-running tasks as stopped because the harness session ended
+// under them (process exit, server shutdown), not because the user stopped them. They are marked
+// Interrupted, and subagents with a native agent id are Resumable.
+func (n *Normalizer) InterruptOpenTasks(ctx context.Context) {
+	n.finalizeOpenTasks(ctx, protocol.BackgroundTaskStopped, true)
+}
+
+func (n *Normalizer) finalizeOpenTasks(ctx context.Context, status protocol.BackgroundTaskStatus, interrupted bool) {
 	if status == "" {
 		status = protocol.BackgroundTaskStopped
 	}
 	n.mu.Lock()
-	var open []struct {
-		blockID string
-		taskID  string
-		callID  string
-		kind    protocol.BackgroundTaskKind
-	}
+	var open []protocol.BackgroundTask
+	var blockIDs []string
 	for _, blk := range n.blocks {
 		if blk.Kind != protocol.BlockKindTask || blk.Task == nil {
 			continue
 		}
 		if blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting {
-			open = append(open, struct {
-				blockID string
-				taskID  string
-				callID  string
-				kind    protocol.BackgroundTaskKind
-			}{
-				blockID: blk.ID,
-				taskID:  blk.Task.ID,
-				callID:  blk.Task.CallID,
-				kind:    blk.Task.Kind,
-			})
+			open = append(open, *blk.Task)
+			blockIDs = append(blockIDs, blk.ID)
 		}
 	}
 	n.mu.Unlock()
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, item := range open {
-		_, _ = n.Emit(ctx, protocol.StreamEvent{
+	for i, task := range open {
+		ev := protocol.StreamEvent{
 			Type:        "task_completed",
 			TurnID:      n.turnID,
-			BlockID:     item.blockID,
-			TaskID:      item.taskID,
-			CallID:      item.callID,
+			BlockID:     blockIDs[i],
+			TaskID:      task.ID,
+			CallID:      task.CallID,
 			Status:      string(status),
 			CompletedAt: now,
-		})
+		}
+		if interrupted {
+			snap := task
+			snap.Status = status
+			snap.LiveActivity = ""
+			snap.CompletedAt = now
+			snap.Interrupted = true
+			snap.Resumable = snap.Kind == protocol.BackgroundTaskSubagent && snap.AgentID != ""
+			ev.Task = &snap
+			ev.Summary = "Didn't finish before the session ended"
+		}
+		_, _ = n.Emit(ctx, ev)
 	}
 }
 
@@ -769,6 +778,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			}
 			n.blocks[id] = blk
 			n.taskBlockByTaskID[taskID] = id
+		} else if ev.Task != nil {
+			mergeBackgroundTaskMetadata(blk.Task, ev.Task)
 		}
 
 		finalStatus := protocol.BackgroundTaskStatus(ev.Status)
@@ -1243,6 +1254,39 @@ func mergeBackgroundTaskMetadata(dst, src *protocol.BackgroundTask) {
 	}
 	if src.CompletedAt != "" {
 		dst.CompletedAt = src.CompletedAt
+	}
+	if src.Prompt != "" {
+		dst.Prompt = src.Prompt
+	}
+	if src.SubagentType != "" {
+		dst.SubagentType = src.SubagentType
+	}
+	if src.AgentID != "" {
+		dst.AgentID = src.AgentID
+	}
+	if src.Usage != nil {
+		u := *src.Usage
+		dst.Usage = &u
+	}
+	if len(src.Messages) > 0 {
+		dst.Messages = append([]protocol.SubagentMessage(nil), src.Messages...)
+	}
+	if src.ParentTaskID != "" {
+		dst.ParentTaskID = src.ParentTaskID
+	}
+	if src.ResumedFrom != "" {
+		dst.ResumedFrom = src.ResumedFrom
+	}
+	if src.Interrupted {
+		dst.Interrupted = true
+	}
+	if src.Resumable {
+		dst.Resumable = true
+	}
+	if src.Status == protocol.BackgroundTaskRunning {
+		// Running again (resumed): the previous interruption no longer applies.
+		dst.Interrupted = false
+		dst.Resumable = false
 	}
 }
 

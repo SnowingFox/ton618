@@ -38,6 +38,14 @@ func (t *claudeActiveTurn) writeJSONLines(frames ...any) error {
 	return err
 }
 
+// AcceptsInput reports whether stdin is still open, i.e. a steer would reach Claude.
+func (t *claudeActiveTurn) AcceptsInput() bool {
+	if t.cancelled.Load() {
+		return false
+	}
+	return !t.inputClosed.Load() && t.proc.Stdin != nil
+}
+
 func (t *claudeActiveTurn) closeStdin() {
 	t.stateMu.Lock()
 	if t.idleCloseTimer != nil {
@@ -49,6 +57,7 @@ func (t *claudeActiveTurn) closeStdin() {
 	defer t.writeMu.Unlock()
 	if !t.stdinClosed && t.proc.Stdin != nil {
 		t.stdinClosed = true
+		t.inputClosed.Store(true)
 		_ = t.proc.Stdin.Close()
 	}
 }

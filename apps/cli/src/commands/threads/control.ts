@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import type { UpdateThreadInput } from '@ton618/core/api';
+import { isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
 import { canPrompt, isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
@@ -44,6 +44,10 @@ export const runThreadsSendCommand = async (
     return 0;
   }
 
+  if (isSteeredTurnResponse(turn)) {
+    writeLine(runtime, `Steered running turn ${turn.turnId} on thread ${shortId(threadId)}  status=${turn.status}`);
+    return 0;
+  }
   const colorize = shouldColorize(options, runtime);
   writeLine(
     runtime,

@@ -133,6 +133,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 				toolName: toolName,
 			}
 			t.subStartedTools[callID] = true
+			t.subToolOwner[callID] = taskID
 			t.subToolMeta[callID] = &claudeToolMeta{toolName: toolName, input: input}
 			t.stateMu.Unlock()
 
@@ -385,6 +386,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 			}
 			t.stateMu.Lock()
 			t.subStartedTools[callID] = true
+			t.subToolOwner[callID] = taskID
 			t.subToolMeta[callID] = &claudeToolMeta{toolName: block.Name, input: input}
 			t.stateMu.Unlock()
 

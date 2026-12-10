@@ -85,6 +85,8 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		subStreamedThink:  make(map[string]bool),
 		subStartedTools:   make(map[string]bool),
 		subToolMeta:       make(map[string]*claudeToolMeta),
+		subToolOwner:      make(map[string]string),
+		seenForeignTasks:  make(map[string]string),
 		pendingSteers:     make(map[string]*claudePendingSteer),
 		pendingCtrl:       make(map[string]chan claudeCtrlReply),
 		sessionID:         req.ProviderSessionID,
@@ -250,23 +252,29 @@ type claudeActiveTurn struct {
 	ctrlMu      sync.Mutex
 	pendingCtrl map[string]chan claudeCtrlReply
 
-	stateMu              sync.Mutex
-	sessionID            string
-	userMsgUUID          string
-	lastAssistantUUID    string
-	finalText            strings.Builder
-	activeBlocks         map[int]*claudeBlockState
-	startedToolCalls     map[string]bool
-	emittedToolCalls     map[string]bool
-	toolMeta             map[string]*claudeToolMeta
-	activeTasks          map[string]*protocol.BackgroundTask
-	taskAliasToCanon     map[string]string
-	canonToNativeTask    map[string]string
-	subBlocks            map[string]map[int]*claudeBlockState
-	subStreamedText      map[string]bool
-	subStreamedThink     map[string]bool
-	subStartedTools      map[string]bool
-	subToolMeta          map[string]*claudeToolMeta
+	stateMu           sync.Mutex
+	sessionID         string
+	userMsgUUID       string
+	lastAssistantUUID string
+	finalText         strings.Builder
+	activeBlocks      map[int]*claudeBlockState
+	startedToolCalls  map[string]bool
+	emittedToolCalls  map[string]bool
+	toolMeta          map[string]*claudeToolMeta
+	activeTasks       map[string]*protocol.BackgroundTask
+	taskAliasToCanon  map[string]string
+	canonToNativeTask map[string]string
+	subBlocks         map[string]map[int]*claudeBlockState
+	subStreamedText   map[string]bool
+	subStreamedThink  map[string]bool
+	subStartedTools   map[string]bool
+	subToolMeta       map[string]*claudeToolMeta
+	// subToolOwner maps a tool_use id made inside a subagent to the owning task id, so Claude's
+	// system task frames for those nested calls never become top-level task rows.
+	subToolOwner map[string]string
+	// seenForeignTasks records task ids from earlier turns already updated by a notification
+	// in this turn (id → applied status) so duplicate notifications stay idempotent.
+	seenForeignTasks     map[string]string
 	streamedText         bool
 	streamedThinking     bool
 	blockSeq             int
@@ -286,7 +294,9 @@ type claudeActiveTurn struct {
 	idleCloseTimer       *time.Timer
 
 	cancelled atomic.Bool
-	ctrlWg    sync.WaitGroup
+	// inputClosed mirrors stdinClosed without taking writeMu (which is held during writes).
+	inputClosed atomic.Bool
+	ctrlWg      sync.WaitGroup
 
 	doneCh  chan struct{}
 	outcome *TurnOutcome
@@ -489,7 +499,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				})
 			}
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
-			t.handleSystemTaskEvent(env.Subtype, []byte(line))
+			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
 		}
 
 	case "command_lifecycle":

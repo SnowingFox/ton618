@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -111,6 +112,9 @@ type managedTurn struct {
 	normalizer *Normalizer
 	startedAt  time.Time
 	done       chan struct{}
+	// shutdown is set when the server (not the user) is ending the turn, so still-running
+	// subagents are recorded as interrupted/resumable instead of stopped.
+	shutdown atomic.Bool
 }
 
 // Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
@@ -240,7 +244,10 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 	c.mu.RUnlock()
 
 	for _, m := range turns {
-		m.cancelCtx()
+		m.shutdown.Store(true)
+		if m.cancelCtx != nil {
+			m.cancelCtx()
+		}
 		if m.active != nil {
 			_ = m.active.Cancel(ctx)
 		}
@@ -527,6 +534,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
 			return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
 		},
+		LookupTask: func(id, title string) *protocol.BackgroundTask {
+			return c.lookupThreadTask(context.Background(), thread.ID, id, title)
+		},
+		UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
+			c.updatePriorTask(context.Background(), thread.ID, task, ev)
+		},
 	})
 	if err != nil {
 		cancelTurn()
@@ -555,6 +568,63 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	go c.finishTurn(placeholder, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 
 	return turnRecord, nil
+}
+
+// SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
+// message was routed into the already-running turn as a steer (Steer set).
+type SendResult struct {
+	Turn  *protocol.TurnRecord
+	Steer *protocol.SteerReceipt
+}
+
+// SendOrSteer starts a turn, or, when a live turn on the thread can still accept input (e.g. a
+// Claude Code session waiting on background subagents after an intermediate `result`), delivers
+// the message to it as a steer instead of failing with ErrTurnAlreadyActive. Steering never
+// changes the thread's plan mode or other settings. ErrTurnAlreadyActive is returned only when
+// the active turn cannot take input (still starting, or its input stream has closed).
+func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	if c.canSteer(threadID) {
+		receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
+		if err == nil {
+			return SendResult{Steer: &receipt}, nil
+		}
+		if !errors.Is(err, ErrNoActiveTurn) {
+			return SendResult{}, err
+		}
+		// The turn finished or closed its input meanwhile: fall through to a normal start.
+		if waitErr := c.waitTurnSettled(ctx, threadID, 3*time.Second); waitErr != nil {
+			return SendResult{}, ErrTurnAlreadyActive
+		}
+	}
+	rec, err := c.StartTurn(ctx, threadID, input)
+	if err != nil {
+		return SendResult{}, err
+	}
+	return SendResult{Turn: &rec}, nil
+}
+
+// canSteer reports whether threadID has a live harness turn that accepts steering input.
+func (c *Coordinator) canSteer(threadID string) bool {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m.active == nil {
+		return false
+	}
+	if _, ok := m.active.(harness.SteerableTurn); !ok {
+		return false
+	}
+	if in, ok := m.active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
+		return false
+	}
+	return true
+}
+
+// waitTurnSettled waits briefly for a finishing turn to release the thread slot.
+func (c *Coordinator) waitTurnSettled(ctx context.Context, threadID string, max time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, max)
+	defer cancel()
+	return c.WaitThreadIdle(waitCtx, threadID)
 }
 
 func (c *Coordinator) finishTurn(
@@ -605,7 +675,11 @@ func (c *Coordinator) finishTurn(
 
 	switch {
 	case outcome.Cancelled:
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		if m.shutdown.Load() {
+			m.normalizer.InterruptOpenTasks(ctx)
+		} else {
+			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		}
 		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
@@ -616,7 +690,7 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
 	case outcome.ErrorMessage != "":
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		m.normalizer.InterruptOpenTasks(ctx)
 		errCode := outcome.ErrorCode
 		if errCode == "" {
 			errCode = "turn_failed"
@@ -656,9 +730,9 @@ func (c *Coordinator) finishTurn(
 			hasProposedPlan = c.maybeCaptureImplicitPlan(ctx, m.normalizer, turnRecord.Harness, outcome)
 		}
 
-		// Finalize any tasks belonging to this turn that never received an explicit task_completed
-		// (the harness process for claude-code exits when the turn completes, so no live tasks remain).
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		// Tasks still running when the harness process exited never finished: mark them interrupted
+		// (resumable when Claude gave the subagent an agent id) rather than silently stopped.
+		m.normalizer.InterruptOpenTasks(ctx)
 
 		finalUsage := outcome.Usage
 		if finalUsage == nil {
