@@ -94,6 +94,7 @@ import {
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
+export * from "./admin";
 
 type QueryOptionOverrides<
   TData,

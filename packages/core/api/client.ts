@@ -66,6 +66,33 @@ import type {
   WorktreeInfo,
   WorktreeList,
 } from "../protocol/targets";
+import type {
+  AdminOverview,
+  AdminRun,
+  AdminStability,
+  AdminTrace,
+  AuditLogEntry,
+  GatewayRequestLog,
+  MachineMetricsSeries,
+  TelemetryEvent,
+} from "../protocol/admin";
+import type {
+  ConnectorAccount,
+  ConnectorInfo,
+  CreateGrantInput,
+  GrantAction,
+  PermissionGrant,
+  WhoAmI,
+} from "../protocol/auth";
+import type {
+  BillingAccount,
+  BillingPlan,
+  BillingUsageReport,
+  ChangePlanInput,
+  LedgerEntry,
+  TopUpInput,
+} from "../protocol/billing";
+import type { MachineDetail } from "../protocol/machines";
 
 export interface HealthResponse {
   ok: boolean;
@@ -336,6 +363,61 @@ export interface CreateMcpServerInput {
   url?: string;
   headers?: Record<string, string>;
   enabled?: boolean;
+}
+
+/** Range for /admin overview and stability aggregates. */
+export type AdminRange = "24h" | "7d" | "30d";
+
+/** Range for machine metric series. */
+export type MachineMetricsRange = "1h" | "24h";
+
+/**
+ * Cursor pages: `before` is the cursor of the last row already shown. Ledger and audit rows
+ * page by numeric `id`; telemetry rows (events, runs, gateway) page by RFC3339 time.
+ */
+export interface CursorPageQuery {
+  limit?: number;
+  before?: string;
+}
+
+export interface BillingUsageQuery {
+  /** RFC3339; defaults to the current billing period on the server. */
+  from?: string;
+  to?: string;
+  groupBy?: BillingUsageReport["groupBy"];
+}
+
+export interface AdminEventsQuery extends CursorPageQuery {
+  type?: string;
+  machineId?: string;
+  threadId?: string;
+  severity?: TelemetryEvent["severity"];
+}
+
+export interface AdminRunsQuery extends CursorPageQuery {
+  status?: string;
+}
+
+export interface GatewayRequestsQuery extends CursorPageQuery {
+  apiKeyId?: string;
+}
+
+export interface AuditLogQuery extends CursorPageQuery {
+  action?: string;
+}
+
+/** POST /api/grants/check */
+export interface CheckGrantInput {
+  connector: string;
+  resource: string;
+  action: GrantAction;
+  principalType: PermissionGrant["principalType"];
+  principalId: string;
+}
+
+export interface CheckGrantResult {
+  allowed: boolean;
+  reason: string;
 }
 
 export interface Ton618ApiClientOptions {
@@ -1211,5 +1293,198 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/mcp-servers/${enc(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Machines (W7 owns this section; the admin machine detail reads one machine)
+  getMachine(id: string, signal?: AbortSignal): Promise<MachineDetail> {
+    return this.request<MachineDetail>(`/api/machines/${enc(id)}`, { signal });
+  }
+
+  // Auth
+  whoami(signal?: AbortSignal): Promise<WhoAmI> {
+    return this.request<WhoAmI>("/api/auth/whoami", { signal });
+  }
+
+  // Billing
+  async listBillingPlans(signal?: AbortSignal): Promise<BillingPlan[]> {
+    const data = await this.request<unknown>("/api/billing/plans", { signal });
+    return asArray<BillingPlan>(data);
+  }
+
+  getBillingAccount(signal?: AbortSignal): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/account", { signal });
+  }
+
+  async listLedger(
+    query: CursorPageQuery = {},
+    signal?: AbortSignal,
+  ): Promise<LedgerEntry[]> {
+    const data = await this.request<unknown>("/api/billing/ledger", {
+      query: { limit: query.limit, before: query.before },
+      signal,
+    });
+    return asArray<LedgerEntry>(data);
+  }
+
+  getBillingUsage(
+    query: BillingUsageQuery = {},
+    signal?: AbortSignal,
+  ): Promise<BillingUsageReport> {
+    return this.request<BillingUsageReport>("/api/billing/usage", {
+      query: { from: query.from, to: query.to, groupBy: query.groupBy },
+      signal,
+    });
+  }
+
+  topUp(input: TopUpInput): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/topup", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  changePlan(input: ChangePlanInput): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/plan", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  // Permission connectors & grants (connector accounts the credential broker mints from;
+  // distinct from the bot connectors at /api/connectors)
+  async listPermissionConnectors(signal?: AbortSignal): Promise<ConnectorInfo[]> {
+    const data = await this.request<unknown>("/api/permissions/connectors", {
+      signal,
+    });
+    return asArray<ConnectorInfo>(data);
+  }
+
+  async discoverPermissionConnector(id: string): Promise<ConnectorAccount[]> {
+    const data = await this.request<unknown>(
+      `/api/permissions/connectors/${enc(id)}/discover`,
+      { method: "POST" },
+    );
+    return asArray<ConnectorAccount>(data);
+  }
+
+  async listGrants(signal?: AbortSignal): Promise<PermissionGrant[]> {
+    const data = await this.request<unknown>("/api/grants", { signal });
+    return asArray<PermissionGrant>(data);
+  }
+
+  createGrant(input: CreateGrantInput): Promise<PermissionGrant> {
+    return this.request<PermissionGrant>("/api/grants", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  deleteGrant(id: string): Promise<void> {
+    return this.request<void>(`/api/grants/${enc(id)}`, { method: "DELETE" });
+  }
+
+  checkGrant(input: CheckGrantInput): Promise<CheckGrantResult> {
+    return this.request<CheckGrantResult>("/api/grants/check", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  // Admin observability
+  getAdminOverview(
+    range: AdminRange = "24h",
+    signal?: AbortSignal,
+  ): Promise<AdminOverview> {
+    return this.request<AdminOverview>("/api/admin/overview", {
+      query: { range },
+      signal,
+    });
+  }
+
+  async listAdminMachines(signal?: AbortSignal): Promise<MachineDetail[]> {
+    const data = await this.request<unknown>("/api/admin/machines", { signal });
+    return asArray<MachineDetail>(data);
+  }
+
+  getAdminMachineMetrics(
+    id: string,
+    range: MachineMetricsRange = "1h",
+    signal?: AbortSignal,
+  ): Promise<MachineMetricsSeries> {
+    return this.request<MachineMetricsSeries>(
+      `/api/admin/machines/${enc(id)}/metrics`,
+      { query: { range }, signal },
+    );
+  }
+
+  async listAdminEvents(
+    query: AdminEventsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<TelemetryEvent[]> {
+    const data = await this.request<unknown>("/api/admin/events", {
+      query: {
+        type: query.type,
+        machineId: query.machineId,
+        threadId: query.threadId,
+        severity: query.severity,
+        limit: query.limit,
+        before: query.before,
+      },
+      signal,
+    });
+    return asArray<TelemetryEvent>(data);
+  }
+
+  async listAdminRuns(
+    query: AdminRunsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<AdminRun[]> {
+    const data = await this.request<unknown>("/api/admin/runs", {
+      query: { status: query.status, limit: query.limit, before: query.before },
+      signal,
+    });
+    return asArray<AdminRun>(data);
+  }
+
+  getAdminTrace(turnId: string, signal?: AbortSignal): Promise<AdminTrace> {
+    return this.request<AdminTrace>(`/api/admin/runs/${enc(turnId)}/trace`, {
+      signal,
+    });
+  }
+
+  getAdminStability(
+    range: AdminRange = "7d",
+    signal?: AbortSignal,
+  ): Promise<AdminStability> {
+    return this.request<AdminStability>("/api/admin/stability", {
+      query: { range },
+      signal,
+    });
+  }
+
+  async listGatewayRequests(
+    query: GatewayRequestsQuery = {},
+    signal?: AbortSignal,
+  ): Promise<GatewayRequestLog[]> {
+    const data = await this.request<unknown>("/api/admin/gateway", {
+      query: {
+        apiKeyId: query.apiKeyId,
+        limit: query.limit,
+        before: query.before,
+      },
+      signal,
+    });
+    return asArray<GatewayRequestLog>(data);
+  }
+
+  async listAuditLog(
+    query: AuditLogQuery = {},
+    signal?: AbortSignal,
+  ): Promise<AuditLogEntry[]> {
+    const data = await this.request<unknown>("/api/admin/audit", {
+      query: { action: query.action, limit: query.limit, before: query.before },
+      signal,
+    });
+    return asArray<AuditLogEntry>(data);
   }
 }
