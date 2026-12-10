@@ -709,7 +709,7 @@ export function TranscriptStepList({
         return (
           <div
             key={block.id}
-            className="py-0.5 text-[13px] leading-relaxed text-muted-foreground-1"
+            className="text-[13px] leading-relaxed text-muted-foreground-1"
           >
             <StreamingMarkdown
               content={block.content}
