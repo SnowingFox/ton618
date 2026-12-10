@@ -664,7 +664,8 @@ function SubagentConversation({
               <DurationRoll ms={elapsedMs} />
             </>
           )}
-          <SubagentStatsInline stats={stats} leadingSeparator className="min-w-0" />
+          {/* shrink-0: a nowrap stats row allowed to shrink spills over the next item */}
+          <SubagentStatsInline stats={stats} leadingSeparator className="shrink-0" />
           {harnessLabel && <span className="shrink-0">· {harnessLabel}</span>}
           {resolvedModel && (
             <span className="min-w-0 truncate font-mono text-[11px]">· {resolvedModel}</span>
