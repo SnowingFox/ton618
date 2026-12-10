@@ -71,6 +71,7 @@ import {
   computeSubagentStats,
   getSubagentDisplayName,
   getTaskDurationMs,
+  getTaskModel,
   getTaskPrompt,
   getTaskResultText,
   getTaskTokens,
@@ -177,11 +178,13 @@ const SECONDARY_BUTTON_CLASS =
 /** Overview tab listing every top-level subagent; children nest under their parent. */
 function SubagentOverview({
   threadId,
+  harness,
   entries,
   stream,
   onOpenTask,
 }: {
   threadId: string;
+  harness?: string;
   entries: readonly ThreadTaskEntry[];
   stream: ThreadStreamState | undefined;
   onOpenTask: (taskId: string) => void;
@@ -258,13 +261,22 @@ function SubagentOverview({
                       {duration !== undefined && <span>{formatDuration(duration)}</span>}
                     </span>
                   </span>
-                  {(entry.task.subagentType || entry.task.role || entry.task.model) && (
-                    <span className="truncate text-[11.5px] text-muted-foreground-3">
-                      {[entry.task.subagentType ?? entry.task.role, entry.task.model]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  )}
+                  {(() => {
+                    const owningTurn = stream?.turnsById[entry.turnId];
+                    const h = entry.task.harness || owningTurn?.harness || harness;
+                    const m = getTaskModel(entry.toolCall, entry.task, owningTurn?.modelKey);
+                    const parts = [
+                      entry.task.subagentType ?? entry.task.role,
+                      h ? getHarnessLabel(h) : undefined,
+                      m,
+                    ].filter(Boolean);
+                    if (parts.length === 0) return null;
+                    return (
+                      <span className="truncate text-[11.5px] text-muted-foreground-3">
+                        {parts.join(" · ")}
+                      </span>
+                    );
+                  })()}
                   {subtitle && (
                     <span
                       className={cn(
@@ -489,10 +501,13 @@ function SubagentConversation({
   const dayStamp = formatDayTimestamp(task.startedAt);
   const shortTime = formatShortTime(task.startedAt);
   const name = getSubagentDisplayName(task, index);
-  const meta = [task.subagentType ?? task.role, task.model].filter(
+  const owningTurn = stream?.turnsById[entry.turnId];
+  const resolvedModel = getTaskModel(entry.toolCall, task, owningTurn?.modelKey);
+  const resolvedHarness = task.harness || owningTurn?.harness || harness;
+  const meta = [task.subagentType ?? task.role, resolvedModel].filter(
     (part): part is string => Boolean(part?.trim()),
   );
-  const harnessLabel = harness ? getHarnessLabel(harness) : undefined;
+  const harnessLabel = resolvedHarness ? getHarnessLabel(resolvedHarness) : undefined;
   const liveLine = running ? subagentActivityText(task, status, nowMs) : undefined;
 
   const handleUrlClick = React.useCallback(
@@ -1170,6 +1185,7 @@ export function SubagentSideView({
           <SideSheetBody className="px-0 py-0">
             <SubagentOverview
               threadId={threadId}
+              harness={harness}
               entries={allSubagents}
               stream={stream}
               onOpenTask={openTaskTab}

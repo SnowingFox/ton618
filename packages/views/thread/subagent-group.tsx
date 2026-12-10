@@ -5,6 +5,7 @@ import {
   useShellStore,
   type BackgroundTask,
   type TaskBlock,
+  type ToolCallBlock,
 } from "@ton618/core";
 import {
   SubagentStatsInline,
@@ -18,11 +19,14 @@ import {
   type SubagentTaskStats,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { getHarnessLabel } from "../common/format";
 import {
   computeSubagentStats,
   deriveSubagentLiveLine,
   getSubagentDisplayName,
   getTaskDurationMs,
+  getTaskModel,
+  getTaskPrompt,
   isTaskActive,
   parseTimeMs,
 } from "./transcript-model";
@@ -31,6 +35,11 @@ import { getSubagentPaneActions } from "./subagent-view-model";
 export interface SubagentGroupProps {
   threadId: string;
   tasks: readonly TaskBlock[];
+  /** Paired Agent/Task tool calls keyed by task id (carries prompt/model fallback). */
+  toolCallsByTaskId?: Readonly<Record<string, ToolCallBlock>>;
+  /** Owning turn's harness & model used as fallback when the subagent inherits them. */
+  turnHarness?: string;
+  turnModel?: string;
   /** Subagents launched by one of `tasks`, keyed by the parent's block id. */
   childrenByParent?: Readonly<Record<string, readonly TaskBlock[]>>;
   /** The owning turn was cancelled/failed: stale "running" tasks show as stopped. */
@@ -198,6 +207,9 @@ export function SubagentResumeAction({
 export function SubagentGroup({
   threadId,
   tasks,
+  toolCallsByTaskId,
+  turnHarness,
+  turnModel,
   childrenByParent,
   turnSettledAbnormally = false,
 }: SubagentGroupProps): React.JSX.Element | null {
@@ -295,12 +307,21 @@ export function SubagentGroup({
                   synthesized: entry.block.id.startsWith("synth-"),
                   running,
                 }).canResume;
+              const pairedCall =
+                toolCallsByTaskId?.[task.taskId] ??
+                (task.callId ? toolCallsByTaskId?.[task.callId] : undefined);
+              const resolvedHarness = task.harness || turnHarness;
+              const harnessLabel = resolvedHarness ? getHarnessLabel(resolvedHarness) : undefined;
+              const modelLabel = getTaskModel(pairedCall, task, turnModel);
+              const prompt = getTaskPrompt(pairedCall, task);
               return (
                 <SubagentTaskCard
                   key={entry.block.id}
                   title={entry.name}
                   role={task.subagentType ?? task.role}
-                  model={task.model}
+                  harness={harnessLabel}
+                  model={modelLabel}
+                  prompt={prompt}
                   status={entry.status}
                   liveActivity={activity.text}
                   idleLabel={activity.idleLabel}

@@ -19,6 +19,9 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 	var ev struct {
 		Type         string `json:"type"`
 		Index        int    `json:"index"`
+		Message      struct {
+			Model string `json:"model"`
+		} `json:"message"`
 		ContentBlock struct {
 			Type     string         `json:"type"`
 			ID       string         `json:"id"`
@@ -43,11 +46,21 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 
 	switch ev.Type {
 	case "message_start":
+		modelChanged := false
 		t.stateMu.Lock()
 		t.subBlocks[taskID] = make(map[int]*claudeBlockState)
 		t.subStreamedText[taskID] = false
 		t.subStreamedThink[taskID] = false
+		if m := strings.TrimSpace(ev.Message.Model); m != "" {
+			if task := t.activeTasks[taskID]; task != nil && task.Model != m {
+				task.Model = m
+				modelChanged = true
+			}
+		}
 		t.stateMu.Unlock()
+		if modelChanged {
+			t.emitTaskSnapshot(taskID)
+		}
 
 	case "content_block_start":
 		t.stateMu.Lock()
@@ -315,6 +328,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 		return
 	}
 	var msg struct {
+		Model   string `json:"model"`
 		Content []struct {
 			Type     string         `json:"type"`
 			Text     string         `json:"text"`
@@ -328,6 +342,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 		return
 	}
 
+	modelChanged := false
 	t.stateMu.Lock()
 	alreadyText := t.subStreamedText[taskID]
 	alreadyThink := t.subStreamedThink[taskID]
@@ -335,7 +350,16 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 		t.subStreamedText[taskID] = false
 		t.subStreamedThink[taskID] = false
 	}
+	if m := strings.TrimSpace(msg.Model); m != "" {
+		if task := t.activeTasks[taskID]; task != nil && task.Model != m {
+			task.Model = m
+			modelChanged = true
+		}
+	}
 	t.stateMu.Unlock()
+	if modelChanged {
+		t.emitTaskSnapshot(taskID)
+	}
 
 	fl := false
 	for _, block := range msg.Content {

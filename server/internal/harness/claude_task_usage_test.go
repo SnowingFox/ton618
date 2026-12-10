@@ -112,3 +112,37 @@ func TestClaudeResumedSubagentLinksResumedFrom(t *testing.T) {
 		t.Fatalf("resumed subagent not linked to its prior task: %+v", resumed)
 	}
 }
+
+// A subagent inherits the turn's model when Agent input omits `model`, and updates when the
+// subagent's own assistant frame reports a specific runtime model (e.g. haiku).
+func TestClaudeSubagentCapturesModelAndHarness(t *testing.T) {
+	events := runClaudeFrames(t, harness.Callbacks{},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "call_m", "name": "Agent", "input": map[string]any{
+				"description": "Search", "prompt": "Find widgets", "subagent_type": "Explore"}},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "call_m", "message": map[string]any{
+			"model": "claude-haiku-5-5",
+			"content": []any{map[string]any{"type": "text", "text": "found 3"}},
+		}},
+	)
+	var started *protocol.BackgroundTask
+	var updatedModel string
+	for _, ev := range events {
+		if ev.TaskID != "call_m" {
+			continue
+		}
+		if ev.Type == "task_started" && ev.Task != nil {
+			started = ev.Task
+		}
+		if ev.Type == "task_updated" && ev.Task != nil && ev.Task.Model != "" {
+			updatedModel = ev.Task.Model
+		}
+	}
+	if started == nil || started.Harness != protocol.HarnessClaudeCode || started.Prompt != "Find widgets" {
+		t.Fatalf("expected claude-code harness and prompt on task_started, got %+v", started)
+	}
+	if updatedModel != "claude-haiku-5-5" {
+		t.Fatalf("expected runtime subagent model claude-haiku-5-5, got %q", updatedModel)
+	}
+}

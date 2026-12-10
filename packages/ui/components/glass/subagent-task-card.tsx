@@ -30,6 +30,10 @@ export interface SubagentTaskCardProps {
   role?: string
   /** Optional model label shown after the role. */
   model?: string
+  /** Optional harness display label (e.g. "Claude Code"). */
+  harness?: string
+  /** Optional launch prompt (shown compactly on settled cards). */
+  prompt?: string
   status: SubagentTaskStatus
   /** Live rolling activity line while running, or concise final summary when done. */
   liveActivity?: string
@@ -56,7 +60,7 @@ export interface SubagentTaskCardProps {
 export function getSubagentStatusText(status: SubagentTaskStatus): string {
   switch (status) {
     case "running":
-      return "Working…"
+      return "Planning next moves"
     case "waiting":
       return "Waiting"
     case "completed":
@@ -209,6 +213,8 @@ export function SubagentTaskCard({
   title,
   role,
   model,
+  harness,
+  prompt,
   status,
   liveActivity,
   idleLabel,
@@ -226,9 +232,10 @@ export function SubagentTaskCard({
   const activityText = interrupted
     ? "Interrupted — session restarted"
     : liveActivity?.trim() || getSubagentStatusText(status)
-  const meta = [role, model].filter(
+  const meta = [role, harness, model].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0
   )
+  const promptSnippet = prompt?.replace(/\s+/g, " ").trim()
   const elapsedMs = useTaskElapsed(isRunning, startedAtMs, durationMs)
 
   const row = (
@@ -260,12 +267,18 @@ export function SubagentTaskCard({
             />
           ) : (
             <span
+              title={promptSnippet || undefined}
               className={cn(
-                "truncate text-[12.5px] leading-[18px]",
+                "flex min-w-0 items-baseline gap-1.5 truncate text-[12.5px] leading-[18px]",
                 status === "error" ? "text-destructive" : "text-muted-foreground-2"
               )}
             >
-              {activityText}
+              <span className="shrink-0">{activityText}</span>
+              {status !== "error" && !interrupted && promptSnippet && (
+                <span className="min-w-0 truncate text-muted-foreground-3">
+                  · {promptSnippet}
+                </span>
+              )}
             </span>
           )}
           {isRunning && idleLabel && (

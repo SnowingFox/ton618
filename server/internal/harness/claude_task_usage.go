@@ -79,6 +79,10 @@ func applyAgentLaunchLocked(task *protocol.BackgroundTask, toolName string, inpu
 		task.SubagentType = launch.SubagentType
 		changed = true
 	}
+	if launch.Model != "" && task.Model != launch.Model {
+		task.Model = launch.Model
+		changed = true
+	}
 	return changed
 }
 
