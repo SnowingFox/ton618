@@ -25,6 +25,7 @@ import {
   Search,
   Server,
   Settings,
+  ShieldCheck,
   Sun,
   Trash2,
 } from "lucide-react";
@@ -48,6 +49,8 @@ import {
   useUpdaterStore,
   useUpdateThread,
   useWorkspaceWsStatus,
+  useWhoAmI,
+  isAdminPrincipal,
   type ExecutionTarget,
   type Project,
   type Thread,
@@ -715,6 +718,8 @@ function SidebarAccountFooter({
   const providersQuery = useProviders();
   const quotasQuery = useQuotas();
   const wsStatus = useWorkspaceWsStatus();
+  const whoamiQuery = useWhoAmI();
+  const isAdmin = isAdminPrincipal(whoamiQuery.data);
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
   const updatePrefs = useUpdatePreferences();
@@ -836,6 +841,12 @@ function SidebarAccountFooter({
             <Server className="size-3.5" />
             Machines
           </DropdownMenuItem>
+          {isAdmin && (
+            <DropdownMenuItem onClick={() => go("/admin/overview")}>
+              <ShieldCheck className="size-3.5" />
+              Admin
+            </DropdownMenuItem>
+          )}
           {updateStatus.state === "downloaded" ? (
             <DropdownMenuItem
               onClick={() => {

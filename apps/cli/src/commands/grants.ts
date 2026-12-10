@@ -319,7 +319,7 @@ export const runConnectorsCommand = async (
         case undefined:
         case 'list':
         case 'ls': {
-          const connectors = await client.listConnectors();
+          const connectors = await client.listPermissionConnectors();
           if (json) {
             writeJson(runtime, connectors);
             return 0;
@@ -330,7 +330,7 @@ export const runConnectorsCommand = async (
 
         case 'discover': {
           if (!ref) throw new SilentError('Usage: ton connectors discover <connectorId>   (e.g. github)');
-          const accounts = await client.discoverConnector(ref);
+          const accounts = await client.discoverPermissionConnector(ref);
           if (json) {
             writeJson(runtime, accounts);
             return 0;

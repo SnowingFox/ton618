@@ -12,11 +12,13 @@ import {
   RefreshCw,
   Server,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   X,
 } from "lucide-react";
 import {
+  isAdminPrincipal,
   useCaptains,
   useComposerStore,
   useDiscoverProviders,
@@ -25,6 +27,7 @@ import {
   useThreads,
   useUpdatePreferences,
   useUpdaterStore,
+  useWhoAmI,
   type HarnessId,
   type ThemeMode,
 } from "@ton618/core";
@@ -47,6 +50,7 @@ import {
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { ADMIN_PAGES } from "../admin/admin-registry";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 
@@ -60,6 +64,7 @@ export function CommandPalette(): React.JSX.Element {
   const captains = (captainsQuery.data ?? []).filter((c) => !c.archived);
   const discoverProviders = useDiscoverProviders();
   const updatePrefs = useUpdatePreferences();
+  const isAdmin = isAdminPrincipal(useWhoAmI().data);
 
   const harness = useComposerStore((s) => s.harness);
   const setHarness = useComposerStore((s) => s.setHarness);
@@ -258,6 +263,24 @@ export function CommandPalette(): React.JSX.Element {
               <span>Appearance Settings</span>
             </CommandItem>
           </CommandGroup>
+
+          {isAdmin && (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Admin">
+                {ADMIN_PAGES.map((page) => (
+                  <CommandItem
+                    key={page.slug}
+                    value={`admin ${page.title} ${page.keywords.join(" ")}`}
+                    onSelect={() => runAndClose(() => nav.push(page.path))}
+                  >
+                    <ShieldCheck className="size-4 text-muted-foreground-1" />
+                    <span>Admin: {page.title}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </>
+          )}
 
           <CommandSeparator />
 
