@@ -20,6 +20,7 @@ build/
 /server/bin/
 /server/ton618-server
 /server/ton618-daemon
+/deploy/machines/bin/
 /apps/desktop/release/
 
 # Environment & secrets

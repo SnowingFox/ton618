@@ -453,7 +453,7 @@ type WSClientMessage struct {
 // BackgroundJob tracks asynchronous operations such as harness installation or cloud devbox provisioning.
 type BackgroundJob struct {
 	ID          string   `json:"id"`
-	Kind        string   `json:"kind"` // "harness_install" | "cloud_devbox"
+	Kind        string   `json:"kind"` // "harness_install"
 	Title       string   `json:"title"`
 	Subtitle    string   `json:"subtitle,omitempty"`
 	TargetID    string   `json:"targetId,omitempty"`

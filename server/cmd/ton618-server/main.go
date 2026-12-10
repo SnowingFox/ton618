@@ -19,6 +19,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -122,6 +124,13 @@ func main() {
 		return apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
 	}
 
+	// W1: machine providers. Docker runs on the pool nodes (embedded node by default); the
+	// controller (W2) takes machineProviders.
+	machineProviders := machines.NewRegistry()
+	if cfg.Machines.Enabled {
+		machineProviders.Register(dockerprovider.New(nodeHub, cfg.Machines))
+	}
+
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	realtimeHub.SetActions(coordinator)
@@ -138,6 +147,20 @@ func main() {
 		Gateway:     gatewayRelay,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
+	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
+	// telemetry, node.credential → grants broker).
+	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for _, p := range machineProviders.List() {
+			if err := p.Available(ctx); err != nil {
+				logger.Printf("machines: %s provider unavailable: %v", p.ID(), err)
+			} else {
+				logger.Printf("machines: %s provider available", p.ID())
+			}
+		}
+	}()
 
 	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
 	gitWatcher := gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
