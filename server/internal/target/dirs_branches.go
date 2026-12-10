@@ -1,0 +1,557 @@
+package target
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+const (
+	defaultDirListLimit = 25
+	maxDirListLimit     = 100
+)
+
+// shellExprForPath produces a POSIX sh expression that safely expands a leading `~` or `~/`
+// to `$HOME` while single-quoting all remaining characters to prevent shell injection.
+func shellExprForPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "''"
+	}
+	if p == "~" {
+		return `"$HOME"`
+	}
+	if strings.HasPrefix(p, "~/") {
+		rest := strings.TrimPrefix(p, "~/")
+		if rest == "" {
+			return `"$HOME"`
+		}
+		return `"$HOME/"` + ShellQuote(rest)
+	}
+	return ShellQuote(p)
+}
+
+const emitDirShellFn = `emit_dir() {
+  d="$1"
+  [ -d "$d" ] || return
+  case "$d" in
+    //*) d="/${d#//}" ;;
+  esac
+  case "$d" in
+    /) ;;
+    */) d="${d%/}" ;;
+  esac
+  is_git=0
+  branch=""
+  if [ -f "$d/.git/HEAD" ]; then
+    is_git=1
+    IFS= read -r h < "$d/.git/HEAD" 2>/dev/null || h=""
+    case "$h" in
+      "ref: refs/heads/"*) branch="${h#ref: refs/heads/}" ;;
+      *) branch=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null || true) ;;
+    esac
+  elif [ -e "$d/.git" ]; then
+    is_git=1
+    branch=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  fi
+  printf '%s\t%s\t%s\n' "$d" "$is_git" "$branch"
+}
+`
+
+// asciiCaseInsensitiveGlob builds a POSIX `case` pattern matching needle as a case-insensitive substring.
+// Returns ("", false) if needle contains non-ASCII runes so callers can fall back to Go filtering.
+func asciiCaseInsensitiveGlob(needle string) (string, bool) {
+	if needle == "" {
+		return "*", true
+	}
+	var sb strings.Builder
+	sb.WriteByte('*')
+	for i := 0; i < len(needle); i++ {
+		c := needle[i]
+		if c >= 0x80 {
+			return "", false
+		}
+		switch {
+		case c >= 'a' && c <= 'z':
+			sb.WriteByte('[')
+			sb.WriteByte(c)
+			sb.WriteByte(c - 'a' + 'A')
+			sb.WriteByte(']')
+		case c >= 'A' && c <= 'Z':
+			sb.WriteByte('[')
+			sb.WriteByte(c - 'A' + 'a')
+			sb.WriteByte(c)
+			sb.WriteByte(']')
+		case (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.':
+			sb.WriteByte(c)
+		default:
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		}
+	}
+	sb.WriteByte('*')
+	return sb.String(), true
+}
+
+// ListDirsViaExec discovers directories for target autocomplete using a single POSIX shell invocation.
+// Supports empty queries (scanning common dev roots up to depth 2, git repos first),
+// path queries (`~...` or `/...`), and bare keyword searches across `$HOME/dev` and `$HOME`.
+func ListDirsViaExec(
+	ctx context.Context,
+	execFn func(context.Context, ExecRequest) (*ExecResult, error),
+	query string,
+	limit int,
+) ([]protocol.DirEntry, error) {
+	if limit <= 0 {
+		limit = defaultDirListLimit
+	}
+	if limit > maxDirListLimit {
+		limit = maxDirListLimit
+	}
+
+	q := strings.TrimSpace(query)
+	var (
+		script    string
+		matchText string
+		isPath    bool
+	)
+
+	switch {
+	case q == "":
+		script = buildDefaultDirsScript()
+
+	case q == "~" || strings.HasPrefix(q, "~/") || strings.HasPrefix(q, "/"):
+		isPath = true
+		parentExpr, prefix := splitPathQuery(q)
+		matchText = prefix
+		script = buildPathDirsScript(parentExpr, prefix)
+
+	default:
+		matchText = q
+		script = buildKeywordDirsScript(q)
+	}
+
+	res, err := execFn(ctx, ExecRequest{
+		Command: script,
+		Shell:   true,
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list dirs: %w", err)
+	}
+	if res == nil {
+		return []protocol.DirEntry{}, nil
+	}
+
+	entries := parseDirEntries(res.Stdout, matchText, isPath)
+	sortDirEntries(entries, matchText)
+	if len(entries) > limit {
+		entries = entries[:limit]
+	}
+	return entries, nil
+}
+
+func splitPathQuery(q string) (parentExpr, prefix string) {
+	if q == "~" || q == "~/" {
+		return `"$HOME"`, ""
+	}
+	if strings.HasPrefix(q, "~/") {
+		rest := q[2:]
+		if strings.HasSuffix(q, "/") {
+			relParent := strings.TrimRight(rest, "/")
+			if relParent == "" {
+				return `"$HOME"`, ""
+			}
+			return `"$HOME/"` + ShellQuote(relParent), ""
+		}
+		cleanRest := path.Clean(rest)
+		if cleanRest == "." || cleanRest == "" {
+			return `"$HOME"`, ""
+		}
+		dirPart := path.Dir(cleanRest)
+		basePart := path.Base(cleanRest)
+		if dirPart == "." {
+			return `"$HOME"`, basePart
+		}
+		return `"$HOME/"` + ShellQuote(dirPart), basePart
+	}
+
+	// Absolute path starting with '/'.
+	if strings.HasSuffix(q, "/") {
+		cleanP := path.Clean(q)
+		return ShellQuote(cleanP), ""
+	}
+	cleanP := path.Clean(q)
+	if cleanP == "/" {
+		return "'/'", ""
+	}
+	return ShellQuote(path.Dir(cleanP)), path.Base(cleanP)
+}
+
+func buildDefaultDirsScript() string {
+	return emitDirShellFn + `
+count=0
+scan_root() {
+  r="$1"
+  descend="$2"
+  [ -d "$r" ] || return
+  for d in "$r"/*; do
+    [ -d "$d" ] || continue
+    base="${d##*/}"
+    case "$base" in
+      .*|node_modules|vendor|Library|Applications|Movies|Music|Pictures|Public) continue ;;
+    esac
+    emit_dir "$d"
+    count=$((count + 1))
+    [ "$count" -ge 200 ] && return
+    if [ "$descend" = "1" ] && [ ! -e "$d/.git" ]; then
+      for sub in "$d"/*; do
+        [ -d "$sub" ] || continue
+        sbase="${sub##*/}"
+        case "$sbase" in
+          .*|node_modules|vendor) continue ;;
+        esac
+        emit_dir "$sub"
+        count=$((count + 1))
+        [ "$count" -ge 200 ] && return
+      done
+    fi
+  done
+}
+for root in "$HOME/dev" "$HOME/projects" "$HOME/workspace" "$HOME/code"; do
+  scan_root "$root" 1
+  [ "$count" -ge 200 ] && break
+done
+if [ "$count" -lt 200 ]; then
+  scan_root "$HOME" 0
+fi
+`
+}
+
+func buildPathDirsScript(parentExpr, prefix string) string {
+	showHidden := strings.HasPrefix(prefix, ".")
+	globPat, useCaseFilter := asciiCaseInsensitiveGlob(prefix)
+
+	var sb strings.Builder
+	sb.WriteString(emitDirShellFn)
+	sb.WriteString("parent=")
+	sb.WriteString(parentExpr)
+	sb.WriteString("\n[ -d \"$parent\" ] || exit 0\n")
+	sb.WriteString("count=0\n")
+	sb.WriteString("check_one() {\n")
+	sb.WriteString("  d=\"$1\"\n")
+	sb.WriteString("  [ -d \"$d\" ] || return\n")
+	sb.WriteString("  base=\"${d##*/}\"\n")
+	sb.WriteString("  case \"$base\" in .|..) return ;; esac\n")
+	if prefix != "" && useCaseFilter {
+		sb.WriteString("  case \"$base\" in ")
+		sb.WriteString(globPat)
+		sb.WriteString(") ;;\n    *) return ;;\n  esac\n")
+	}
+	sb.WriteString("  emit_dir \"$d\"\n")
+	sb.WriteString("  count=$((count + 1))\n")
+	sb.WriteString("}\n")
+
+	// Handle parent == "/" cleanly without producing double slashes where avoidable.
+	sb.WriteString("if [ \"$parent\" = \"/\" ]; then\n")
+	sb.WriteString("  for d in /*; do check_one \"$d\"; [ \"$count\" -ge 200 ] && break; done\n")
+	if showHidden {
+		sb.WriteString("  for d in /.*; do check_one \"$d\"; [ \"$count\" -ge 200 ] && break; done\n")
+	}
+	sb.WriteString("else\n")
+	sb.WriteString("  for d in \"$parent\"/*; do check_one \"$d\"; [ \"$count\" -ge 200 ] && break; done\n")
+	if showHidden {
+		sb.WriteString("  for d in \"$parent\"/.*; do check_one \"$d\"; [ \"$count\" -ge 200 ] && break; done\n")
+	}
+	sb.WriteString("fi\n")
+	return sb.String()
+}
+
+func buildKeywordDirsScript(keyword string) string {
+	globPat, useCaseFilter := asciiCaseInsensitiveGlob(keyword)
+	showHidden := strings.HasPrefix(keyword, ".")
+
+	var sb strings.Builder
+	sb.WriteString(emitDirShellFn)
+	sb.WriteString("count=0\n")
+	sb.WriteString("maybe_emit() {\n")
+	sb.WriteString("  d=\"$1\"\n")
+	sb.WriteString("  base=\"${d##*/}\"\n")
+	if useCaseFilter {
+		sb.WriteString("  case \"$base\" in ")
+		sb.WriteString(globPat)
+		sb.WriteString(") emit_dir \"$d\"; count=$((count + 1)) ;;\n  esac\n")
+	} else {
+		sb.WriteString("  emit_dir \"$d\"; count=$((count + 1))\n")
+	}
+	sb.WriteString("}\n")
+	sb.WriteString("scan_kw() {\n")
+	sb.WriteString("  r=\"$1\"\n")
+	sb.WriteString("  [ -d \"$r\" ] || return\n")
+	sb.WriteString("  for d in \"$r\"/*")
+	if showHidden {
+		sb.WriteString(" \"$r\"/.*")
+	}
+	sb.WriteString("; do\n")
+	sb.WriteString("    [ -d \"$d\" ] || continue\n")
+	sb.WriteString("    base=\"${d##*/}\"\n")
+	sb.WriteString("    case \"$base\" in .|..|node_modules|vendor|Library|Applications|Movies|Music|Pictures|Public) continue ;; esac\n")
+	sb.WriteString("    maybe_emit \"$d\"\n")
+	sb.WriteString("    [ \"$count\" -ge 200 ] && return\n")
+	sb.WriteString("    if [ ! -e \"$d/.git\" ]; then\n")
+	sb.WriteString("      for sub in \"$d\"/*; do\n")
+	sb.WriteString("        [ -d \"$sub\" ] || continue\n")
+	sb.WriteString("        sbase=\"${sub##*/}\"\n")
+	sb.WriteString("        case \"$sbase\" in .*|node_modules|vendor) continue ;; esac\n")
+	sb.WriteString("        maybe_emit \"$sub\"\n")
+	sb.WriteString("        [ \"$count\" -ge 200 ] && return\n")
+	sb.WriteString("      done\n")
+	sb.WriteString("    fi\n")
+	sb.WriteString("  done\n")
+	sb.WriteString("}\n")
+	sb.WriteString("for root in \"$HOME/dev\" \"$HOME/projects\" \"$HOME/workspace\" \"$HOME/code\" \"$HOME\"; do\n")
+	sb.WriteString("  scan_kw \"$root\"\n")
+	sb.WriteString("  [ \"$count\" -ge 200 ] && break\n")
+	sb.WriteString("done\n")
+	return sb.String()
+}
+
+func parseDirEntries(stdout, matchText string, isPath bool) []protocol.DirEntry {
+	lowerMatch := strings.ToLower(strings.TrimSpace(matchText))
+	seen := make(map[string]bool)
+	entries := make([]protocol.DirEntry, 0, 32)
+
+	for _, rawLine := range strings.Split(strings.ReplaceAll(stdout, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(rawLine) == "" {
+			continue
+		}
+		parts := strings.SplitN(rawLine, "\t", 3)
+		dirPath := path.Clean(strings.TrimSpace(parts[0]))
+		if dirPath == "" || dirPath == "." || seen[dirPath] {
+			continue
+		}
+		seen[dirPath] = true
+
+		name := path.Base(dirPath)
+		if dirPath == "/" {
+			name = "/"
+		}
+		if lowerMatch != "" {
+			if !strings.Contains(strings.ToLower(name), lowerMatch) {
+				if isPath || !strings.Contains(strings.ToLower(dirPath), lowerMatch) {
+					continue
+				}
+			}
+		}
+
+		isGit := len(parts) >= 2 && strings.TrimSpace(parts[1]) == "1"
+		branch := ""
+		if len(parts) >= 3 {
+			branch = strings.TrimSpace(parts[2])
+		}
+
+		entries = append(entries, protocol.DirEntry{
+			Path:          dirPath,
+			Name:          name,
+			IsGitRepo:     isGit,
+			CurrentBranch: branch,
+			Branch:        branch,
+		})
+	}
+	return entries
+}
+
+func sortDirEntries(entries []protocol.DirEntry, matchText string) {
+	lowerMatch := strings.ToLower(strings.TrimSpace(matchText))
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if lowerMatch != "" {
+			aName := strings.ToLower(a.Name)
+			bName := strings.ToLower(b.Name)
+			aExact := aName == lowerMatch
+			bExact := bName == lowerMatch
+			if aExact != bExact {
+				return aExact
+			}
+			aPrefix := strings.HasPrefix(aName, lowerMatch)
+			bPrefix := strings.HasPrefix(bName, lowerMatch)
+			if aPrefix != bPrefix {
+				return aPrefix
+			}
+		}
+		if a.IsGitRepo != b.IsGitRepo {
+			return a.IsGitRepo
+		}
+		aDepth := strings.Count(a.Path, "/")
+		bDepth := strings.Count(b.Path, "/")
+		if aDepth != bDepth {
+			return aDepth < bDepth
+		}
+		return strings.ToLower(a.Path) < strings.ToLower(b.Path)
+	})
+}
+
+// ListBranchesViaExec discovers the current branch and recently committed local/origin branches for cwd.
+func ListBranchesViaExec(
+	ctx context.Context,
+	execFn func(context.Context, ExecRequest) (*ExecResult, error),
+	cwd string,
+) (*protocol.BranchList, error) {
+	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		return nil, errors.New("cwd is required")
+	}
+
+	dirExpr := shellExprForPath(dir)
+	script := fmt.Sprintf(`dir=%s
+[ -d "$dir" ] || exit 0
+cur=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null || git -C "$dir" symbolic-ref --short HEAD 2>/dev/null) || exit 0
+printf '__CUR__\t%%s\n' "$cur"
+git -C "$dir" for-each-ref --sort=-committerdate --format='%%(refname:short)' refs/heads refs/remotes/origin 2>/dev/null || true
+`, dirExpr)
+
+	res, err := execFn(ctx, ExecRequest{
+		Command: script,
+		Shell:   true,
+		Timeout: 6 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list branches: %w", err)
+	}
+	if res == nil || strings.TrimSpace(res.Stdout) == "" {
+		return &protocol.BranchList{
+			Current:  "",
+			Branches: []string{},
+		}, nil
+	}
+
+	var current string
+	seen := make(map[string]bool)
+	branches := make([]string, 0, 16)
+
+	for _, line := range strings.Split(strings.ReplaceAll(res.Stdout, "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "__CUR__\t") {
+			current = strings.TrimSpace(strings.TrimPrefix(line, "__CUR__\t"))
+			continue
+		}
+		b := strings.TrimPrefix(line, "origin/")
+		b = strings.TrimSpace(b)
+		if b == "" || b == "HEAD" || b == "origin" || seen[b] {
+			continue
+		}
+		seen[b] = true
+		branches = append(branches, b)
+	}
+
+	if current != "" && current != "HEAD" && !seen[current] {
+		branches = append([]string{current}, branches...)
+	}
+
+	return &protocol.BranchList{
+		Current:  current,
+		Branches: branches,
+	}, nil
+}
+
+// RepoNameFromURL derives a filesystem-friendly repository name from an HTTPS or SSH git URL.
+func RepoNameFromURL(repoURL string) string {
+	u := strings.TrimSpace(repoURL)
+	u = strings.TrimRight(u, "/")
+	u = strings.TrimSuffix(u, ".git")
+	if idx := strings.LastIndexAny(u, "/:"); idx >= 0 && idx+1 < len(u) {
+		u = u[idx+1:]
+	}
+	u = strings.TrimSpace(u)
+	if u == "" || u == "." || u == ".." {
+		return "repo"
+	}
+	return u
+}
+
+// CloneRepo clones repoURL into destDir on execTarget (or reuses destDir cleanly if destDir/.git already exists).
+func CloneRepo(ctx context.Context, execTarget ExecutionTarget, repoURL, destDir, branch string) (string, error) {
+	if execTarget == nil {
+		return "", errors.New("execution target is required")
+	}
+	return CloneRepoViaExec(ctx, execTarget.ExecOnce, repoURL, destDir, branch)
+}
+
+// CloneRepoViaExec clones repoURL into destDir via execFn, reusing destDir if destDir/.git already exists.
+func CloneRepoViaExec(
+	ctx context.Context,
+	execFn func(context.Context, ExecRequest) (*ExecResult, error),
+	repoURL, destDir, branch string,
+) (string, error) {
+	repoURL = strings.TrimSpace(repoURL)
+	if repoURL == "" {
+		return "", errors.New("repoUrl is required")
+	}
+	if strings.HasPrefix(repoURL, "-") {
+		return "", errors.New("invalid repoUrl")
+	}
+	branch = strings.TrimSpace(branch)
+	if strings.HasPrefix(branch, "-") {
+		return "", errors.New("invalid branch")
+	}
+
+	destDir = strings.TrimSpace(destDir)
+	if destDir == "" {
+		destDir = "~/dev/" + RepoNameFromURL(repoURL)
+	}
+
+	destExpr := shellExprForPath(destDir)
+	branchFlag := ""
+	if branch != "" {
+		branchFlag = " --branch " + ShellQuote(branch)
+	}
+
+	script := fmt.Sprintf(`dest=%s
+if [ -e "$dest/.git" ]; then
+  cd "$dest" && pwd -P
+  exit 0
+fi
+if [ -e "$dest" ]; then
+  echo "destination exists and is not a git repository: $dest" >&2
+  exit 2
+fi
+mkdir -p "$(dirname "$dest")"
+git clone%s -- %s "$dest" >/dev/null && cd "$dest" && pwd -P
+`, destExpr, branchFlag, ShellQuote(repoURL))
+
+	res, err := execFn(ctx, ExecRequest{
+		Command: script,
+		Shell:   true,
+		Timeout: 120 * time.Second,
+	})
+	if err != nil {
+		return "", fmt.Errorf("git clone: %w", err)
+	}
+	if res == nil {
+		return "", errors.New("git clone returned empty result")
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("git clone failed with exit code %d", res.ExitCode)
+		}
+		return "", errors.New(msg)
+	}
+
+	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	if len(lines) > 0 {
+		if resolved := strings.TrimSpace(lines[len(lines)-1]); resolved != "" {
+			return resolved, nil
+		}
+	}
+	return destDir, nil
+}

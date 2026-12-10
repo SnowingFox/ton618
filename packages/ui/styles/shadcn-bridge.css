@@ -1,0 +1,221 @@
+/* =============================================================================
+ * @ton618/ui — Layer 2: Tailwind v4 @theme & Semantic Token Bridge
+ *
+ * Maps live CSS variables from `tokens.css` into Tailwind v4 color, radius,
+ * shadow, and typography utilities across light/dark modes and theme presets.
+ * ============================================================================= */
+
+@theme inline {
+  /* Typography */
+  --font-heading: var(--font-inter);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-geist-mono);
+  --font-terminal: var(--font-terminal);
+
+  /* Surface & semantic utilities */
+  --color-bg: var(--bg);
+  --color-chrome: var(--chrome);
+  --color-panel: var(--panel);
+  --color-field-bg: var(--field-bg);
+  --color-card-hover: var(--card-hover);
+  --color-popover-hover: var(--popover-hover);
+  --color-button: var(--button);
+  --color-button-hover: var(--button-hover);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-section: var(--section);
+  --color-composer-ground: var(--composer-ground);
+  --color-overlay: var(--overlay);
+  --color-overlay-media: var(--overlay-media);
+  --color-overlay-fg: var(--overlay-fg);
+
+  /* Borders & tiered muted text */
+  --color-border-1: var(--border-1);
+  --color-border-2: var(--border-2);
+  --color-border-3: var(--border-3);
+  --color-muted-foreground-1: var(--muted-foreground-1);
+  --color-muted-foreground-2: var(--muted-foreground-2);
+  --color-muted-foreground-3: var(--muted-foreground-3);
+  --color-tab-inactive-foreground: var(--tab-inactive-foreground);
+  --color-tab-hover-foreground: var(--tab-hover-foreground);
+  --color-icon-muted: var(--icon-muted);
+  --color-primary-ink: var(--primary-ink);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-hover: var(--primary-soft-hover);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-soft-hover: var(--destructive-soft-hover);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-attention: var(--attention);
+  --color-progress: var(--progress);
+  --color-complete: var(--complete);
+  --color-purple: var(--purple);
+  --color-pink: var(--pink);
+  --color-orange: var(--orange);
+  --color-lime: var(--lime);
+
+  /* Diff colors */
+  --color-diff-add: var(--diff-add);
+  --color-diff-del: var(--diff-del);
+  --color-diff-add-wash: var(--diff-add-wash);
+  --color-diff-del-wash: var(--diff-del-wash);
+  --color-diff-add-emphasis: var(--diff-add-emphasis);
+  --color-diff-del-emphasis: var(--diff-del-emphasis);
+
+  /* Standard UI primitive bridge tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-text);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+
+  /* Bind border-input directly to --border-2 for crisp input outlines */
+  --color-border: var(--border);
+  --color-input: var(--border-2);
+  --color-ring: var(--ring);
+
+  /* Sidebar tokens */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Charts */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  --color-chart-other: var(--chart-other);
+
+  /* Shadows */
+  --shadow-plate: var(--sh-plate);
+  --shadow-card: var(--sh-card);
+  --shadow-overlay: var(--sh-overlay);
+  --shadow-composer: var(--sh-composer);
+  --shadow-sheet: var(--sh-sheet);
+
+  /* Radius ladder */
+  --radius-xs: var(--radius-inner);
+  --radius-sm: var(--radius-kbd);
+  --radius-md: var(--radius-button);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-panel);
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+}
+
+/* Role-based desktop typography scale */
+@theme {
+  --text-micro: 11px;
+  --text-micro--line-height: 15px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 22px;
+  --text-title-sm: 16px;
+  --text-title-sm--line-height: 24px;
+  --text-title: 18px;
+  --text-title--line-height: 28px;
+  --text-title-lg: 20px;
+  --text-title-lg--line-height: 28px;
+  --text-display-sm: 24px;
+  --text-display-sm--line-height: 32px;
+  --text-display: 36px;
+  --text-display--line-height: 40px;
+}
+
+/* Live var(...) alias map: re-evaluates dynamically across modes & presets */
+:root,
+.dark {
+  --background: var(--panel);
+  --foreground: var(--fg);
+
+  --card-foreground: var(--fg);
+  --popover-foreground: var(--fg);
+  --primary-foreground: var(--primary-text);
+  --secondary-foreground: var(--fg);
+  --muted-foreground: var(--muted-foreground-1);
+  --accent: var(--popover-hover);
+  --accent-foreground: var(--fg);
+
+  --border: var(--border-1);
+  --input: var(--border-2);
+  --brand: var(--primary);
+  --brand-foreground: var(--primary-text);
+
+  /* Sidebar */
+  --sidebar: var(--chrome);
+  --sidebar-foreground: var(--fg);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-text);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--fg);
+  --sidebar-border: var(--border-1);
+  --sidebar-ring: var(--ring);
+
+  /* Radius & compact desktop button geometry */
+  --radius: var(--radius-card);
+  --button-height-xs: var(--h-control-xs);
+  --button-height-sm: var(--h-control-sm);
+  --button-height-default: var(--h-control-base);
+  --button-height-lg: var(--h-control-lg);
+  --button-padding-xs: 0.5rem;
+  --button-padding-sm: 0.625rem;
+  --button-padding-default: 0.75rem;
+  --button-padding-lg: 1rem;
+  --button-gap-xs: 0.25rem;
+  --button-gap-sm: 0.375rem;
+  --button-gap-default: 0.375rem;
+  --button-gap-lg: 0.5rem;
+
+  /* Dialog / overlay motion */
+  --dialog-enter-duration: 120ms;
+  --dialog-exit-duration: 100ms;
+  --dialog-enter-easing: var(--ease-out-quint);
+  --dialog-exit-easing: var(--ease-out);
+  --nav-panel-duration: 200ms;
+  --nav-panel-easing: var(--ease-out-quint);
+
+  /* Tooltips */
+  --tooltip: oklch(21% 0.004 270);
+  --tooltip-shadow: 0 4px 12px oklch(0% 0 0 / 0.16), 0 1px 3px oklch(0% 0 0 / 0.12);
+
+  /* Scrollbars */
+  --scrollbar-thumb: oklch(0% 0 0 / 0.12);
+  --scrollbar-thumb-hover: oklch(0% 0 0 / 0.22);
+  --scrollbar-track: transparent;
+}
+
+.dark {
+  --tooltip: var(--popover);
+  --tooltip-shadow: 0 0 0 1px var(--border-2), 0 8px 24px oklch(0% 0 0 / 0.42);
+  --scrollbar-thumb: oklch(100% 0 0 / 0.1);
+  --scrollbar-thumb-hover: oklch(100% 0 0 / 0.2);
+}

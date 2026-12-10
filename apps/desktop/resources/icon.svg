@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="squircle-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1b22" />
+      <stop offset="100%" stop-color="#0d0d11" />
+    </linearGradient>
+    <radialGradient id="horizon-glow" cx="50%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#5b70ff" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#5b70ff" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#0d0d11" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rim-highlight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18" />
+      <stop offset="40%" stop-color="#ffffff" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03" />
+    </linearGradient>
+  </defs>
+
+  <!-- Dark rounded macOS squircle -->
+  <rect x="44" y="44" width="424" height="424" rx="96" ry="96" fill="url(#squircle-bg)" />
+  <rect x="44" y="44" width="424" height="424" rx="96" ry="96" fill="url(#horizon-glow)" />
+  <rect
+    x="45.5"
+    y="45.5"
+    width="421"
+    height="421"
+    rx="94.5"
+    ry="94.5"
+    fill="none"
+    stroke="url(#rim-highlight)"
+    stroke-width="3"
+  />
+
+  <!-- TON 618 16x16 pixel-art supermassive black hole mark (17px per pixel, centered at 120,120) -->
+  <g transform="translate(120, 120) scale(17)" fill="#f4f4f6" shape-rendering="crispEdges">
+    <!-- Top gravitational-lensed photon arch -->
+    <rect x="5" y="0" width="6" height="1" />
+    <rect x="3" y="1" width="3" height="1" />
+    <rect x="10" y="1" width="3" height="1" />
+    <rect x="2" y="2" width="2" height="1" />
+    <rect x="12" y="2" width="2" height="1" />
+    <rect x="2" y="3" width="1" height="1" />
+    <rect x="13" y="3" width="1" height="1" />
+
+    <!-- Side lensed ring + tilted accretion disk -->
+    <rect x="1" y="4" width="1" height="1" />
+    <rect x="14" y="4" width="2" height="1" />
+
+    <rect x="1" y="5" width="1" height="1" />
+    <rect x="11" y="5" width="4" height="1" />
+
+    <rect x="1" y="6" width="1" height="1" />
+    <rect x="9" y="6" width="4" height="1" />
+    <rect x="14" y="6" width="1" height="1" />
+
+    <rect x="1" y="7" width="1" height="1" />
+    <rect x="7" y="7" width="4" height="1" />
+    <rect x="14" y="7" width="1" height="1" />
+
+    <rect x="1" y="8" width="1" height="1" />
+    <rect x="5" y="8" width="4" height="1" />
+    <rect x="14" y="8" width="1" height="1" />
+
+    <rect x="1" y="9" width="1" height="1" />
+    <rect x="3" y="9" width="4" height="1" />
+    <rect x="14" y="9" width="1" height="1" />
+
+    <rect x="1" y="10" width="4" height="1" />
+    <rect x="14" y="10" width="1" height="1" />
+
+    <rect x="0" y="11" width="2" height="1" />
+    <rect x="14" y="11" width="1" height="1" />
+
+    <!-- Bottom gravitational-lensed photon arch -->
+    <rect x="2" y="12" width="1" height="1" />
+    <rect x="13" y="12" width="1" height="1" />
+    <rect x="2" y="13" width="2" height="1" />
+    <rect x="12" y="13" width="2" height="1" />
+    <rect x="3" y="14" width="3" height="1" />
+    <rect x="10" y="14" width="3" height="1" />
+    <rect x="5" y="15" width="6" height="1" />
+  </g>
+</svg>

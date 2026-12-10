@@ -1,0 +1,1500 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// ThreadFilter configures ListThreads filtering.
+type ThreadFilter struct {
+	WorkspaceID     string
+	ProjectID       string
+	TargetID        string
+	Status          protocol.ThreadStatus
+	Query           string
+	IncludeArchived bool
+	IsCaptain       *bool
+	CaptainID       string
+	Limit           int
+	Offset          int
+}
+
+func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
+	if t.ID == "" {
+		t.ID = uuid.NewString()
+	}
+	if t.WorkspaceID == "" {
+		t.WorkspaceID = DefaultWorkspaceID
+	}
+	if t.TargetID == "" {
+		t.TargetID = DefaultLocalTargetID
+	}
+	if t.Title == "" {
+		if t.IsCaptain {
+			t.Title = "New Captain"
+		} else {
+			t.Title = "New Thread"
+		}
+		if t.TitleSource == "" {
+			t.TitleSource = "default"
+		}
+	} else if t.TitleSource == "" {
+		if t.Title == "New Thread" || t.Title == "New Captain" {
+			t.TitleSource = "default"
+		} else {
+			t.TitleSource = "user"
+		}
+	}
+	if t.Harness == "" {
+		t.Harness = protocol.HarnessClaudeCode
+	}
+	if t.Effort == "" {
+		t.Effort = protocol.EffortHigh
+	}
+	if t.PermissionMode == "" {
+		t.PermissionMode = "bypassPermissions"
+	}
+	if t.Status == "" {
+		t.Status = protocol.ThreadStatusIdle
+	}
+
+	var avatarJSON []byte
+	if t.CaptainAvatar != nil {
+		var err error
+		avatarJSON, err = json.Marshal(t.CaptainAvatar)
+		if err != nil {
+			return protocol.Thread{}, fmt.Errorf("marshal captain avatar: %w", err)
+		}
+	}
+
+	now := time.Now().UTC()
+	var projectID, createdBy, captainID *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		INSERT INTO threads (
+			id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+		)
+		VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9, $10, $11, $12, $13,
+			$14, $15, $16, $17, $18, $19, $20, '',
+			0, NULL, 0, 0, $21, $22,
+			$23, $24, $25, $26,
+			$27, $27, $27
+		)
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+	`, t.ID, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
+		t.Cwd, t.Branch, t.WorktreePath, t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID,
+		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
+		t.Pinned, t.Archived,
+		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
+		now).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
+	}
+	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) {
+	var t protocol.Thread
+	var projectID, createdBy, captainID *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		SELECT id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+		FROM threads WHERE id = $1
+	`, id).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread, error) {
+	if f.WorkspaceID == "" {
+		f.WorkspaceID = DefaultWorkspaceID
+	}
+	limit := f.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+		FROM threads
+		WHERE workspace_id = $1
+			AND ($2 = '' OR project_id = $2)
+			AND ($3 = '' OR target_id = $3)
+			AND ($4 = '' OR status = $4)
+			AND ($5 = '' OR title ILIKE '%' || $5 || '%')
+			AND ($6 OR archived = FALSE)
+			AND ($7::boolean IS NULL OR is_captain = $7)
+			AND ($8 = '' OR captain_id = $8)
+		ORDER BY pinned DESC, last_activity_at DESC
+		LIMIT $9 OFFSET $10
+	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list threads: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.Thread, 0)
+	for rows.Next() {
+		var t protocol.Thread
+		var projectID, createdBy, captainID *string
+		var harness, effort, status string
+		var rawLastUsage, rawAvatar []byte
+		var lastActivityAt, createdAt, updatedAt time.Time
+		if err := rows.Scan(
+			&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+			&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+			&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+			&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+			&lastActivityAt, &createdAt, &updatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan thread: %w", err)
+		}
+		out = append(out, hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt))
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
+	if t.PermissionMode == "" {
+		t.PermissionMode = "bypassPermissions"
+	}
+	if t.TitleSource == "" {
+		t.TitleSource = "default"
+	}
+	var avatarJSON []byte
+	if t.CaptainAvatar != nil {
+		var err error
+		avatarJSON, err = json.Marshal(t.CaptainAvatar)
+		if err != nil {
+			return protocol.Thread{}, fmt.Errorf("marshal captain avatar: %w", err)
+		}
+	}
+	now := time.Now().UTC()
+	var projectID, createdBy, captainID *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		UPDATE threads
+		SET project_id = $2, target_id = $3, cwd = $4, branch = $5, worktree_path = $6,
+			title = $7, title_source = $8, harness = $9, model_key = $10, route_id = $11, effort = $12,
+			fast_mode = $13, plan_mode = $14, permission_mode = $15, status = $16, harness_session_id = $17,
+			resume_session_at = $18, pinned = $19, archived = $20,
+			is_captain = $21, captain_id = $22, captain_description = $23, captain_avatar = $24,
+			updated_at = $25
+		WHERE id = $1
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+	`, t.ID, nullableString(t.ProjectID), t.TargetID, t.Cwd, t.Branch, t.WorktreePath,
+		t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID, string(t.Effort),
+		t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID,
+		t.ResumeSessionAt, t.Pinned, t.Archived,
+		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
+		now).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+// UpdateThreadSessionID atomically updates only harness_session_id (and optionally clears resume_session_at)
+// without touching thread status or other concurrently updated columns.
+func (d *DB) UpdateThreadSessionID(ctx context.Context, threadID, sessionID string, clearResumeAt bool) error {
+	now := time.Now().UTC()
+	var err error
+	if clearResumeAt {
+		_, err = d.pool.Exec(ctx, `
+			UPDATE threads
+			SET harness_session_id = $2, resume_session_at = '', updated_at = $3
+			WHERE id = $1
+		`, threadID, sessionID, now)
+	} else {
+		_, err = d.pool.Exec(ctx, `
+			UPDATE threads
+			SET harness_session_id = $2, updated_at = $3
+			WHERE id = $1
+		`, threadID, sessionID, now)
+	}
+	if err != nil {
+		return fmt.Errorf("update thread session id: %w", err)
+	}
+	return nil
+}
+
+// UpdateThreadTitleAuto atomically sets an auto-generated title ONLY if title_source is still 'default'.
+// Returns (thread, true, nil) if updated, or (zero, false, nil) if the user already renamed the thread.
+func (d *DB) UpdateThreadTitleAuto(ctx context.Context, threadID, title string) (protocol.Thread, bool, error) {
+	now := time.Now().UTC()
+	var t protocol.Thread
+	var projectID, createdBy, captainID *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		UPDATE threads
+		SET title = $2, title_source = 'auto', updated_at = $3
+		WHERE id = $1 AND title_source = 'default'
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+	`, threadID, title, now).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return protocol.Thread{}, false, nil
+		}
+		return protocol.Thread{}, false, fmt.Errorf("update thread auto title: %w", err)
+	}
+	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), true, nil
+}
+
+// SetThreadCaptain assigns or clears captain_id on a thread and returns the updated thread.
+func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (protocol.Thread, error) {
+	now := time.Now().UTC()
+	var t protocol.Thread
+	var projectID, createdBy, cid *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		UPDATE threads
+		SET captain_id = $2, updated_at = $3
+		WHERE id = $1
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+			is_captain, captain_id, captain_description, captain_avatar,
+			last_activity_at, created_at, updated_at
+	`, threadID, nullableString(captainID), now).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return hydrateThread(t, projectID, createdBy, cid, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+// ActiveTaskBlockRow pairs a persisted running/waiting task block with its last update timestamp.
+type ActiveTaskBlockRow struct {
+	Block     protocol.ChatBlock
+	UpdatedAt time.Time
+}
+
+// ListActiveTaskBlocksForWorkspace returns running/waiting task blocks and their updated_at timestamps.
+func (d *DB) ListActiveTaskBlocksForWorkspace(ctx context.Context, workspaceID string) ([]ActiveTaskBlockRow, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT tb.id, tb.thread_id, tb.turn_id, tb.kind, tb.seq, tb.payload, tb.created_at, tb.updated_at
+		FROM thread_blocks tb
+		INNER JOIN threads t ON t.id = tb.thread_id
+		WHERE t.workspace_id = $1
+			AND t.archived = FALSE
+			AND tb.kind = 'task'
+			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
+		ORDER BY tb.updated_at DESC
+		LIMIT 200
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list active task blocks for workspace: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]ActiveTaskBlockRow, 0)
+	for rows.Next() {
+		var id, tid, kind string
+		var turnID *string
+		var seq int64
+		var raw []byte
+		var createdAt, updatedAt time.Time
+		if err := rows.Scan(&id, &tid, &turnID, &kind, &seq, &raw, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan workspace task block: %w", err)
+		}
+		blk := decodeChatBlock(id, tid, derefString(turnID), kind, seq, raw, createdAt, updatedAt)
+		if blk.Task != nil {
+			out = append(out, ActiveTaskBlockRow{Block: blk, UpdatedAt: updatedAt})
+		}
+	}
+	return out, rows.Err()
+}
+
+// ListActiveTasksForWorkspace returns all running/waiting background task blocks across non-archived threads.
+func (d *DB) ListActiveTasksForWorkspace(ctx context.Context, workspaceID string) ([]protocol.BackgroundTask, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT tb.payload
+		FROM thread_blocks tb
+		INNER JOIN threads t ON t.id = tb.thread_id
+		WHERE t.workspace_id = $1
+			AND t.archived = FALSE
+			AND tb.kind = 'task'
+			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
+		ORDER BY tb.updated_at DESC
+		LIMIT 200
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list active tasks for workspace: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.BackgroundTask, 0)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("scan workspace task: %w", err)
+		}
+		var b protocol.ChatBlock
+		if json.Unmarshal(raw, &b) == nil && b.Task != nil {
+			out = append(out, *b.Task)
+		}
+	}
+	return out, rows.Err()
+}
+
+// ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet.
+func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (map[string]string, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT DISTINCT ON (tb.thread_id)
+			tb.thread_id,
+			COALESCE(
+				NULLIF(tb.payload->>'content', ''),
+				NULLIF(tb.payload->>'overview', ''),
+				NULLIF(tb.payload->>'message', ''),
+				''
+			) AS snippet
+		FROM thread_blocks tb
+		INNER JOIN threads t ON t.id = tb.thread_id
+		WHERE t.workspace_id = $1
+			AND t.archived = FALSE
+			AND tb.kind IN ('text', 'plan', 'error')
+		ORDER BY tb.thread_id, tb.seq DESC, tb.updated_at DESC
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list latest thread previews: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string]string)
+	for rows.Next() {
+		var tid, snippet string
+		if err := rows.Scan(&tid, &snippet); err != nil {
+			return nil, fmt.Errorf("scan thread preview: %w", err)
+		}
+		if snippet != "" {
+			out[tid] = snippet
+		}
+	}
+	return out, rows.Err()
+}
+
+// ReconcileStats reports counts of stale active rows cleaned up on server startup.
+type ReconcileStats struct {
+	TurnsCancelled   int64
+	ThreadsReset     int64
+	TasksStopped     int64
+	ToolCallsStopped int64
+}
+
+// ReconcileOrphanedActiveState cleans up turns, threads, and blocks left in active states
+// after an unclean server shutdown/restart when no live harness processes exist in memory.
+func (d *DB) ReconcileOrphanedActiveState(ctx context.Context) (ReconcileStats, error) {
+	return d.ReconcileOrphanedActiveStateForThreads(ctx, nil)
+}
+
+// ReconcileOrphanedActiveStateForThreads reconciles orphaned active state for the specified
+// thread IDs, or across all threads when threadIDs is empty (used at server boot).
+func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadIDs []string) (ReconcileStats, error) {
+	var stats ReconcileStats
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	scoped := len(threadIDs) > 0
+
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return stats, fmt.Errorf("begin reconcile tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Identify threads blocked on pending approvals/questions before resetting them so we can record an error note.
+	type awaitingThread struct {
+		id         string
+		status     string
+		lastTurnID string
+		lastSeq    int64
+	}
+	var awaiting []awaitingThread
+	var rows pgx.Rows
+	var qErr error
+	if scoped {
+		rows, qErr = tx.Query(ctx, `
+			SELECT id, status, last_turn_id, last_seq
+			FROM threads
+			WHERE status IN ('awaiting_approval', 'awaiting_question')
+				AND id = ANY($1)
+		`, threadIDs)
+	} else {
+		rows, qErr = tx.Query(ctx, `
+			SELECT id, status, last_turn_id, last_seq
+			FROM threads
+			WHERE status IN ('awaiting_approval', 'awaiting_question')
+		`)
+	}
+	if qErr == nil {
+		for rows.Next() {
+			var aw awaitingThread
+			if rows.Scan(&aw.id, &aw.status, &aw.lastTurnID, &aw.lastSeq) == nil {
+				awaiting = append(awaiting, aw)
+			}
+		}
+		rows.Close()
+	}
+
+	var ct pgconn.CommandTag
+	if scoped {
+		ct, err = tx.Exec(ctx, `
+			UPDATE turns
+			SET status = 'cancelled',
+				error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
+				error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
+				completed_at = COALESCE(completed_at, $1)
+			WHERE status IN ('running', 'queued')
+				AND thread_id = ANY($2)
+		`, now, threadIDs)
+	} else {
+		ct, err = tx.Exec(ctx, `
+			UPDATE turns
+			SET status = 'cancelled',
+				error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
+				error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
+				completed_at = COALESCE(completed_at, $1)
+			WHERE status IN ('running', 'queued')
+		`, now)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile running turns: %w", err)
+	}
+	stats.TurnsCancelled = ct.RowsAffected()
+
+	if scoped {
+		ct, err = tx.Exec(ctx, `
+			UPDATE threads
+			SET status = 'idle',
+				updated_at = $1
+			WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')
+				AND id = ANY($2)
+		`, now, threadIDs)
+	} else {
+		ct, err = tx.Exec(ctx, `
+			UPDATE threads
+			SET status = 'idle',
+				updated_at = $1
+			WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')
+		`, now)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile active threads: %w", err)
+	}
+	stats.ThreadsReset = ct.RowsAffected()
+
+	// Append an error note block for threads whose pending approval/question cannot survive a server restart.
+	for _, aw := range awaiting {
+		noteMsg := "Pending approval was cancelled because the server restarted."
+		if aw.status == string(protocol.ThreadStatusAwaitingQuestion) {
+			noteMsg = "Pending question was cancelled because the server restarted."
+		}
+		nextSeq := aw.lastSeq + 1
+		_, _ = tx.Exec(ctx, `UPDATE threads SET last_seq = $2, updated_at = $3 WHERE id = $1`, aw.id, nextSeq, now)
+		errBlk := protocol.ChatBlock{
+			ID:        "error-restart-" + uuid.NewString(),
+			ThreadID:  aw.id,
+			TurnID:    aw.lastTurnID,
+			Kind:      protocol.BlockKindError,
+			Seq:       nextSeq,
+			Code:      "server_restarted",
+			Message:   noteMsg,
+			CreatedAt: nowStr,
+			UpdatedAt: nowStr,
+		}
+		if payload, mErr := json.Marshal(errBlk); mErr == nil {
+			_, _ = tx.Exec(ctx, `
+				INSERT INTO thread_blocks (id, thread_id, turn_id, kind, seq, payload, created_at, updated_at)
+				VALUES ($1, $2, $3, 'error', $4, $5, $6, $6)
+			`, errBlk.ID, aw.id, nullableString(aw.lastTurnID), nextSeq, payload, now)
+		}
+	}
+
+	taskSQL := `
+		UPDATE thread_blocks
+		SET payload = jsonb_set(
+				jsonb_set(
+					jsonb_set(
+						jsonb_set(
+							CASE
+								WHEN payload ? 'task' THEN
+									jsonb_set(
+										jsonb_set(
+											jsonb_set(payload, '{task,status}', '"stopped"'::jsonb, true),
+											'{task,completedAt}', to_jsonb($2::text), true
+										),
+										'{task,liveActivity}', '""'::jsonb, true
+									)
+								ELSE payload
+							END,
+							'{status}', '"stopped"'::jsonb, true
+						),
+						'{completedAt}', to_jsonb($2::text), true
+					),
+					'{updatedAt}', to_jsonb($2::text), true
+				),
+				'{liveActivity}', '""'::jsonb, true
+			),
+			updated_at = $1
+		WHERE kind = 'task'
+			AND COALESCE(payload->'task'->>'status', payload->>'status', '') IN ('running', 'waiting')`
+	if scoped {
+		ct, err = tx.Exec(ctx, taskSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+	} else {
+		ct, err = tx.Exec(ctx, taskSQL, now, nowStr)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile running tasks: %w", err)
+	}
+	stats.TasksStopped = ct.RowsAffected()
+
+	toolSQL := `
+		UPDATE thread_blocks
+		SET payload = jsonb_set(
+				jsonb_set(
+					jsonb_set(payload, '{status}', '"cancelled"'::jsonb, true),
+					'{completedAt}', to_jsonb($2::text), true
+				),
+				'{updatedAt}', to_jsonb($2::text), true
+			),
+			updated_at = $1
+		WHERE kind = 'tool_call'
+			AND payload->>'status' = 'running'`
+	if scoped {
+		ct, err = tx.Exec(ctx, toolSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+	} else {
+		ct, err = tx.Exec(ctx, toolSQL, now, nowStr)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile running tool calls: %w", err)
+	}
+	stats.ToolCallsStopped = ct.RowsAffected()
+
+	approvalSQL := `
+		UPDATE thread_blocks
+		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"expired"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
+			updated_at = $1
+		WHERE kind = 'approval' AND payload->>'status' = 'pending'`
+	if scoped {
+		_, err = tx.Exec(ctx, approvalSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+	} else {
+		_, err = tx.Exec(ctx, approvalSQL, now, nowStr)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile pending approvals: %w", err)
+	}
+
+	questionSQL := `
+		UPDATE thread_blocks
+		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"skipped"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
+			updated_at = $1
+		WHERE kind = 'question' AND payload->>'status' = 'pending'`
+	if scoped {
+		_, err = tx.Exec(ctx, questionSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+	} else {
+		_, err = tx.Exec(ctx, questionSQL, now, nowStr)
+	}
+	if err != nil {
+		return stats, fmt.Errorf("reconcile pending questions: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return stats, fmt.Errorf("commit reconcile tx: %w", err)
+	}
+	return stats, nil
+}
+
+func (d *DB) UpdateThreadStatus(ctx context.Context, threadID string, status protocol.ThreadStatus) error {
+	now := time.Now().UTC()
+	ct, err := d.pool.Exec(ctx, `
+		UPDATE threads SET status = $2, last_activity_at = $3, updated_at = $3 WHERE id = $1
+	`, threadID, string(status), now)
+	if err != nil {
+		return fmt.Errorf("update thread status: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (d *DB) DeleteThread(ctx context.Context, id string) error {
+	ct, err := d.pool.Exec(ctx, `DELETE FROM threads WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete thread: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func hydrateThread(
+	t protocol.Thread,
+	projectID, createdBy, captainID *string,
+	harness, effort, status string,
+	rawLastUsage, rawAvatar []byte,
+	lastActivityAt, createdAt, updatedAt time.Time,
+) protocol.Thread {
+	t.ProjectID = derefString(projectID)
+	t.CreatedByUserID = derefString(createdBy)
+	t.CaptainID = derefString(captainID)
+	t.Harness = protocol.HarnessID(harness)
+	t.Effort = protocol.EffortLevel(effort)
+	t.Status = protocol.ThreadStatus(status)
+	if t.PermissionMode == "" {
+		t.PermissionMode = "bypassPermissions"
+	}
+	if t.TitleSource == "" {
+		t.TitleSource = "default"
+	}
+	if len(rawLastUsage) > 0 && string(rawLastUsage) != "null" {
+		var u protocol.TurnUsage
+		if json.Unmarshal(rawLastUsage, &u) == nil {
+			t.LastUsage = &u
+		}
+	}
+	if len(rawAvatar) > 0 && string(rawAvatar) != "null" {
+		var av protocol.CaptainAvatar
+		if json.Unmarshal(rawAvatar, &av) == nil {
+			t.CaptainAvatar = &av
+		}
+	}
+	t.LastActivityAt = formatTS(lastActivityAt)
+	t.CreatedAt = formatTS(createdAt)
+	t.UpdatedAt = formatTS(updatedAt)
+	return t
+}
+
+// --- Turns ---
+
+func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error) {
+	if turn.ID == "" {
+		turn.ID = uuid.NewString()
+	}
+	if turn.Status == "" {
+		turn.Status = protocol.TurnStatusQueued
+	}
+	if turn.Harness == "" {
+		turn.Harness = protocol.HarnessClaudeCode
+	}
+	attachments := turn.Attachments
+	if attachments == nil {
+		attachments = []protocol.TurnAttachment{}
+	}
+	attJSON, err := json.Marshal(attachments)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("marshal attachments: %w", err)
+	}
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("begin create turn tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := time.Now().UTC()
+	var turnIdx int
+	if turn.TurnIndex > 0 {
+		turnIdx = turn.TurnIndex
+	} else {
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(turn_index), 0) + 1 FROM turns WHERE thread_id = $1`, turn.ThreadID).Scan(&turnIdx); err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("next turn index: %w", err)
+		}
+	}
+
+	var userID *string
+	var rawAtt []byte
+	var harness, effort, status string
+	var startedAt time.Time
+	var completedAt *time.Time
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO turns (
+			id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id,
+			created_at, updated_at
+		)
+		VALUES (
+			$1, $2, $3, $4, $5, $6,
+			$7, $8, $9, $10, $11, $12,
+			$13, $14, $15, $16, NULL, NULL,
+			$17, $18,
+			$16, $16
+		)
+		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id
+	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
+		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
+		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE threads
+		SET last_turn_id = $2, message_count = message_count + 1, last_activity_at = $3, updated_at = $3
+		WHERE id = $1
+	`, turn.ThreadID, turn.ID, now); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("update thread for new turn: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("commit create turn tx: %w", err)
+	}
+
+	return hydrateTurn(turn, userID, rawAtt, harness, effort, status, startedAt, completedAt), nil
+}
+
+func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error) {
+	var turn protocol.TurnRecord
+	var userID *string
+	var rawAtt []byte
+	var harness, effort, status string
+	var startedAt time.Time
+	var completedAt *time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id
+		FROM turns WHERE id = $1
+	`, id).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, mapNotFound(err)
+	}
+	return hydrateTurn(turn, userID, rawAtt, harness, effort, status, startedAt, completedAt), nil
+}
+
+func (d *DB) ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRecord, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id
+		FROM turns WHERE thread_id = $1 ORDER BY turn_index ASC, created_at ASC
+	`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("list turns: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.TurnRecord, 0)
+	for rows.Next() {
+		var turn protocol.TurnRecord
+		var userID *string
+		var rawAtt []byte
+		var harness, effort, status string
+		var startedAt time.Time
+		var completedAt *time.Time
+		if err := rows.Scan(
+			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
+			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID,
+		); err != nil {
+			return nil, fmt.Errorf("scan turn: %w", err)
+		}
+		out = append(out, hydrateTurn(turn, userID, rawAtt, harness, effort, status, startedAt, completedAt))
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error) {
+	now := time.Now().UTC()
+	var completedAt *time.Time
+	if status == protocol.TurnStatusCompleted || status == protocol.TurnStatusFailed || status == protocol.TurnStatusCancelled {
+		completedAt = &now
+	}
+
+	var turn protocol.TurnRecord
+	var userID *string
+	var rawAtt []byte
+	var harness, effort, st string
+	var startedAt time.Time
+	var dbCompletedAt *time.Time
+
+	err := d.pool.QueryRow(ctx, `
+		UPDATE turns
+		SET status = $2,
+			error_code = $3,
+			error_message = $4,
+			completed_at = COALESCE($5, completed_at),
+			duration_ms = COALESCE($6, duration_ms),
+			updated_at = $7
+		WHERE id = $1
+		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
+			harness, model_key, route_id, effort, fast_mode, plan_mode,
+			status, error_code, error_message, started_at, completed_at, duration_ms,
+			harness_user_message_id, harness_assistant_message_id
+	`, turnID, string(status), errCode, errMsg, completedAt, durationMS, now).Scan(
+		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
+		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
+		&st, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &dbCompletedAt, &turn.DurationMS,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID,
+	)
+	if err != nil {
+		return protocol.TurnRecord{}, mapNotFound(err)
+	}
+	return hydrateTurn(turn, userID, rawAtt, harness, effort, st, startedAt, dbCompletedAt), nil
+}
+
+// UpdateTurnHarnessIDs records the harness-native user/assistant message UUIDs (or turn IDs) for rewind & file restore.
+func (d *DB) UpdateTurnHarnessIDs(ctx context.Context, turnID, userMsgID, assistantMsgID string) error {
+	if userMsgID == "" && assistantMsgID == "" {
+		return nil
+	}
+	now := time.Now().UTC()
+	_, err := d.pool.Exec(ctx, `
+		UPDATE turns
+		SET harness_user_message_id = CASE WHEN $2 <> '' THEN $2 ELSE harness_user_message_id END,
+			harness_assistant_message_id = CASE WHEN $3 <> '' THEN $3 ELSE harness_assistant_message_id END,
+			updated_at = $4
+		WHERE id = $1
+	`, turnID, userMsgID, assistantMsgID, now)
+	if err != nil {
+		return fmt.Errorf("update turn harness ids: %w", err)
+	}
+	return nil
+}
+
+func hydrateTurn(
+	turn protocol.TurnRecord,
+	userID *string,
+	rawAtt []byte,
+	harness, effort, status string,
+	startedAt time.Time,
+	completedAt *time.Time,
+) protocol.TurnRecord {
+	turn.UserID = derefString(userID)
+	turn.Harness = protocol.HarnessID(harness)
+	turn.Effort = protocol.EffortLevel(effort)
+	turn.Status = protocol.TurnStatus(status)
+	if len(rawAtt) > 0 {
+		var atts []protocol.TurnAttachment
+		if json.Unmarshal(rawAtt, &atts) == nil && len(atts) > 0 {
+			turn.Attachments = atts
+		}
+	}
+	turn.StartedAt = formatTS(startedAt)
+	turn.CompletedAt = formatOptionalTS(completedAt)
+	return turn
+}
+
+// --- Atomic Thread Events ---
+
+// AppendEvent atomically increments threads.last_seq inside a PostgreSQL transaction
+// and inserts the event into thread_events with UNIQUE (thread_id, seq).
+func (d *DB) AppendEvent(ctx context.Context, threadID, turnID, eventType string, payload any) (protocol.ThreadEventRecord, error) {
+	var rawPayload []byte
+	switch v := payload.(type) {
+	case nil:
+		rawPayload = []byte(`{}`)
+	case json.RawMessage:
+		if len(v) == 0 {
+			rawPayload = []byte(`{}`)
+		} else {
+			rawPayload = v
+		}
+	case []byte:
+		if len(v) == 0 {
+			rawPayload = []byte(`{}`)
+		} else {
+			rawPayload = v
+		}
+	default:
+		var err error
+		rawPayload, err = json.Marshal(v)
+		if err != nil {
+			return protocol.ThreadEventRecord{}, fmt.Errorf("marshal event payload: %w", err)
+		}
+	}
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.ThreadEventRecord{}, fmt.Errorf("begin append event tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := time.Now().UTC()
+	var seq int64
+	err = tx.QueryRow(ctx, `
+		UPDATE threads
+		SET last_seq = last_seq + 1, last_activity_at = $2, updated_at = $2
+		WHERE id = $1
+		RETURNING last_seq
+	`, threadID, now).Scan(&seq)
+	if err != nil {
+		return protocol.ThreadEventRecord{}, mapNotFound(err)
+	}
+
+	var createdAt time.Time
+	err = tx.QueryRow(ctx, `
+		INSERT INTO thread_events (thread_id, turn_id, seq, event_type, payload, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING created_at
+	`, threadID, nullableString(turnID), seq, eventType, rawPayload, now).Scan(&createdAt)
+	if err != nil {
+		return protocol.ThreadEventRecord{}, fmt.Errorf("insert thread event: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.ThreadEventRecord{}, fmt.Errorf("commit append event tx: %w", err)
+	}
+
+	return decodeThreadEvent(seq, threadID, turnID, eventType, createdAt, rawPayload), nil
+}
+
+// ListEventsAfterSeq returns ordered thread events strictly after afterSeq.
+func (d *DB) ListEventsAfterSeq(ctx context.Context, threadID string, afterSeq int64, limit int) ([]protocol.ThreadEventRecord, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT seq, thread_id, turn_id, event_type, payload, created_at
+		FROM thread_events
+		WHERE thread_id = $1 AND seq > $2
+		ORDER BY seq ASC
+		LIMIT $3
+	`, threadID, afterSeq, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list events after seq: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.ThreadEventRecord, 0)
+	for rows.Next() {
+		var seq int64
+		var tid, eventType string
+		var turnID *string
+		var rawPayload []byte
+		var createdAt time.Time
+		if err := rows.Scan(&seq, &tid, &turnID, &eventType, &rawPayload, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan thread event: %w", err)
+		}
+		out = append(out, decodeThreadEvent(seq, tid, derefString(turnID), eventType, createdAt, rawPayload))
+	}
+	return out, rows.Err()
+}
+
+func decodeThreadEvent(seq int64, threadID, turnID, eventType string, createdAt time.Time, rawPayload []byte) protocol.ThreadEventRecord {
+	var ev protocol.StreamEvent
+	_ = json.Unmarshal(rawPayload, &ev)
+	if ev.Type == "" {
+		ev.Type = eventType
+	}
+	if ev.TurnID == "" && turnID != "" {
+		ev.TurnID = turnID
+	}
+	return protocol.ThreadEventRecord{
+		ThreadID: threadID,
+		TurnID:   turnID,
+		Seq:      seq,
+		Type:     eventType,
+		TS:       formatTS(createdAt),
+		Event:    ev,
+		Raw:      json.RawMessage(append([]byte(nil), rawPayload...)),
+	}
+}
+
+// --- Thread Blocks ---
+
+func (d *DB) UpsertBlock(ctx context.Context, b protocol.ChatBlock) (protocol.ChatBlock, error) {
+	if b.ID == "" {
+		b.ID = uuid.NewString()
+	}
+	now := time.Now().UTC()
+	if b.CreatedAt == "" {
+		b.CreatedAt = formatTS(now)
+	}
+	b.UpdatedAt = formatTS(now)
+
+	payloadJSON, err := json.Marshal(b)
+	if err != nil {
+		return protocol.ChatBlock{}, fmt.Errorf("marshal chat block: %w", err)
+	}
+
+	var threadID string
+	var turnID *string
+	var kind string
+	var seq int64
+	var rawPayload []byte
+	var createdAt, updatedAt time.Time
+
+	err = d.pool.QueryRow(ctx, `
+		INSERT INTO thread_blocks (id, thread_id, turn_id, kind, seq, payload, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+		ON CONFLICT (id) DO UPDATE SET
+			turn_id = COALESCE(EXCLUDED.turn_id, thread_blocks.turn_id),
+			kind = EXCLUDED.kind,
+			seq = CASE WHEN EXCLUDED.seq > 0 THEN EXCLUDED.seq ELSE thread_blocks.seq END,
+			payload = EXCLUDED.payload,
+			updated_at = EXCLUDED.updated_at
+		RETURNING thread_id, turn_id, kind, seq, payload, created_at, updated_at
+	`, b.ID, b.ThreadID, nullableString(b.TurnID), string(b.Kind), b.Seq, payloadJSON, now).Scan(
+		&threadID, &turnID, &kind, &seq, &rawPayload, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.ChatBlock{}, fmt.Errorf("upsert block: %w", err)
+	}
+	return decodeChatBlock(b.ID, threadID, derefString(turnID), kind, seq, rawPayload, createdAt, updatedAt), nil
+}
+
+func (d *DB) ListBlocks(ctx context.Context, threadID string) ([]protocol.ChatBlock, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, thread_id, turn_id, kind, seq, payload, created_at, updated_at
+		FROM thread_blocks
+		WHERE thread_id = $1
+		ORDER BY seq ASC, created_at ASC
+	`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("list blocks: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]protocol.ChatBlock, 0)
+	for rows.Next() {
+		var id, tid, kind string
+		var turnID *string
+		var seq int64
+		var rawPayload []byte
+		var createdAt, updatedAt time.Time
+		if err := rows.Scan(&id, &tid, &turnID, &kind, &seq, &rawPayload, &createdAt, &updatedAt); err != nil {
+			return nil, fmt.Errorf("scan block: %w", err)
+		}
+		out = append(out, decodeChatBlock(id, tid, derefString(turnID), kind, seq, rawPayload, createdAt, updatedAt))
+	}
+	return out, rows.Err()
+}
+
+func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []byte, createdAt, updatedAt time.Time) protocol.ChatBlock {
+	var b protocol.ChatBlock
+	_ = json.Unmarshal(rawPayload, &b)
+	b.ID = id
+	b.ThreadID = threadID
+	if turnID != "" {
+		b.TurnID = turnID
+	}
+	b.Kind = protocol.BlockKind(kind)
+	b.Seq = seq
+	b.CreatedAt = formatTS(createdAt)
+	b.UpdatedAt = formatTS(updatedAt)
+	return b
+}
+
+// DeleteTurnsFrom removes turns (along with their blocks, events, and usage rows)
+// from fromTurnIndex onward inside a single transaction and reconciles thread counters.
+func (d *DB) DeleteTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int) error {
+	_, err := d.RewindTurnsFrom(ctx, threadID, fromTurnIndex, nil, nil)
+	return err
+}
+
+// RewindTurnsFrom removes turns (and their blocks, events, tasks, and usage) from fromTurnIndex onward,
+// reconciles thread counters, optionally updates harness_session_id / resume_session_at, and returns the removed turn IDs.
+func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int, nextSessionID, nextResumeAt *string) ([]string, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin rewind turns tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var lockedID, curSessionID, curResumeAt string
+	if err := tx.QueryRow(ctx, `SELECT id, harness_session_id, resume_session_at FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(&lockedID, &curSessionID, &curResumeAt); err != nil {
+		return nil, mapNotFound(err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id FROM turns
+		WHERE thread_id = $1 AND turn_index >= $2
+		ORDER BY turn_index ASC, created_at ASC
+	`, threadID, fromTurnIndex)
+	if err != nil {
+		return nil, fmt.Errorf("select turns to rewind: %w", err)
+	}
+	removedIDs := make([]string, 0)
+	for rows.Next() {
+		var tid string
+		if err := rows.Scan(&tid); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan removed turn id: %w", err)
+		}
+		removedIDs = append(removedIDs, tid)
+	}
+	rows.Close()
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM thread_blocks
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete thread blocks from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM thread_events
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete thread events from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM turn_usage
+		WHERE thread_id = $1
+			AND turn_id IN (SELECT id FROM turns WHERE thread_id = $1 AND turn_index >= $2)
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete turn usage from turn %d: %w", fromTurnIndex, err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM turns
+		WHERE thread_id = $1 AND turn_index >= $2
+	`, threadID, fromTurnIndex); err != nil {
+		return nil, fmt.Errorf("delete turns from %d: %w", fromTurnIndex, err)
+	}
+
+	// Reconcile thread counters (message_count, last_turn_id, total_cost_usd, last_usage).
+	// Keep threads.last_seq monotonically increasing so live WebSocket clients never see seq rollbacks.
+	var msgCount int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&msgCount); err != nil {
+		return nil, fmt.Errorf("count remaining turns: %w", err)
+	}
+
+	var lastTurnID string
+	_ = tx.QueryRow(ctx, `
+		SELECT id FROM turns
+		WHERE thread_id = $1
+		ORDER BY turn_index DESC, created_at DESC
+		LIMIT 1
+	`, threadID).Scan(&lastTurnID)
+
+	var totalCost float64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage WHERE thread_id = $1`, threadID).Scan(&totalCost); err != nil {
+		return nil, fmt.Errorf("sum remaining cost: %w", err)
+	}
+
+	var lastUsageBytes []byte
+	var lu protocol.TurnUsage
+	if err := tx.QueryRow(ctx, `
+		SELECT id, turn_id, thread_id, provider, model_key,
+			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_window
+		FROM turn_usage
+		WHERE thread_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, threadID).Scan(
+		&lu.ID, &lu.TurnID, &lu.ThreadID, &lu.Provider, &lu.ModelKey,
+		&lu.InputTokens, &lu.OutputTokens, &lu.CacheReadTokens, &lu.CacheWriteTokens,
+		&lu.ReasoningTokens, &lu.TotalTokens, &lu.CostUSD, &lu.ContextUsedPercent, &lu.ContextWindow,
+	); err == nil {
+		lastUsageBytes, _ = json.Marshal(lu)
+	}
+
+	effSessionID := curSessionID
+	if nextSessionID != nil {
+		effSessionID = *nextSessionID
+	}
+	effResumeAt := curResumeAt
+	if nextResumeAt != nil {
+		effResumeAt = *nextResumeAt
+	}
+
+	now := time.Now().UTC()
+	var lastUsageArg any
+	if len(lastUsageBytes) > 0 {
+		lastUsageArg = lastUsageBytes
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE threads
+		SET message_count = $2,
+			last_turn_id = $3,
+			total_cost_usd = $4,
+			last_usage = $5,
+			harness_session_id = $6,
+			resume_session_at = $7,
+			status = 'idle',
+			last_activity_at = $8,
+			updated_at = $8
+		WHERE id = $1
+	`, threadID, msgCount, lastTurnID, totalCost, lastUsageArg, effSessionID, effResumeAt, now); err != nil {
+		return nil, fmt.Errorf("reconcile thread after turn rewind: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit rewind turns tx: %w", err)
+	}
+	return removedIDs, nil
+}
+
+// GetThreadDetail hydrates a thread alongside its turns (with attached usage & steers) and blocks.
+func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.ThreadDetail, error) {
+	thread, err := d.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.ThreadDetail{}, err
+	}
+	turns, err := d.ListTurns(ctx, threadID)
+	if err != nil {
+		return protocol.ThreadDetail{}, err
+	}
+	usages, err := d.ListTurnUsage(ctx, threadID)
+	if err != nil {
+		return protocol.ThreadDetail{}, err
+	}
+	usageByTurn := make(map[string]*protocol.TurnUsage, len(usages))
+	for i := range usages {
+		u := usages[i]
+		usageByTurn[u.TurnID] = &u
+	}
+	steerEvents, _ := d.listTurnSteerEvents(ctx, threadID)
+	steersByTurn := make(map[string][]string)
+	for _, se := range steerEvents {
+		steersByTurn[se.turnID] = append(steersByTurn[se.turnID], se.text)
+	}
+	for i := range turns {
+		if u, ok := usageByTurn[turns[i].ID]; ok {
+			turns[i].Usage = u
+		}
+		if steers, ok := steersByTurn[turns[i].ID]; ok && len(steers) > 0 {
+			turns[i].Steers = steers
+		}
+	}
+
+	blocks, err := d.ListBlocks(ctx, threadID)
+	if err != nil {
+		return protocol.ThreadDetail{}, err
+	}
+
+	// Synthesize chronological steer blocks for legacy turns where turn_steered
+	// was logged in thread_events before normalizer persisted BlockKindSteer rows.
+	if len(steerEvents) > 0 {
+		existingSteerSeq := make(map[int64]bool)
+		existingSteerID := make(map[string]bool)
+		for _, b := range blocks {
+			if b.Kind == protocol.BlockKindSteer {
+				existingSteerSeq[b.Seq] = true
+				if b.SteerID != "" {
+					existingSteerID[b.SteerID] = true
+				}
+			}
+		}
+		added := false
+		for _, se := range steerEvents {
+			if existingSteerSeq[se.seq] || (se.steerID != "" && existingSteerID[se.steerID]) {
+				continue
+			}
+			id := fmt.Sprintf("steer-%s-%d", se.turnID, se.seq)
+			if se.steerID != "" {
+				id = "steer-" + se.steerID
+			}
+			blocks = append(blocks, protocol.ChatBlock{
+				ID:        id,
+				ThreadID:  threadID,
+				TurnID:    se.turnID,
+				Kind:      protocol.BlockKindSteer,
+				Seq:       se.seq,
+				SteerID:   se.steerID,
+				Text:      se.text,
+				SteerText: se.text,
+				CreatedAt: se.createdAt,
+				UpdatedAt: se.createdAt,
+			})
+			added = true
+		}
+		if added {
+			sort.SliceStable(blocks, func(i, j int) bool {
+				return blocks[i].Seq < blocks[j].Seq
+			})
+		}
+	}
+
+	var tasks []protocol.BackgroundTask
+	for _, b := range blocks {
+		if b.Kind == protocol.BlockKindTask && b.Task != nil {
+			tasks = append(tasks, *b.Task)
+		}
+	}
+	return protocol.ThreadDetail{
+		Thread:    thread,
+		Turns:     turns,
+		Blocks:    blocks,
+		Tasks:     tasks,
+		LatestSeq: thread.LastSeq,
+	}, nil
+}
+
+type turnSteerEvent struct {
+	seq       int64
+	turnID    string
+	steerID   string
+	text      string
+	createdAt string
+}
+
+func (d *DB) listTurnSteerEvents(ctx context.Context, threadID string) ([]turnSteerEvent, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT seq, turn_id, payload, created_at
+		FROM thread_events
+		WHERE thread_id = $1 AND event_type = 'turn_steered' AND turn_id IS NOT NULL
+		ORDER BY seq ASC
+	`, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []turnSteerEvent
+	for rows.Next() {
+		var seq int64
+		var turnID string
+		var rawPayload []byte
+		var createdAt time.Time
+		if err := rows.Scan(&seq, &turnID, &rawPayload, &createdAt); err != nil {
+			return nil, err
+		}
+		var ev struct {
+			SteerID   string `json:"steerId"`
+			Text      string `json:"text"`
+			SteerText string `json:"steerText"`
+		}
+		if json.Unmarshal(rawPayload, &ev) == nil {
+			txt := strings.TrimSpace(ev.SteerText)
+			if txt == "" {
+				txt = strings.TrimSpace(ev.Text)
+			}
+			if txt != "" {
+				out = append(out, turnSteerEvent{
+					seq:       seq,
+					turnID:    turnID,
+					steerID:   strings.TrimSpace(ev.SteerID),
+					text:      txt,
+					createdAt: createdAt.UTC().Format(time.RFC3339Nano),
+				})
+			}
+		}
+	}
+	return out, rows.Err()
+}

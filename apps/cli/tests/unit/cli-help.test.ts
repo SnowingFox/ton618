@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'bun:test';
+import { buildCli, runCli } from '../../src/cli/app';
+import { renderHelp, renderTree } from '../../src/cli/help';
+import { createTonCommandRuntime } from '../../src/runtime';
+import { BANNER_LINES, renderLogo } from '../../src/ui/banner';
+import { padVisible, stripAnsi, truncate, visibleLength } from '../../src/ui/format';
+import { createTestRuntime } from './helpers';
+
+describe('help & banner rendering', () => {
+  test('renders 6-line TON 618 ASCII banner', () => {
+    expect(BANNER_LINES).toHaveLength(6);
+    const logo = renderLogo();
+    expect(stripAnsi(logo).split('\n')).toHaveLength(6);
+  });
+
+  test('--help prints once without duplication', async () => {
+    const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    const code = await runCli(['node', 'ton', '--help'], '/repo', runtime);
+    expect(code).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain.match(/Usage:/g)?.length).toBe(1);
+    expect(plain).toContain('fleet');
+    expect(plain).toContain('threads list');
+    expect(plain).toContain('captains crew');
+  });
+
+  test('renders command tree with --tree and `help --tree`', async () => {
+    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const tree = stripAnsi(renderTree(cli));
+    expect(tree).toContain('├── status');
+    expect(tree).toContain('├── threads show');
+    expect(tree).toContain('└── mcp');
+
+    const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    const code = await runCli(['node', 'ton', 'help', '--tree'], '/repo', runtime);
+    expect(code).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('├── fleet');
+  });
+
+  test('renders detailed command group help via `ton help <group>` and `-h`', async () => {
+    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const threadsHelp = stripAnsi(renderHelp(cli, 'threads'));
+    expect(threadsHelp).toContain('ton threads');
+    expect(threadsHelp).toContain('threads approve');
+    expect(threadsHelp).toContain('threads watch');
+    expect(threadsHelp).toContain('Aliases: "thread", "th"');
+
+    const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    const code = await runCli(['node', 'ton', 'captains', '-h'], '/repo', runtime);
+    expect(code).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('ton captains');
+    expect(stripAnsi(output.stdout)).toContain('captains recruit');
+  });
+
+  test('handles CJK display widths in visibleLength, padVisible, and truncate', () => {
+    expect(visibleLength('abc')).toBe(3);
+    expect(visibleLength('中文')).toBe(4);
+    expect(visibleLength('a中b')).toBe(4);
+    expect(visibleLength(padVisible('中文', 6))).toBe(6);
+    expect(visibleLength(truncate('顺便给我们做一个更新检测测试', 10))).toBeLessThanOrEqual(10);
+    expect(truncate('顺便给我们做一个更新检测测试', 10).endsWith('…')).toBe(true);
+  });
+});

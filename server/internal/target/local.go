@@ -1,0 +1,266 @@
+package target
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// LocalTarget executes commands directly on the local host OS.
+type LocalTarget struct {
+	WorkDir      string
+	WorktreeRoot string
+	BaseEnv      map[string]string
+}
+
+// NewLocalTarget constructs a LocalTarget with the given default workdir and worktree root.
+func NewLocalTarget(workDir, worktreeRoot string, baseEnv map[string]string) *LocalTarget {
+	return &LocalTarget{
+		WorkDir:      workDir,
+		WorktreeRoot: worktreeRoot,
+		BaseEnv:      baseEnv,
+	}
+}
+
+func (l *LocalTarget) Kind() string {
+	return string(protocol.TargetKindLocal)
+}
+
+func (l *LocalTarget) CheckHealth(ctx context.Context) HealthStatus {
+	start := time.Now()
+	if l.WorkDir != "" {
+		if st, err := os.Stat(l.WorkDir); err != nil || !st.IsDir() {
+			return HealthStatus{
+				Healthy:   false,
+				LatencyMS: time.Since(start).Milliseconds(),
+				Message:   fmt.Sprintf("workDir unavailable: %s", l.WorkDir),
+				CheckedAt: time.Now().UTC(),
+			}
+		}
+	}
+	return HealthStatus{
+		Healthy:   true,
+		LatencyMS: time.Since(start).Milliseconds(),
+		Message:   "local host ready",
+		CheckedAt: time.Now().UTC(),
+	}
+}
+
+// AugmentedPath prepends standard CLI install locations ($HOME/.local/bin, $HOME/.bun/bin,
+// $HOME/.claude/local, /opt/homebrew/bin, /usr/local/bin) without duplicating entries.
+func AugmentedPath(basePath string) string {
+	home, _ := os.UserHomeDir()
+	var extras []string
+	if home != "" {
+		extras = append(extras,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".bun", "bin"),
+			filepath.Join(home, ".claude", "local"),
+		)
+	}
+	extras = append(extras, "/opt/homebrew/bin", "/usr/local/bin")
+
+	existing := filepath.SplitList(basePath)
+	seen := make(map[string]bool, len(extras)+len(existing))
+	out := make([]string, 0, len(extras)+len(existing))
+
+	for _, dir := range append(extras, existing...) {
+		if dir == "" || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	return strings.Join(out, string(os.PathListSeparator))
+}
+
+func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
+	envMap := make(map[string]string)
+	for _, entry := range os.Environ() {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			envMap[k] = v
+		}
+	}
+	envMap["PATH"] = AugmentedPath(envMap["PATH"])
+	for k, v := range l.BaseEnv {
+		envMap[k] = v
+	}
+	for k, v := range overrides {
+		envMap[k] = v
+	}
+	out := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func (l *LocalTarget) resolveCwd(reqCwd string) string {
+	if strings.TrimSpace(reqCwd) != "" {
+		return reqCwd
+	}
+	return l.WorkDir
+}
+
+func (l *LocalTarget) buildCmd(req ExecRequest) *exec.Cmd {
+	var cmd *exec.Cmd
+	if req.Shell {
+		cmd = exec.Command("sh", "-c", req.Command)
+	} else {
+		cmd = exec.Command(req.Command, req.Args...)
+	}
+	if cwd := l.resolveCwd(req.Cwd); cwd != "" {
+		cmd.Dir = cwd
+	}
+	cmd.Env = l.buildEnv(req.Env)
+	ConfigureProcessGroup(cmd)
+	return cmd
+}
+
+func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResult, error) {
+	if req.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
+		defer cancel()
+	}
+
+	start := time.Now()
+	cmd := l.buildCmd(req)
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if len(req.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(req.Stdin)
+	}
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start local command %q: %w", req.Command, err)
+	}
+
+	done := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		_ = GracefulKillCmd(cmd, done, DefaultGracePeriod)
+		<-done
+		return &ExecResult{
+			Stdout:   stdout.String(),
+			Stderr:   stderr.String(),
+			ExitCode: extractExitCode(waitErr),
+			Duration: time.Since(start),
+		}, ctx.Err()
+	}
+
+	return &ExecResult{
+		Stdout:   stdout.String(),
+		Stderr:   stderr.String(),
+		ExitCode: extractExitCode(waitErr),
+		Duration: time.Since(start),
+	}, nil
+}
+
+func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamProcess, error) {
+	cmd := l.buildCmd(req)
+	return startStreamingCmd(ctx, cmd)
+}
+
+func (l *LocalTarget) ProbeHarnesses(ctx context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {
+	return ProbeHarnessesViaExec(ctx, l.ExecOnce)
+}
+
+func (l *LocalTarget) ListFiles(ctx context.Context, cwd, query string, limit int) ([]string, error) {
+	dir := l.resolveCwd(cwd)
+	if dir == "" {
+		dir = "."
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+
+	// Prefer rg --files or git ls-files via ExecOnce, fall back to native WalkDir.
+	files, err := ListFilesViaExec(ctx, l.ExecOnce, dir, query, limit)
+	if err == nil && len(files) > 0 {
+		return files, nil
+	}
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]string, 0, min(limit, 128))
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if name == ".git" || name == "node_modules" || name == "vendor" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, p)
+		if relErr != nil {
+			rel = p
+		}
+		rel = filepath.ToSlash(rel)
+		if q != "" && !strings.Contains(strings.ToLower(rel), q) {
+			return nil
+		}
+		out = append(out, rel)
+		if len(out) >= limit {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return out, nil
+}
+
+func (l *LocalTarget) ListDirs(ctx context.Context, query string, limit int) ([]protocol.DirEntry, error) {
+	return ListDirsViaExec(ctx, l.ExecOnce, query, limit)
+}
+
+func (l *LocalTarget) ListBranches(ctx context.Context, cwd string) (*protocol.BranchList, error) {
+	return ListBranchesViaExec(ctx, l.ExecOnce, l.resolveCwd(cwd))
+}
+
+func (l *LocalTarget) GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error) {
+	return GitStatusAndDiffViaExec(ctx, l.ExecOnce, l.resolveCwd(cwd))
+}
+
+func (l *LocalTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
+	root := l.WorktreeRoot
+	if root == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			root = filepath.Join(home, ".ton618", "worktrees")
+		}
+	}
+	return EnsureWorktreeViaExec(ctx, l.ExecOnce, root, repoPath, branch)
+}
+
+func extractExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
+}

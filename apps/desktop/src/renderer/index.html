@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TON 618</title>
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem("ton618.theme");
+          var parsed = raw ? JSON.parse(raw) : null;
+          var state = parsed && typeof parsed === "object" ? parsed.state || parsed : null;
+          var mode = state && state.mode ? state.mode : "system";
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved =
+            mode === "light" || mode === "dark"
+              ? mode
+              : prefersDark
+                ? "dark"
+                : "light";
+          var root = document.documentElement;
+          root.classList.toggle("dark", resolved === "dark");
+          root.style.colorScheme = resolved;
+          var validThemes = {
+            slate: 1, terracotta: 1, cobalt: 1, emerald: 1, crimson: 1,
+            amber: 1, violet: 1, oled: 1, catppuccin: 1, everforest: 1, gruvbox: 1
+          };
+          var colorTheme = state && typeof state.colorTheme === "string" ? state.colorTheme : "";
+          if (colorTheme && validThemes[colorTheme]) {
+            root.setAttribute("data-color-theme", colorTheme);
+          } else {
+            root.removeAttribute("data-color-theme");
+          }
+          if (state && state.diffColors === "blue-orange") {
+            root.setAttribute("data-diff-colors", "blue-orange");
+          }
+          if (state && state.bgEffect) {
+            root.setAttribute("data-bg-effect", String(state.bgEffect));
+          }
+          if (state && typeof state.codeFontSize === "number") {
+            var clamped = Math.min(16, Math.max(11, Math.round(state.codeFontSize)));
+            root.style.setProperty("--code-font-size", clamped + "px");
+          }
+        } catch (_e) {
+          // Ignore storage access errors during pre-hydration.
+        }
+      })();
+    </script>
+  </head>
+  <body class="h-full overflow-hidden antialiased font-sans">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

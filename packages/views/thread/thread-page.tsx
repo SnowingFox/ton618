@@ -1,0 +1,1304 @@
+import * as React from "react";
+import { useParams } from "react-router-dom";
+import {
+  ArrowDown,
+  Check,
+  Container,
+  FileDiff,
+  FileText,
+  GitBranch,
+  HelpCircle,
+  Laptop,
+  Pencil,
+  Server,
+  ShieldAlert,
+  X,
+} from "lucide-react";
+import {
+  useAskBtw,
+  useCancelSteer,
+  useCancelTurn,
+  useCompactThread,
+  useComposerStore,
+  useSendTurn,
+  useShellStore,
+  useSteerTurn,
+  useTargetGit,
+  useTargets,
+  useThreadStream,
+  useUpdateThread,
+  type ApprovalBlock,
+  type ExecutionTarget,
+  type ModelCatalogEntry,
+  type PermissionMode,
+  type QuestionBlock,
+  type TurnAttachment,
+} from "@ton618/core";
+import {
+  ErrorBoundary,
+  HarnessLogo,
+  NumberRoll,
+  Skeleton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { getEffortShortLabel, getThreadStatusMeta } from "../common/format";
+import { ComposerCard } from "../composer/composer-card";
+import { TopBar } from "../shell/topbar";
+import {
+  ActivityPanel,
+  ActivityPills,
+  DOCK_PILL_CLASS,
+  summarizeActivity,
+  type ActivityTab,
+} from "./activity-tray";
+import { ApprovalTray } from "./approval-tray";
+import type { BtwEntry } from "./btw-panel";
+import { GitDiffDrawer } from "./git-diff-drawer";
+import { PlanTray } from "./plan-tray";
+import { QuestionTray, useQuestionComposerRouting } from "./question-tray";
+import {
+  STEER_ROW_EXIT_MS,
+  STEER_ROW_MIN_VISIBLE_MS,
+  SteerQueue,
+  acknowledgeSteers,
+  findUndeliveredSteers,
+  type QueuedSteer,
+} from "./steer-queue";
+import { SubagentSideView } from "./subagent-side-view";
+import { TranscriptList } from "./transcript-list";
+import { collectThreadTasks } from "./transcript-model";
+import { useThreadLayout } from "./use-thread-layout";
+
+function errorCode(err: unknown): string | undefined {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
+function newQueueId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function TargetMiniIcon({
+  kind,
+}: {
+  kind: ExecutionTarget["kind"];
+}): React.JSX.Element {
+  switch (kind) {
+    case "ssh":
+      return <Server className="size-3 text-muted-foreground-1" />;
+    case "docker":
+      return <Container className="size-3 text-muted-foreground-1" />;
+    case "local":
+    default:
+      return <Laptop className="size-3 text-muted-foreground-1" />;
+  }
+}
+
+export function ThreadPage(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  const { detail, stream, wsStatus, isLoading, error } =
+    useThreadStream(threadId);
+  const targetsQuery = useTargets();
+
+  const updateThread = useUpdateThread();
+  const sendTurn = useSendTurn();
+  const cancelTurn = useCancelTurn();
+  const steerTurn = useSteerTurn();
+  const cancelSteer = useCancelSteer();
+  const compactThread = useCompactThread();
+  const askBtw = useAskBtw();
+
+  const diffDrawerOpen = useShellStore((s) => s.diffDrawerOpen);
+  const setDiffDrawerOpen = useShellStore((s) => s.setDiffDrawerOpen);
+  const rightPanel = useShellStore((s) => s.rightPanel);
+  const openRightPanel = useShellStore((s) => s.openRightPanel);
+  const closeRightPanel = useShellStore((s) => s.closeRightPanel);
+
+  // Side views dock beside the transcript, slide over it, or go full screen on phones
+  const threadLayout = useThreadLayout();
+
+  const draft = useComposerStore((s) =>
+    threadId ? (s.draftsByThread[threadId] ?? "") : "",
+  );
+  const setDraft = useComposerStore((s) => s.setDraft);
+  const clearDraft = useComposerStore((s) => s.clearDraft);
+  const harness = useComposerStore((s) => s.harness);
+  const setHarness = useComposerStore((s) => s.setHarness);
+  const modelKey = useComposerStore((s) => s.modelKey);
+  const routeId = useComposerStore((s) => s.routeId);
+  const setModel = useComposerStore((s) => s.setModel);
+  const effort = useComposerStore((s) => s.effort);
+  const setEffort = useComposerStore((s) => s.setEffort);
+  const fastMode = useComposerStore((s) => s.fastMode);
+  const setFastMode = useComposerStore((s) => s.setFastMode);
+  const planMode = useComposerStore((s) => s.planMode);
+  const setPlanMode = useComposerStore((s) => s.setPlanMode);
+  const permissionMode = useComposerStore((s) => s.permissionMode);
+  const setPermissionMode = useComposerStore((s) => s.setPermissionMode);
+  const attachments = useComposerStore((s) => s.attachments);
+  const addAttachment = useComposerStore((s) => s.addAttachment);
+  const removeAttachment = useComposerStore((s) => s.removeAttachment);
+  const clearAttachments = useComposerStore((s) => s.clearAttachments);
+
+  const [editingTitle, setEditingTitle] = React.useState(false);
+  const [titleInput, setTitleInput] = React.useState("");
+  const [focusedDiffFile, setFocusedDiffFile] = React.useState<string | null>(
+    null,
+  );
+  const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
+  const scrollToBottomRef = React.useRef<
+    ((behavior?: ScrollBehavior) => void) | null
+  >(null);
+
+  // Per-item minimized tracking so new plans/questions/approvals always pop open cleanly
+  const [minimizedPlanId, setMinimizedPlanId] = React.useState<string | null>(
+    null,
+  );
+  const [minimizedQuestionId, setMinimizedQuestionId] = React.useState<
+    string | null
+  >(null);
+  const [minimizedApprovalId, setMinimizedApprovalId] = React.useState<
+    string | null
+  >(null);
+
+  const thread = detail?.thread;
+  const targets = targetsQuery.data ?? [];
+  const target = React.useMemo(
+    () => targets.find((t) => t.id === thread?.targetId),
+    [targets, thread?.targetId],
+  );
+
+  const gitQuery = useTargetGit(thread?.targetId, thread?.cwd, {
+    enabled: Boolean(thread?.targetId && thread?.cwd),
+  });
+
+  // Sync composer state whenever switching to a different thread
+  const lastSyncedThreadRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!thread || lastSyncedThreadRef.current === thread.id) return;
+    lastSyncedThreadRef.current = thread.id;
+    useComposerStore.getState().applyFromThread(thread);
+  }, [thread]);
+
+  // Pending interactive trays from live stream
+  const pendingApprovals = React.useMemo<ApprovalBlock[]>(() => {
+    if (!stream) return [];
+    return Object.values(stream.pendingApprovals).sort((a, b) => a.seq - b.seq);
+  }, [stream]);
+
+  const pendingQuestions = React.useMemo<QuestionBlock[]>(() => {
+    if (!stream) return [];
+    return Object.values(stream.pendingQuestions).sort((a, b) => a.seq - b.seq);
+  }, [stream]);
+
+  const activeApproval = pendingApprovals[0] ?? null;
+  const activeQuestion = pendingQuestions[0] ?? null;
+  const activePlan =
+    stream?.pendingPlan && stream.pendingPlan.status === "proposed"
+      ? stream.pendingPlan
+      : null;
+
+  const approvalMinimized = Boolean(
+    activeApproval && minimizedApprovalId === activeApproval.approvalId,
+  );
+  const questionMinimized = Boolean(
+    activeQuestion && minimizedQuestionId === activeQuestion.questionId,
+  );
+  const planMinimized = Boolean(
+    activePlan && minimizedPlanId === activePlan.planId,
+  );
+
+  // Priority stack above composer: ApprovalTray > QuestionTray > PlanTray
+  const activeTrayKind: "approval" | "question" | "plan" | null =
+    activeApproval && !approvalMinimized
+      ? "approval"
+      : activeQuestion && !questionMinimized
+        ? "question"
+        : activePlan && !planMinimized
+          ? "plan"
+          : null;
+
+  // A turn that still looks running while the server explicitly says no live turn
+  // exists AND the WS stream has gone quiet for 20s is stale: settle its UI.
+  // Never mark stale while `detail.liveActive` is true or events are arriving.
+  const rawActiveTurnId = stream?.activeTurnId ?? null;
+  const lastSeq = stream?.lastAppliedSeq ?? 0;
+  const serverConfirmsLive =
+    Boolean(detail?.liveActive) &&
+    (!detail?.activeTurnId || detail.activeTurnId === rawActiveTurnId);
+  const serverSaysIdle =
+    !serverConfirmsLive &&
+    (thread?.status === "idle" || thread?.status === "error");
+  const [staleTurnId, setStaleTurnId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!rawActiveTurnId || !serverSaysIdle) {
+      setStaleTurnId(null);
+      return;
+    }
+    setStaleTurnId(null);
+    const timer = window.setTimeout(() => setStaleTurnId(rawActiveTurnId), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [rawActiveTurnId, serverSaysIdle, lastSeq]);
+  const turnIsStale =
+    rawActiveTurnId !== null && staleTurnId === rawActiveTurnId && serverSaysIdle;
+  const activeTurnId = turnIsStale ? null : rawActiveTurnId;
+
+  const effectiveStatus = turnIsStale
+    ? (thread?.status ?? "idle")
+    : serverConfirmsLive
+      ? stream?.status && stream.status !== "idle"
+        ? stream.status
+        : "running"
+      : (stream?.status ?? thread?.status ?? "idle");
+  const isStreaming =
+    !turnIsStale &&
+    (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive);
+  const statusMeta = getThreadStatusMeta(effectiveStatus);
+
+  // Background work (subagents / shells / monitors) for the tray + side view
+  const threadTasks = React.useMemo(
+    () => collectThreadTasks(stream, Date.now(), turnIsStale ? rawActiveTurnId : null),
+    [stream, turnIsStale, rawActiveTurnId],
+  );
+  const activitySummary = React.useMemo(
+    () => summarizeActivity(threadTasks),
+    [threadTasks],
+  );
+  const subagentPanel =
+    rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
+      ? rightPanel
+      : null;
+  const activityTab: ActivityTab | null =
+    rightPanel?.kind === "tasks" && rightPanel.threadId === threadId
+      ? rightPanel.tab
+      : null;
+  const handleActivityTabChange = React.useCallback(
+    (tab: ActivityTab | null) => {
+      if (!threadId) return;
+      if (tab) openRightPanel({ kind: "tasks", threadId, tab });
+      else closeRightPanel();
+    },
+    [threadId, openRightPanel, closeRightPanel],
+  );
+
+  // Close a panel left open for another thread
+  React.useEffect(() => {
+    const panel = useShellStore.getState().rightPanel;
+    if (panel && panel.threadId !== threadId) {
+      useShellStore.getState().closeRightPanel();
+    }
+  }, [threadId]);
+
+  // Messages sent while the agent runs ("Steering…" rows above the composer)
+  const [steerQueue, setSteerQueue] = React.useState<QueuedSteer[]>([]);
+  const [pendingInterrupt, setPendingInterrupt] = React.useState<{
+    text: string;
+    attachments?: TurnAttachment[];
+  } | null>(null);
+  const [btwEntries, setBtwEntries] = React.useState<BtwEntry[]>([]);
+  React.useEffect(() => {
+    setSteerQueue([]);
+    setPendingInterrupt(null);
+    setBtwEntries([]);
+  }, [threadId]);
+
+  const activityVisible =
+    activityTab !== null &&
+    (activitySummary.subagents.length > 0 ||
+      activitySummary.shells.length > 0 ||
+      btwEntries.length > 0);
+
+  const questionRouting = useQuestionComposerRouting(
+    threadId,
+    activeTrayKind === "question" ? activeQuestion : null,
+    thread?.harness,
+  );
+
+  const startTitleEdit = () => {
+    if (!thread) return;
+    setTitleInput(thread.title);
+    setEditingTitle(true);
+  };
+
+  const commitTitleEdit = () => {
+    if (!thread) {
+      setEditingTitle(false);
+      return;
+    }
+    const next = titleInput.trim();
+    setEditingTitle(false);
+    if (!next || next === thread.title) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { title: next } },
+      { onError: (err) => toast.error(err.message) },
+    );
+  };
+
+  const handleSelectModel = (entry: ModelCatalogEntry) => {
+    setModel(entry.key, entry.routeId);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { modelKey: entry.key, routeId: entry.routeId },
+      });
+    }
+  };
+
+  const handleHarnessChange = (nextHarness: typeof harness) => {
+    setHarness(nextHarness);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { harness: nextHarness },
+      });
+    }
+  };
+
+  const handleEffortChange = (nextEffort: typeof effort) => {
+    setEffort(nextEffort);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { effort: nextEffort },
+      });
+    }
+  };
+
+  const handlePlanModeChange = (nextPlanMode: boolean) => {
+    setPlanMode(nextPlanMode);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { planMode: nextPlanMode },
+      });
+    }
+  };
+
+  const handlePermissionModeChange = (nextMode: PermissionMode) => {
+    setPermissionMode(nextMode);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { permissionMode: nextMode },
+      });
+    }
+  };
+
+  /** Put text (and images) back into the composer without losing a current draft. */
+  const restoreToComposer = React.useCallback(
+    (text: string, restoredAttachments?: TurnAttachment[]) => {
+      if (!threadId) return;
+      const composer = useComposerStore.getState();
+      const current = (composer.draftsByThread[threadId] ?? "").trim();
+      setDraft(threadId, current ? `${text}\n\n${current}` : text);
+      if (restoredAttachments && restoredAttachments.length > 0) {
+        const existing = composer.attachments.filter(
+          (a) => !restoredAttachments.some((r) => r.id === a.id),
+        );
+        composer.setAttachments([...restoredAttachments, ...existing]);
+      }
+    },
+    [threadId, setDraft],
+  );
+
+  const sendMessage = React.useCallback(
+    (
+      text: string,
+      options: {
+        fromComposer: boolean;
+        attempt?: number;
+        /** For messages that left the composer earlier (queued steers). */
+        attachments?: TurnAttachment[];
+      } = {
+        fromComposer: true,
+      },
+    ) => {
+      if (!threadId) return;
+      const attempt = options.attempt ?? 0;
+      const composer = useComposerStore.getState();
+      const outgoingAttachments = options.fromComposer
+        ? composer.attachments
+        : (options.attachments ?? []);
+      sendTurn.mutate(
+        {
+          threadId,
+          input: {
+            message: text,
+            attachments:
+              outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+            harness: composer.harness,
+            modelKey: composer.modelKey,
+            routeId: composer.routeId,
+            effort: composer.effort,
+            fastMode: composer.fastMode,
+            planMode: composer.planMode,
+            permissionMode: composer.permissionMode,
+          },
+        },
+        {
+          onSuccess: () => {
+            if (options.fromComposer) {
+              clearDraft(threadId);
+              clearAttachments();
+            }
+          },
+          onError: (err) => {
+            // The cancelled turn may still be settling server-side; retry briefly.
+            if (errorCode(err) === "turn_already_active" && attempt < 4) {
+              window.setTimeout(
+                () => sendMessage(text, { ...options, attempt: attempt + 1 }),
+                500 * (attempt + 1),
+              );
+              return;
+            }
+            if (!options.fromComposer) {
+              restoreToComposer(text, options.attachments);
+            }
+            toast.error(err.message);
+          },
+        },
+      );
+    },
+    [threadId, sendTurn, clearDraft, clearAttachments, restoreToComposer],
+  );
+
+  const handleSend = (text: string) => {
+    if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+      if (threadId) clearDraft(threadId);
+      return;
+    }
+    sendMessage(text, { fromComposer: true });
+  };
+
+  const updateQueued = React.useCallback(
+    (id: string, patch: Partial<QueuedSteer>) =>
+      setSteerQueue((queue) =>
+        queue.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      ),
+    [],
+  );
+  /** Start a row's exit animation; the cleanup effect below removes it. */
+  const dismissQueued = React.useCallback(
+    (id: string) => updateQueued(id, { acknowledgedAt: Date.now(), busy: false }),
+    [updateQueued],
+  );
+
+  const handleSteer = (text: string) => {
+    if (!threadId) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (questionRouting.answerAsOther && questionRouting.submitText(trimmed)) {
+      clearDraft(threadId);
+      return;
+    }
+    const composer = useComposerStore.getState();
+    const steerAttachments =
+      composer.attachments.length > 0 ? [...composer.attachments] : undefined;
+    const turnId = activeTurnId;
+    const baseline = turnId
+      ? (stream?.turnsById[turnId]?.steers ?? []).filter(
+          (s) => s.trim() === trimmed,
+        ).length
+      : 0;
+    const id = newQueueId();
+    setSteerQueue((queue) => [
+      ...queue,
+      {
+        id,
+        text: trimmed,
+        attachments: steerAttachments,
+        turnId,
+        baseline,
+        status: "sending",
+        createdAt: Date.now(),
+      },
+    ]);
+    clearDraft(threadId);
+    if (steerAttachments) clearAttachments();
+    steerTurn.mutate(
+      { threadId, text: trimmed, attachments: steerAttachments },
+      {
+        onSuccess: (receipt) =>
+          updateQueued(id, {
+            status: receipt?.status === "delivered" ? "delivered" : "queued",
+            steerId: receipt?.steerId,
+            turnId: receipt?.turnId ?? turnId,
+          }),
+        onError: (err) => {
+          setSteerQueue((queue) => queue.filter((item) => item.id !== id));
+          if (errorCode(err) === "no_active_turn") {
+            // The turn finished in the meantime: send it as a normal message.
+            sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments });
+            return;
+          }
+          restoreToComposer(trimmed, steerAttachments);
+          toast.error(err.message);
+        },
+      },
+    );
+  };
+
+  // Delivered once the stream shows the steer on its turn (turn_steered)
+  React.useEffect(() => {
+    if (steerQueue.length === 0) return;
+    const deliveredIds = new Set<string>();
+    if (stream) {
+      for (const id of stream.blockOrder) {
+        const blk = stream.blocksById[id];
+        if (blk?.kind === "steer" && blk.steerId) {
+          deliveredIds.add(blk.steerId);
+        }
+      }
+    }
+    const next = acknowledgeSteers(
+      steerQueue,
+      (turnId) => stream?.turnsById[turnId]?.steers,
+      Date.now(),
+      deliveredIds,
+    );
+    if (next) setSteerQueue(next);
+  }, [stream, steerQueue]);
+
+  // A turn that ended without consuming a queued steer hands it back
+  React.useEffect(() => {
+    const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
+    if (undelivered.length === 0) return;
+    // Grace period for a late turn_steered
+    const timer = window.setTimeout(() => {
+      const still = findUndeliveredSteers(steerQueue, activeTurnId);
+      if (still.length === 0) return;
+      for (const item of [...still].reverse()) {
+        restoreToComposer(item.text, item.attachments);
+      }
+      setSteerQueue((queue) =>
+        queue.filter((q) => !still.some((s) => s.id === q.id)),
+      );
+      toast.message("Steer wasn't delivered — edit and send again");
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [steerQueue, activeTurnId, restoreToComposer]);
+
+  // Leaving rows: keep them visible briefly, then let them collapse out
+  React.useEffect(() => {
+    const leaving = steerQueue.filter((item) => item.acknowledgedAt !== undefined);
+    if (leaving.length === 0) return;
+    const timers = leaving.map((item) =>
+      window.setTimeout(
+        () => setSteerQueue((queue) => queue.filter((q) => q.id !== item.id)),
+        Math.max(
+          STEER_ROW_EXIT_MS + 20,
+          STEER_ROW_MIN_VISIBLE_MS - (Date.now() - item.createdAt),
+        ),
+      ),
+    );
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [steerQueue]);
+
+  /** Withdraw a queued steer on the server; resolves false if it was already consumed. */
+  const withdrawSteer = React.useCallback(
+    (item: QueuedSteer, onDone: (ok: boolean) => void) => {
+      if (!threadId || !item.steerId) {
+        onDone(false);
+        return;
+      }
+      updateQueued(item.id, { busy: true });
+      cancelSteer.mutate(
+        { threadId, steerId: item.steerId },
+        {
+          onSuccess: () => onDone(true),
+          onError: (err) => {
+            updateQueued(item.id, { busy: false });
+            toast.error(
+              errorCode(err) === "steer_not_found" ||
+                errorCode(err) === "steer_delivered" ||
+                errorCode(err) === "already_delivered"
+                ? "Already delivered to the agent"
+                : err.message,
+            );
+            onDone(false);
+          },
+        },
+      );
+    },
+    [threadId, cancelSteer, updateQueued],
+  );
+
+  const handleEditQueued = (item: QueuedSteer) =>
+    withdrawSteer(item, (ok) => {
+      if (!ok) return;
+      dismissQueued(item.id);
+      restoreToComposer(item.text, item.attachments);
+    });
+
+  const handleRemoveQueued = (item: QueuedSteer) =>
+    withdrawSteer(item, (ok) => {
+      if (ok) dismissQueued(item.id);
+    });
+
+  const interruptAndSend = (text: string, sendAttachments?: TurnAttachment[]) => {
+    if (!threadId) return;
+    if (!isStreaming) {
+      sendMessage(text, { fromComposer: false, attachments: sendAttachments });
+      return;
+    }
+    setPendingInterrupt({ text, attachments: sendAttachments });
+    cancelTurn.mutate(threadId, {
+      onError: (err) => {
+        setPendingInterrupt(null);
+        restoreToComposer(text, sendAttachments);
+        toast.error(err.message);
+      },
+    });
+  };
+
+  const handleSendNowQueued = (item: QueuedSteer) => {
+    if (item.steerId && item.status === "queued") {
+      withdrawSteer(item, (ok) => {
+        if (!ok) return;
+        dismissQueued(item.id);
+        interruptAndSend(item.text, item.attachments);
+      });
+      return;
+    }
+    dismissQueued(item.id);
+    interruptAndSend(item.text, item.attachments);
+  };
+
+  // Once the interrupted turn has settled, send the message as a new turn
+  React.useEffect(() => {
+    if (!pendingInterrupt || !threadId) return;
+    if (!isStreaming) {
+      const { text, attachments: pendingAttachments } = pendingInterrupt;
+      setPendingInterrupt(null);
+      sendMessage(text, { fromComposer: false, attachments: pendingAttachments });
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPendingInterrupt(null);
+      restoreToComposer(pendingInterrupt.text, pendingInterrupt.attachments);
+      toast.error("The agent didn't stop in time — your message is back in the composer.");
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingInterrupt, isStreaming, threadId, sendMessage, restoreToComposer]);
+
+  const handleCancel = () => {
+    if (!threadId) return;
+    cancelTurn.mutate(threadId, {
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const handleCompact = () => {
+    if (!threadId) return;
+    compactThread.mutate(threadId, {
+      onSuccess: () => toast.success("Compacted thread context"),
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const runBtw = React.useCallback(
+    (entryId: string, question: string) => {
+      if (!threadId) return;
+      askBtw.mutate(
+        { threadId, question },
+        {
+          onSuccess: (res) => {
+            setBtwEntries((list) =>
+              list.map((item) =>
+                item.id === entryId
+                  ? {
+                      ...item,
+                      status: "done",
+                      answer: res.answer,
+                      model: res.model,
+                      durationMs: res.durationMs,
+                      error: undefined,
+                    }
+                  : item,
+              ),
+            );
+          },
+          onError: (err) => {
+            setBtwEntries((list) =>
+              list.map((item) =>
+                item.id === entryId
+                  ? { ...item, status: "error", error: err.message }
+                  : item,
+              ),
+            );
+          },
+        },
+      );
+    },
+    [threadId, askBtw],
+  );
+
+  const handleBtw = React.useCallback(
+    (question: string) => {
+      if (!threadId) return;
+      const trimmed = question.trim();
+      if (!trimmed) return;
+      const entryId = newQueueId();
+      setBtwEntries((list) => [
+        ...list,
+        {
+          id: entryId,
+          question: trimmed,
+          status: "pending",
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      openRightPanel({ kind: "tasks", threadId, tab: "all" });
+      clearDraft(threadId);
+      runBtw(entryId, trimmed);
+    },
+    [threadId, clearDraft, openRightPanel, runBtw],
+  );
+
+  const handleRetryBtw = React.useCallback(
+    (entry: BtwEntry) => {
+      setBtwEntries((list) =>
+        list.map((item) =>
+          item.id === entry.id
+            ? { ...item, status: "pending", error: undefined }
+            : item,
+        ),
+      );
+      runBtw(entry.id, entry.question);
+    },
+    [runBtw],
+  );
+
+  const handleOpenDiff = React.useCallback(
+    (filePath?: string) => {
+      if (filePath) setFocusedDiffFile(filePath);
+      if (useShellStore.getState().rightPanel?.kind === "subagent") {
+        closeRightPanel();
+      }
+      setDiffDrawerOpen(true);
+    },
+    [closeRightPanel, setDiffDrawerOpen],
+  );
+
+  const handleToggleDiff = () => {
+    if (subagentPanel) {
+      closeRightPanel();
+      setDiffDrawerOpen(true);
+      return;
+    }
+    setDiffDrawerOpen(!diffDrawerOpen);
+  };
+
+  const gitData = gitQuery.data;
+  const totalAdds = gitData?.totalAdditions ?? 0;
+  const totalDels = gitData?.totalDeletions ?? 0;
+  const hasChanges =
+    totalAdds > 0 || totalDels > 0 || (gitData?.files?.length ?? 0) > 0;
+
+  const hasMinimizedPill =
+    (activeApproval && approvalMinimized) ||
+    (activeQuestion && questionMinimized) ||
+    (activePlan && planMinimized) ||
+    (activePlan && activeTrayKind !== "plan") ||
+    (activeQuestion && activeTrayKind !== "question");
+  const showJumpToLatest =
+    !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
+  const hasActivityPill =
+    !activityVisible &&
+    (activitySummary.runningCount > 0 ||
+      activitySummary.waitingCount > 0 ||
+      btwEntries.length > 0);
+  const showPillStrip = Boolean(
+    hasMinimizedPill || showJumpToLatest || hasActivityPill,
+  );
+
+  return (
+    <div data-slot="thread-page" className="flex min-h-0 flex-1 flex-col">
+      {/* Minimal Thread TopBar */}
+      <TopBar
+        title={
+          editingTitle ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                commitTitleEdit();
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="text"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                onBlur={commitTitleEdit}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setEditingTitle(false);
+                }}
+                autoFocus
+                className="h-7 w-64 rounded-md border border-ring bg-field-bg px-2 text-label font-medium text-foreground outline-none"
+              />
+              <button
+                type="submit"
+                aria-label="Save title"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-success hover:bg-secondary"
+              >
+                <Check className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingTitle(false)}
+                aria-label="Cancel rename"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary"
+              >
+                <X className="size-3.5" />
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={startTitleEdit}
+              title="Click to rename thread"
+              className="group/title flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-secondary"
+            >
+              <span
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  statusMeta.dotClass,
+                  statusMeta.pulse && "animate-pulse",
+                )}
+              />
+              <span
+                key={thread?.title ?? "loading"}
+                className="animate-crossfade-in max-w-[260px] truncate font-medium text-foreground sm:max-w-[380px]"
+              >
+                {thread?.title || (isLoading ? "Loading…" : "Thread")}
+              </span>
+              <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
+            </button>
+          )
+        }
+        actions={
+          <div className="flex items-center gap-1.5">
+            {/* Devbox Target Chip */}
+            {target && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="hidden h-6 items-center gap-1.5 rounded-md border border-border-1 bg-card px-2 text-micro text-muted-foreground-1 sm:inline-flex" />
+                  }
+                >
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      target.status === "online"
+                        ? "bg-success"
+                        : target.status === "error"
+                          ? "bg-destructive"
+                          : "bg-muted-foreground-3",
+                    )}
+                  />
+                  <TargetMiniIcon kind={target.kind} />
+                  <span className="max-w-[110px] truncate font-medium text-foreground">
+                    {target.name}
+                  </span>
+                  {thread?.branch && (
+                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground-2">
+                      <GitBranch className="size-2.5" />
+                      {thread.branch}
+                    </span>
+                  )}
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {thread?.cwd || target.defaultCwd || target.name}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {/* Active Harness + Model Pill */}
+            {thread && (
+              <span className="hidden h-6 items-center gap-1.5 rounded-md border border-border-1 bg-card px-2 text-micro text-muted-foreground-1 lg:inline-flex">
+                <HarnessLogo harness={harness} size={12} />
+                <span className="max-w-[140px] truncate font-medium text-foreground">
+                  {modelKey || thread.modelKey}
+                </span>
+                <span className="text-muted-foreground-3">
+                  {getEffortShortLabel(effort)}
+                </span>
+              </span>
+            )}
+
+            {/* Live +N -M Git Diff Drawer Toggle */}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={handleToggleDiff}
+                    aria-pressed={diffDrawerOpen && !subagentPanel}
+                    data-slot="diff-drawer-toggle"
+                    className={cn(
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption font-medium transition-colors",
+                      diffDrawerOpen && !subagentPanel
+                        ? "border-border-2 bg-secondary text-foreground"
+                        : "border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover",
+                    )}
+                  />
+                }
+              >
+                <FileDiff className="size-3.5 shrink-0" />
+                {hasChanges ? (
+                  <span className="inline-flex items-center gap-1 font-mono text-micro tabular-nums">
+                    {totalAdds > 0 && (
+                      <NumberRoll
+                        value={totalAdds}
+                        prefix="+"
+                        className="text-diff-add"
+                      />
+                    )}
+                    {totalDels > 0 && (
+                      <NumberRoll
+                        value={totalDels}
+                        prefix="-"
+                        className="text-diff-del"
+                      />
+                    )}
+                    {totalAdds === 0 && totalDels === 0 && (
+                      <span>{gitData?.files.length}</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="hidden text-micro sm:inline">Diff</span>
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                Toggle Git Diff Drawer
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        }
+      />
+
+      {/* Main Content + Collapsible Git Diff Drawer */}
+      <div
+        ref={threadLayout.containerRef}
+        data-side-presentation={threadLayout.mode}
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+      >
+        {/* Transcript + Floating Dock Stack + Anchored Composer */}
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 flex-col overflow-hidden",
+            threadLayout.mode === "docked" && "min-w-[420px]",
+          )}
+        >
+          {isLoading && !stream ? (
+            <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
+              <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
+              <Skeleton className="h-4 w-40 rounded-md" />
+              <Skeleton className="h-24 w-full rounded-xl" />
+            </div>
+          ) : error && !stream ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+              <p className="text-label font-medium text-destructive">
+                Failed to load thread
+              </p>
+              <p className="text-caption text-muted-foreground-2">
+                {error.message}
+              </p>
+            </div>
+          ) : (
+            <TranscriptList
+              threadId={threadId ?? ""}
+              cwd={thread?.cwd}
+              stream={stream}
+              activeTurnId={activeTurnId}
+              onOpenDiff={handleOpenDiff}
+              onPinnedChange={setPinnedToBottom}
+              scrollToBottomRef={scrollToBottomRef}
+            />
+          )}
+
+          {/* Unified Bottom Dock Stack (activity drawer + pills + composer) */}
+          <div
+            className={cn(
+              "shrink-0 pt-1.5 sm:px-5 sm:pb-3",
+              threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-3",
+            )}
+          >
+            <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
+              {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
+              {activityVisible && activityTab && threadId && (
+                <ErrorBoundary
+                  resetKeys={[threadId, activityTab]}
+                  title="Couldn't show thread activity"
+                >
+                  <ActivityPanel
+                    threadId={threadId}
+                    summary={activitySummary}
+                    btwEntries={btwEntries}
+                    tab={activityTab}
+                    onTabChange={handleActivityTabChange}
+                    onDismissBtw={(id) =>
+                      setBtwEntries((list) => {
+                        const next = list.filter((item) => item.id !== id);
+                        if (
+                          next.length === 0 &&
+                          activitySummary.subagents.length === 0 &&
+                          activitySummary.shells.length === 0
+                        ) {
+                          closeRightPanel();
+                        }
+                        return next;
+                      })
+                    }
+                    onClearBtw={() => {
+                      setBtwEntries([]);
+                      if (
+                        activitySummary.subagents.length === 0 &&
+                        activitySummary.shells.length === 0
+                      ) {
+                        closeRightPanel();
+                      }
+                    }}
+                    onRetryBtw={handleRetryBtw}
+                    fullscreen={threadLayout.isPhone}
+                  />
+                </ErrorBoundary>
+              )}
+
+              {/* 1. Centered dock pill strip: Activity pill, Scroll to end, minimized trays */}
+              {showPillStrip && (
+                <div
+                  data-slot="bottom-dock-pills"
+                  className="flex flex-wrap items-center justify-center gap-1.5 px-0.5"
+                >
+                  <ErrorBoundary
+                    resetKeys={[threadId]}
+                    fallback={null}
+                  >
+                    <ActivityPills
+                      summary={activitySummary}
+                      btwEntries={btwEntries}
+                      tab={activityVisible ? activityTab : null}
+                      onTabChange={handleActivityTabChange}
+                    />
+                  </ErrorBoundary>
+
+                  {activeApproval && approvalMinimized && (
+                    <button
+                      type="button"
+                      onClick={() => setMinimizedApprovalId(null)}
+                      className={DOCK_PILL_CLASS}
+                    >
+                      <ShieldAlert className="size-3.5 text-muted-foreground-2" />
+                      <span>
+                        Approval
+                        {pendingApprovals.length > 1
+                          ? ` (${pendingApprovals.length})`
+                          : ""}
+                      </span>
+                    </button>
+                  )}
+
+                  {activeQuestion &&
+                    (questionMinimized || activeTrayKind !== "question") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMinimizedQuestionId(null);
+                          if (activeApproval) {
+                            setMinimizedApprovalId(activeApproval.approvalId);
+                          }
+                        }}
+                        className={DOCK_PILL_CLASS}
+                      >
+                        <HelpCircle className="size-3.5 text-muted-foreground-2" />
+                        <span>Question</span>
+                      </button>
+                    )}
+
+                  {activePlan &&
+                    (planMinimized || activeTrayKind !== "plan") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMinimizedPlanId(null);
+                          if (activeApproval) {
+                            setMinimizedApprovalId(activeApproval.approvalId);
+                          }
+                          if (activeQuestion) {
+                            setMinimizedQuestionId(activeQuestion.questionId);
+                          }
+                        }}
+                        className={DOCK_PILL_CLASS}
+                      >
+                        <FileText className="size-3.5 text-muted-foreground-2" />
+                        <span>Plan</span>
+                      </button>
+                    )}
+
+                  {showJumpToLatest && (
+                    <button
+                      type="button"
+                      onClick={() => scrollToBottomRef.current?.("smooth")}
+                      aria-label="Scroll to end"
+                      data-slot="jump-to-latest"
+                      className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
+                    >
+                      <ArrowDown className="size-3.5 shrink-0" />
+                      <span>Scroll to end</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
+              {activeTrayKind === "approval" && activeApproval && (
+                <ApprovalTray
+                  threadId={threadId ?? ""}
+                  approvals={pendingApprovals}
+                  minimized={approvalMinimized}
+                  onMinimizedChange={(min) =>
+                    setMinimizedApprovalId(
+                      min ? activeApproval.approvalId : null,
+                    )
+                  }
+                />
+              )}
+
+              {activeTrayKind === "question" && activeQuestion && (
+                <QuestionTray
+                  threadId={threadId ?? ""}
+                  block={activeQuestion}
+                  harness={thread?.harness}
+                  minimized={questionMinimized}
+                  onMinimizedChange={(min) =>
+                    setMinimizedQuestionId(
+                      min ? activeQuestion.questionId : null,
+                    )
+                  }
+                />
+              )}
+
+              {activePlan && (
+                <PlanTray
+                  threadId={threadId ?? ""}
+                  plan={activePlan}
+                  minimized={activeTrayKind !== "plan"}
+                  onMinimizedChange={(min) =>
+                    setMinimizedPlanId(min ? activePlan.planId : null)
+                  }
+                  onPermissionModeChange={handlePermissionModeChange}
+                />
+              )}
+
+              {/* 3. Messages sent while running (queued until turn_steered) */}
+              <SteerQueue
+                items={steerQueue}
+                onEdit={handleEditQueued}
+                onSendNow={handleSendNowQueued}
+                onRemove={handleRemoveQueued}
+                interruptPending={pendingInterrupt !== null}
+              />
+
+              {/* 4. Composer Card */}
+              <ComposerCard
+                threadId={threadId}
+                docked={threadLayout.isPhone}
+                value={draft}
+                onChange={(val) => {
+                  if (threadId) setDraft(threadId, val);
+                }}
+                onSubmit={handleSend}
+                onSteer={handleSteer}
+                onBtw={handleBtw}
+                onCancel={handleCancel}
+                onCompact={handleCompact}
+                onClear={() => {
+                  if (threadId) clearDraft(threadId);
+                }}
+                isStreaming={isStreaming}
+                isSubmitting={sendTurn.isPending}
+                placeholder={
+                  questionRouting.answerAsOther
+                    ? questionRouting.placeholder
+                    : "Reply, /plan, /btw, /compact, or @file…"
+                }
+                target={target}
+                cwd={thread?.cwd}
+                harness={harness}
+                onHarnessChange={handleHarnessChange}
+                modelKey={modelKey}
+                routeId={routeId}
+                onSelectModel={handleSelectModel}
+                effort={effort}
+                onEffortChange={handleEffortChange}
+                fastMode={fastMode}
+                onFastModeChange={setFastMode}
+                planMode={planMode}
+                onPlanModeChange={handlePlanModeChange}
+                permissionMode={permissionMode}
+                onPermissionModeChange={handlePermissionModeChange}
+                attachments={attachments}
+                onAddAttachment={addAttachment}
+                onRemoveAttachment={removeAttachment}
+              />
+
+              {/* Subtle connection / rate limit hint */}
+              {(wsStatus === "reconnecting" || stream?.rateLimit?.message) && (
+                <div className="flex items-center justify-between px-1 text-micro text-muted-foreground-2">
+                  <span>
+                    {wsStatus === "reconnecting"
+                      ? "Reconnecting live event stream…"
+                      : ""}
+                  </span>
+                  {stream?.rateLimit?.message && (
+                    <span className="text-muted-foreground-1">
+                      {stream.rateLimit.message}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right side view: subagent transcript side sheet or Git diff drawer */}
+        {subagentPanel && threadId ? (
+          <SubagentSideView
+            threadId={threadId}
+            taskId={subagentPanel.taskId}
+            threadTitle={thread?.title}
+            harness={thread?.harness}
+            activeQuestion={activeQuestion}
+            stream={stream}
+            onSelectTask={(nextTaskId) =>
+              openRightPanel({ kind: "subagent", threadId, taskId: nextTaskId })
+            }
+            onClose={closeRightPanel}
+            onOpenDiff={handleOpenDiff}
+            presentation={threadLayout.mode}
+          />
+        ) : diffDrawerOpen && (
+          <GitDiffDrawer
+            targetId={thread?.targetId}
+            cwd={thread?.cwd}
+            focusedFile={focusedDiffFile}
+            onSelectFile={setFocusedDiffFile}
+            onClose={() => setDiffDrawerOpen(false)}
+            presentation={threadLayout.mode}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,425 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
+	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+var ServerVersion = "0.1.0"
+
+// Server groups all HTTP & WebSocket handlers for ton618-server.
+type Server struct {
+	cfg         config.Config
+	db          *db.DB
+	nodeHub     *node.NodeHub
+	aggregator  *provider.Aggregator
+	realtimeHub *realtime.Hub
+	coordinator *turn.Coordinator
+	warmPool    *harness.WarmSessionPool
+	jobs        *jobs.Manager
+	gateway     *gateway.Relay
+	updates     *updateChecker
+	workspaceID string
+	userID      string
+
+	discoveryMu   sync.RWMutex
+	lastDiscovery *provider.AggregatedDiscovery
+	lastDiscovAt  time.Time
+
+	ctxCacheMu sync.RWMutex
+	ctxCache   map[string]contextCacheEntry
+}
+
+// Dependencies holds the collaborators required to construct the API Server.
+type Dependencies struct {
+	Config      config.Config
+	DB          *db.DB
+	NodeHub     *node.NodeHub
+	Aggregator  *provider.Aggregator
+	RealtimeHub *realtime.Hub
+	Coordinator *turn.Coordinator
+	WarmPool    *harness.WarmSessionPool
+	Jobs        *jobs.Manager
+	Gateway     *gateway.Relay
+}
+
+// NewServer constructs an API Server ready to be mounted onto a chi router.
+func NewServer(deps Dependencies) *Server {
+	s := &Server{
+		cfg:         deps.Config,
+		db:          deps.DB,
+		nodeHub:     deps.NodeHub,
+		aggregator:  deps.Aggregator,
+		realtimeHub: deps.RealtimeHub,
+		coordinator: deps.Coordinator,
+		warmPool:    deps.WarmPool,
+		jobs:        deps.Jobs,
+		gateway:     deps.Gateway,
+		updates:     newUpdateChecker(),
+		workspaceID: db.DefaultWorkspaceID,
+		userID:      db.DefaultUserID,
+		ctxCache:    make(map[string]contextCacheEntry),
+	}
+	if s.coordinator != nil {
+		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
+	}
+	return s
+}
+
+// ResolveModelRoute inspects cached/live provider discovery and DB provider_configs
+// so the turn Coordinator receives clean per-turn Magpie/BYOK routing metadata.
+func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+
+	// 1. Check cached or fresh discovery for Magpie / subscription routes.
+	disc := s.getOrDiscover(ctx, "", "", false)
+	if disc != nil {
+		// Look up Magpie base URL if present.
+		var magpieBaseURL string
+		for _, p := range disc.Providers {
+			if p.ID == "magpie" && p.BaseURL != "" {
+				magpieBaseURL = p.BaseURL
+				break
+			}
+		}
+
+		for _, m := range disc.Models {
+			matchRoute := routeID == "" || m.RouteID == routeID
+			if m.Key == modelKey && matchRoute {
+				meta := harness.RouteMeta{
+					RouteID:         m.RouteID,
+					Provider:        m.Provider,
+					ProviderModelID: m.ProviderModelID,
+				}
+				if meta.ProviderModelID == "" {
+					meta.ProviderModelID = m.Key
+				}
+				if m.RouteKind == protocol.RouteKindMagpie {
+					meta.BaseURL = magpieBaseURL
+					return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: meta}
+				}
+				if m.RouteKind == protocol.RouteKindBYOK {
+					if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil {
+						meta.BaseURL = cfg.BaseURL
+						meta.APIKey = cfg.APIKey
+						meta.WireAPI = cfg.WireAPI
+						meta.Headers = cfg.Headers
+					}
+					return turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: meta}
+				}
+				return turn.RouteInfo{RouteKind: m.RouteKind, Meta: meta}
+			}
+		}
+
+		if routeID == "magpie" && magpieBaseURL != "" {
+			return turn.RouteInfo{
+				RouteKind: protocol.RouteKindMagpie,
+				Meta: harness.RouteMeta{
+					RouteID:         "magpie",
+					BaseURL:         magpieBaseURL,
+					ProviderModelID: modelKey,
+				},
+			}
+		}
+	}
+
+	// 2. Check persisted BYOK provider_configs directly.
+	if routeID != "" {
+		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled {
+			rk := cfg.RouteKind
+			if rk == "" {
+				rk = protocol.RouteKindBYOK
+			}
+			return turn.RouteInfo{
+				RouteKind: rk,
+				Meta: harness.RouteMeta{
+					RouteID:         cfg.ID,
+					BaseURL:         cfg.BaseURL,
+					APIKey:          cfg.APIKey,
+					Provider:        cfg.Kind,
+					ProviderModelID: modelKey,
+					WireAPI:         cfg.WireAPI,
+					Headers:         cfg.Headers,
+				},
+			}
+		}
+	}
+
+	return turn.RouteInfo{
+		RouteKind: protocol.RouteKindSubscription,
+		Meta: harness.RouteMeta{
+			RouteID:         routeID,
+			ProviderModelID: modelKey,
+		},
+	}
+}
+
+// Router builds the complete chi.Router for REST API, WebSockets, and optional SPA static serving.
+func (s *Server) Router() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer)
+	r.Use(config.CORSHandler())
+
+	// WebSocket endpoints
+	if s.nodeHub != nil {
+		s.nodeHub.Mount(r)
+	}
+	if s.realtimeHub != nil {
+		s.realtimeHub.Mount(r)
+	}
+
+	// Gateway Relay endpoints (`/gateway/v1/*`)
+	if s.gateway != nil {
+		r.Mount("/gateway", s.gateway)
+	} else {
+		r.HandleFunc("/gateway/*", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":   "daemon_offline",
+				"message": "Local daemon is disconnected; relay unavailable",
+			})
+		})
+	}
+
+	// REST API routes matching packages/core/api/client.ts 1:1
+	r.Route("/api", func(api chi.Router) {
+		api.Get("/health", s.handleHealth)
+		api.Get("/bootstrap", s.handleBootstrap)
+		api.Get("/updates", s.handleGetUpdates)
+		api.Post("/updates/check", s.handleCheckUpdates)
+
+		// Nodes & Gateway Relay
+		api.Get("/nodes", s.handleListNodes)
+		api.Get("/gateway/status", s.handleGatewayStatus)
+
+		// Background Jobs
+		api.Get("/jobs", s.handleListJobs)
+
+		// Providers
+		api.Get("/providers", s.handleListProviders)
+		api.Post("/providers", s.handleCreateProvider)
+		api.Delete("/providers/{id}", s.handleDeleteProvider)
+		api.Post("/providers/discover", s.handleDiscoverProviders)
+
+		// Models, Quotas & Usage Analytics
+		api.Get("/models", s.handleListModels)
+		api.Get("/quotas", s.handleListQuotas)
+		api.Post("/quotas/probe", s.handleProbeQuotas)
+		api.Get("/usage", s.handleGetUsage)
+
+		// Execution Targets
+		api.Get("/targets", s.handleListTargets)
+		api.Post("/targets", s.handleCreateTarget)
+		api.Post("/targets/cloud", s.handleProvisionCloudDevbox)
+		api.Get("/targets/discover/ssh", s.handleDiscoverSSH)
+		api.Get("/targets/discover/docker", s.handleDiscoverDocker)
+		api.Patch("/targets/{id}", s.handleUpdateTarget)
+		api.Delete("/targets/{id}", s.handleDeleteTarget)
+		api.Post("/targets/{id}/probe", s.handleProbeTarget)
+		api.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
+		api.Post("/targets/{id}/docker", s.handleDockerAction)
+		api.Get("/targets/{id}/files", s.handleListTargetFiles)
+		api.Get("/targets/{id}/dirs", s.handleListTargetDirs)
+		api.Get("/targets/{id}/branches", s.handleListTargetBranches)
+		api.Get("/targets/{id}/git", s.handleGetTargetGit)
+
+		// GitHub (`gh` CLI integration)
+		api.Get("/github/status", s.handleGitHubStatus)
+		api.Get("/github/repos", s.handleListGitHubRepos)
+		api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
+
+		// Projects
+		api.Get("/projects", s.handleListProjects)
+		api.Post("/projects", s.handleCreateProject)
+		api.Get("/projects/{id}", s.handleGetProject)
+		api.Get("/projects/{id}/overview", s.handleGetProjectOverview)
+		api.Get("/projects/{id}/file", s.handleGetProjectFile)
+		api.Patch("/projects/{id}", s.handleUpdateProject)
+		api.Delete("/projects/{id}", s.handleDeleteProject)
+
+		// Captains & Fleet Supervision
+		api.Get("/captains", s.handleListCaptains)
+		api.Post("/captains", s.handleCreateCaptain)
+		api.Patch("/captains/{id}", s.handleUpdateCaptain)
+		api.Get("/captains/{id}/crew", s.handleListCaptainCrew)
+		api.Post("/captains/{id}/crew", s.handleRecruitCaptainCrew)
+		api.Delete("/captains/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
+		api.Get("/fleet/summary", s.handleFleetSummary)
+
+		// Threads & Turns
+		api.Get("/threads", s.handleListThreads)
+		api.Post("/threads", s.handleCreateThread)
+		api.Get("/threads/{id}", s.handleGetThread)
+		api.Get("/threads/{id}/context", s.handleGetThreadContext)
+		api.Patch("/threads/{id}", s.handleUpdateThread)
+		api.Delete("/threads/{id}", s.handleDeleteThread)
+		api.Post("/threads/{id}/turns", s.handleSendTurn)
+		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
+		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
+		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
+		api.Post("/threads/{id}/steer", s.handleSteerTurn)
+		api.Delete("/threads/{id}/steers/{steerId}", s.handleCancelSteer)
+		api.Post("/threads/{id}/btw", s.handleAskBtw)
+		api.Post("/threads/{id}/compact", s.handleCompactThread)
+		api.Post("/threads/{id}/plans/{planId}/decide", s.handleDecidePlan)
+		api.Post("/threads/{id}/approvals/{approvalId}/decide", s.handleDecideApproval)
+		api.Post("/threads/{id}/questions/{questionId}/answer", s.handleAnswerQuestion)
+		api.Post("/threads/{id}/tasks/{taskId}/stop", s.handleStopTask)
+
+		// Preferences & MCP Servers
+		api.Get("/preferences", s.handleGetPreferences)
+		api.Patch("/preferences", s.handleUpdatePreferences)
+		api.Get("/mcp-servers", s.handleListMCPServers)
+		api.Post("/mcp-servers", s.handleCreateMCPServer)
+		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
+	})
+
+	// Optional static SPA bundle serving (single-port production/Docker mode).
+	if webDist := strings.TrimSpace(s.cfg.WebDist); webDist != "" {
+		r.NotFound(spaHandler(webDist).ServeHTTP)
+	}
+
+	return r
+}
+
+func spaHandler(distDir string) http.Handler {
+	absDist, err := filepath.Abs(distDir)
+	if err != nil {
+		absDist = distDir
+	}
+	fileServer := http.FileServer(http.Dir(absDist))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/ws/") || strings.HasPrefix(r.URL.Path, "/gateway/") || r.URL.Path == "/gateway" {
+			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+			return
+		}
+		cleanPath := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if cleanPath != "" {
+			fullPath := filepath.Join(absDist, filepath.FromSlash(cleanPath))
+			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		indexPath := filepath.Join(absDist, "index.html")
+		if _, err := os.Stat(indexPath); errors.Is(err, fs.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, indexPath)
+	})
+}
+
+// --- JSON response & decoding helpers ---
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg string) {
+	writeJSON(w, status, map[string]any{
+		"code":    code,
+		"error":   msg,
+		"message": msg,
+	})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	// Allow up to 150 MiB JSON bodies to accommodate up to 10 base64-encoded 10 MB image attachments.
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 150<<20))
+	if err := dec.Decode(dst); err != nil {
+		if strings.Contains(err.Error(), "EOF") {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
+	if errors.Is(err, db.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", notFoundMsg)
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+}
+
+func (s *Server) resolveNodeRuntime(nodeID string) (node.NodeRuntime, bool) {
+	if s.nodeHub == nil {
+		return nil, false
+	}
+	if strings.TrimSpace(nodeID) != "" {
+		if rt, ok := s.nodeHub.GetNode(nodeID); ok {
+			return rt, true
+		}
+	}
+	return s.nodeHub.DefaultNode()
+}
+
+func (s *Server) getOrDiscover(ctx context.Context, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
+	const cacheTTL = 30 * time.Second
+	if !force {
+		s.discoveryMu.RLock()
+		if s.lastDiscovery != nil && time.Since(s.lastDiscovAt) < cacheTTL {
+			cached := s.lastDiscovery
+			s.discoveryMu.RUnlock()
+			return cached
+		}
+		s.discoveryMu.RUnlock()
+	}
+
+	if s.aggregator == nil {
+		return nil
+	}
+	rt, ok := s.resolveNodeRuntime(nodeID)
+	if !ok {
+		return nil
+	}
+	if targetID == "" {
+		targetID = db.DefaultLocalTargetID
+	}
+
+	disc := s.aggregator.DiscoverAll(ctx, rt, targetID)
+	s.discoveryMu.Lock()
+	s.lastDiscovery = disc
+	s.lastDiscovAt = time.Now()
+	s.discoveryMu.Unlock()
+	return disc
+}
+
+func (s *Server) invalidateDiscoveryCache() {
+	s.discoveryMu.Lock()
+	s.lastDiscovery = nil
+	s.lastDiscovAt = time.Time{}
+	s.discoveryMu.Unlock()
+}

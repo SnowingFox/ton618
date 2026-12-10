@@ -1,0 +1,1644 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+var (
+	// ErrTurnAlreadyActive is returned when a second turn is started while one is already running on the thread.
+	ErrTurnAlreadyActive = errors.New("a turn is already active on this thread")
+	// ErrNoActiveTurn is returned when cancelling or steering a thread that has no active turn.
+	ErrNoActiveTurn = errors.New("no active turn on this thread")
+	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
+	ErrTurnNotFound = errors.New("turn not found")
+	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
+	ErrTaskNotFound = errors.New("task not found")
+)
+
+// Store captures the persistence methods required by Coordinator, Normalizer, and Plan Mode (satisfied by *db.DB).
+type Store interface {
+	GetThread(ctx context.Context, id string) (protocol.Thread, error)
+	UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error)
+	UpdateThreadSessionID(ctx context.Context, threadID, sessionID string, clearResumeAt bool) error
+	UpdateThreadTitleAuto(ctx context.Context, threadID, title string) (protocol.Thread, bool, error)
+	UpdateThreadStatus(ctx context.Context, threadID string, status protocol.ThreadStatus) error
+	CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error)
+	GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error)
+	ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRecord, error)
+	DeleteTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int) error
+	RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int, nextSessionID, nextResumeAt *string) ([]string, error)
+	UpdateTurnStatus(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error)
+	UpdateTurnHarnessIDs(ctx context.Context, turnID, userMsgID, assistantMsgID string) error
+	AppendEvent(ctx context.Context, threadID, turnID, eventType string, payload any) (protocol.ThreadEventRecord, error)
+	ListEventsAfterSeq(ctx context.Context, threadID string, afterSeq int64, limit int) ([]protocol.ThreadEventRecord, error)
+	UpsertBlock(ctx context.Context, b protocol.ChatBlock) (protocol.ChatBlock, error)
+	ListBlocks(ctx context.Context, threadID string) ([]protocol.ChatBlock, error)
+	InsertTurnUsage(ctx context.Context, u protocol.TurnUsage) (protocol.TurnUsage, error)
+	UpsertQuota(ctx context.Context, q protocol.QuotaStatus) (protocol.QuotaStatus, error)
+	GetTarget(ctx context.Context, id string) (protocol.ExecutionTarget, error)
+	GetProject(ctx context.Context, id string) (protocol.Project, error)
+	ListMCPServers(ctx context.Context, workspaceID, projectID string) ([]protocol.MCPServer, error)
+	ListProviderConfigs(ctx context.Context, workspaceID string) ([]protocol.ProviderConfig, error)
+}
+
+// Broadcaster pushes live thread events and workspace updates to realtime WS clients (satisfied by *realtime.Hub).
+type Broadcaster interface {
+	BroadcastThreadEvent(rec protocol.ThreadEventRecord)
+	BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent)
+}
+
+// NodeResolver locates a live NodeRuntime for an execution target (satisfied by *node.NodeHub).
+type NodeResolver interface {
+	GetNode(id string) (node.NodeRuntime, bool)
+	DefaultNode() (node.NodeRuntime, bool)
+}
+
+// RouteInfo carries resolved model routing details from the provider aggregator / config store.
+type RouteInfo struct {
+	RouteKind protocol.ModelRouteKind
+	Meta      harness.RouteMeta
+}
+
+// RouteResolver resolves model route metadata (e.g. Magpie gateway URL or BYOK API baseURL/key).
+type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo
+
+// FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection.
+type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error)
+
+// GatewayRelayURLResolver resolves a server gateway relay URL when running Magpie on remote SSH/Docker targets.
+type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.TargetKind) string
+
+// StartTurnInput holds user-supplied parameters for launching a turn on an existing thread.
+type StartTurnInput struct {
+	Message        string
+	Attachments    []protocol.TurnAttachment
+	Harness        protocol.HarnessID
+	ModelKey       string
+	RouteID        string
+	Effort         protocol.EffortLevel
+	FastMode       *bool
+	PlanMode       *bool
+	PermissionMode string
+	UserID         string
+	PromptPrefix   string
+}
+
+type managedTurn struct {
+	turnID     string
+	threadID   string
+	active     harness.ActiveTurn
+	cancelCtx  context.CancelFunc
+	normalizer *Normalizer
+	startedAt  time.Time
+	done       chan struct{}
+}
+
+// Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
+// routing interactive approvals/questions, orchestrating Plan Mode, and snapshotting git diffs.
+type Coordinator struct {
+	store         Store
+	nodes         NodeResolver
+	registry      *harness.Registry
+	broadcaster   Broadcaster
+	routeResolver RouteResolver
+	interactions  *InteractionBroker
+
+	cfgMu          sync.RWMutex
+	serverAPIURL   string
+	fleetProvider  FleetSnapshotProvider
+	relayResolver  GatewayRelayURLResolver
+	onTurnFinished func(threadID string)
+	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
+
+	mu     sync.RWMutex
+	active map[string]*managedTurn
+}
+
+// NewCoordinator constructs a Turn Coordinator.
+func NewCoordinator(
+	store Store,
+	nodes NodeResolver,
+	registry *harness.Registry,
+	broadcaster Broadcaster,
+	routeResolver RouteResolver,
+) *Coordinator {
+	return &Coordinator{
+		store:         store,
+		nodes:         nodes,
+		registry:      registry,
+		broadcaster:   broadcaster,
+		routeResolver: routeResolver,
+		interactions:  NewInteractionBroker(),
+		active:        make(map[string]*managedTurn),
+	}
+}
+
+// SetCaptainConfig configures the server API URL and live FleetSummary builder used when
+// injecting cross-session supervision context into Captain threads.
+func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetSnapshotProvider) {
+	c.cfgMu.Lock()
+	c.serverAPIURL = strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
+	c.fleetProvider = fleetProvider
+	c.cfgMu.Unlock()
+}
+
+// SetGatewayRelay configures the Magpie relay URL resolver used when running Magpie models
+// on remote SSH or Docker targets.
+func (c *Coordinator) SetGatewayRelay(resolver GatewayRelayURLResolver) {
+	c.cfgMu.Lock()
+	c.relayResolver = resolver
+	c.cfgMu.Unlock()
+}
+
+// SetOnTurnFinished registers a callback invoked whenever a turn finishes (used to invalidate context caches).
+func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
+	c.cfgMu.Lock()
+	c.onTurnFinished = fn
+	c.cfgMu.Unlock()
+}
+
+// SetTitleGenerator overrides the async thread title generator (primarily for deterministic unit tests).
+func (c *Coordinator) SetTitleGenerator(fn func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)) {
+	c.cfgMu.Lock()
+	c.titleGenFn = fn
+	c.cfgMu.Unlock()
+}
+
+// ActiveHarnessTurn returns the live harness.ActiveTurn handle for threadID if a turn is currently running.
+func (c *Coordinator) ActiveHarnessTurn(threadID string) harness.ActiveTurn {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if m, ok := c.active[threadID]; ok {
+		return m.active
+	}
+	return nil
+}
+
+// Registry exposes the coordinator's harness registry.
+func (c *Coordinator) Registry() *harness.Registry {
+	return c.registry
+}
+
+// ActiveTurnID implements realtime.ClientActions.
+func (c *Coordinator) ActiveTurnID(threadID string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if m, ok := c.active[threadID]; ok {
+		return m.turnID
+	}
+	return ""
+}
+
+// IsTurnActive reports whether threadID currently has an in-flight turn.
+func (c *Coordinator) IsTurnActive(threadID string) bool {
+	return c.ActiveTurnID(threadID) != ""
+}
+
+// WaitThreadIdle blocks until any active turn on threadID finishes or ctx expires (useful in tests & graceful shutdown).
+func (c *Coordinator) WaitThreadIdle(ctx context.Context, threadID string) error {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	select {
+	case <-m.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Shutdown cancels every in-flight turn and waits up to ctx for clean teardown.
+func (c *Coordinator) Shutdown(ctx context.Context) {
+	c.mu.RLock()
+	turns := make([]*managedTurn, 0, len(c.active))
+	for _, m := range c.active {
+		turns = append(turns, m)
+	}
+	c.mu.RUnlock()
+
+	for _, m := range turns {
+		m.cancelCtx()
+		if m.active != nil {
+			_ = m.active.Cancel(ctx)
+		}
+	}
+	for _, m := range turns {
+		select {
+		case <-m.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// StartTurn validates and launches a new turn on threadID, returning the created TurnRecord immediately
+// while streaming harness events asynchronously.
+func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
+	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
+		return protocol.TurnRecord{}, errors.New("message is required")
+	}
+	if err := harness.ValidateAttachments(input.Attachments); err != nil {
+		return protocol.TurnRecord{}, err
+	}
+
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.TurnRecord{}, err
+	}
+
+	// Reserve the single active-turn slot atomically before touching external processes.
+	placeholder := &managedTurn{
+		threadID:  threadID,
+		startedAt: time.Now(),
+		done:      make(chan struct{}),
+	}
+	c.mu.Lock()
+	if _, exists := c.active[threadID]; exists {
+		c.mu.Unlock()
+		return protocol.TurnRecord{}, ErrTurnAlreadyActive
+	}
+	c.active[threadID] = placeholder
+	c.mu.Unlock()
+
+	releaseOnErr := true
+	defer func() {
+		if releaseOnErr {
+			c.mu.Lock()
+			if c.active[threadID] == placeholder {
+				delete(c.active, threadID)
+			}
+			c.mu.Unlock()
+			close(placeholder.done)
+		}
+	}()
+
+	// Apply per-turn overrides onto the thread configuration if provided.
+	threadDirty := false
+	if input.Harness != "" && input.Harness != thread.Harness {
+		thread.Harness = input.Harness
+		// Switching harness invalidates the previous provider-specific session ID.
+		thread.HarnessSessionID = ""
+		threadDirty = true
+	}
+	if input.ModelKey != "" && input.ModelKey != thread.ModelKey {
+		thread.ModelKey = input.ModelKey
+		threadDirty = true
+	}
+	if input.RouteID != "" && input.RouteID != thread.RouteID {
+		thread.RouteID = input.RouteID
+		threadDirty = true
+	}
+	if input.Effort != "" && input.Effort != thread.Effort {
+		thread.Effort = input.Effort
+		threadDirty = true
+	}
+	if input.FastMode != nil && *input.FastMode != thread.FastMode {
+		thread.FastMode = *input.FastMode
+		threadDirty = true
+	}
+	if input.PlanMode != nil && *input.PlanMode != thread.PlanMode {
+		thread.PlanMode = *input.PlanMode
+		threadDirty = true
+	}
+	if pm := strings.TrimSpace(input.PermissionMode); pm != "" {
+		normPM := harness.NormalizePermissionMode(pm)
+		if normPM != thread.PermissionMode {
+			thread.PermissionMode = normPM
+			threadDirty = true
+		}
+	}
+	shouldAutoTitle := !thread.IsCaptain && (thread.TitleSource == "" || thread.TitleSource == "default") && (thread.Title == "" || thread.Title == "New Thread")
+
+	// Resolve ExecutionTarget + NodeRuntime.
+	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("load execution target %s: %w", thread.TargetID, err)
+	}
+	rt, ok := c.resolveNode(tgtCfg.NodeID)
+	if !ok {
+		return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+	}
+
+	// Resolve optional project instructions and effective working directory / worktree.
+	var systemInstructions string
+	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(thread.Cwd)
+	}
+	if thread.ProjectID != "" {
+		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
+			systemInstructions = proj.Instructions
+			if effectiveCwd == "" {
+				effectiveCwd = strings.TrimSpace(proj.Cwd)
+			}
+			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
+			if thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
+				if wt, wtErr := execTarget.EnsureWorktree(ctx, proj.Cwd, thread.Branch); wtErr == nil && wt != "" {
+					thread.WorktreePath = wt
+					effectiveCwd = wt
+					threadDirty = true
+				}
+			}
+		}
+	}
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+	}
+
+	thread.Status = protocol.ThreadStatusRunning
+	if threadDirty {
+		if updated, err := c.store.UpdateThread(ctx, thread); err == nil {
+			thread = updated
+		}
+	} else {
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusRunning)
+	}
+
+	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
+	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
+		c.cfgMu.RLock()
+		relayFn := c.relayResolver
+		c.cfgMu.RUnlock()
+		if relayFn != nil {
+			if relayURL := strings.TrimSpace(relayFn(ctx, tgtCfg.Kind)); relayURL != "" {
+				routeInfo.Meta.BaseURL = relayURL
+			}
+		}
+	}
+	mcpServers, _ := c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
+
+	// Persist TurnRecord.
+	turnRecord, err := c.store.CreateTurn(ctx, protocol.TurnRecord{
+		ID:          uuid.NewString(),
+		ThreadID:    thread.ID,
+		UserID:      input.UserID,
+		UserMessage: input.Message,
+		Attachments: input.Attachments,
+		Harness:     thread.Harness,
+		ModelKey:    thread.ModelKey,
+		RouteID:     thread.RouteID,
+		Effort:      thread.Effort,
+		FastMode:    thread.FastMode,
+		PlanMode:    thread.PlanMode,
+		Status:      protocol.TurnStatusRunning,
+	})
+	if err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("create turn record: %w", err)
+	}
+
+	providerName := routeInfo.Meta.Provider
+	if providerName == "" {
+		providerName = string(thread.Harness)
+	}
+	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, providerName)
+	placeholder.turnID = turnRecord.ID
+	placeholder.normalizer = norm
+
+	fastMode := thread.FastMode
+	planMode := thread.PlanMode
+	_, _ = norm.Emit(ctx, protocol.StreamEvent{
+		Type:        "turn_started",
+		TurnID:      turnRecord.ID,
+		Harness:     thread.Harness,
+		ModelKey:    thread.ModelKey,
+		RouteID:     thread.RouteID,
+		Effort:      thread.Effort,
+		FastMode:    &fastMode,
+		PlanMode:    &planMode,
+		UserMessage: input.Message,
+		StartedAt:   turnRecord.StartedAt,
+	})
+	c.broadcastThreadSnapshot(ctx, thread.ID)
+
+	mode := "normal"
+	if thread.PlanMode {
+		mode = "plan"
+	}
+
+	prompt := input.Message
+	if input.PromptPrefix != "" {
+		prompt = input.PromptPrefix + prompt
+	}
+	extraEnv := make(map[string]string, len(tgtCfg.Env)+2)
+	for k, v := range tgtCfg.Env {
+		extraEnv[k] = v
+	}
+
+	// Cross-session supervision injection for Captain threads across all harnesses.
+	if thread.IsCaptain {
+		c.cfgMu.RLock()
+		apiBase := c.serverAPIURL
+		fleetFn := c.fleetProvider
+		c.cfgMu.RUnlock()
+
+		effectiveAPIURL := extraEnv["TON618_API_URL"]
+		if strings.TrimSpace(effectiveAPIURL) == "" {
+			effectiveAPIURL = ResolveCaptainAPIURL(apiBase, tgtCfg.Kind)
+			extraEnv["TON618_API_URL"] = effectiveAPIURL
+		}
+		extraEnv["TON618_CAPTAIN_ID"] = thread.ID
+
+		var fleetSnap *protocol.FleetSummary
+		if fleetFn != nil {
+			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
+				fleetSnap = snap
+			}
+		}
+		brief := BuildCaptainSystemBrief(thread, fleetSnap, effectiveAPIURL)
+		if strings.TrimSpace(systemInstructions) != "" {
+			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + brief
+		} else {
+			systemInstructions = brief
+		}
+	}
+
+	turnCtx, cancelTurn := context.WithCancel(context.Background())
+	placeholder.cancelCtx = cancelTurn
+
+	runner := c.registry.GetOrDefault(thread.Harness)
+	if runner == nil {
+		cancelTurn()
+		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
+	}
+
+	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
+	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
+
+	turnReq := harness.TurnRequest{
+		ThreadID:           thread.ID,
+		TurnID:             turnRecord.ID,
+		TargetID:           thread.TargetID,
+		Prompt:             prompt,
+		Attachments:        input.Attachments,
+		Mode:               mode,
+		Model:              thread.ModelKey,
+		RouteKind:          routeInfo.RouteKind,
+		RouteMeta:          routeInfo.Meta,
+		Effort:             thread.Effort,
+		FastMode:           thread.FastMode,
+		Cwd:                effectiveCwd,
+		ProviderSessionID:  thread.HarnessSessionID,
+		ResumeSessionAt:    resumeAt,
+		ForkSession:        forkOnResume,
+		SystemInstructions: systemInstructions,
+		MCPServers:         mcpServers,
+		PermissionMode:     thread.PermissionMode,
+		ExtraEnv:           extraEnv,
+	}
+
+	active, err := runner.StartTurn(turnCtx, execTarget, turnReq, harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			_, _ = norm.Emit(context.Background(), ev)
+		},
+		OnSessionID: func(sessionID string) {
+			c.persistSessionID(context.Background(), thread.ID, sessionID)
+		},
+		OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
+			return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+		},
+		OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
+			return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+		},
+	})
+	if err != nil {
+		cancelTurn()
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, "start_turn_failed", err.Error(), nil)
+		_, _ = norm.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_failed",
+			TurnID:      turnRecord.ID,
+			Code:        "start_turn_failed",
+			Message:     err.Error(),
+			CompletedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
+		c.broadcastThreadSnapshot(ctx, thread.ID)
+		return protocol.TurnRecord{}, fmt.Errorf("start harness turn: %w", err)
+	}
+
+	c.mu.Lock()
+	placeholder.active = active
+	c.mu.Unlock()
+
+	if shouldAutoTitle && strings.TrimSpace(input.Message) != "" {
+		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
+	}
+
+	releaseOnErr = false
+	go c.finishTurn(placeholder, thread, turnRecord, execTarget, effectiveCwd, turnReq)
+
+	return turnRecord, nil
+}
+
+func (c *Coordinator) finishTurn(
+	m *managedTurn,
+	thread protocol.Thread,
+	turnRecord protocol.TurnRecord,
+	execTarget target.ExecutionTarget,
+	effectiveCwd string,
+	turnReq harness.TurnRequest,
+) {
+	defer func() {
+		m.cancelCtx()
+		c.mu.Lock()
+		if c.active[thread.ID] == m {
+			delete(c.active, thread.ID)
+		}
+		c.mu.Unlock()
+		close(m.done)
+		c.cfgMu.RLock()
+		onFin := c.onTurnFinished
+		c.cfgMu.RUnlock()
+		if onFin != nil {
+			onFin(thread.ID)
+		}
+	}()
+
+	outcome, waitErr := m.active.Wait()
+	if outcome == nil {
+		outcome = &harness.TurnOutcome{}
+		if waitErr != nil {
+			outcome.ErrorCode = "wait_error"
+			outcome.ErrorMessage = waitErr.Error()
+		}
+	}
+
+	ctx := context.Background()
+	if outcome.SessionID != "" {
+		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
+	}
+	if outcome.UserMessageID != "" || outcome.AssistantMessageID != "" {
+		_ = c.store.UpdateTurnHarnessIDs(ctx, turnRecord.ID, outcome.UserMessageID, outcome.AssistantMessageID)
+	}
+
+	m.normalizer.FlushDirty(ctx)
+
+	durMS := time.Since(m.startedAt).Milliseconds()
+	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+
+	switch {
+	case outcome.Cancelled:
+		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
+		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_cancelled",
+			TurnID:      turnRecord.ID,
+			Reason:      "cancelled",
+			CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
+
+	case outcome.ErrorMessage != "":
+		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		errCode := outcome.ErrorCode
+		if errCode == "" {
+			errCode = "turn_failed"
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, errCode, outcome.ErrorMessage, &durMS)
+		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_failed",
+			TurnID:      turnRecord.ID,
+			Code:        errCode,
+			Message:     outcome.ErrorMessage,
+			CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
+
+	default:
+		// Capture post-turn git diff snapshot when running in a git repository with changes.
+		if effectiveCwd != "" && !turnRecord.PlanMode {
+			diffCtx, cancelDiff := context.WithTimeout(ctx, 8*time.Second)
+			gitInfo, gitErr := execTarget.GitStatusAndDiff(diffCtx, effectiveCwd)
+			cancelDiff()
+			if gitErr == nil && gitInfo != nil && gitInfo.IsRepo && len(gitInfo.Diffs) > 0 {
+				adds := gitInfo.TotalAdditions
+				dels := gitInfo.TotalDeletions
+				_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+					Type:           "diff_snapshot",
+					TurnID:         turnRecord.ID,
+					Files:          gitInfo.Diffs,
+					TotalAdditions: &adds,
+					TotalDeletions: &dels,
+				})
+			}
+		}
+
+		// Plan Mode: ensure a proposed plan block exists and transition thread to awaiting_plan.
+		hasProposedPlan := m.normalizer.PlanProposed()
+		if turnRecord.PlanMode && !hasProposedPlan {
+			hasProposedPlan = c.maybeCaptureImplicitPlan(ctx, m.normalizer, outcome)
+		}
+
+		// Finalize any tasks belonging to this turn that never received an explicit task_completed
+		// (the harness process for claude-code exits when the turn completes, so no live tasks remain).
+		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+
+		finalUsage := outcome.Usage
+		if finalUsage == nil {
+			finalUsage = m.normalizer.LastUsage()
+		}
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCompleted, "", "", &durMS)
+		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
+			Type:        "turn_completed",
+			TurnID:      turnRecord.ID,
+			CompletedAt: completedAt,
+			DurationMS:  &durMS,
+			Usage:       finalUsage,
+			StopReason:  outcome.StopReason,
+		})
+
+		nextThreadStatus := protocol.ThreadStatusIdle
+		if hasProposedPlan {
+			nextThreadStatus = protocol.ThreadStatusAwaitingPlan
+		}
+		_ = c.store.UpdateThreadStatus(ctx, thread.ID, nextThreadStatus)
+
+		// Re-title once more after the first turn completes if the title is still default.
+		if !thread.IsCaptain && turnRecord.TurnIndex <= 1 && strings.TrimSpace(turnRecord.UserMessage) != "" {
+			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && (latest.TitleSource == "" || latest.TitleSource == "default") {
+				go c.autoTitleAsync(latest, execTarget, turnReq, nil, turnRecord.UserMessage)
+			}
+		}
+	}
+
+	c.broadcastThreadSnapshot(ctx, thread.ID)
+}
+
+func (c *Coordinator) handleApprovalCallback(
+	ctx context.Context,
+	threadID, turnID string,
+	norm *Normalizer,
+	req harness.ApprovalRequest,
+) (string, error) {
+	approvalID := req.ApprovalID
+	if approvalID == "" {
+		approvalID = uuid.NewString()
+	}
+	input := req.Input
+	if input == nil {
+		input = map[string]any{}
+	}
+
+	_, _ = norm.Emit(context.Background(), protocol.StreamEvent{
+		Type:       "approval_requested",
+		TurnID:     turnID,
+		BlockID:    "approval-" + approvalID,
+		ApprovalID: approvalID,
+		CallID:     req.CallID,
+		ToolName:   req.ToolName,
+		Reason:     req.Reason,
+		Input:      input,
+	})
+	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingApproval)
+	c.broadcastThreadSnapshot(context.Background(), threadID)
+
+	res, err := c.interactions.WaitApproval(ctx, threadID, turnID, approvalID, req.CallID, req.ToolName)
+	if err != nil {
+		return string(protocol.ApprovalDecisionDeny), err
+	}
+
+	var status protocol.ApprovalStatus
+	switch res.Decision {
+	case protocol.ApprovalDecisionApprove:
+		status = protocol.ApprovalApproved
+	case protocol.ApprovalDecisionApproveForSession:
+		status = protocol.ApprovalApprovedForSession
+	default:
+		status = protocol.ApprovalDenied
+	}
+
+	bg := context.Background()
+	_, _ = norm.Emit(bg, protocol.StreamEvent{
+		Type:       "approval_resolved",
+		TurnID:     turnID,
+		BlockID:    "approval-" + approvalID,
+		ApprovalID: approvalID,
+		CallID:     req.CallID,
+		Status:     string(status),
+		Decision:   res.Decision,
+	})
+	c.restoreRunningThreadStatus(bg, threadID)
+	return string(res.Decision), nil
+}
+
+func (c *Coordinator) handleQuestionCallback(
+	ctx context.Context,
+	threadID, turnID string,
+	norm *Normalizer,
+	req harness.QuestionRequest,
+) (map[string][]string, bool, error) {
+	questionID := req.QuestionID
+	if questionID == "" {
+		questionID = uuid.NewString()
+	}
+
+	_, _ = norm.Emit(context.Background(), protocol.StreamEvent{
+		Type:       "question_requested",
+		TurnID:     turnID,
+		BlockID:    "question-" + questionID,
+		QuestionID: questionID,
+		Questions:  req.Questions,
+	})
+	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingQuestion)
+	c.broadcastThreadSnapshot(context.Background(), threadID)
+
+	res, err := c.interactions.WaitQuestion(ctx, threadID, turnID, questionID)
+	if err != nil {
+		bg := context.Background()
+		_, _ = norm.Emit(bg, protocol.StreamEvent{
+			Type:       "question_answered",
+			TurnID:     turnID,
+			BlockID:    "question-" + questionID,
+			QuestionID: questionID,
+			Status:     string(protocol.QuestionSkipped),
+		})
+		return nil, true, err
+	}
+
+	status := protocol.QuestionAnswered
+	if res.Skipped {
+		status = protocol.QuestionSkipped
+	}
+	bg := context.Background()
+	_, _ = norm.Emit(bg, protocol.StreamEvent{
+		Type:       "question_answered",
+		TurnID:     turnID,
+		BlockID:    "question-" + questionID,
+		QuestionID: questionID,
+		Status:     string(status),
+		Answers:    res.Raw,
+	})
+	c.restoreRunningThreadStatus(bg, threadID)
+	return res.Answers, res.Skipped, nil
+}
+
+func (c *Coordinator) restoreRunningThreadStatus(ctx context.Context, threadID string) {
+	hasApp, hasQ := c.interactions.HasPendingForThread(threadID)
+	nextStatus := protocol.ThreadStatusRunning
+	if hasApp {
+		nextStatus = protocol.ThreadStatusAwaitingApproval
+	} else if hasQ {
+		nextStatus = protocol.ThreadStatusAwaitingQuestion
+	}
+	_ = c.store.UpdateThreadStatus(ctx, threadID, nextStatus)
+	c.broadcastThreadSnapshot(ctx, threadID)
+}
+
+// CancelTurn gracefully stops the currently active turn on threadID.
+func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok {
+		return c.reconcileStuckThread(ctx, threadID)
+	}
+	m.cancelCtx()
+	if m.active != nil {
+		return m.active.Cancel(ctx)
+	}
+	return nil
+}
+
+// ReconcileStaleRunningThread cleans up a thread whose DB status is still `running` even though
+// no live turn exists in this coordinator (emits task_completed + turn_cancelled + thread.updated).
+func (c *Coordinator) ReconcileStaleRunningThread(ctx context.Context, threadID string) error {
+	if c.IsTurnActive(threadID) {
+		return nil
+	}
+	return c.reconcileStuckThread(ctx, threadID)
+}
+
+// reconcileStuckThread recovers a thread whose DB status is still active (running / awaiting_*)
+// even though no live turn exists in memory. Returns ErrNoActiveTurn if the thread is already idle.
+func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string) error {
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return ErrNoActiveTurn
+	}
+	switch thread.Status {
+	case protocol.ThreadStatusRunning, protocol.ThreadStatusAwaitingApproval, protocol.ThreadStatusAwaitingQuestion:
+	default:
+		return ErrNoActiveTurn
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	turnID := strings.TrimSpace(thread.LastTurnID)
+	if turnID != "" {
+		_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
+	}
+
+	if blocks, listErr := c.store.ListBlocks(ctx, threadID); listErr == nil {
+		for _, blk := range blocks {
+			dirty := false
+			var completedTaskEv *protocol.StreamEvent
+			switch blk.Kind {
+			case protocol.BlockKindTask:
+				if blk.Task != nil && (blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting) {
+					blk.Task.Status = protocol.BackgroundTaskStopped
+					blk.Task.LiveActivity = ""
+					blk.Task.CompletedAt = now
+					blk.Status = string(protocol.BackgroundTaskStopped)
+					blk.CompletedAt = now
+					blk.UpdatedAt = now
+					dirty = true
+					completedTaskEv = &protocol.StreamEvent{
+						Type:        "task_completed",
+						TurnID:      blk.TurnID,
+						BlockID:     blk.ID,
+						TaskID:      blk.Task.ID,
+						CallID:      blk.Task.CallID,
+						Status:      string(protocol.BackgroundTaskStopped),
+						CompletedAt: now,
+					}
+				}
+			case protocol.BlockKindToolCall:
+				if blk.Status == string(protocol.ToolCallRunning) {
+					blk.Status = string(protocol.ToolCallCancelled)
+					blk.CompletedAt = now
+					blk.UpdatedAt = now
+					dirty = true
+				}
+			case protocol.BlockKindApproval:
+				if blk.Status == string(protocol.ApprovalPending) {
+					blk.Status = string(protocol.ApprovalExpired)
+					blk.UpdatedAt = now
+					dirty = true
+				}
+			case protocol.BlockKindQuestion:
+				if blk.Status == string(protocol.QuestionPending) {
+					blk.Status = string(protocol.QuestionSkipped)
+					blk.UpdatedAt = now
+					dirty = true
+				}
+			}
+			if dirty {
+				_, _ = c.store.UpsertBlock(ctx, blk)
+				if completedTaskEv != nil {
+					if rec, appErr := c.store.AppendEvent(ctx, threadID, blk.TurnID, completedTaskEv.Type, *completedTaskEv); appErr == nil && c.broadcaster != nil {
+						c.broadcaster.BroadcastThreadEvent(rec)
+					}
+				}
+			}
+		}
+	}
+
+	if turnID != "" {
+		ev := protocol.StreamEvent{
+			Type:        "turn_cancelled",
+			TurnID:      turnID,
+			Reason:      "cancelled",
+			CompletedAt: now,
+		}
+		if rec, appErr := c.store.AppendEvent(ctx, threadID, turnID, ev.Type, ev); appErr == nil && c.broadcaster != nil {
+			c.broadcaster.BroadcastThreadEvent(rec)
+		}
+	}
+	_ = c.store.UpdateThreadStatus(ctx, threadID, protocol.ThreadStatusIdle)
+	c.broadcastThreadSnapshot(ctx, threadID)
+	return nil
+}
+
+// StopTask stops an individual background task / subagent / monitor on threadID,
+// forwarding a stop request to the active harness when supported and persisting a
+// `task_completed` event with status `"stopped"`.
+func (c *Coordinator) StopTask(ctx context.Context, threadID, taskID string) error {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return errors.New("taskId is required")
+	}
+
+	c.mu.RLock()
+	m, hasActive := c.active[threadID]
+	c.mu.RUnlock()
+
+	if hasActive && m != nil {
+		if m.active != nil {
+			if stopper, ok := m.active.(harness.TaskStopper); ok {
+				_ = stopper.StopTask(ctx, taskID)
+			}
+		}
+		if m.normalizer != nil {
+			_, err := m.normalizer.Emit(ctx, protocol.StreamEvent{
+				Type:        "task_completed",
+				TurnID:      m.turnID,
+				BlockID:     "task-" + taskID,
+				TaskID:      taskID,
+				Status:      string(protocol.BackgroundTaskStopped),
+				Summary:     "Stopped by user",
+				CompletedAt: time.Now().UTC().Format(time.RFC3339Nano),
+			})
+			return err
+		}
+	}
+
+	// No active turn: update any persisted running task block directly and emit task_completed.
+	blocks, err := c.store.ListBlocks(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	for _, blk := range blocks {
+		if blk.Kind != protocol.BlockKindTask || blk.Task == nil {
+			continue
+		}
+		if blk.Task.ID != taskID && blk.ID != "task-"+taskID && blk.ID != taskID {
+			continue
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		blk.Task.Status = protocol.BackgroundTaskStopped
+		blk.Task.LiveActivity = ""
+		blk.Task.CompletedAt = now
+		if blk.Task.Summary == "" {
+			blk.Task.Summary = "Stopped by user"
+		}
+		blk.Status = string(protocol.BackgroundTaskStopped)
+		blk.CompletedAt = now
+		blk.UpdatedAt = now
+		if _, err := c.store.UpsertBlock(ctx, blk); err != nil {
+			return err
+		}
+		ev := protocol.StreamEvent{
+			Type:        "task_completed",
+			TurnID:      blk.TurnID,
+			BlockID:     blk.ID,
+			TaskID:      blk.Task.ID,
+			CallID:      blk.Task.CallID,
+			Status:      string(protocol.BackgroundTaskStopped),
+			Summary:     blk.Task.Summary,
+			CompletedAt: now,
+		}
+		rec, err := c.store.AppendEvent(ctx, threadID, blk.TurnID, ev.Type, ev)
+		if err != nil {
+			return err
+		}
+		if c.broadcaster != nil {
+			c.broadcaster.BroadcastThreadEvent(rec)
+		}
+		return nil
+	}
+
+	return ErrTaskNotFound
+}
+
+// SteerTurn injects follow-up guidance into an active turn (compat helper for WS `turn.steer`).
+func (c *Coordinator) SteerTurn(ctx context.Context, threadID, text string) error {
+	_, err := c.SteerTurnWithAttachments(ctx, threadID, text, nil)
+	return err
+}
+
+// SteerTurnWithAttachments injects a mid-turn steering message with optional image/file attachments,
+// returning a SteerReceipt {steerId, turnId, status}. Harnesses supporting deferred consumption
+// (Claude Code, OpenCode) emit `turn_steered` with `steerId` when the harness actually consumes the message;
+// simpler harnesses fall back to immediate delivery.
+func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" && len(attachments) == 0 {
+		return protocol.SteerReceipt{}, errors.New("steer text is required")
+	}
+	if err := harness.ValidateAttachments(attachments); err != nil {
+		return protocol.SteerReceipt{}, err
+	}
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m.active == nil {
+		return protocol.SteerReceipt{}, ErrNoActiveTurn
+	}
+
+	steerID := uuid.NewString()
+	if steerable, ok := m.active.(harness.SteerableTurn); ok {
+		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
+			SteerID:     steerID,
+			Text:        trimmed,
+			Attachments: attachments,
+		})
+		if err != nil {
+			return protocol.SteerReceipt{}, err
+		}
+		status := receipt.Status
+		if status == "" {
+			status = "queued"
+		}
+		sid := receipt.SteerID
+		if sid == "" {
+			sid = steerID
+		}
+		return protocol.SteerReceipt{
+			SteerID: sid,
+			TurnID:  m.turnID,
+			Status:  status,
+		}, nil
+	}
+
+	if err := m.active.Steer(ctx, trimmed); err != nil {
+		return protocol.SteerReceipt{}, err
+	}
+	if m.normalizer != nil {
+		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
+			Type:      "turn_steered",
+			TurnID:    m.turnID,
+			SteerID:   steerID,
+			Text:      trimmed,
+			SteerText: trimmed,
+			TS:        time.Now().UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return protocol.SteerReceipt{
+		SteerID: steerID,
+		TurnID:  m.turnID,
+		Status:  "delivered",
+	}, nil
+}
+
+// CancelSteer withdraws a previously queued steer message before the harness consumes it
+// and emits `steer_cancelled` on the thread event stream.
+func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string) error {
+	steerID = strings.TrimSpace(steerID)
+	if steerID == "" {
+		return harness.ErrSteerNotFound
+	}
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m.active == nil {
+		return ErrNoActiveTurn
+	}
+	steerable, ok := m.active.(harness.SteerableTurn)
+	if !ok {
+		return harness.ErrSteerAlreadyDelivered
+	}
+	if err := steerable.CancelSteer(ctx, steerID); err != nil {
+		return err
+	}
+	if m.normalizer != nil {
+		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
+			Type:    "steer_cancelled",
+			TurnID:  m.turnID,
+			SteerID: steerID,
+			TS:      time.Now().UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return nil
+}
+
+// RewindTurn removes `turnID` and every subsequent turn (along with their blocks, events, tasks, and usage),
+// optionally restores files on disk via harness checkpoints, prepares the harness session to resume/fork at
+// the preceding turn, emits `thread_rewound`, and returns the rewound turn's userMessage for composer prefill.
+func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, restoreFiles bool) (protocol.RewindTurnResult, error) {
+	// Atomically reserve the per-thread active slot so concurrent StartTurn / RewindTurn calls
+	// cannot race with harness rewind RPCs or RewindTurnsFrom.
+	rewindCtx, cancelRewind := context.WithCancel(ctx)
+	placeholder := &managedTurn{
+		threadID:  threadID,
+		cancelCtx: cancelRewind,
+		startedAt: time.Now(),
+		done:      make(chan struct{}),
+	}
+	c.mu.Lock()
+	if _, exists := c.active[threadID]; exists {
+		c.mu.Unlock()
+		cancelRewind()
+		return protocol.RewindTurnResult{}, ErrTurnAlreadyActive
+	}
+	c.active[threadID] = placeholder
+	c.mu.Unlock()
+	defer func() {
+		cancelRewind()
+		c.mu.Lock()
+		if c.active[threadID] == placeholder {
+			delete(c.active, threadID)
+		}
+		c.mu.Unlock()
+		close(placeholder.done)
+	}()
+
+	thread, err := c.store.GetThread(rewindCtx, threadID)
+	if err != nil {
+		return protocol.RewindTurnResult{}, err
+	}
+
+	turns, err := c.store.ListTurns(rewindCtx, threadID)
+	if err != nil {
+		return protocol.RewindTurnResult{}, fmt.Errorf("list turns for rewind: %w", err)
+	}
+	targetIdx := -1
+	for i := range turns {
+		if turns[i].ID == turnID {
+			targetIdx = i
+			break
+		}
+	}
+	if targetIdx < 0 {
+		return protocol.RewindTurnResult{}, ErrTurnNotFound
+	}
+	targetTurn := turns[targetIdx]
+	removedCount := len(turns) - targetIdx
+	if removedCount < 1 {
+		removedCount = 1
+	}
+	fromTurnIndex := targetTurn.TurnIndex
+	if fromTurnIndex <= 0 {
+		fromTurnIndex = targetIdx + 1
+	}
+
+	// Find the last surviving turn before targetTurn (if any) to anchor session resume/fork.
+	var prevTurn *protocol.TurnRecord
+	if targetIdx > 0 {
+		cp := turns[targetIdx-1]
+		prevTurn = &cp
+	}
+
+	// Resolve target & route for optional harness rewind / file restoration.
+	execTarget, effectiveCwd, turnReq := c.buildAuxTurnRequest(rewindCtx, thread)
+
+	filesRestored := false
+	nextSessionID := thread.HarnessSessionID
+	nextResumeAt := ""
+
+	switch thread.Harness {
+	case protocol.HarnessClaudeCode:
+		if restoreFiles && execTarget != nil && thread.HarnessSessionID != "" && targetTurn.HarnessUserMessageID != "" {
+			if ok, rwErr := harness.RewindClaudeFiles(rewindCtx, execTarget, turnReq, targetTurn.HarnessUserMessageID); rwErr == nil && ok {
+				filesRestored = true
+			}
+		}
+		if prevTurn == nil {
+			// Rewinding to the very first turn starts a brand-new Claude session.
+			nextSessionID = ""
+			nextResumeAt = ""
+		} else if prevTurn.HarnessAssistantMessageID != "" {
+			// Next turn will pass `--resume <sid> --resume-session-at <asstUUID> --fork-session`
+			// and persist the newly forked session ID.
+			nextSessionID = thread.HarnessSessionID
+			nextResumeAt = prevTurn.HarnessAssistantMessageID
+		} else if prevTurn.HarnessUserMessageID != "" {
+			nextSessionID = thread.HarnessSessionID
+			nextResumeAt = prevTurn.HarnessUserMessageID
+		} else {
+			// Legacy turn without recorded message UUID: reset session so stale future context cannot leak.
+			nextSessionID = ""
+			nextResumeAt = ""
+		}
+
+	case protocol.HarnessCodex:
+		if prevTurn == nil {
+			if c.registry != nil && c.registry.Pool() != nil && thread.HarnessSessionID != "" {
+				c.registry.Pool().Evict(harness.WarmSessionKey{
+					Harness:   protocol.HarnessCodex,
+					SessionID: thread.HarnessSessionID,
+					TargetID:  thread.TargetID,
+				})
+			}
+			nextSessionID = ""
+		} else if execTarget != nil && thread.HarnessSessionID != "" {
+			if newSID, ok := harness.RewindCodexThread(
+				rewindCtx,
+				c.registry.Pool(),
+				execTarget,
+				turnReq,
+				targetTurn.HarnessUserMessageID,
+				prevTurn.HarnessAssistantMessageID,
+				removedCount,
+			); ok {
+				nextSessionID = newSID
+			} else {
+				// Unsupported on this Codex build: clear session so next turn starts fresh.
+				nextSessionID = ""
+			}
+		}
+
+	case protocol.HarnessOpenCode:
+		if prevTurn == nil {
+			if c.registry != nil && c.registry.Pool() != nil && thread.HarnessSessionID != "" {
+				c.registry.Pool().Evict(harness.WarmSessionKey{
+					Harness:   protocol.HarnessOpenCode,
+					SessionID: thread.HarnessSessionID,
+					TargetID:  thread.TargetID,
+				})
+			}
+			nextSessionID = ""
+		} else if execTarget != nil && thread.HarnessSessionID != "" {
+			if !harness.RewindOpenCodeSession(rewindCtx, c.registry.Pool(), execTarget, turnReq) {
+				nextSessionID = ""
+			}
+		}
+	}
+	_ = effectiveCwd
+
+	removedIDs, err := c.store.RewindTurnsFrom(rewindCtx, threadID, fromTurnIndex, &nextSessionID, &nextResumeAt)
+	if err != nil {
+		return protocol.RewindTurnResult{}, fmt.Errorf("rewind turns from %d: %w", fromTurnIndex, err)
+	}
+
+	ev := protocol.StreamEvent{
+		Type:           "thread_rewound",
+		TurnID:         turnID,
+		RemovedTurnIDs: removedIDs,
+		FilesRestored:  &filesRestored,
+		TS:             time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if rec, appErr := c.store.AppendEvent(ctx, threadID, "", ev.Type, ev); appErr == nil && c.broadcaster != nil {
+		c.broadcaster.BroadcastThreadEvent(rec)
+	}
+	c.broadcastThreadSnapshot(ctx, threadID)
+
+	c.cfgMu.RLock()
+	onFin := c.onTurnFinished
+	c.cfgMu.RUnlock()
+	if onFin != nil {
+		onFin(threadID)
+	}
+
+	return protocol.RewindTurnResult{
+		ThreadID:       threadID,
+		TurnID:         turnID,
+		RemovedTurnIDs: removedIDs,
+		FilesRestored:  filesRestored,
+		UserMessage:    targetTurn.UserMessage,
+	}, nil
+}
+
+// AskBtw answers a quick /btw side question using the thread's context without creating turns,
+// mutating thread history, or interrupting an active turn.
+func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return protocol.BtwAnswer{}, errors.New("question is required")
+	}
+
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.BtwAnswer{}, err
+	}
+
+	start := time.Now()
+	btwCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+
+	var answer string
+	var callErr error
+
+	// 1. If a live turn supports in-band `side_question` (Claude Code), ask it directly without interrupting the turn.
+	if active := c.ActiveHarnessTurn(threadID); active != nil {
+		if sq, ok := active.(harness.SideQuestionProvider); ok {
+			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
+				answer = strings.TrimSpace(ans)
+			}
+		}
+	}
+
+	// 2. Otherwise dispatch an ephemeral forked/side-question call against the thread's harness & route.
+	if answer == "" {
+		execTarget, _, turnReq := c.buildAuxTurnRequest(btwCtx, thread)
+		if execTarget == nil {
+			return protocol.BtwAnswer{}, errors.New("execution target unavailable")
+		}
+		if thread.HarnessSessionID == "" {
+			turnReq.SystemInstructions = c.buildHistorySummary(btwCtx, threadID)
+		}
+		switch thread.Harness {
+		case protocol.HarnessCodex:
+			answer, callErr = harness.AskCodexSideQuestion(btwCtx, execTarget, turnReq, question)
+		case protocol.HarnessOpenCode:
+			answer, callErr = harness.AskOpenCodeSideQuestion(btwCtx, execTarget, turnReq, question)
+		default:
+			answer, callErr = harness.AskClaudeSideQuestion(btwCtx, execTarget, turnReq, question)
+		}
+		if callErr != nil {
+			return protocol.BtwAnswer{}, callErr
+		}
+	}
+
+	dur := time.Since(start).Milliseconds()
+	return protocol.BtwAnswer{
+		ID:         uuid.NewString(),
+		ThreadID:   threadID,
+		Question:   question,
+		Answer:     strings.TrimSpace(answer),
+		Model:      thread.ModelKey,
+		DurationMS: &dur,
+		CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+	}, nil
+}
+
+// BuildAuxTurnRequest resolves execution target, effective CWD, and route metadata for out-of-band
+// thread operations (context probe, /btw, rewind, auto-titling).
+func (c *Coordinator) BuildAuxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest) {
+	return c.buildAuxTurnRequest(ctx, thread)
+}
+
+func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest) {
+	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
+	if err != nil {
+		return nil, "", harness.TurnRequest{}
+	}
+	rt, ok := c.resolveNode(tgtCfg.NodeID)
+	if !ok {
+		return nil, "", harness.TurnRequest{}
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		return nil, "", harness.TurnRequest{}
+	}
+
+	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(thread.Cwd)
+	}
+	if effectiveCwd == "" && thread.ProjectID != "" {
+		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {
+			effectiveCwd = strings.TrimSpace(proj.Cwd)
+		}
+	}
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+	}
+
+	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
+		c.cfgMu.RLock()
+		relayFn := c.relayResolver
+		c.cfgMu.RUnlock()
+		if relayFn != nil {
+			if relayURL := strings.TrimSpace(relayFn(ctx, tgtCfg.Kind)); relayURL != "" {
+				routeInfo.Meta.BaseURL = relayURL
+			}
+		}
+	}
+
+	extraEnv := make(map[string]string, len(tgtCfg.Env))
+	for k, v := range tgtCfg.Env {
+		extraEnv[k] = v
+	}
+
+	return execTarget, effectiveCwd, harness.TurnRequest{
+		ThreadID:          thread.ID,
+		TargetID:          thread.TargetID,
+		Model:             thread.ModelKey,
+		RouteKind:         routeInfo.RouteKind,
+		RouteMeta:         routeInfo.Meta,
+		Effort:            thread.Effort,
+		Cwd:               effectiveCwd,
+		ProviderSessionID: thread.HarnessSessionID,
+		PermissionMode:    thread.PermissionMode,
+		ExtraEnv:          extraEnv,
+	}
+}
+
+func (c *Coordinator) buildHistorySummary(ctx context.Context, threadID string) string {
+	turns, err := c.store.ListTurns(ctx, threadID)
+	if err != nil || len(turns) == 0 {
+		return ""
+	}
+	blocks, _ := c.store.ListBlocks(ctx, threadID)
+	textByTurn := make(map[string][]string)
+	for _, b := range blocks {
+		if b.Kind == protocol.BlockKindText && strings.TrimSpace(b.Content) != "" {
+			textByTurn[b.TurnID] = append(textByTurn[b.TurnID], strings.TrimSpace(b.Content))
+		}
+	}
+	var sb strings.Builder
+	start := 0
+	if len(turns) > 8 {
+		start = len(turns) - 8
+	}
+	for _, tr := range turns[start:] {
+		sb.WriteString("User: ")
+		sb.WriteString(strings.TrimSpace(tr.UserMessage))
+		sb.WriteString("\n")
+		if ans := strings.Join(textByTurn[tr.ID], "\n"); ans != "" {
+			if len(ans) > 800 {
+				ans = ans[:800] + "..."
+			}
+			sb.WriteString("Assistant: ")
+			sb.WriteString(ans)
+			sb.WriteString("\n")
+		}
+	}
+	return sb.String()
+}
+
+// EditTurn rewinds a thread back to turnID (cancelling any active turn first),
+// deletes turns/blocks/events from that turn's index onward, resets the session
+// when editing the first turn (or notifies the resumed session for later turns),
+// broadcasts thread.updated, and starts a new turn with newMessage.
+func (c *Coordinator) EditTurn(
+	ctx context.Context,
+	threadID, turnID string,
+	newMessage string,
+	input StartTurnInput,
+) (protocol.TurnRecord, error) {
+	if strings.TrimSpace(newMessage) == "" && len(input.Attachments) == 0 {
+		return protocol.TurnRecord{}, errors.New("message is required")
+	}
+
+	// 1. Validate the target turn and thread ownership before cancelling any active turn.
+	targetTurn, err := c.store.GetTurn(ctx, turnID)
+	if err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	if targetTurn.ThreadID != threadID {
+		return protocol.TurnRecord{}, ErrTurnNotFound
+	}
+
+	// 2. Cancel any currently running turn and wait for it to settle cleanly.
+	if c.IsTurnActive(threadID) {
+		_ = c.CancelTurn(ctx, threadID)
+		if err := c.WaitThreadIdle(ctx, threadID); err != nil {
+			return protocol.TurnRecord{}, fmt.Errorf("wait for active turn cancel: %w", err)
+		}
+	}
+
+	// 3. Delete turns, blocks, events, and usage from TurnIndex onward.
+	fromIdx := targetTurn.TurnIndex
+	if fromIdx <= 0 {
+		fromIdx = 1
+	}
+	if err := c.store.DeleteTurnsFrom(ctx, threadID, fromIdx); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("delete turns from %d: %w", fromIdx, err)
+	}
+
+	// 4. Update session continuity: reset session on first turn, otherwise notify resumed session.
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	if fromIdx <= 1 {
+		thread.HarnessSessionID = ""
+		if thread.Title == "" || thread.Title == "New Thread" || thread.Title == deriveThreadTitle(targetTurn.UserMessage) {
+			thread.Title = deriveThreadTitle(newMessage)
+		}
+	} else if thread.HarnessSessionID != "" && input.PromptPrefix == "" {
+		input.PromptPrefix = "[Edited previous message]\n\n"
+	}
+	thread.Status = protocol.ThreadStatusIdle
+	if _, err := c.store.UpdateThread(ctx, thread); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("update thread before edited turn: %w", err)
+	}
+
+	// 5. Broadcast updated thread snapshot and launch the replacement turn.
+	c.broadcastThreadSnapshot(ctx, threadID)
+
+	input.Message = newMessage
+	return c.StartTurn(ctx, threadID, input)
+}
+
+// CompactThread asks the harness to summarize/compact conversation history within the active session.
+func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error {
+	if c.IsTurnActive(threadID) {
+		return ErrTurnAlreadyActive
+	}
+	_, err := c.StartTurn(ctx, threadID, StartTurnInput{
+		Message: "/compact",
+	})
+	return err
+}
+
+// DecideApproval resolves a pending tool approval request, waking the blocked harness callback
+// which synchronously emits `approval_resolved` and restores thread status before resuming.
+func (c *Coordinator) DecideApproval(_ context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
+	switch decision {
+	case protocol.ApprovalDecisionApprove, protocol.ApprovalDecisionApproveForSession, protocol.ApprovalDecisionDeny:
+	default:
+		return fmt.Errorf("invalid approval decision %q", decision)
+	}
+
+	_, _, err := c.interactions.ResolveApproval(threadID, approvalID, decision)
+	return err
+}
+
+// AnswerQuestion resolves a pending multi-question prompt, waking the blocked harness callback
+// which synchronously emits `question_answered` and restores thread status before resuming.
+func (c *Coordinator) AnswerQuestion(
+	_ context.Context,
+	threadID, questionID string,
+	answers protocol.QuestionAnswers,
+	skipped bool,
+) error {
+	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)
+	return err
+}
+
+func (c *Coordinator) persistSessionID(ctx context.Context, threadID, sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	// Atomically update only harness_session_id (and clear any consumed resume_session_at) so we
+	// never overwrite concurrent thread.Status updates via a stale read-modify-write UpdateThread!
+	_ = c.store.UpdateThreadSessionID(ctx, threadID, sessionID, true)
+}
+
+func (c *Coordinator) broadcastThreadSnapshot(ctx context.Context, threadID string) {
+	if c.broadcaster == nil {
+		return
+	}
+	thr, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return
+	}
+	c.broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		Type:     "thread.updated",
+		ThreadID: threadID,
+		Thread:   &thr,
+	})
+}
+
+func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
+	if c.nodes == nil {
+		return nil, false
+	}
+	if nodeID != "" {
+		if rt, ok := c.nodes.GetNode(nodeID); ok {
+			return rt, true
+		}
+	}
+	return c.nodes.DefaultNode()
+}
+
+func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo {
+	if c.routeResolver != nil {
+		info := c.routeResolver(ctx, workspaceID, routeID, modelKey)
+		if info.RouteKind != "" || info.Meta.BaseURL != "" || info.Meta.APIKey != "" {
+			return info
+		}
+	}
+	// Fallback: inspect persisted BYOK provider configs directly by routeID.
+	if routeID != "" {
+		if configs, err := c.store.ListProviderConfigs(ctx, workspaceID); err == nil {
+			for _, cfg := range configs {
+				if cfg.ID == routeID && cfg.Enabled {
+					rk := cfg.RouteKind
+					if rk == "" {
+						rk = protocol.RouteKindBYOK
+					}
+					return RouteInfo{
+						RouteKind: rk,
+						Meta: harness.RouteMeta{
+							RouteID:         cfg.ID,
+							BaseURL:         cfg.BaseURL,
+							APIKey:          cfg.APIKey,
+							Provider:        cfg.Kind,
+							ProviderModelID: modelKey,
+							WireAPI:         cfg.WireAPI,
+							Headers:         cfg.Headers,
+						},
+					}
+				}
+			}
+		}
+	}
+	return RouteInfo{
+		RouteKind: protocol.RouteKindSubscription,
+		Meta: harness.RouteMeta{
+			RouteID:         routeID,
+			ProviderModelID: modelKey,
+		},
+	}
+}
+
+func deriveThreadTitle(msg string) string {
+	line := strings.TrimSpace(strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n")[0])
+	if len(line) > 72 {
+		return strings.TrimSpace(line[:72]) + "..."
+	}
+	if line == "" {
+		return "New Thread"
+	}
+	return line
+}
+
+func buildPromptWithAttachments(message string, attachments []protocol.TurnAttachment) string {
+	if len(attachments) == 0 {
+		return message
+	}
+	var sb strings.Builder
+	sb.WriteString(message)
+	sb.WriteString("\n\nAttached references:")
+	for _, att := range attachments {
+		if att.Path != "" {
+			sb.WriteString(fmt.Sprintf("\n- [%s] %s (%s)", att.Kind, att.Name, att.Path))
+		} else {
+			sb.WriteString(fmt.Sprintf("\n- [%s] %s", att.Kind, att.Name))
+		}
+	}
+	return sb.String()
+}

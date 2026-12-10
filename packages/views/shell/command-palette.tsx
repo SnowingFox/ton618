@@ -1,0 +1,333 @@
+import * as React from "react";
+import {
+  ArrowDownCircle,
+  FolderKanban,
+  Home,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Palette,
+  Plus,
+  Radar,
+  RefreshCw,
+  Server,
+  Settings,
+  Sparkles,
+  Sun,
+  X,
+} from "lucide-react";
+import {
+  normalizeTonColorTheme,
+  useCaptains,
+  useComposerStore,
+  useDiscoverProviders,
+  useShellStore,
+  useThemeStore,
+  useThreads,
+  useUpdatePreferences,
+  useUpdaterStore,
+  type HarnessId,
+  type ThemeMode,
+} from "@ton618/core";
+import {
+  Button,
+  TON_COLOR_THEMES,
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+  CommandShortcut,
+  DialogClose,
+  HarnessLogo,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { CaptainAvatar } from "../captains/captain-avatar";
+import { openNewCaptainDialog } from "../captains/captain-dialog-store";
+import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { useNavigation } from "../navigation";
+import { PHONE_SHEET } from "../settings/responsive";
+
+export function CommandPalette(): React.JSX.Element {
+  const nav = useNavigation();
+  const open = useShellStore((s) => s.commandMenuOpen);
+  const setOpen = useShellStore((s) => s.setCommandMenuOpen);
+
+  const threadsQuery = useThreads({ archived: false, limit: 20 });
+  const captainsQuery = useCaptains({ enabled: open });
+  const captains = (captainsQuery.data ?? []).filter((c) => !c.archived);
+  const discoverProviders = useDiscoverProviders();
+  const updatePrefs = useUpdatePreferences();
+
+  const harness = useComposerStore((s) => s.harness);
+  const setHarness = useComposerStore((s) => s.setHarness);
+  const planMode = useComposerStore((s) => s.planMode);
+  const togglePlanMode = useComposerStore((s) => s.togglePlanMode);
+
+  const themeMode = useThemeStore((s) => s.mode);
+  const setThemeMode = useThemeStore((s) => s.setMode);
+  const colorTheme = useThemeStore((s) => s.colorTheme);
+  const setColorTheme = useThemeStore((s) => s.setColorTheme);
+  const updateStatus = useUpdaterStore((s) => s.status);
+  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const installUpdate = useUpdaterStore((s) => s.installUpdate);
+
+  const runAndClose = (fn: () => void) => {
+    setOpen(false);
+    fn();
+  };
+
+  const applyThemeMode = (mode: ThemeMode) => {
+    setThemeMode(mode);
+    updatePrefs.mutate({ themeMode: mode });
+  };
+
+  const applyColorTheme = (id: string) => {
+    setColorTheme(id);
+    updatePrefs.mutate({ colorTheme: id });
+  };
+
+  const selectHarness = (id: HarnessId) => {
+    setHarness(id);
+    updatePrefs.mutate({ defaultHarness: id });
+    toast.success(`Switched harness to ${HARNESS_META[id].label}`);
+  };
+
+  const threads = threadsQuery.data ?? [];
+
+  return (
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      title="Command Palette"
+      description="Jump to threads, switch harnesses, change themes, or navigate."
+      className={cn(PHONE_SHEET, "max-sm:bg-popover")}
+    >
+      <Command className="max-sm:rounded-none max-sm:p-0">
+        {/* Phones: full-screen palette with its own title bar + close */}
+        <div className="box-content flex h-12 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] sm:hidden">
+          <DialogClose
+            render={
+              <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" />
+            }
+          >
+            <X className="size-4" />
+          </DialogClose>
+          <span aria-hidden="true" className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
+            Search
+          </span>
+        </div>
+        <CommandInput placeholder="Type a command or search threads…" />
+        <CommandList className="max-h-96 max-sm:max-h-none max-sm:min-h-0 max-sm:flex-1 max-sm:pb-[env(safe-area-inset-bottom)]">
+          <CommandEmpty>No matching commands or threads.</CommandEmpty>
+
+          <CommandGroup heading="Quick Actions">
+            <CommandItem onSelect={() => runAndClose(() => nav.push("/new"))}>
+              <Plus className="size-4 text-muted-foreground-1" />
+              <span>New thread</span>
+              <CommandShortcut className="pointer-coarse:hidden">⌘N</CommandShortcut>
+            </CommandItem>
+            <CommandItem onSelect={() => runAndClose(() => openNewCaptainDialog())}>
+              <Plus className="size-4 text-muted-foreground-1" />
+              <span>New Captain</span>
+            </CommandItem>
+            <CommandItem onSelect={() => runAndClose(() => togglePlanMode())}>
+              <Sparkles className="size-4 text-muted-foreground-1" />
+              <span>
+                {planMode ? "Disable Plan Mode" : "Enable Plan Mode"}
+              </span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() =>
+                runAndClose(() => {
+                  discoverProviders.mutate(undefined, {
+                    onSuccess: (found) =>
+                      toast.success(
+                        `Discovered ${found.length} provider${found.length === 1 ? "" : "s"}`,
+                      ),
+                    onError: (err) => toast.error(err.message),
+                  });
+                })
+              }
+            >
+              <RefreshCw className="size-4 text-muted-foreground-1" />
+              <span>Discover Local Providers & Quotas</span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() => runAndClose(() => nav.push("/settings/general"))}
+            >
+              <Settings className="size-4 text-muted-foreground-1" />
+              <span>Open Settings</span>
+              <CommandShortcut className="pointer-coarse:hidden">⌘,</CommandShortcut>
+            </CommandItem>
+            {updateStatus.state === "downloaded" ? (
+              <CommandItem
+                onSelect={() => runAndClose(() => void installUpdate())}
+              >
+                <RefreshCw className="size-4 text-success" />
+                <span>Restart to Install Update (v{updateStatus.version})</span>
+              </CommandItem>
+            ) : (
+              <CommandItem
+                onSelect={() => runAndClose(() => void checkForUpdates())}
+              >
+                <ArrowDownCircle className="size-4 text-muted-foreground-1" />
+                <span>Check for Updates</span>
+              </CommandItem>
+            )}
+          </CommandGroup>
+
+          {threads.length > 0 && (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Recent Threads">
+                {threads.slice(0, 10).map((t) => (
+                  <CommandItem
+                    key={t.id}
+                    value={`${t.title} ${t.harness} ${t.id}`}
+                    onSelect={() =>
+                      runAndClose(() => nav.push(`/threads/${t.id}`))
+                    }
+                  >
+                    <HarnessLogo harness={t.harness} size={14} />
+                    <span className="truncate">
+                      {t.title || "Untitled thread"}
+                    </span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </>
+          )}
+
+          {captains.length > 0 && (
+            <>
+              <CommandSeparator />
+              <CommandGroup heading="Captains">
+                {captains.slice(0, 8).map((c) => (
+                  <CommandItem
+                    key={c.id}
+                    value={`captain ${c.title} ${c.id}`}
+                    onSelect={() =>
+                      runAndClose(() => nav.push(`/captains/${c.id}`))
+                    }
+                  >
+                    <CaptainAvatar avatar={c.captainAvatar} name={c.title} size={16} />
+                    <span className="truncate">{c.title || "Captain"}</span>
+                    {c.needsYou && (
+                      <span className="ml-auto text-micro text-muted-foreground-1">
+                        Needs you
+                      </span>
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            </>
+          )}
+
+          <CommandSeparator />
+
+          <CommandGroup heading="Navigation">
+            <CommandItem onSelect={() => runAndClose(() => nav.push("/new"))}>
+              <Home className="size-4 text-muted-foreground-1" />
+              <span>Home</span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() => runAndClose(() => nav.push("/threads"))}
+            >
+              <MessageSquare className="size-4 text-muted-foreground-1" />
+              <span>Threads</span>
+            </CommandItem>
+            <CommandItem onSelect={() => runAndClose(() => nav.push("/fleet"))}>
+              <Radar className="size-4 text-muted-foreground-1" />
+              <span>Fleet overview</span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() => runAndClose(() => nav.push("/devboxes"))}
+            >
+              <Server className="size-4 text-muted-foreground-1" />
+              <span>Devboxes & Execution Targets</span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() => runAndClose(() => nav.push("/projects"))}
+            >
+              <FolderKanban className="size-4 text-muted-foreground-1" />
+              <span>Projects</span>
+            </CommandItem>
+            <CommandItem
+              onSelect={() =>
+                runAndClose(() => nav.push("/settings/appearance"))
+              }
+            >
+              <Palette className="size-4 text-muted-foreground-1" />
+              <span>Appearance Settings</span>
+            </CommandItem>
+          </CommandGroup>
+
+          <CommandSeparator />
+
+          <CommandGroup heading="Switch Harness">
+            {HARNESS_ORDER.map((id) => (
+              <CommandItem
+                key={id}
+                data-checked={harness === id}
+                onSelect={() => runAndClose(() => selectHarness(id))}
+              >
+                <HarnessLogo harness={id} size={14} />
+                <span>{HARNESS_META[id].label}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+
+          <CommandSeparator />
+
+          <CommandGroup heading="Appearance Mode">
+            <CommandItem
+              data-checked={themeMode === "light"}
+              onSelect={() => runAndClose(() => applyThemeMode("light"))}
+            >
+              <Sun className="size-4 text-muted-foreground-1" />
+              <span>Light mode</span>
+            </CommandItem>
+            <CommandItem
+              data-checked={themeMode === "dark"}
+              onSelect={() => runAndClose(() => applyThemeMode("dark"))}
+            >
+              <Moon className="size-4 text-muted-foreground-1" />
+              <span>Dark mode</span>
+            </CommandItem>
+            <CommandItem
+              data-checked={themeMode === "system"}
+              onSelect={() => runAndClose(() => applyThemeMode("system"))}
+            >
+              <Monitor className="size-4 text-muted-foreground-1" />
+              <span>System mode</span>
+            </CommandItem>
+          </CommandGroup>
+
+          <CommandSeparator />
+
+          <CommandGroup heading="Color Theme">
+            {TON_COLOR_THEMES.map((preset) => (
+              <CommandItem
+                key={preset.id}
+                value={`theme ${preset.label} ${preset.id}`}
+                data-checked={normalizeTonColorTheme(colorTheme) === preset.id}
+                onSelect={() => runAndClose(() => applyColorTheme(preset.id))}
+              >
+                <span
+                  className="size-3.5 shrink-0 rounded-full border border-border-2"
+                  style={{ backgroundColor: preset.darkAccent }}
+                />
+                <span>{preset.label}</span>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        </CommandList>
+      </Command>
+    </CommandDialog>
+  );
+}

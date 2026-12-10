@@ -1,0 +1,144 @@
+package turn
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// BuildCaptainSystemBrief generates a concise cross-session supervision brief
+// with a live FleetSummary snapshot and `ton` CLI commands for inspecting workspace status
+// and coordinating crew/workspace threads across any harness.
+func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSummary, apiURL string) string {
+	var sb strings.Builder
+
+	sb.WriteString("## Ton618 Captain Coordinator Brief\n")
+	sb.WriteString(fmt.Sprintf("You are Captain %q (ID: `%s`).", captain.Title, captain.ID))
+	if desc := strings.TrimSpace(captain.CaptainDescription); desc != "" {
+		sb.WriteString(" Role: " + desc)
+	}
+	sb.WriteString("\nYou supervise and coordinate sessions across this Ton618 workspace. ")
+	sb.WriteString("Environment variables `$TON618_API_URL` (`")
+	sb.WriteString(apiURL)
+	sb.WriteString("`) and `$TON618_CAPTAIN_ID` (`")
+	sb.WriteString(captain.ID)
+	sb.WriteString("`) are exported in your shell.\n\n")
+
+	sb.WriteString("### Primary Interface: `ton` CLI\n")
+	sb.WriteString("Use the `ton` CLI (pass `--ai` for plain non-interactive output or `--json` for structured JSON; short thread ID prefixes work everywhere) instead of ad-hoc `curl`, direct PostgreSQL (`psql`) queries, OS process sampling, or reading Ton618 internal source code (only inspect server internals if the user explicitly asks you to debug Ton618 itself):\n")
+	sb.WriteString("- Fleet & workspace overview: `ton fleet` (or `ton status`, `ton fleet --attention`, `ton fleet --json`)\n")
+	sb.WriteString("- Inspect a thread (turns, recent messages, pending approvals/questions/plans, tasks, liveActive): `ton threads show <id>` (add `--tail 20` or `--full`)\n")
+	sb.WriteString("- List / filter threads: `ton threads list [--status running] [--captain me] [--project <id>]`\n")
+	sb.WriteString("- Spawn a crew thread assigned to you: `ton threads create --crew --title \"...\" --message \"...\" [--project <id>] [--harness claude-code|codex|opencode]`\n")
+	sb.WriteString("- Control threads: `ton threads send <id> \"...\"`, `ton threads steer <id> \"...\"`, `ton threads cancel <id>`, `ton threads watch <id>`\n")
+	sb.WriteString("- Unblock interactive gates: `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`\n")
+	sb.WriteString("- Background tasks & jobs: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`\n")
+	sb.WriteString("- Captains & crew: `ton captains list`, `ton captains crew`, `ton captains recruit <threadId>`, `ton captains release <threadId>`\n")
+	sb.WriteString("- Infrastructure & telemetry: `ton targets list`, `ton targets git <id> --cwd <path>`, `ton projects list`, `ton nodes`, `ton gateway`, `ton quotas`, `ton usage --range 7d`, `ton models`\n")
+	sb.WriteString("- Full CLI reference: `ton help` or `ton help <command>` (if `ton` is unavailable on a remote container, fall back to REST at `$TON618_API_URL/api/fleet/summary` and `$TON618_API_URL/api/threads/<id>`).\n")
+
+	if summary != nil {
+		sb.WriteString("\n### Live Fleet Snapshot\n")
+		sb.WriteString(fmt.Sprintf(
+			"Totals: %d threads | %d working | %d waiting | %d needs-attention | %d idle | %d active tasks\n",
+			summary.TotalThreads,
+			summary.WorkingCount,
+			summary.WaitingCount,
+			summary.NeedsAttentionCount,
+			summary.IdleCount,
+			len(summary.ActiveTasks),
+		))
+
+		const maxListedThreads = 20
+		if len(summary.Threads) > 0 {
+			sb.WriteString("Threads:\n")
+			listed := 0
+			for _, t := range summary.Threads {
+				if listed >= maxListedThreads {
+					sb.WriteString(fmt.Sprintf("- ... and %d more threads (run `ton fleet` for full list)\n", len(summary.Threads)-listed))
+					break
+				}
+				listed++
+				tags := []string{string(t.Status), string(t.Harness)}
+				if t.Status == protocol.ThreadStatusRunning && !t.LiveActive {
+					tags = append(tags, "STALE_NO_ACTIVE_TURN")
+				}
+				if t.Branch != "" {
+					tags = append(tags, "branch:"+t.Branch)
+				}
+				if t.TargetName != "" {
+					tags = append(tags, "target:"+t.TargetName)
+				}
+				if t.CaptainID == captain.ID {
+					tags = append(tags, "crew:yours")
+				} else if t.CaptainID != "" {
+					tags = append(tags, "captain:"+t.CaptainID)
+				}
+				if t.ActiveTasksCount > 0 {
+					tags = append(tags, fmt.Sprintf("tasks:%d", t.ActiveTasksCount))
+				}
+				if t.NeedsAttention {
+					tags = append(tags, "NEEDS_ATTENTION")
+				}
+				line := fmt.Sprintf("- `%s` %q [%s]", t.ThreadID, t.Title, strings.Join(tags, ", "))
+				if preview := collapseCaptainPreview(t.LastPreview, 90); preview != "" {
+					line += " — " + preview
+				}
+				sb.WriteString(line + "\n")
+			}
+		}
+
+		if len(summary.ActiveTasks) > 0 {
+			sb.WriteString("Active subagents/monitors:\n")
+			for i, task := range summary.ActiveTasks {
+				if i >= 10 {
+					sb.WriteString(fmt.Sprintf("- ... and %d more active tasks\n", len(summary.ActiveTasks)-i))
+					break
+				}
+				act := strings.TrimSpace(task.LiveActivity)
+				if act == "" {
+					act = string(task.Status)
+				}
+				sb.WriteString(fmt.Sprintf("- [%s] %q on thread `%s` (%s)\n", task.Kind, task.Title, task.ThreadID, act))
+			}
+		}
+	}
+
+	return strings.TrimSpace(sb.String())
+}
+
+// ResolveCaptainAPIURL returns a reachable TON618_API_URL for the execution target kind.
+func ResolveCaptainAPIURL(serverAPIURL string, targetKind protocol.TargetKind) string {
+	base := strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
+	if base == "" {
+		base = "http://127.0.0.1:8618"
+	}
+	if targetKind != protocol.TargetKindDocker {
+		return base
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+		if port := u.Port(); port != "" {
+			u.Host = "host.docker.internal:" + port
+		} else {
+			u.Host = "host.docker.internal"
+		}
+		return u.String()
+	}
+	return base
+}
+
+func collapseCaptainPreview(s string, maxLen int) string {
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxLen])) + "..."
+}

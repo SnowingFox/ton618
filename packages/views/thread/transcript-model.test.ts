@@ -1,0 +1,652 @@
+import { describe, expect, test } from "bun:test";
+import type {
+  BackgroundTask,
+  ChatBlock,
+  TaskBlock,
+  ThreadStreamState,
+  ToolCallBlock,
+} from "@ton618/core";
+import { createEmptyThreadStreamState } from "@ton618/core";
+import {
+  collectThreadTasks,
+  computeTurnLineStats,
+  deriveLiveActivity,
+  estimateTokensFromBlocks,
+  extractNativeTaskIds,
+  getShellOutputTail,
+  getTaskExitCode,
+  getTaskResultText,
+  parseSubagentReport,
+  findThreadTask,
+  getSubagentDisplayName,
+  isAsyncAgentLaunchCall,
+  normalizeToolInput,
+  partitionTurnBlocks,
+  resolveTaskBlocks,
+  splitTurnIntoSegments,
+  getSettledTaskStatus,
+  SHELL_STALE_AFTER_MS,
+  tailLines,
+  taskStepsToBlocks,
+} from "./transcript-model";
+import { acknowledgeSteers, findUndeliveredSteers, type QueuedSteer } from "./steer-queue";
+import { summarizeActivity } from "./activity-tray";
+
+function toolCall(
+  callId: string,
+  toolName: string,
+  category: ToolCallBlock["category"],
+  extra: Partial<ToolCallBlock> = {},
+): ToolCallBlock {
+  return {
+    kind: "tool_call",
+    id: `tool-${callId}`,
+    turnId: "t1",
+    seq: 1,
+    callId,
+    toolName,
+    category,
+    status: "completed",
+    input: {},
+    startedAt: "2026-12-10T10:00:00.000Z",
+    ...extra,
+  };
+}
+
+function taskBlock(
+  taskId: string,
+  task: Partial<BackgroundTask> & { callId?: string } = {},
+  seq = 2,
+): TaskBlock {
+  return {
+    kind: "task",
+    id: `task-${taskId}`,
+    turnId: "t1",
+    seq,
+    task: {
+      taskId,
+      kind: "subagent",
+      title: "List files",
+      status: "running",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      ...task,
+    } as BackgroundTask,
+  };
+}
+
+describe("partitionTurnBlocks", () => {
+  test("task block wins over the Agent tool call with the same call id", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("call_1", "Agent", "subagent", { input: { description: "List files", prompt: "ls" } }),
+      taskBlock("call_1"),
+      toolCall("call_2", "Read", "read"),
+    ];
+    const result = partitionTurnBlocks(blocks);
+    expect(result.subagentTasks.map((t) => t.task.taskId)).toEqual(["call_1"]);
+    expect(result.blocks.map((b) => b.id)).toEqual(["tool-call_2"]);
+    expect(result.subagentToolCalls.call_1?.callId).toBe("call_1");
+  });
+
+  test("matches on task.callId as well as taskId", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("toolu_9", "Task", "subagent"),
+      taskBlock("native-task-id", { callId: "toolu_9" }),
+    ];
+    const result = partitionTurnBlocks(blocks);
+    expect(result.subagentTasks).toHaveLength(1);
+    expect(result.blocks).toHaveLength(0);
+  });
+
+  test("background shell task stays in the step flow and hides its Bash call", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("bash_1", "Bash", "shell", { input: { command: "sleep 20", run_in_background: true } }),
+      taskBlock("bash_1", { kind: "shell", title: "sleep 20", command: "sleep 20" }),
+    ];
+    const result = partitionTurnBlocks(blocks);
+    expect(result.subagentTasks).toHaveLength(0);
+    expect(result.blocks.map((b) => b.kind)).toEqual(["task"]);
+  });
+
+  test("orphan Agent tool calls become synthesized subagent tasks", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("call_a", "Agent", "subagent", {
+        input: {
+          _partialInput:
+            '{"description":"Survey ports","subagent_type":"general-purpose","prompt":"look',
+        },
+        status: "completed",
+        completedAt: "2026-12-10T10:00:12.000Z",
+      }),
+    ];
+    const result = partitionTurnBlocks(blocks);
+    expect(result.blocks).toHaveLength(0);
+    const task = result.subagentTasks[0]?.task;
+    expect(task?.title).toBe("Survey ports");
+    expect(task?.role).toBe("general-purpose");
+    expect(task?.status).toBe("completed");
+    expect(task?.durationMs).toBe(12_000);
+  });
+
+  test("background-launched Agent calls hide launch metadata and the 1s tool duration", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("call_bg", "Agent", "subagent", {
+        input: { description: "Explore", run_in_background: true },
+        output: "Async agent launched successfully. agentId: abc (internal ID)",
+        status: "completed",
+        completedAt: "2026-12-10T10:00:01.000Z",
+      }),
+    ];
+    const task = partitionTurnBlocks(blocks).subagentTasks[0]?.task;
+    expect(task?.output).toBeUndefined();
+    expect(task?.durationMs).toBeUndefined();
+    expect(task?.completedAt).toBeUndefined();
+    expect(isAsyncAgentLaunchCall(blocks[0] as ToolCallBlock)).toBe(true);
+  });
+});
+
+describe("thread task lookup", () => {
+  function streamWith(blocks: ChatBlock[]): ThreadStreamState {
+    const state = createEmptyThreadStreamState("th");
+    for (const block of blocks) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    return state;
+  }
+
+  test("collects real and synthesized tasks once, in order", () => {
+    const stream = streamWith([
+      toolCall("call_1", "Agent", "subagent"),
+      taskBlock("call_1", { title: "A" }),
+      toolCall("call_2", "Agent", "subagent", { input: { description: "B" } }),
+      taskBlock("sh", { kind: "shell", command: "sleep 1" }, 5),
+    ]);
+    const tasks = collectThreadTasks(stream);
+    expect(tasks.map((t) => t.task.taskId)).toEqual(["call_1", "call_2", "sh"]);
+    expect(tasks[0]?.toolCall?.callId).toBe("call_1");
+    expect(findThreadTask(stream, "call_2")?.task.title).toBe("B");
+    expect(findThreadTask(stream, "missing")).toBeNull();
+  });
+
+  test("activity summary splits subagents and shells and counts active ones", () => {
+    const stream = streamWith([
+      taskBlock("a", { status: "running" }),
+      taskBlock("b", { status: "completed" }, 3),
+      taskBlock("s", { kind: "shell", status: "running" }, 4),
+      taskBlock("m", { kind: "monitor" as BackgroundTask["kind"], status: "waiting" }, 5),
+    ]);
+    const summary = summarizeActivity(collectThreadTasks(stream));
+    expect(summary.activeSubagents).toBe(1);
+    expect(summary.activeShells).toBe(2);
+    expect(summary.subagents.map((e) => e.task.taskId)).toEqual(["a", "b"]);
+  });
+});
+
+describe("taskStepsToBlocks", () => {
+  test("adapts wire steps and stops shimmering once the task settled", () => {
+    const task = {
+      taskId: "x",
+      kind: "subagent",
+      title: "x",
+      status: "completed",
+      startedAt: "",
+      steps: [
+        { id: "s1", kind: "thinking", content: "hmm", streaming: true },
+        { id: "s2", kind: "tool_call", toolName: "Bash", status: "running", input: { command: "ls" } },
+        { id: "s3", kind: "text", content: "done" },
+        { id: "s4", kind: "text", content: "   " },
+      ],
+    } as unknown as BackgroundTask;
+    const blocks = taskStepsToBlocks(task, "t1");
+    expect(blocks.map((b) => b.kind)).toEqual(["thinking", "tool_call", "text"]);
+    const thinking = blocks[0];
+    expect(thinking?.kind === "thinking" && thinking.streaming).toBe(false);
+    const tool = blocks[1];
+    expect(tool?.kind === "tool_call" && tool.status).toBe("completed");
+    expect(tool?.kind === "tool_call" && tool.category).toBe("shell");
+  });
+});
+
+describe("deriveLiveActivity", () => {
+  test("running command wins and formats as a compact label", () => {
+    const activity = deriveLiveActivity([
+      toolCall("c", "Bash", "shell", { status: "running", input: { command: "cd /x && npm test" } }),
+    ]);
+    expect(activity).toEqual({
+      kind: "tool",
+      label: "Running npm test",
+      startedAtMs: Date.parse("2026-12-10T10:00:00.000Z"),
+    });
+  });
+
+  test("hidden while subagents run or the final answer streams", () => {
+    expect(deriveLiveActivity([], { runningSubagents: 2 })).toBeUndefined();
+    expect(
+      deriveLiveActivity([
+        { kind: "text", id: "x", turnId: "t1", seq: 1, content: "hi", streaming: true },
+      ]),
+    ).toBeUndefined();
+  });
+
+  test("pending approval reads as waiting", () => {
+    expect(
+      deriveLiveActivity([
+        {
+          kind: "approval",
+          id: "a",
+          turnId: "t1",
+          seq: 1,
+          approvalId: "a",
+          toolName: "Bash",
+          input: {},
+          status: "pending",
+        },
+      ])?.label,
+    ).toBe("Waiting for approval");
+  });
+
+  test("long thinking titles fall back to calm verbs", () => {
+    const activity = deriveLiveActivity([
+      {
+        kind: "thinking",
+        id: "th",
+        turnId: "t1",
+        seq: 1,
+        content: "",
+        title: "A very long sentence that is clearly not a short header for the line",
+        streaming: true,
+      },
+    ]);
+    expect(activity?.kind).toBe("thinking");
+    expect(activity?.label).toBe("");
+  });
+});
+
+describe("helpers", () => {
+  test("tailLines keeps the last lines without ANSI noise", () => {
+    expect(tailLines("a\nb\nc\nd\ne\nf\n", 3)).toBe("d\ne\nf");
+    expect(tailLines("\u001b[32mok\u001b[0m\n")).toBe("ok");
+    expect(tailLines(undefined)).toBe("");
+  });
+
+  test("estimates tokens from streamed content", () => {
+    expect(
+      estimateTokensFromBlocks([
+        { kind: "text", id: "x", turnId: "t", seq: 1, content: "x".repeat(400) },
+      ]),
+    ).toBe(100);
+  });
+
+  test("generic subagent titles get numbered names", () => {
+    expect(getSubagentDisplayName(taskBlock("a", { title: "Subagent" }).task, 1)).toBe(
+      "Subagent 2",
+    );
+    expect(getSubagentDisplayName(taskBlock("a", { title: "Count lines" }).task, 0)).toBe(
+      "Count lines",
+    );
+  });
+
+  test("normalizeToolInput parses complete partial input", () => {
+    expect(normalizeToolInput({ _partialInput: '{"description":"x"}' })).toEqual({
+      description: "x",
+    });
+  });
+});
+
+describe("steer queue", () => {
+  const base: QueuedSteer = {
+    id: "q1",
+    text: "also check README",
+    turnId: "t1",
+    baseline: 0,
+    steerId: "s1",
+    status: "queued",
+    createdAt: 0,
+  };
+
+  test("delivered when turn_steered lands", () => {
+    const next = acknowledgeSteers([base], () => ["also check README"], 50);
+    expect(next?.[0]?.acknowledgedAt).toBe(50);
+    expect(next?.[0]?.status).toBe("delivered");
+  });
+
+  test("a receipt that says delivered leaves the queue right away", () => {
+    const next = acknowledgeSteers([{ ...base, status: "delivered" }], () => [], 60);
+    expect(next?.[0]?.acknowledgedAt).toBe(60);
+  });
+
+  test("stays queued until then, and respects earlier identical steers", () => {
+    expect(acknowledgeSteers([base], () => [], 50)).toBeNull();
+    expect(
+      acknowledgeSteers([{ ...base, baseline: 1 }], () => ["also check README"], 50),
+    ).toBeNull();
+  });
+
+  test("delivered immediately when steerId matches deliveredSteerIds even for repeated text", () => {
+    const next = acknowledgeSteers(
+      [{ ...base, baseline: 1, steerId: "s-repeat" }],
+      () => ["also check README"],
+      75,
+      new Set(["s-repeat"]),
+    );
+    expect(next?.[0]?.acknowledgedAt).toBe(75);
+    expect(next?.[0]?.status).toBe("delivered");
+  });
+
+  test("splitTurnIntoSegments places pre-steer work above steer bubble and post-steer work below it", () => {
+    const preTool = toolCall("c1", "Read", "read", { seq: 2 });
+    const steer: ChatBlock = {
+      kind: "steer",
+      id: "steer-s1",
+      turnId: "t1",
+      seq: 5,
+      steerId: "s1",
+      text: "不要大改，微调即可",
+      createdAt: "2026-12-10T10:02:00.000Z",
+    };
+    const postTool = toolCall("c2", "Edit", "edit", { seq: 8, status: "running" });
+    const finalText: ChatBlock = {
+      kind: "text",
+      id: "txt-1",
+      turnId: "t1",
+      seq: 9,
+      content: "Done with small tweak.",
+    };
+
+    const part = partitionTurnBlocks([preTool, steer, postTool, finalText]);
+    const segments = splitTurnIntoSegments(
+      part,
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:05:00.000Z"),
+    );
+
+    expect(segments).toHaveLength(2);
+    expect(segments[0]?.workBlocks.map((b) => b.id)).toEqual(["tool-c1"]);
+    expect(segments[0]?.steerAfter?.text).toBe("不要大改，微调即可");
+    expect(segments[0]?.durationMs).toBe(120_000);
+
+    expect(segments[1]?.workBlocks.map((b) => b.id)).toEqual(["tool-c2"]);
+    expect(segments[1]?.finalTextBlock?.content).toBe("Done with small tweak.");
+    expect(segments[1]?.steerAfter).toBeUndefined();
+    expect(segments[1]?.durationMs).toBe(180_000);
+  });
+
+  test("undelivered steers of an ended turn go back to the composer", () => {
+    expect(findUndeliveredSteers([base], "t1")).toHaveLength(0);
+    expect(findUndeliveredSteers([base], null).map((q) => q.id)).toEqual(["q1"]);
+    expect(findUndeliveredSteers([{ ...base, status: "sending" }], null)).toHaveLength(0);
+    expect(findUndeliveredSteers([{ ...base, acknowledgedAt: 1 }], null)).toHaveLength(0);
+  });
+});
+
+describe("Claude Code native task records", () => {
+  // Shape captured from a real claude-code run: every background job arrives
+  // once keyed by its launching call id and once by its native SDK task id.
+  function realRunBlocks(): ChatBlock[] {
+    return [
+      taskBlock("call_a", {
+        callId: "call_a",
+        title: "Sleep then list files",
+        role: "general-purpose",
+        status: "completed",
+        output: "Async agent launched successfully.\nagentId: a40f4f97f56f4633d (internal ID)",
+        summary: "Listed 3 files",
+        steps: ([
+          {
+            id: "step-1",
+            callId: "call_sub_bash",
+            kind: "tool_call",
+            toolName: "Bash",
+            output: "Command running in background with ID: b2om12erm. Output is being written to: /tmp/x",
+          },
+          { id: "step-2", callId: "chatcmpl-tool-0a65", kind: "tool_call", toolName: "Bash", output: "total 24" },
+        ] as unknown as BackgroundTask["steps"]),
+      } as Partial<BackgroundTask>, 2),
+      taskBlock("call_sh", {
+        callId: "call_sh",
+        kind: "shell",
+        title: "Print done after a 20 second wait",
+        command: "sleep 20 && echo done",
+        status: "completed",
+        output: "Command running in background with ID: b1duag6iw. Output is being written to: /tmp/b1duag6iw.output",
+        summary: 'Background command "Print done after a 20 second wait" completed (exit code 0)',
+      } as Partial<BackgroundTask>, 3),
+      taskBlock("call_mon", {
+        callId: "call_mon",
+        kind: "monitor" as BackgroundTask["kind"],
+        title: "output of the backgrounded sleep 20 && echo done command",
+        status: "completed",
+        output: "Monitor started (task b4mdt2bgq, expires in 3m unless the source ends first)",
+      } as Partial<BackgroundTask>, 4),
+      taskBlock("a40f4f97f56f4633d", { title: "Sleep then list files", status: "running" }, 5),
+      taskBlock("b1duag6iw", { kind: "shell", title: "Print done after a 20 second wait" }, 6),
+      taskBlock("b4mdt2bgq", { kind: "shell", title: "output of the backgrounded sleep 20 && echo done command" }, 7),
+      taskBlock("b2om12erm", { kind: "shell", title: "Wait twelve seconds", status: "completed" }, 8),
+      taskBlock("chatcmpl-tool-0a65", {
+        callId: "chatcmpl-tool-0a65",
+        kind: "shell",
+        title: "Wait for the sleep, then list",
+        status: "completed",
+      } as Partial<BackgroundTask>, 9),
+    ];
+  }
+
+  test("extracts native ids from launch results", () => {
+    expect(extractNativeTaskIds("Async agent launched successfully.\nagentId: a774c3536c7458e19 (x)")).toEqual([
+      "a774c3536c7458e19",
+    ]);
+    expect(extractNativeTaskIds("Command running in background with ID: b1duag6iw. Output")).toEqual(["b1duag6iw"]);
+    expect(extractNativeTaskIds("Monitor started (task b4mdt2bgq, expires in 3m")).toEqual(["b4mdt2bgq"]);
+    expect(extractNativeTaskIds("total 24")).toEqual([]);
+  });
+
+  test("drops native duplicates and jobs started inside subagents", () => {
+    const blocks = realRunBlocks();
+    const resolution = resolveTaskBlocks(blocks);
+    expect(resolution.shadowOf.get("task-a40f4f97f56f4633d")).toBe("task-call_a");
+    expect(resolution.shadowOf.get("task-b1duag6iw")).toBe("task-call_sh");
+    expect(resolution.shadowOf.get("task-b4mdt2bgq")).toBe("task-call_mon");
+    expect(resolution.nestedIn.get("task-b2om12erm")).toBe("task-call_a");
+    expect(resolution.nestedIn.get("task-chatcmpl-tool-0a65")).toBe("task-call_a");
+
+    const result = partitionTurnBlocks(blocks);
+    expect(result.subagentTasks.map((t) => t.task.taskId)).toEqual(["call_a"]);
+    expect(
+      result.blocks.filter((b) => b.kind === "task").map((b) => (b as TaskBlock).task.taskId),
+    ).toEqual(["call_sh", "call_mon"]);
+
+    const state = createEmptyThreadStreamState("th");
+    for (const block of blocks) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    const entries = collectThreadTasks(state);
+    expect(entries.map((e) => e.task.taskId)).toEqual([
+      "call_a",
+      "call_sh",
+      "call_mon",
+      "b2om12erm",
+      "chatcmpl-tool-0a65",
+    ]);
+    expect(entries.find((e) => e.task.taskId === "b2om12erm")?.parentBlockId).toBe("task-call_a");
+    // No stale "running" duplicates left for the Working / Shell pills
+    expect(entries.filter((e) => e.task.status === "running")).toHaveLength(0);
+  });
+
+  test("joins by title before the launch result lands", () => {
+    const blocks: ChatBlock[] = [
+      taskBlock("call_b", { callId: "call_b", title: "Count README lines" } as Partial<BackgroundTask>, 2),
+      taskBlock("a774c3536c7458e19", { title: "Count README lines" }, 3),
+    ];
+    expect(resolveTaskBlocks(blocks).shadowOf.get("task-a774c3536c7458e19")).toBe("task-call_b");
+    expect(partitionTurnBlocks(blocks).subagentTasks).toHaveLength(1);
+  });
+
+  test("live store records without a callId field still join", () => {
+    // The stream store builds tasks from events and drops `callId`; a
+    // call-keyed task then has the call id as its task id.
+    const blocks: ChatBlock[] = [
+      taskBlock("call_cursor_3e85b2e026eb7a4f1d294d34_0_2", {
+        kind: "shell",
+        title: "Print 15 numbered lines three seconds apart",
+        status: "completed",
+        output: "line 15",
+      }, 2),
+      taskBlock("bqjr8v5rc", { kind: "shell", title: "Print 15 numbered lines three seconds apart" }, 3),
+      taskBlock("toolu_01ABCDEF", { title: "Run tick loop", status: "running" }, 4),
+      taskBlock("a774c3536c7458e19", { title: "Run tick loop", status: "running" }, 5),
+    ];
+    const { shadowOf } = resolveTaskBlocks(blocks);
+    expect(shadowOf.get("task-bqjr8v5rc")).toBe("task-call_cursor_3e85b2e026eb7a4f1d294d34_0_2");
+    expect(shadowOf.get("task-a774c3536c7458e19")).toBe("task-toolu_01ABCDEF");
+    const result = partitionTurnBlocks(blocks);
+    expect(result.subagentTasks.map((t) => t.task.taskId)).toEqual(["toolu_01ABCDEF"]);
+    expect(result.blocks).toHaveLength(1);
+  });
+
+  test("finished jobs started inside subagents stay out of the tray", () => {
+    const state = createEmptyThreadStreamState("th");
+    for (const block of realRunBlocks()) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    const summary = summarizeActivity(collectThreadTasks(state));
+    expect(summary.shells.map((e) => e.task.taskId)).toEqual(["call_mon", "call_sh"]);
+    expect(summary.activeShells).toBe(0);
+    expect(summary.activeSubagents).toBe(0);
+  });
+
+  test("result, exit code and output tail skip launch metadata", () => {
+    const [subagent, shell] = realRunBlocks() as TaskBlock[];
+    expect(getTaskResultText(subagent!.task)).toBe("Listed 3 files");
+    expect(getShellOutputTail(shell!.task)).toBe("");
+    expect(getTaskExitCode(shell!.task)).toBe(0);
+    expect(
+      getShellOutputTail({ ...shell!.task, output: "a\nb\nc\nd\ne\nf\n" }),
+    ).toBe("b\nc\nd\ne\nf");
+  });
+});
+
+describe("subagent hand-back reports", () => {
+  const HANDBACK = [
+    "[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user. The report follows:",
+    "  tick 20",
+    "  - and a second line",
+    "agentId: a36702099101b8fed (use SendMessage with to: 'a36702099101b8fed' to continue this agent)",
+    "<usage>subagent_tokens: 15595",
+    "tool_uses: 1",
+    "duration_ms: 107732</usage>",
+  ].join("\n");
+
+  test("strips the frame, trailer and usage", () => {
+    expect(parseSubagentReport(HANDBACK)).toEqual({
+      report: "tick 20\n- and a second line",
+      tokens: 15595,
+      toolUses: 1,
+      durationMs: 107732,
+    });
+    expect(parseSubagentReport("just text")).toBeUndefined();
+    expect(parseSubagentReport("Async agent launched successfully.\nagentId: abc")).toBeUndefined();
+  });
+
+  test("result text prefers the report over the raw frame", () => {
+    const task = {
+      taskId: "call_x",
+      kind: "subagent",
+      title: "x",
+      status: "completed",
+      output: HANDBACK,
+    } as BackgroundTask;
+    expect(getTaskResultText(task)).toBe("tick 20\n- and a second line");
+  });
+
+  test("a subagent's foreground command stays out of the Shell tray", () => {
+    const blocks: ChatBlock[] = [
+      taskBlock("call_sub", {
+        callId: "call_sub",
+        status: "running",
+        steps: ([
+          { id: "s1", callId: "call_fg", kind: "tool_call", toolName: "Bash", input: { command: "for i in 1 2; do echo; done" } },
+          { id: "s2", callId: "call_bg", kind: "tool_call", toolName: "Bash", input: { command: "sleep 9", run_in_background: true } },
+        ] as unknown as BackgroundTask["steps"]),
+      } as Partial<BackgroundTask>, 2),
+      taskBlock("call_fg", { kind: "shell", title: "loop", status: "running" }, 3),
+      taskBlock("call_bg", { kind: "shell", title: "sleep", status: "running" }, 4),
+    ];
+    const state = createEmptyThreadStreamState("th");
+    for (const block of blocks) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    const summary = summarizeActivity(collectThreadTasks(state));
+    expect(summary.shells.map((e) => e.task.taskId)).toEqual(["call_bg"]);
+    expect(summary.activeSubagents).toBe(1);
+  });
+});
+
+describe("stale running tasks", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const running = { taskId: "t", kind: "subagent", title: "x", status: "running" } as BackgroundTask;
+  const shell = { ...running, kind: "shell" } as BackgroundTask;
+
+  test("subagents settle once their turn has ended", () => {
+    expect(getSettledTaskStatus(running, now, { turnActive: true, turnStatus: "running", nowMs: now })).toBe("running");
+    expect(getSettledTaskStatus(running, now, { turnActive: false, turnStatus: "completed", nowMs: now })).toBe("completed");
+    expect(getSettledTaskStatus(running, now, { turnActive: false, turnStatus: "cancelled", nowMs: now })).toBe("stopped");
+  });
+
+  test("background shells outlive the turn only while they report recently", () => {
+    const ctx = { turnActive: false, turnStatus: "completed", nowMs: now };
+    expect(getSettledTaskStatus(shell, now - 60_000, ctx)).toBe("running");
+    expect(getSettledTaskStatus(shell, now - SHELL_STALE_AFTER_MS - 1, ctx)).toBe("completed");
+  });
+
+  test("the tray and the transcript drop stale running work", () => {
+    const state = createEmptyThreadStreamState("th");
+    state.turnsById.t1 = { id: "t1", status: "completed" } as ThreadStreamState["turnsById"][string];
+    state.turnOrder.push("t1");
+    const stale = taskBlock("toolu_stale", { status: "running" }, 2);
+    stale.updatedAt = "2026-12-10T10:00:00.000Z";
+    state.blocksById[stale.id] = stale;
+    state.blockOrder.push(stale.id);
+    const entries = collectThreadTasks(state, now);
+    expect(entries[0]?.task.status).toBe("completed");
+    expect(summarizeActivity(entries).activeSubagents).toBe(0);
+    const partition = partitionTurnBlocks([stale], { turnActive: false, turnStatus: "completed", nowMs: now });
+    expect(partition.subagentTasks[0]?.task.status).toBe("completed");
+  });
+});
+
+describe("turn line stats", () => {
+  test("sums edit/write tool calls from inputs and diffs", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("e1", "Edit", "edit", { input: { old_string: "a\nb", new_string: "a\nb\nc" } }),
+      toolCall("e2", "Write", "edit", { input: { content: "x\ny\nz\n" } }),
+      toolCall("e3", "MultiEdit", "edit", {
+        input: { edits: [{ old_string: "q", new_string: "r\ns" }] },
+      }),
+      toolCall("e4", "Edit", "edit", {
+        diff: [{ path: "f", status: "modified", additions: 10, deletions: 4, patch: "" }],
+      }),
+      toolCall("e5", "Edit", "edit", { status: "error", input: { new_string: "nope" } }),
+      toolCall("r1", "Read", "read", { input: { file_path: "x" } }),
+    ];
+    expect(computeTurnLineStats(blocks)).toEqual({ additions: 3 + 3 + 2 + 10, deletions: 2 + 1 + 4 });
+  });
+
+  test("a git diff block wins over tool-call estimates", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("e1", "Edit", "edit", { input: { old_string: "a", new_string: "b" } }),
+      {
+        kind: "diff",
+        id: "d1",
+        turnId: "t1",
+        seq: 9,
+        files: [],
+        totalAdditions: 1204,
+        totalDeletions: 87,
+      } as ChatBlock,
+    ];
+    expect(computeTurnLineStats(blocks)).toEqual({ additions: 1204, deletions: 87 });
+  });
+});

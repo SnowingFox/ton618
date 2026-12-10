@@ -1,0 +1,336 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { Ton618ApiClient } from '@ton618/core/api';
+import { SilentError } from './errors';
+
+export const DEFAULT_API_URL = 'http://127.0.0.1:8618';
+
+export type GlobalCliOptions = {
+  ai?: boolean;
+  json?: boolean;
+  apiUrl?: string;
+  token?: string;
+  captain?: string;
+  timeout?: number;
+  tree?: boolean;
+};
+
+export type TonConfigFile = {
+  apiUrl?: string;
+  token?: string;
+};
+
+export type TonCommandRuntime = {
+  cwd: string;
+  env: Record<string, string | undefined>;
+  stdout: (chunk: string) => void;
+  stderr: (chunk: string) => void;
+  isTTY: boolean;
+  now: () => Date;
+  sleep: (ms: number) => Promise<void>;
+  readConfig: () => TonConfigFile;
+  createClient: (options?: GlobalCliOptions) => Ton618ApiClient;
+  resolveApiUrl: (options?: GlobalCliOptions) => string;
+  resolveCaptainId: (options?: GlobalCliOptions) => string | undefined;
+};
+
+export type TonCommandRuntimeOverrides = Partial<
+  Omit<TonCommandRuntime, 'createClient' | 'resolveApiUrl' | 'resolveCaptainId'>
+> & {
+  client?: Ton618ApiClient;
+  createClient?: (options?: GlobalCliOptions) => Ton618ApiClient;
+  resolveApiUrl?: (options?: GlobalCliOptions) => string;
+  resolveCaptainId?: (options?: GlobalCliOptions) => string | undefined;
+};
+
+/**
+ * Read optional user defaults from `~/.ton618/config.json`.
+ * Never throws on missing or malformed config files.
+ */
+export const readDefaultTonConfig = (
+  env: Record<string, string | undefined> = process.env
+): TonConfigFile => {
+  const home = env.HOME || homedir();
+  const configPath = join(home, '.ton618', 'config.json');
+  if (!existsSync(configPath)) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf-8')) as unknown;
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>;
+      return {
+        apiUrl: typeof obj.apiUrl === 'string' ? obj.apiUrl : undefined,
+        token: typeof obj.token === 'string' ? obj.token : undefined,
+      };
+    }
+  } catch {
+    // Ignore malformed optional config file.
+  }
+  return {};
+};
+
+/**
+ * Create a runtime container with dependency injection for API client,
+ * environment, clock, and output streams.
+ */
+export const createTonCommandRuntime = (
+  cwd = process.cwd(),
+  overrides: TonCommandRuntimeOverrides = {}
+): TonCommandRuntime => {
+  const env = overrides.env ?? process.env;
+  const readConfig = overrides.readConfig ?? (() => readDefaultTonConfig(env));
+
+  const resolveApiUrl =
+    overrides.resolveApiUrl ??
+    ((options?: GlobalCliOptions): string => {
+      const raw =
+        options?.apiUrl?.trim() ||
+        env.TON618_API_URL?.trim() ||
+        readConfig().apiUrl?.trim() ||
+        DEFAULT_API_URL;
+      return raw.replace(/\/+$/, '');
+    });
+
+  const resolveToken = (options?: GlobalCliOptions): string | undefined => {
+    const raw =
+      options?.token?.trim() ||
+      env.TON618_TOKEN?.trim() ||
+      readConfig().token?.trim();
+    return raw || undefined;
+  };
+
+  const resolveCaptainId =
+    overrides.resolveCaptainId ??
+    ((options?: GlobalCliOptions): string | undefined => {
+      const raw = options?.captain?.trim() || env.TON618_CAPTAIN_ID?.trim();
+      return raw || undefined;
+    });
+
+  const createClient =
+    overrides.createClient ??
+    ((options?: GlobalCliOptions): Ton618ApiClient => {
+      if (overrides.client) {
+        return overrides.client;
+      }
+      const baseUrl = resolveApiUrl(options);
+      const token = resolveToken(options);
+      const timeoutMs =
+        typeof options?.timeout === 'number' && options.timeout > 0
+          ? options.timeout * 1000
+          : undefined;
+
+      const fetchImpl: typeof globalThis.fetch = timeoutMs
+        ? ((input, init) => {
+            const signal = init?.signal
+              ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+              : AbortSignal.timeout(timeoutMs);
+            return globalThis.fetch(input, { ...init, signal });
+          }) as typeof globalThis.fetch
+        : globalThis.fetch.bind(globalThis);
+
+      return new Ton618ApiClient({
+        baseUrl,
+        fetch: fetchImpl,
+        getAuthToken: token ? () => token : undefined,
+      });
+    });
+
+  return {
+    cwd,
+    env,
+    stdout: overrides.stdout ?? ((chunk: string) => {
+      process.stdout.write(chunk);
+    }),
+    stderr: overrides.stderr ?? ((chunk: string) => {
+      process.stderr.write(chunk);
+    }),
+    isTTY: overrides.isTTY ?? process.stdout.isTTY === true,
+    now: overrides.now ?? (() => new Date()),
+    sleep:
+      overrides.sleep ??
+      ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))),
+    readConfig,
+    createClient,
+    resolveApiUrl,
+    resolveCaptainId,
+  };
+};
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Resolve a thread ID or unambiguous short hex prefix (e.g. `abe88bb5`) to a full thread ID.
+ * Special token `me` resolves to `$TON618_CAPTAIN_ID` (or `--captain`).
+ */
+export const resolveThreadId = async (
+  client: Ton618ApiClient,
+  input: string,
+  runtime: TonCommandRuntime,
+  options?: GlobalCliOptions
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new SilentError('Thread ID is required.');
+  }
+  if (trimmed === 'me') {
+    const capId = runtime.resolveCaptainId(options);
+    if (!capId) {
+      throw new SilentError(
+        'Cannot resolve "me": set --captain <id> or $TON618_CAPTAIN_ID.'
+      );
+    }
+    return capId;
+  }
+  if (UUID_RE.test(trimmed)) {
+    return trimmed;
+  }
+
+  const threads = await client.listThreads({ archived: true, limit: 500 });
+  const lower = trimmed.toLowerCase();
+
+  const exact = threads.find((t) => t.id.toLowerCase() === lower);
+  if (exact) {
+    return exact.id;
+  }
+
+  const prefixMatches = threads.filter((t) =>
+    t.id.toLowerCase().startsWith(lower)
+  );
+  if (prefixMatches.length === 1) {
+    return prefixMatches[0]!.id;
+  }
+  if (prefixMatches.length > 1) {
+    const sample = prefixMatches
+      .slice(0, 5)
+      .map((t) => `${t.id.slice(0, 8)} (${t.title || 'untitled'})`)
+      .join(', ');
+    throw new SilentError(
+      `Ambiguous thread prefix "${trimmed}" matches ${prefixMatches.length} threads: ${sample}`
+    );
+  }
+
+  // Fallback: exact case-insensitive title match if unambiguous.
+  const titleMatches = threads.filter(
+    (t) => t.title.trim().toLowerCase() === lower
+  );
+  if (titleMatches.length === 1) {
+    return titleMatches[0]!.id;
+  }
+
+  // Return as-is so the server gives a clear 404 for unknown non-UUID IDs (e.g. custom IDs in tests).
+  return trimmed;
+};
+
+/**
+ * Resolve a captain reference (explicit ID, short prefix, name, or `me`/omitted -> `$TON618_CAPTAIN_ID`).
+ */
+export const resolveCaptainRef = async (
+  client: Ton618ApiClient,
+  input: string | undefined,
+  runtime: TonCommandRuntime,
+  options?: GlobalCliOptions
+): Promise<string> => {
+  const raw = input?.trim();
+  if (!raw || raw === 'me') {
+    const capId = runtime.resolveCaptainId(options);
+    if (!capId) {
+      throw new SilentError(
+        'Captain ID is required (pass <captainId>, --captain <id>, or set $TON618_CAPTAIN_ID).'
+      );
+    }
+    return capId;
+  }
+  if (UUID_RE.test(raw)) {
+    return raw;
+  }
+
+  const captains = await client.listCaptains();
+  const lower = raw.toLowerCase();
+
+  const exact = captains.find((c) => c.id.toLowerCase() === lower);
+  if (exact) return exact.id;
+
+  const prefix = captains.filter((c) => c.id.toLowerCase().startsWith(lower));
+  if (prefix.length === 1) return prefix[0]!.id;
+  if (prefix.length > 1) {
+    throw new SilentError(
+      `Ambiguous captain prefix "${raw}": ${prefix.map((c) => `${c.id.slice(0, 8)} (${c.title})`).join(', ')}`
+    );
+  }
+
+  const byName = captains.filter(
+    (c) => c.title.trim().toLowerCase() === lower
+  );
+  if (byName.length === 1) return byName[0]!.id;
+
+  return raw;
+};
+
+/**
+ * Resolve a target ID, short prefix, or exact case-insensitive target name.
+ */
+export const resolveTargetId = async (
+  client: Ton618ApiClient,
+  input: string
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new SilentError('Target ID or name is required.');
+  }
+  const targets = await client.listTargets();
+  const lower = trimmed.toLowerCase();
+
+  const exact = targets.find((t) => t.id.toLowerCase() === lower);
+  if (exact) return exact.id;
+
+  const byName = targets.filter((t) => t.name.trim().toLowerCase() === lower);
+  if (byName.length === 1) return byName[0]!.id;
+
+  const prefix = targets.filter((t) => t.id.toLowerCase().startsWith(lower));
+  if (prefix.length === 1) return prefix[0]!.id;
+  if (prefix.length > 1) {
+    throw new SilentError(
+      `Ambiguous target prefix "${trimmed}": ${prefix.map((t) => `${t.id} (${t.name})`).join(', ')}`
+    );
+  }
+
+  return trimmed;
+};
+
+/**
+ * Resolve a project ID, short prefix, slug, or exact case-insensitive name.
+ */
+export const resolveProjectId = async (
+  client: Ton618ApiClient,
+  input: string
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new SilentError('Project ID or name is required.');
+  }
+  const projects = await client.listProjects();
+  const lower = trimmed.toLowerCase();
+
+  const exact = projects.find(
+    (p) =>
+      p.id.toLowerCase() === lower ||
+      (p.slug && p.slug.toLowerCase() === lower)
+  );
+  if (exact) return exact.id;
+
+  const byName = projects.filter((p) => p.name.trim().toLowerCase() === lower);
+  if (byName.length === 1) return byName[0]!.id;
+
+  const prefix = projects.filter((p) => p.id.toLowerCase().startsWith(lower));
+  if (prefix.length === 1) return prefix[0]!.id;
+  if (prefix.length > 1) {
+    throw new SilentError(
+      `Ambiguous project prefix "${trimmed}": ${prefix.map((p) => `${p.id.slice(0, 8)} (${p.name})`).join(', ')}`
+    );
+  }
+
+  return trimmed;
+};

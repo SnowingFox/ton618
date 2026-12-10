@@ -1,0 +1,252 @@
+import type { QueryClient } from "@tanstack/react-query";
+import type { ListThreadsParams } from "../api/client";
+import type { WorkspaceEvent } from "../protocol/events";
+import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
+import type { QuotaStatus } from "../protocol/models";
+import type {
+  ExecutionTarget,
+  NodeInfo,
+  Thread,
+  ThreadDetail,
+} from "../protocol/targets";
+
+export const queryKeys = {
+  health: () => ["health"] as const,
+  bootstrap: () => ["bootstrap"] as const,
+  nodes: {
+    all: ["nodes"] as const,
+  },
+  targets: {
+    all: ["targets"] as const,
+    files: (id: string, cwd: string, query?: string) =>
+      ["targets", id, "files", cwd, query ?? ""] as const,
+    git: (id: string, cwd: string) => ["targets", id, "git", cwd] as const,
+    dirs: (id: string, query?: string, limit?: number) =>
+      ["targets", id, "dirs", query ?? "", limit ?? 0] as const,
+    branches: (id: string, cwd: string) =>
+      ["targets", id, "branches", cwd] as const,
+    discoverSsh: (nodeId?: string) =>
+      ["targets", "discover", "ssh", nodeId ?? ""] as const,
+    discoverDocker: (nodeId?: string) =>
+      ["targets", "discover", "docker", nodeId ?? ""] as const,
+  },
+  github: {
+    all: ["github"] as const,
+    status: () => ["github", "status"] as const,
+    repos: (query?: string, limit?: number) =>
+      ["github", "repos", query ?? "", limit ?? 0] as const,
+    branches: (owner: string, repo: string) =>
+      ["github", "repos", owner, repo, "branches"] as const,
+  },
+  projects: {
+    all: ["projects"] as const,
+    detail: (id: string) => ["projects", "detail", id] as const,
+    overview: (id: string, commitLimit = 20, summaryOnly = false) =>
+      ["projects", "overview", id, commitLimit, summaryOnly] as const,
+    file: (id: string, filePath: string) =>
+      ["projects", "file", id, filePath] as const,
+  },
+  threads: {
+    all: ["threads"] as const,
+    list: (params?: ListThreadsParams) =>
+      ["threads", "list", params ?? {}] as const,
+    detail: (id: string) => ["threads", "detail", id] as const,
+    context: (id: string) => ["threads", "context", id] as const,
+  },
+  models: {
+    all: ["models"] as const,
+  },
+  quotas: {
+    all: ["quotas"] as const,
+  },
+  providers: {
+    all: ["providers"] as const,
+  },
+  preferences: {
+    all: ["preferences"] as const,
+  },
+  mcpServers: {
+    all: ["mcpServers"] as const,
+  },
+  jobs: {
+    all: ["jobs"] as const,
+  },
+  gateway: {
+    status: () => ["gateway", "status"] as const,
+  },
+  usage: {
+    all: ["usage"] as const,
+    query: (q: UsageQuery) =>
+      [
+        "usage",
+        q.range ?? "30d",
+        q.from ?? "",
+        q.to ?? "",
+        q.harness ?? "all",
+        q.limit ?? 0,
+      ] as const,
+  },
+  captains: {
+    all: ["captains"] as const,
+    crew: (captainId: string) => ["captains", captainId, "crew"] as const,
+  },
+  fleet: {
+    summary: () => ["fleet", "summary"] as const,
+  },
+} as const;
+
+export function applyWorkspaceEventToQueryClient(
+  queryClient: QueryClient,
+  event: WorkspaceEvent,
+): void {
+  switch (event.type) {
+    case "job.started":
+    case "job.progress":
+    case "job.completed":
+    case "job.failed": {
+      const job = event.job;
+      if (job) {
+        queryClient.setQueryData<BackgroundJob[]>(queryKeys.jobs.all, (prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          const idx = list.findIndex((item) => item.id === job.id);
+          if (idx === -1) return [job, ...list];
+          const copy = [...list];
+          copy[idx] = { ...copy[idx], ...job };
+          return copy;
+        });
+      }
+      if (event.type === "job.completed" || event.type === "job.failed") {
+        // Harness install / cloud devbox changes target capabilities.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      }
+      break;
+    }
+
+    case "thread.created": {
+      queryClient.setQueriesData<Thread[]>(
+        { queryKey: ["threads", "list"] },
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          if (prev.some((t) => t.id === event.thread.id)) return prev;
+          return [event.thread, ...prev];
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      break;
+    }
+
+    case "thread.updated": {
+      if (event.thread) {
+        const patch = event.thread;
+        queryClient.setQueryData<ThreadDetail>(
+          queryKeys.threads.detail(event.threadId),
+          (prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              thread: {
+                ...prev.thread,
+                ...patch,
+              },
+            };
+          },
+        );
+        queryClient.setQueriesData<Thread[]>(
+          { queryKey: ["threads", "list"] },
+          (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            return prev.map((item) =>
+              item.id === event.threadId ? { ...item, ...patch } : item,
+            );
+          },
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      break;
+    }
+
+    case "thread.deleted": {
+      queryClient.removeQueries({
+        queryKey: queryKeys.threads.detail(event.threadId),
+      });
+      queryClient.setQueriesData<Thread[]>(
+        { queryKey: ["threads", "list"] },
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          return prev.filter((item) => item.id !== event.threadId);
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      break;
+    }
+
+    case "target.status": {
+      queryClient.setQueryData<ExecutionTarget[]>(
+        queryKeys.targets.all,
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          return prev.map((target) =>
+            target.id === event.targetId
+              ? { ...target, ...event.target, status: event.status }
+              : target,
+          );
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "node.status": {
+      queryClient.setQueryData<NodeInfo[]>(queryKeys.nodes.all, (prev) => {
+        if (!Array.isArray(prev)) return prev;
+        return prev.map((node) =>
+          node.id === event.nodeId
+            ? { ...node, ...event.node, status: event.status }
+            : node,
+        );
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "quota.updated": {
+      if (event.quota) {
+        const updated = event.quota;
+        queryClient.setQueryData<QuotaStatus[]>(
+          queryKeys.quotas.all,
+          (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            const idx = prev.findIndex(
+              (item) =>
+                item.targetId === updated.targetId &&
+                item.provider === updated.provider,
+            );
+            if (idx === -1) {
+              return [...prev, updated];
+            }
+            const copy = [...prev];
+            copy[idx] = updated;
+            return copy;
+          },
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "providers.updated": {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.providers.all,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+  }
+}

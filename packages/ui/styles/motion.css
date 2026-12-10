@@ -1,0 +1,536 @@
+/* =============================================================================
+ * @ton618/ui — Layer 3: Pure-CSS Motion Keyframes & Transcript Transitions
+ * ============================================================================= */
+
+:root {
+  --conversation-text-inset: 8px;
+  --ui-tool-call-card-outdent: -8px;
+  --motion-ease-cubic: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --motion-ease-quint: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── 1. Text Shimmer Sweep (single-overlay background-clip sheen) ────────── */
+
+@keyframes ton-shimmer-sweep {
+  from {
+    background-position: 140% 0;
+  }
+  to {
+    background-position: -140% 0;
+  }
+}
+
+.ton-shimmer {
+  --shimmer-base: var(--muted-foreground-2);
+  --shimmer-highlight: var(--fg);
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  overflow: clip;
+  vertical-align: bottom;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--shimmer-base);
+}
+
+.ton-shimmer[data-tone="primary"] {
+  --shimmer-base: var(--muted-foreground-1);
+  --shimmer-highlight: var(--fg);
+}
+
+.ton-shimmer[data-tone="secondary"] {
+  --shimmer-base: var(--muted-foreground-2);
+  --shimmer-highlight: var(--fg);
+}
+
+.ton-shimmer[data-tone="tertiary"] {
+  --shimmer-base: var(--muted-foreground-3);
+  --shimmer-highlight: var(--muted-foreground-1);
+}
+
+.ton-shimmer[data-tone="inherit"] {
+  --shimmer-base: var(--muted-foreground-2);
+  --shimmer-highlight: var(--fg);
+}
+
+.ton-shimmer-base {
+  color: var(--shimmer-base);
+}
+
+.ton-shimmer-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  overflow: clip;
+  white-space: nowrap;
+  text-overflow: inherit;
+  pointer-events: none;
+  user-select: none;
+  color: transparent;
+  background-image: linear-gradient(
+    105deg,
+    transparent 32%,
+    var(--shimmer-highlight) 50%,
+    transparent 68%
+  );
+  background-size: 240% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: ton-shimmer-sweep 2s linear infinite;
+}
+
+/* ── 2. Collapsible Step Height & Reveal-on-Hover Chevron ────────────────── */
+
+.glass-collapsible-panel {
+  height: var(--collapsible-panel-height, auto);
+  overflow: hidden;
+  margin-inline: var(--ui-tool-call-card-outdent);
+  padding-inline: calc(-1 * var(--ui-tool-call-card-outdent));
+  transition:
+    height 160ms var(--motion-ease-cubic),
+    opacity 160ms var(--motion-ease-cubic);
+}
+
+.glass-collapsible-panel[data-starting-style],
+.glass-collapsible-panel[data-ending-style] {
+  height: 0;
+  opacity: 0;
+}
+
+.glass-collapsible-chevron {
+  opacity: 0;
+  transform: rotate(0deg);
+  transition:
+    opacity 150ms var(--motion-ease-cubic),
+    transform 150ms var(--motion-ease-cubic);
+}
+
+.group\/step:hover .glass-collapsible-chevron,
+.group\/step:focus-within .glass-collapsible-chevron,
+[data-panel-open] .glass-collapsible-chevron,
+[aria-expanded="true"] .glass-collapsible-chevron {
+  opacity: 1;
+}
+
+[data-panel-open] .glass-collapsible-chevron,
+[aria-expanded="true"] .glass-collapsible-chevron {
+  transform: rotate(90deg);
+}
+
+/* ── 3. Streaming Markdown Chunk Fade ────────────────────────────────────── */
+
+@keyframes sd-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.sd-fade-in {
+  animation: sd-fade 150ms ease-out both;
+}
+
+/* ── 4. Vertical Status Ticker (TextRoll) ────────────────────────────────── */
+
+@keyframes ton-text-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(80%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+}
+
+@keyframes ton-text-roll-out {
+  from {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-80%);
+  }
+}
+
+.glass-text-roll-enter {
+  animation: ton-text-roll-in 280ms var(--motion-ease-cubic) both;
+}
+
+.glass-text-roll-exit {
+  animation: ton-text-roll-out 280ms var(--motion-ease-cubic) both;
+}
+
+.glass-text-roll-mask-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 16%,
+    black 84%,
+    transparent 100%
+  );
+}
+
+.glass-text-roll-mask-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    black 0%,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    black 0%,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+/* ── 5. Numeric Odometer (NumberRoll) ────────────────────────────────────── */
+
+@keyframes ton-number-roll-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--number-roll-enter-offset, 100%));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+}
+
+@keyframes ton-number-roll-out {
+  from {
+    opacity: 1;
+    transform: translateY(0%);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--number-roll-exit-offset, -100%));
+  }
+}
+
+.glass-number-roll-up {
+  --number-roll-enter-offset: 100%;
+  --number-roll-exit-offset: -100%;
+}
+
+.glass-number-roll-down {
+  --number-roll-enter-offset: -100%;
+  --number-roll-exit-offset: 100%;
+}
+
+.glass-number-roll-enter {
+  animation: ton-number-roll-in 280ms var(--motion-ease-cubic) both;
+}
+
+.glass-number-roll-exit {
+  animation: ton-number-roll-out 280ms var(--motion-ease-cubic) both;
+}
+
+/* ── 6. Transcript & Dock Entrances ──────────────────────────────────────── */
+
+@keyframes ton-transcript-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.glass-transcript-enter,
+.animate-transcript-enter {
+  animation: ton-transcript-in 170ms var(--motion-ease-quint) both;
+}
+
+@keyframes ton-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ton-card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+}
+
+@keyframes ton-stack-back {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.glass-approval-enter {
+  animation: ton-card-in 210ms var(--motion-ease-quint) both;
+}
+
+.glass-approval-exit {
+  animation: ton-card-out 170ms var(--motion-ease-cubic) both;
+}
+
+.glass-approval-silhouette {
+  animation: ton-stack-back 210ms var(--motion-ease-quint) both;
+}
+
+/* ── 7. Radial Spinner Spokes ────────────────────────────────────────────── */
+
+@keyframes ton-spoke-fade {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+
+.glass-loader-spoke {
+  animation-name: ton-spoke-fade;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* ── 8. Crossfades & Overflow Fade Masks ─────────────────────────────────── */
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.animate-crossfade-in {
+  animation: fade-in 160ms var(--ease-out, ease-out) both;
+}
+
+.animate-crossfade-out {
+  animation: fade-out 110ms var(--ease-out, ease-out) both;
+}
+
+.glass-step-preview-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 12px,
+    black 38px
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 12px,
+    black 38px
+  );
+}
+
+.glass-work-preview-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.14) 0px,
+    black 26px
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.14) 0px,
+    black 26px
+  );
+}
+
+.glass-tool-body-fade {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 16px),
+    transparent 100%
+  );
+}
+
+/* ── 9. Dividers, Side Panels & Activity Tray Transitions ────────────────── */
+
+@keyframes ton-rule-expand {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.glass-divider-rule {
+  animation: ton-rule-expand 200ms var(--motion-ease-quint) both;
+}
+
+.glass-divider-label {
+  animation: fade-in 200ms var(--motion-ease-quint) 50ms both;
+}
+
+@keyframes ton-panel-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.glass-side-sheet-enter {
+  animation: ton-panel-slide-in 200ms var(--motion-ease-quint) both;
+}
+
+@keyframes ton-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.glass-rise-in {
+  animation: ton-rise-in 180ms var(--motion-ease-quint) both;
+}
+
+.glass-fade-out {
+  animation: fade-out 160ms var(--ease-out, ease-out) both;
+}
+
+.glass-output-tail-mask {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 22px);
+  mask-image: linear-gradient(to bottom, transparent 0px, black 22px);
+}
+
+@keyframes sd-block-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sd-block-in {
+  animation: sd-block-in 180ms var(--motion-ease-quint) both;
+}
+
+.glass-preview-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 200ms var(--motion-ease-quint),
+    opacity 160ms var(--ease-out, ease-out);
+}
+
+.glass-preview-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.glass-preview-collapse > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── Reduced Motion & High Contrast Fallbacks ────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-block-in,
+  .ton-shimmer-sweep,
+  .sd-fade-in,
+  .glass-text-roll-enter,
+  .glass-text-roll-exit,
+  .glass-number-roll-enter,
+  .glass-number-roll-exit,
+  .glass-transcript-enter,
+  .animate-transcript-enter,
+  .glass-approval-enter,
+  .glass-approval-exit,
+  .glass-approval-silhouette,
+  .glass-loader-spoke,
+  .animate-crossfade-in,
+  .animate-crossfade-out,
+  .glass-divider-rule,
+  .glass-divider-label,
+  .glass-side-sheet-enter,
+  .glass-rise-in,
+  .glass-fade-out {
+    animation: none !important;
+  }
+
+  .ton-shimmer-sweep {
+    display: none;
+  }
+
+  .glass-preview-collapse,
+  .glass-collapsible-panel,
+  .glass-collapsible-chevron {
+    transition: none !important;
+  }
+
+  .glass-loader-spoke {
+    opacity: 0.65;
+  }
+}
+
+@media (forced-colors: active) {
+  .ton-shimmer,
+  .ton-shimmer-base {
+    color: CanvasText;
+  }
+
+  .ton-shimmer-sweep {
+    display: none;
+    animation: none !important;
+  }
+}

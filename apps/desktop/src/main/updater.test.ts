@@ -1,0 +1,342 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { BrowserWindow } from "electron";
+import { IPC_CHANNELS } from "../shared/ipc-types";
+import {
+  configurePlatformUpdateChannel,
+  extractReleaseNotesText,
+  setupAutoUpdater,
+  type AutoUpdaterCheckResult,
+  type AutoUpdaterLike,
+  type UpdaterElectronRuntime,
+} from "./updater";
+
+type IpcHandler = (event: unknown, ...args: unknown[]) => unknown;
+type AnyListener = (...args: never[]) => void;
+
+function createFakeRuntime(userDataDir: string) {
+  const ipcHandlers = new Map<string, IpcHandler>();
+  const appListeners = new Map<string, Set<() => void>>();
+  const powerListeners = new Map<string, Set<() => void>>();
+  const nativeUpdaterListeners = new Map<string, Set<() => void>>();
+
+  const runtime: UpdaterElectronRuntime = {
+    app: {
+      isPackaged: true,
+      getVersion: () => "0.1.0",
+      getPath: () => userDataDir,
+      on: (event, listener) => {
+        const set = appListeners.get(event) ?? new Set<() => void>();
+        set.add(listener);
+        appListeners.set(event, set);
+      },
+      removeListener: (event, listener) => {
+        appListeners.get(event)?.delete(listener);
+      },
+    },
+    ipcMain: {
+      handle: (channel, handler) => {
+        ipcHandlers.set(channel, handler);
+      },
+      removeHandler: (channel) => {
+        ipcHandlers.delete(channel);
+      },
+    },
+    powerMonitor: {
+      on: (event, listener) => {
+        const set = powerListeners.get(event) ?? new Set<() => void>();
+        set.add(listener);
+        powerListeners.set(event, set);
+      },
+      removeListener: (event, listener) => {
+        powerListeners.get(event)?.delete(listener);
+      },
+    },
+    nativeAutoUpdater: {
+      on: (event, listener) => {
+        const set = nativeUpdaterListeners.get(event) ?? new Set<() => void>();
+        set.add(listener);
+        nativeUpdaterListeners.set(event, set);
+      },
+      removeListener: (event, listener) => {
+        nativeUpdaterListeners.get(event)?.delete(listener);
+      },
+    },
+    fetch: globalThis.fetch,
+  };
+
+  async function invokeIpc<T>(channel: string, ...args: unknown[]): Promise<T> {
+    const handler = ipcHandlers.get(channel);
+    if (!handler) throw new Error(`Missing IPC handler: ${channel}`);
+    return (await handler({}, ...args)) as T;
+  }
+
+  return { runtime, invokeIpc, ipcHandlers };
+}
+
+function createFakeAutoUpdater() {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  let checkCalls = 0;
+  let quitAndInstallCalls = 0;
+  let checkImpl: () => Promise<AutoUpdaterCheckResult | null> = async () => ({
+    updateInfo: { version: "0.1.0" },
+    isUpdateAvailable: false,
+  });
+
+  const onImpl = (event: string, listener: AnyListener) => {
+    const list = listeners.get(event) ?? [];
+    list.push(listener as unknown as (...args: unknown[]) => void);
+    listeners.set(event, list);
+    return updater;
+  };
+
+  const updater: AutoUpdaterLike = {
+    channel: null,
+    allowDowngrade: false,
+    autoDownload: false,
+    autoInstallOnAppQuit: false,
+    on: onImpl as AutoUpdaterLike["on"],
+    checkForUpdates: async () => {
+      checkCalls += 1;
+      return checkImpl();
+    },
+    downloadUpdate: async () => {},
+    quitAndInstall: () => {
+      quitAndInstallCalls += 1;
+    },
+  };
+
+  return {
+    updater,
+    get checkCalls() {
+      return checkCalls;
+    },
+    get quitAndInstallCalls() {
+      return quitAndInstallCalls;
+    },
+    setCheckImpl(fn: typeof checkImpl) {
+      checkImpl = fn;
+    },
+    emit(event: string, ...args: unknown[]) {
+      for (const listener of listeners.get(event) ?? []) {
+        listener(...args);
+      }
+    },
+  };
+}
+
+function makeFakeWindow() {
+  const sent: Array<{ channel: string; payload: unknown }> = [];
+  const win = {
+    isDestroyed: () => false,
+    webContents: {
+      isDestroyed: () => false,
+      send: (channel: string, payload: unknown) => {
+        sent.push({ channel, payload });
+      },
+    },
+  } as unknown as BrowserWindow;
+  return { win, sent };
+}
+
+describe("configurePlatformUpdateChannel", () => {
+  it("isolates darwin/x64 and win32/arm64 while preserving allowDowngrade=false", () => {
+    const macX64 = { channel: null, allowDowngrade: true };
+    configurePlatformUpdateChannel(macX64, "darwin", "x64");
+    assert.deepEqual(macX64, { channel: "latest-x64", allowDowngrade: false });
+
+    const winArm64 = { channel: null, allowDowngrade: true };
+    configurePlatformUpdateChannel(winArm64, "win32", "arm64");
+    assert.deepEqual(winArm64, {
+      channel: "latest-arm64",
+      allowDowngrade: false,
+    });
+
+    const macArm64 = { channel: null, allowDowngrade: false };
+    configurePlatformUpdateChannel(macArm64, "darwin", "arm64");
+    assert.deepEqual(macArm64, { channel: null, allowDowngrade: false });
+  });
+});
+
+describe("extractReleaseNotesText", () => {
+  it("normalizes string and structured release notes", () => {
+    assert.equal(extractReleaseNotesText("  Hello world  "), "Hello world");
+    assert.equal(
+      extractReleaseNotesText([
+        { version: "0.2.0", note: "Added updater" },
+        { version: "0.1.9", note: "Bug fixes" },
+      ]),
+      "### 0.2.0\nAdded updater\n\n### 0.1.9\nBug fixes",
+    );
+    assert.equal(extractReleaseNotesText(null), undefined);
+  });
+});
+
+describe("setupAutoUpdater", () => {
+  let userDataDir = "";
+  let disposeHandle: (() => void) | null = null;
+
+  beforeEach(() => {
+    userDataDir = mkdtempSync(join(tmpdir(), "ton618-updater-test-"));
+  });
+
+  afterEach(() => {
+    disposeHandle?.();
+    disposeHandle = null;
+    rmSync(userDataDir, { recursive: true, force: true });
+  });
+
+  it("broadcasts lifecycle states, coalesces checks, and runs pre-install teardown", async () => {
+    const fake = createFakeAutoUpdater();
+    const { runtime, invokeIpc } = createFakeRuntime(userDataDir);
+    const { win, sent } = makeFakeWindow();
+    let beforeInstallCalled = 0;
+
+    const handle = setupAutoUpdater({
+      getWindows: () => [win],
+      platform: "darwin",
+      arch: "arm64",
+      isPackaged: true,
+      userDataPath: userDataDir,
+      currentVersion: "0.1.0",
+      autoUpdater: fake.updater,
+      runtime,
+      startupDelayMs: 60_000,
+      periodicIntervalMs: 60_000,
+      installWatchdogMs: 5_000,
+      onBeforeInstall: async () => {
+        beforeInstallCalled += 1;
+      },
+    });
+    disposeHandle = handle.dispose;
+
+    assert.equal(fake.updater.autoDownload, true);
+    assert.equal(fake.updater.autoInstallOnAppQuit, true);
+
+    assert.deepEqual(await invokeIpc(IPC_CHANNELS.UPDATER_GET_PREFERENCES), {
+      automaticUpdates: true,
+    });
+    assert.deepEqual(
+      await invokeIpc(IPC_CHANNELS.UPDATER_SET_AUTOMATIC_UPDATES, false),
+      { automaticUpdates: false },
+    );
+
+    fake.setCheckImpl(async () => {
+      fake.emit("checking-for-update");
+      fake.emit("update-available", {
+        version: "0.2.0",
+        releaseNotes: "New features",
+      });
+      return {
+        updateInfo: { version: "0.2.0", releaseNotes: "New features" },
+        isUpdateAvailable: true,
+      };
+    });
+
+    const result = await invokeIpc<{
+      ok: boolean;
+      currentVersion: string;
+      latestVersion: string;
+      available: boolean;
+    }>(IPC_CHANNELS.UPDATER_CHECK);
+    assert.equal(result.ok, true);
+    assert.equal(result.currentVersion, "0.1.0");
+    assert.equal(result.latestVersion, "0.2.0");
+    assert.equal(result.available, true);
+    assert.equal(fake.checkCalls, 1);
+
+    fake.emit("download-progress", { percent: 55.4 });
+    fake.emit("update-downloaded", {
+      version: "0.2.0",
+      releaseNotes: "New features",
+    });
+
+    const status = handle.getStatus();
+    assert.equal(status.state, "downloaded");
+    if (status.state === "downloaded") {
+      assert.equal(status.version, "0.2.0");
+    }
+
+    assert.equal(
+      sent.some(
+        (m) =>
+          m.channel === IPC_CHANNELS.UPDATER_STATUS &&
+          (m.payload as { state: string }).state === "downloading" &&
+          (m.payload as { percent: number }).percent === 55,
+      ),
+      true,
+    );
+
+    await invokeIpc(IPC_CHANNELS.UPDATER_INSTALL);
+    assert.equal(beforeInstallCalled, 1);
+    assert.equal(fake.quitAndInstallCalls, 1);
+    assert.equal(handle.isQuittingForUpdate(), true);
+  });
+
+  it("handles unpackaged dev checks cleanly via GitHub fallback", async () => {
+    const { runtime, invokeIpc } = createFakeRuntime(userDataDir);
+    const { win } = makeFakeWindow();
+    const handle = setupAutoUpdater({
+      getWindows: () => [win],
+      platform: "darwin",
+      arch: "arm64",
+      isPackaged: false,
+      userDataPath: userDataDir,
+      currentVersion: "0.1.0",
+      runtime,
+      fetchDevLatestRelease: async () => ({
+        ok: true,
+        latestVersion: "0.2.5",
+        available: true,
+        releaseUrl: "https://github.com/SnowingFox/ton618/releases/tag/v0.2.5",
+        releaseNotes: "Big release",
+      }),
+    });
+    disposeHandle = handle.dispose;
+
+    const result = await invokeIpc(IPC_CHANNELS.UPDATER_CHECK);
+    assert.deepEqual(result, {
+      ok: true,
+      currentVersion: "0.1.0",
+      latestVersion: "0.2.5",
+      available: true,
+      releaseUrl: "https://github.com/SnowingFox/ton618/releases/tag/v0.2.5",
+      releaseNotes: "Big release",
+      manualOnly: true,
+    });
+    const status = handle.getStatus();
+    assert.equal(status.state, "available");
+    if (status.state === "available") {
+      assert.equal(status.version, "0.2.5");
+      assert.equal(status.manualOnly, true);
+    }
+  });
+
+  it("ignores destroyed BrowserWindow instances when broadcasting", () => {
+    const fake = createFakeAutoUpdater();
+    const { runtime } = createFakeRuntime(userDataDir);
+    const destroyedWin = {
+      isDestroyed: () => true,
+      get webContents() {
+        throw new TypeError("Object has been destroyed");
+      },
+    } as unknown as BrowserWindow;
+
+    const handle = setupAutoUpdater({
+      getWindows: () => [destroyedWin],
+      isPackaged: true,
+      userDataPath: userDataDir,
+      currentVersion: "0.1.0",
+      autoUpdater: fake.updater,
+      runtime,
+      startupDelayMs: 60_000,
+      periodicIntervalMs: 60_000,
+    });
+    disposeHandle = handle.dispose;
+
+    assert.doesNotThrow(() => fake.emit("download-progress", { percent: 33 }));
+  });
+});

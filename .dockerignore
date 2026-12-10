@@ -1,0 +1,16 @@
+.git
+extracted
+analysis
+scripts/search_bundle.py
+node_modules
+**/node_modules
+apps/web/dist
+apps/desktop/out
+apps/desktop/release
+server/bin
+.env
+.env.*
+*.dmg
+*.app
+*.asar
+.DS_Store

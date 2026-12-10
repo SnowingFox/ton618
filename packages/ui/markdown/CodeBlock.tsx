@@ -1,0 +1,300 @@
+"use client"
+
+import * as React from "react"
+import { createHighlighterCore, type HighlighterCore, type LanguageRegistration } from "shiki/core"
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
+import { Check, Copy } from "lucide-react"
+
+import { cn } from "../lib/utils"
+import { copyText } from "../lib/clipboard"
+
+export interface CodeBlockProps {
+  code: string
+  language?: string
+  className?: string
+  mode?: "terminal" | "minimal" | "full"
+}
+
+type SupportedLang =
+  | "javascript"
+  | "jsx"
+  | "typescript"
+  | "tsx"
+  | "python"
+  | "go"
+  | "rust"
+  | "bash"
+  | "json"
+  | "jsonc"
+  | "yaml"
+  | "toml"
+  | "sql"
+  | "dockerfile"
+  | "diff"
+  | "markdown"
+  | "html"
+  | "css"
+  | "c"
+  | "cpp"
+  | "java"
+  | "ruby"
+  | "kotlin"
+  | "graphql"
+
+const LANG_LOADERS: Record<SupportedLang, () => Promise<{ default: LanguageRegistration[] }>> = {
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  bash: () => import("shiki/langs/bash.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  jsonc: () => import("shiki/langs/jsonc.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  toml: () => import("shiki/langs/toml.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  dockerfile: () => import("shiki/langs/dockerfile.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  c: () => import("shiki/langs/c.mjs"),
+  cpp: () => import("shiki/langs/cpp.mjs"),
+  java: () => import("shiki/langs/java.mjs"),
+  ruby: () => import("shiki/langs/ruby.mjs"),
+  kotlin: () => import("shiki/langs/kotlin.mjs"),
+  graphql: () => import("shiki/langs/graphql.mjs"),
+}
+
+const LANGUAGE_ALIASES: Record<string, SupportedLang> = {
+  js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  jsx: "jsx",
+  ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  tsx: "tsx",
+  py: "python",
+  golang: "go",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  yml: "yaml",
+  rb: "ruby",
+  rs: "rust",
+  kt: "kotlin",
+  md: "markdown",
+  jsonc: "jsonc",
+  dockerfile: "dockerfile",
+  docker: "dockerfile",
+  patch: "diff",
+  "c++": "cpp",
+}
+
+const highlightCache = new Map<string, string>()
+const CACHE_MAX_SIZE = 200
+let highlighterPromise: Promise<HighlighterCore> | null = null
+const loadedLangs = new Set<string>()
+
+function getHighlighter(): Promise<HighlighterCore> {
+  if (!highlighterPromise) {
+    highlighterPromise = Promise.all([
+      import("shiki/themes/github-light.mjs"),
+      import("shiki/themes/github-dark.mjs"),
+    ]).then(([light, dark]) =>
+      createHighlighterCore({
+        themes: [light.default, dark.default],
+        langs: [],
+        engine: createJavaScriptRegexEngine({ forgiving: true }),
+      })
+    )
+  }
+  return highlighterPromise
+}
+
+function resolveSupportedLang(lang: string): SupportedLang | null {
+  const normalized = LANGUAGE_ALIASES[lang] ?? lang
+  return normalized in LANG_LOADERS ? (normalized as SupportedLang) : null
+}
+
+/**
+ * Dual-theme Shiki syntax highlighter (`github-light` / `github-dark`) with
+ * instant plaintext first paint, lazy per-language loading, LRU caching, and copy button.
+ */
+export function CodeBlock({
+  code,
+  language = "text",
+  className,
+  mode = "full",
+}: CodeBlockProps): React.JSX.Element {
+  const langLower = (language || "text").trim().toLowerCase()
+  const resolvedLang: string = LANGUAGE_ALIASES[langLower] ?? langLower
+  const cacheKey = `${resolvedLang}:${code}`
+
+  const [highlighted, setHighlighted] = React.useState<string | null>(
+    () => highlightCache.get(cacheKey) ?? null
+  )
+  const [copied, setCopied] = React.useState(false)
+
+  React.useEffect(() => {
+    if (mode === "terminal") return
+    let cancelled = false
+
+    const cached = highlightCache.get(cacheKey)
+    if (cached) {
+      setHighlighted(cached)
+      return
+    }
+
+    async function highlight() {
+      try {
+        const supported = resolveSupportedLang(resolvedLang)
+        if (!supported) {
+          if (!cancelled) setHighlighted(null)
+          return
+        }
+        const hl = await getHighlighter()
+        if (!loadedLangs.has(supported)) {
+          const mod = await LANG_LOADERS[supported]()
+          await hl.loadLanguage(...mod.default)
+          loadedLangs.add(supported)
+        }
+        const html = hl.codeToHtml(code, {
+          lang: supported,
+          themes: {
+            light: "github-light",
+            dark: "github-dark",
+          },
+          defaultColor: false,
+        })
+
+        if (highlightCache.size >= CACHE_MAX_SIZE) {
+          const oldest = highlightCache.keys().next().value
+          if (oldest !== undefined) highlightCache.delete(oldest)
+        }
+        highlightCache.set(cacheKey, html)
+
+        if (!cancelled) {
+          setHighlighted(html)
+        }
+      } catch {
+        if (!cancelled) {
+          setHighlighted(null)
+        }
+      }
+    }
+
+    void highlight()
+    return () => {
+      cancelled = true
+    }
+  }, [cacheKey, code, mode, resolvedLang])
+
+  const handleCopy = React.useCallback(async () => {
+    if (await copyText(code)) {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1800)
+    }
+  }, [code])
+
+  if (mode === "terminal") {
+    return (
+      <pre
+        className={cn(
+          "font-mono text-caption leading-relaxed whitespace-pre-wrap text-foreground",
+          className
+        )}
+      >
+        <code className="font-mono">{code}</code>
+      </pre>
+    )
+  }
+
+  if (mode === "minimal") {
+    if (!highlighted) {
+      return (
+        <pre
+          className={cn(
+            "font-mono text-caption leading-relaxed whitespace-pre-wrap text-foreground",
+            className
+          )}
+        >
+          <code className="font-mono">{code}</code>
+        </pre>
+      )
+    }
+
+    return (
+      <div
+        className={cn(
+          "font-mono text-caption leading-relaxed [&_code]:!bg-transparent [&_code]:font-mono [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:font-mono [&_pre]:whitespace-pre-wrap",
+          className
+        )}
+        dangerouslySetInnerHTML={{ __html: highlighted }}
+      />
+    )
+  }
+
+  return (
+    <div
+      data-slot="code-block"
+      className={cn(
+        "group relative my-3 overflow-hidden rounded-lg border border-border-1 bg-card text-foreground last:mb-0",
+        className
+      )}
+    >
+      <div className="flex items-center justify-between border-b border-border-1 bg-section/60 px-3 py-1.5 text-caption">
+        <span className="font-mono text-micro font-medium tracking-wide text-muted-foreground-2 uppercase">
+          {resolvedLang !== "text" ? resolvedLang : "plain text"}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label="Copy code"
+          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 opacity-0 outline-none transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring/40"
+        >
+          {copied ? (
+            <Check className="size-3.5 text-success" />
+          ) : (
+            <Copy className="size-3.5" />
+          )}
+        </button>
+      </div>
+
+      <div className="overflow-x-auto p-3">
+        {!highlighted ? (
+          <pre className="font-mono text-[13px] leading-relaxed whitespace-pre text-foreground">
+            <code className="font-mono">{code}</code>
+          </pre>
+        ) : (
+          <div
+            className="font-mono text-[13px] leading-relaxed [&_code]:!bg-transparent [&_code]:font-mono [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:font-mono"
+            dangerouslySetInnerHTML={{ __html: highlighted }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function InlineCode({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}): React.JSX.Element {
+  return (
+    <code
+      className={cn(
+        "rounded-[4px] bg-secondary/80 px-1.5 py-[1px] font-mono text-[0.87em] text-foreground",
+        className
+      )}
+    >
+      {children}
+    </code>
+  )
+}

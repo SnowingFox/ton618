@@ -1,0 +1,38 @@
+{
+  "name": "@ton618/desktop",
+  "productName": "TON 618",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TON 618 Desktop — local-first AI coding workbench for Claude Code, Codex, and OpenCode.",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "package:mac": "electron-vite build && electron-builder --mac"
+  },
+  "dependencies": {
+    "@electron-toolkit/preload": "^3.0.2",
+    "@electron-toolkit/utils": "^4.0.0",
+    "@tanstack/react-query": "^5.74.0",
+    "@ton618/core": "workspace:*",
+    "@ton618/ui": "workspace:*",
+    "@ton618/views": "workspace:*",
+    "electron-updater": "^6.8.3",
+    "fix-path": "^4.0.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.0",
+    "sonner": "^2.0.3",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^3.1.0",
+    "tailwindcss": "^4.1.4"
+  }
+}

@@ -1,0 +1,218 @@
+export type HarnessId = "claude-code" | "codex" | "opencode";
+
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
+
+export type ToolCategory =
+  | "read"
+  | "search"
+  | "edit"
+  | "shell"
+  | "mcp"
+  | "web"
+  | "subagent"
+  | "other";
+
+export type DiffFileStatus = "added" | "modified" | "deleted" | "renamed";
+
+export interface DiffFileSummary {
+  path: string;
+  oldPath?: string;
+  status: DiffFileStatus;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
+export interface QuestionOption {
+  label: string;
+  description?: string;
+  preview?: string;
+}
+
+export interface QuestionItem {
+  id: string;
+  header?: string;
+  prompt: string;
+  multiSelect?: boolean;
+  allowOther?: boolean;
+  secret?: boolean;
+  preview?: string;
+  options: QuestionOption[];
+}
+
+export type ToolCallStatus =
+  | "running"
+  | "completed"
+  | "error"
+  | "denied"
+  | "cancelled";
+
+export type PlanStatus =
+  | "proposed"
+  | "approved"
+  | "changes_requested"
+  | "edited_and_approved"
+  | "superseded";
+
+export type PlanDecision = "approve" | "request_changes" | "edit_and_approve";
+
+export type ApprovalStatus =
+  | "pending"
+  | "approved"
+  | "approved_for_session"
+  | "denied"
+  | "expired";
+
+export type ApprovalDecision = "approve" | "approve_for_session" | "deny";
+
+export type QuestionStatus = "pending" | "answered" | "skipped";
+
+export type QuestionAnswers = Record<string, string | string[]>;
+
+export type ToolCallDiff = DiffFileSummary | DiffFileSummary[] | string;
+
+export interface ChatBlockBase {
+  id: string;
+  turnId: string;
+  seq: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TextBlock extends ChatBlockBase {
+  kind: "text";
+  content: string;
+  streaming?: boolean;
+}
+
+export interface ThinkingBlock extends ChatBlockBase {
+  kind: "thinking";
+  content: string;
+  title?: string;
+  durationMs?: number;
+  streaming?: boolean;
+}
+
+export interface ToolCallBlock extends ChatBlockBase {
+  kind: "tool_call";
+  callId: string;
+  toolName: string;
+  category: ToolCategory;
+  status: ToolCallStatus;
+  input: Record<string, unknown>;
+  output?: unknown;
+  error?: string;
+  startedAt: string;
+  completedAt?: string;
+  diff?: ToolCallDiff;
+}
+
+export interface DiffBlock extends ChatBlockBase {
+  kind: "diff";
+  files: DiffFileSummary[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+export interface PlanBlock extends ChatBlockBase {
+  kind: "plan";
+  planId: string;
+  title?: string;
+  overview?: string;
+  markdown: string;
+  status: PlanStatus;
+  feedback?: string;
+}
+
+export interface ApprovalBlock extends ChatBlockBase {
+  kind: "approval";
+  approvalId: string;
+  callId?: string;
+  toolName: string;
+  reason?: string;
+  input: Record<string, unknown>;
+  status: ApprovalStatus;
+}
+
+export interface QuestionBlock extends ChatBlockBase {
+  kind: "question";
+  questionId: string;
+  questions: QuestionItem[];
+  status: QuestionStatus;
+  answers?: QuestionAnswers;
+}
+
+export type BackgroundTaskKind = "subagent" | "shell" | "workflow" | "other";
+
+export type BackgroundTaskStatus =
+  | "running"
+  | "waiting"
+  | "completed"
+  | "error"
+  | "stopped";
+
+export interface BackgroundTaskStep {
+  id: string;
+  kind: "thinking" | "tool_call" | "text" | "error";
+  title?: string;
+  toolName?: string;
+  category?: ToolCategory;
+  status?: ToolCallStatus | "pending";
+  content?: string;
+  output?: string;
+  error?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+
+export interface BackgroundTask {
+  taskId: string;
+  kind: BackgroundTaskKind;
+  title: string;
+  role?: string;
+  model?: string;
+  command?: string;
+  cwd?: string;
+  status: BackgroundTaskStatus;
+  liveActivity?: string;
+  output?: string;
+  error?: string;
+  exitCode?: number;
+  steps?: BackgroundTaskStep[];
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+
+export interface TaskBlock extends ChatBlockBase {
+  kind: "task";
+  task: BackgroundTask;
+}
+
+export interface SteerBlock extends ChatBlockBase {
+  kind: "steer";
+  steerId?: string;
+  text: string;
+  steerText?: string;
+}
+
+export interface ErrorBlock extends ChatBlockBase {
+  kind: "error";
+  code: string;
+  message: string;
+}
+
+export type ChatBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolCallBlock
+  | DiffBlock
+  | PlanBlock
+  | ApprovalBlock
+  | QuestionBlock
+  | TaskBlock
+  | SteerBlock
+  | ErrorBlock;
+
+export type ChatBlockKind = ChatBlock["kind"];

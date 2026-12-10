@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>TON 618</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var themeRaw = localStorage.getItem("ton618.theme");
+          var shellRaw = localStorage.getItem("ton618.shell");
+          var mode = "system";
+          var colorTheme = "default";
+          var diffColors = "red-green";
+          var codeFontSize = 13;
+          var bgEffect = "none";
+
+          if (themeRaw) {
+            var parsedTheme = JSON.parse(themeRaw);
+            var st = parsedTheme && parsedTheme.state ? parsedTheme.state : parsedTheme;
+            if (st) {
+              if (st.mode === "light" || st.mode === "dark" || st.mode === "system") {
+                mode = st.mode;
+              }
+              if (typeof st.colorTheme === "string" && st.colorTheme) {
+                colorTheme = st.colorTheme;
+              }
+              if (st.diffColors === "blue-orange") {
+                diffColors = "blue-orange";
+              }
+              if (typeof st.codeFontSize === "number" && Number.isFinite(st.codeFontSize)) {
+                codeFontSize = Math.min(16, Math.max(11, Math.round(st.codeFontSize)));
+              }
+              if (st.bgEffect === "grain") {
+                bgEffect = "grain";
+              }
+            }
+          }
+
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved = mode === "system" ? (prefersDark ? "dark" : "light") : mode;
+
+          root.classList.toggle("dark", resolved === "dark");
+          root.style.colorScheme = resolved;
+          var validThemes = {
+            slate: 1, terracotta: 1, cobalt: 1, emerald: 1, crimson: 1,
+            amber: 1, violet: 1, oled: 1, catppuccin: 1, everforest: 1, gruvbox: 1
+          };
+          if (colorTheme && validThemes[colorTheme]) {
+            root.setAttribute("data-color-theme", colorTheme);
+          } else {
+            root.removeAttribute("data-color-theme");
+          }
+          if (diffColors === "blue-orange") {
+            root.setAttribute("data-diff-colors", "blue-orange");
+          }
+          root.setAttribute("data-bg-effect", bgEffect);
+          root.style.setProperty("--code-font-size", codeFontSize + "px");
+
+          if (shellRaw) {
+            var parsedShell = JSON.parse(shellRaw);
+            var sh = parsedShell && parsedShell.state ? parsedShell.state : parsedShell;
+            if (sh && typeof sh.sidebarWidth === "number" && Number.isFinite(sh.sidebarWidth)) {
+              var w = Math.min(330, Math.max(224, Math.round(sh.sidebarWidth)));
+              root.style.setProperty("--sidebar-width", w + "px");
+            }
+          }
+        } catch (e) {
+          // Ignore storage/parse errors during early boot.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

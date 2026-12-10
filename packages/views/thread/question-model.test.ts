@@ -1,0 +1,253 @@
+import { describe, expect, test } from "bun:test";
+import type { QuestionBlock } from "@ton618/core";
+import {
+  EMPTY_DRAFT,
+  INITIAL_FLOW,
+  allowsOther,
+  applyComposerAnswer,
+  applyPick,
+  buildQuestionAnswers,
+  canSubmit,
+  draftAnswer,
+  formatAnswer,
+  getComposerQuestionRouting,
+  getQuestionRows,
+  getQuestions,
+  goToStep,
+  isReviewStep,
+  lastStep,
+  moveHighlight,
+  questionFlowStore,
+  rowIndexForDigit,
+  setOtherOpen,
+  setOtherText,
+  shouldSubmitOnPick,
+  skipCurrent,
+  summarizeQuestionBlock,
+  updateDraft,
+  type QuestionLike,
+} from "./question-model";
+
+function block(questions: QuestionLike[], extra: Partial<QuestionBlock> = {}): QuestionBlock {
+  return {
+    kind: "question",
+    id: "question-q_1",
+    turnId: "t1",
+    seq: 1,
+    questionId: "q_1",
+    questions,
+    status: "pending",
+    ...extra,
+  } as QuestionBlock;
+}
+
+// Same shape as the store-test fixture (claude-code AskUserQuestion, one question)
+const DB: QuestionLike = {
+  id: "db",
+  prompt: "Which database?",
+  options: [{ label: "PostgreSQL" }, { label: "SQLite" }],
+};
+const FEATURES: QuestionLike = {
+  id: "features",
+  header: "Features",
+  prompt: "Which features?",
+  multiSelect: true,
+  options: [{ label: "Auth" }, { label: "Billing" }, { label: "Search" }],
+};
+const TOKEN: QuestionLike = { id: "token", header: "Token", prompt: "API token?", secret: true, options: [] };
+const NAME: QuestionLike = { id: "name", prompt: "Project name?", options: [] };
+const STRICT: QuestionLike = {
+  id: "mode",
+  prompt: "Mode?",
+  allowOther: false,
+  options: [{ label: "Fast" }, { label: "Safe" }],
+};
+
+describe("rows and keyboard mapping", () => {
+  test("options then Other; Other only when allowed (absent flag = allowed)", () => {
+    expect(getQuestionRows(DB).map((r) => r.kind)).toEqual(["option", "option", "other"]);
+    expect(getQuestionRows(STRICT).map((r) => r.kind)).toEqual(["option", "option"]);
+    expect(allowsOther(DB, "claude-code")).toBe(true);
+    expect(allowsOther(DB)).toBe(true);
+    expect(allowsOther(STRICT, "codex")).toBe(false);
+  });
+
+  test("secret and option-less questions are a single free-text row", () => {
+    expect(getQuestionRows(TOKEN)).toEqual([{ kind: "other" }]);
+    expect(getQuestionRows(NAME)).toEqual([{ kind: "other" }]);
+  });
+
+  test("digits 1-9 map to rows in range only", () => {
+    expect(rowIndexForDigit("1", 3)).toBe(0);
+    expect(rowIndexForDigit("3", 3)).toBe(2);
+    expect(rowIndexForDigit("4", 3)).toBeNull();
+    expect(rowIndexForDigit("0", 3)).toBeNull();
+    expect(rowIndexForDigit("a", 3)).toBeNull();
+    expect(rowIndexForDigit("12", 20)).toBeNull();
+  });
+
+  test("arrow movement wraps", () => {
+    expect(moveHighlight(0, 1, 3)).toBe(1);
+    expect(moveHighlight(2, 1, 3)).toBe(0);
+    expect(moveHighlight(0, -1, 3)).toBe(2);
+    expect(moveHighlight(-1, 1, 3)).toBe(0);
+    expect(moveHighlight(0, 1, 0)).toBe(0);
+  });
+});
+
+describe("answer assembly", () => {
+  test("single-select pick replaces; Other text wins when open", () => {
+    let d = applyPick(DB, EMPTY_DRAFT, "PostgreSQL");
+    d = applyPick(DB, d, "SQLite");
+    expect(draftAnswer(DB, d)).toBe("SQLite");
+    d = setOtherText(setOtherOpen(DB, d, true), "  DuckDB ");
+    expect(d.selected).toEqual([]);
+    expect(draftAnswer(DB, d)).toBe("DuckDB");
+    // Picking an option again closes Other
+    d = applyPick(DB, d, "PostgreSQL");
+    expect(draftAnswer(DB, d)).toBe("PostgreSQL");
+  });
+
+  test("multi-select toggles and appends Other", () => {
+    let d = applyPick(FEATURES, EMPTY_DRAFT, "Auth");
+    d = applyPick(FEATURES, d, "Search");
+    d = applyPick(FEATURES, d, "Auth");
+    d = setOtherText(setOtherOpen(FEATURES, d, true), "Export");
+    expect(draftAnswer(FEATURES, d)).toEqual(["Search", "Export"]);
+  });
+
+  test("Other text is ignored when Other isn't allowed", () => {
+    const d = setOtherText({ ...EMPTY_DRAFT, otherOpen: true }, "x");
+    expect(draftAnswer(STRICT, d)).toBeUndefined();
+  });
+
+  test("payload omits unanswered and skipped questions", () => {
+    const drafts = {
+      db: applyPick(DB, EMPTY_DRAFT, "PostgreSQL"),
+      features: { ...EMPTY_DRAFT, skipped: true },
+      token: setOtherText(EMPTY_DRAFT, "s3cret"),
+    };
+    expect(buildQuestionAnswers([DB, FEATURES, TOKEN, NAME], drafts)).toEqual({
+      db: "PostgreSQL",
+      token: "s3cret",
+    });
+  });
+});
+
+describe("stepper", () => {
+  const questions = [DB, FEATURES, NAME];
+
+  test("multi-question flows end on a review step", () => {
+    expect(lastStep(questions)).toBe(3);
+    expect(lastStep([DB])).toBe(0);
+    expect(isReviewStep(questions, 3)).toBe(true);
+    expect(isReviewStep([DB], 0)).toBe(false);
+    const flow = goToStep(INITIAL_FLOW, questions, 9);
+    expect(flow.step).toBe(3);
+    expect(flow.reached).toBe(3);
+    expect(goToStep(flow, questions, 1).reached).toBe(3);
+  });
+
+  test("a lone single-select question submits on pick", () => {
+    expect(shouldSubmitOnPick([DB], DB)).toBe(true);
+    expect(shouldSubmitOnPick([FEATURES], FEATURES)).toBe(false);
+    expect(shouldSubmitOnPick(questions, DB)).toBe(false);
+    expect(shouldSubmitOnPick([NAME], NAME)).toBe(false);
+  });
+
+  test("Esc skips: lone question skips all, otherwise marks skipped and advances", () => {
+    expect(skipCurrent([DB], INITIAL_FLOW)).toEqual({ kind: "skip-all" });
+    const outcome = skipCurrent(questions, INITIAL_FLOW);
+    expect(outcome.kind).toBe("advance");
+    if (outcome.kind !== "advance") return;
+    expect(outcome.flow.step).toBe(1);
+    expect(outcome.flow.drafts.db?.skipped).toBe(true);
+
+    // On review: nothing answered → skip all; something answered → submit it
+    const atReview = goToStep(outcome.flow, questions, 3);
+    expect(skipCurrent(questions, atReview)).toEqual({ kind: "skip-all" });
+    const answered = updateDraft(atReview, "features", (d) => applyPick(FEATURES, d, "Auth"));
+    expect(skipCurrent(questions, answered)).toEqual({
+      kind: "submit",
+      answers: { features: ["Auth"] },
+    });
+    expect(canSubmit(questions, answered)).toBe(true);
+  });
+});
+
+describe("composer routing", () => {
+  test("free text answers the current question when it accepts Other", () => {
+    expect(getComposerQuestionRouting(null).answerAsOther).toBe(false);
+    expect(getComposerQuestionRouting(block([DB])).answerAsOther).toBe(true);
+    expect(getComposerQuestionRouting(block([DB])).questionKey).toBe("db");
+    expect(getComposerQuestionRouting(block([NAME])).answerAsOther).toBe(true);
+    // No Other → the composer steers instead
+    expect(getComposerQuestionRouting(block([STRICT])).answerAsOther).toBe(false);
+    // Secrets never go through the composer
+    expect(getComposerQuestionRouting(block([TOKEN])).answerAsOther).toBe(false);
+    // Resolved blocks don't route
+    expect(getComposerQuestionRouting(block([DB], { status: "answered" })).answerAsOther).toBe(false);
+    // The review step doesn't route
+    const b = block([DB, NAME]);
+    expect(getComposerQuestionRouting(b, goToStep(INITIAL_FLOW, getQuestions(b), 2)).answerAsOther).toBe(false);
+  });
+
+  test("a single question completes from composer text", () => {
+    const result = applyComposerAnswer(block([DB]), INITIAL_FLOW, " MySQL ");
+    expect(result?.complete).toBe(true);
+    expect(result?.answers).toEqual({ db: "MySQL" });
+    expect(applyComposerAnswer(block([DB]), INITIAL_FLOW, "   ")).toBeNull();
+    expect(applyComposerAnswer(block([STRICT]), INITIAL_FLOW, "x")).toBeNull();
+  });
+
+  test("multi-select keeps picked options alongside the typed answer", () => {
+    const flow = updateDraft(INITIAL_FLOW, "features", (d) => applyPick(FEATURES, d, "Billing"));
+    const result = applyComposerAnswer(block([FEATURES]), flow, "Export");
+    expect(result?.answers).toEqual({ features: ["Billing", "Export"] });
+    expect(result?.complete).toBe(true);
+  });
+
+  test("multi-question flows advance until every question is answered", () => {
+    const b = block([DB, NAME]);
+    const first = applyComposerAnswer(b, INITIAL_FLOW, "MySQL");
+    expect(first?.complete).toBe(false);
+    expect(first?.flow.step).toBe(1);
+    const second = applyComposerAnswer(b, first!.flow, "ton618");
+    expect(second?.complete).toBe(true);
+    expect(second?.answers).toEqual({ db: "MySQL", name: "ton618" });
+  });
+});
+
+describe("transcript summary", () => {
+  test("Asked: <header or prompt> → <answers>", () => {
+    expect(summarizeQuestionBlock(block([DB], { status: "answered", answers: { db: "PostgreSQL" } }))).toEqual({
+      action: "Asked",
+      details: "Which database? → PostgreSQL",
+    });
+    expect(
+      summarizeQuestionBlock(
+        block([FEATURES, TOKEN], { status: "answered", answers: { features: ["Auth", "Search"], token: "x" } }),
+      ).details,
+    ).toBe("2 questions → Auth, Search · ••••••");
+    expect(summarizeQuestionBlock(block([DB], { status: "skipped" })).details).toBe("Which database? → Skipped");
+    expect(summarizeQuestionBlock(block([DB])).action).toBe("Asking");
+  });
+
+  test("secret answers are masked", () => {
+    expect(formatAnswer(TOKEN, "hunter2")).toBe("••••••");
+    expect(formatAnswer(DB, undefined)).toBe("");
+  });
+});
+
+describe("shared flow store", () => {
+  test("set/get/clear notify subscribers", () => {
+    let calls = 0;
+    const unsubscribe = questionFlowStore.subscribe(() => calls++);
+    questionFlowStore.set("q_store", (prev) => goToStep(prev, [DB, NAME], 1));
+    expect(questionFlowStore.get("q_store").step).toBe(1);
+    questionFlowStore.clear("q_store");
+    expect(questionFlowStore.get("q_store")).toBe(INITIAL_FLOW);
+    unsubscribe();
+    expect(calls).toBe(2);
+  });
+});

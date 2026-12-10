@@ -1,0 +1,1986 @@
+import { create } from "zustand";
+import type { WSConnectionStatus } from "../api/ws-client";
+import type {
+  ApprovalBlock,
+  BackgroundTask,
+  BackgroundTaskStep,
+  ChatBlock,
+  DiffBlock,
+  ErrorBlock,
+  PlanBlock,
+  QuestionBlock,
+  SteerBlock,
+  TaskBlock,
+  TextBlock,
+  ThinkingBlock,
+  ToolCallBlock,
+  ToolCategory,
+} from "../protocol/blocks";
+import type {
+  StreamEvent,
+  TurnUsageEvent,
+  WSServerMessage,
+} from "../protocol/events";
+import type { QuotaStatus, QuotaWindow } from "../protocol/models";
+import type {
+  ThreadDetail,
+  ThreadStatus,
+  TurnRecord,
+  TurnUsage,
+} from "../protocol/targets";
+
+export interface ThreadRateLimitInfo {
+  provider?: string;
+  targetId?: string;
+  quota?: QuotaStatus;
+  windows?: QuotaWindow[];
+  retryAfterMs?: number;
+  message?: string;
+  updatedAt: string;
+}
+
+export interface ThreadStreamState {
+  threadId: string;
+  blocksById: Record<string, ChatBlock>;
+  blockOrder: string[];
+  turnsById: Record<string, TurnRecord>;
+  turnOrder: string[];
+  lastAppliedSeq: number;
+  activeTurnId: string | null;
+  status: ThreadStatus;
+  pendingApprovals: Record<string, ApprovalBlock>;
+  pendingQuestions: Record<string, QuestionBlock>;
+  pendingPlan: PlanBlock | null;
+  wsStatus: WSConnectionStatus;
+  lastUsage: TurnUsage | null;
+  rateLimit: ThreadRateLimitInfo | null;
+  activeTextBlockIdByTurn: Record<string, string>;
+  activeThinkingBlockIdByTurn: Record<string, string>;
+  toolCallBlockIdByCallId: Record<string, string>;
+  planBlockIdByPlanId: Record<string, string>;
+  approvalBlockIdByApprovalId: Record<string, string>;
+  questionBlockIdByQuestionId: Record<string, string>;
+  taskBlockIdByTaskId: Record<string, string>;
+}
+
+export interface ThreadStreamStore {
+  threads: Record<string, ThreadStreamState>;
+  hydrate: (threadId: string, detail: ThreadDetail) => void;
+  applyEvent: (
+    threadId: string,
+    seq: number,
+    ts: string,
+    event: StreamEvent,
+  ) => void;
+  applyServerMessage: (threadId: string, message: WSServerMessage) => void;
+  setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
+  addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
+  clearThread: (threadId: string) => void;
+  reset: () => void;
+}
+
+export function inferToolCategory(toolName: string): ToolCategory {
+  const lower = toolName.toLowerCase();
+  if (lower.startsWith("mcp__") || lower.startsWith("mcp_")) {
+    return "mcp";
+  }
+  if (
+    lower === "read" ||
+    lower === "read_file" ||
+    lower === "view" ||
+    lower === "cat" ||
+    lower === "ls" ||
+    lower === "list_dir"
+  ) {
+    return "read";
+  }
+  if (
+    lower === "grep" ||
+    lower === "glob" ||
+    lower === "find" ||
+    lower === "search" ||
+    lower === "ripgrep" ||
+    lower === "rg" ||
+    lower === "list_files"
+  ) {
+    return "search";
+  }
+  if (
+    lower === "edit" ||
+    lower === "write" ||
+    lower === "write_file" ||
+    lower === "apply_patch" ||
+    lower === "multi_edit" ||
+    lower === "notebook_edit" ||
+    lower === "str_replace"
+  ) {
+    return "edit";
+  }
+  if (
+    lower === "bash" ||
+    lower === "shell" ||
+    lower === "exec" ||
+    lower === "terminal" ||
+    lower === "run_command" ||
+    lower === "command"
+  ) {
+    return "shell";
+  }
+  if (
+    lower === "web_search" ||
+    lower === "web_fetch" ||
+    lower === "fetch" ||
+    lower === "browser"
+  ) {
+    return "web";
+  }
+  if (
+    lower === "agent" ||
+    lower === "task" ||
+    lower === "subagent" ||
+    lower === "dispatch"
+  ) {
+    return "subagent";
+  }
+  return "other";
+}
+
+export function createEmptyThreadStreamState(
+  threadId: string,
+  wsStatus: WSConnectionStatus = "idle",
+): ThreadStreamState {
+  return {
+    threadId,
+    blocksById: {},
+    blockOrder: [],
+    turnsById: {},
+    turnOrder: [],
+    lastAppliedSeq: 0,
+    activeTurnId: null,
+    status: "idle",
+    pendingApprovals: {},
+    pendingQuestions: {},
+    pendingPlan: null,
+    wsStatus,
+    lastUsage: null,
+    rateLimit: null,
+    activeTextBlockIdByTurn: {},
+    activeThinkingBlockIdByTurn: {},
+    toolCallBlockIdByCallId: {},
+    planBlockIdByPlanId: {},
+    approvalBlockIdByApprovalId: {},
+    questionBlockIdByQuestionId: {},
+    taskBlockIdByTaskId: {},
+  };
+}
+
+function normalizeUsageEvent(event: TurnUsageEvent): TurnUsage {
+  if (event.usage) {
+    return { ...event.usage };
+  }
+  return {
+    inputTokens: event.inputTokens ?? 0,
+    outputTokens: event.outputTokens ?? 0,
+    cacheReadTokens: event.cacheReadTokens,
+    cacheWriteTokens: event.cacheWriteTokens,
+    reasoningTokens: event.reasoningTokens,
+    totalTokens: event.totalTokens,
+    costUsd: event.costUsd,
+    contextUsedPercent: event.contextUsedPercent,
+    contextWindow: event.contextWindow,
+  };
+}
+
+function computeDurationMs(
+  startedAt: string | undefined,
+  endedAt: string,
+): number | undefined {
+  if (!startedAt) return undefined;
+  const start = Date.parse(startedAt);
+  const end = Date.parse(endedAt);
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    return undefined;
+  }
+  return Math.max(0, end - start);
+}
+
+function deriveThreadStatus(
+  pendingApprovals: Record<string, ApprovalBlock>,
+  pendingQuestions: Record<string, QuestionBlock>,
+  pendingPlan: PlanBlock | null,
+  activeTurnId: string | null,
+  fallback: ThreadStatus = "idle",
+): ThreadStatus {
+  if (Object.keys(pendingApprovals).length > 0) {
+    return "awaiting_approval";
+  }
+  if (Object.keys(pendingQuestions).length > 0) {
+    return "awaiting_question";
+  }
+  if (pendingPlan !== null) {
+    return "awaiting_plan";
+  }
+  if (activeTurnId !== null) {
+    return "running";
+  }
+  return fallback;
+}
+
+function finalizeStreamingBlock(
+  blocksById: Record<string, ChatBlock>,
+  blockId: string | undefined,
+  ts: string,
+): Record<string, ChatBlock> {
+  if (!blockId) return blocksById;
+  const block = blocksById[blockId];
+  if (!block) return blocksById;
+  if (
+    (block.kind === "text" || block.kind === "thinking") &&
+    block.streaming !== false
+  ) {
+    return {
+      ...blocksById,
+      [blockId]: {
+        ...block,
+        streaming: false,
+        updatedAt: ts,
+      },
+    };
+  }
+  return blocksById;
+}
+
+function closeOpenTurnStreams(
+  state: ThreadStreamState,
+  turnId: string,
+  ts: string,
+  closeText: boolean,
+  closeThinking: boolean,
+): Pick<
+  ThreadStreamState,
+  "blocksById" | "activeTextBlockIdByTurn" | "activeThinkingBlockIdByTurn"
+> {
+  let blocksById = state.blocksById;
+  let activeTextBlockIdByTurn = state.activeTextBlockIdByTurn;
+  let activeThinkingBlockIdByTurn = state.activeThinkingBlockIdByTurn;
+
+  if (closeText && activeTextBlockIdByTurn[turnId]) {
+    blocksById = finalizeStreamingBlock(
+      blocksById,
+      activeTextBlockIdByTurn[turnId],
+      ts,
+    );
+    const nextText = { ...activeTextBlockIdByTurn };
+    delete nextText[turnId];
+    activeTextBlockIdByTurn = nextText;
+  }
+
+  if (closeThinking && activeThinkingBlockIdByTurn[turnId]) {
+    blocksById = finalizeStreamingBlock(
+      blocksById,
+      activeThinkingBlockIdByTurn[turnId],
+      ts,
+    );
+    const nextThinking = { ...activeThinkingBlockIdByTurn };
+    delete nextThinking[turnId];
+    activeThinkingBlockIdByTurn = nextThinking;
+  }
+
+  return {
+    blocksById,
+    activeTextBlockIdByTurn,
+    activeThinkingBlockIdByTurn,
+  };
+}
+
+function hydrateThreadState(
+  threadId: string,
+  detail: ThreadDetail,
+  existingWsStatus: WSConnectionStatus,
+): ThreadStreamState {
+  const next = createEmptyThreadStreamState(threadId, existingWsStatus);
+
+  const turnsById: Record<string, TurnRecord> = {};
+  const turnOrder: string[] = [];
+  let activeTurnId: string | null = null;
+  let lastUsage: TurnUsage | null = detail.thread.lastUsage ?? null;
+
+  for (const turn of detail.turns ?? []) {
+    turnsById[turn.id] = turn;
+    turnOrder.push(turn.id);
+    if (turn.status === "running" || turn.status === "queued") {
+      activeTurnId = turn.id;
+    }
+    if (turn.usage) {
+      lastUsage = turn.usage;
+    }
+  }
+  if (detail.liveActive && detail.activeTurnId) {
+    activeTurnId = detail.activeTurnId;
+  } else if (detail.liveActive === false) {
+    activeTurnId = null;
+  }
+
+  const indexedBlocks = (detail.blocks ?? []).map((block, index) => ({
+    block,
+    index,
+  }));
+  indexedBlocks.sort((a, b) => a.block.seq - b.block.seq || a.index - b.index);
+
+  const blocksById: Record<string, ChatBlock> = {};
+  const blockOrder: string[] = [];
+  const pendingApprovals: Record<string, ApprovalBlock> = {};
+  const pendingQuestions: Record<string, QuestionBlock> = {};
+  let pendingPlan: PlanBlock | null = null;
+  let maxBlockSeq = 0;
+
+  for (const { block: rawBlock } of indexedBlocks) {
+    const turn = turnsById[rawBlock.turnId];
+    const turnEnded =
+      rawBlock.turnId !== activeTurnId &&
+      (detail.liveActive === false ||
+        (turn !== undefined &&
+          turn.status !== "running" &&
+          turn.status !== "queued"));
+    let block: ChatBlock = rawBlock;
+    if (turnEnded) {
+      if (
+        (rawBlock.kind === "text" || rawBlock.kind === "thinking") &&
+        rawBlock.streaming
+      ) {
+        block = { ...rawBlock, streaming: false };
+      } else if (rawBlock.kind === "tool_call" && rawBlock.status === "running") {
+        block = {
+          ...rawBlock,
+          status:
+            turn?.status === "cancelled"
+              ? "cancelled"
+              : turn?.status === "failed"
+                ? "error"
+                : "completed",
+        };
+      }
+    }
+    if (!(block.id in blocksById)) {
+      blockOrder.push(block.id);
+    }
+    blocksById[block.id] = block;
+    if (block.seq > maxBlockSeq) {
+      maxBlockSeq = block.seq;
+    }
+
+    switch (block.kind) {
+      case "text":
+        if (block.streaming) {
+          next.activeTextBlockIdByTurn[block.turnId] = block.id;
+        }
+        break;
+      case "thinking":
+        if (block.streaming) {
+          next.activeThinkingBlockIdByTurn[block.turnId] = block.id;
+        }
+        break;
+      case "tool_call":
+        next.toolCallBlockIdByCallId[block.callId] = block.id;
+        break;
+      case "plan":
+        next.planBlockIdByPlanId[block.planId] = block.id;
+        if (block.status === "proposed") {
+          pendingPlan = block;
+        } else if (pendingPlan?.planId === block.planId) {
+          pendingPlan = null;
+        }
+        break;
+      case "approval":
+        next.approvalBlockIdByApprovalId[block.approvalId] = block.id;
+        if (block.status === "pending") {
+          pendingApprovals[block.approvalId] = block;
+        } else {
+          delete pendingApprovals[block.approvalId];
+        }
+        break;
+      case "question":
+        next.questionBlockIdByQuestionId[block.questionId] = block.id;
+        if (block.status === "pending") {
+          pendingQuestions[block.questionId] = block;
+        } else {
+          delete pendingQuestions[block.questionId];
+        }
+        break;
+      case "task":
+        next.taskBlockIdByTaskId[block.task.taskId] = block.id;
+        break;
+      case "diff":
+      case "steer":
+      case "error":
+        break;
+    }
+  }
+
+  next.blocksById = blocksById;
+  next.blockOrder = blockOrder;
+  next.turnsById = turnsById;
+  next.turnOrder = turnOrder;
+  next.lastAppliedSeq = Math.max(detail.latestSeq ?? 0, maxBlockSeq);
+  next.activeTurnId = activeTurnId;
+  next.pendingApprovals = pendingApprovals;
+  next.pendingQuestions = pendingQuestions;
+  next.pendingPlan = pendingPlan;
+  next.lastUsage = lastUsage;
+  next.status =
+    detail.liveActive && detail.thread.status === "idle"
+      ? "running"
+      : detail.thread.status;
+
+  return next;
+}
+
+function mergeTaskSteps(
+  existing: BackgroundTaskStep[] | undefined,
+  incomingStep: BackgroundTaskStep | undefined,
+  incomingSteps: BackgroundTaskStep[] | undefined,
+): BackgroundTaskStep[] | undefined {
+  if (!incomingStep && (!incomingSteps || incomingSteps.length === 0)) {
+    return existing;
+  }
+  const result = existing ? [...existing] : [];
+  const toApply = [
+    ...(incomingSteps ?? []),
+    ...(incomingStep ? [incomingStep] : []),
+  ];
+  for (const step of toApply) {
+    const idx = result.findIndex((item) => item.id === step.id);
+    if (idx === -1) {
+      result.push(step);
+    } else {
+      result[idx] = { ...result[idx]!, ...step };
+    }
+  }
+  return result;
+}
+
+export function reduceThreadEvent(
+  prev: ThreadStreamState,
+  seq: number,
+  ts: string,
+  event: StreamEvent,
+): ThreadStreamState {
+  // Strictly idempotent: ignore duplicate or out-of-date sequences.
+  if (seq <= prev.lastAppliedSeq) {
+    return prev;
+  }
+
+  switch (event.type) {
+    case "turn_started": {
+      const existingTurn = prev.turnsById[event.turnId];
+      const turn: TurnRecord = {
+        id: event.turnId,
+        threadId: prev.threadId,
+        turnIndex: existingTurn?.turnIndex,
+        userMessage: event.userMessage ?? existingTurn?.userMessage ?? "",
+        attachments: existingTurn?.attachments,
+        harness: event.harness ?? existingTurn?.harness ?? "claude-code",
+        modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",
+        routeId: event.routeId ?? existingTurn?.routeId ?? "",
+        effort: event.effort ?? existingTurn?.effort,
+        fastMode: event.fastMode ?? existingTurn?.fastMode,
+        planMode: event.planMode ?? existingTurn?.planMode,
+        permissionMode: existingTurn?.permissionMode,
+        status: "running",
+        usage: existingTurn?.usage,
+        steers: existingTurn?.steers,
+        startedAt: event.startedAt ?? existingTurn?.startedAt ?? ts,
+      };
+      const turnOrder = prev.turnsById[event.turnId]
+        ? prev.turnOrder
+        : [...prev.turnOrder, event.turnId];
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: turn,
+        },
+        turnOrder,
+        activeTurnId: event.turnId,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          prev.pendingQuestions,
+          prev.pendingPlan,
+          event.turnId,
+          "running",
+        ),
+      };
+    }
+
+    case "text_delta": {
+      const closedThinking = closeOpenTurnStreams(
+        prev,
+        event.turnId,
+        ts,
+        false,
+        true,
+      );
+      let blocksById = closedThinking.blocksById;
+      let blockOrder = prev.blockOrder;
+      let activeTextBlockIdByTurn = closedThinking.activeTextBlockIdByTurn;
+
+      const candidateId =
+        event.blockId ?? activeTextBlockIdByTurn[event.turnId];
+      const existing = candidateId ? blocksById[candidateId] : undefined;
+
+      if (existing && existing.kind === "text") {
+        const updated: TextBlock = {
+          ...existing,
+          content: existing.content + event.delta,
+          streaming: true,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+        if (activeTextBlockIdByTurn[event.turnId] !== existing.id) {
+          activeTextBlockIdByTurn = {
+            ...activeTextBlockIdByTurn,
+            [event.turnId]: existing.id,
+          };
+        }
+      } else {
+        // Close any stale open text block for this turn if explicit blockId changed.
+        if (
+          activeTextBlockIdByTurn[event.turnId] &&
+          activeTextBlockIdByTurn[event.turnId] !== candidateId
+        ) {
+          blocksById = finalizeStreamingBlock(
+            blocksById,
+            activeTextBlockIdByTurn[event.turnId],
+            ts,
+          );
+        }
+        const id = event.blockId ?? `text-${event.turnId}-${seq}`;
+        const block: TextBlock = {
+          id,
+          turnId: event.turnId,
+          seq,
+          kind: "text",
+          content: event.delta,
+          streaming: true,
+          createdAt: ts,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [id]: block,
+        };
+        if (!(id in prev.blocksById)) {
+          blockOrder = [...blockOrder, id];
+        }
+        activeTextBlockIdByTurn = {
+          ...activeTextBlockIdByTurn,
+          [event.turnId]: id,
+        };
+      }
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        blockOrder,
+        activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn:
+          closedThinking.activeThinkingBlockIdByTurn,
+      };
+    }
+
+    case "thinking_delta": {
+      const closedText = closeOpenTurnStreams(
+        prev,
+        event.turnId,
+        ts,
+        true,
+        false,
+      );
+      let blocksById = closedText.blocksById;
+      let blockOrder = prev.blockOrder;
+      let activeThinkingBlockIdByTurn =
+        closedText.activeThinkingBlockIdByTurn;
+
+      const candidateId =
+        event.blockId ?? activeThinkingBlockIdByTurn[event.turnId];
+      const existing = candidateId ? blocksById[candidateId] : undefined;
+
+      if (existing && existing.kind === "thinking") {
+        const updated: ThinkingBlock = {
+          ...existing,
+          content: existing.content + event.delta,
+          title: event.title ?? existing.title,
+          streaming: true,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+        if (activeThinkingBlockIdByTurn[event.turnId] !== existing.id) {
+          activeThinkingBlockIdByTurn = {
+            ...activeThinkingBlockIdByTurn,
+            [event.turnId]: existing.id,
+          };
+        }
+      } else {
+        const id = event.blockId ?? `thinking-${event.turnId}-${seq}`;
+        const block: ThinkingBlock = {
+          id,
+          turnId: event.turnId,
+          seq,
+          kind: "thinking",
+          content: event.delta,
+          title: event.title,
+          streaming: true,
+          createdAt: ts,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [id]: block,
+        };
+        if (!(id in prev.blocksById)) {
+          blockOrder = [...blockOrder, id];
+        }
+        activeThinkingBlockIdByTurn = {
+          ...activeThinkingBlockIdByTurn,
+          [event.turnId]: id,
+        };
+      }
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        blockOrder,
+        activeTextBlockIdByTurn: closedText.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn,
+      };
+    }
+
+    case "thinking_done": {
+      const candidateId =
+        event.blockId ?? prev.activeThinkingBlockIdByTurn[event.turnId];
+      const existing = candidateId ? prev.blocksById[candidateId] : undefined;
+
+      let blocksById = prev.blocksById;
+      if (existing && existing.kind === "thinking") {
+        const durationMs =
+          event.durationMs ??
+          existing.durationMs ??
+          computeDurationMs(existing.createdAt, ts);
+        const updated: ThinkingBlock = {
+          ...existing,
+          title: event.title ?? existing.title,
+          durationMs,
+          streaming: false,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+      }
+
+      const nextActiveThinking = { ...prev.activeThinkingBlockIdByTurn };
+      delete nextActiveThinking[event.turnId];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        activeThinkingBlockIdByTurn: nextActiveThinking,
+      };
+    }
+
+    case "tool_call_started": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const id =
+        event.blockId ??
+        prev.toolCallBlockIdByCallId[event.callId] ??
+        `tool-${event.callId}`;
+      const existing = closed.blocksById[id];
+      const block: ToolCallBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "tool_call",
+        callId: event.callId,
+        toolName: event.toolName,
+        category: event.category ?? inferToolCategory(event.toolName),
+        status: "running",
+        input: event.input ?? {},
+        startedAt: event.startedAt ?? ts,
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        toolCallBlockIdByCallId: {
+          ...prev.toolCallBlockIdByCallId,
+          [event.callId]: id,
+        },
+      };
+    }
+
+    case "tool_call_delta": {
+      const id = event.blockId ?? prev.toolCallBlockIdByCallId[event.callId];
+      const existing = id ? prev.blocksById[id] : undefined;
+      if (!existing || existing.kind !== "tool_call") {
+        return {
+          ...prev,
+          lastAppliedSeq: seq,
+        };
+      }
+
+      let nextInput = existing.input;
+      if (event.input !== undefined) {
+        nextInput = { ...existing.input, ...event.input };
+      }
+      if (event.inputDelta !== undefined) {
+        const prevPartial =
+          typeof nextInput._partialInput === "string"
+            ? nextInput._partialInput
+            : "";
+        nextInput = {
+          ...nextInput,
+          _partialInput: prevPartial + event.inputDelta,
+        };
+      }
+
+      let nextOutput = existing.output;
+      if (event.outputDelta !== undefined) {
+        if (typeof existing.output === "string") {
+          nextOutput = existing.output + event.outputDelta;
+        } else if (existing.output === undefined) {
+          nextOutput = event.outputDelta;
+        }
+      }
+
+      const updated: ToolCallBlock = {
+        ...existing,
+        input: nextInput,
+        output: nextOutput,
+        status: event.status ?? existing.status,
+        updatedAt: ts,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...prev.blocksById,
+          [existing.id]: updated,
+        },
+      };
+    }
+
+    case "tool_call_completed": {
+      const id = event.blockId ?? prev.toolCallBlockIdByCallId[event.callId];
+      const existing = id ? prev.blocksById[id] : undefined;
+      if (!existing || existing.kind !== "tool_call") {
+        return {
+          ...prev,
+          lastAppliedSeq: seq,
+        };
+      }
+
+      const nextStatus =
+        event.status ?? (event.error ? "error" : "completed");
+      const updated: ToolCallBlock = {
+        ...existing,
+        status: nextStatus,
+        output: event.output !== undefined ? event.output : existing.output,
+        error: event.error ?? existing.error,
+        completedAt: event.completedAt ?? ts,
+        diff: event.diff ?? existing.diff,
+        updatedAt: ts,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...prev.blocksById,
+          [existing.id]: updated,
+        },
+      };
+    }
+
+    case "diff_snapshot": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, false);
+      const id = event.blockId ?? `diff-${event.turnId}-${seq}`;
+      const existing = closed.blocksById[id];
+      const block: DiffBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "diff",
+        files: event.files,
+        totalAdditions: event.totalAdditions,
+        totalDeletions: event.totalDeletions,
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+      };
+    }
+
+    case "plan_proposed": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      let blocksById = closed.blocksById;
+
+      if (prev.pendingPlan && prev.pendingPlan.planId !== event.planId) {
+        const oldPlanBlock = blocksById[prev.pendingPlan.id];
+        if (oldPlanBlock && oldPlanBlock.kind === "plan") {
+          blocksById = {
+            ...blocksById,
+            [oldPlanBlock.id]: {
+              ...oldPlanBlock,
+              status: "superseded",
+              updatedAt: ts,
+            },
+          };
+        }
+      }
+
+      const id =
+        event.blockId ??
+        prev.planBlockIdByPlanId[event.planId] ??
+        `plan-${event.planId}`;
+      const existing = blocksById[id];
+      const block: PlanBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "plan",
+        planId: event.planId,
+        title: event.title,
+        overview: event.overview,
+        markdown: event.markdown,
+        status: "proposed",
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        planBlockIdByPlanId: {
+          ...prev.planBlockIdByPlanId,
+          [event.planId]: id,
+        },
+        pendingPlan: block,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          prev.pendingQuestions,
+          block,
+          prev.activeTurnId,
+          "awaiting_plan",
+        ),
+      };
+    }
+
+    case "plan_decided": {
+      const id = event.blockId ?? prev.planBlockIdByPlanId[event.planId];
+      const existing = id ? prev.blocksById[id] : undefined;
+      let blocksById = prev.blocksById;
+
+      if (existing && existing.kind === "plan") {
+        const updated: PlanBlock = {
+          ...existing,
+          status: event.status,
+          markdown: event.markdown ?? existing.markdown,
+          feedback: event.feedback ?? existing.feedback,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+      }
+
+      const pendingPlan =
+        prev.pendingPlan?.planId === event.planId ? null : prev.pendingPlan;
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        pendingPlan,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          prev.pendingQuestions,
+          pendingPlan,
+          prev.activeTurnId,
+        ),
+      };
+    }
+
+    case "approval_requested": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const id =
+        event.blockId ??
+        prev.approvalBlockIdByApprovalId[event.approvalId] ??
+        `approval-${event.approvalId}`;
+      const existing = closed.blocksById[id];
+      const block: ApprovalBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "approval",
+        approvalId: event.approvalId,
+        callId: event.callId,
+        toolName: event.toolName,
+        reason: event.reason,
+        input: event.input ?? {},
+        status: "pending",
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+      const pendingApprovals = {
+        ...prev.pendingApprovals,
+        [event.approvalId]: block,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        approvalBlockIdByApprovalId: {
+          ...prev.approvalBlockIdByApprovalId,
+          [event.approvalId]: id,
+        },
+        pendingApprovals,
+        status: "awaiting_approval",
+      };
+    }
+
+    case "approval_resolved": {
+      const id =
+        event.blockId ?? prev.approvalBlockIdByApprovalId[event.approvalId];
+      const existing = id ? prev.blocksById[id] : undefined;
+      let blocksById = prev.blocksById;
+
+      if (existing && existing.kind === "approval") {
+        const updated: ApprovalBlock = {
+          ...existing,
+          status: event.status,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+      }
+
+      const callId =
+        event.callId ??
+        (existing && existing.kind === "approval"
+          ? existing.callId
+          : undefined);
+      if (event.status === "denied" && callId) {
+        const toolBlockId = prev.toolCallBlockIdByCallId[callId];
+        const toolBlock = toolBlockId ? blocksById[toolBlockId] : undefined;
+        if (
+          toolBlock &&
+          toolBlock.kind === "tool_call" &&
+          toolBlock.status === "running"
+        ) {
+          blocksById = {
+            ...blocksById,
+            [toolBlock.id]: {
+              ...toolBlock,
+              status: "denied",
+              completedAt: ts,
+              updatedAt: ts,
+            },
+          };
+        }
+      }
+
+      const pendingApprovals = { ...prev.pendingApprovals };
+      delete pendingApprovals[event.approvalId];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        pendingApprovals,
+        status: deriveThreadStatus(
+          pendingApprovals,
+          prev.pendingQuestions,
+          prev.pendingPlan,
+          prev.activeTurnId,
+        ),
+      };
+    }
+
+    case "question_requested": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const id =
+        event.blockId ??
+        prev.questionBlockIdByQuestionId[event.questionId] ??
+        `question-${event.questionId}`;
+      const existing = closed.blocksById[id];
+      const block: QuestionBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "question",
+        questionId: event.questionId,
+        questions: event.questions,
+        status: "pending",
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+      const pendingQuestions = {
+        ...prev.pendingQuestions,
+        [event.questionId]: block,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        questionBlockIdByQuestionId: {
+          ...prev.questionBlockIdByQuestionId,
+          [event.questionId]: id,
+        },
+        pendingQuestions,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          pendingQuestions,
+          prev.pendingPlan,
+          prev.activeTurnId,
+          "awaiting_question",
+        ),
+      };
+    }
+
+    case "question_answered": {
+      const id =
+        event.blockId ?? prev.questionBlockIdByQuestionId[event.questionId];
+      const existing = id ? prev.blocksById[id] : undefined;
+      let blocksById = prev.blocksById;
+
+      if (existing && existing.kind === "question") {
+        const updated: QuestionBlock = {
+          ...existing,
+          status: event.status ?? "answered",
+          answers: event.answers ?? existing.answers,
+          updatedAt: ts,
+        };
+        blocksById = {
+          ...blocksById,
+          [existing.id]: updated,
+        };
+      }
+
+      const pendingQuestions = { ...prev.pendingQuestions };
+      delete pendingQuestions[event.questionId];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        pendingQuestions,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          pendingQuestions,
+          prev.pendingPlan,
+          prev.activeTurnId,
+        ),
+      };
+    }
+
+    case "rate_limit_updated": {
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        rateLimit: {
+          provider: event.provider,
+          targetId: event.targetId,
+          quota: event.quota,
+          windows: event.windows,
+          retryAfterMs: event.retryAfterMs,
+          message: event.message,
+          updatedAt: ts,
+        },
+      };
+    }
+
+    case "turn_usage": {
+      const incoming = normalizeUsageEvent(event);
+      const existingTurn = prev.turnsById[event.turnId];
+      const mergedUsage: TurnUsage = existingTurn?.usage
+        ? {
+            ...existingTurn.usage,
+            ...Object.fromEntries(
+              Object.entries(incoming).filter(([, v]) => v !== undefined),
+            ),
+            inputTokens: incoming.inputTokens || existingTurn.usage.inputTokens,
+            outputTokens:
+              incoming.outputTokens || existingTurn.usage.outputTokens,
+          }
+        : incoming;
+
+      const turnsById = existingTurn
+        ? {
+            ...prev.turnsById,
+            [event.turnId]: {
+              ...existingTurn,
+              usage: mergedUsage,
+            },
+          }
+        : prev.turnsById;
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById,
+        lastUsage: mergedUsage,
+      };
+    }
+
+    case "turn_completed": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const existingTurn = prev.turnsById[event.turnId];
+      const usage: TurnUsage | undefined = event.usage
+        ? existingTurn?.usage
+          ? {
+              ...existingTurn.usage,
+              ...event.usage,
+            }
+          : { ...event.usage }
+        : existingTurn?.usage;
+      const completedAt = event.completedAt ?? ts;
+      let blocksById = closed.blocksById;
+      const pendingQuestions = { ...prev.pendingQuestions };
+
+      for (const blockId of prev.blockOrder) {
+        const blk = blocksById[blockId];
+        if (!blk || blk.turnId !== event.turnId) continue;
+        if (blk.kind === "tool_call" && blk.status === "running") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "completed",
+              completedAt,
+              updatedAt: ts,
+            },
+          };
+        } else if (
+          blk.kind === "task" &&
+          (blk.task.status === "running" || blk.task.status === "waiting")
+        ) {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              task: {
+                ...blk.task,
+                status: "completed",
+                liveActivity: undefined,
+                completedAt,
+                durationMs:
+                  blk.task.durationMs ??
+                  computeDurationMs(blk.task.startedAt, completedAt),
+              },
+              updatedAt: ts,
+            },
+          };
+        } else if (blk.kind === "question" && blk.status === "pending") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "skipped",
+              updatedAt: ts,
+            },
+          };
+          delete pendingQuestions[blk.questionId];
+        }
+      }
+
+      const turnsById = existingTurn
+        ? {
+            ...prev.turnsById,
+            [event.turnId]: {
+              ...existingTurn,
+              status: "completed" as const,
+              completedAt,
+              durationMs:
+                event.durationMs ??
+                existingTurn.durationMs ??
+                computeDurationMs(existingTurn.startedAt, completedAt),
+              usage,
+            },
+          }
+        : prev.turnsById;
+
+      const activeTurnId =
+        prev.activeTurnId === event.turnId ? null : prev.activeTurnId;
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        turnsById,
+        pendingQuestions,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        activeTurnId,
+        lastUsage: usage ?? prev.lastUsage,
+        status: deriveThreadStatus(
+          prev.pendingApprovals,
+          pendingQuestions,
+          prev.pendingPlan,
+          activeTurnId,
+          "idle",
+        ),
+      };
+    }
+
+    case "turn_failed": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const completedAt = event.completedAt ?? ts;
+      let blocksById = closed.blocksById;
+      const pendingQuestions = { ...prev.pendingQuestions };
+
+      // Mark any still-running tool calls and background tasks for this turn as errored.
+      for (const blockId of prev.blockOrder) {
+        const blk = blocksById[blockId];
+        if (!blk || blk.turnId !== event.turnId) continue;
+        if (blk.kind === "tool_call" && blk.status === "running") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "error",
+              completedAt,
+              updatedAt: ts,
+            },
+          };
+        } else if (
+          blk.kind === "task" &&
+          (blk.task.status === "running" || blk.task.status === "waiting")
+        ) {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              task: {
+                ...blk.task,
+                status: "error",
+                liveActivity: undefined,
+                completedAt,
+                durationMs:
+                  blk.task.durationMs ??
+                  computeDurationMs(blk.task.startedAt, completedAt),
+              },
+              updatedAt: ts,
+            },
+          };
+        } else if (blk.kind === "question" && blk.status === "pending") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "skipped",
+              updatedAt: ts,
+            },
+          };
+          delete pendingQuestions[blk.questionId];
+        }
+      }
+
+      const errorId = `error-${event.turnId}-${seq}`;
+      const errorBlock: ErrorBlock = {
+        id: errorId,
+        turnId: event.turnId,
+        seq,
+        kind: "error",
+        code: event.code ?? "turn_failed",
+        message: event.message,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      blocksById = {
+        ...blocksById,
+        [errorId]: errorBlock,
+      };
+      const blockOrder = [...prev.blockOrder, errorId];
+
+      const existingTurn = prev.turnsById[event.turnId];
+      const turnsById = existingTurn
+        ? {
+            ...prev.turnsById,
+            [event.turnId]: {
+              ...existingTurn,
+              status: "failed" as const,
+              errorCode: event.code ?? "turn_failed",
+              errorMessage: event.message,
+              completedAt,
+              durationMs: computeDurationMs(existingTurn.startedAt, completedAt),
+            },
+          }
+        : prev.turnsById;
+
+      const activeTurnId =
+        prev.activeTurnId === event.turnId ? null : prev.activeTurnId;
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        blockOrder,
+        turnsById,
+        pendingQuestions,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        activeTurnId,
+        status: "error",
+      };
+    }
+
+    case "turn_cancelled": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const completedAt = event.completedAt ?? ts;
+      let blocksById = closed.blocksById;
+      const pendingApprovals = { ...prev.pendingApprovals };
+      const pendingQuestions = { ...prev.pendingQuestions };
+
+      for (const blockId of prev.blockOrder) {
+        const blk = blocksById[blockId];
+        if (!blk || blk.turnId !== event.turnId) continue;
+
+        if (blk.kind === "tool_call" && blk.status === "running") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "cancelled",
+              completedAt,
+              updatedAt: ts,
+            },
+          };
+        } else if (
+          blk.kind === "task" &&
+          (blk.task.status === "running" || blk.task.status === "waiting")
+        ) {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              task: {
+                ...blk.task,
+                status: "stopped",
+                liveActivity: undefined,
+                completedAt,
+                durationMs:
+                  blk.task.durationMs ??
+                  computeDurationMs(blk.task.startedAt, completedAt),
+              },
+              updatedAt: ts,
+            },
+          };
+        } else if (blk.kind === "approval" && blk.status === "pending") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "expired",
+              updatedAt: ts,
+            },
+          };
+          delete pendingApprovals[blk.approvalId];
+        } else if (blk.kind === "question" && blk.status === "pending") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: {
+              ...blk,
+              status: "skipped",
+              updatedAt: ts,
+            },
+          };
+          delete pendingQuestions[blk.questionId];
+        }
+      }
+
+      const existingTurn = prev.turnsById[event.turnId];
+      const turnsById = existingTurn
+        ? {
+            ...prev.turnsById,
+            [event.turnId]: {
+              ...existingTurn,
+              status: "cancelled" as const,
+              completedAt,
+              durationMs: computeDurationMs(existingTurn.startedAt, completedAt),
+            },
+          }
+        : prev.turnsById;
+
+      const activeTurnId =
+        prev.activeTurnId === event.turnId ? null : prev.activeTurnId;
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        turnsById,
+        pendingApprovals,
+        pendingQuestions,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        activeTurnId,
+        status: deriveThreadStatus(
+          pendingApprovals,
+          pendingQuestions,
+          prev.pendingPlan,
+          activeTurnId,
+          "idle",
+        ),
+      };
+    }
+
+    case "steer_cancelled": {
+      // Queued steer rows live in the view layer; just advance the cursor.
+      return { ...prev, lastAppliedSeq: seq };
+    }
+
+    case "thread_rewound": {
+      const removed = new Set(event.removedTurnIds);
+      if (removed.size === 0) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      const blocksById: Record<string, ChatBlock> = {};
+      const blockOrder: string[] = [];
+      for (const blockId of prev.blockOrder) {
+        const blk = prev.blocksById[blockId];
+        if (!blk || removed.has(blk.turnId)) continue;
+        blocksById[blockId] = blk;
+        blockOrder.push(blockId);
+      }
+      const turnsById: Record<string, TurnRecord> = {};
+      const turnOrder: string[] = [];
+      for (const turnId of prev.turnOrder) {
+        if (removed.has(turnId)) continue;
+        const turn = prev.turnsById[turnId];
+        if (!turn) continue;
+        turnsById[turnId] = turn;
+        turnOrder.push(turnId);
+      }
+      const keep = (map: Record<string, string>) =>
+        Object.fromEntries(
+          Object.entries(map).filter(([, blockId]) => blockId in blocksById),
+        );
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById,
+        blockOrder,
+        turnsById,
+        turnOrder,
+        activeTurnId:
+          prev.activeTurnId && removed.has(prev.activeTurnId)
+            ? null
+            : prev.activeTurnId,
+        pendingPlan:
+          prev.pendingPlan && removed.has(prev.pendingPlan.turnId)
+            ? null
+            : prev.pendingPlan,
+        pendingApprovals: Object.fromEntries(
+          Object.entries(prev.pendingApprovals).filter(
+            ([, blk]) => !removed.has(blk.turnId),
+          ),
+        ),
+        pendingQuestions: Object.fromEntries(
+          Object.entries(prev.pendingQuestions).filter(
+            ([, blk]) => !removed.has(blk.turnId),
+          ),
+        ),
+        activeTextBlockIdByTurn: keep(prev.activeTextBlockIdByTurn),
+        activeThinkingBlockIdByTurn: keep(prev.activeThinkingBlockIdByTurn),
+        toolCallBlockIdByCallId: keep(prev.toolCallBlockIdByCallId),
+        planBlockIdByPlanId: keep(prev.planBlockIdByPlanId),
+        approvalBlockIdByApprovalId: keep(prev.approvalBlockIdByApprovalId),
+        questionBlockIdByQuestionId: keep(prev.questionBlockIdByQuestionId),
+        taskBlockIdByTaskId: keep(prev.taskBlockIdByTaskId),
+      };
+    }
+
+    case "turn_steered": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return {
+          ...prev,
+          lastAppliedSeq: seq,
+        };
+      }
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const steerText = event.text.trim();
+      const id = event.steerId
+        ? `steer-${event.steerId}`
+        : `steer-${event.turnId}-${seq}`;
+      const alreadyRecordedById = Boolean(event.steerId && id in closed.blocksById);
+
+      const prevSteers = existingTurn.steers ?? [];
+      const nextSteers = alreadyRecordedById
+        ? prevSteers
+        : [...prevSteers, event.text];
+
+      const steerBlock: SteerBlock = {
+        id,
+        turnId: event.turnId,
+        seq: id in closed.blocksById ? closed.blocksById[id]!.seq : seq,
+        kind: "steer",
+        steerId: event.steerId,
+        text: steerText || event.text,
+        steerText: steerText || event.text,
+        createdAt: closed.blocksById[id]?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: steerBlock,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: {
+            ...existingTurn,
+            steers: nextSteers,
+          },
+        },
+      };
+    }
+
+    case "task_started": {
+      const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
+      const id =
+        event.blockId ??
+        prev.taskBlockIdByTaskId[event.taskId] ??
+        `task-${event.taskId}`;
+      const existing = closed.blocksById[id];
+      const existingTask =
+        existing && existing.kind === "task" ? existing.task : undefined;
+
+      const task: BackgroundTask = {
+        taskId: event.taskId,
+        kind: event.kind ?? existingTask?.kind ?? "subagent",
+        title: event.title || existingTask?.title || event.taskId,
+        role: event.role ?? existingTask?.role,
+        model: event.model ?? existingTask?.model,
+        command: event.command ?? existingTask?.command,
+        cwd: event.cwd ?? existingTask?.cwd,
+        status: "running",
+        liveActivity: event.liveActivity ?? existingTask?.liveActivity,
+        output: existingTask?.output,
+        steps: existingTask?.steps,
+        startedAt: event.startedAt ?? existingTask?.startedAt ?? ts,
+      };
+
+      const block: TaskBlock = {
+        id,
+        turnId: event.turnId,
+        seq: existing ? existing.seq : seq,
+        kind: "task",
+        task,
+        createdAt: existing?.createdAt ?? ts,
+        updatedAt: ts,
+      };
+
+      const blockOrder =
+        id in closed.blocksById ? prev.blockOrder : [...prev.blockOrder, id];
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...closed.blocksById,
+          [id]: block,
+        },
+        blockOrder,
+        activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
+        activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
+        taskBlockIdByTaskId: {
+          ...prev.taskBlockIdByTaskId,
+          [event.taskId]: id,
+        },
+      };
+    }
+
+    case "task_updated": {
+      const id =
+        event.blockId ??
+        prev.taskBlockIdByTaskId[event.taskId] ??
+        `task-${event.taskId}`;
+      const existing = prev.blocksById[id];
+
+      if (existing && existing.kind === "task") {
+        let nextOutput = existing.task.output;
+        if (event.output !== undefined) {
+          nextOutput = event.output;
+        } else if (event.outputDelta !== undefined) {
+          nextOutput = (existing.task.output ?? "") + event.outputDelta;
+        }
+
+        const updatedTask: BackgroundTask = {
+          ...existing.task,
+          status: event.status ?? existing.task.status,
+          title: event.title ?? existing.task.title,
+          role: event.role ?? existing.task.role,
+          model: event.model ?? existing.task.model,
+          liveActivity:
+            event.liveActivity !== undefined
+              ? event.liveActivity
+              : existing.task.liveActivity,
+          output: nextOutput,
+          steps: mergeTaskSteps(existing.task.steps, event.step, event.steps),
+        };
+
+        const updatedBlock: TaskBlock = {
+          ...existing,
+          task: updatedTask,
+          updatedAt: ts,
+        };
+
+        return {
+          ...prev,
+          lastAppliedSeq: seq,
+          blocksById: {
+            ...prev.blocksById,
+            [existing.id]: updatedBlock,
+          },
+        };
+      }
+
+      // Tolerate task_updated arriving before task_started
+      const block: TaskBlock = {
+        id,
+        turnId: event.turnId,
+        seq,
+        kind: "task",
+        task: {
+          taskId: event.taskId,
+          kind: "subagent",
+          title: event.title ?? event.taskId,
+          role: event.role,
+          model: event.model,
+          status: event.status ?? "running",
+          liveActivity: event.liveActivity,
+          output: event.output ?? event.outputDelta,
+          steps: mergeTaskSteps(undefined, event.step, event.steps),
+          startedAt: ts,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...prev.blocksById,
+          [id]: block,
+        },
+        blockOrder: [...prev.blockOrder, id],
+        taskBlockIdByTaskId: {
+          ...prev.taskBlockIdByTaskId,
+          [event.taskId]: id,
+        },
+      };
+    }
+
+    case "task_completed": {
+      const id =
+        event.blockId ??
+        prev.taskBlockIdByTaskId[event.taskId] ??
+        `task-${event.taskId}`;
+      const existing = prev.blocksById[id];
+      const completedAt = event.completedAt ?? ts;
+      const nextStatus = event.status ?? (event.error ? "error" : "completed");
+
+      if (existing && existing.kind === "task") {
+        const updatedTask: BackgroundTask = {
+          ...existing.task,
+          status: nextStatus,
+          liveActivity:
+            event.liveActivity !== undefined
+              ? event.liveActivity
+              : existing.task.liveActivity,
+          output:
+            event.output !== undefined ? event.output : existing.task.output,
+          error: event.error ?? existing.task.error,
+          exitCode:
+            event.exitCode !== undefined
+              ? event.exitCode
+              : existing.task.exitCode,
+          completedAt,
+          durationMs:
+            event.durationMs ??
+            existing.task.durationMs ??
+            computeDurationMs(existing.task.startedAt, completedAt),
+        };
+
+        const updatedBlock: TaskBlock = {
+          ...existing,
+          task: updatedTask,
+          updatedAt: ts,
+        };
+
+        return {
+          ...prev,
+          lastAppliedSeq: seq,
+          blocksById: {
+            ...prev.blocksById,
+            [existing.id]: updatedBlock,
+          },
+        };
+      }
+
+      const block: TaskBlock = {
+        id,
+        turnId: event.turnId,
+        seq,
+        kind: "task",
+        task: {
+          taskId: event.taskId,
+          kind: "subagent",
+          title: event.taskId,
+          status: nextStatus,
+          liveActivity: event.liveActivity,
+          output: event.output,
+          error: event.error,
+          exitCode: event.exitCode,
+          startedAt: ts,
+          completedAt,
+          durationMs: event.durationMs,
+        },
+        createdAt: ts,
+        updatedAt: ts,
+      };
+
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        blocksById: {
+          ...prev.blocksById,
+          [id]: block,
+        },
+        blockOrder: [...prev.blockOrder, id],
+        taskBlockIdByTaskId: {
+          ...prev.taskBlockIdByTaskId,
+          [event.taskId]: id,
+        },
+      };
+    }
+  }
+}
+
+export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
+  threads: {},
+
+  hydrate: (threadId, detail) =>
+    set((store) => {
+      const existingWsStatus = store.threads[threadId]?.wsStatus ?? "idle";
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: hydrateThreadState(threadId, detail, existingWsStatus),
+        },
+      };
+    }),
+
+  applyEvent: (threadId, seq, ts, event) =>
+    set((store) => {
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      const next = reduceThreadEvent(prev, seq, ts, event);
+      if (next === prev && threadId in store.threads) {
+        return store;
+      }
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: next,
+        },
+      };
+    }),
+
+  applyServerMessage: (threadId, message) => {
+    if (message.type === "event") {
+      useThreadStreamStore
+        .getState()
+        .applyEvent(threadId, message.seq, message.ts, message.event);
+    }
+  },
+
+  setWsStatus: (threadId, wsStatus) =>
+    set((store) => {
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      if (prev.wsStatus === wsStatus && threadId in store.threads) {
+        return store;
+      }
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: {
+            ...prev,
+            wsStatus,
+          },
+        },
+      };
+    }),
+
+  addOptimisticTurn: (threadId, turn) =>
+    set((store) => {
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      const exists = turn.id in prev.turnsById;
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: {
+            ...prev,
+            turnsById: {
+              ...prev.turnsById,
+              [turn.id]: turn,
+            },
+            turnOrder: exists ? prev.turnOrder : [...prev.turnOrder, turn.id],
+            activeTurnId: turn.id,
+            status: "running",
+          },
+        },
+      };
+    }),
+
+  clearThread: (threadId) =>
+    set((store) => {
+      if (!(threadId in store.threads)) return store;
+      const nextThreads = { ...store.threads };
+      delete nextThreads[threadId];
+      return { threads: nextThreads };
+    }),
+
+  reset: () => set({ threads: {} }),
+}));
+
+export function getOrderedBlocks(
+  state: ThreadStreamState | undefined,
+): ChatBlock[] {
+  if (!state) return [];
+  const result: ChatBlock[] = [];
+  for (const id of state.blockOrder) {
+    const block = state.blocksById[id];
+    if (block) {
+      result.push(block);
+    }
+  }
+  return result;
+}
+
+export function getOrderedTurns(
+  state: ThreadStreamState | undefined,
+): TurnRecord[] {
+  if (!state) return [];
+  const result: TurnRecord[] = [];
+  for (const id of state.turnOrder) {
+    const turn = state.turnsById[id];
+    if (turn) {
+      result.push(turn);
+    }
+  }
+  return result;
+}
+
+export function getThreadTasks(
+  state: ThreadStreamState | undefined,
+): BackgroundTask[] {
+  if (!state) return [];
+  const result: BackgroundTask[] = [];
+  for (const id of state.blockOrder) {
+    const block = state.blocksById[id];
+    if (block && block.kind === "task") {
+      result.push(block.task);
+    }
+  }
+  return result;
+}
+
+export function getRunningThreadTasks(
+  state: ThreadStreamState | undefined,
+): BackgroundTask[] {
+  return getThreadTasks(state).filter(
+    (task) => task.status === "running" || task.status === "waiting",
+  );
+}

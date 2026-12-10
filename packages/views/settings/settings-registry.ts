@@ -1,0 +1,184 @@
+export type SettingsGroupId =
+  | "personal"
+  | "harnesses"
+  | "devboxes"
+  | "system";
+
+export interface SettingsPageEntry {
+  slug: string;
+  path: string;
+  group: SettingsGroupId;
+  groupLabel: string;
+  title: string;
+  description: string;
+  rows: readonly {
+    title: string;
+    keywords: readonly string[];
+  }[];
+}
+
+export const SETTINGS_GROUPS: readonly {
+  id: SettingsGroupId;
+  label: string;
+}[] = [
+  { id: "personal", label: "Personal" },
+  { id: "harnesses", label: "Harnesses & Models" },
+  { id: "devboxes", label: "Devboxes" },
+  { id: "system", label: "System" },
+];
+
+export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
+  {
+    slug: "general",
+    path: "/settings/general",
+    group: "personal",
+    groupLabel: "Personal",
+    title: "General",
+    description: "Composer defaults, workspace preferences, and behavior.",
+    rows: [
+      { title: "Default harness", keywords: ["claude", "codex", "opencode", "agent"] },
+      { title: "Default reasoning effort", keywords: ["effort", "thinking", "high", "max"] },
+      { title: "Send message with Enter", keywords: ["enter", "submit", "composer", "keyboard"] },
+      { title: "Model picker grouping", keywords: ["route", "provider", "list", "group"] },
+      { title: "Welcome suggestions", keywords: ["pills", "home", "onboarding"] },
+    ],
+  },
+  {
+    slug: "appearance",
+    path: "/settings/appearance",
+    group: "personal",
+    groupLabel: "Personal",
+    title: "Appearance",
+    description: "Theme mode, color presets, typography, diff colors, and textures.",
+    rows: [
+      { title: "Theme mode", keywords: ["light", "dark", "system", "night"] },
+      { title: "Color theme", keywords: ["preset", "catppuccin", "gruvbox", "linear", "oled", "github", "everforest", "notion", "firecrawl"] },
+      { title: "Code font size", keywords: ["mono", "font", "size", "terminal", "px"] },
+      { title: "Diff layout", keywords: ["unified", "split", "side by side"] },
+      { title: "Diff palette", keywords: ["red", "green", "blue", "orange", "colorblind"] },
+      { title: "Background effect", keywords: ["grain", "texture", "noise", "none"] },
+    ],
+  },
+  {
+    slug: "shortcuts",
+    path: "/settings/shortcuts",
+    group: "personal",
+    groupLabel: "Personal",
+    title: "Shortcuts",
+    description: "Keyboard shortcuts for navigation, threads, and the composer.",
+    rows: [
+      { title: "Command palette", keywords: ["cmd+k", "search", "quick"] },
+      { title: "New thread", keywords: ["cmd+n", "create"] },
+      { title: "Toggle sidebar", keywords: ["cmd+b", "panel"] },
+      { title: "Open settings", keywords: ["cmd+,", "preferences"] },
+    ],
+  },
+  {
+    slug: "models",
+    path: "/settings/models",
+    group: "harnesses",
+    groupLabel: "Harnesses & Models",
+    title: "Models & Subscriptions",
+    description: "Subscriptions, the relay gateway, the model catalog and your own keys.",
+    rows: [
+      { title: "Claude subscription", keywords: ["anthropic", "max", "pro", "oauth", "5h", "7d"] },
+      { title: "Codex subscription", keywords: ["openai", "chatgpt", "plus", "pro", "5h", "7d", "quota"] },
+      { title: "Gateway relay", keywords: ["gateway", "relay", "daemon", "ton618-daemon", "magpie", "127.0.0.1", "3425", "proxy", "official"] },
+      { title: "Model catalog", keywords: ["models", "provider", "filter", "search", "harness", "compatibility"] },
+      { title: "Bring your own key", keywords: ["byok", "api key", "openai_compatible", "anthropic_messages", "responses", "openrouter", "base url", "endpoint"] },
+    ],
+  },
+  {
+    slug: "harnesses",
+    path: "/settings/harnesses",
+    group: "harnesses",
+    groupLabel: "Harnesses & Models",
+    title: "Harnesses",
+    description: "Install state of Claude Code, Codex and OpenCode on every devbox.",
+    rows: [
+      { title: "Claude Code CLI", keywords: ["claude", "binary", "version", "anthropic", "install"] },
+      { title: "Codex CLI", keywords: ["codex", "binary", "version", "openai", "install"] },
+      { title: "OpenCode CLI", keywords: ["opencode", "binary", "version", "install"] },
+      { title: "Install now", keywords: ["install", "npm", "setup", "missing", "progress"] },
+    ],
+  },
+  {
+    slug: "mcp",
+    path: "/settings/mcp",
+    group: "harnesses",
+    groupLabel: "Harnesses & Models",
+    title: "Instructions & MCP",
+    description: "Model Context Protocol servers and shared agent instructions.",
+    rows: [
+      { title: "MCP servers", keywords: ["stdio", "http", "sse", "streamable_http", "tools"] },
+      { title: "Workspace instructions", keywords: ["claude.md", "agents.md", "system prompt"] },
+    ],
+  },
+  {
+    slug: "devboxes",
+    path: "/settings/devboxes",
+    group: "devboxes",
+    groupLabel: "Devboxes",
+    title: "Execution Targets",
+    description: "Default target, SSH ControlMaster, and remote daemon nodes.",
+    rows: [
+      { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud"] },
+      { title: "Connected nodes", keywords: ["daemon", "ton618-daemon", "embedded"] },
+    ],
+  },
+  {
+    slug: "git",
+    path: "/settings/git",
+    group: "devboxes",
+    groupLabel: "Devboxes",
+    title: "Git & Worktrees",
+    description: "Diff rendering and branch isolation defaults.",
+    rows: [
+      { title: "Diff view mode", keywords: ["unified", "split", "patch"] },
+      { title: "Diff color palette", keywords: ["red-green", "blue-orange"] },
+      { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
+    ],
+  },
+  {
+    slug: "usage",
+    path: "/settings/usage",
+    group: "system",
+    groupLabel: "System",
+    title: "Usage & Quotas",
+    description: "Tokens, spend, per-turn usage, budget and live subscription limits.",
+    rows: [
+      { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
+      { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },
+      { title: "Daily activity", keywords: ["heatmap", "intensity", "daily", "chart"] },
+      { title: "Per-turn usage", keywords: ["turn", "table", "thread", "model", "duration"] },
+      { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
+      { title: "Subscription limits", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
+    ],
+  },
+  {
+    slug: "diagnostics",
+    path: "/settings/diagnostics",
+    group: "system",
+    groupLabel: "System",
+    title: "Diagnostics",
+    description: "Server health, WebSocket status, and runtime environment.",
+    rows: [
+      { title: "Server health", keywords: ["api", "status", "version", "backend"] },
+      { title: "WebSocket stream", keywords: ["ws", "realtime", "events"] },
+      { title: "Local daemon bridge", keywords: ["electron", "desktop", "pid", "restart"] },
+    ],
+  },
+  {
+    slug: "updates",
+    path: "/settings/updates",
+    group: "system",
+    groupLabel: "System",
+    title: "Updates",
+    description: "Version info, automatic update checks, downloads, and release notes.",
+    rows: [
+      { title: "Current version", keywords: ["version", "release", "changelog"] },
+      { title: "Automatic updates", keywords: ["auto", "background", "download", "updates"] },
+      { title: "Check for updates", keywords: ["check", "update", "install", "restart", "upgrade"] },
+    ],
+  },
+];

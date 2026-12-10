@@ -1,0 +1,29 @@
+{
+  "name": "@ton618/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./protocol": "./protocol/index.ts",
+    "./api": "./api/index.ts",
+    "./platform": "./platform/index.ts",
+    "./platform/version": "./platform/version.ts",
+    "./stores": "./stores/index.ts",
+    "./queries": "./queries/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.74.0",
+    "zod": "^3.24.2",
+    "zustand": "^5.0.3"
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  }
+}

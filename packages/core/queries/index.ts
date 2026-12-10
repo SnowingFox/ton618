@@ -1,0 +1,1232 @@
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
+import type {
+  AnswerQuestionInput,
+  CreateMcpServerInput,
+  CreateProjectInput,
+  CreateProviderInput,
+  CreateTargetInput,
+  CreateThreadInput,
+  DecidePlanInput,
+  EditTurnInput,
+  HealthResponse,
+  ListThreadsParams,
+  SendTurnInput,
+  UpdateProjectInput,
+  UpdateTargetInput,
+  UpdateThreadInput,
+} from "../api/client";
+import {
+  ThreadWSClient,
+  type WSConnectionStatus,
+} from "../api/ws-client";
+import { useApi, usePlatform } from "../platform/context";
+import type { ApprovalDecision } from "../protocol/blocks";
+import type { WSClientMessage } from "../protocol/events";
+import type {
+  BackgroundJob,
+  CaptainCard,
+  CreateCaptainInput,
+  FleetSummary,
+  GatewayRelayStatus,
+  BtwAnswer,
+  ProvisionCloudDevboxInput,
+  RewindTurnResult,
+  SteerReceipt,
+  ThreadContextUsage,
+  UpdateCaptainInput,
+  UsageAnalyticsResponse,
+  UsageQuery,
+} from "../protocol/fleet";
+import type { HarnessId } from "../protocol/blocks";
+import type { ModelCatalogEntry, QuotaStatus } from "../protocol/models";
+import type {
+  BootstrapResponse,
+  DiscoveredProvider,
+  MCPServer,
+  ProviderConfig,
+  UserPreferences,
+} from "../protocol/providers";
+import type {
+  BranchList,
+  DirEntry,
+  DockerAction,
+  DockerContainerInfo,
+  ExecutionTarget,
+  GitHubRepo,
+  GitHubStatus,
+  GitStatusAndDiff,
+  NodeInfo,
+  Project,
+  ProjectFileContent,
+  ProjectOverview,
+  SSHConfigHost,
+  TargetFileEntry,
+  Thread,
+  ThreadDetail,
+  TurnAttachment,
+  TurnRecord,
+} from "../protocol/targets";
+import {
+  useThreadStreamStore,
+  type ThreadStreamState,
+} from "../stores/thread-stream-store";
+import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
+
+export { applyWorkspaceEventToQueryClient, queryKeys };
+
+type QueryOptionOverrides<
+  TData,
+  TQueryKey extends QueryKey = QueryKey,
+> = Omit<
+  UseQueryOptions<TData, Error, TData, TQueryKey>,
+  "queryKey" | "queryFn"
+>;
+
+function combineEnabled<TData, TQueryKey extends QueryKey>(
+  required: boolean,
+  userEnabled: QueryOptionOverrides<TData, TQueryKey>["enabled"],
+): QueryOptionOverrides<TData, TQueryKey>["enabled"] {
+  if (!required) {
+    return false;
+  }
+  if (typeof userEnabled === "function") {
+    return (query) => required && userEnabled(query);
+  }
+  return userEnabled ?? true;
+}
+
+// ==================== Queries ====================
+
+export function useHealth(
+  options?: QueryOptionOverrides<
+    HealthResponse,
+    ReturnType<typeof queryKeys.health>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.health(),
+    queryFn: ({ signal }) => api.health(signal),
+  });
+}
+
+export function useBootstrap(
+  options?: QueryOptionOverrides<
+    BootstrapResponse,
+    ReturnType<typeof queryKeys.bootstrap>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.bootstrap(),
+    queryFn: ({ signal }) => api.bootstrap(signal),
+  });
+}
+
+export function useNodes(
+  options?: QueryOptionOverrides<NodeInfo[], typeof queryKeys.nodes.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.nodes.all,
+    queryFn: ({ signal }) => api.listNodes(signal),
+  });
+}
+
+export function useTargets(
+  options?: QueryOptionOverrides<
+    ExecutionTarget[],
+    typeof queryKeys.targets.all
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.all,
+    queryFn: ({ signal }) => api.listTargets(signal),
+  });
+}
+
+export function useProjects(
+  options?: QueryOptionOverrides<Project[], typeof queryKeys.projects.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.all,
+    queryFn: ({ signal }) => api.listProjects(signal),
+  });
+}
+
+export function useProject(
+  id: string | undefined,
+  options?: QueryOptionOverrides<
+    Project,
+    ReturnType<typeof queryKeys.projects.detail>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.detail(id ?? ""),
+    queryFn: ({ signal }) => api.getProject(id!, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useProjectOverview(
+  id: string | undefined,
+  opts?: { commitLimit?: number; summaryOnly?: boolean },
+  options?: QueryOptionOverrides<
+    ProjectOverview,
+    ReturnType<typeof queryKeys.projects.overview>
+  >,
+) {
+  const api = useApi();
+  const commitLimit = opts?.commitLimit ?? 20;
+  const summaryOnly = opts?.summaryOnly ?? false;
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.overview(id ?? "", commitLimit, summaryOnly),
+    queryFn: ({ signal }) =>
+      api.getProjectOverview(id!, { commitLimit, summaryOnly }, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useProjectFile(
+  id: string | undefined,
+  filePath: string | undefined,
+  options?: QueryOptionOverrides<
+    ProjectFileContent,
+    ReturnType<typeof queryKeys.projects.file>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.file(id ?? "", filePath ?? ""),
+    queryFn: ({ signal }) => api.getProjectFile(id!, filePath!, signal),
+    enabled: combineEnabled(Boolean(id && filePath), options?.enabled),
+  });
+}
+
+export function useThreads(
+  params?: ListThreadsParams,
+  options?: QueryOptionOverrides<
+    Thread[],
+    ReturnType<typeof queryKeys.threads.list>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.threads.list(params),
+    queryFn: ({ signal }) => api.listThreads(params, signal),
+  });
+}
+
+export function useThread(
+  id: string | undefined,
+  options?: QueryOptionOverrides<
+    ThreadDetail,
+    ReturnType<typeof queryKeys.threads.detail>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.threads.detail(id ?? ""),
+    queryFn: ({ signal }) => api.getThread(id!, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
+export function useModels(
+  options?: QueryOptionOverrides<
+    ModelCatalogEntry[],
+    typeof queryKeys.models.all
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.models.all,
+    queryFn: ({ signal }) => api.listModels(signal),
+  });
+}
+
+export function useQuotas(
+  options?: QueryOptionOverrides<QuotaStatus[], typeof queryKeys.quotas.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.quotas.all,
+    queryFn: ({ signal }) => api.listQuotas(signal),
+  });
+}
+
+export function useProviders(
+  options?: QueryOptionOverrides<
+    ProviderConfig[],
+    typeof queryKeys.providers.all
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.providers.all,
+    queryFn: ({ signal }) => api.listProviders(signal),
+  });
+}
+
+export function usePreferences(
+  options?: QueryOptionOverrides<
+    UserPreferences,
+    typeof queryKeys.preferences.all
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.preferences.all,
+    queryFn: ({ signal }) => api.getPreferences(signal),
+  });
+}
+
+export function useMcpServers(
+  options?: QueryOptionOverrides<MCPServer[], typeof queryKeys.mcpServers.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.mcpServers.all,
+    queryFn: ({ signal }) => api.listMcpServers(signal),
+  });
+}
+
+export function useTargetFiles(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  query?: string,
+  options?: QueryOptionOverrides<
+    TargetFileEntry[],
+    ReturnType<typeof queryKeys.targets.files>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.files(targetId ?? "", cwd ?? "", query),
+    queryFn: ({ signal }) =>
+      api.listTargetFiles(targetId!, cwd!, query, signal),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useTargetGit(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  options?: QueryOptionOverrides<
+    GitStatusAndDiff,
+    ReturnType<typeof queryKeys.targets.git>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.git(targetId ?? "", cwd ?? ""),
+    queryFn: ({ signal }) => api.getTargetGit(targetId!, cwd!, signal),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useTargetDirs(
+  targetId: string | undefined,
+  query?: string,
+  limit?: number,
+  options?: QueryOptionOverrides<
+    DirEntry[],
+    ReturnType<typeof queryKeys.targets.dirs>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.dirs(targetId ?? "", query, limit),
+    queryFn: ({ signal }) =>
+      api.listTargetDirs(targetId!, query, limit, signal),
+    enabled: combineEnabled(Boolean(targetId), options?.enabled),
+  });
+}
+
+export function useTargetBranches(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  options?: QueryOptionOverrides<
+    BranchList,
+    ReturnType<typeof queryKeys.targets.branches>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.branches(targetId ?? "", cwd ?? ""),
+    queryFn: ({ signal }) => api.listTargetBranches(targetId!, cwd!, signal),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useGitHubStatus(
+  options?: QueryOptionOverrides<
+    GitHubStatus,
+    ReturnType<typeof queryKeys.github.status>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.github.status(),
+    queryFn: ({ signal }) => api.getGitHubStatus(signal),
+  });
+}
+
+export function useGitHubRepos(
+  query?: string,
+  limit?: number,
+  options?: QueryOptionOverrides<
+    GitHubRepo[],
+    ReturnType<typeof queryKeys.github.repos>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.github.repos(query, limit),
+    queryFn: ({ signal }) => api.listGitHubRepos(query, limit, signal),
+  });
+}
+
+export function useGitHubBranches(
+  owner: string | undefined,
+  repo: string | undefined,
+  options?: QueryOptionOverrides<
+    BranchList,
+    ReturnType<typeof queryKeys.github.branches>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.github.branches(owner ?? "", repo ?? ""),
+    queryFn: ({ signal }) => api.listGitHubBranches(owner!, repo!, signal),
+    enabled: combineEnabled(Boolean(owner && repo), options?.enabled),
+  });
+}
+
+export function useDiscoverSsh(
+  nodeId?: string,
+  options?: QueryOptionOverrides<
+    SSHConfigHost[],
+    ReturnType<typeof queryKeys.targets.discoverSsh>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.discoverSsh(nodeId),
+    queryFn: ({ signal }) => api.discoverSshHosts(nodeId, signal),
+  });
+}
+
+export function useDiscoverDocker(
+  nodeId?: string,
+  options?: QueryOptionOverrides<
+    DockerContainerInfo[],
+    ReturnType<typeof queryKeys.targets.discoverDocker>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.discoverDocker(nodeId),
+    queryFn: ({ signal }) => api.discoverDockerContainers(nodeId, signal),
+  });
+}
+
+// ==================== Thread Stream Hook ====================
+
+export interface UseThreadStreamResult {
+  detail: ThreadDetail | undefined;
+  stream: ThreadStreamState | undefined;
+  wsStatus: WSConnectionStatus;
+  isLoading: boolean;
+  error: Error | null;
+  send: (message: WSClientMessage) => boolean;
+}
+
+export function useThreadStream(
+  threadId: string | undefined,
+): UseThreadStreamResult {
+  const platform = usePlatform();
+  const queryClient = useQueryClient();
+  const threadQuery = useThread(threadId);
+  const stream = useThreadStreamStore((state) =>
+    threadId ? state.threads[threadId] : undefined,
+  );
+  const clientRef = useRef<ThreadWSClient | null>(null);
+
+  useEffect(() => {
+    if (!threadId || !threadQuery.data) return;
+    const current = useThreadStreamStore.getState().threads[threadId];
+    if (!current || threadQuery.data.latestSeq >= current.lastAppliedSeq) {
+      useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
+    }
+  }, [threadId, threadQuery.data]);
+
+  const readyToStream = Boolean(threadId) && !threadQuery.isPending;
+
+  useEffect(() => {
+    if (!threadId || !readyToStream) return;
+
+    const initialSeq =
+      useThreadStreamStore.getState().threads[threadId]?.lastAppliedSeq ?? 0;
+
+    const client = new ThreadWSClient({
+      wsBaseUrl: platform.wsBaseUrl,
+      threadId,
+      initialAfterSeq: initialSeq,
+      getAfterSeq: () =>
+        useThreadStreamStore.getState().threads[threadId]?.lastAppliedSeq ?? 0,
+    });
+    clientRef.current = client;
+
+    const unsubStatus = client.onStatusChange((status) => {
+      useThreadStreamStore.getState().setWsStatus(threadId, status);
+    });
+    const unsubMsg = client.onMessage((msg) => {
+      useThreadStreamStore.getState().applyServerMessage(threadId, msg);
+      if (msg.type !== "event") return;
+      const eventType = msg.event.type;
+      if (eventType === "turn_started") {
+        queryClient.setQueryData<ThreadDetail>(
+          queryKeys.threads.detail(threadId),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  liveActive: true,
+                  activeTurnId: msg.event.turnId,
+                  thread: {
+                    ...prev.thread,
+                    status: "running",
+                    lastTurnId: msg.event.turnId,
+                  },
+                }
+              : prev,
+        );
+      } else if (
+        eventType === "turn_completed" ||
+        eventType === "turn_failed" ||
+        eventType === "turn_cancelled"
+      ) {
+        const nextStatus =
+          useThreadStreamStore.getState().threads[threadId]?.status ??
+          (eventType === "turn_failed" ? "error" : "idle");
+        queryClient.setQueryData<ThreadDetail>(
+          queryKeys.threads.detail(threadId),
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  liveActive: false,
+                  activeTurnId: undefined,
+                  thread: {
+                    ...prev.thread,
+                    status: nextStatus,
+                  },
+                }
+              : prev,
+        );
+        // Context window changes after every turn; refresh lazily.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.threads.context(threadId),
+        });
+      } else if (eventType === "turn_usage") {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.threads.context(threadId),
+        });
+      }
+    });
+
+    client.connect();
+
+    return () => {
+      unsubStatus();
+      unsubMsg();
+      client.close();
+      if (clientRef.current === client) {
+        clientRef.current = null;
+      }
+    };
+  }, [platform.wsBaseUrl, queryClient, readyToStream, threadId]);
+
+  const send = useCallback((message: WSClientMessage): boolean => {
+    return clientRef.current?.send(message) ?? false;
+  }, []);
+
+  return {
+    detail: threadQuery.data,
+    stream,
+    wsStatus: stream?.wsStatus ?? "idle",
+    isLoading: threadQuery.isLoading,
+    error: threadQuery.error,
+    send,
+  };
+}
+
+// ==================== Mutations ====================
+
+export function useCreateThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Thread, Error, CreateThreadInput>({
+    mutationFn: (input) => api.createThread(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useUpdateThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Thread, Error, { id: string; patch: UpdateThreadInput }>({
+    mutationFn: ({ id, patch }) => api.updateThread(id, patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<ThreadDetail>(
+        queryKeys.threads.detail(updated.id),
+        (prev) => (prev ? { ...prev, thread: updated } : prev),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useDeleteThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteThread(id),
+    onSuccess: (_data, id) => {
+      useThreadStreamStore.getState().clearThread(id);
+      queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useSendTurn() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    TurnRecord,
+    Error,
+    { threadId: string; input: SendTurnInput }
+  >({
+    mutationFn: ({ threadId, input }) => api.sendTurn(threadId, input),
+    onSuccess: (_turn, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useEditTurn() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    TurnRecord,
+    Error,
+    { threadId: string; turnId: string; input: EditTurnInput }
+  >({
+    mutationFn: ({ threadId, turnId, input }) =>
+      api.editTurn(threadId, turnId, input),
+    onSuccess: async (_turn, { threadId }) => {
+      try {
+        const fresh = await api.getThread(threadId);
+        queryClient.setQueryData<ThreadDetail>(
+          queryKeys.threads.detail(threadId),
+          fresh,
+        );
+        useThreadStreamStore.getState().hydrate(threadId, fresh);
+      } catch {
+        useThreadStreamStore.getState().clearThread(threadId);
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.threads.detail(threadId),
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useCancelTurn() {
+  const api = useApi();
+  return useMutation<void, Error, string>({
+    mutationFn: (threadId) => api.cancelTurn(threadId),
+  });
+}
+
+export function useSteerTurn() {
+  const api = useApi();
+  return useMutation<
+    SteerReceipt | undefined,
+    Error,
+    { threadId: string; text: string; attachments?: TurnAttachment[] }
+  >({
+    mutationFn: ({ threadId, text, attachments }) =>
+      api.steerTurn(threadId, text, attachments),
+  });
+}
+
+export function useCancelSteer() {
+  const api = useApi();
+  return useMutation<void, Error, { threadId: string; steerId: string }>({
+    mutationFn: ({ threadId, steerId }) => api.cancelSteer(threadId, steerId),
+  });
+}
+
+export function useRewindTurn() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    RewindTurnResult,
+    Error,
+    { threadId: string; turnId: string; restoreFiles?: boolean }
+  >({
+    mutationFn: ({ threadId, turnId, restoreFiles }) =>
+      api.rewindTurn(threadId, turnId, { restoreFiles }),
+    onSuccess: (_data, { threadId }) => {
+      // Server truncated turns/blocks; drop the local stream so it rehydrates.
+      useThreadStreamStore.getState().clearThread(threadId);
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.context(threadId),
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+export function useAskBtw() {
+  const api = useApi();
+  return useMutation<BtwAnswer, Error, { threadId: string; question: string }>({
+    mutationFn: ({ threadId, question }) => api.askBtw(threadId, { question }),
+  });
+}
+
+export function useCompactThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (threadId) => api.compactThread(threadId),
+    onSuccess: (_data, threadId) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
+export function useDecidePlan() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    void,
+    Error,
+    { threadId: string; planId: string; input: DecidePlanInput }
+  >({
+    mutationFn: ({ threadId, planId, input }) =>
+      api.decidePlan(threadId, planId, input),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
+export function useDecideApproval() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    void,
+    Error,
+    { threadId: string; approvalId: string; decision: ApprovalDecision }
+  >({
+    mutationFn: ({ threadId, approvalId, decision }) =>
+      api.decideApproval(threadId, approvalId, decision),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
+export function useAnswerQuestion() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    void,
+    Error,
+    { threadId: string; questionId: string; input: AnswerQuestionInput }
+  >({
+    mutationFn: ({ threadId, questionId, input }) =>
+      api.answerQuestion(threadId, questionId, input),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
+export function useStopTask() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { threadId: string; taskId: string }>({
+    mutationFn: ({ threadId, taskId }) => api.stopTask(threadId, taskId),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
+export function useCreateTarget() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<ExecutionTarget, Error, CreateTargetInput>({
+    mutationFn: (input) => api.createTarget(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useUpdateTarget() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ExecutionTarget,
+    Error,
+    { id: string; patch: UpdateTargetInput }
+  >({
+    mutationFn: ({ id, patch }) => api.updateTarget(id, patch),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useDeleteTarget() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteTarget(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useProbeTarget() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<ExecutionTarget, Error, string>({
+    mutationFn: (id) => api.probeTarget(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useDockerAction() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ExecutionTarget | void,
+    Error,
+    { id: string; action: DockerAction }
+  >({
+    mutationFn: ({ id, action }) => api.dockerAction(id, action),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({
+        queryKey: ["targets", "discover", "docker"],
+      });
+    },
+  });
+}
+
+export function useCreateProvider() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<ProviderConfig, Error, CreateProviderInput>({
+    mutationFn: (input) => api.createProvider(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.providers.all,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useDeleteProvider() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteProvider(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.providers.all,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useDiscoverProviders() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<DiscoveredProvider[], Error, string | undefined>({
+    mutationFn: (nodeId) => api.discoverProviders(nodeId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.providers.all,
+      });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useProbeQuotas() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<QuotaStatus[], Error, string | undefined>({
+    mutationFn: (targetId) => api.probeQuotas(targetId),
+    onSuccess: (quotas) => {
+      if (quotas.length > 0) {
+        queryClient.setQueryData<QuotaStatus[]>(queryKeys.quotas.all, quotas);
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useCreateProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, CreateProjectInput>({
+    mutationFn: (input) => api.createProject(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useUpdateProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { id: string; patch: UpdateProjectInput }>(
+    {
+      mutationFn: ({ id, patch }) => api.updateProject(id, patch),
+      onSuccess: () => {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.projects.all,
+        });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      },
+    },
+  );
+}
+
+export function useDeleteProject() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteProject(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useUpdatePreferences() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<UserPreferences, Error, Partial<UserPreferences>>({
+    mutationFn: (patch) => api.updatePreferences(patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<UserPreferences>(
+        queryKeys.preferences.all,
+        updated,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useCreateMcpServer() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<MCPServer, Error, CreateMcpServerInput>({
+    mutationFn: (input) => api.createMcpServer(input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.mcpServers.all,
+      });
+    },
+  });
+}
+
+export function useDeleteMcpServer() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteMcpServer(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.mcpServers.all,
+      });
+    },
+  });
+}
+
+// ==================== Jobs / Gateway / Usage / Captains ====================
+
+/** Background jobs (harness installs, cloud devboxes). Live-updated via /ws/events job.* frames. */
+export function useJobs(
+  options?: QueryOptionOverrides<BackgroundJob[], typeof queryKeys.jobs.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: (query) =>
+      (query.state.data ?? []).some((job) => job.status === "running")
+        ? 1500
+        : false,
+    ...options,
+    queryKey: queryKeys.jobs.all,
+    queryFn: ({ signal }) => api.listJobs(signal),
+  });
+}
+
+export function useInstallHarness() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    BackgroundJob,
+    Error,
+    { targetId: string; harness: HarnessId }
+  >({
+    mutationFn: ({ targetId, harness }) => api.installHarness(targetId, harness),
+    onSuccess: (job) => {
+      queryClient.setQueryData<BackgroundJob[]>(queryKeys.jobs.all, (prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        return [job, ...list.filter((item) => item.id !== job.id)];
+      });
+    },
+  });
+}
+
+export function useProvisionCloudDevbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<BackgroundJob, Error, ProvisionCloudDevboxInput | void>({
+    mutationFn: (input) => api.provisionCloudDevbox(input ?? {}),
+    onSuccess: (job) => {
+      queryClient.setQueryData<BackgroundJob[]>(queryKeys.jobs.all, (prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        return [job, ...list.filter((item) => item.id !== job.id)];
+      });
+    },
+  });
+}
+
+export function useGatewayStatus(
+  options?: QueryOptionOverrides<
+    GatewayRelayStatus,
+    ReturnType<typeof queryKeys.gateway.status>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 15_000,
+    ...options,
+    queryKey: queryKeys.gateway.status(),
+    queryFn: ({ signal }) => api.getGatewayStatus(signal),
+  });
+}
+
+export function useUsage(
+  query: UsageQuery,
+  options?: QueryOptionOverrides<
+    UsageAnalyticsResponse,
+    ReturnType<typeof queryKeys.usage.query>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+    ...options,
+    queryKey: queryKeys.usage.query(query),
+    queryFn: ({ signal }) => api.getUsage(query, signal),
+  });
+}
+
+export function useCaptains(
+  options?: QueryOptionOverrides<CaptainCard[], typeof queryKeys.captains.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 10_000,
+    ...options,
+    queryKey: queryKeys.captains.all,
+    queryFn: ({ signal }) => api.listCaptains(signal),
+  });
+}
+
+export function useCaptainCrew(
+  captainId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    Thread[],
+    ReturnType<typeof queryKeys.captains.crew>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.captains.crew(captainId ?? ""),
+    queryFn: ({ signal }) => api.listCaptainCrew(captainId ?? "", false, signal),
+    enabled: combineEnabled(Boolean(captainId), options?.enabled),
+  });
+}
+
+export function useFleetSummary(
+  options?: QueryOptionOverrides<
+    FleetSummary,
+    ReturnType<typeof queryKeys.fleet.summary>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 5_000,
+    ...options,
+    queryKey: queryKeys.fleet.summary(),
+    queryFn: ({ signal }) => api.getFleetSummary(signal),
+  });
+}
+
+function invalidateCaptainQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+}
+
+export function useCreateCaptain() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CaptainCard, Error, CreateCaptainInput>({
+    mutationFn: (input) => api.createCaptain(input),
+    onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+export function useUpdateCaptain() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    CaptainCard,
+    Error,
+    { id: string; patch: UpdateCaptainInput }
+  >({
+    mutationFn: ({ id, patch }) => api.updateCaptain(id, patch),
+    onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+export function useRecruitCaptainCrew() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Thread, Error, { captainId: string; threadId: string }>({
+    mutationFn: ({ captainId, threadId }) =>
+      api.recruitCaptainCrew(captainId, threadId),
+    onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+export function useReleaseCaptainCrew() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { captainId: string; threadId: string }>({
+    mutationFn: ({ captainId, threadId }) =>
+      api.releaseCaptainCrew(captainId, threadId),
+    onSuccess: () => invalidateCaptainQueries(queryClient),
+  });
+}
+
+/** Context window usage for a thread (refreshes after each turn via invalidation). */
+export function useThreadContext(
+  threadId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    ThreadContextUsage,
+    ReturnType<typeof queryKeys.threads.context>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 15_000,
+    retry: false,
+    ...options,
+    queryKey: queryKeys.threads.context(threadId ?? ""),
+    queryFn: ({ signal }) => api.getThreadContext(threadId ?? "", signal),
+    enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}

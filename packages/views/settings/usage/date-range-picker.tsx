@@ -1,0 +1,231 @@
+import * as React from "react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Button, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import { PhoneSheet, useIsPhone } from "../responsive";
+import {
+  buildMonthGrid,
+  formatDay,
+  orderDays,
+  parseLocalISODate,
+  shiftMonth,
+  toLocalISODate,
+} from "./usage-model";
+
+const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+
+export interface DateRangePickerProps {
+  from?: string;
+  to?: string;
+  active: boolean;
+  onApply: (range: { from: string; to: string }) => void;
+}
+
+/**
+ * Single-month range calendar: first click sets the start, second the end
+ * (hover previews the span); Apply commits. Future days are disabled.
+ */
+export function DateRangePicker({
+  from,
+  to,
+  active,
+  onApply,
+}: DateRangePickerProps): React.JSX.Element {
+  const [open, setOpen] = React.useState(false);
+  const isPhone = useIsPhone();
+  const today = React.useMemo(() => toLocalISODate(new Date()), []);
+  const initialMonth = () => {
+    const anchor = parseLocalISODate(to ?? from) ?? new Date();
+    return { year: anchor.getFullYear(), month0: anchor.getMonth() };
+  };
+  const [view, setView] = React.useState(initialMonth);
+  const [start, setStart] = React.useState<string | null>(from ?? null);
+  const [end, setEnd] = React.useState<string | null>(to ?? null);
+  const [hover, setHover] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (open) {
+      setStart(from ?? null);
+      setEnd(to ?? null);
+      setHover(null);
+      setView(initialMonth());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const cells = React.useMemo(() => buildMonthGrid(view.year, view.month0), [view]);
+  const previewEnd = end ?? (start ? hover : null);
+  const span = start && previewEnd ? orderDays(start, previewEnd) : null;
+
+  const handlePick = (iso: string) => {
+    if (iso > today) return;
+    if (!start || end) {
+      setStart(iso);
+      setEnd(null);
+    } else if (iso < start) {
+      setEnd(start);
+      setStart(iso);
+    } else {
+      setEnd(iso);
+    }
+  };
+
+  const ready = Boolean(start);
+  const label =
+    active && from && to
+      ? from === to
+        ? formatDay(from)
+        : `${formatDay(orderDays(from, to).from)} – ${formatDay(orderDays(from, to).to)}`
+      : "Custom";
+
+  const monthLabel = new Date(view.year, view.month0, 1).toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric",
+  });
+
+  const triggerClass = cn(
+    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption font-medium transition-colors max-sm:h-8 max-sm:px-2",
+    active
+      ? "bg-card text-foreground shadow-plate ring-1 ring-border-2"
+      : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+  );
+  const triggerContent = (
+    <>
+      <CalendarDays className="size-3.5" />
+      <span className={cn("tabular-nums", !active && "max-sm:sr-only")}>{label}</span>
+    </>
+  );
+
+  const calendar = (
+    <>
+        <div className={cn("flex items-center gap-1", isPhone ? "h-11 px-1" : "h-7")}>
+          <Button
+            type="button"
+            variant="ghost"
+            size={isPhone ? "icon-sm" : "icon-xs"}
+            aria-label="Previous month"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month0, -1))}
+          >
+            <ChevronLeft className="size-3.5" />
+          </Button>
+          <span className="flex-1 text-center text-label font-medium text-foreground">
+            {monthLabel}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size={isPhone ? "icon-sm" : "icon-xs"}
+            aria-label="Next month"
+            onClick={() => setView((v) => shiftMonth(v.year, v.month0, 1))}
+          >
+            <ChevronRight className="size-3.5" />
+          </Button>
+        </div>
+        <div className="grid grid-cols-7 px-0.5">
+          {WEEKDAYS.map((d, i) => (
+            <span key={i} className="py-1 text-center text-micro text-muted-foreground-3">
+              {d}
+            </span>
+          ))}
+        </div>
+        <div className="grid grid-cols-7 px-0.5" onMouseLeave={() => setHover(null)}>
+          {cells.map((cell, index) => {
+            const inSpan = span !== null && cell.iso >= span.from && cell.iso <= span.to;
+            const isEdge = cell.iso === start || cell.iso === end;
+            const rowStart = index % 7 === 0 || cell.iso === span?.from;
+            const rowEnd = index % 7 === 6 || cell.iso === span?.to;
+            const future = cell.iso > today;
+            return (
+              <div key={cell.iso} className="relative flex aspect-square items-center justify-center">
+                {inSpan && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute inset-y-[12%] bg-secondary",
+                      rowStart ? "left-[12%] rounded-l" : "left-0",
+                      rowEnd ? "right-[12%] rounded-r" : "right-0",
+                    )}
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={future}
+                  aria-pressed={isEdge}
+                  aria-label={formatDay(cell.iso)}
+                  onMouseEnter={() => start && !end && setHover(cell.iso)}
+                  onClick={() => {
+                    handlePick(cell.iso);
+                    if (!cell.inMonth) {
+                      const d = parseLocalISODate(cell.iso);
+                      if (d) setView({ year: d.getFullYear(), month0: d.getMonth() });
+                    }
+                  }}
+                  className={cn(
+                    "relative flex size-[78%] cursor-pointer items-center justify-center rounded text-caption tabular-nums select-none",
+                    isPhone && "text-label",
+                    "disabled:cursor-not-allowed disabled:opacity-30",
+                    cell.inMonth ? "text-foreground" : "text-muted-foreground-3",
+                    !isEdge && !inSpan && !future && "hover:bg-secondary",
+                    isEdge && "bg-foreground text-background",
+                    cell.iso === today && !isEdge && "font-semibold underline decoration-muted-foreground-3 underline-offset-2",
+                  )}
+                >
+                  {Number(cell.iso.slice(8))}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div
+          className={cn(
+            "mt-1 flex items-center justify-between gap-2 border-t border-border-1 px-1 pt-2",
+            isPhone && "mt-auto px-0 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]",
+          )}
+        >
+          <span className="min-w-0 truncate text-micro text-muted-foreground-2 tabular-nums">
+            {start
+              ? span && span.from !== span.to
+                ? `${formatDay(span.from)} – ${formatDay(span.to)}`
+                : formatDay(start)
+              : "Pick a start day"}
+          </span>
+          <Button
+            type="button"
+            size={isPhone ? "default" : "xs"}
+            className={cn(isPhone && "h-10 px-6")}
+            disabled={!ready}
+            onClick={() => {
+              if (!start) return;
+              onApply(orderDays(start, end ?? start));
+              setOpen(false);
+            }}
+          >
+            Apply
+          </Button>
+        </div>
+    </>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <button type="button" className={triggerClass} onClick={() => setOpen(true)} aria-label="Custom range">
+          {triggerContent}
+        </button>
+        <PhoneSheet open={open} onOpenChange={setOpen} title="Custom range">
+          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-3 pt-2">{calendar}</div>
+        </PhoneSheet>
+      </>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<button type="button" className={triggerClass} />}>
+        {triggerContent}
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-64 gap-1 p-2">
+        {calendar}
+      </PopoverContent>
+    </Popover>
+  );
+}

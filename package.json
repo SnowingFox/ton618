@@ -1,0 +1,27 @@
+{
+  "name": "ton618",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first AI coding workbench for Claude Code, Codex, and OpenCode across local, SSH Devbox, and Docker targets.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "bun --filter @ton618/web dev",
+    "dev:desktop": "bun --filter @ton618/desktop dev",
+    "dev:cli": "bun --filter @ton618/cli dev",
+    "build:web": "bun --filter @ton618/web build",
+    "build:desktop": "bun --filter @ton618/desktop build",
+    "build:cli": "bun --filter @ton618/cli build",
+    "typecheck": "bun --filter '@ton618/*' typecheck",
+    "test": "bun test packages/ui packages/core packages/views apps/cli"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3"
+  }
+}

@@ -1,0 +1,1271 @@
+package protocol
+
+import "encoding/json"
+
+// HarnessID identifies a supported CLI coding harness.
+type HarnessID string
+
+const (
+	HarnessClaudeCode HarnessID = "claude-code"
+	HarnessCodex      HarnessID = "codex"
+	HarnessOpenCode   HarnessID = "opencode"
+)
+
+// AllHarnesses returns the canonical ordered list of supported harnesses.
+func AllHarnesses() []HarnessID {
+	return []HarnessID{HarnessClaudeCode, HarnessCodex, HarnessOpenCode}
+}
+
+// EffortLevel represents a model reasoning effort tier.
+type EffortLevel string
+
+const (
+	EffortLow    EffortLevel = "low"
+	EffortMedium EffortLevel = "medium"
+	EffortHigh   EffortLevel = "high"
+	EffortXHigh  EffortLevel = "xhigh"
+	EffortMax    EffortLevel = "max"
+)
+
+// ToolCategory classifies tool calls for UI grouping and permission policies.
+type ToolCategory string
+
+const (
+	ToolCategoryRead     ToolCategory = "read"
+	ToolCategorySearch   ToolCategory = "search"
+	ToolCategoryEdit     ToolCategory = "edit"
+	ToolCategoryShell    ToolCategory = "shell"
+	ToolCategoryMCP      ToolCategory = "mcp"
+	ToolCategoryWeb      ToolCategory = "web"
+	ToolCategorySubagent ToolCategory = "subagent"
+	ToolCategoryOther    ToolCategory = "other"
+)
+
+// DiffFileStatus describes the change type of a file in a diff.
+type DiffFileStatus string
+
+const (
+	DiffFileAdded    DiffFileStatus = "added"
+	DiffFileModified DiffFileStatus = "modified"
+	DiffFileDeleted  DiffFileStatus = "deleted"
+	DiffFileRenamed  DiffFileStatus = "renamed"
+)
+
+// DiffFileSummary matches @ton618/core/protocol DiffFileSummary.
+type DiffFileSummary struct {
+	Path      string         `json:"path"`
+	OldPath   string         `json:"oldPath,omitempty"`
+	Status    DiffFileStatus `json:"status"`
+	Additions int            `json:"additions"`
+	Deletions int            `json:"deletions"`
+	Patch     string         `json:"patch"`
+}
+
+// QuestionOption matches @ton618/core/protocol QuestionOption.
+type QuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Preview     string `json:"preview,omitempty"`
+}
+
+// QuestionItem matches @ton618/core/protocol QuestionItem.
+type QuestionItem struct {
+	ID          string           `json:"id"`
+	Header      string           `json:"header,omitempty"`
+	Prompt      string           `json:"prompt"`
+	MultiSelect bool             `json:"multiSelect,omitempty"`
+	AllowOther  bool             `json:"allowOther"`
+	Secret      bool             `json:"secret,omitempty"`
+	Preview     string           `json:"preview,omitempty"`
+	Options     []QuestionOption `json:"options"`
+}
+
+// ToolCallStatus matches @ton618/core/protocol ToolCallStatus.
+type ToolCallStatus string
+
+const (
+	ToolCallRunning   ToolCallStatus = "running"
+	ToolCallCompleted ToolCallStatus = "completed"
+	ToolCallError     ToolCallStatus = "error"
+	ToolCallDenied    ToolCallStatus = "denied"
+	ToolCallCancelled ToolCallStatus = "cancelled"
+)
+
+// PlanStatus matches @ton618/core/protocol PlanStatus.
+type PlanStatus string
+
+const (
+	PlanProposed         PlanStatus = "proposed"
+	PlanApproved         PlanStatus = "approved"
+	PlanChangesRequested PlanStatus = "changes_requested"
+	PlanEditedApproved   PlanStatus = "edited_and_approved"
+	PlanSuperseded       PlanStatus = "superseded"
+)
+
+// PlanDecision matches @ton618/core/protocol PlanDecision.
+type PlanDecision string
+
+const (
+	PlanDecisionApprove        PlanDecision = "approve"
+	PlanDecisionRequestChanges PlanDecision = "request_changes"
+	PlanDecisionEditAndApprove PlanDecision = "edit_and_approve"
+)
+
+// ApprovalStatus matches @ton618/core/protocol ApprovalStatus.
+type ApprovalStatus string
+
+const (
+	ApprovalPending            ApprovalStatus = "pending"
+	ApprovalApproved           ApprovalStatus = "approved"
+	ApprovalApprovedForSession ApprovalStatus = "approved_for_session"
+	ApprovalDenied             ApprovalStatus = "denied"
+	ApprovalExpired            ApprovalStatus = "expired"
+)
+
+// ApprovalDecision matches @ton618/core/protocol ApprovalDecision.
+type ApprovalDecision string
+
+const (
+	ApprovalDecisionApprove           ApprovalDecision = "approve"
+	ApprovalDecisionApproveForSession ApprovalDecision = "approve_for_session"
+	ApprovalDecisionDeny              ApprovalDecision = "deny"
+)
+
+// QuestionStatus matches @ton618/core/protocol QuestionStatus.
+type QuestionStatus string
+
+const (
+	QuestionPending  QuestionStatus = "pending"
+	QuestionAnswered QuestionStatus = "answered"
+	QuestionSkipped  QuestionStatus = "skipped"
+)
+
+// QuestionAnswers matches @ton618/core/protocol QuestionAnswers (Record<string, string | string[]>).
+type QuestionAnswers map[string]any
+
+// BlockKind matches @ton618/core/protocol ChatBlockKind.
+type BlockKind string
+
+const (
+	BlockKindText     BlockKind = "text"
+	BlockKindThinking BlockKind = "thinking"
+	BlockKindToolCall BlockKind = "tool_call"
+	BlockKindTask     BlockKind = "task"
+	BlockKindDiff     BlockKind = "diff"
+	BlockKindPlan     BlockKind = "plan"
+	BlockKindApproval BlockKind = "approval"
+	BlockKindQuestion BlockKind = "question"
+	BlockKindSteer    BlockKind = "steer"
+	BlockKindError    BlockKind = "error"
+)
+
+// BackgroundTaskKind classifies background tasks across harnesses.
+type BackgroundTaskKind string
+
+const (
+	BackgroundTaskSubagent BackgroundTaskKind = "subagent"
+	BackgroundTaskShell    BackgroundTaskKind = "shell"
+	BackgroundTaskMonitor  BackgroundTaskKind = "monitor"
+)
+
+// BackgroundTaskStatus represents the lifecycle state of a BackgroundTask.
+type BackgroundTaskStatus string
+
+const (
+	BackgroundTaskRunning   BackgroundTaskStatus = "running"
+	BackgroundTaskWaiting   BackgroundTaskStatus = "waiting"
+	BackgroundTaskCompleted BackgroundTaskStatus = "completed"
+	BackgroundTaskError     BackgroundTaskStatus = "error"
+	BackgroundTaskStopped   BackgroundTaskStatus = "stopped"
+)
+
+// BackgroundTask captures a unified subagent, background shell, or monitor task across harnesses.
+type BackgroundTask struct {
+	ID           string               `json:"id"`
+	TaskID       string               `json:"taskId,omitempty"`
+	ThreadID     string               `json:"threadId"`
+	TurnID       string               `json:"turnId"`
+	CallID       string               `json:"callId,omitempty"`
+	Kind         BackgroundTaskKind   `json:"kind"`
+	Title        string               `json:"title"`
+	Role         string               `json:"role,omitempty"`
+	Model        string               `json:"model,omitempty"`
+	Harness      HarnessID            `json:"harness,omitempty"`
+	Status       BackgroundTaskStatus `json:"status"`
+	LiveActivity string               `json:"liveActivity,omitempty"`
+	Summary      string               `json:"summary,omitempty"`
+	Command      string               `json:"command,omitempty"`
+	Output       string               `json:"output,omitempty"`
+	Error        string               `json:"error,omitempty"`
+	ExitCode     *int                 `json:"exitCode,omitempty"`
+	Steps        []ChatBlock          `json:"steps,omitempty"`
+	StartedAt    string               `json:"startedAt"`
+	CompletedAt  string               `json:"completedAt,omitempty"`
+	DurationMS   *int64               `json:"durationMs,omitempty"`
+}
+
+// ChatBlock is the discriminated-union wire shape matching @ton618/core/protocol ChatBlock.
+type ChatBlock struct {
+	// Base fields (all kinds)
+	ID        string    `json:"id"`
+	ThreadID  string    `json:"-"` // persisted in DB, omitted on wire if not part of ChatBlockBase
+	TurnID    string    `json:"turnId"`
+	Kind      BlockKind `json:"kind"`
+	Seq       int64     `json:"seq"`
+	CreatedAt string    `json:"createdAt,omitempty"`
+	UpdatedAt string    `json:"updatedAt,omitempty"`
+
+	// text & thinking
+	Content    string `json:"content,omitempty"`
+	Title      string `json:"title,omitempty"`
+	DurationMS *int64 `json:"durationMs,omitempty"`
+	Streaming  *bool  `json:"streaming,omitempty"`
+
+	// tool_call
+	CallID      string          `json:"callId,omitempty"`
+	ToolName    string          `json:"toolName,omitempty"`
+	Category    ToolCategory    `json:"category,omitempty"`
+	Status      string          `json:"status,omitempty"`
+	Input       map[string]any  `json:"input,omitempty"`
+	Output      any             `json:"output,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	StartedAt   string          `json:"startedAt,omitempty"`
+	CompletedAt string          `json:"completedAt,omitempty"`
+	Diff        json.RawMessage `json:"diff,omitempty"`
+
+	// diff
+	Files          []DiffFileSummary `json:"files,omitempty"`
+	TotalAdditions *int              `json:"totalAdditions,omitempty"`
+	TotalDeletions *int              `json:"totalDeletions,omitempty"`
+
+	// plan
+	PlanID   string `json:"planId,omitempty"`
+	Overview string `json:"overview,omitempty"`
+	Markdown string `json:"markdown,omitempty"`
+	Feedback string `json:"feedback,omitempty"`
+
+	// approval
+	ApprovalID string `json:"approvalId,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+
+	// question
+	QuestionID string          `json:"questionId,omitempty"`
+	Questions  []QuestionItem  `json:"questions,omitempty"`
+	Answers    QuestionAnswers `json:"answers,omitempty"`
+
+	// steer
+	SteerID   string `json:"steerId,omitempty"`
+	Text      string `json:"text,omitempty"`
+	SteerText string `json:"steerText,omitempty"`
+
+	// task (subagent / background shell / monitor)
+	Task *BackgroundTask `json:"task,omitempty"`
+
+	// error
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// StreamEvent matches @ton618/core/protocol StreamEvent discriminated union.
+type StreamEvent struct {
+	Type string `json:"type"`
+
+	TurnID  string `json:"turnId,omitempty"`
+	BlockID string `json:"blockId,omitempty"`
+
+	// turn_started
+	Harness     HarnessID   `json:"harness,omitempty"`
+	ModelKey    string      `json:"modelKey,omitempty"`
+	RouteID     string      `json:"routeId,omitempty"`
+	Effort      EffortLevel `json:"effort,omitempty"`
+	FastMode    *bool       `json:"fastMode,omitempty"`
+	PlanMode    *bool       `json:"planMode,omitempty"`
+	UserMessage string      `json:"userMessage,omitempty"`
+	StartedAt   string      `json:"startedAt,omitempty"`
+
+	// text_delta / thinking_delta / thinking_done
+	Delta      string `json:"delta,omitempty"`
+	Title      string `json:"title,omitempty"`
+	DurationMS *int64 `json:"durationMs,omitempty"`
+
+	// tool_call_*
+	CallID      string          `json:"callId,omitempty"`
+	ToolName    string          `json:"toolName,omitempty"`
+	Category    ToolCategory    `json:"category,omitempty"`
+	Input       map[string]any  `json:"input,omitempty"`
+	InputDelta  string          `json:"inputDelta,omitempty"`
+	OutputDelta string          `json:"outputDelta,omitempty"`
+	Output      any             `json:"output,omitempty"`
+	Status      string          `json:"status,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	CompletedAt string          `json:"completedAt,omitempty"`
+	Diff        json.RawMessage `json:"diff,omitempty"`
+
+	// diff_snapshot
+	Files          []DiffFileSummary `json:"files,omitempty"`
+	TotalAdditions *int              `json:"totalAdditions,omitempty"`
+	TotalDeletions *int              `json:"totalDeletions,omitempty"`
+
+	// plan_*
+	PlanID   string `json:"planId,omitempty"`
+	Overview string `json:"overview,omitempty"`
+	Markdown string `json:"markdown,omitempty"`
+	Feedback string `json:"feedback,omitempty"`
+
+	// turn_steered / steer_cancelled
+	Text      string `json:"text,omitempty"`
+	SteerText string `json:"steerText,omitempty"`
+	SteerID   string `json:"steerId,omitempty"`
+	TS        string `json:"ts,omitempty"`
+
+	// thread_rewound
+	RemovedTurnIDs []string `json:"removedTurnIds,omitempty"`
+	FilesRestored  *bool    `json:"filesRestored,omitempty"`
+
+	// approval_*
+	ApprovalID string           `json:"approvalId,omitempty"`
+	Reason     string           `json:"reason,omitempty"`
+	Decision   ApprovalDecision `json:"decision,omitempty"`
+
+	// question_*
+	QuestionID string          `json:"questionId,omitempty"`
+	Questions  []QuestionItem  `json:"questions,omitempty"`
+	Answers    QuestionAnswers `json:"answers,omitempty"`
+
+	// rate_limit_updated
+	Provider     string        `json:"provider,omitempty"`
+	TargetID     string        `json:"targetId,omitempty"`
+	Quota        *QuotaStatus  `json:"quota,omitempty"`
+	Windows      []QuotaWindow `json:"windows,omitempty"`
+	RetryAfterMS *int64        `json:"retryAfterMs,omitempty"`
+
+	// turn_usage / turn_completed
+	Usage              *TurnUsage `json:"usage,omitempty"`
+	InputTokens        *int64     `json:"inputTokens,omitempty"`
+	OutputTokens       *int64     `json:"outputTokens,omitempty"`
+	CacheReadTokens    *int64     `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens   *int64     `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens    *int64     `json:"reasoningTokens,omitempty"`
+	TotalTokens        *int64     `json:"totalTokens,omitempty"`
+	CostUSD            *float64   `json:"costUsd,omitempty"`
+	ContextUsedPercent *float64   `json:"contextUsedPercent,omitempty"`
+	ContextWindow      *int       `json:"contextWindow,omitempty"`
+	StopReason         string     `json:"stopReason,omitempty"`
+
+	// task_started / task_updated / task_completed
+	Task         *BackgroundTask    `json:"task,omitempty"`
+	TaskID       string             `json:"taskId,omitempty"`
+	Kind         BackgroundTaskKind `json:"kind,omitempty"`
+	Role         string             `json:"role,omitempty"`
+	Model        string             `json:"model,omitempty"`
+	Command      string             `json:"command,omitempty"`
+	Step         *ChatBlock         `json:"step,omitempty"`
+	ParentCallID string             `json:"parentCallId,omitempty"`
+	LiveActivity string             `json:"liveActivity,omitempty"`
+	Summary      string             `json:"summary,omitempty"`
+	ExitCode     *int               `json:"exitCode,omitempty"`
+
+	// turn_failed / turn_cancelled / rate_limit_updated
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// ThreadEventRecord is a persisted row from thread_events ready to emit as a WSServerMessage("event").
+type ThreadEventRecord struct {
+	ThreadID string          `json:"threadId"`
+	TurnID   string          `json:"turnId,omitempty"`
+	Seq      int64           `json:"seq"`
+	Type     string          `json:"type"`
+	TS       string          `json:"ts"`
+	Event    StreamEvent     `json:"event"`
+	Raw      json.RawMessage `json:"-"`
+}
+
+// WSServerMessage matches @ton618/core/protocol WSServerMessage.
+type WSServerMessage struct {
+	Type         string       `json:"type"` // "hello" | "replay_start" | "event" | "replay_end" | "pong" | "error"
+	ThreadID     string       `json:"threadId,omitempty"`
+	LatestSeq    *int64       `json:"latestSeq,omitempty"`
+	ActiveTurnID string       `json:"activeTurnId,omitempty"`
+	ServerTime   string       `json:"serverTime,omitempty"`
+	FromSeq      *int64       `json:"fromSeq,omitempty"`
+	ToSeq        *int64       `json:"toSeq,omitempty"`
+	Seq          *int64       `json:"seq,omitempty"`
+	TS           string       `json:"ts,omitempty"`
+	Event        *StreamEvent `json:"event,omitempty"`
+	Code         string       `json:"code,omitempty"`
+	Message      string       `json:"message,omitempty"`
+}
+
+// WSClientMessage matches @ton618/core/protocol WSClientMessage.
+type WSClientMessage struct {
+	Type       string          `json:"type"` // "subscribe" | "turn.cancel" | "turn.steer" | "approval.decide" | "question.answer" | "plan.decide" | "ping"
+	ThreadID   string          `json:"threadId,omitempty"`
+	AfterSeq   *int64          `json:"afterSeq,omitempty"`
+	TurnID     string          `json:"turnId,omitempty"`
+	Text       string          `json:"text,omitempty"`
+	ApprovalID string          `json:"approvalId,omitempty"`
+	Decision   string          `json:"decision,omitempty"`
+	QuestionID string          `json:"questionId,omitempty"`
+	Answers    QuestionAnswers `json:"answers,omitempty"`
+	Skipped    bool            `json:"skipped,omitempty"`
+	PlanID     string          `json:"planId,omitempty"`
+	Markdown   string          `json:"markdown,omitempty"`
+	Feedback   string          `json:"feedback,omitempty"`
+	TS         string          `json:"ts,omitempty"`
+}
+
+// BackgroundJob tracks asynchronous operations such as harness installation or cloud devbox provisioning.
+type BackgroundJob struct {
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"` // "harness_install" | "cloud_devbox"
+	Title       string   `json:"title"`
+	Subtitle    string   `json:"subtitle,omitempty"`
+	TargetID    string   `json:"targetId,omitempty"`
+	Harness     string   `json:"harness,omitempty"`
+	Status      string   `json:"status"` // "running" | "completed" | "failed"
+	Progress    int      `json:"progress"` // 0..100
+	Stage       string   `json:"stage"`
+	Logs        []string `json:"logs,omitempty"`
+	Error       string   `json:"error,omitempty"`
+	StartedAt   string   `json:"startedAt"`
+	CompletedAt string   `json:"completedAt,omitempty"`
+}
+
+// WorkspaceEvent matches @ton618/core/protocol WorkspaceEvent.
+type WorkspaceEvent struct {
+	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed"
+	Thread     *Thread          `json:"thread,omitempty"`
+	ThreadID   string           `json:"threadId,omitempty"`
+	TargetID   string           `json:"targetId,omitempty"`
+	Status     string           `json:"status,omitempty"`
+	Target     *ExecutionTarget `json:"target,omitempty"`
+	NodeID     string           `json:"nodeId,omitempty"`
+	Node       *NodeInfo        `json:"node,omitempty"`
+	Provider   string           `json:"provider,omitempty"`
+	Quota      *QuotaStatus     `json:"quota,omitempty"`
+	ProviderID string           `json:"providerId,omitempty"`
+	Job        *BackgroundJob   `json:"job,omitempty"`
+	TS         string           `json:"ts,omitempty"`
+}
+
+// ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
+type ModelRouteKind string
+
+const (
+	RouteKindSubscription ModelRouteKind = "subscription"
+	RouteKindMagpie       ModelRouteKind = "magpie"
+	RouteKindBYOK         ModelRouteKind = "byok"
+	RouteKindBuiltin      ModelRouteKind = "builtin"
+)
+
+// ModelPricing matches @ton618/core/protocol ModelPricing (USD per 1M tokens).
+type ModelPricing struct {
+	InputPer1M      *float64 `json:"inputPer1M,omitempty"`
+	OutputPer1M     *float64 `json:"outputPer1M,omitempty"`
+	CacheReadPer1M  *float64 `json:"cacheReadPer1M,omitempty"`
+	CacheWritePer1M *float64 `json:"cacheWritePer1M,omitempty"`
+}
+
+// ModelCatalogEntry matches @ton618/core/protocol ModelCatalogEntry.
+type ModelCatalogEntry struct {
+	ID              string         `json:"id"`
+	Key             string         `json:"key"`
+	Name            string         `json:"name"`
+	Provider        string         `json:"provider"`
+	RouteID         string         `json:"routeId"`
+	RouteKind       ModelRouteKind `json:"routeKind"`
+	RouteLabel      string         `json:"routeLabel"`
+	Harnesses       []HarnessID    `json:"harnesses"`
+	ContextWindow   int            `json:"contextWindow"`
+	MaxOutputTokens *int           `json:"maxOutputTokens,omitempty"`
+	Efforts         []EffortLevel  `json:"efforts"`
+	SupportsFast    bool           `json:"supportsFast,omitempty"`
+	Pricing         *ModelPricing  `json:"pricing,omitempty"`
+	Featured        bool           `json:"featured,omitempty"`
+	Badge           string         `json:"badge,omitempty"`
+	ProviderModelID string         `json:"providerModelId,omitempty"`
+	Older           bool           `json:"older,omitempty"`
+}
+
+// QuotaWindow matches @ton618/core/protocol QuotaWindow.
+type QuotaWindow struct {
+	ID            string  `json:"id"`
+	Label         string  `json:"label"`
+	WindowMinutes *int    `json:"windowMinutes,omitempty"`
+	UsedPercent   float64 `json:"usedPercent"`
+	LeftPercent   float64 `json:"leftPercent"`
+	ResetsAt      string  `json:"resetsAt,omitempty"`
+	Status        string  `json:"status,omitempty"`
+	LimitedModel  string  `json:"limitedModel,omitempty"`
+}
+
+// QuotaSource matches @ton618/core/protocol QuotaSource.
+type QuotaSource string
+
+const (
+	QuotaSourceMagpie QuotaSource = "magpie"
+	QuotaSourceCLI    QuotaSource = "cli"
+	QuotaSourceLive   QuotaSource = "live"
+)
+
+// QuotaAuthState matches @ton618/core/protocol QuotaAuthState.
+type QuotaAuthState string
+
+const (
+	AuthStateSubscription QuotaAuthState = "subscription"
+	AuthStateAPIKey       QuotaAuthState = "api_key"
+	AuthStateSignedOut    QuotaAuthState = "signed_out"
+	AuthStateMissing      QuotaAuthState = "missing"
+	AuthStateUnknown      QuotaAuthState = "unknown"
+)
+
+// QuotaStatus matches @ton618/core/protocol QuotaStatus.
+type QuotaStatus struct {
+	ID           string         `json:"-"` // internal DB key
+	WorkspaceID  string         `json:"-"` // internal DB scope
+	TargetID     string         `json:"targetId"`
+	NodeID       string         `json:"nodeId"`
+	Provider     string         `json:"provider"`
+	Source       QuotaSource    `json:"source"`
+	AuthState    QuotaAuthState `json:"authState"`
+	PlanTier     string         `json:"planTier,omitempty"`
+	AccountLabel string         `json:"accountLabel,omitempty"`
+	Balance      string         `json:"balance,omitempty"`
+	Windows      []QuotaWindow  `json:"windows"`
+	ProbedAt     string         `json:"probedAt,omitempty"`
+	UpdatedAt    string         `json:"updatedAt"`
+}
+
+// FavoriteModelSlot matches @ton618/core/protocol FavoriteModelSlot.
+type FavoriteModelSlot struct {
+	ModelKey string      `json:"modelKey"`
+	RouteID  string      `json:"routeId"`
+	Effort   EffortLevel `json:"effort,omitempty"`
+	FastMode bool        `json:"fastMode,omitempty"`
+}
+
+// NodeStatus matches @ton618/core/protocol NodeStatus.
+type NodeStatus string
+
+const (
+	NodeStatusOnline     NodeStatus = "online"
+	NodeStatusOffline    NodeStatus = "offline"
+	NodeStatusConnecting NodeStatus = "connecting"
+	NodeStatusError      NodeStatus = "error"
+)
+
+// NodeInfo matches @ton618/core/protocol NodeInfo.
+type NodeInfo struct {
+	ID           string     `json:"id"`
+	WorkspaceID  string     `json:"-"`
+	Name         string     `json:"name"`
+	Hostname     string     `json:"hostname"`
+	OS           string     `json:"os"`
+	Arch         string     `json:"arch"`
+	Embedded     bool       `json:"embedded"`
+	Status       NodeStatus `json:"status"`
+	Version      string     `json:"version,omitempty"`
+	Capabilities []string   `json:"capabilities,omitempty"`
+	LastSeenAt   string     `json:"lastSeenAt"`
+	CreatedAt    string     `json:"createdAt,omitempty"`
+}
+
+// TargetKind matches @ton618/core/protocol TargetKind.
+type TargetKind string
+
+const (
+	TargetKindLocal  TargetKind = "local"
+	TargetKindSSH    TargetKind = "ssh"
+	TargetKindDocker TargetKind = "docker"
+)
+
+// TargetStatus matches @ton618/core/protocol TargetStatus.
+type TargetStatus string
+
+const (
+	TargetStatusOnline  TargetStatus = "online"
+	TargetStatusOffline TargetStatus = "offline"
+	TargetStatusProbing TargetStatus = "probing"
+	TargetStatusError   TargetStatus = "error"
+	TargetStatusUnknown TargetStatus = "unknown"
+)
+
+// HarnessProbeInfo matches @ton618/core/protocol HarnessProbeInfo.
+type HarnessProbeInfo struct {
+	Harness      HarnessID      `json:"harness"`
+	Installed    bool           `json:"installed"`
+	Path         string         `json:"path,omitempty"`
+	Version      string         `json:"version,omitempty"`
+	AuthState    QuotaAuthState `json:"authState,omitempty"`
+	AccountLabel string         `json:"accountLabel,omitempty"`
+	PlanTier     string         `json:"planTier,omitempty"`
+	Transport    string         `json:"transport,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	ProbedAt     string         `json:"probedAt,omitempty"`
+}
+
+// SSHTargetConfig matches @ton618/core/protocol SSHTargetConfig.
+type SSHTargetConfig struct {
+	Host          string `json:"host"`
+	HostAlias     string `json:"hostAlias,omitempty"`
+	Port          int    `json:"port,omitempty"`
+	User          string `json:"user,omitempty"`
+	IdentityFile  string `json:"identityFile,omitempty"`
+	ProxyJump     string `json:"proxyJump,omitempty"`
+	DefaultCwd    string `json:"defaultCwd,omitempty"`
+	ControlMaster *bool  `json:"controlMaster,omitempty"`
+}
+
+// DockerTargetConfig matches @ton618/core/protocol DockerTargetConfig.
+type DockerTargetConfig struct {
+	ContainerID   string `json:"containerId,omitempty"`
+	ContainerName string `json:"containerName,omitempty"`
+	Image         string `json:"image,omitempty"`
+	User          string `json:"user,omitempty"`
+	Workdir       string `json:"workdir,omitempty"`
+	ComposeFile   string `json:"composeFile,omitempty"`
+	Service       string `json:"service,omitempty"`
+}
+
+// ExecutionTarget matches @ton618/core/protocol ExecutionTarget.
+type ExecutionTarget struct {
+	ID           string              `json:"id"`
+	WorkspaceID  string              `json:"workspaceId,omitempty"`
+	NodeID       string              `json:"nodeId"`
+	Name         string              `json:"name"`
+	Kind         TargetKind          `json:"kind"`
+	Status       TargetStatus        `json:"status"`
+	DefaultCwd   string              `json:"defaultCwd,omitempty"`
+	SSH          *SSHTargetConfig    `json:"ssh,omitempty"`
+	Docker       *DockerTargetConfig `json:"docker,omitempty"`
+	Harnesses    []HarnessProbeInfo  `json:"harnesses"`
+	Env          map[string]string   `json:"env,omitempty"`
+	LastProbedAt string              `json:"lastProbedAt,omitempty"`
+	Error        string              `json:"error,omitempty"`
+	IsDefault    bool                `json:"isDefault,omitempty"`
+	CreatedAt    string              `json:"createdAt"`
+	UpdatedAt    string              `json:"updatedAt"`
+}
+
+// HarnessMapToSlice converts a harness probe map into canonical ordered slice form.
+func HarnessMapToSlice(m map[HarnessID]HarnessProbeInfo) []HarnessProbeInfo {
+	out := make([]HarnessProbeInfo, 0, len(m))
+	for _, h := range AllHarnesses() {
+		if info, ok := m[h]; ok {
+			out = append(out, info)
+		}
+	}
+	for h, info := range m {
+		found := false
+		for _, known := range AllHarnesses() {
+			if h == known {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// SSHConfigHost matches @ton618/core/protocol SSHConfigHost.
+type SSHConfigHost struct {
+	Alias        string `json:"alias"`
+	HostName     string `json:"hostName"`
+	User         string `json:"user,omitempty"`
+	Port         int    `json:"port,omitempty"`
+	IdentityFile string `json:"identityFile,omitempty"`
+	ProxyJump    string `json:"proxyJump,omitempty"`
+	SourceFile   string `json:"sourceFile,omitempty"`
+}
+
+// DockerContainerInfo matches @ton618/core/protocol DockerContainerInfo.
+type DockerContainerInfo struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Image     string            `json:"image"`
+	State     string            `json:"state"`
+	Status    string            `json:"status"`
+	Workdir   string            `json:"workdir,omitempty"`
+	Ports     []string          `json:"ports,omitempty"`
+	CreatedAt string            `json:"createdAt,omitempty"`
+	Labels    map[string]string `json:"labels,omitempty"`
+}
+
+// TargetFileEntry matches @ton618/core/protocol TargetFileEntry.
+type TargetFileEntry struct {
+	Path       string `json:"path"`
+	Name       string `json:"name"`
+	IsDir      bool   `json:"isDir"`
+	Size       *int64 `json:"size,omitempty"`
+	ModifiedAt string `json:"modifiedAt,omitempty"`
+}
+
+// DirEntry represents a directory candidate returned by target directory autocomplete.
+type DirEntry struct {
+	Path          string `json:"path"`
+	Name          string `json:"name"`
+	IsGitRepo     bool   `json:"isGitRepo"`
+	CurrentBranch string `json:"currentBranch,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+}
+
+// BranchList represents git branches discovered on a target repository or GitHub repo.
+type BranchList struct {
+	Current       string   `json:"current"`
+	DefaultBranch string   `json:"defaultBranch,omitempty"`
+	Branches      []string `json:"branches"`
+}
+
+// GitHubRepo represents a GitHub repository discovered via the `gh` CLI.
+type GitHubRepo struct {
+	NameWithOwner string `json:"nameWithOwner"`
+	FullName      string `json:"fullName,omitempty"`
+	Name          string `json:"name"`
+	Owner         string `json:"owner"`
+	Description   string `json:"description,omitempty"`
+	DefaultBranch string `json:"defaultBranch"`
+	IsPrivate     bool   `json:"isPrivate"`
+	Private       bool   `json:"private"`
+	URL           string `json:"url"`
+	CloneURL      string `json:"cloneUrl,omitempty"`
+	HTMLURL       string `json:"htmlUrl,omitempty"`
+	SSHURL        string `json:"sshUrl,omitempty"`
+	UpdatedAt     string `json:"updatedAt,omitempty"`
+}
+
+// GitHubStatus reports whether `gh` CLI is installed and authenticated.
+type GitHubStatus struct {
+	Available     bool   `json:"available"`
+	Installed     bool   `json:"installed"`
+	Authenticated bool   `json:"authenticated"`
+	Login         string `json:"login,omitempty"`
+	Username      string `json:"username,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+// GitFileStatus matches @ton618/core/protocol GitFileStatus.
+type GitFileStatus string
+
+const (
+	GitFileAdded      GitFileStatus = "added"
+	GitFileModified   GitFileStatus = "modified"
+	GitFileDeleted    GitFileStatus = "deleted"
+	GitFileRenamed    GitFileStatus = "renamed"
+	GitFileUntracked  GitFileStatus = "untracked"
+	GitFileConflicted GitFileStatus = "conflicted"
+)
+
+// GitFileChange matches @ton618/core/protocol GitFileChange.
+type GitFileChange struct {
+	Path      string        `json:"path"`
+	OldPath   string        `json:"oldPath,omitempty"`
+	Status    GitFileStatus `json:"status"`
+	Staged    bool          `json:"staged"`
+	Additions *int          `json:"additions,omitempty"`
+	Deletions *int          `json:"deletions,omitempty"`
+}
+
+// GitStatusAndDiff matches @ton618/core/protocol GitStatusAndDiff.
+type GitStatusAndDiff struct {
+	IsRepo         bool              `json:"isRepo"`
+	Root           string            `json:"root,omitempty"`
+	Branch         string            `json:"branch,omitempty"`
+	Upstream       string            `json:"upstream,omitempty"`
+	Ahead          int               `json:"ahead,omitempty"`
+	Behind         int               `json:"behind,omitempty"`
+	Dirty          bool              `json:"dirty"`
+	Files          []GitFileChange   `json:"files"`
+	Diffs          []DiffFileSummary `json:"diffs"`
+	TotalAdditions int               `json:"totalAdditions"`
+	TotalDeletions int               `json:"totalDeletions"`
+}
+
+// Project matches @ton618/core/protocol Project.
+type Project struct {
+	ID              string    `json:"id"`
+	WorkspaceID     string    `json:"workspaceId,omitempty"`
+	Name            string    `json:"name"`
+	Slug            string    `json:"slug,omitempty"`
+	Description     string    `json:"description,omitempty"`
+	TargetID        string    `json:"targetId"`
+	Cwd             string    `json:"cwd"`
+	DefaultBranch   string    `json:"defaultBranch,omitempty"`
+	DefaultHarness  HarnessID `json:"defaultHarness,omitempty"`
+	DefaultModelKey string    `json:"defaultModelKey,omitempty"`
+	DefaultRouteID  string    `json:"defaultRouteId,omitempty"`
+	SetupScript     string    `json:"setupScript,omitempty"`
+	Instructions    string    `json:"instructions,omitempty"`
+	Color           string    `json:"color,omitempty"`
+	Archived        bool      `json:"archived,omitempty"`
+	CreatedAt       string    `json:"createdAt"`
+	UpdatedAt       string    `json:"updatedAt"`
+}
+
+// ProjectCommit represents a git commit entry returned by project overview/commits endpoints.
+type ProjectCommit struct {
+	Hash        string `json:"hash"`
+	ShortHash   string `json:"shortHash"`
+	Subject     string `json:"subject"`
+	AuthorName  string `json:"authorName"`
+	AuthorEmail string `json:"authorEmail,omitempty"`
+	AuthoredAt  string `json:"authoredAt"`
+}
+
+// ProjectOverview summarizes git state, README, recent commits, and file count for a project.
+type ProjectOverview struct {
+	ProjectID     string          `json:"projectId"`
+	IsGitRepo     bool            `json:"isGitRepo"`
+	Branch        string          `json:"branch,omitempty"`
+	Dirty         bool            `json:"dirty"`
+	RemoteURL     string          `json:"remoteUrl,omitempty"`
+	ReadmePath    string          `json:"readmePath,omitempty"`
+	ReadmeContent string          `json:"readmeContent,omitempty"`
+	ReadmeExcerpt string          `json:"readmeExcerpt,omitempty"`
+	Commits       []ProjectCommit `json:"commits"`
+	TotalCommits  int             `json:"totalCommits,omitempty"`
+	FilesCount    int             `json:"filesCount,omitempty"`
+	Error         string          `json:"error,omitempty"`
+}
+
+// ProjectFileContent holds the content of a file read from a project's execution target.
+type ProjectFileContent struct {
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Size      int64  `json:"size"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
+}
+
+// ThreadStatus matches @ton618/core/protocol ThreadStatus.
+type ThreadStatus string
+
+const (
+	ThreadStatusIdle             ThreadStatus = "idle"
+	ThreadStatusRunning          ThreadStatus = "running"
+	ThreadStatusAwaitingApproval ThreadStatus = "awaiting_approval"
+	ThreadStatusAwaitingQuestion ThreadStatus = "awaiting_question"
+	ThreadStatusAwaitingPlan     ThreadStatus = "awaiting_plan"
+	ThreadStatusError            ThreadStatus = "error"
+	ThreadStatusArchived         ThreadStatus = "archived"
+)
+
+// TurnUsage matches @ton618/core/protocol TurnUsage.
+type TurnUsage struct {
+	ID                 string   `json:"-"` // internal DB key
+	TurnID             string   `json:"-"` // internal DB fk
+	ThreadID           string   `json:"-"` // internal DB fk
+	Provider           string   `json:"-"` // internal attribution
+	ModelKey           string   `json:"-"` // internal attribution
+	InputTokens        int64    `json:"inputTokens"`
+	OutputTokens       int64    `json:"outputTokens"`
+	CacheReadTokens    int64    `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens   int64    `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens    int64    `json:"reasoningTokens,omitempty"`
+	TotalTokens        int64    `json:"totalTokens,omitempty"`
+	CostUSD            float64  `json:"costUsd,omitempty"`
+	ContextUsedPercent *float64 `json:"contextUsedPercent,omitempty"`
+	ContextWindow      *int     `json:"contextWindow,omitempty"`
+}
+
+// TurnAttachment matches @ton618/core/protocol TurnAttachment.
+type TurnAttachment struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"` // "file" | "image" | "mention"
+	Name     string `json:"name"`
+	Path     string `json:"path,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	DataURL  string `json:"dataUrl,omitempty"`
+	Size     *int64 `json:"size,omitempty"`
+}
+
+// CaptainAvatar configures the visual avatar badge for a Captain thread.
+type CaptainAvatar struct {
+	Kind       string `json:"kind"` // "preset" | "emoji" | "pixel"
+	Value      string `json:"value"`
+	Background string `json:"background,omitempty"`
+}
+
+// Thread matches @ton618/core/protocol Thread.
+type Thread struct {
+	ID                 string         `json:"id"`
+	WorkspaceID        string         `json:"workspaceId,omitempty"`
+	ProjectID          string         `json:"projectId,omitempty"`
+	TargetID           string         `json:"targetId"`
+	CreatedByUserID    string         `json:"-"`
+	Cwd                string         `json:"cwd"`
+	Branch             string         `json:"branch,omitempty"`
+	WorktreePath       string         `json:"worktreePath,omitempty"`
+	Title              string         `json:"title"`
+	TitleSource        string         `json:"titleSource,omitempty"` // "default" | "auto" | "user"
+	Harness            HarnessID      `json:"harness"`
+	ModelKey           string         `json:"modelKey"`
+	RouteID            string         `json:"routeId"`
+	Effort             EffortLevel    `json:"effort"`
+	FastMode           bool           `json:"fastMode,omitempty"`
+	PlanMode           bool           `json:"planMode,omitempty"`
+	PermissionMode     string         `json:"permissionMode,omitempty"`
+	Status             ThreadStatus   `json:"status"`
+	HarnessSessionID   string         `json:"harnessSessionId,omitempty"`
+	ResumeSessionAt    string         `json:"-"` // internal rewind fork checkpoint UUID
+	LastTurnID         string         `json:"lastTurnId,omitempty"`
+	LastSeq            int64          `json:"-"`
+	LastUsage          *TurnUsage     `json:"lastUsage,omitempty"`
+	TotalCostUSD       float64        `json:"totalCostUsd,omitempty"`
+	MessageCount       int            `json:"messageCount,omitempty"`
+	Pinned             bool           `json:"pinned,omitempty"`
+	Archived           bool           `json:"archived,omitempty"`
+	IsCaptain          bool           `json:"isCaptain,omitempty"`
+	CaptainID          string         `json:"captainId,omitempty"`
+	CaptainDescription string         `json:"captainDescription,omitempty"`
+	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
+	LastActivityAt     string         `json:"lastActivityAt"`
+	CreatedAt          string         `json:"createdAt"`
+	UpdatedAt          string         `json:"updatedAt"`
+}
+
+// CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.
+type CaptainCard struct {
+	Thread
+	CrewCount     int    `json:"crewCount"`
+	OpenCrewCount int    `json:"openCrewCount"`
+	NeedsYou      bool   `json:"needsYou"`
+	Preview       string `json:"preview,omitempty"`
+}
+
+// FleetThreadStatus summarizes a single thread's live operational state for cross-session supervision.
+type FleetThreadStatus struct {
+	ThreadID         string       `json:"threadId"`
+	Title            string       `json:"title"`
+	Status           ThreadStatus `json:"status"`
+	Harness          HarnessID    `json:"harness"`
+	ModelKey         string       `json:"modelKey,omitempty"`
+	TargetName       string       `json:"targetName,omitempty"`
+	Branch           string       `json:"branch,omitempty"`
+	CaptainID        string       `json:"captainId,omitempty"`
+	ActiveTasksCount int          `json:"activeTasksCount"`
+	NeedsAttention   bool         `json:"needsAttention"`
+	LiveActive       bool         `json:"liveActive"`
+	LastPreview      string       `json:"lastPreview,omitempty"`
+	LastActivityAt   string       `json:"lastActivityAt"`
+	TotalCostUSD     float64      `json:"totalCostUsd"`
+}
+
+// FleetSummary aggregates live operational status across all threads, tasks, and captains.
+type FleetSummary struct {
+	TotalThreads        int                 `json:"totalThreads"`
+	WorkingCount        int                 `json:"workingCount"`
+	WaitingCount        int                 `json:"waitingCount"`
+	NeedsAttentionCount int                 `json:"needsAttentionCount"`
+	IdleCount           int                 `json:"idleCount"`
+	ActiveTasks         []BackgroundTask    `json:"activeTasks"`
+	Threads             []FleetThreadStatus `json:"threads"`
+	Captains            []CaptainCard       `json:"captains"`
+}
+
+// TurnStatus matches @ton618/core/protocol TurnStatus.
+type TurnStatus string
+
+const (
+	TurnStatusQueued    TurnStatus = "queued"
+	TurnStatusRunning   TurnStatus = "running"
+	TurnStatusCompleted TurnStatus = "completed"
+	TurnStatusFailed    TurnStatus = "failed"
+	TurnStatusCancelled TurnStatus = "cancelled"
+)
+
+// TurnRecord matches @ton618/core/protocol TurnRecord.
+type TurnRecord struct {
+	ID           string           `json:"id"`
+	ThreadID     string           `json:"threadId"`
+	UserID       string           `json:"-"`
+	TurnIndex    int              `json:"turnIndex,omitempty"`
+	UserMessage  string           `json:"userMessage"`
+	Attachments  []TurnAttachment `json:"attachments,omitempty"`
+	Harness      HarnessID        `json:"harness"`
+	ModelKey     string           `json:"modelKey"`
+	RouteID      string           `json:"routeId"`
+	Effort       EffortLevel      `json:"effort,omitempty"`
+	FastMode     bool             `json:"fastMode,omitempty"`
+	PlanMode     bool             `json:"planMode,omitempty"`
+	Status       TurnStatus       `json:"status"`
+	Usage        *TurnUsage       `json:"usage,omitempty"`
+	Steers       []string         `json:"steers,omitempty"`
+	ErrorCode    string           `json:"errorCode,omitempty"`
+	ErrorMessage string           `json:"errorMessage,omitempty"`
+	StartedAt                 string           `json:"startedAt"`
+	CompletedAt               string           `json:"completedAt,omitempty"`
+	DurationMS                *int64           `json:"durationMs,omitempty"`
+	HarnessUserMessageID      string           `json:"-"`
+	HarnessAssistantMessageID string           `json:"-"`
+}
+
+// ThreadDetail matches @ton618/core/protocol ThreadDetail.
+type ThreadDetail struct {
+	Thread       Thread           `json:"thread"`
+	Turns        []TurnRecord     `json:"turns"`
+	Blocks       []ChatBlock      `json:"blocks"`
+	Tasks        []BackgroundTask `json:"tasks,omitempty"`
+	LiveActive   bool             `json:"liveActive"`
+	ActiveTurnID string           `json:"activeTurnId,omitempty"`
+	LatestSeq    int64            `json:"latestSeq"`
+}
+
+// ProviderConfig matches @ton618/core/protocol ProviderConfig.
+// Raw APIKey is never serialized to JSON.
+type ProviderConfig struct {
+	ID          string            `json:"id"`
+	WorkspaceID string            `json:"workspaceId,omitempty"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	RouteKind   ModelRouteKind    `json:"routeKind"`
+	BaseURL     string            `json:"baseUrl,omitempty"`
+	WireAPI     string            `json:"wireApi,omitempty"`
+	HasAPIKey   bool              `json:"hasApiKey,omitempty"`
+	APIKeyHint  string            `json:"apiKeyHint,omitempty"`
+	APIKey      string            `json:"-"` // never serialized to clients
+	Headers     map[string]string `json:"headers,omitempty"`
+	Models      []string          `json:"models,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	Discovered  bool              `json:"discovered,omitempty"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
+}
+
+// DiscoveredProvider matches @ton618/core/protocol DiscoveredProvider.
+type DiscoveredProvider struct {
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	Kind         string         `json:"kind"`
+	RouteKind    ModelRouteKind `json:"routeKind"`
+	Source       string         `json:"source"`
+	BaseURL      string         `json:"baseUrl,omitempty"`
+	Available    bool           `json:"available"`
+	Configured   bool           `json:"configured,omitempty"`
+	AccountLabel string         `json:"accountLabel,omitempty"`
+	PlanTier     string         `json:"planTier,omitempty"`
+	Balance      string         `json:"balance,omitempty"`
+	Models       []string       `json:"models,omitempty"`
+	Details      map[string]any `json:"details,omitempty"`
+}
+
+// MCPServer matches @ton618/core/protocol MCPServer.
+type MCPServer struct {
+	ID          string            `json:"id"`
+	WorkspaceID string            `json:"workspaceId,omitempty"`
+	ProjectID   string            `json:"projectId,omitempty"`
+	Name        string            `json:"name"`
+	Transport   string            `json:"transport"` // "stdio" | "http" | "sse" | "streamable_http"
+	Scope       string            `json:"scope"`     // "workspace" | "project" | "user"
+	Command     string            `json:"command,omitempty"`
+	Args        []string          `json:"args,omitempty"`
+	Env         map[string]string `json:"env,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	Status      string            `json:"status,omitempty"`
+	LastError   string            `json:"lastError,omitempty"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
+}
+
+// UserPreferences matches @ton618/core/protocol UserPreferences.
+type UserPreferences struct {
+	UserID          string              `json:"-"`
+	WorkspaceID     string              `json:"-"`
+	ThemeMode       string              `json:"themeMode"`  // "light" | "dark" | "system"
+	ColorTheme      string              `json:"colorTheme"` // "default" | ...
+	CodeFontSize    int                 `json:"codeFontSize"`
+	DiffView        string              `json:"diffView"`   // "unified" | "split"
+	DiffColors      string              `json:"diffColors"` // "red-green" | "blue-orange"
+	BgEffect        string              `json:"bgEffect"`   // "none" | "grain"
+	EnterToSend     bool                `json:"enterToSend"`
+	DefaultHarness  HarnessID           `json:"defaultHarness"`
+	DefaultModelKey string              `json:"defaultModelKey,omitempty"`
+	DefaultRouteID  string              `json:"defaultRouteId,omitempty"`
+	DefaultEffort   EffortLevel         `json:"defaultEffort"`
+	DefaultFastMode bool                `json:"defaultFastMode"`
+	ModelGrouping   string              `json:"modelGrouping"` // "route" | "provider"
+	Favorites       []FavoriteModelSlot `json:"favorites"`
+	UpdatedAt       string              `json:"updatedAt,omitempty"`
+}
+
+// Workspace matches @ton618/core/protocol Workspace.
+type Workspace struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Slug      string `json:"slug"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// User matches @ton618/core/protocol User.
+type User struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"-"`
+	Name        string `json:"name"`
+	Email       string `json:"email,omitempty"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+	Role        string `json:"role,omitempty"`
+	CreatedAt   string `json:"createdAt,omitempty"`
+}
+
+// GatewayRelayStatus reports the live status of the Magpie local/daemon gateway relay.
+type GatewayRelayStatus struct {
+	Mode              string `json:"mode"` // "relay"
+	DaemonOnline      bool   `json:"daemonOnline"`
+	ActiveNodeID      string `json:"activeNodeId,omitempty"`
+	ActiveNodeName    string `json:"activeNodeName,omitempty"`
+	MagpieReachable   bool   `json:"magpieReachable"`
+	MagpieURL         string `json:"magpieUrl,omitempty"`
+	RelayBaseURL      string `json:"relayBaseUrl"`
+	OfficialAvailable bool   `json:"officialAvailable"`
+}
+
+// UsageTotals aggregates token, cost, turn, and thread counters for usage analytics.
+type UsageTotals struct {
+	TotalTokens      int64   `json:"totalTokens"`
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+	ReasoningTokens  int64   `json:"reasoningTokens"`
+	TotalCostUSD     float64 `json:"totalCostUsd"`
+	TurnCount        int64   `json:"turnCount"`
+	ThreadCount      int64   `json:"threadCount"`
+}
+
+// UsageBreakdownRow summarizes usage grouped by harness or model.
+type UsageBreakdownRow struct {
+	Key          string  `json:"key"`
+	Label        string  `json:"label"`
+	Tokens       int64   `json:"tokens"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	CacheTokens  int64   `json:"cacheTokens"`
+	Turns        int64   `json:"turns"`
+	Sessions     int64   `json:"sessions"`
+	CostUSD      float64 `json:"costUsd"`
+}
+
+// UsageDailyPoint represents a single UTC calendar day in the usage timeline / heatmap.
+type UsageDailyPoint struct {
+	Day          string  `json:"day"` // YYYY-MM-DD
+	TotalTokens  int64   `json:"totalTokens"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	CacheTokens  int64   `json:"cacheTokens"`
+	CostUSD      float64 `json:"costUsd"`
+	Turns        int64   `json:"turns"`
+	Intensity    int     `json:"intensity"` // 0..4
+}
+
+// UsageTurnRow captures per-turn token & cost telemetry for the usage analytics log.
+type UsageTurnRow struct {
+	TurnID           string  `json:"turnId"`
+	ThreadID         string  `json:"threadId"`
+	ThreadTitle      string  `json:"threadTitle"`
+	Harness          string  `json:"harness"`
+	Model            string  `json:"model"`
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	CacheReadTokens  int64   `json:"cacheReadTokens"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens"`
+	ReasoningTokens  int64   `json:"reasoningTokens"`
+	TotalTokens      int64   `json:"totalTokens"`
+	CostUSD          float64 `json:"costUsd"`
+	DurationMS       *int64  `json:"durationMs,omitempty"`
+	CreatedAt        string  `json:"createdAt"`
+}
+
+// UsageAnalyticsResponse is returned by GET /api/usage.
+type UsageAnalyticsResponse struct {
+	Range     string              `json:"range"`
+	From      string              `json:"from,omitempty"`
+	To        string              `json:"to,omitempty"`
+	Harness   string              `json:"harness,omitempty"`
+	Totals    UsageTotals         `json:"totals"`
+	ByHarness []UsageBreakdownRow `json:"byHarness"`
+	ByModel   []UsageBreakdownRow `json:"byModel"`
+	Daily     []UsageDailyPoint   `json:"daily"`
+	Turns     []UsageTurnRow      `json:"turns"`
+}
+
+// BootstrapResponse matches @ton618/core/protocol BootstrapResponse.
+type BootstrapResponse struct {
+	Version       string              `json:"version,omitempty"`
+	AuthMode      string              `json:"authMode"`
+	User          User                `json:"user"`
+	Workspace     Workspace           `json:"workspace"`
+	Nodes         []NodeInfo          `json:"nodes"`
+	Targets       []ExecutionTarget   `json:"targets"`
+	Projects      []Project           `json:"projects"`
+	Providers     []ProviderConfig    `json:"providers"`
+	Models        []ModelCatalogEntry `json:"models"`
+	Quotas        []QuotaStatus       `json:"quotas"`
+	Preferences   UserPreferences     `json:"preferences"`
+	Captains      []CaptainCard       `json:"captains"`
+	Jobs          []BackgroundJob     `json:"jobs"`
+	GatewayStatus *GatewayRelayStatus `json:"gatewayStatus,omitempty"`
+}
+
+// ContextCategoryKind classifies a context window category.
+type ContextCategoryKind string
+
+const (
+	ContextCategoryUsed     ContextCategoryKind = "used"
+	ContextCategoryDeferred ContextCategoryKind = "deferred"
+	ContextCategoryBuffer   ContextCategoryKind = "buffer"
+	ContextCategoryFree     ContextCategoryKind = "free"
+)
+
+// ContextCategory represents one slice of a thread's context window breakdown.
+type ContextCategory struct {
+	ID     string              `json:"id"`
+	Label  string              `json:"label"`
+	Tokens int64               `json:"tokens"`
+	Kind   ContextCategoryKind `json:"kind"`
+}
+
+// ThreadContextUsage matches @ton618/core/protocol ThreadContextUsage returned by GET /api/threads/{id}/context.
+type ThreadContextUsage struct {
+	ThreadID   string            `json:"threadId"`
+	Harness    HarnessID         `json:"harness"`
+	Source     string            `json:"source"` // "harness" | "estimate"
+	UsedTokens int64             `json:"usedTokens"`
+	MaxTokens  int64             `json:"maxTokens"`
+	Percent    float64           `json:"percent"`
+	Categories []ContextCategory `json:"categories"`
+	Model      string            `json:"model,omitempty"`
+	UpdatedAt  string            `json:"updatedAt"`
+}
+
+// SteerReceipt matches @ton618/core/protocol SteerReceipt returned by POST /api/threads/{id}/steer.
+type SteerReceipt struct {
+	SteerID string `json:"steerId"`
+	TurnID  string `json:"turnId"`
+	Status  string `json:"status"` // "queued" | "delivered"
+}
+
+// RewindTurnResult matches @ton618/core/protocol RewindTurnResult returned by POST /api/threads/{id}/turns/{turnId}/rewind.
+type RewindTurnResult struct {
+	ThreadID       string   `json:"threadId"`
+	TurnID         string   `json:"turnId"`
+	RemovedTurnIDs []string `json:"removedTurnIds"`
+	FilesRestored  bool     `json:"filesRestored"`
+	UserMessage    string   `json:"userMessage"`
+}
+
+// BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.
+type BtwAnswer struct {
+	ID         string `json:"id"`
+	ThreadID   string `json:"threadId"`
+	Question   string `json:"question"`
+	Answer     string `json:"answer"`
+	Model      string `json:"model,omitempty"`
+	DurationMS *int64 `json:"durationMs,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+}

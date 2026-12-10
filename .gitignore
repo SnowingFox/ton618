@@ -1,0 +1,38 @@
+# Local reverse-engineering & reference artifacts (NEVER commit)
+/extracted/
+/analysis/
+/scripts/search_bundle.py
+*.dmg
+*.app
+*.asar
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+out/
+build/
+.turbo/
+.vite/
+*.tsbuildinfo
+/server/bin/
+/server/ton618-server
+/server/ton618-daemon
+/apps/desktop/release/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# OS & editor
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+*.log
+npm-debug.log*
+bun.lockb

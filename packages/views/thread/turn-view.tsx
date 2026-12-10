@@ -1,0 +1,759 @@
+import * as React from "react";
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  FileCode2,
+  History,
+  Pencil,
+} from "lucide-react";
+import {
+  useComposerStore,
+  useEditTurn,
+  usePlatform,
+  useRewindTurn,
+  type TurnAttachment,
+  type ChatBlock,
+  type TurnRecord,
+} from "@ton618/core";
+import {
+  AgentTranscriptEnter,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  EndOfTurnSummary,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  StreamingMarkdown,
+  WorkGroup,
+  buildStepGroupSummary,
+  computeExplorationCounts,
+  cn,
+  copyText,
+  toast,
+  type ChangedFileSummary,
+  type WorkGroupAggregateSummary,
+} from "@ton618/ui";
+import { formatRelativeTimeAgo } from "../common/format";
+import { SubagentGroup } from "./subagent-group";
+import {
+  deriveLiveActivity,
+  estimateTokensFromBlocks,
+  isTaskActive,
+  parseTimeMs,
+  computeTurnLineStats,
+  partitionTurnBlocks,
+  splitTurnIntoSegments,
+} from "./transcript-model";
+import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
+
+const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
+
+/** Neutral inline slash-command token (never a colored box). */
+function PlanToken(): React.JSX.Element {
+  return (
+    <span
+      data-slot="plan-token"
+      className="mr-1.5 inline-flex h-[19px] -translate-y-px items-center rounded-[5px] bg-foreground/[0.07] px-1.5 align-middle font-mono text-[12px] font-medium text-muted-foreground-1"
+    >
+      /plan
+    </span>
+  );
+}
+
+const MESSAGE_ACTION_CLASS =
+  "inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent";
+
+/** Image attachments as rounded thumbnails; click opens a lightbox. */
+function AttachmentThumbnails({
+  attachments,
+}: {
+  attachments: readonly TurnAttachment[];
+}): React.JSX.Element | null {
+  const [openId, setOpenId] = React.useState<string | null>(null);
+  const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
+  const files = attachments.filter((a) => !(a.kind === "image" && a.dataUrl));
+  const open = images.find((a) => a.id === openId);
+  if (attachments.length === 0) return null;
+  return (
+    <>
+      {images.length > 0 && (
+        <div
+          data-slot="user-message-images"
+          className={cn(
+            "mb-2 grid gap-1.5",
+            images.length === 1 ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3",
+          )}
+        >
+          {images.map((image) => (
+            <button
+              key={image.id}
+              type="button"
+              onClick={() => setOpenId(image.id)}
+              aria-label={`Open ${image.name}`}
+              className="block cursor-zoom-in overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-background/40 outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+            >
+              <img
+                src={image.dataUrl}
+                alt={image.name}
+                loading="lazy"
+                className={cn(
+                  "block object-cover",
+                  images.length === 1 ? "max-h-40 max-w-[240px]" : "size-24 sm:size-28",
+                )}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1">
+          {files.map((att) => (
+            <span
+              key={att.id}
+              className="inline-flex h-5 items-center gap-1 rounded-full border border-border-1 bg-card/80 px-1.5 font-mono text-[10.5px] text-muted-foreground-1"
+            >
+              <FileCode2 className="size-2.5" />
+              <span>{att.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <Dialog open={open !== undefined} onOpenChange={(next) => !next && setOpenId(null)}>
+        <DialogContent
+          showCloseButton
+          className="max-h-[90dvh] w-auto max-w-[min(92vw,1100px)] overflow-hidden p-0 sm:max-w-[min(92vw,1100px)]"
+        >
+          <DialogTitle className="sr-only">{open?.name ?? "Image"}</DialogTitle>
+          {open && (
+            <img
+              src={open.dataUrl}
+              alt={open.name}
+              className="block max-h-[90dvh] max-w-full object-contain"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** "Rewind to here" with a confirm popover (conversation only, or + files). */
+function RewindAction({
+  threadId,
+  turnId,
+  disabled,
+}: {
+  threadId: string;
+  turnId: string;
+  disabled: boolean;
+}): React.JSX.Element {
+  const rewind = useRewindTurn();
+  const setDraft = useComposerStore((s) => s.setDraft);
+  const [open, setOpen] = React.useState(false);
+
+  const run = (restoreFiles: boolean) => {
+    rewind.mutate(
+      { threadId, turnId, restoreFiles },
+      {
+        onSuccess: (result) => {
+          setOpen(false);
+          if (result.userMessage) setDraft(threadId, result.userMessage);
+          toast.success(result.filesRestored ? "Rewound · files restored" : "Rewound");
+        },
+        onError: (err) => toast.error(`Couldn't rewind: ${err.message}`),
+      },
+    );
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label="Rewind to here"
+            title={disabled ? "Stop the agent to rewind" : "Rewind to here"}
+            data-slot="user-message-rewind"
+            className={MESSAGE_ACTION_CLASS}
+          />
+        }
+      >
+        <History className="size-[13px]" />
+      </PopoverTrigger>
+      <PopoverContent side="bottom" align="end" className="w-64 p-1.5">
+        <p className="px-2 pt-1 pb-1.5 text-[12px] leading-snug text-muted-foreground-2">
+          Remove this message and everything after it, then edit and resend.
+        </p>
+        <button
+          type="button"
+          disabled={rewind.isPending}
+          onClick={() => run(false)}
+          className="flex w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
+        >
+          <span className="text-[13px] font-medium text-foreground">Rewind conversation</span>
+          <span className="text-[11.5px] text-muted-foreground-3">Files stay as they are</span>
+        </button>
+        <button
+          type="button"
+          disabled={rewind.isPending}
+          onClick={() => run(true)}
+          className="flex w-full cursor-pointer flex-col items-start rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
+        >
+          <span className="text-[13px] font-medium text-foreground">
+            Rewind conversation + restore files
+          </span>
+          <span className="text-[11.5px] text-muted-foreground-3">
+            Undo file changes made since this message
+          </span>
+        </button>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function buildAggregateSummary(
+  blocks: readonly ChatBlock[],
+): WorkGroupAggregateSummary | undefined {
+  if (blocks.length === 0) return undefined;
+  const steps = blocks.map(toTranscriptStep);
+  const counts = computeExplorationCounts(steps);
+  const tools =
+    counts.directories +
+    counts.files +
+    counts.searches +
+    counts.web +
+    counts.mcpTools +
+    counts.commands +
+    counts.edits;
+  if (tools === 0) return undefined;
+  const summary = buildStepGroupSummary(counts, false, steps);
+  if (summary.detailParts.length === 0) return undefined;
+  return { action: summary.action, detailParts: summary.detailParts };
+}
+
+export interface TurnViewProps {
+  threadId: string;
+  cwd?: string;
+  turn: TurnRecord;
+  blocks: readonly ChatBlock[];
+  isActiveTurn?: boolean;
+  /** Some turn in the thread is running (rewind is unavailable). */
+  threadBusy?: boolean;
+  onOpenDiff?: (filePath?: string) => void;
+}
+
+export const TurnView = React.memo(function TurnView({
+  threadId,
+  cwd,
+  turn,
+  blocks,
+  isActiveTurn = false,
+  threadBusy = false,
+  onOpenDiff,
+}: TurnViewProps): React.JSX.Element {
+  const platform = usePlatform();
+  const editTurn = useEditTurn();
+
+  const harness = useComposerStore((s) => s.harness);
+  const modelKey = useComposerStore((s) => s.modelKey);
+  const routeId = useComposerStore((s) => s.routeId);
+  const effort = useComposerStore((s) => s.effort);
+  const fastMode = useComposerStore((s) => s.fastMode);
+  const planMode = useComposerStore((s) => s.planMode);
+  const permissionMode = useComposerStore((s) => s.permissionMode);
+
+  const userMessageText = React.useMemo(
+    () =>
+      turn.planMode
+        ? turn.userMessage.replace(PLAN_PREFIX_RE, "")
+        : turn.userMessage,
+    [turn.planMode, turn.userMessage],
+  );
+
+  const [copiedUser, setCopiedUser] = React.useState(false);
+  const [copiedAssistant, setCopiedAssistant] = React.useState(false);
+  const [editingUser, setEditingUser] = React.useState(false);
+  const [editDraft, setEditDraft] = React.useState(userMessageText);
+  const editTextareaRef = React.useRef<HTMLTextAreaElement>(null);
+
+  React.useEffect(() => {
+    if (!editingUser) {
+      setEditDraft(userMessageText);
+    }
+  }, [userMessageText, editingUser]);
+
+  React.useLayoutEffect(() => {
+    if (!editingUser) return;
+    const el = editTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+  }, [editingUser, editDraft]);
+
+  const startEditingUser = () => {
+    setEditDraft(userMessageText);
+    setEditingUser(true);
+    window.requestAnimationFrame(() => {
+      const el = editTextareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  };
+
+  const cancelEditingUser = () => {
+    setEditingUser(false);
+    setEditDraft(userMessageText);
+  };
+
+  const submitEditedUser = () => {
+    const trimmed = editDraft.trim();
+    if (!trimmed || editTurn.isPending) return;
+    editTurn.mutate(
+      {
+        threadId,
+        turnId: turn.id,
+        input: {
+          message: trimmed,
+          harness: harness || turn.harness,
+          modelKey: modelKey || turn.modelKey,
+          routeId: routeId || turn.routeId,
+          effort: effort || turn.effort,
+          fastMode,
+          planMode: turn.planMode ?? planMode,
+          permissionMode,
+        },
+      },
+      {
+        onSuccess: () => {
+          setEditingUser(false);
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleCopyPrompt = async () => {
+    if (await copyText(userMessageText)) {
+      setCopiedUser(true);
+      window.setTimeout(() => setCopiedUser(false), 1600);
+    }
+  };
+
+  const handleUrlClick = React.useCallback(
+    (url: string) => {
+      void platform.openExternal(url);
+    },
+    [platform],
+  );
+
+  const handleFileClick = React.useCallback(
+    (path: string) => {
+      onOpenDiff?.(path);
+    },
+    [onOpenDiff],
+  );
+
+  // 1. De-duplicate background work (task blocks win over their tool calls) and
+  //    pull subagents out into their own Created / Waiting section.
+  // Tasks whose terminal event never arrived settle once the turn has ended
+  // (a turn the page no longer treats as active but still says "running"
+  // was left idle by the server, so it counts as ended)
+  const taskTurnStatus =
+    !isActiveTurn && (turn.status === "running" || turn.status === "queued")
+      ? "completed"
+      : turn.status;
+  const partition = React.useMemo(
+    () =>
+      partitionTurnBlocks(blocks, {
+        turnActive: isActiveTurn,
+        turnStatus: taskTurnStatus,
+      }),
+    [blocks, isActiveTurn, taskTurnStatus],
+  );
+  const startedAtMs = React.useMemo(
+    () => parseTimeMs(turn.startedAt),
+    [turn.startedAt],
+  );
+  const completedAtMs = React.useMemo(
+    () => parseTimeMs(turn.completedAt),
+    [turn.completedAt],
+  );
+
+  const durationMs = React.useMemo(() => {
+    if (typeof turn.durationMs === "number") return turn.durationMs;
+    return startedAtMs !== undefined &&
+      completedAtMs !== undefined &&
+      completedAtMs >= startedAtMs
+      ? completedAtMs - startedAtMs
+      : undefined;
+  }, [turn.durationMs, startedAtMs, completedAtMs]);
+
+  // 2. Split chronologically at mid-turn steer blocks so prior work settles
+  //    above the steer bubble and post-steer work renders live below it.
+  const segments = React.useMemo(
+    () => splitTurnIntoSegments(partition, startedAtMs, completedAtMs),
+    [partition, startedAtMs, completedAtMs],
+  );
+  const hasChronologicalSteers = segments.length > 1;
+  const hasAnyErrorBlock = React.useMemo(
+    () => segments.some((seg) => seg.errorBlocks.length > 0),
+    [segments],
+  );
+
+  const realOutputTokens = turn.usage?.outputTokens || turn.usage?.totalTokens;
+  const estimatedTokens = React.useMemo(
+    () =>
+      isActiveTurn && !realOutputTokens ? estimateTokensFromBlocks(blocks) : 0,
+    [isActiveTurn, realOutputTokens, blocks],
+  );
+
+  const fullAssistantText = React.useMemo(() => {
+    const parts: string[] = [];
+    for (const seg of segments) {
+      if (seg.finalTextBlock?.content.trim()) {
+        parts.push(seg.finalTextBlock.content);
+      } else if (seg.pureTextBlocks.length > 0) {
+        parts.push(seg.pureTextBlocks.map((b) => b.content).join("\n\n"));
+      }
+    }
+    return parts.join("\n\n");
+  }, [segments]);
+
+  const handleCopyAssistant = async () => {
+    if (!fullAssistantText) return;
+    if (await copyText(fullAssistantText)) {
+      setCopiedAssistant(true);
+      window.setTimeout(() => setCopiedAssistant(false), 1600);
+    }
+  };
+
+  const isSettled =
+    !isActiveTurn &&
+    (turn.status === "completed" || turn.status === "cancelled");
+  const settledAbnormally =
+    !isActiveTurn && (turn.status === "cancelled" || turn.status === "failed");
+  const timestampLabel = formatRelativeTimeAgo(
+    turn.completedAt ?? turn.startedAt,
+  );
+
+  return (
+    <article
+      data-slot="turn-view"
+      data-turn-id={turn.id}
+      className="flex flex-col gap-3 py-4"
+    >
+      {/* Human prompt bubble with inline editing */}
+      {turn.userMessage && (
+        <div className="group/prompt flex justify-end">
+          {editingUser ? (
+            <div
+              data-slot="user-message-editor"
+              className="flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border border-border-2 bg-card px-3.5 py-2.5 shadow-card"
+            >
+              <textarea
+                ref={editTextareaRef}
+                rows={1}
+                value={editDraft}
+                onChange={(e) => setEditDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelEditingUser();
+                  } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    submitEditedUser();
+                  }
+                }}
+                className="max-h-[260px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none"
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={cancelEditingUser}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  <span>Cancel</span>
+                  <span className="text-[10.5px] text-muted-foreground-3">Esc</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!editDraft.trim() || editTurn.isPending}
+                  onClick={submitEditedUser}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  <span>{editTurn.isPending ? "Saving…" : "Save & Send"}</span>
+                  <span className="text-[10.5px] opacity-80">⌘⏎</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+              <div
+                data-slot="user-message"
+                onDoubleClick={startEditingUser}
+                className="max-w-full rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+              >
+                {turn.attachments && turn.attachments.length > 0 && (
+                  <AttachmentThumbnails attachments={turn.attachments} />
+                )}
+                <p className="whitespace-pre-wrap break-words">
+                  {turn.planMode && <PlanToken />}
+                  {userMessageText}
+                </p>
+              </div>
+
+              {/* Actions below the bubble: height always reserved, only opacity changes */}
+              <div
+                data-slot="user-message-actions"
+                className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100"
+              >
+                {timestampLabel && (
+                  <span className="mr-1 text-[11.5px] text-muted-foreground-3 tabular-nums">
+                    {timestampLabel}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={startEditingUser}
+                  aria-label="Edit message"
+                  title="Edit message"
+                  className={MESSAGE_ACTION_CLASS}
+                >
+                  <Pencil className="size-[13px]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPrompt}
+                  aria-label="Copy message"
+                  title="Copy message"
+                  className={MESSAGE_ACTION_CLASS}
+                >
+                  {copiedUser ? (
+                    <Check className="size-[13px]" />
+                  ) : (
+                    <Copy className="size-[13px]" />
+                  )}
+                </button>
+                <RewindAction
+                  threadId={threadId}
+                  turnId={turn.id}
+                  disabled={threadBusy}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
+      <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
+        {segments.map((seg, segIdx) => {
+          const isLastSegment = segIdx === segments.length - 1;
+          const segIsActive = isActiveTurn && isLastSegment;
+          const segHasFinalAnswer = Boolean(
+            seg.finalTextBlock && seg.finalTextBlock.content.trim().length > 0,
+          );
+          const segShowWorkGroup =
+            seg.hasWork || (segIsActive && seg.pureTextBlocks.length === 0);
+          const segRunningSubagents = seg.subagentTasks.filter((t) =>
+            isTaskActive(t.task),
+          ).length;
+          const segLiveActivity = segIsActive
+            ? deriveLiveActivity(seg.blocks, {
+                runningSubagents: segRunningSubagents,
+                planMode: turn.planMode,
+              })
+            : undefined;
+          const segAggregateSummary = buildAggregateSummary(seg.workBlocks);
+          const segLineStats = computeTurnLineStats(seg.blocks);
+          const segDurationMs = !hasChronologicalSteers
+            ? durationMs
+            : segIsActive
+              ? undefined
+              : seg.durationMs;
+          const segStartedAtMs = !hasChronologicalSteers
+            ? startedAtMs
+            : seg.startedAtMs;
+
+          return (
+            <React.Fragment key={seg.id}>
+              {segShowWorkGroup && (
+                <WorkGroup
+                  isActive={segIsActive}
+                  startedAtMs={segStartedAtMs}
+                  durationMs={segDurationMs}
+                  outputTokens={isLastSegment ? realOutputTokens : undefined}
+                  estimatedTokens={isLastSegment ? estimatedTokens : undefined}
+                  hasFinalAnswer={segHasFinalAnswer || Boolean(seg.steerAfter)}
+                  stepCount={seg.workBlocks.length}
+                  aggregateSummary={segAggregateSummary}
+                  lineStats={segLineStats}
+                  currentActivity={segLiveActivity}
+                  verbSeed={`${turn.id}:${segIdx}`}
+                >
+                  <TranscriptStepList
+                    threadId={threadId}
+                    cwd={cwd}
+                    turnActive={segIsActive}
+                    blocks={seg.workBlocks}
+                    onOpenDiff={onOpenDiff}
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                  />
+                </WorkGroup>
+              )}
+
+              {/* Subagents spawned during this segment */}
+              {seg.subagentTasks.length > 0 && (
+                <SubagentGroup
+                  threadId={threadId}
+                  tasks={seg.subagentTasks}
+                  isActiveTurn={segIsActive}
+                  turnSettledAbnormally={settledAbnormally}
+                />
+              )}
+
+              {/* Pure text response (segments without thinking/tools) */}
+              {seg.pureTextBlocks.map((block) => (
+                <AgentTranscriptEnter key={block.id} animate={segIsActive}>
+                  <StreamingMarkdown
+                    content={block.content}
+                    isStreaming={Boolean(block.streaming)}
+                    mode="full"
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                    className="text-[14px] leading-[1.68] text-foreground"
+                  />
+                </AgentTranscriptEnter>
+              ))}
+
+              {/* Assistant response at the end of this segment */}
+              {seg.finalTextBlock && (
+                <AgentTranscriptEnter
+                  key={seg.finalTextBlock.id}
+                  animate={segIsActive}
+                >
+                  <StreamingMarkdown
+                    content={seg.finalTextBlock.content}
+                    isStreaming={Boolean(seg.finalTextBlock.streaming)}
+                    mode="full"
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                    className="text-[14px] leading-[1.68] text-foreground"
+                  />
+                </AgentTranscriptEnter>
+              )}
+
+              {/* Diff snapshots in this segment */}
+              {seg.endDiffBlocks.map((block) => {
+                const summaryFiles: ChangedFileSummary[] = block.files.map(
+                  (f) => ({
+                    path: f.path,
+                    additions: f.additions,
+                    deletions: f.deletions,
+                    status: f.status,
+                  }),
+                );
+                return (
+                  <EndOfTurnSummary
+                    key={block.id}
+                    files={summaryFiles}
+                    onReview={() => onOpenDiff?.()}
+                    onSelectFile={(path) => onOpenDiff?.(path)}
+                  />
+                );
+              })}
+
+              {/* Error blocks in this segment */}
+              {seg.errorBlocks.map((block) => (
+                <div
+                  key={block.id}
+                  data-slot="error-block"
+                  className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive"
+                >
+                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="font-medium">{block.code}</span>
+                    <span className="whitespace-pre-wrap break-words opacity-90">
+                      {block.message}
+                    </span>
+                  </div>
+                </div>
+              ))}
+
+              {/* Chronological mid-turn steer bubble: renders exactly where the agent picked it up */}
+              {seg.steerAfter && (
+                <div className="flex flex-col items-end gap-1 py-1.5">
+                  <div
+                    data-slot="turn-steer-message"
+                    className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                  >
+                    <p className="whitespace-pre-wrap break-words">
+                      {seg.steerAfter.steerText || seg.steerAfter.text}
+                    </p>
+                  </div>
+                  <span className="pr-1 text-[11px] text-muted-foreground-3">
+                    Steered mid-turn
+                  </span>
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
+
+        {/* Legacy fallback when steer texts exist on turn record without steer blocks */}
+        {!hasChronologicalSteers && turn.steers && turn.steers.length > 0 && (
+          <div className="flex flex-col items-end gap-2 py-1">
+            {turn.steers.map((steerText, idx) => (
+              <div
+                key={`steer-${idx}`}
+                data-slot="turn-steer-message"
+                className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+              >
+                <p className="whitespace-pre-wrap break-words">{steerText}</p>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Turn-level error fallback if no error block exists */}
+        {turn.status === "failed" &&
+          turn.errorMessage &&
+          !hasAnyErrorBlock && (
+            <div className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{turn.errorMessage}</span>
+            </div>
+          )}
+
+        {/* Quiet turn footer */}
+        {isSettled && (fullAssistantText || timestampLabel) && (
+          <div className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3">
+            {fullAssistantText && (
+              <button
+                type="button"
+                onClick={handleCopyAssistant}
+                aria-label="Copy response"
+                title="Copy response"
+                className="inline-flex size-6 -ml-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+              >
+                {copiedAssistant ? (
+                  <Check className="size-3.5 text-success" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
+              </button>
+            )}
+            {timestampLabel && <span>{timestampLabel}</span>}
+            {turn.status === "cancelled" && <span>· Cancelled</span>}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+});

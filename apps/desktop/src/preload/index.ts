@@ -1,0 +1,150 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { electronAPI } from "@electron-toolkit/preload";
+import {
+  IPC_CHANNELS,
+  isDesktopShortcutAction,
+  normalizePlatformOS,
+  type ChromeReportPayload,
+  type DaemonStatus,
+  type DesktopRuntimeConfig,
+  type DesktopShortcutAction,
+  type DesktopUpdateStatus,
+  type ManualUpdateCheckResult,
+  type NotificationPayload,
+  type ServerStatus,
+  type Ton618DesktopAPI,
+  type UpdaterPreferences,
+} from "../shared/ipc-types";
+
+function fetchRuntimeConfig(): DesktopRuntimeConfig {
+  try {
+    const config = ipcRenderer.sendSync(
+      IPC_CHANNELS.RUNTIME_CONFIG_GET,
+    ) as DesktopRuntimeConfig | undefined;
+    if (config && typeof config.apiBaseUrl === "string") {
+      return config;
+    }
+  } catch {
+    // Fall back to local defaults if sync IPC is unavailable.
+  }
+  return {
+    apiBaseUrl: "http://127.0.0.1:8618",
+    wsBaseUrl: "ws://127.0.0.1:8618",
+    platform: normalizePlatformOS(process.platform),
+    appVersion: "0.1.0",
+    isPackaged: false,
+    serverManaged: false,
+    daemonStatus: {
+      running: false,
+      connected: false,
+    },
+  };
+}
+
+const runtimeConfig = fetchRuntimeConfig();
+
+const ton618Desktop: Ton618DesktopAPI = {
+  runtimeConfig,
+
+  pickDirectory: (defaultPath?: string): Promise<string | null> =>
+    ipcRenderer.invoke(IPC_CHANNELS.PICK_DIRECTORY, defaultPath),
+
+  openExternal: (url: string): Promise<void> =>
+    ipcRenderer.invoke(IPC_CHANNELS.OPEN_EXTERNAL, url),
+
+  notify: (payload: NotificationPayload): Promise<void> =>
+    ipcRenderer.invoke(IPC_CHANNELS.NOTIFY, payload),
+
+  reportChrome: (payload: ChromeReportPayload): void => {
+    ipcRenderer.send(IPC_CHANNELS.REPORT_CHROME, payload);
+  },
+
+  closeWindow: (): void => {
+    ipcRenderer.send(IPC_CHANNELS.WINDOW_CLOSE);
+  },
+
+  onShortcut: (listener: (action: DesktopShortcutAction) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, action: unknown) => {
+      if (isDesktopShortcutAction(action)) {
+        listener(action);
+      }
+    };
+    ipcRenderer.on(IPC_CHANNELS.SHORTCUT, handler);
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.SHORTCUT, handler);
+    };
+  },
+
+  daemon: {
+    getStatus: (): Promise<DaemonStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DAEMON_GET_STATUS),
+
+    start: (serverWsUrl?: string): Promise<DaemonStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DAEMON_START, serverWsUrl),
+
+    stop: (): Promise<DaemonStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DAEMON_STOP),
+
+    onStatus: (listener: (status: DaemonStatus) => void): (() => void) => {
+      const handler = (_event: IpcRendererEvent, status: DaemonStatus) => {
+        listener(status);
+      };
+      ipcRenderer.on(IPC_CHANNELS.DAEMON_STATUS, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.DAEMON_STATUS, handler);
+      };
+    },
+  },
+
+  server: {
+    getStatus: (): Promise<ServerStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SERVER_GET_STATUS),
+
+    restart: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.SERVER_RESTART),
+  },
+
+  updater: {
+    getStatus: (): Promise<DesktopUpdateStatus> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_STATUS),
+
+    onStatus: (
+      listener: (status: DesktopUpdateStatus) => void,
+    ): (() => void) => {
+      const handler = (
+        _event: IpcRendererEvent,
+        status: DesktopUpdateStatus,
+      ) => {
+        listener(status);
+      };
+      ipcRenderer.on(IPC_CHANNELS.UPDATER_STATUS, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.UPDATER_STATUS, handler);
+      };
+    },
+
+    checkForUpdates: (): Promise<ManualUpdateCheckResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_CHECK),
+
+    downloadUpdate: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_DOWNLOAD),
+
+    installUpdate: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_INSTALL),
+
+    getPreferences: (): Promise<UpdaterPreferences> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_GET_PREFERENCES),
+
+    setAutomaticUpdates: (enabled: boolean): Promise<UpdaterPreferences> =>
+      ipcRenderer.invoke(IPC_CHANNELS.UPDATER_SET_AUTOMATIC_UPDATES, enabled),
+  },
+};
+
+if (process.contextIsolated) {
+  contextBridge.exposeInMainWorld("electron", electronAPI);
+  contextBridge.exposeInMainWorld("ton618Desktop", ton618Desktop);
+} else {
+  const globalWindow = window as unknown as Record<string, unknown>;
+  globalWindow.electron = electronAPI;
+  globalWindow.ton618Desktop = ton618Desktop;
+}
