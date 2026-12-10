@@ -844,7 +844,7 @@ export function ComposerCard({
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}
           className={cn(
-            "block max-h-60 min-h-[48px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-body leading-[22px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
+            "block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
             !value && "overflow-hidden whitespace-nowrap text-ellipsis",
           )}
         />
@@ -853,7 +853,7 @@ export function ComposerCard({
       {/* Bottom Toolbar: single row, progressive collapse by container width */}
       <div
         data-slot="composer-toolbar"
-        className="flex flex-nowrap items-center justify-between gap-1.5 px-2.5 pb-2"
+        className="flex flex-nowrap items-center justify-between gap-1.5 px-2 pb-1.5"
       >
         <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-0.5 sm:gap-1">
           {onAddAttachment && (

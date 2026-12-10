@@ -494,7 +494,7 @@ export const TurnView = React.memo(function TurnView({
     <article
       data-slot="turn-view"
       data-turn-id={turn.id}
-      className="flex flex-col gap-3 py-4"
+      className="flex flex-col gap-2.5 py-3"
     >
       {/* Human prompt bubble with inline editing */}
       {(turn.userMessage || (turn.attachments && turn.attachments.length > 0)) && (
@@ -518,7 +518,7 @@ export const TurnView = React.memo(function TurnView({
                     submitEditedUser();
                   }
                 }}
-                className="max-h-[260px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground outline-none"
+                className="max-h-[260px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-foreground outline-none"
               />
               <div className="flex items-center justify-end gap-1.5">
                 <button
@@ -545,7 +545,7 @@ export const TurnView = React.memo(function TurnView({
               <div
                 data-slot="user-message"
                 onDoubleClick={startEditingUser}
-                className="max-w-full rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
               >
                 {turn.attachments && turn.attachments.length > 0 && (
                   <AttachmentThumbnails attachments={turn.attachments} />
@@ -690,7 +690,7 @@ export const TurnView = React.memo(function TurnView({
                     mode="full"
                     onUrlClick={handleUrlClick}
                     onFileClick={handleFileClick}
-                    className="text-[14px] leading-[1.68] text-foreground"
+                    className="text-[13.5px] leading-[1.65] text-foreground"
                   />
                 </AgentTranscriptEnter>
               ))}
@@ -707,7 +707,7 @@ export const TurnView = React.memo(function TurnView({
                     mode="full"
                     onUrlClick={handleUrlClick}
                     onFileClick={handleFileClick}
-                    className="text-[14px] leading-[1.68] text-foreground"
+                    className="text-[13.5px] leading-[1.65] text-foreground"
                   />
                 </AgentTranscriptEnter>
               )}
@@ -763,7 +763,7 @@ export const TurnView = React.memo(function TurnView({
                     <div className="flex flex-col items-end gap-1 py-1.5">
                       <div
                         data-slot="turn-steer-message"
-                        className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                        className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
                       >
                         {steerAttachments.length > 0 && (
                           <AttachmentThumbnails
@@ -795,7 +795,7 @@ export const TurnView = React.memo(function TurnView({
                 <div
                   key={`steer-${idx}`}
                   data-slot="turn-steer-message"
-                  className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                  className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
                 >
                   <p className="whitespace-pre-wrap break-words">{steerText}</p>
                 </div>
