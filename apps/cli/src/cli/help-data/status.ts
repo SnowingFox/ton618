@@ -2,7 +2,7 @@ import type { HelpCommand } from './types';
 
 export const STATUS_HELP_COMMAND: HelpCommand = {
   name: 'status',
-  description: 'Show workspace status (server health, gateway, nodes, fleet, active jobs)',
+  description: 'Show workspace status (server health, gateway, nodes, cloud machines, fleet, active jobs)',
   usageText: 'ton status [options]',
   options: [
     ['--json', 'Print full combined status payload as JSON'],
@@ -20,6 +20,7 @@ export const STATUS_HELP_COMMAND: HelpCommand = {
   notes: [
     'Defaults to $TON618_API_URL or http://127.0.0.1:8618.',
     'Highlights stale running threads where DB status is running without an active coordinator turn.',
+    'The Machines line counts cloud machines by status; it is omitted when the server has no machines API.',
   ],
 };
 
@@ -49,7 +50,7 @@ export const FLEET_HELP_COMMAND: HelpCommand = {
 };
 
 export const OVERVIEW_COMMANDS: HelpCommand[] = [
-  { name: 'status', description: 'Show server, gateway, nodes, fleet, and jobs overview', options: [] },
+  { name: 'status', description: 'Show server, gateway, nodes, machines, fleet, and jobs overview', options: [] },
   { name: 'health', description: 'Check ton618-server health and version', options: [] },
   { name: 'fleet', description: 'Inspect live fleet status, captains, threads, and tasks', options: [] },
   { name: 'update', description: 'Check for newer TON 618 releases', options: [] },
