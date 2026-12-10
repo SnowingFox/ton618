@@ -305,3 +305,31 @@ export function computeProjectMove(
   if (next < 0 || next >= ordered.length) return null;
   return next + 1;
 }
+
+/** Project and branch/worktree groups with no activity for this long start collapsed. */
+export const SIDEBAR_IDLE_COLLAPSE_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Whether a sidebar group starts collapsed (pure; unit-tested). A group the user toggled
+ * keeps their choice. Otherwise it collapses when nothing in it moved for
+ * `SIDEBAR_IDLE_COLLAPSE_MS`, unless it has a running or waiting thread, or holds the
+ * thread that is open right now. A group with no activity timestamps at all stays open.
+ */
+export function isSidebarGroupCollapsed(params: {
+  explicit: boolean | undefined;
+  latestActivityMs: number;
+  threads: readonly Pick<Thread, "id" | "status">[];
+  activeThreadId?: string | null;
+  now: number;
+}): boolean {
+  if (params.explicit !== undefined) return params.explicit;
+  if (params.latestActivityMs <= 0) return false;
+  if (params.activeThreadId && params.threads.some((t) => t.id === params.activeThreadId)) {
+    return false;
+  }
+  if (params.threads.some((t) => t.status === "running" || isNeedsYouStatus(t.status))) {
+    return false;
+  }
+  return params.now - params.latestActivityMs > SIDEBAR_IDLE_COLLAPSE_MS;
+}
+
