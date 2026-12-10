@@ -1260,6 +1260,48 @@ func TestTurnCompletedFinalizesOpenTasksAndCancelReconcilesStuckThread(t *testin
 	}
 }
 
+func TestCoordinatorReconcileStuckThreadPreservesCompletedTurn(t *testing.T) {
+	store := newMemStore()
+	reg := harness.NewRegistry(nil)
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+	completedTurn, _ := store.CreateTurn(context.Background(), protocol.TurnRecord{
+		ThreadID:    "thr-done",
+		TurnIndex:   1,
+		UserMessage: "finished prompt",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.TurnStatusCompleted,
+	})
+	store.mu.Lock()
+	store.threads["thr-done"] = protocol.Thread{
+		ID:          "thr-done",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusRunning,
+		LastTurnID:  completedTurn.ID,
+	}
+	store.mu.Unlock()
+
+	if err := coord.ReconcileStaleRunningThread(context.Background(), "thr-done"); err != nil {
+		t.Fatalf("expected reconcile to succeed, got: %v", err)
+	}
+	gotThread, _ := store.GetThread(context.Background(), "thr-done")
+	if gotThread.Status != protocol.ThreadStatusIdle {
+		t.Fatalf("expected thread reset to idle, got %q", gotThread.Status)
+	}
+	gotTurn, _ := store.GetTurn(context.Background(), completedTurn.ID)
+	if gotTurn.Status != protocol.TurnStatusCompleted {
+		t.Fatalf("expected already-completed turn to stay completed, got %q", gotTurn.Status)
+	}
+	events, _ := store.ListEventsAfterSeq(context.Background(), "thr-done", 0, 100)
+	for _, ev := range events {
+		if ev.Type == "turn_cancelled" {
+			t.Fatalf("unexpected turn_cancelled event appended for completed turn: %+v", ev)
+		}
+	}
+}
+
 type stopTaskFakeRunner struct {
 	id         protocol.HarnessID
 	run        func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error)

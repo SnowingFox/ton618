@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  EMPTY_ATTACHMENTS,
   useAskBtw,
   useCancelSteer,
   useCancelTurn,
@@ -145,7 +146,11 @@ export function ThreadPage(): React.JSX.Element {
   const setPlanMode = useComposerStore((s) => s.setPlanMode);
   const permissionMode = useComposerStore((s) => s.permissionMode);
   const setPermissionMode = useComposerStore((s) => s.setPermissionMode);
-  const attachments = useComposerStore((s) => s.attachments);
+  const attachments = useComposerStore((s) =>
+    threadId
+      ? (s.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS)
+      : EMPTY_ATTACHMENTS,
+  );
   const addAttachment = useComposerStore((s) => s.addAttachment);
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
@@ -425,10 +430,11 @@ export function ThreadPage(): React.JSX.Element {
       const current = (composer.draftsByThread[threadId] ?? "").trim();
       setDraft(threadId, current ? `${text}\n\n${current}` : text);
       if (restoredAttachments && restoredAttachments.length > 0) {
-        const existing = composer.attachments.filter(
+        const currentAttachments = composer.attachmentsByThread[threadId] ?? [];
+        const existing = currentAttachments.filter(
           (a) => !restoredAttachments.some((r) => r.id === a.id),
         );
-        composer.setAttachments([...restoredAttachments, ...existing]);
+        composer.setAttachments([...restoredAttachments, ...existing], threadId);
       }
     },
     [threadId, setDraft],
@@ -450,7 +456,7 @@ export function ThreadPage(): React.JSX.Element {
       const attempt = options.attempt ?? 0;
       const composer = useComposerStore.getState();
       const outgoingAttachments = options.fromComposer
-        ? composer.attachments
+        ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS)
         : (options.attachments ?? []);
       sendTurn.mutate(
         {
@@ -458,7 +464,7 @@ export function ThreadPage(): React.JSX.Element {
           input: {
             message: text,
             attachments:
-              outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+              outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
             harness: composer.harness,
             modelKey: composer.modelKey,
             routeId: composer.routeId,
@@ -472,7 +478,7 @@ export function ThreadPage(): React.JSX.Element {
           onSuccess: () => {
             if (options.fromComposer) {
               clearDraft(threadId);
-              clearAttachments();
+              clearAttachments(threadId);
             }
           },
           onError: (err) => {
@@ -520,8 +526,9 @@ export function ThreadPage(): React.JSX.Element {
     if (!threadId) return;
     const trimmed = text.trim();
     const composer = useComposerStore.getState();
+    const threadAttachments = composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS;
     const steerAttachments =
-      composer.attachments.length > 0 ? [...composer.attachments] : undefined;
+      threadAttachments.length > 0 ? [...threadAttachments] : undefined;
     if (!trimmed && !steerAttachments) return;
     if (
       trimmed &&
@@ -560,7 +567,7 @@ export function ThreadPage(): React.JSX.Element {
       },
     ]);
     clearDraft(threadId);
-    if (steerAttachments) clearAttachments();
+    if (steerAttachments) clearAttachments(threadId);
     steerTurn.mutate(
       { threadId, text: trimmed, attachments: steerAttachments },
       {
@@ -1643,8 +1650,12 @@ export function ThreadPage(): React.JSX.Element {
                     permissionMode={permissionMode}
                     onPermissionModeChange={handlePermissionModeChange}
                     attachments={attachments}
-                    onAddAttachment={addAttachment}
-                    onRemoveAttachment={removeAttachment}
+                    onAddAttachment={(att) => {
+                      if (threadId) addAttachment(att, threadId);
+                    }}
+                    onRemoveAttachment={(id) => {
+                      if (threadId) removeAttachment(id, threadId);
+                    }}
                   />
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}

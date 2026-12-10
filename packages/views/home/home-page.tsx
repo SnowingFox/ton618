@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  EMPTY_ATTACHMENTS,
   NEW_THREAD_DRAFT_KEY,
   useComposerStore,
   useCreateThread,
@@ -108,7 +109,9 @@ export function HomePage(): React.JSX.Element {
   const permissionMode = useComposerStore((s) => s.permissionMode);
   const setPermissionMode = useComposerStore((s) => s.setPermissionMode);
   const favorites = useComposerStore((s) => s.favorites);
-  const attachments = useComposerStore((s) => s.attachments);
+  const attachments = useComposerStore(
+    (s) => s.attachmentsByThread[NEW_THREAD_DRAFT_KEY] ?? EMPTY_ATTACHMENTS,
+  );
   const addAttachment = useComposerStore((s) => s.addAttachment);
   const removeAttachment = useComposerStore((s) => s.removeAttachment);
   const clearAttachments = useComposerStore((s) => s.clearAttachments);
@@ -225,12 +228,12 @@ export function HomePage(): React.JSX.Element {
         planMode,
         permissionMode,
         initialMessage,
-        attachments: attachments.length > 0 ? attachments : undefined,
+        attachments: attachments.length > 0 ? [...attachments] : undefined,
       },
       {
         onSuccess: (thread) => {
           clearDraft(NEW_THREAD_DRAFT_KEY);
-          clearAttachments();
+          clearAttachments(NEW_THREAD_DRAFT_KEY);
           nav.push(`/threads/${thread.id}`);
         },
         onError: (err) => toast.error(err.message),
@@ -481,7 +484,7 @@ export function HomePage(): React.JSX.Element {
             onSubmit={handleSubmit}
             onClear={() => {
               clearDraft(NEW_THREAD_DRAFT_KEY);
-              clearAttachments();
+              clearAttachments(NEW_THREAD_DRAFT_KEY);
             }}
             isSubmitting={createThread.isPending}
             target={activeTarget}
@@ -500,8 +503,8 @@ export function HomePage(): React.JSX.Element {
             permissionMode={permissionMode}
             onPermissionModeChange={setPermissionMode}
             attachments={attachments}
-            onAddAttachment={addAttachment}
-            onRemoveAttachment={removeAttachment}
+            onAddAttachment={(att) => addAttachment(att, NEW_THREAD_DRAFT_KEY)}
+            onRemoveAttachment={(id) => removeAttachment(id, NEW_THREAD_DRAFT_KEY)}
             autoFocus
           />
 

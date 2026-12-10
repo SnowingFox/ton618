@@ -842,8 +842,17 @@ func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string)
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	turnID := strings.TrimSpace(thread.LastTurnID)
+	shouldCancelTurn := false
 	if turnID != "" {
-		_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
+		if existingTurn, getErr := c.store.GetTurn(ctx, turnID); getErr == nil {
+			if existingTurn.Status == protocol.TurnStatusRunning || existingTurn.Status == protocol.TurnStatusQueued {
+				shouldCancelTurn = true
+				_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
+			}
+		} else {
+			shouldCancelTurn = true
+			_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
+		}
 	}
 
 	if blocks, listErr := c.store.ListBlocks(ctx, threadID); listErr == nil {
@@ -901,7 +910,7 @@ func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string)
 		}
 	}
 
-	if turnID != "" {
+	if shouldCancelTurn && turnID != "" {
 		ev := protocol.StreamEvent{
 			Type:        "turn_cancelled",
 			TurnID:      turnID,

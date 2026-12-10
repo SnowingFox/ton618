@@ -448,7 +448,7 @@ export const TurnView = React.memo(function TurnView({
       className="flex flex-col gap-3 py-4"
     >
       {/* Human prompt bubble with inline editing */}
-      {turn.userMessage && (
+      {(turn.userMessage || (turn.attachments && turn.attachments.length > 0)) && (
         <div className="group/prompt flex justify-end">
           {editingUser ? (
             <div
@@ -501,10 +501,12 @@ export const TurnView = React.memo(function TurnView({
                 {turn.attachments && turn.attachments.length > 0 && (
                   <AttachmentThumbnails attachments={turn.attachments} />
                 )}
-                <p className="whitespace-pre-wrap break-words">
-                  {turn.planMode && <PlanToken />}
-                  {userMessageText}
-                </p>
+                {(turn.planMode || userMessageText) && (
+                  <p className="whitespace-pre-wrap break-words">
+                    {turn.planMode && <PlanToken />}
+                    {userMessageText}
+                  </p>
+                )}
               </div>
 
               {/* Actions below the bubble: height always reserved, only opacity changes */}
@@ -687,29 +689,38 @@ export const TurnView = React.memo(function TurnView({
               ))}
 
               {/* Chronological mid-turn steer bubble: renders exactly where the agent picked it up */}
-              {seg.steerAfter && (
-                <div className="flex flex-col items-end gap-1 py-1.5">
-                  <div
-                    data-slot="turn-steer-message"
-                    className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
-                  >
-                    {seg.steerAfter.attachments &&
-                      seg.steerAfter.attachments.length > 0 && (
-                        <AttachmentThumbnails
-                          attachments={seg.steerAfter.attachments}
-                        />
-                      )}
-                    {(seg.steerAfter.steerText || seg.steerAfter.text) && (
-                      <p className="whitespace-pre-wrap break-words">
-                        {seg.steerAfter.steerText || seg.steerAfter.text}
-                      </p>
-                    )}
-                  </div>
-                  <span className="pr-1 text-[11px] text-muted-foreground-3">
-                    Steered mid-turn
-                  </span>
-                </div>
-              )}
+              {seg.steerAfter &&
+                (() => {
+                  const steerText = (
+                    seg.steerAfter.steerText ||
+                    seg.steerAfter.text ||
+                    ""
+                  ).trim();
+                  const steerAttachments = seg.steerAfter.attachments ?? [];
+                  if (!steerText && steerAttachments.length === 0) return null;
+                  return (
+                    <div className="flex flex-col items-end gap-1 py-1.5">
+                      <div
+                        data-slot="turn-steer-message"
+                        className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                      >
+                        {steerAttachments.length > 0 && (
+                          <AttachmentThumbnails
+                            attachments={steerAttachments}
+                          />
+                        )}
+                        {steerText && (
+                          <p className="whitespace-pre-wrap break-words">
+                            {steerText}
+                          </p>
+                        )}
+                      </div>
+                      <span className="pr-1 text-[11px] text-muted-foreground-3">
+                        Steered mid-turn
+                      </span>
+                    </div>
+                  );
+                })()}
             </React.Fragment>
           );
         })}
@@ -717,15 +728,17 @@ export const TurnView = React.memo(function TurnView({
         {/* Legacy fallback when steer texts exist on turn record without steer blocks */}
         {!hasChronologicalSteers && turn.steers && turn.steers.length > 0 && (
           <div className="flex flex-col items-end gap-2 py-1">
-            {turn.steers.map((steerText, idx) => (
-              <div
-                key={`steer-${idx}`}
-                data-slot="turn-steer-message"
-                className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
-              >
-                <p className="whitespace-pre-wrap break-words">{steerText}</p>
-              </div>
-            ))}
+            {turn.steers
+              .filter((steerText) => steerText.trim().length > 0)
+              .map((steerText, idx) => (
+                <div
+                  key={`steer-${idx}`}
+                  data-slot="turn-steer-message"
+                  className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
+                >
+                  <p className="whitespace-pre-wrap break-words">{steerText}</p>
+                </div>
+              ))}
           </div>
         )}
 
