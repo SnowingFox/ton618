@@ -40,6 +40,8 @@ type Config struct {
 	Cloudflare             CloudflareConfig
 	OfficialGateway        OfficialGatewayConfig
 	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
+	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
+	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
 }
 
 // R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
@@ -142,6 +144,12 @@ func Load() Config {
 		UpstreamKey: strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_KEY")),
 	}
 	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
+	cfg.SecretKeyFile = ExpandHome(envOr("TON618_SECRET_KEY_FILE", "~/.ton618/secret.key"))
+	defaultPlan := ""
+	if cfg.AuthMode == "local" {
+		defaultPlan = "lite"
+	}
+	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
 	return cfg
 }
 
