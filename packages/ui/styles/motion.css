@@ -321,20 +321,6 @@
   animation-iteration-count: infinite;
 }
 
-/* ── 7b. Ring Spinner Arc ───────────────────────────────────────────────── */
-
-@keyframes ton-spinner-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.glass-spinner-arc {
-  transform-box: view-box;
-  transform-origin: 50% 50%;
-  animation: ton-spinner-turn 0.9s linear infinite;
-}
-
 /* ── 8. Crossfades & Overflow Fade Masks ─────────────────────────────────── */
 
 @keyframes fade-in {
@@ -457,6 +443,23 @@
   animation: fade-out 160ms var(--ease-out, ease-out) both;
 }
 
+@keyframes ton-sink-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Exit counterpart of .glass-rise-in (dock pills, cards) */
+.glass-sink-out {
+  animation: ton-sink-out 160ms var(--ease-out, ease-out) both;
+  pointer-events: none;
+}
+
 .glass-output-tail-mask {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 22px);
   mask-image: linear-gradient(to bottom, transparent 0px, black 22px);
@@ -512,13 +515,13 @@
   .glass-approval-exit,
   .glass-approval-silhouette,
   .glass-loader-spoke,
-  .glass-spinner-arc,
   .animate-crossfade-in,
   .animate-crossfade-out,
   .glass-divider-rule,
   .glass-divider-label,
   .glass-side-sheet-enter,
   .glass-rise-in,
+  .glass-sink-out,
   .glass-fade-out {
     animation: none !important;
   }

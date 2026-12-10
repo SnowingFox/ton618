@@ -1589,59 +1589,48 @@ export function deriveSubagentLiveLine(
 }
 
 // ---------------------------------------------------------------------------
-// Running work always shows at the bottom of the newest turn
+// "Waiting for N subagents" hint at the bottom of the newest turn
 // ---------------------------------------------------------------------------
 
-export interface RunningTail {
-  /** The newest turn: the tail renders after its last block. */
+export interface WaitingHint {
+  /** The newest turn: the hint renders after its last block. */
   turnId: string;
-  /** Running top-level subagents and background shells, oldest first. */
-  entries: ThreadTaskEntry[];
+  /** Running top-level subagents and background shells. */
   subagents: number;
   shells: number;
-  /** Block ids of tail entries (their own turn shows a "continued below" row instead). */
-  blockIds: Set<string>;
-  /** Start of the live elapsed timer: the newest turn while it runs, else the oldest task. */
-  sinceMs?: number;
 }
 
 /**
- * Where live background work renders: every still-running subagent or shell,
- * from any turn, sits at the bottom of the newest turn, so the live status
- * never stays behind on an older turn while newer messages sit below it.
+ * Background work the thread is still waiting on. Running subagents and shells
+ * stay in the turn that launched them; the newest turn only gets a one-line
+ * "Waiting for N subagents" hint (see `shouldShowWaitingHint`).
  */
-export function selectRunningTail(
+export function selectWaitingHint(
   turnOrder: readonly string[],
   entries: readonly ThreadTaskEntry[],
-  options: { activeTurnId?: string | null; turnStartedAtMs?: number } = {},
-): RunningTail | null {
+): WaitingHint | null {
   const turnId = turnOrder[turnOrder.length - 1];
   if (!turnId) return null;
-  const running = entries
-    .filter(
-      (entry) =>
-        isTaskActive(entry.task) && !entry.parentBlockId && !entry.nestedForeground,
-    )
-    .sort((a, b) => a.seq - b.seq);
+  const running = entries.filter(
+    (entry) => isTaskActive(entry.task) && !entry.parentBlockId && !entry.nestedForeground,
+  );
   if (running.length === 0) return null;
   const subagents = running.filter((e) => getTaskFamily(e.task) === "subagent").length;
-  const taskStarts = running
-    .map((e) => parseTimeMs(e.task.startedAt))
-    .filter((ms): ms is number => ms !== undefined);
-  const sinceMs =
-    options.activeTurnId === turnId && options.turnStartedAtMs !== undefined
-      ? options.turnStartedAtMs
-      : taskStarts.length > 0
-        ? Math.min(...taskStarts)
-        : undefined;
-  return {
-    turnId,
-    entries: running,
-    subagents,
-    shells: running.length - subagents,
-    blockIds: new Set(running.map((e) => e.blockId)),
-    sinceMs,
-  };
+  return { turnId, subagents, shells: running.length - subagents };
+}
+
+/**
+ * The hint shows only while the turn is idle and waiting: the server reports
+ * `waitingOnTasks`, or the main agent itself has gone quiet. While the main
+ * agent works, its own "Working for …" header carries the live state.
+ */
+export function shouldShowWaitingHint(
+  hint: WaitingHint | null | undefined,
+  options: { mainAgentBusy: boolean; waitingOnTasks?: number },
+): boolean {
+  if (!hint) return false;
+  if ((options.waitingOnTasks ?? 0) > 0) return true;
+  return !options.mainAgentBusy;
 }
 
 /** "Waiting for 2 subagents", "Waiting for 1 subagent and 1 shell". */

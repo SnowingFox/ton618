@@ -3,8 +3,8 @@
 import * as React from "react"
 import { Check, ChevronRight, Square, X } from "lucide-react"
 import { cn } from "../../lib/utils"
-import { ActivitySpinner } from "./activity-spinner"
-import { TextShimmer } from "./text-shimmer"
+import { DotGridLoader } from "./dot-grid-loader"
+import { TextRoll } from "./text-roll"
 import { DurationRoll, formatCompactTokens } from "./work-group"
 
 export type SubagentTaskStatus =
@@ -31,7 +31,7 @@ export interface SubagentTaskCardProps {
   /** Optional model label shown after the role. */
   model?: string
   status: SubagentTaskStatus
-  /** Live activity line while running, or concise final summary when done. */
+  /** Live rolling activity line while running, or concise final summary when done. */
   liveActivity?: string
   /** Shown after the live line when the subagent has been quiet for a while. */
   idleLabel?: string
@@ -45,6 +45,8 @@ export interface SubagentTaskCardProps {
   interrupted?: boolean
   /** Highlight the row (e.g. its side view is open). */
   selected?: boolean
+  /** Small trailing control after the duration (e.g. Resume on a failed task). */
+  action?: React.ReactNode
   /** Nested child rows (subagents this one launched). */
   children?: React.ReactNode
   onClick?: () => void
@@ -78,11 +80,15 @@ export function SubagentStatusIndicator({
 }): React.JSX.Element {
   if (status === "running" || status === "waiting") {
     return (
-      <ActivitySpinner
+      <DotGridLoader
+        shape="sine_3x3"
         size={size}
-        paused={status === "waiting"}
         label={status === "running" ? "Running" : "Waiting"}
-        className={cn("text-muted-foreground-1", className)}
+        className={cn(
+          "text-muted-foreground-1",
+          status === "waiting" && "opacity-50",
+          className
+        )}
       />
     )
   }
@@ -151,10 +157,10 @@ export function SubagentStatsInline({
           {stats.files} {stats.files === 1 ? "file" : "files"}
         </span>
         {(stats.additions ?? 0) > 0 && (
-          <span className="text-diff-add/80">+{stats.additions}</span>
+          <span>+{stats.additions}</span>
         )}
         {(stats.deletions ?? 0) > 0 && (
-          <span className="text-diff-del/80">−{stats.deletions}</span>
+          <span>−{stats.deletions}</span>
         )}
       </span>
     )
@@ -194,11 +200,10 @@ export function SubagentStatsInline({
 
 /**
  * Compact `SubagentTaskCard` row:
- * - Left indicator: ring spinner while running, check / x / square when settled.
- * - Title + muted role/model on the first line; the live activity (latest step)
- *   or final summary on the second, in a readable muted tone.
- * - Stats (files, tokens, children) and a fixed-width duration on the right.
- * - Optional nested child rows below (subagents this one launched).
+ * - Left indicator: 3x3 `DotGridLoader` while running, check / x / square when settled.
+ * - Title + muted role/model on the first line, shimmering rolling activity on the second.
+ * - Muted stats + tabular duration on the right; hover reveals an "open" chevron.
+ * - Optional trailing action (e.g. Resume) and nested child rows below.
  */
 export function SubagentTaskCard({
   title,
@@ -212,6 +217,7 @@ export function SubagentTaskCard({
   stats,
   interrupted = false,
   selected = false,
+  action,
   children,
   onClick,
   className,
@@ -226,71 +232,58 @@ export function SubagentTaskCard({
   const elapsedMs = useTaskElapsed(isRunning, startedAtMs, durationMs)
 
   const row = (
-    <>
+    <div className="flex w-full min-w-0 items-start gap-2.5">
       <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
         <SubagentStatusIndicator status={status} />
       </span>
 
       <span className="flex min-w-0 flex-1 flex-col">
-        {/* Title wins: meta parts that don't fit wrap onto a clipped second
-            line (model drops first, then the subagent type), so the title only
-            truncates once both are gone. */}
-        <span
-          data-slot="subagent-title-line"
-          className="flex h-[18px] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden"
-        >
-          <span className="max-w-full min-w-0 truncate text-[12.5px] leading-[18px] font-medium text-foreground">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="truncate text-[13px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
-          {meta.map((part, index) => (
-            <span
-              key={part}
-              className="shrink-0 whitespace-nowrap text-[12px] leading-[18px] text-muted-foreground-3"
-            >
-              {index > 0 && <span aria-hidden="true">· </span>}
-              {part}
+          {meta.length > 0 && (
+            <span className="min-w-0 shrink truncate text-[12.5px] leading-[18px] text-muted-foreground-3">
+              {meta.join(" · ")}
             </span>
-          ))}
+          )}
         </span>
 
-        <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px] leading-[18px]">
+        <span className="flex h-[18px] min-w-0 items-center gap-1.5">
           {isRunning ? (
-            <TextShimmer
-              tone="primary"
-              data-slot="subagent-live-line"
-              className="min-w-0 truncate"
-            >
-              {activityText}
-            </TextShimmer>
+            <TextRoll
+              text={activityText}
+              shimmer
+              shimmerTone="tertiary"
+              minHoldMs={1200}
+              className="h-[18px] min-w-0 text-[12.5px] leading-[18px]"
+            />
           ) : (
             <span
               className={cn(
-                "min-w-0 truncate",
-                status === "error"
-                  ? "text-destructive"
-                  : interrupted
-                    ? "text-foreground/80"
-                    : "text-muted-foreground-1"
+                "truncate text-[12.5px] leading-[18px]",
+                status === "error" ? "text-destructive" : "text-muted-foreground-2"
               )}
             >
               {activityText}
             </span>
           )}
           {isRunning && idleLabel && (
-            <span className="shrink-0 text-muted-foreground-3 tabular-nums">
+            <span className="shrink-0 text-[12px] leading-[18px] text-muted-foreground-3 tabular-nums">
               · {idleLabel}
             </span>
           )}
         </span>
       </span>
 
-      <span className="flex h-[18px] shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-2 tabular-nums">
+      <span className="flex h-[18px] shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground-3 tabular-nums">
         <SubagentStatsInline
           stats={stats}
           trailingSeparator={elapsedMs !== undefined}
-          className="hidden @[420px]/subagent-card:inline-flex"
+          className="hidden @[440px]/subagent-card:inline-flex"
         />
         {elapsedMs !== undefined && <DurationRoll ms={elapsedMs} align="end" />}
+        {action}
         {onClick && (
           <ChevronRight
             aria-hidden="true"
@@ -298,43 +291,66 @@ export function SubagentTaskCard({
           />
         )}
       </span>
-    </>
+    </div>
   )
 
-  const rowClassName = cn(
-    "group/subagent flex w-full items-start gap-2 px-2.5 py-1.5 text-left outline-none transition-colors duration-150",
-    onClick && "cursor-pointer hover:bg-secondary/55 focus-visible:bg-secondary/55",
-    selected && "bg-secondary/70"
+  // Rounded card on a subtle surface. No negative outdent: the collapsible
+  // wrapper is overflow-hidden and would clip the left edge + radius.
+  const sharedClassName = cn(
+    "@container/subagent-card group/subagent flex w-full flex-col rounded-[10px] border-[0.5px] border-border-1 bg-secondary/40 px-3.5 py-2.5 text-left outline-none transition-[background-color,border-color] duration-150",
+    onClick &&
+      "cursor-pointer hover:border-border-2 hover:bg-secondary/70 focus-visible:border-border-2 focus-visible:bg-secondary/70",
+    selected && "border-border-2 bg-secondary/80",
+    className
   )
 
-  // Hairline card; no negative outdent (the collapsible wrapper is
-  // overflow-hidden and would clip the left edge + radius).
+  const nested = children ? (
+    <div
+      data-slot="subagent-children"
+      className="mt-2 -mb-1 flex flex-col border-t-[0.5px] border-border-1 pt-1 pl-5"
+    >
+      {children}
+    </div>
+  ) : null
+
+  if (onClick) {
+    // A div with button semantics so the card can hold its own action and
+    // nested child rows (buttons can't nest).
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        data-slot="subagent-task-card"
+        data-status={status}
+        data-selected={selected || undefined}
+        onClick={(event) => {
+          const target = event.target as HTMLElement
+          if (target !== event.currentTarget && target.closest("button, a")) return
+          onClick()
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            onClick()
+          }
+        }}
+        className={sharedClassName}
+      >
+        {row}
+        {nested}
+      </div>
+    )
+  }
+
   return (
     <div
       data-slot="subagent-task-card"
       data-status={status}
-      data-selected={selected || undefined}
-      className={cn(
-        "@container/subagent-card flex w-full flex-col overflow-hidden rounded-lg border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)]",
-        selected && "border-border-2",
-        className
-      )}
+      className={sharedClassName}
     >
-      {onClick ? (
-        <button type="button" onClick={onClick} className={rowClassName}>
-          {row}
-        </button>
-      ) : (
-        <div className={rowClassName}>{row}</div>
-      )}
-      {children && (
-        <div
-          data-slot="subagent-children"
-          className="flex flex-col border-t-[0.5px] border-border-1/70 py-0.5 pl-5"
-        >
-          {children}
-        </div>
-      )}
+      {row}
+      {nested}
     </div>
   )
 }

@@ -10,8 +10,8 @@ import {
   type ToolCallBlock,
 } from "@ton618/core";
 import {
-  ActivitySpinner,
   CollapsibleStep,
+  DotGridLoader,
   EditToolView,
   ShellToolView,
   StepGroupSummary,
@@ -565,7 +565,7 @@ export function BackgroundTaskRow({
         collapsible={false}
         trailing={
           active ? (
-            <ActivitySpinner size={11} label="Running" className="text-muted-foreground-2" />
+            <DotGridLoader shape="sine_3x3" size={10} label="Running" />
           ) : statusLabel ? (
             <span
               className={
@@ -593,8 +593,6 @@ export interface TranscriptStepListProps {
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick?: (url: string) => void;
   onFileClick?: (path: string) => void;
-  /** Background jobs rendered live in the newest turn's tail (skipped here). */
-  continuedBelow?: ReadonlySet<string>;
 }
 
 /**
@@ -609,18 +607,13 @@ export function TranscriptStepList({
   onOpenDiff,
   onUrlClick,
   onFileClick,
-  continuedBelow,
 }: TranscriptStepListProps): React.JSX.Element {
   // Never let a cancelled/completed turn keep shimmering "Running" or open
   // streaming thinking blocks if a terminal block update was missed.
   const effectiveBlocks = React.useMemo<readonly ChatBlock[]>(() => {
-    const visible =
-      continuedBelow && continuedBelow.size > 0
-        ? blocks.filter((block) => !(block.kind === "task" && continuedBelow.has(block.id)))
-        : blocks;
-    if (turnActive) return visible;
+    if (turnActive) return blocks;
     let changed = false;
-    const settled = visible.map((block) => {
+    const settled = blocks.map((block) => {
       if ((block.kind === "thinking" || block.kind === "text") && block.streaming) {
         changed = true;
         return { ...block, streaming: false };
@@ -631,8 +624,8 @@ export function TranscriptStepList({
       }
       return block;
     });
-    return changed ? settled : visible;
-  }, [blocks, turnActive, continuedBelow]);
+    return changed ? settled : blocks;
+  }, [blocks, turnActive]);
 
   const projected = React.useMemo<ProjectedTranscriptItem<BlockStep>[]>(
     () => groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep)),

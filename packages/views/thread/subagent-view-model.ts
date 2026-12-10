@@ -144,7 +144,7 @@ export interface SubagentPaneActions {
 /**
  * Stop while it runs (only for real task blocks; a synthesized legacy
  * subagent has no handle). Resume once it stopped, failed or was interrupted
- * and the harness reports it can continue.
+ * and the harness reports it can continue (or it failed with an agent id).
  */
 export function getSubagentPaneActions(
   task: BackgroundTask,
@@ -152,8 +152,10 @@ export function getSubagentPaneActions(
 ): SubagentPaneActions {
   if (opts.synthesized) return { canStop: false, canResume: false };
   if (opts.running) return { canStop: true, canResume: false };
+  // A failed subagent with a native agent id can be retried the same way
   const resumable =
-    Boolean(task.resumable) || (Boolean(task.interrupted) && Boolean(task.agentId));
+    Boolean(task.resumable) ||
+    ((Boolean(task.interrupted) || task.status === "error") && Boolean(task.agentId));
   return { canStop: false, canResume: resumable && task.status !== "completed" };
 }
 

@@ -24,7 +24,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
-  ActivitySpinner,
+  DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -52,6 +52,7 @@ import {
   type SideSheetPresentation,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { getHarnessLabel } from "../common/format";
 import { QuestionTray } from "./question-tray";
 import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
 import {
@@ -171,7 +172,7 @@ function useStopSubagent(threadId: string) {
 }
 
 const SECONDARY_BUTTON_CLASS =
-  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-[11.5px] font-medium text-foreground outline-none transition-colors hover:bg-card-hover focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45";
+  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-2 bg-button px-2 text-[11.5px] font-medium text-foreground shadow-plate outline-none transition-colors hover:bg-button-hover focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45";
 
 /** Overview tab listing every top-level subagent; children nest under their parent. */
 function SubagentOverview({
@@ -235,28 +236,27 @@ function SubagentOverview({
           <div
             key={entry.blockId}
             data-slot="subagent-overview-card"
-            className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)]"
+            className="group/ov flex flex-col rounded-[10px] border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2.5 transition-colors hover:border-border-2 hover:bg-secondary/65"
           >
-            <div className="group/ov flex items-start gap-2 px-2.5 py-2 transition-colors hover:bg-secondary/45">
+            <div className="flex items-start gap-2.5">
               <button
                 type="button"
                 onClick={() => onOpenTask(entry.task.taskId)}
                 title={describePaneTab(name, entry.task)}
-                className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left outline-none"
+                className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none"
               >
-                <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center">
+                <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
                   <SubagentStatusIndicator status={status} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span className="truncate text-[12.5px] font-medium text-foreground">
+                    <span className="truncate text-[13px] font-medium text-foreground">
                       {name}
                     </span>
-                    {duration !== undefined && (
-                      <span className="shrink-0 text-[11.5px] text-muted-foreground-2 tabular-nums">
-                        {formatDuration(duration)}
-                      </span>
-                    )}
+                    <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-3 tabular-nums">
+                      <SubagentStatsInline stats={stats} trailingSeparator={duration !== undefined} />
+                      {duration !== undefined && <span>{formatDuration(duration)}</span>}
+                    </span>
                   </span>
                   {(entry.task.subagentType || entry.task.role || entry.task.model) && (
                     <span className="truncate text-[11.5px] text-muted-foreground-3">
@@ -269,16 +269,12 @@ function SubagentOverview({
                     <span
                       className={cn(
                         "truncate text-[12px]",
-                        status === "error" ? "text-destructive" : "text-muted-foreground-1",
+                        status === "error" ? "text-destructive" : "text-muted-foreground-2",
                       )}
                     >
-                      {running ? <TextShimmer tone="primary">{subtitle}</TextShimmer> : subtitle}
+                      {running ? <TextShimmer tone="tertiary">{subtitle}</TextShimmer> : subtitle}
                     </span>
                   )}
-                  <SubagentStatsInline
-                    stats={stats}
-                    className="text-[11.5px] text-muted-foreground-2"
-                  />
                 </span>
               </button>
               {running && !isSynthesized && (
@@ -298,7 +294,7 @@ function SubagentOverview({
               )}
             </div>
             {children.length > 0 && (
-              <div className="flex flex-col border-t-[0.5px] border-border-1/70 py-0.5 pl-5">
+              <div className="mt-2 -mb-1 flex flex-col border-t-[0.5px] border-border-1 pt-1 pl-5">
                 {children.map((child, childIndex) => (
                   <SubagentChildRow
                     key={child.blockId}
@@ -496,6 +492,7 @@ function SubagentConversation({
   const meta = [task.subagentType ?? task.role, task.model].filter(
     (part): part is string => Boolean(part?.trim()),
   );
+  const harnessLabel = harness ? getHarnessLabel(harness) : undefined;
   const liveLine = running ? subagentActivityText(task, status, nowMs) : undefined;
 
   const handleUrlClick = React.useCallback(
@@ -595,20 +592,18 @@ function SubagentConversation({
       {/* Header: title · type · model, then stats and a compact Stop / Resume */}
       <div
         data-slot="subagent-pane-header"
-        className="flex shrink-0 flex-col gap-0.5 border-b-[0.5px] border-border-1/70 px-4 py-2"
+        className="flex shrink-0 flex-col gap-0.5 border-b-[0.5px] border-border-1/70 px-4 py-1.5 text-[12px] text-muted-foreground-2"
       >
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            <SubagentStatusIndicator status={status} />
-          </span>
+          <SubagentStatusIndicator status={status} />
           <span
-            className="min-w-0 truncate text-[13px] font-medium text-foreground"
+            className="min-w-0 truncate font-medium text-foreground"
             title={describePaneTab(name, task)}
           >
             {name}
           </span>
           {meta.length > 0 && (
-            <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground-3">
+            <span className="min-w-0 shrink truncate text-muted-foreground-3">
               · {meta.join(" · ")}
             </span>
           )}
@@ -638,7 +633,7 @@ function SubagentConversation({
             </button>
           )}
         </div>
-        <div className="flex h-[18px] min-w-0 items-center gap-1.5 pl-5 text-[11.5px] text-muted-foreground-2 tabular-nums">
+        <div className="flex h-[18px] min-w-0 items-center gap-1.5 pl-[18px] text-[11.5px] text-muted-foreground-3 tabular-nums">
           <span
             className={cn(
               "shrink-0",
@@ -655,6 +650,7 @@ function SubagentConversation({
             </>
           )}
           <SubagentStatsInline stats={stats} leadingSeparator className="min-w-0" />
+          {harnessLabel && <span className="shrink-0">· {harnessLabel}</span>}
           {stale && <span className="shrink-0 text-muted-foreground-3">· not in the live stream</span>}
         </div>
       </div>
@@ -666,7 +662,7 @@ function SubagentConversation({
       >
         <div className="mx-auto flex w-full max-w-[640px] flex-col gap-3">
           {dayStamp && (
-            <div className="text-center text-[11px] font-medium text-muted-foreground-3 tabular-nums">
+            <div className="py-1 text-center text-[11.5px] font-medium text-muted-foreground-3 tabular-nums">
               {dayStamp}
             </div>
           )}
@@ -688,7 +684,7 @@ function SubagentConversation({
                   {copiedPrompt ? <Check className="size-3" /> : <Copy className="size-3" />}
                 </button>
               </div>
-              <div className="rounded-lg bg-secondary/60 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground">
+              <div className="rounded-2xl bg-secondary/75 px-4 py-3 text-[13.5px] leading-[1.6] text-foreground">
                 <div className="whitespace-pre-wrap break-words">
                   {promptExpanded ? prompt : promptPreview.preview}
                 </div>
@@ -779,7 +775,7 @@ function SubagentConversation({
               data-slot="subagent-pane-live"
               className="sticky bottom-0 z-[1] -mx-1 flex h-7 items-center gap-1.5 bg-panel/95 px-1 text-[12.5px] backdrop-blur-xs"
             >
-              <ActivitySpinner size={12} className="text-muted-foreground-1" />
+              <DotGridLoader shape="sine_3x3" size={12} label="Running" className="text-muted-foreground-1" />
               <TextShimmer tone="primary" className="min-w-0 truncate">
                 {liveLine.text}
               </TextShimmer>

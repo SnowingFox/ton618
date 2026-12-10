@@ -23,11 +23,12 @@ import {
   type BackgroundTask,
 } from "@ton618/core";
 import {
-  ActivitySpinner,
+  DotGridLoader,
   DurationRoll,
   StreamingMarkdown,
   SubagentStatusIndicator,
   TextShimmer,
+  usePresence,
   cn,
   copyText,
   formatShortShellCommand,
@@ -128,9 +129,9 @@ export function summarizeActivity(tasks: readonly ThreadTaskEntry[]): ActivitySu
   };
 }
 
-/** Shared dock pill geometry: hairline card, foreground text (the dock floats over the transcript). */
+/** Shared dock pill geometry (`h-7 rounded-[var(--radius-card)] bg-card shadow-[var(--sh-card)]`). */
 export const DOCK_PILL_CLASS =
-  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card px-2.5 text-[12px] font-medium whitespace-nowrap text-foreground shadow-[var(--sh-card)] outline-none transition-colors hover:bg-card-hover focus-visible:bg-card-hover";
+  "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-2.5 text-[12px] whitespace-nowrap text-muted-foreground-1 shadow-[var(--sh-card)] outline-none transition-colors hover:text-foreground focus-visible:text-foreground";
 
 export interface ActivityPillsProps {
   summary: ActivitySummary;
@@ -141,7 +142,7 @@ export interface ActivityPillsProps {
 }
 
 /**
- * Unified collapsed activity pill (`◌ 2 running, 1 waiting ^`).
+ * Unified collapsed activity pill (`⠿ 2 running, 1 waiting ^`).
  * The `/btw` part shows only while a side question is pending or its answer
  * is new; past answers live in the panel's `/btw` tab.
  * Hides while the unified ActivityPanel is open so no pill floats between cards.
@@ -159,9 +160,6 @@ export function ActivityPills({
   const waiting = summary.waitingCount;
   const hasAnything = hasRunning || waiting > 0 || unseenBtw > 0;
 
-  // Hide the collapsed pill while the expanded drawer is open
-  if (!hasAnything || tab !== null) return null;
-
   const parts: string[] = [];
   if (runningTasks > 0) parts.push(`${runningTasks} running`);
   if (waiting > 0) parts.push(`${waiting} waiting`);
@@ -171,26 +169,54 @@ export function ActivityPills({
 
   const defaultTab: ActivityTab =
     runningTasks === 0 && waiting === 0 && pendingBtw + unseenBtw > 0 ? "btw" : "all";
+  const icon: "running" | "btw" | "dot" = hasRunning
+    ? "running"
+    : unseenBtw > 0 && waiting === 0
+      ? "btw"
+      : "dot";
+
+  // Hide the collapsed pill while the expanded drawer is open (it fades out
+  // when work ends, keeping its last label for the exit)
+  const shown = hasAnything && tab === null ? { label, icon, defaultTab } : null;
+  const presence = usePresence(shown, tab === null ? undefined : 0);
+  if (!presence.value) return null;
+  const view = presence.value;
 
   return (
     <button
       type="button"
       data-slot="activity-pill"
       aria-expanded={false}
-      onClick={() => onTabChange(defaultTab)}
-      className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
+      aria-hidden={presence.leaving || undefined}
+      tabIndex={presence.leaving ? -1 : undefined}
+      onClick={() => onTabChange(view.defaultTab)}
+      className={cn(
+        DOCK_PILL_CLASS,
+        "gap-2",
+        presence.leaving ? "glass-sink-out" : "glass-rise-in",
+      )}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-        {hasRunning ? (
-          <ActivitySpinner size={12} label="Running" className="text-foreground/80" />
-        ) : unseenBtw > 0 && waiting === 0 ? (
-          <MessageCircleQuestion className="size-3.5 shrink-0 text-foreground/80" />
+        {view.icon === "running" ? (
+          <DotGridLoader
+            shape="sine_3x3"
+            size={10}
+            label="Running"
+            className="text-muted-foreground-1"
+          />
+        ) : view.icon === "btw" ? (
+          <MessageCircleQuestion className="size-3.5 shrink-0 text-muted-foreground-2" />
         ) : (
-          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/60" />
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-muted-foreground-2"
+          />
         )}
-        <span className="min-w-0 truncate tabular-nums">{label}</span>
+        <span className="min-w-0 truncate font-normal text-foreground/90 tabular-nums">
+          {view.label}
+        </span>
       </span>
-      <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-1" />
+      <ChevronUp className="size-3.5 shrink-0 text-muted-foreground-2" />
     </button>
   );
 }
@@ -239,7 +265,7 @@ function SubagentRow({
       data-nested={nested || undefined}
       onClick={() => openRightPanel({ kind: "subagent", threadId, taskId: task.taskId })}
       className={cn(
-        "flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[12.5px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover",
+        "flex h-7 w-full min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none transition-colors hover:bg-popover-hover focus-visible:bg-popover-hover",
         nested && "pl-6",
       )}
     >
@@ -253,8 +279,8 @@ function SubagentRow({
         {getSubagentDisplayName(task, index)}
       </span>
       {active && (
-        <span className="hidden max-w-[36%] min-w-0 truncate text-[12px] text-muted-foreground-1 sm:inline">
-          <TextShimmer tone="primary">{deriveSubagentLiveLine(task).text}</TextShimmer>
+        <span className="hidden max-w-[32%] min-w-0 truncate text-[12px] text-muted-foreground-2 sm:inline">
+          <TextShimmer tone="tertiary">{deriveSubagentLiveLine(task).text}</TextShimmer>
         </span>
       )}
       {!active && (
@@ -272,7 +298,7 @@ function SubagentRow({
           {meta.join(" · ")}
         </span>
       )}
-      <span className="shrink-0 text-[12px] text-muted-foreground-2 tabular-nums">
+      <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
         <ElapsedLabel task={task} />
       </span>
     </button>
@@ -327,14 +353,17 @@ function ShellRow({
       data-status={task.status}
       className="group/shell-row flex flex-col rounded-md px-2 py-0.5 transition-colors hover:bg-popover-hover/60"
     >
-      <div className="flex h-7 min-w-0 items-center gap-2 text-[12.5px]">
+      <div className="flex h-7 min-w-0 items-center gap-2 text-[13px]">
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground-2">
           {active ? (
-            <ActivitySpinner
-              size={12}
-              paused={task.status === "waiting"}
+            <DotGridLoader
+              shape="sine_3x3"
+              size={11}
               label="Running"
-              className="text-muted-foreground-1"
+              className={cn(
+                "text-muted-foreground-1",
+                task.status === "waiting" && "opacity-50",
+              )}
             />
           ) : (
             <SquareTerminal className="size-3.5" />
@@ -445,7 +474,7 @@ function BtwRow({
           </span>
           <span className="flex size-3.5 shrink-0 items-center justify-center">
             {entry.status === "pending" ? (
-              <ActivitySpinner size={11} label="Answering" className="text-muted-foreground-1" />
+              <DotGridLoader shape="sine_3x3" size={9} label="Answering" className="text-muted-foreground-2" />
             ) : entry.status === "error" ? (
               <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
             ) : (

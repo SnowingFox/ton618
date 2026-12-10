@@ -62,10 +62,6 @@ export {
   type SpinningLoaderSpeed,
 } from "./spinning-loader"
 export {
-  ActivitySpinner,
-  type ActivitySpinnerProps,
-} from "./activity-spinner"
-export {
   DotGridLoader,
   DOT_GRID_LOADER_SHAPES,
   type DotGridLoaderProps,
