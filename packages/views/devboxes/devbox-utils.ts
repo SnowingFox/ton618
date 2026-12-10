@@ -1,34 +1,19 @@
 import type { BackgroundJob, ExecutionTarget } from "@ton618/core";
 import { compactPath } from "../common/format";
 
-/** Managed sandboxes provisioned through `useProvisionCloudDevbox` carry this env marker. */
-export function isCloudDevbox(target: Pick<ExecutionTarget, "env"> | undefined): boolean {
-  return target?.env?.TON618_MANAGED_DEVBOX === "true";
-}
-
-export type DevboxKind = "cloud" | "local" | "ssh" | "docker";
+export type DevboxKind = "local" | "ssh" | "docker";
 
 export function getDevboxKind(target: ExecutionTarget): DevboxKind {
-  if (isCloudDevbox(target)) return "cloud";
   return target.kind;
 }
 
 export const DEVBOX_KIND_LABEL: Record<DevboxKind, string> = {
-  cloud: "Cloud",
   local: "Local",
   ssh: "SSH",
   docker: "Docker",
 };
 
 export function getDevboxSubtitle(target: ExecutionTarget): string {
-  if (isCloudDevbox(target)) {
-    return (
-      target.docker?.image ||
-      target.env?.TON618_DEVBOX_IMAGE ||
-      compactPath(target.defaultCwd) ||
-      "Managed sandbox"
-    );
-  }
   switch (target.kind) {
     case "ssh": {
       const host = target.ssh?.hostAlias || target.ssh?.host || "";
@@ -43,8 +28,9 @@ export function getDevboxSubtitle(target: ExecutionTarget): string {
   }
 }
 
-export function isJobActive(job: BackgroundJob): boolean {
-  return job.status === "running";
+/** Execution targets that belong to a managed cloud machine (listed under Cloud machines). */
+export function isMachineTarget(target: Pick<ExecutionTarget, "machineId">): boolean {
+  return Boolean(target.machineId);
 }
 
 /** Jobs newest-first, optionally filtered. Completed jobs older than `maxAgeMs` are dropped. */
@@ -63,25 +49,15 @@ export function selectRecentJobs(
   });
 }
 
-export function findHarnessJob(
-  jobs: readonly BackgroundJob[] | undefined,
-  targetId: string,
-  harness: string,
-): BackgroundJob | undefined {
-  return jobs?.find(
-    (job) =>
-      job.kind === "harness_install" &&
-      job.targetId === targetId &&
-      job.harness === harness,
-  );
+/** HTTP origin of the server, for pairing (`ton618-daemon pair --server <url>`). */
+export function resolveServerUrl(apiBaseUrl?: string): string {
+  const base =
+    apiBaseUrl ||
+    (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8618");
+  return base.replace(/\/+$/, "");
 }
 
-/** Placeholder-safe WebSocket base for the daemon connect hint. */
-export function resolveDaemonCommand(wsBaseUrl?: string): string {
-  const base =
-    wsBaseUrl ||
-    (typeof window !== "undefined"
-      ? window.location.origin.replace(/^http/, "ws")
-      : "ws://127.0.0.1:8618");
-  return `ton618-daemon --server ${base.replace(/\/+$/, "")}/ws/nodes`;
+/** `ton618-daemon pair --server <url>` (add `--pool` for a self-hosted VPS pool node). */
+export function resolvePairCommand(apiBaseUrl?: string, pool = false): string {
+  return `ton618-daemon pair --server ${resolveServerUrl(apiBaseUrl)}${pool ? " --pool" : ""}`;
 }

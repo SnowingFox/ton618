@@ -32,7 +32,7 @@ describe("machines-round client routes", () => {
     const { client, calls } = recordingClient(() => ({}));
     const cases: Array<[() => Promise<unknown>, Call]> = [
       [() => client.getMachinesConfig(), { method: "GET", path: "/api/machines/config", query: "" }],
-      [() => client.listMachines("p1"), { method: "GET", path: "/api/machines", query: "?projectId=p1" }],
+      [() => client.listMachines({ projectId: "p1" }), { method: "GET", path: "/api/machines", query: "?projectId=p1" }],
       [() => client.createMachine({ name: "a", start: false }), { method: "POST", path: "/api/machines", query: "", body: { name: "a", start: false } }],
       [() => client.getMachine("m/1"), { method: "GET", path: "/api/machines/m%2F1", query: "" }],
       [() => client.deleteMachine("m1"), { method: "DELETE", path: "/api/machines/m1", query: "" }],

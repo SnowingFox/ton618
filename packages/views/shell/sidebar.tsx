@@ -126,10 +126,10 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
     match: (p) => p.startsWith("/fleet"),
   },
   {
-    to: "/devboxes",
-    label: "Devboxes",
+    to: "/machines",
+    label: "Machines",
     icon: Server,
-    match: (p) => p.startsWith("/devboxes"),
+    match: (p) => p.startsWith("/machines"),
   },
   {
     to: "/projects",
@@ -832,9 +832,9 @@ function SidebarAccountFooter({
             <BarChart3 className="size-3.5" />
             Usage
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/devboxes")}>
+          <DropdownMenuItem onClick={() => go("/machines")}>
             <Server className="size-3.5" />
-            Devboxes
+            Machines
           </DropdownMenuItem>
           {updateStatus.state === "downloaded" ? (
             <DropdownMenuItem

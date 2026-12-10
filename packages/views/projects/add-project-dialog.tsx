@@ -40,7 +40,6 @@ import {
   DEVBOX_KIND_LABEL,
   getDevboxKind,
   getDevboxSubtitle,
-  isCloudDevbox,
 } from "../devboxes/devbox-utils";
 import {
   PHONE_SHEET,
@@ -133,13 +132,8 @@ function AddProjectForm({
   }, [fallbackTargetId, targetId]);
 
   const target = targets.find((t) => t.id === targetId);
-  const isCloud = isCloudDevbox(target);
 
   const [source, setSource] = React.useState<Source>("folder");
-  const [sourceTouched, setSourceTouched] = React.useState(false);
-  React.useEffect(() => {
-    if (!sourceTouched) setSource(isCloud ? "github" : "folder");
-  }, [isCloud, sourceTouched]);
 
   const [cwd, setCwd] = React.useState("");
   const [repo, setRepo] = React.useState<GitHubRepo | null>(null);
@@ -317,7 +311,6 @@ function AddProjectForm({
                   type="button"
                   onClick={() => {
                     setSource(opt.id);
-                    setSourceTouched(true);
                     setBranchTouched(false);
                   }}
                   className={cn(

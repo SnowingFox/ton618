@@ -34,7 +34,7 @@ export { ProjectsPage } from "./projects/projects-page";
 export { ProjectDetailPage } from "./projects/project-detail-page";
 export { ProjectHoverCard } from "./projects/project-hover-card";
 export { ProjectMonogram } from "./projects/project-ui";
-export { DevboxesPage } from "./devboxes/devboxes-page";
+export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
 export { UpdatesSettings } from "./settings/updates-settings";
 export { UpdateNotification } from "./updates/update-notification";

@@ -44,7 +44,6 @@ import type {
   FleetSummary,
   GatewayRelayStatus,
   BtwAnswer,
-  ProvisionCloudDevboxInput,
   RewindTurnResult,
   SteerReceipt,
   ThreadContextUsage,
@@ -94,6 +93,7 @@ import {
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
+export * from "./machines";
 
 type QueryOptionOverrides<
   TData,
@@ -1266,7 +1266,7 @@ export function useDeleteMcpServer() {
 
 // ==================== Jobs / Gateway / Usage / Captains ====================
 
-/** Background jobs (harness installs, cloud devboxes). Live-updated via /ws/events job.* frames. */
+/** Background jobs (harness installs). Live-updated via /ws/events job.* frames. */
 export function useJobs(
   options?: QueryOptionOverrides<BackgroundJob[], typeof queryKeys.jobs.all>,
 ) {
@@ -1291,20 +1291,6 @@ export function useInstallHarness() {
     { targetId: string; harness: HarnessId }
   >({
     mutationFn: ({ targetId, harness }) => api.installHarness(targetId, harness),
-    onSuccess: (job) => {
-      queryClient.setQueryData<BackgroundJob[]>(queryKeys.jobs.all, (prev) => {
-        const list = Array.isArray(prev) ? prev : [];
-        return [job, ...list.filter((item) => item.id !== job.id)];
-      });
-    },
-  });
-}
-
-export function useProvisionCloudDevbox() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<BackgroundJob, Error, ProvisionCloudDevboxInput | void>({
-    mutationFn: (input) => api.provisionCloudDevbox(input ?? {}),
     onSuccess: (job) => {
       queryClient.setQueryData<BackgroundJob[]>(queryKeys.jobs.all, (prev) => {
         const list = Array.isArray(prev) ? prev : [];

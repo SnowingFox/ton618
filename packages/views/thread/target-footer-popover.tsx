@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Cloud,
   Container,
   Copy,
   FileDiff,
@@ -13,10 +14,13 @@ import {
   GitBranch,
   Laptop,
   Server,
+  Sun,
 } from "lucide-react";
 import {
+  useMachine,
   useSetThreadWorktree,
   useTargetGit,
+  useWakeMachine,
   type ExecutionTarget,
   type Project,
   type Thread,
@@ -32,6 +36,11 @@ import {
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
+import {
+  isMachineAsleep,
+  machineStatusMeta,
+  resolveDisplayStatus,
+} from "../machines/machine-model";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats } from "./thread-metrics";
 
@@ -120,12 +129,19 @@ export function TargetFooterPopover({
   const [view, setView] = React.useState<"summary" | "branches">("summary");
   const [copiedPath, setCopiedPath] = React.useState(false);
   const setThreadWorktree = useSetThreadWorktree();
+  const wakeMachine = useWakeMachine();
+  // Cloud machine targets show the machine (name + Sleeping/Waking/Active), not the target.
+  const machineQuery = useMachine(target?.machineId);
+  const machine = machineQuery.data;
+  const machinePending = Boolean(target?.machineId) && machineQuery.isLoading;
 
   // Same cwd (and so the same cached query) as the thread page's git status.
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd || "";
+  // A sleeping machine has no node to answer git; the thread's own branch stands in.
+  const targetReachable = !target?.machineId || target.status === "online";
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
-    enabled: Boolean(thread?.targetId && effectiveCwd),
+    enabled: Boolean(thread?.targetId && effectiveCwd) && targetReachable,
   });
   // A plain folder has no branches or worktrees: never show "main" / "Worktree" for it.
   const isFolder = gitQuery.data?.isRepo === false;
@@ -133,7 +149,7 @@ export function TargetFooterPopover({
   // Until the thread, its target and (for the branch) git status are known, hold the
   // strip's space with a skeleton instead of popping in a beat later.
   const gitPending = gitQuery.isLoading && !gitQuery.data && !branch && !thread?.branch;
-  if (loading || !thread || gitPending) return <TargetFooterSkeleton />;
+  if (loading || !thread || gitPending || machinePending) return <TargetFooterSkeleton />;
   if (!target && !thread.branch && !thread.cwd) return null;
 
   const effectiveBranch = isFolder
@@ -141,14 +157,24 @@ export function TargetFooterPopover({
     : branch || gitQuery.data?.branch || thread?.branch || project?.defaultBranch;
   const isWorktree = !isFolder && Boolean(thread?.worktreePath);
   const folderName = effectiveCwd ? baseName(effectiveCwd) : "";
-  const targetName = target?.name ?? "Local Machine";
+  const targetName = machine?.name ?? target?.name ?? "Local Machine";
   const targetKind: ExecutionTarget["kind"] = target?.kind ?? "local";
-  const statusDotClass =
-    target?.status === "online" || !target
+  const machineMeta = machine ? machineStatusMeta(machine) : undefined;
+  const machineAsleep = machine ? isMachineAsleep(resolveDisplayStatus(machine)) : false;
+  const statusDotClass = machineMeta
+    ? machineMeta.dotClass
+    : target?.status === "online" || !target
       ? "bg-success"
       : target.status === "error"
         ? "bg-destructive"
         : "bg-muted-foreground-3";
+  const statusLabel = machineMeta?.label ?? target?.status ?? "online";
+  const kindIcon = (className: string) =>
+    machine ? (
+      <Cloud className={className} />
+    ) : (
+      <TargetKindIcon kind={targetKind} className={className} />
+    );
 
   const handleCopyPath = async () => {
     if (!effectiveCwd) return;
@@ -203,10 +229,15 @@ export function TargetFooterPopover({
           />
         }
       >
-        <TargetKindIcon kind={targetKind} className="size-3.5 shrink-0 text-muted-foreground-2" />
+        {kindIcon("size-3.5 shrink-0 text-muted-foreground-2")}
         <span className="max-w-[140px] truncate font-medium text-foreground/85">
           {targetName}
         </span>
+        {machineMeta && (
+          <span data-slot="footer-machine-status" className="shrink-0 text-muted-foreground-1">
+            {machineMeta.label}
+          </span>
+        )}
         {isFolder && folderName && (
           <>
             <span className="text-muted-foreground-3" aria-hidden="true">
@@ -239,7 +270,7 @@ export function TargetFooterPopover({
         )}
         <span
           className={cn("size-1.5 shrink-0 rounded-full", statusDotClass)}
-          aria-label={target?.status ?? "online"}
+          aria-label={statusLabel}
         />
         <ChevronUp
           className={cn(
@@ -294,16 +325,18 @@ export function TargetFooterPopover({
             </span>
             <span
               className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
-              title={target?.status ?? "online"}
+              title={statusLabel}
             />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground-2">
             <span>
-              {isFolder
-                ? "Folder (not a git repository)"
-                : isWorktree
-                  ? "Worktree"
-                  : targetKindLabel(targetKind)}
+              {machineMeta
+                ? `Cloud machine · ${machineMeta.label}`
+                : isFolder
+                  ? "Folder (not a git repository)"
+                  : isWorktree
+                    ? "Worktree"
+                    : targetKindLabel(targetKind)}
             </span>
             {effectiveBranch && (
               <>
@@ -327,6 +360,23 @@ export function TargetFooterPopover({
 
         {/* Action rows */}
         <div className="flex flex-col p-1.5">
+          {machine && machineAsleep && (
+            <button
+              type="button"
+              data-slot="footer-wake-machine"
+              disabled={wakeMachine.isPending}
+              onClick={() =>
+                wakeMachine.mutate(machine.id, {
+                  onSuccess: () => toast.success(`Waking ${machine.name}`),
+                  onError: (err) => toast.error(err.message),
+                })
+              }
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
+            >
+              <Sun className="size-3.5 shrink-0 text-muted-foreground-2" />
+              <span className="min-w-0 flex-1 truncate">Wake machine</span>
+            </button>
+          )}
           {!isFolder && (
             <button
               type="button"
@@ -400,12 +450,14 @@ export function TargetFooterPopover({
             type="button"
             onClick={() => {
               setOpen(false);
-              nav.push("/devboxes");
+              nav.push(machine ? `/machines/${machine.id}` : "/machines");
             }}
             className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
           >
             <Server className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span className="min-w-0 flex-1 truncate">Manage devboxes</span>
+            <span className="min-w-0 flex-1 truncate">
+              {machine ? "Machine details" : "Manage machines"}
+            </span>
           </button>
         </div>
         </>

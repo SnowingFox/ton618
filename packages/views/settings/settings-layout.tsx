@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Cpu,
   GitBranch,
+  KeyRound,
   Keyboard,
   Palette,
   Plug,
@@ -21,7 +22,8 @@ import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AppearanceSettings } from "./appearance-settings";
-import { DevboxesSettings, GitSettings } from "./devboxes-settings";
+import { ApiKeysSettings } from "./api-keys-settings";
+import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
 import { HarnessesSettings } from "./harnesses-settings";
@@ -45,8 +47,9 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   models: Sparkles,
   harnesses: Cpu,
   mcp: Plug,
-  devboxes: Server,
+  machines: Server,
   git: GitBranch,
+  "api-keys": KeyRound,
   usage: BarChart3,
   diagnostics: Activity,
   updates: ArrowDownCircle,
@@ -145,8 +148,10 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="models" element={<ModelsSettings />} />
       <Route path="harnesses" element={<HarnessesSettings />} />
       <Route path="mcp" element={<McpSettings />} />
-      <Route path="devboxes" element={<DevboxesSettings />} />
+      <Route path="machines" element={<MachinesSettings />} />
+      <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
       <Route path="git" element={<GitSettings />} />
+      <Route path="api-keys" element={<ApiKeysSettings />} />
       <Route path="usage" element={<UsageSettings />} />
       <Route path="diagnostics" element={<DiagnosticsSettings />} />
       <Route path="updates" element={<UpdatesSettings />} />

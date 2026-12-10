@@ -152,17 +152,17 @@ export const runDevicesCommand = async (
           }
           const pairing = await resolvePairing(client, ref);
           const name = optString(options.name) ?? (pairing.requestedName || pairing.hostname);
-          const device = await client.approvePairing(pairing.id, {
+          const approved = await client.approvePairing(pairing.id, {
             name,
             access: options.shared === true ? 'shared' : 'personal',
           });
           if (json) {
-            writeJson(runtime, device ?? { ok: true, pairingId: pairing.id, action: 'approve' });
+            writeJson(runtime, approved ?? { ok: true, pairingId: pairing.id, action: 'approve' });
             return 0;
           }
           writeLine(
             runtime,
-            `Approved ${pairing.hostname} (code ${pairing.code}) as "${device?.name ?? name}"${device?.nodeId ? ` node ${device.nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
+            `Approved ${pairing.hostname} (code ${pairing.code}) as "${name}"${approved?.nodeId ? ` node ${approved.nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
           );
           return 0;
         }

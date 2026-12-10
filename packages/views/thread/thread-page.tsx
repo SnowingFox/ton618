@@ -252,8 +252,10 @@ function ThreadPageContent(): React.JSX.Element {
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
 
+  // A sleeping cloud machine has no node to answer git until a turn wakes it.
+  const targetReachable = !target?.machineId || target.status === "online";
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
-    enabled: Boolean(thread?.targetId && effectiveCwd),
+    enabled: Boolean(thread?.targetId && effectiveCwd) && targetReachable,
   });
 
   // Sync composer state whenever switching to a different thread

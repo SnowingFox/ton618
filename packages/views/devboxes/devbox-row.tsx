@@ -1,11 +1,7 @@
 import * as React from "react";
 import {
-  ArrowRight,
-  Check,
-  Copy,
   MoreHorizontal,
   Play,
-  Plus,
   RefreshCw,
   RotateCw,
   Square,
@@ -16,10 +12,7 @@ import {
   useDeleteTarget,
   useDockerAction,
   useJobs,
-  useNodes,
-  usePlatform,
   useProbeTarget,
-  useTargets,
   useUpdateTarget,
   type ExecutionTarget,
 } from "@ton618/core";
@@ -31,11 +24,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   HarnessLogo,
+  Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
-  copyText,
   toast,
 } from "@ton618/ui";
 import {
@@ -43,18 +36,14 @@ import {
   HARNESS_ORDER,
   formatRelativeTimeAgo,
 } from "../common/format";
-import { TopBar } from "../shell/topbar";
-import { AddDevboxDialog, type AddDevboxStep } from "./add-devbox-dialog";
 import { DevboxKindIcon } from "./devbox-kind-icon";
-import { CloudDevboxCard } from "./cloud-devbox-card";
 import {
   DEVBOX_KIND_LABEL,
   getDevboxKind,
   getDevboxSubtitle,
-  isCloudDevbox,
-  resolveDaemonCommand,
   selectRecentJobs,
 } from "./devbox-utils";
+import { LineStrut } from "../machines/machine-status";
 import { JobProgressRow } from "./job-progress";
 
 function StatusDot({ status }: { status: ExecutionTarget["status"] }) {
@@ -75,191 +64,8 @@ function StatusDot({ status }: { status: ExecutionTarget["status"] }) {
   );
 }
 
-export function DevboxesPage(): React.JSX.Element {
-  const platform = usePlatform();
-  const nodesQuery = useNodes();
-  const targetsQuery = useTargets();
-  const jobsQuery = useJobs();
-
-  const [dialog, setDialog] = React.useState<{
-    open: boolean;
-    step: AddDevboxStep;
-  }>({ open: false, step: "cloud" });
-  const [copiedCmd, setCopiedCmd] = React.useState(false);
-
-  const nodes = nodesQuery.data ?? [];
-  const targets = targetsQuery.data ?? [];
-  const hasCloud = targets.some(isCloudDevbox);
-  const cloudJobRunning = (jobsQuery.data ?? []).some(
-    (job) => job.kind === "cloud_devbox" && job.status === "running",
-  );
-  const showCloudGuide = !hasCloud || cloudJobRunning;
-
-  const daemonCmd = resolveDaemonCommand(platform.wsBaseUrl);
-
-  const handleCopyDaemonCmd = async () => {
-    if (await copyText(daemonCmd)) {
-      setCopiedCmd(true);
-      toast.success("Copied daemon command");
-      window.setTimeout(() => setCopiedCmd(false), 1600);
-    }
-  };
-
-  const openDialog = (step: AddDevboxStep) => setDialog({ open: true, step });
-
-  return (
-    <div data-slot="devboxes-page" className="flex min-h-0 flex-1 flex-col">
-      <TopBar
-        title="Devboxes"
-        actions={
-          <Button size="sm" onClick={() => openDialog("cloud")}>
-            <Plus className="size-3.5" />
-            <span>Add devbox</span>
-          </Button>
-        }
-      />
-
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8">
-          {showCloudGuide && (
-            <section className="flex flex-col gap-2.5">
-              <div className="flex flex-col gap-0.5 px-0.5">
-                <h2 className="text-label font-medium text-foreground">
-                  Start with a cloud devbox
-                </h2>
-                <p className="text-caption text-muted-foreground-2">
-                  The fastest way to give agents a place to work. We host it,
-                  you just pick a repository.
-                </p>
-              </div>
-              <CloudDevboxCard />
-              <button
-                type="button"
-                onClick={() => openDialog("custom")}
-                className="inline-flex w-fit cursor-pointer items-center gap-1 px-0.5 text-caption text-muted-foreground-2 underline-offset-4 transition-colors hover:text-foreground hover:underline"
-              >
-                <span>Use your own devbox (SSH / Docker)</span>
-                <ArrowRight className="size-3" />
-              </button>
-            </section>
-          )}
-
-          <section className="flex flex-col gap-2.5">
-            <div className="flex items-end justify-between gap-3 px-0.5">
-              <div className="flex flex-col gap-0.5">
-                <h2 className="text-label font-medium text-foreground">
-                  Your devboxes
-                </h2>
-                <p className="text-caption text-muted-foreground-2">
-                  Where Claude Code, Codex and OpenCode run.
-                </p>
-              </div>
-              {!showCloudGuide && (
-                <button
-                  type="button"
-                  onClick={() => openDialog("custom")}
-                  className="cursor-pointer text-caption text-muted-foreground-2 underline-offset-4 transition-colors hover:text-foreground hover:underline"
-                >
-                  Use your own devbox
-                </button>
-              )}
-            </div>
-
-            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-              {targetsQuery.isLoading ? (
-                <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
-                  Loading devboxes…
-                </div>
-              ) : targets.length === 0 ? (
-                <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
-                  No devboxes yet.
-                </div>
-              ) : (
-                targets.map((target) => (
-                  <DevboxRow key={target.id} target={target} />
-                ))
-              )}
-            </div>
-          </section>
-
-          <section className="flex flex-col gap-2.5">
-            <div className="flex flex-col gap-0.5 px-0.5">
-              <h2 className="text-label font-medium text-foreground">Nodes</h2>
-              <p className="text-caption text-muted-foreground-2">
-                Machines running <code className="font-mono">ton618-daemon</code>.
-                Devboxes are reached through a node.
-              </p>
-            </div>
-            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-              {nodes.length === 0 ? (
-                <div className="px-4 py-6 text-caption text-muted-foreground-2">
-                  Waiting for the local node…
-                </div>
-              ) : (
-                nodes.map((node) => (
-                  <div
-                    key={node.id}
-                    className="flex items-center gap-3 px-4 py-3"
-                  >
-                    <span
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        node.status === "online"
-                          ? "bg-success"
-                          : node.status === "connecting"
-                            ? "animate-pulse bg-muted-foreground-2"
-                            : "bg-muted-foreground-3",
-                      )}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-label font-medium text-foreground">
-                        {node.name}
-                      </div>
-                      <div className="truncate font-mono text-micro text-muted-foreground-2">
-                        {node.hostname} · {node.os}/{node.arch}
-                        {node.version ? ` · v${node.version}` : ""}
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-caption text-muted-foreground-2">
-                      {node.embedded ? "Embedded" : "Daemon"} ·{" "}
-                      {node.status === "online" ? "Online" : node.status}
-                    </span>
-                  </div>
-                ))
-              )}
-              <button
-                type="button"
-                onClick={() => void handleCopyDaemonCmd()}
-                className="group flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-row-hover"
-              >
-                <span className="shrink-0 text-caption text-muted-foreground-2">
-                  Connect another machine
-                </span>
-                <code className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground-1 group-hover:text-foreground">
-                  {daemonCmd}
-                </code>
-                {copiedCmd ? (
-                  <Check className="size-3.5 shrink-0 text-muted-foreground-1" />
-                ) : (
-                  <Copy className="size-3.5 shrink-0 text-muted-foreground-2 group-hover:text-foreground" />
-                )}
-              </button>
-            </div>
-          </section>
-        </div>
-      </div>
-
-      <AddDevboxDialog
-        open={dialog.open}
-        initialStep={dialog.step}
-        onOpenChange={(open) => setDialog((prev) => ({ ...prev, open }))}
-        defaultNodeId={nodes[0]?.id}
-      />
-    </div>
-  );
-}
-
-function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.Element {
+/** An always-on devbox (this computer, SSH host or Docker container) with its harnesses. */
+export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.Element {
   const probeTarget = useProbeTarget();
   const deleteTarget = useDeleteTarget();
   const updateTarget = useUpdateTarget();
@@ -297,7 +103,7 @@ function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.Element {
     );
 
   return (
-    <div className="flex flex-col gap-2.5 px-4 py-3">
+    <div data-slot="devbox-row" className="flex flex-col gap-2.5 px-4 py-3">
       <div className="flex items-center gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
           <DevboxKindIcon kind={kind} className="size-4" />
@@ -451,6 +257,35 @@ function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.Element {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Same footprint as `DevboxRow`. */
+export function DevboxRowSkeleton(): React.JSX.Element {
+  return (
+    <div data-slot="devbox-row-skeleton" className="flex items-center gap-3 px-4 py-3" aria-hidden="true">
+      <Skeleton className="size-8 shrink-0 rounded-md" />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center">
+          <LineStrut className="text-label" />
+          <Skeleton className="h-3.5 w-32 rounded-[3px]" />
+        </div>
+        <div className="flex items-center">
+          <LineStrut className="font-mono text-micro" />
+          <Skeleton className="h-3 w-44 rounded-[3px]" />
+        </div>
+      </div>
+      <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        <Skeleton className="size-6 rounded-md" />
+        <Skeleton className="size-6 rounded-md" />
+        <Skeleton className="size-6 rounded-md" />
+      </div>
+      <Skeleton className="hidden h-3 w-16 rounded-[3px] md:block" />
+      <div className="flex shrink-0 items-center">
+        <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
+        <Skeleton className="size-[var(--button-height-xs)] rounded-md" />
+      </div>
     </div>
   );
 }
