@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Ton618ApiClient } from '@ton618/core/api';
+import { defaultConfirm } from './cli/confirm';
 import { SilentError } from './errors';
 
 export const DEFAULT_API_URL = 'http://127.0.0.1:8618';
@@ -60,6 +61,8 @@ export type TonCommandRuntime = {
   resolveCaptainId: (options?: GlobalCliOptions) => string | undefined;
   /** Local git runner (`ton worktree current` outside a thread). Stubbed in tests. */
   runGit: RunGit;
+  /** Yes/no TTY prompt for destructive actions (only called when prompting is allowed). Stubbed in tests. */
+  confirm: (message: string) => Promise<boolean>;
 };
 
 export type TonCommandRuntimeOverrides = Partial<
@@ -183,6 +186,7 @@ export const createTonCommandRuntime = (
     resolveApiUrl,
     resolveCaptainId,
     runGit: overrides.runGit ?? defaultRunGit,
+    confirm: overrides.confirm ?? defaultConfirm,
   };
 };
 
