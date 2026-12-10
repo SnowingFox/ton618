@@ -697,7 +697,7 @@ export function QuestionTray({
       <div key={review ? "review" : `q:${step}`} className="glass-rise-in flex flex-col gap-2.5 pt-2">
         {question && (
           <div className="flex flex-col gap-0.5 px-0.5">
-            <p className="text-[14px] leading-snug font-medium break-words text-foreground">
+            <p className="text-[13.5px] leading-snug font-medium break-words text-foreground">
               {question.prompt}
             </p>
             {question.multiSelect && !freeText && (
@@ -706,7 +706,7 @@ export function QuestionTray({
           </div>
         )}
         {review && (
-          <p className="px-0.5 text-[14px] leading-snug font-medium text-foreground">Review your answers</p>
+          <p className="px-0.5 text-[13.5px] leading-snug font-medium text-foreground">Review your answers</p>
         )}
         {question &&
           (hasPreview && wide ? (
