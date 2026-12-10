@@ -355,3 +355,17 @@ describe("groupSidebarThreads", () => {
     ]);
   });
 });
+
+describe("No Project group", () => {
+  test("is a flat list without branch sections", () => {
+    const threads = [
+      makeThread({ id: "a", title: "a", projectId: undefined, branch: "main", lastActivityAt: "2026-12-10T10:00:00Z" }),
+      makeThread({ id: "b", title: "b", projectId: undefined, branch: "feat/x", lastActivityAt: "2026-12-10T11:00:00Z" }),
+    ];
+    const group = groupSidebarThreads(threads, []).groups[0]!;
+    expect(group.isNoProject).toBe(true);
+    expect(group.branches).toHaveLength(1);
+    expect(group.branches[0]!.branch).toBeNull();
+    expect(group.branches[0]!.threads.map((t) => t.id)).toEqual(["b", "a"]);
+  });
+});

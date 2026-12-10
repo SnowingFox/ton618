@@ -162,7 +162,8 @@ export function groupThreadsByBranch(
  *   creation time. They never reorder on thread activity.
  * - Inside a project, threads are grouped by branch in a stable order (default branch first,
  *   then by creation); threads within a branch are ordered by most recent activity.
- * - Threads without a matching active project fall into a trailing "No Project" group.
+ * - Threads without a matching active project fall into a trailing, flat "No Project" group
+ *   (no branch split).
  */
 export function groupSidebarThreads(
   threads: readonly Thread[],
@@ -235,7 +236,20 @@ export function groupSidebarThreads(
       project: bucket.project,
       isNoProject: bucket.project === null,
       threads: sortedThreads,
-      branches: groupThreadsByBranch(sortedThreads, bucket.project?.defaultBranch),
+      // "No Project" is a flat list: its threads come from unrelated folders, so a
+      // branch split there only adds noise.
+      branches: bucket.project
+        ? groupThreadsByBranch(sortedThreads, bucket.project.defaultBranch)
+        : [
+            {
+              key: "folder",
+              branch: null,
+              inWorktree: false,
+              threads: sortedThreads,
+              latestActivityMs,
+              firstCreatedMs: 0,
+            },
+          ],
       latestActivityMs,
       workingCount,
       needsYouCount,
