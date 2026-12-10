@@ -131,12 +131,15 @@ export function useTaskElapsed(
 /** Compact `3 files +120 −8 · 45.2k tok · +1 subagent` stats, monospace digits. */
 export function SubagentStatsInline({
   stats,
+  trailingSeparator = false,
   className,
 }: {
   stats: SubagentTaskStats | undefined
+  /** Append a "·" that is hidden together with the stats (so nothing dangles). */
+  trailingSeparator?: boolean
   className?: string
 }): React.JSX.Element | null {
-  if (!stats) return null
+  if (!stats || !hasAnyStat(stats)) return null
   const parts: React.ReactNode[] = []
   if (stats.files && stats.files > 0) {
     parts.push(
@@ -154,7 +157,13 @@ export function SubagentStatsInline({
     )
   }
   if (stats.tokens && stats.tokens > 0) {
-    parts.push(<span key="tokens">{formatCompactTokens(stats.tokens)} tok</span>)
+    // Fixed-width number slot so live token updates never nudge the row
+    parts.push(
+      <span key="tokens" data-slot="subagent-stats-tokens" className="inline-flex items-baseline gap-1">
+        <span className="inline-block min-w-[5ch] text-right">{formatCompactTokens(stats.tokens)}</span>
+        <span>tok</span>
+      </span>
+    )
   }
   if (stats.children && stats.children > 0) {
     parts.push(
@@ -163,7 +172,6 @@ export function SubagentStatsInline({
       </span>
     )
   }
-  if (parts.length === 0) return null
   return (
     <span
       data-slot="subagent-stats"
@@ -175,6 +183,7 @@ export function SubagentStatsInline({
           {part}
         </React.Fragment>
       ))}
+      {trailingSeparator && <span aria-hidden="true">·</span>}
     </span>
   )
 }
@@ -219,15 +228,25 @@ export function SubagentTaskCard({
       </span>
 
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate text-[12.5px] leading-[18px] font-medium text-foreground">
+        {/* Title wins: meta parts that don't fit wrap onto a clipped second
+            line (model drops first, then the subagent type), so the title only
+            truncates once both are gone. */}
+        <span
+          data-slot="subagent-title-line"
+          className="flex h-[18px] min-w-0 flex-wrap items-baseline gap-x-1.5 overflow-hidden"
+        >
+          <span className="max-w-full min-w-0 truncate text-[12.5px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
-          {meta.length > 0 && (
-            <span className="min-w-0 shrink truncate text-[12px] leading-[18px] text-muted-foreground-3">
-              {meta.join(" · ")}
+          {meta.map((part, index) => (
+            <span
+              key={part}
+              className="shrink-0 whitespace-nowrap text-[12px] leading-[18px] text-muted-foreground-3"
+            >
+              {index > 0 && <span aria-hidden="true">· </span>}
+              {part}
             </span>
-          )}
+          ))}
         </span>
 
         <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px] leading-[18px]">
@@ -262,17 +281,12 @@ export function SubagentTaskCard({
       </span>
 
       <span className="flex h-[18px] shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-2 tabular-nums">
-        <SubagentStatsInline stats={stats} className="hidden @[380px]/subagent-card:inline-flex" />
-        {elapsedMs !== undefined && (
-          <>
-            {stats && hasAnyStat(stats) && (
-              <span aria-hidden="true" className="hidden @[380px]/subagent-card:inline">
-                ·
-              </span>
-            )}
-            <DurationRoll ms={elapsedMs} align="end" />
-          </>
-        )}
+        <SubagentStatsInline
+          stats={stats}
+          trailingSeparator={elapsedMs !== undefined}
+          className="hidden @[420px]/subagent-card:inline-flex"
+        />
+        {elapsedMs !== undefined && <DurationRoll ms={elapsedMs} align="end" />}
         {onClick && (
           <ChevronRight
             aria-hidden="true"
