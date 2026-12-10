@@ -5,6 +5,15 @@ import type {
   PlanDecision,
   QuestionAnswers,
 } from "../protocol/blocks";
+import type {
+  Connector,
+  ConnectorReplyResult,
+  ConnectorTestResult,
+  CreateConnectorInput,
+  ExternalConversation,
+  ListExternalConversationsParams,
+  UpdateConnectorInput,
+} from "../protocol/connectors";
 import type { ModelCatalogEntry, ModelRouteKind, QuotaStatus } from "../protocol/models";
 import type {
   BackgroundJob,
@@ -1264,5 +1273,68 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/mcp-servers/${enc(id)}`, {
       method: "DELETE",
     });
+  }
+
+  // Connectors (Lark, GitHub) routing external conversations into bots
+  async listConnectors(signal?: AbortSignal): Promise<Connector[]> {
+    const data = await this.request<unknown>("/api/connectors", { signal });
+    return asArray<Connector>(data);
+  }
+
+  getConnector(id: string, signal?: AbortSignal): Promise<Connector> {
+    return this.request<Connector>(`/api/connectors/${enc(id)}`, { signal });
+  }
+
+  createConnector(input: CreateConnectorInput): Promise<Connector> {
+    return this.request<Connector>("/api/connectors", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateConnector(id: string, patch: UpdateConnectorInput): Promise<Connector> {
+    return this.request<Connector>(`/api/connectors/${enc(id)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  deleteConnector(id: string): Promise<void> {
+    return this.request<void>(`/api/connectors/${enc(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  testConnector(id: string): Promise<ConnectorTestResult> {
+    return this.request<ConnectorTestResult>(
+      `/api/connectors/${enc(id)}/test`,
+      { method: "POST" },
+    );
+  }
+
+  async listExternalConversations(
+    params: ListExternalConversationsParams = {},
+    signal?: AbortSignal,
+  ): Promise<ExternalConversation[]> {
+    const data = await this.request<unknown>("/api/connectors/conversations", {
+      query: {
+        connectorId: params.connectorId,
+        botId: params.botId,
+        limit: params.limit,
+      },
+      signal,
+    });
+    return asArray<ExternalConversation>(data);
+  }
+
+  /** Send a reply into an external conversation (Lark chat, GitHub issue/PR) through its connector. */
+  replyExternalConversation(
+    conversationId: string,
+    text: string,
+  ): Promise<ConnectorReplyResult> {
+    return this.request<ConnectorReplyResult>(
+      `/api/connectors/conversations/${enc(conversationId)}/reply`,
+      { method: "POST", body: { text } },
+    );
   }
 }

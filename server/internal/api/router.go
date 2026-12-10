@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -51,6 +52,8 @@ type Server struct {
 
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
+
+	connectors *connectors.Manager
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -64,6 +67,7 @@ type Dependencies struct {
 	WarmPool    *harness.WarmSessionPool
 	Jobs        *jobs.Manager
 	Gateway     *gateway.Relay
+	Connectors  *connectors.Manager
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -82,6 +86,7 @@ func NewServer(deps Dependencies) *Server {
 		workspaceID: db.DefaultWorkspaceID,
 		userID:      db.DefaultUserID,
 		ctxCache:    make(map[string]contextCacheEntry),
+		connectors:  deps.Connectors,
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
@@ -326,6 +331,16 @@ func (s *Server) Router() http.Handler {
 		api.Get("/mcp-servers", s.handleListMCPServers)
 		api.Post("/mcp-servers", s.handleCreateMCPServer)
 		api.Delete("/mcp-servers/{id}", s.handleDeleteMCPServer)
+
+		// Connectors (Lark, GitHub) routing external conversations into bots
+		api.Get("/connectors", s.handleListConnectors)
+		api.Post("/connectors", s.handleCreateConnector)
+		api.Get("/connectors/conversations", s.handleListExternalConversations)
+		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
+		api.Get("/connectors/{id}", s.handleGetConnector)
+		api.Patch("/connectors/{id}", s.handleUpdateConnector)
+		api.Delete("/connectors/{id}", s.handleDeleteConnector)
+		api.Post("/connectors/{id}/test", s.handleTestConnector)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).

@@ -1,7 +1,9 @@
 import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
+import { registerAgentContextCommand } from './agent-context';
 import { registerBotCommand } from './bot';
 import { registerCaptainsCommand } from './captains';
+import { registerConnectorsCommand } from './connectors';
 import { registerFleetCommand } from './fleet';
 import { registerHelpCommand } from './help';
 import { registerJobsCommand } from './jobs';
@@ -34,4 +36,6 @@ export const registerCoreCommands = (
   registerProjectsCommand(cli, runtime);
   registerNodesCommands(cli, runtime);
   registerTelemetryCommands(cli, runtime);
+  registerConnectorsCommand(cli, runtime);
+  registerAgentContextCommand(cli, runtime);
 };
