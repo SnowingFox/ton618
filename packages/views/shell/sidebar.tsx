@@ -194,13 +194,15 @@ function SidebarThreadRow({
 
       <div className="relative flex h-full w-[52px] shrink-0 items-center justify-end">
         {/* At rest: status glyph + relative time */}
-        <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-focus-within/thread-row:opacity-0 group-hover/thread-row:opacity-0">
+        <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/thread-row:opacity-0 group-has-[:focus-visible]/thread-row:opacity-0">
           {statusGlyph}
           {formatRelativeTime(thread.lastActivityAt)}
         </span>
 
-        {/* Hover / focus: actions in the same slot */}
-        <div className="absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/thread-row:opacity-100 group-hover/thread-row:opacity-100">
+        {/* Hover / keyboard focus only: actions overlap the time in the same slot.
+            Mouse focus left on the active row's link must not pin them visible,
+            so this keys off :focus-visible instead of focus-within. */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100">
           <button
             type="button"
             onClick={(e) => {

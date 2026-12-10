@@ -161,7 +161,7 @@ export function CaptainRow({
                 {name}
               </span>
               {/* Fixed slot shared with the hover actions (absolute, top-right) */}
-              <span className="w-[44px] shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-focus-within/captain:opacity-0 group-hover/captain:opacity-0">
+              <span className="w-[44px] shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/captain:opacity-0 group-has-[:focus-visible]/captain:opacity-0">
                 {formatRelativeTime(captain.lastActivityAt)}
               </span>
             </span>
@@ -177,7 +177,7 @@ export function CaptainRow({
         </AppLink>
 
         {/* Hover actions */}
-        <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 opacity-0 transition-opacity duration-100 group-focus-within/captain:opacity-100 group-hover/captain:opacity-100">
+        <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
           {canExpand && (
             <button
               type="button"
