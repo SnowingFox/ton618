@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/api"
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -21,6 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
@@ -95,6 +97,8 @@ func main() {
 		provider.NewCodexSource(),
 		provider.NewOpenCodeSource(),
 		provider.NewBYOKSource(store, db.DefaultWorkspaceID),
+		// W4: official gateway models (official/<id>), billed to workspace credits.
+		provider.NewOfficialSource(cfg.OfficialUpstream()),
 	)
 
 	warmPool := harness.NewWarmSessionPool(harness.DefaultWarmIdleTTL)
@@ -183,7 +187,37 @@ func main() {
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
 	credentialBroker.RegisterConnector(grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, "")))
 
+	// W4: auth (API keys, node tokens, turn tokens; loopback = local owner in local mode),
+	// daemon registration auth, and the metered model gateway (/gateway/official,
+	// /gateway/r/{routeId}). kv backs rate limits and turn tokens (Redis when configured).
+	kvStore, kvWarn := kv.Open(bootCtx, cfg.RedisURL)
+	if kvWarn != "" {
+		logger.Printf("warning: %s", kvWarn)
+	}
+	defer kvStore.Close()
+	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink})
+	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
+	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
 	var apiServer *api.Server
+	modelGateway := gateway.NewModelGateway(gateway.ModelGatewayConfig{
+		UpstreamURL: officialUpstreamURL,
+		UpstreamKey: officialUpstreamKey,
+		Auth:        authSvc,
+		Limiter:     auth.NewRateLimiter(kvStore),
+		Billing:     billingLedger,
+		Telemetry:   telemetryRT.Sink,
+		Relay:       gatewayRelay,
+		Routes: func(ctx context.Context, workspaceID, routeID, modelKey string) (gateway.RouteTarget, error) {
+			if apiServer == nil {
+				return gateway.RouteTarget{}, errors.New("server is starting")
+			}
+			info := apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
+			return gateway.RouteTarget{Kind: info.RouteKind, BaseURL: info.Meta.BaseURL, APIKey: info.Meta.APIKey,
+				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI}, nil
+		},
+	})
+	go modelGateway.Warm(context.Background())
+
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
 		if apiServer == nil {
 			return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription}
@@ -206,6 +240,7 @@ func main() {
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
+	coordinator.SetTurnTokenIssuer(authSvc) // W4
 	realtimeHub.SetActions(coordinator)
 
 	apiServer = api.NewServer(api.Dependencies{
@@ -225,6 +260,10 @@ func main() {
 		// W6:
 		Telemetry:      telemetryRT.Sink,
 		TelemetryQuery: telemetryRT.Query,
+		// W4:
+		Auth:         authSvc,
+		KV:           kvStore,
+		ModelGateway: modelGateway,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →

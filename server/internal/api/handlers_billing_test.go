@@ -248,8 +248,8 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 		t.Fatalf("delete again: %d", rec.Code)
 	}
 
-	// Without the auth middleware the caller is anonymous: the local owner in local mode,
-	// refused in jwt mode.
+	// With no authenticator wired the caller is the local owner in local mode and anonymous
+	// in jwt mode, which the auth middleware refuses (401).
 	local := NewServer(Dependencies{Config: cfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
 	rec = httptest.NewRecorder()
 	local.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
@@ -261,7 +261,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	remote := NewServer(Dependencies{Config: jwtCfg, DB: store, Ledger: ledger, GrantStore: gstore}).Router()
 	rec = httptest.NewRecorder()
 	remote.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/billing/topup", strings.NewReader(`{"amountMicros":1000}`)))
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous jwt top-up: %d", rec.Code)
 	}
 
