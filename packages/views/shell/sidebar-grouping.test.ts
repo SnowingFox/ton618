@@ -274,10 +274,44 @@ describe("groupSidebarThreads", () => {
       [ton618],
     );
     const branches = result.groups[0]!.branches;
-    expect(branches.map((b) => b.branch)).toEqual([null, "feat/x", "main"]);
-    expect(branches[1]!.inWorktree).toBe(true);
-    expect(branches[2]!.inWorktree).toBe(false);
-    expect(branches[2]!.threads.map((t) => t.id)).toEqual(["m2", "m1"]);
+    // main is the default branch: it stays first even though feat/x is more recent.
+    expect(branches.map((b) => b.branch)).toEqual([null, "main", "feat/x"]);
+    expect(branches[2]!.inWorktree).toBe(true);
+    expect(branches[1]!.inWorktree).toBe(false);
+    expect(branches[1]!.threads.map((t) => t.id)).toEqual(["m2", "m1"]);
+  });
+
+  test("branch groups keep a stable order when a thread becomes active", () => {
+    const mk = (id: string, branch: string, created: string, activity: string) =>
+      makeThread({ id, title: id, projectId: ton618.id, branch, createdAt: created, lastActivityAt: activity });
+    const before = [
+      mk("a", "feat/a", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z"),
+      mk("b", "feat/b", "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"),
+      mk("m", "main", "2026-12-05T00:00:00Z", "2026-12-05T00:00:00Z"),
+      mk("z", "zzz", "2026-12-03T00:00:00Z", "2026-12-03T00:00:00Z"),
+    ];
+    const order = (threads: Thread[]) =>
+      groupSidebarThreads(threads, [ton618]).groups[0]!.branches.map((b) => b.branch);
+    // default first, then by first-thread creation, ties by name.
+    expect(order(before)).toEqual(["main", "feat/a", "feat/b", "zzz"]);
+    // feat/b becomes active (latest activity by far): order is unchanged.
+    const after = before.map((t) =>
+      t.id === "b" ? { ...t, status: "running" as const, lastActivityAt: "2026-12-10T12:00:00Z" } : t,
+    );
+    expect(order(after)).toEqual(["main", "feat/a", "feat/b", "zzz"]);
+  });
+
+  test("the project's defaultBranch ranks first; without one, main then master", () => {
+    const mk = (id: string, branch: string, created: string) =>
+      makeThread({ id, title: id, branch, createdAt: created, lastActivityAt: created });
+    const threads = [
+      mk("1", "feat/x", "2026-12-01T00:00:00Z"),
+      mk("2", "master", "2026-12-02T00:00:00Z"),
+      mk("3", "develop", "2026-12-03T00:00:00Z"),
+      mk("4", "main", "2026-12-04T00:00:00Z"),
+    ];
+    expect(groupThreadsByBranch(threads).map((b) => b.branch)).toEqual(["main", "master", "feat/x", "develop"]);
+    expect(groupThreadsByBranch(threads, "develop").map((b) => b.branch)).toEqual(["develop", "feat/x", "master", "main"]);
   });
 
   test("groupThreadsByBranch treats blank branch as no branch", () => {
