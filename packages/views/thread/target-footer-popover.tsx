@@ -5,12 +5,18 @@ import {
   Container,
   Copy,
   FileDiff,
+  Folder,
   FolderGit2,
   GitBranch,
   Laptop,
   Server,
 } from "lucide-react";
-import type { ExecutionTarget, Project, Thread } from "@ton618/core";
+import {
+  useTargetGit,
+  type ExecutionTarget,
+  type Project,
+  type Thread,
+} from "@ton618/core";
 import {
   Popover,
   PopoverContent,
@@ -22,6 +28,12 @@ import {
 import { compactPath } from "../common/format";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats } from "./thread-metrics";
+
+function baseName(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  const idx = trimmed.lastIndexOf("/");
+  return idx >= 0 ? trimmed.slice(idx + 1) || trimmed : trimmed;
+}
 
 function TargetKindIcon({
   kind,
@@ -79,11 +91,22 @@ export function TargetFooterPopover({
   const [open, setOpen] = React.useState(false);
   const [copiedPath, setCopiedPath] = React.useState(false);
 
+  // Same cwd (and so the same cached query) as the thread page's git status.
+  const effectiveCwd =
+    thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd || "";
+  const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
+    enabled: Boolean(thread?.targetId && effectiveCwd),
+  });
+  // A plain folder has no branches or worktrees: never show "main" / "Worktree" for it.
+  const isFolder = gitQuery.data?.isRepo === false;
+
   if (!target && !thread?.branch && !thread?.cwd) return null;
 
-  const effectiveCwd = thread?.worktreePath || thread?.cwd || target?.defaultCwd || "";
-  const effectiveBranch = branch || thread?.branch || project?.defaultBranch;
-  const isWorktree = Boolean(thread?.worktreePath);
+  const effectiveBranch = isFolder
+    ? undefined
+    : branch || gitQuery.data?.branch || thread?.branch || project?.defaultBranch;
+  const isWorktree = !isFolder && Boolean(thread?.worktreePath);
+  const folderName = effectiveCwd ? baseName(effectiveCwd) : "";
   const targetName = target?.name ?? "Local Machine";
   const targetKind: ExecutionTarget["kind"] = target?.kind ?? "local";
   const statusDotClass =
@@ -117,6 +140,20 @@ export function TargetFooterPopover({
         <span className="max-w-[140px] truncate font-medium text-foreground/85">
           {targetName}
         </span>
+        {isFolder && folderName && (
+          <>
+            <span className="text-muted-foreground-3" aria-hidden="true">
+              ·
+            </span>
+            <span
+              data-slot="footer-folder"
+              className="inline-flex max-w-[160px] items-center gap-1 truncate text-muted-foreground-1"
+            >
+              <Folder className="size-3 shrink-0 text-muted-foreground-3" />
+              <span className="truncate">Folder · {folderName}</span>
+            </span>
+          </>
+        )}
         {(isWorktree || effectiveBranch) && (
           <>
             <span className="text-muted-foreground-3" aria-hidden="true">
@@ -163,7 +200,13 @@ export function TargetFooterPopover({
             />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground-2">
-            <span>{isWorktree ? "Worktree" : targetKindLabel(targetKind)}</span>
+            <span>
+              {isFolder
+                ? "Folder (not a git repository)"
+                : isWorktree
+                  ? "Worktree"
+                  : targetKindLabel(targetKind)}
+            </span>
             {effectiveBranch && (
               <>
                 <span aria-hidden="true">·</span>

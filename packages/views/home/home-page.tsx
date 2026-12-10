@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Container,
+  Folder,
   FolderGit2,
   GitBranch,
   GitFork,
@@ -158,11 +159,17 @@ export function HomePage(): React.JSX.Element {
     enabled: Boolean(activeTarget?.id && effectiveCwd),
   });
 
-  const currentBranch =
-    selectedBranch ||
-    gitQuery.data?.branch ||
-    selectedProject?.defaultBranch ||
-    "main";
+  // Plain folders (no git) get no branch and no worktree option at all.
+  const isFolder = gitQuery.data?.isRepo === false;
+  const folderName = effectiveCwd
+    ? effectiveCwd.replace(/\/+$/, "").split("/").pop() || effectiveCwd
+    : "";
+  const currentBranch = isFolder
+    ? ""
+    : selectedBranch ||
+      gitQuery.data?.branch ||
+      selectedProject?.defaultBranch ||
+      "main";
 
   const handleSelectProject = (project: Project | null) => {
     if (!project) {
@@ -219,7 +226,7 @@ export function HomePage(): React.JSX.Element {
         targetId: activeTarget.id,
         cwd: effectiveCwd || undefined,
         branch: currentBranch || undefined,
-        createWorktree,
+        createWorktree: createWorktree && !isFolder,
         harness,
         modelKey: resolvedModel?.key || modelKey || "claude-sonnet-4-5",
         routeId: resolvedModel?.routeId || routeId || "default",
@@ -412,6 +419,16 @@ export function HomePage(): React.JSX.Element {
 
             {/* Right-aligned RepoBranchSelect + Worktree Toggle */}
             <div className="ml-auto flex items-center gap-1">
+              {isFolder ? (
+                <span
+                  data-slot="branch-select"
+                  title={`${effectiveCwd} is not a git repository`}
+                  className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-micro font-medium text-muted-foreground-1"
+                >
+                  <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <span className="truncate">Folder · {folderName}</span>
+                </span>
+              ) : (
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -474,6 +491,7 @@ export function HomePage(): React.JSX.Element {
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
+              )}
             </div>
           </div>
 
