@@ -235,6 +235,8 @@ export interface TurnSteeredEvent {
   steerText?: string;
   /** Id returned by POST /steer; lets the client match its queued row. */
   steerId?: string;
+  /** All steer IDs coalesced into this combined message (when multiple were queued). */
+  mergedSteerIds?: string[];
   attachments?: TurnAttachment[];
   ts?: string;
 }

@@ -282,8 +282,9 @@ type ChatBlock struct {
 	Answers    QuestionAnswers `json:"answers,omitempty"`
 
 	// steer
-	SteerID     string           `json:"steerId,omitempty"`
-	Text        string           `json:"text,omitempty"`
+	SteerID        string           `json:"steerId,omitempty"`
+	MergedSteerIDs []string         `json:"mergedSteerIds,omitempty"`
+	Text           string           `json:"text,omitempty"`
 	SteerText   string           `json:"steerText,omitempty"`
 	Attachments []TurnAttachment `json:"attachments,omitempty"`
 
@@ -342,9 +343,10 @@ type StreamEvent struct {
 	Feedback string `json:"feedback,omitempty"`
 
 	// turn_steered / steer_cancelled
-	Text        string           `json:"text,omitempty"`
-	SteerText   string           `json:"steerText,omitempty"`
-	SteerID     string           `json:"steerId,omitempty"`
+	Text           string           `json:"text,omitempty"`
+	SteerText      string           `json:"steerText,omitempty"`
+	SteerID        string           `json:"steerId,omitempty"`
+	MergedSteerIDs []string         `json:"mergedSteerIds,omitempty"`
 	Attachments []TurnAttachment `json:"attachments,omitempty"`
 	TS          string           `json:"ts,omitempty"`
 

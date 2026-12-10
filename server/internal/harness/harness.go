@@ -162,6 +162,14 @@ type SteerableTurn interface {
 	CancelSteer(ctx context.Context, steerID string) error
 }
 
+// InterruptibleTurn is optionally implemented by an ActiveTurn that can interrupt the main
+// agent's current generation without killing running background subagents or shells (like
+// Claude Code's `interrupt` control_request). Returns keptAlive=true when background work
+// continues running in the same process.
+type InterruptibleTurn interface {
+	InterruptMain(ctx context.Context) (keptAlive bool, err error)
+}
+
 // TaskStopper is optionally implemented by an ActiveTurn that supports stopping an individual background task.
 type TaskStopper interface {
 	StopTask(ctx context.Context, taskID string) error

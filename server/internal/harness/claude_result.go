@@ -123,6 +123,7 @@ func (t *claudeActiveTurn) handleResult(
 
 	type consumedSteer struct {
 		id          string
+		mergedIDs   []string
 		text        string
 		attachments []protocol.TurnAttachment
 	}
@@ -133,8 +134,16 @@ func (t *claudeActiveTurn) handleResult(
 			if st, ok := t.pendingSteers[uid]; ok && !st.cancelled {
 				if !st.consumed {
 					st.consumed = true
+					var mids []string
+					if len(st.mergedIDs) > 1 {
+						mids = append([]string(nil), st.mergedIDs...)
+					}
+					if t.lastPendingSteerID == st.steerID {
+						t.lastPendingSteerID = ""
+					}
 					newlyConsumed = append(newlyConsumed, consumedSteer{
 						id:          st.steerID,
+						mergedIDs:   mids,
 						text:        st.text,
 						attachments: st.attachments,
 					})
@@ -165,6 +174,15 @@ func (t *claudeActiveTurn) handleResult(
 		}
 		t.outcomeUsage = usage
 	}
+	if isError && hasActiveTasks && t.mainInterrupted.Swap(false) {
+		// Stopping the main turn while background subagents run emits an interrupted
+		// intermediate result: keep the process, stdin, and subagents alive.
+		isError = false
+	} else if !isError {
+		t.mainInterrupted.Store(false)
+		t.errCode = ""
+		t.errMessage = ""
+	}
 	if isError {
 		t.errCode = firstNonEmpty(subtype, "claude_error")
 		switch {
@@ -180,13 +198,14 @@ func (t *claudeActiveTurn) handleResult(
 
 	for _, item := range newlyConsumed {
 		t.cb.emit(protocol.StreamEvent{
-			Type:        "turn_steered",
-			TurnID:      t.req.TurnID,
-			SteerID:     item.id,
-			Text:        item.text,
-			SteerText:   item.text,
-			Attachments: item.attachments,
-			TS:          nowRFC3339(),
+			Type:           "turn_steered",
+			TurnID:         t.req.TurnID,
+			SteerID:        item.id,
+			MergedSteerIDs: item.mergedIDs,
+			Text:           item.text,
+			SteerText:      item.text,
+			Attachments:    item.attachments,
+			TS:             nowRFC3339(),
 		})
 	}
 
