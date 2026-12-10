@@ -80,7 +80,17 @@ func newSDKLarkAPI(cfg protocol.LarkConnectorConfig) LarkAPI {
 func (a *sdkLarkAPI) BotInfo(ctx context.Context) (LarkBot, error) {
 	resp, err := a.client.Get(ctx, "/open-apis/bot/v3/info", nil, larkcore.AccessTokenTypeTenant)
 	if err != nil {
-		return LarkBot{}, err
+		// Errors from fetching the tenant access token mean the app id/secret pair is wrong.
+		var cePtr *larkcore.CodeError
+		var ceVal larkcore.CodeError
+		switch {
+		case errors.As(err, &cePtr):
+			ceVal = *cePtr
+		case errors.As(err, &ceVal):
+		default:
+			return LarkBot{}, err
+		}
+		return LarkBot{}, fmt.Errorf("app ID or App Secret rejected (%s, code %d); check both on the app's Credentials page and the domain (feishu/lark)", ceVal.Msg, ceVal.Code)
 	}
 	var body struct {
 		Code int    `json:"code"`
