@@ -1,8 +1,9 @@
-import type { HealthResponse } from '@ton618/core/api';
+import { Ton618ApiError, type HealthResponse } from '@ton618/core/api';
 import type {
   BackgroundJob,
   FleetSummary,
   GatewayRelayStatus,
+  MachineDetail,
   NodeInfo,
 } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
@@ -10,6 +11,7 @@ import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import { countMachinesByStatus, formatMachineStatusCounts } from '../ui/cloud';
 import { formatStatus, shortId } from '../ui/format';
 
 export type StatusSnapshot = {
@@ -19,6 +21,8 @@ export type StatusSnapshot = {
   nodes: NodeInfo[];
   fleet: FleetSummary;
   jobs: BackgroundJob[];
+  /** Cloud machines; omitted when the server has no machines API (older builds answer 404). */
+  machines?: MachineDetail[];
 };
 
 export const formatHealthText = (
@@ -60,6 +64,14 @@ export const formatStatusText = (
         ? `  [${snapshot.nodes.map((n) => `${n.name}:${n.status}`).join(', ')}]`
         : '')
   );
+
+  // Cloud machines (absent on servers without the machines API)
+  if (snapshot.machines) {
+    const counts = formatMachineStatusCounts(countMachinesByStatus(snapshot.machines), colorize);
+    lines.push(
+      `${label('Machines:')} ${snapshot.machines.length} total${counts ? ` | ${counts}` : ''}`
+    );
+  }
 
   // Fleet summary
   const f = snapshot.fleet;
@@ -106,6 +118,23 @@ export const formatStatusText = (
   return lines.join('\n');
 };
 
+/**
+ * Machines for the status overview. Servers without the machines API (404) or where the
+ * caller may not list machines (401/403) leave the line out instead of failing `ton status`.
+ */
+const listMachinesIfAvailable = async (
+  client: ReturnType<TonCommandRuntime['createClient']>
+): Promise<MachineDetail[] | undefined> => {
+  try {
+    return await client.listMachines();
+  } catch (error) {
+    if (error instanceof Ton618ApiError && [401, 403, 404, 501].includes(error.status)) {
+      return undefined;
+    }
+    throw error;
+  }
+};
+
 export const runHealthCommand = async (
   options: GlobalCliOptions,
   runtime: TonCommandRuntime
@@ -133,12 +162,13 @@ export const runStatusCommand = async (
   const client = runtime.createClient(options);
   const apiUrl = runtime.resolveApiUrl(options);
 
-  const [health, gateway, nodes, fleet, jobs] = await Promise.all([
+  const [health, gateway, nodes, fleet, jobs, machines] = await Promise.all([
     client.health(),
     client.getGatewayStatus(),
     client.listNodes(),
     client.getFleetSummary(),
     client.listJobs(),
+    listMachinesIfAvailable(client),
   ]);
 
   const snapshot: StatusSnapshot = {
@@ -148,6 +178,7 @@ export const runStatusCommand = async (
     nodes,
     fleet,
     jobs,
+    ...(machines ? { machines } : {}),
   };
 
   if (isJsonMode(options)) {
@@ -173,7 +204,7 @@ export const registerStatusCommands = (
   cli
     .command(
       'status',
-      'Show workspace overview (health, gateway, nodes, fleet, jobs)'
+      'Show workspace overview (health, gateway, nodes, machines, fleet, jobs)'
     )
     .action((options: GlobalCliOptions) => runStatusCommand(options, runtime));
 };

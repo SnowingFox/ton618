@@ -1,0 +1,115 @@
+import { describe, expect, test } from 'bun:test';
+import { buildCli, runCli } from '../../src/cli/app';
+import { renderHelp } from '../../src/cli/help';
+import { createTonCommandRuntime } from '../../src/runtime';
+import { ALL_MACHINES, apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import { createTestRuntime } from './helpers';
+
+const statusRoutes = (machines: () => { status?: number; body?: unknown }) =>
+  ({ path }: { path: string }) => {
+    switch (path) {
+      case '/api/health':
+        return { body: { ok: true, status: 'ok', version: '0.1.0' } };
+      case '/api/gateway/status':
+        return { body: { mode: 'relay', daemonOnline: true, magpieReachable: true } };
+      case '/api/nodes':
+        return { body: [] };
+      case '/api/fleet/summary':
+        return {
+          body: {
+            totalThreads: 0,
+            workingCount: 0,
+            waitingCount: 0,
+            needsAttentionCount: 0,
+            idleCount: 0,
+            threads: [],
+            captains: [],
+            activeTasks: [],
+          },
+        };
+      case '/api/jobs':
+        return { body: [] };
+      case '/api/machines':
+        return machines();
+      default:
+        return { status: 404, body: { error: 'not found' } };
+    }
+  };
+
+describe('ton status with cloud machines', () => {
+  test('adds a Machines line with counts by display status', async () => {
+    const { runtime, output } = createTestRuntime(statusRoutes(() => ({ body: ALL_MACHINES })));
+    expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+    const text = plain(output.stdout);
+    expect(text).toContain('Machines: 3 total | 1 active | 1 idle | 1 sleeping');
+    // Sits between Nodes and Fleet.
+    expect(text.indexOf('Nodes:')).toBeLessThan(text.indexOf('Machines:'));
+    expect(text.indexOf('Machines:')).toBeLessThan(text.indexOf('Fleet:'));
+
+    output.stdout = '';
+    expect(await runCli(ton('status', '--json'), '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout).machines).toHaveLength(3);
+  });
+
+  test('zero machines still prints the line', async () => {
+    const { runtime, output } = createTestRuntime(statusRoutes(() => ({ body: [] })));
+    expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Machines: 0 total\n');
+  });
+
+  test('servers without the machines API (404) or without access (403) leave it out', async () => {
+    for (const response of [missingEndpoint(), apiError(403, 'forbidden', 'scope machines required')]) {
+      const { runtime, output } = createTestRuntime(statusRoutes(() => response));
+      expect(await runCli(ton('status'), '/repo', runtime)).toBe(0);
+      expect(plain(output.stdout)).not.toContain('Machines:');
+      expect(plain(output.stdout)).toContain('Fleet:');
+      expect(output.stderr).toBe('');
+
+      output.stdout = '';
+      expect(await runCli(ton('status', '--json'), '/repo', runtime)).toBe(0);
+      expect('machines' in JSON.parse(output.stdout)).toBe(false);
+    }
+  });
+
+  test('other machine errors still fail status', async () => {
+    const { runtime, output } = createTestRuntime(
+      statusRoutes(() => apiError(500, 'internal_error', 'db down'))
+    );
+    expect(await runCli(ton('status'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('API error 500 (internal_error): db down');
+  });
+});
+
+describe('help for the machines round groups', () => {
+  test('every group and alias has detailed help', () => {
+    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    const cases: Array<[string, string[]]> = [
+      ['machines', ['ton machines', 'machines wake <id> [--wait]', 'machines sizes', 'Aliases: "machine", "m"']],
+      ['m', ['ton machines']],
+      ['devices', ['ton devices', 'devices approve <code|pairingId>']],
+      ['env', ['ton env', 'env edit --file <setup.json>', 'env prebuild-log <id>']],
+      ['billing', ['ton billing', 'billing topup <usd>', 'billing usage']],
+      ['keys', ['ton api-keys', 'api-keys create <name>']],
+      ['whoami', ['ton whoami']],
+      ['grants', ['ton grants', 'grants check']],
+      ['connectors', ['ton connectors', 'connectors discover <id>']],
+      ['admin', ['ton admin', 'admin trace <turnId>']],
+    ];
+    for (const [name, expected] of cases) {
+      const help = plain(renderHelp(cli, name));
+      for (const text of expected) expect(help).toContain(text);
+    }
+  });
+
+  test('root help points at the new groups and `-h` works on them', async () => {
+    const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    expect(await runCli(ton('--help'), '/repo', runtime)).toBe(0);
+    const root = plain(output.stdout);
+    for (const line of ['ton help machines', 'ton help billing', 'ton help admin', 'machines list', 'whoami']) {
+      expect(root).toContain(line);
+    }
+    output.stdout = '';
+    expect(await runCli(ton('machines', '-h'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('machines keep-awake <id> [--hours 1-4]');
+  });
+});
