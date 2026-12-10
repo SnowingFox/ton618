@@ -20,17 +20,32 @@ var (
 	ErrInvalidPlanDecision = errors.New("invalid plan decision")
 )
 
+// minImplicitPlanChars is the shortest final message accepted as an implicit plan when it has no
+// markdown structure (headings or lists).
+const minImplicitPlanChars = 200
+
 // maybeCaptureImplicitPlan creates a `plan_proposed` block at the end of a `mode == "plan"` turn
-// if the harness did not explicitly invoke `ExitPlanMode` (e.g., Codex or OpenCode read-only turns).
-func (c *Coordinator) maybeCaptureImplicitPlan(ctx context.Context, norm *Normalizer, outcome *harness.TurnOutcome) bool {
+// if the harness did not explicitly invoke `ExitPlanMode` (Codex or OpenCode read-only turns).
+//
+// Claude Code has a real ExitPlanMode tool, so its plans only ever come from that tool: a plan-mode
+// turn that ends without one was interim chatter ("agents are running, I'll write the plan once
+// they report back"), not a plan. For other harnesses the final message must look like a plan
+// and the turn must have ended cleanly with no background work left behind.
+func (c *Coordinator) maybeCaptureImplicitPlan(ctx context.Context, norm *Normalizer, harnessID protocol.HarnessID, outcome *harness.TurnOutcome) bool {
 	if norm.PlanProposed() {
 		return true
+	}
+	if harnessID == protocol.HarnessClaudeCode || outcome == nil || outcome.Cancelled || outcome.ErrorMessage != "" {
+		return false
+	}
+	if norm.HasOpenTasks() {
+		return false
 	}
 	markdown := strings.TrimSpace(outcome.FinalText)
 	if markdown == "" {
 		markdown = strings.TrimSpace(norm.AccumulatedText())
 	}
-	if markdown == "" {
+	if !looksLikePlan(markdown) {
 		return false
 	}
 
@@ -45,6 +60,27 @@ func (c *Coordinator) maybeCaptureImplicitPlan(ctx context.Context, norm *Normal
 		Markdown: markdown,
 	})
 	return err == nil
+}
+
+// looksLikePlan reports whether a final message is substantive enough to present as a plan:
+// at least minImplicitPlanChars long, or structured with markdown headings or lists.
+func looksLikePlan(markdown string) bool {
+	if markdown == "" {
+		return false
+	}
+	if len([]rune(markdown)) >= minImplicitPlanChars {
+		return true
+	}
+	for _, line := range strings.Split(markdown, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "#") || strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "* ") {
+			return true
+		}
+		if i := strings.IndexByte(l, '.'); i > 0 && i <= 3 && strings.Trim(l[:i], "0123456789") == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // DecidePlan executes the Plan Mode state machine transition:
