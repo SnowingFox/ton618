@@ -42,6 +42,7 @@ import { AppLink } from "../navigation";
 import { RouteErrorBoundary } from "../shell/route-error-boundary";
 import { TopBarTrailing } from "../shell/topbar";
 import { ThreadPage } from "../thread/thread-page";
+import { BotSoulMemory } from "./bot-soul-panel";
 import { CaptainAvatar } from "./captain-avatar";
 import { openEditCaptainDialog } from "./captain-dialog-store";
 import {
@@ -53,6 +54,25 @@ import {
 } from "./fleet-shared";
 
 const PANEL_STORAGE_KEY = "ton618.captain.crewPanelOpen";
+const PANEL_VIEW_STORAGE_KEY = "ton618.bot.panelView";
+
+type PanelView = "crew" | "soul";
+
+function usePanelView(): [PanelView, (view: PanelView) => void] {
+  const [view, setViewState] = React.useState<PanelView>(() => {
+    if (typeof window === "undefined") return "crew";
+    return window.localStorage.getItem(PANEL_VIEW_STORAGE_KEY) === "soul" ? "soul" : "crew";
+  });
+  const setView = React.useCallback((next: PanelView) => {
+    setViewState(next);
+    try {
+      window.localStorage.setItem(PANEL_VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
+  return [view, setView];
+}
 
 function usePanelOpen(): [boolean, (open: boolean) => void] {
   const [open, setOpenState] = React.useState(() => {
@@ -71,8 +91,8 @@ function usePanelOpen(): [boolean, (open: boolean) => void] {
 }
 
 /**
- * `/captains/:threadId` — a Captain IS a thread: its own conversation on the
- * left (the regular thread page) and the crew / fleet panel on the right.
+ * `/bots/:threadId` — a bot (captain thread) IS a thread: its own conversation on the
+ * left (the regular thread page) and the crew / soul & memory panel on the right.
  */
 const LG_QUERY = "(min-width: 1024px)";
 
@@ -189,14 +209,14 @@ function CollapsedCrewRail({
             <button
               type="button"
               onClick={onExpand}
-              aria-label="Show crew"
+              aria-label="Show panel"
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
             />
           }
         >
           <PanelRightOpen className="size-4" />
         </TooltipTrigger>
-        <TooltipContent side="left">Show crew</TooltipContent>
+        <TooltipContent side="left">Show panel</TooltipContent>
       </Tooltip>
       <span className="text-micro text-muted-foreground-2 tabular-nums">{crew.length}</span>
       {attention > 0 && (
@@ -224,6 +244,7 @@ function CrewPanel({
   variant?: "docked" | "sheet";
 }): React.JSX.Element {
   const isSheet = variant === "sheet";
+  const [view, setView] = usePanelView();
   const captainsQuery = useCaptains();
   const threadQuery = useThread(captainId);
   const crewQuery = useCaptainCrew(captainId, { refetchInterval: 5_000 });
@@ -233,7 +254,7 @@ function CrewPanel({
   const card = (captainsQuery.data ?? []).find((c) => c.id === captainId);
   const thread = threadQuery.data?.thread;
   const isCaptain = Boolean(card || thread?.isCaptain);
-  const name = card?.title || thread?.title || "Captain";
+  const name = card?.title || thread?.title || "Bot";
   const avatar = card?.captainAvatar ?? thread?.captainAvatar;
   const mission = card?.captainDescription ?? thread?.captainDescription;
 
@@ -291,18 +312,18 @@ function CrewPanel({
           <button
             type="button"
             onClick={onCollapse}
-            aria-label="Back to Captain"
+            aria-label="Back to Bot"
             className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground sm:hidden"
           >
             <ChevronLeft className="size-4" />
           </button>
           <SheetTitle className="min-w-0 flex-1 truncate pl-1 text-label font-medium text-foreground sm:pl-1.5">
-            Crew
+            {name}
           </SheetTitle>
           <button
             type="button"
             onClick={onCollapse}
-            aria-label="Close crew"
+            aria-label="Close panel"
             className="hidden size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground sm:inline-flex"
           >
             <X className="size-4" />
@@ -310,7 +331,7 @@ function CrewPanel({
         </div>
       ) : (
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-1 px-3">
-        <span className="text-caption font-medium text-foreground">Crew</span>
+        <span className="text-caption font-medium text-foreground">Bot</span>
         <span className="flex items-center gap-0.5">
           <Tooltip>
             <TooltipTrigger
@@ -318,14 +339,14 @@ function CrewPanel({
                 <button
                   type="button"
                   onClick={onCollapse}
-                  aria-label="Hide crew"
+                  aria-label="Hide panel"
                   className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
                 />
               }
             >
               <PanelRightClose className="size-4" />
             </TooltipTrigger>
-            <TooltipContent side="bottom">Hide crew</TooltipContent>
+            <TooltipContent side="bottom">Hide panel</TooltipContent>
           </Tooltip>
         </span>
       </div>
@@ -344,7 +365,7 @@ function CrewPanel({
                 <button
                   type="button"
                   onClick={() => openEditCaptainDialog(captainId)}
-                  aria-label="Edit Captain"
+                  aria-label="Edit Bot"
                   className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
                 >
                   <Pencil className="size-3" />
@@ -353,51 +374,83 @@ function CrewPanel({
             </div>
             <p className="line-clamp-3 text-micro text-muted-foreground-1">
               {isCaptain
-                ? mission || "No mission yet — tell your Captain what it owns."
-                : "This thread isn’t a Captain."}
+                ? mission || "No description yet. Tell your bot what it is for."
+                : "This thread isn’t a bot."}
             </p>
           </div>
         </div>
 
-        {/* Crew stats */}
-        <div className="mx-3 mb-3 grid grid-cols-4 divide-x divide-border-1 rounded-lg border border-border-1 bg-card/60">
-          <FleetStat compact label="Working" value={counts.working} />
-          <FleetStat compact label="Waiting" value={counts.waiting} />
-          <FleetStat compact label="Need you" value={counts.attention} emphasis />
-          <FleetStat compact label="Idle" value={counts.idle} />
-        </div>
-
-        {/* Crew list */}
-        <div className="flex items-center justify-between border-t border-border-1 px-3 pt-2.5 pb-1">
-          <span className="text-micro font-medium text-muted-foreground-2">
-            Crew · {crew.length}
-          </span>
-          {isCaptain && <RecruitPopover captainId={captainId} crew={crew} />}
-        </div>
-
-        <div className="flex flex-col gap-0.5 px-1.5 pb-3">
-          {crewQuery.isLoading ? (
-            <div className="px-2 py-3 text-micro text-muted-foreground-3">Loading crew…</div>
-          ) : crew.length === 0 ? (
-            <div className="mx-1.5 mt-1 rounded-lg border border-dashed border-border-2 px-3 py-4 text-center">
-              <p className="text-caption text-foreground/85">No crew yet</p>
-              <p className="mt-0.5 text-micro text-muted-foreground-2">
-                Recruit existing threads, or ask the Captain to start new ones.
-              </p>
-            </div>
-          ) : (
-            crew.map((t) => (
-              <CrewRow
+        {isCaptain && (
+          <div className="mx-3 mb-3 flex items-center gap-1 rounded-md bg-secondary p-0.5">
+            {(
+              [
+                { id: "crew", label: "Crew" },
+                { id: "soul", label: "Soul & Memory" },
+              ] as const
+            ).map((t) => (
+              <button
                 key={t.id}
-                thread={t}
-                fleet={fleetById.get(t.id)}
-                onRelease={() => handleRelease(t)}
-                onNavigate={isSheet ? onCollapse : undefined}
-                releasing={release.isPending && release.variables?.threadId === t.id}
-              />
-            ))
-          )}
-        </div>
+                type="button"
+                aria-pressed={view === t.id}
+                onClick={() => setView(t.id)}
+                className={cn(
+                  "h-6 flex-1 cursor-pointer rounded-[5px] text-micro font-medium tabular-nums transition-colors",
+                  view === t.id
+                    ? "bg-popover text-foreground shadow-plate"
+                    : "text-muted-foreground-1 hover:text-foreground",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {isCaptain && view === "soul" ? (
+          <BotSoulMemory botId={captainId} />
+        ) : (
+          <>
+            {/* Crew stats */}
+            <div className="mx-3 mb-3 grid grid-cols-4 divide-x divide-border-1 rounded-lg border border-border-1 bg-card/60">
+              <FleetStat compact label="Working" value={counts.working} />
+              <FleetStat compact label="Waiting" value={counts.waiting} />
+              <FleetStat compact label="Need you" value={counts.attention} emphasis />
+              <FleetStat compact label="Idle" value={counts.idle} />
+            </div>
+
+            {/* Crew list */}
+            <div className="flex items-center justify-between border-t border-border-1 px-3 pt-2.5 pb-1">
+              <span className="text-micro font-medium text-muted-foreground-2">
+                Crew · {crew.length}
+              </span>
+              {isCaptain && <RecruitPopover captainId={captainId} crew={crew} />}
+            </div>
+
+            <div className="flex flex-col gap-0.5 px-1.5 pb-3">
+              {crewQuery.isLoading ? (
+                <div className="px-2 py-3 text-micro text-muted-foreground-3">Loading crew…</div>
+              ) : crew.length === 0 ? (
+                <div className="mx-1.5 mt-1 rounded-lg border border-dashed border-border-2 px-3 py-4 text-center">
+                  <p className="text-caption text-foreground/85">No crew yet</p>
+                  <p className="mt-0.5 text-micro text-muted-foreground-2">
+                    Recruit existing threads, or ask the bot to start new ones.
+                  </p>
+                </div>
+              ) : (
+                crew.map((t) => (
+                  <CrewRow
+                    key={t.id}
+                    thread={t}
+                    fleet={fleetById.get(t.id)}
+                    onRelease={() => handleRelease(t)}
+                    onNavigate={isSheet ? onCollapse : undefined}
+                    releasing={release.isPending && release.variables?.threadId === t.id}
+                  />
+                ))
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="shrink-0 border-t border-border-1 p-2">
