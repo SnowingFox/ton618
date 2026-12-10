@@ -302,6 +302,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/approvals/{approvalId}/decide", s.handleDecideApproval)
 		api.Post("/threads/{id}/questions/{questionId}/answer", s.handleAnswerQuestion)
 		api.Post("/threads/{id}/tasks/{taskId}/stop", s.handleStopTask)
+		api.Post("/threads/{id}/tasks/{taskId}/resume", s.handleResumeTask)
 
 		// Preferences & MCP Servers
 		api.Get("/preferences", s.handleGetPreferences)

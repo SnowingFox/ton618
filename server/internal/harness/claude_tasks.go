@@ -81,6 +81,7 @@ func (t *claudeActiveTurn) ensureTaskFromTool(callID, toolName string, input map
 			Command:      info.Command,
 			StartedAt:    now,
 		}
+		applyAgentLaunchLocked(task, toolName, input)
 		t.activeTasks[callID] = task
 		t.taskAliasToCanon[callID] = callID
 		snapshot := cloneBackgroundTask(task)
@@ -125,9 +126,13 @@ func (t *claudeActiveTurn) ensureTaskFromTool(callID, toolName string, input map
 		existing.Kind = info.Kind
 		changed = true
 	}
+	if applyAgentLaunchLocked(existing, toolName, input) {
+		changed = true
+	}
 	var snapshot *protocol.BackgroundTask
 	if changed {
 		snapshot = cloneBackgroundTask(existing)
+		snapshot.Steps = nil
 	}
 	t.stateMu.Unlock()
 
@@ -164,7 +169,11 @@ func (t *claudeActiveTurn) handleTaskToolResult(
 	outputText string,
 	rawContent json.RawMessage,
 	bgMeta toolUseResultBG,
+	toolUseResult json.RawMessage,
 ) {
+	if !isError {
+		t.recordAgentResult(taskID, toolUseResult, rawContent, outputText)
+	}
 	// Check raw content JSON for background indicators too.
 	contentBG := parseToolUseResultBG(rawContent)
 	stillBG := bgMeta.isBackgrounded || contentBG.isBackgrounded
@@ -509,6 +518,10 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 
 	rawTaskID := firstNonEmpty(frame.TaskID, frame.TaskIDCamel, frame.ID)
 	callID := firstNonEmpty(frame.ToolUseID, frame.ToolUseIDCamel, frame.CallID, frame.CallIDCamel)
+	var sysUsage claudeevents.Usage
+	if ev, ok := claudeevents.ParseSystemTaskEvent(rawLine); ok && ev.HasUsage {
+		sysUsage = ev.Usage
+	}
 	kind := mapSystemTaskKind(firstNonEmpty(frame.TaskType, frame.TaskTypeCamel, frame.Kind))
 	title := firstNonEmpty(frame.Description, frame.Title, frame.Name)
 	role := firstNonEmpty(frame.SubagentType, frame.Role, frame.AgentType)
@@ -525,6 +538,9 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			if _, exists := t.lookupActiveTask(callID); !exists {
 				return
 			}
+		}
+		if kind == protocol.BackgroundTaskSubagent && t.startResumedSubagent(rawTaskID, callID) {
+			return
 		}
 		t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
 
@@ -611,6 +627,12 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 
 		t.stateMu.Lock()
 		if task, ok := t.activeTasks[canonID]; ok {
+			// A generic progress line ("Using Read", the task description) never replaces a
+			// concrete one from the subagent stream ("Read: coordinator.go").
+			if task.Kind == protocol.BackgroundTaskSubagent && !isPlaceholderActivity(task.LiveActivity) &&
+				(isPlaceholderActivity(liveAct) || liveAct == task.Title) {
+				liveAct = task.LiveActivity
+			}
 			if liveAct != "" {
 				task.LiveActivity = liveAct
 			}
@@ -623,6 +645,12 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 		}
 		t.stateMu.Unlock()
 
+		if sysUsage.TurnUsage() != nil {
+			t.applyTaskUsage(canonID, sysUsage, liveAct, false)
+			if mappedStatus == "" && summary == "" && outDelta == "" {
+				return
+			}
+		}
 		t.cb.emit(protocol.StreamEvent{
 			Type:         "task_updated",
 			TurnID:       t.req.TurnID,
@@ -665,7 +693,11 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 		t.stateMu.Lock()
 		task := t.activeTasks[canonID]
 		alreadyTerminal := task != nil && (task.Status == protocol.BackgroundTaskCompleted || task.Status == protocol.BackgroundTaskError || task.Status == protocol.BackgroundTaskStopped)
+		var notifSnapshot *protocol.BackgroundTask
 		if task != nil {
+			if tu := sysUsage.TurnUsage(); tu != nil {
+				task.Usage = tu
+			}
 			task.Status = finalStatus
 			task.LiveActivity = ""
 			if task.CompletedAt == "" {
@@ -679,11 +711,15 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 		if resolvedCallID == "" && task != nil {
 			resolvedCallID = task.CallID
 		}
+		if task != nil && task.Usage != nil {
+			notifSnapshot = cloneBackgroundTask(task)
+			notifSnapshot.Steps = nil
+		}
 		t.scheduleCloseIfIdleLocked()
 		t.stateMu.Unlock()
 
 		// Even if task_updated already marked it terminal, emit task_completed if we have richer summary/output.
-		if alreadyTerminal && summary == "" && output == "" {
+		if alreadyTerminal && summary == "" && output == "" && notifSnapshot == nil {
 			return
 		}
 
@@ -698,6 +734,7 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			Output:      output,
 			Error:       errText,
 			CompletedAt: completedAt,
+			Task:        notifSnapshot,
 		})
 
 	case "background_tasks_changed":
@@ -1150,8 +1187,12 @@ func (t *claudeActiveTurn) applyTaskNotification(n claudeevents.TaskNotification
 		if summary != "" {
 			task.Summary = summary
 		}
+		if tu := n.Usage.TurnUsage(); tu != nil {
+			task.Usage = tu
+		}
 		markInterrupted(task, interrupted)
 		snapshot := cloneBackgroundTask(task)
+		snapshot.Steps = nil
 		resolvedCallID := firstNonEmpty(callID, task.CallID)
 		t.scheduleCloseIfIdleLocked()
 		t.stateMu.Unlock()

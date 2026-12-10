@@ -3,6 +3,7 @@ package claudeevents
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +28,8 @@ type TaskNotification struct {
 	// Titles maps task id → title parsed from the summary (`"Title" (id)` pairs, or
 	// `Agent "Title" finished` / `Background agent "Title" didn't finish` for a single task).
 	Titles map[string]string
+	// Usage is the `<usage><subagent_tokens>…<tool_uses>…<duration_ms>…</usage>` block.
+	Usage Usage
 }
 
 // PreviousSessionEnded reports whether this notification is Claude Code's restart replay for
@@ -78,6 +81,13 @@ func ParseTaskNotifications(text string) []TaskNotification {
 			continue
 		}
 		n.Titles = parseSummaryTitles(n.Summary, n.TaskIDs)
+		if u := xmlTag(block, "usage"); u != "" {
+			n.Usage = Usage{
+				TotalTokens: atoi(firstNonEmpty(xmlTag(u, "subagent_tokens"), xmlTag(u, "total_tokens"))),
+				ToolUses:    atoi(xmlTag(u, "tool_uses")),
+				DurationMS:  atoi(xmlTag(u, "duration_ms")),
+			}
+		}
 		out = append(out, n)
 	}
 	return out
@@ -225,4 +235,9 @@ func ownedBySubagent(raw json.RawMessage) bool {
 		return strings.TrimSpace(s) != ""
 	}
 	return false
+}
+
+func atoi(s string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n
 }

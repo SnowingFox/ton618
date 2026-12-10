@@ -2,6 +2,8 @@ package turn
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -83,4 +85,67 @@ func (c *Coordinator) updatePriorTask(ctx context.Context, threadID string, task
 	if rec, err := c.store.AppendEvent(ctx, threadID, blk.TurnID, ev.Type, ev); err == nil && c.broadcaster != nil {
 		c.broadcaster.BroadcastThreadEvent(rec)
 	}
+}
+
+// ErrTaskNotResumable is returned when a task cannot be continued (not a Claude Code subagent,
+// no native agent id, or still running).
+var ErrTaskNotResumable = errors.New("task is not resumable")
+
+// ResumeResult describes how a resume request was delivered: as a steer into the live turn, or
+// as a new turn.
+type ResumeResult struct {
+	TaskID string
+	Send   SendResult
+}
+
+// ResumeTaskPrompt is the instruction that asks the parent Claude Code session to continue a
+// stopped background subagent through SendMessage.
+func ResumeTaskPrompt(title, agentID, message string) string {
+	text := fmt.Sprintf("Resume the background subagent %q (agentId %s) using the SendMessage tool (to: %q) and continue its work", title, agentID, agentID)
+	if m := strings.TrimSpace(message); m != "" {
+		text += ": " + m
+	}
+	return text + "."
+}
+
+// ResumeTask continues a stopped or interrupted Claude Code subagent. The parent session is
+// asked to SendMessage the agent: steered into the live turn when one accepts input, otherwise
+// as a new turn. The resumed run shows up as a task with ResumedFrom pointing at taskID.
+func (c *Coordinator) ResumeTask(ctx context.Context, threadID, taskID, message string) (ResumeResult, error) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return ResumeResult{}, ErrTaskNotFound
+	}
+	blk := c.findTaskBlock(ctx, threadID, taskID, "")
+	if blk == nil || blk.Task == nil {
+		return ResumeResult{}, ErrTaskNotFound
+	}
+	task := blk.Task
+	if task.Kind != protocol.BackgroundTaskSubagent || strings.TrimSpace(task.AgentID) == "" ||
+		(task.Harness != "" && task.Harness != protocol.HarnessClaudeCode) {
+		return ResumeResult{}, ErrTaskNotResumable
+	}
+	if task.Status == protocol.BackgroundTaskRunning || task.Status == protocol.BackgroundTaskWaiting {
+		return ResumeResult{}, ErrTaskNotResumable
+	}
+	title := strings.TrimSpace(task.Title)
+	if title == "" {
+		title = "Subagent"
+	}
+	res, err := c.SendOrSteer(ctx, threadID, StartTurnInput{
+		Message: ResumeTaskPrompt(title, task.AgentID, message),
+	})
+	if err != nil {
+		return ResumeResult{}, err
+	}
+	return ResumeResult{TaskID: firstNonEmptyString(task.ID, strings.TrimPrefix(blk.ID, "task-")), Send: res}, nil
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

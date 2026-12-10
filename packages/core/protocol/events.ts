@@ -2,6 +2,7 @@ import type { BackgroundJob } from "./fleet";
 import type {
   ApprovalDecision,
   ApprovalStatus,
+  BackgroundTask,
   BackgroundTaskKind,
   BackgroundTaskStatus,
   BackgroundTaskStep,
@@ -192,6 +193,17 @@ export interface TurnUsageEvent {
   contextWindow?: number;
 }
 
+/**
+ * The main agent is idle and only waiting on `waitingOn` background tasks (subagents/shells)
+ * to report back. Reducers mirror it onto `TurnRecord.waitingOnTasks`; it is cleared by the
+ * next main-agent stream event, by turn completion, or by `waitingOn: 0`.
+ */
+export interface TurnWaitingEvent {
+  type: "turn_waiting";
+  turnId: string;
+  waitingOn?: number;
+}
+
 export interface TurnCompletedEvent {
   type: "turn_completed";
   turnId: string;
@@ -257,6 +269,8 @@ export interface TaskStartedEvent {
   cwd?: string;
   liveActivity?: string;
   startedAt?: string;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export interface TaskUpdatedEvent {
@@ -273,6 +287,8 @@ export interface TaskUpdatedEvent {
   output?: string;
   step?: BackgroundTaskStep;
   steps?: BackgroundTaskStep[];
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export interface TaskCompletedEvent {
@@ -287,6 +303,8 @@ export interface TaskCompletedEvent {
   exitCode?: number;
   completedAt?: string;
   durationMs?: number;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export type StreamEvent =
@@ -306,6 +324,7 @@ export type StreamEvent =
   | QuestionAnsweredEvent
   | RateLimitUpdatedEvent
   | TurnUsageEvent
+  | TurnWaitingEvent
   | TurnCompletedEvent
   | TurnFailedEvent
   | TurnCancelledEvent

@@ -711,6 +711,50 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleResumeTask continues a stopped/interrupted Claude Code subagent (body: optional
+// `{message}`). 202 `{resumed, taskId, steered, steerId?, turnId}`: steered into the live turn
+// when one accepts input, else a new turn was started.
+func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
+	var in struct {
+		Message string `json:"message"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	res, err := s.coordinator.ResumeTask(r.Context(), threadID, taskID, in.Message)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTaskNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrTaskNotResumable):
+			writeError(w, http.StatusConflict, "task_not_resumable", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "resume_task_failed", err.Error())
+		}
+		return
+	}
+	out := struct {
+		Resumed bool   `json:"resumed"`
+		TaskID  string `json:"taskId"`
+		Steered bool   `json:"steered"`
+		SteerID string `json:"steerId,omitempty"`
+		TurnID  string `json:"turnId"`
+	}{Resumed: true, TaskID: res.TaskID}
+	if res.Send.Steer != nil {
+		out.Steered = true
+		out.SteerID = res.Send.Steer.SteerID
+		out.TurnID = res.Send.Steer.TurnID
+	} else if res.Send.Turn != nil {
+		out.TurnID = res.Send.Turn.ID
+	}
+	writeJSON(w, http.StatusAccepted, out)
+}
+
 func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))

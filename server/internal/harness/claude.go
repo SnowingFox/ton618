@@ -87,6 +87,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		subToolMeta:       make(map[string]*claudeToolMeta),
 		subToolOwner:      make(map[string]string),
 		seenForeignTasks:  make(map[string]string),
+		taskUsageEmitAt:   make(map[string]time.Time),
 		pendingSteers:     make(map[string]*claudePendingSteer),
 		pendingCtrl:       make(map[string]chan claudeCtrlReply),
 		sessionID:         req.ProviderSessionID,
@@ -274,7 +275,9 @@ type claudeActiveTurn struct {
 	subToolOwner map[string]string
 	// seenForeignTasks records task ids from earlier turns already updated by a notification
 	// in this turn (id → applied status) so duplicate notifications stay idempotent.
-	seenForeignTasks     map[string]string
+	seenForeignTasks map[string]string
+	// taskUsageEmitAt throttles live task usage snapshots per task.
+	taskUsageEmitAt      map[string]time.Time
 	streamedText         bool
 	streamedThinking     bool
 	blockSeq             int
@@ -291,7 +294,9 @@ type claudeActiveTurn struct {
 	errCode              string
 	errMessage           string
 	sawResult            bool
-	idleCloseTimer       *time.Timer
+	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
+	waitingOn      int
+	idleCloseTimer *time.Timer
 
 	cancelled atomic.Bool
 	// inputClosed mirrors stdinClosed without taking writeMu (which is held during writes).
@@ -500,6 +505,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			}
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
 			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
+			t.refreshWaitingSignal()
 		}
 
 	case "command_lifecycle":
@@ -519,6 +525,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 				return
 			}
 		}
+		t.markMainAgentActive()
 		t.handleStreamEvent(env.Event)
 
 	case "assistant":
@@ -537,6 +544,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			t.lastAssistantUUID = env.UUID
 			t.stateMu.Unlock()
 		}
+		t.markMainAgentActive()
 		t.handleAssistantMessage(env.Message)
 
 	case "user":
@@ -553,6 +561,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			t.markSteerConsumed(env.UUID)
 		}
 		t.handleUserMessage(env.Message, env.ToolUseResult)
+		t.refreshWaitingSignal()
 
 	case "control_request":
 		t.stateMu.Lock()

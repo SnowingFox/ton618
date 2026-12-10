@@ -542,6 +542,38 @@ function mergeTaskSteps(
   return result;
 }
 
+/**
+ * Metadata from a server task snapshot that event fields don't carry (usage, agent id, prompt,
+ * messages, interruption). Status/steps/output stay owned by the event reducers.
+ */
+function taskSnapshotMetadata(
+  snapshot: (Partial<BackgroundTask> & { id?: string }) | undefined,
+): Partial<BackgroundTask> {
+  if (!snapshot) return {};
+  const out: Partial<BackgroundTask> = {};
+  if (snapshot.usage) out.usage = snapshot.usage;
+  if (snapshot.agentId) out.agentId = snapshot.agentId;
+  if (snapshot.prompt) out.prompt = snapshot.prompt;
+  if (snapshot.subagentType) out.subagentType = snapshot.subagentType;
+  if (snapshot.messages && snapshot.messages.length > 0) out.messages = snapshot.messages;
+  if (snapshot.parentTaskId) out.parentTaskId = snapshot.parentTaskId;
+  if (snapshot.resumedFrom) out.resumedFrom = snapshot.resumedFrom;
+  if (snapshot.interrupted !== undefined) out.interrupted = snapshot.interrupted;
+  if (snapshot.resumable !== undefined) out.resumable = snapshot.resumable;
+  return out;
+}
+
+/** Main-agent activity (or turn end) that ends a turn's idle-waiting phase. */
+const CLEARS_TURN_WAITING = new Set<StreamEvent["type"]>([
+  "text_delta",
+  "thinking_delta",
+  "tool_call_started",
+  "turn_steered",
+  "turn_completed",
+  "turn_failed",
+  "turn_cancelled",
+]);
+
 export function reduceThreadEvent(
   prev: ThreadStreamState,
   seq: number,
@@ -552,8 +584,44 @@ export function reduceThreadEvent(
   if (seq <= prev.lastAppliedSeq) {
     return prev;
   }
+  const next = reduceThreadEventInner(prev, seq, ts, event);
+  if (!CLEARS_TURN_WAITING.has(event.type) || !("turnId" in event)) {
+    return next;
+  }
+  const turnId = event.turnId;
+  const turn = turnId ? next.turnsById[turnId] : undefined;
+  if (!turnId || !turn || turn.waitingOnTasks === undefined) {
+    return next;
+  }
+  const { waitingOnTasks: _cleared, ...rest } = turn;
+  return { ...next, turnsById: { ...next.turnsById, [turnId]: rest } };
+}
 
+function reduceThreadEventInner(
+  prev: ThreadStreamState,
+  seq: number,
+  ts: string,
+  event: StreamEvent,
+): ThreadStreamState {
   switch (event.type) {
+    case "turn_waiting": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      const waitingOn = event.waitingOn ?? 0;
+      const { waitingOnTasks: _previous, ...rest } = existingTurn;
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]:
+            waitingOn > 0 ? { ...rest, waitingOnTasks: waitingOn } : rest,
+        },
+      };
+    }
+
     case "turn_started": {
       const existingTurn = prev.turnsById[event.turnId];
       const turn: TurnRecord = {
@@ -1744,6 +1812,8 @@ export function reduceThreadEvent(
         output: existingTask?.output,
         steps: existingTask?.steps,
         startedAt: event.startedAt ?? existingTask?.startedAt ?? ts,
+        ...taskSnapshotMetadata(existingTask),
+        ...taskSnapshotMetadata(event.task),
       };
 
       const block: TaskBlock = {
@@ -1803,6 +1873,7 @@ export function reduceThreadEvent(
               : existing.task.liveActivity,
           output: nextOutput,
           steps: mergeTaskSteps(existing.task.steps, event.step, event.steps),
+          ...taskSnapshotMetadata(event.task),
         };
 
         const updatedBlock: TaskBlock = {
@@ -1887,6 +1958,7 @@ export function reduceThreadEvent(
             event.durationMs ??
             existing.task.durationMs ??
             computeDurationMs(existing.task.startedAt, completedAt),
+          ...taskSnapshotMetadata(event.task),
         };
 
         const updatedBlock: TaskBlock = {

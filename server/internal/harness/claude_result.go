@@ -214,6 +214,13 @@ func (t *claudeActiveTurn) handleResult(
 	if (!hasUnconsumedSteer && !hasActiveTasks) || isError {
 		t.closeStdin()
 	}
+	if hasActiveTasks && !isError {
+		t.stateMu.Lock()
+		n := t.countActiveBackgroundTasksLocked()
+		t.waitingOn = n
+		t.stateMu.Unlock()
+		t.emitTurnWaiting(n)
+	}
 }
 
 func parseClaudeResultUsage(rawModelUsage, rawUsage json.RawMessage, totalCostUSD *float64) *protocol.TurnUsage {

@@ -438,6 +438,8 @@ export interface TurnRecord {
   startedAt: string;
   completedAt?: string;
   durationMs?: number;
+  /** Live only: number of background tasks the idle main agent is waiting on (turn_waiting). */
+  waitingOnTasks?: number;
 }
 
 export interface ThreadDetail {
