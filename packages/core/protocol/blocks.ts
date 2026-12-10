@@ -1,4 +1,4 @@
-import type { TurnAttachment } from "./targets";
+import type { TurnAttachment, TurnUsage } from "./targets";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 
@@ -185,6 +185,26 @@ export interface BackgroundTask {
   startedAt: string;
   completedAt?: string;
   durationMs?: number;
+  /** Subagent detail (Claude Code Task/Agent tool). */
+  prompt?: string;
+  subagentType?: string;
+  /** Native harness agent id (Claude Code `agentId`), used to resume via SendMessage. */
+  agentId?: string;
+  usage?: TurnUsage;
+  messages?: SubagentMessage[];
+  /** Stopped/interrupted but can be continued by the harness. */
+  resumable?: boolean;
+  /** Did not finish because the harness session ended (restart / process exit). */
+  interrupted?: boolean;
+  resumedFrom?: string;
+}
+
+export interface SubagentMessage {
+  id: string;
+  direction: "to_subagent" | "from_subagent";
+  kind?: "prompt" | "send_message" | "result" | "notification";
+  text: string;
+  ts?: string;
 }
 
 export interface TaskBlock extends ChatBlockBase {

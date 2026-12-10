@@ -202,6 +202,32 @@ type BackgroundTask struct {
 	StartedAt    string               `json:"startedAt"`
 	CompletedAt  string               `json:"completedAt,omitempty"`
 	DurationMS   *int64               `json:"durationMs,omitempty"`
+
+	// Subagent detail (Claude Code Task/Agent tool): the prompt handed to the subagent,
+	// its subagent_type, native agent id (used for SendMessage-based resume), token usage,
+	// and the inter-agent messages exchanged with the parent session.
+	Prompt       string            `json:"prompt,omitempty"`
+	SubagentType string            `json:"subagentType,omitempty"`
+	AgentID      string            `json:"agentId,omitempty"`
+	Usage        *TurnUsage        `json:"usage,omitempty"`
+	Messages     []SubagentMessage `json:"messages,omitempty"`
+	// Resumable is true when the task was stopped/interrupted (e.g. harness process restarted)
+	// and the harness can continue it (Claude Code SendMessage to the agent id).
+	Resumable bool `json:"resumable,omitempty"`
+	// Interrupted marks tasks that did not finish because the harness session ended
+	// (server restart, process exit) rather than being stopped by the user.
+	Interrupted bool   `json:"interrupted,omitempty"`
+	ResumedFrom string `json:"resumedFrom,omitempty"`
+}
+
+// SubagentMessage is one message exchanged between a parent agent and a subagent
+// (prompt, SendMessage follow-ups, the subagent's final report / notifications).
+type SubagentMessage struct {
+	ID        string `json:"id"`
+	Direction string `json:"direction"`      // "to_subagent" | "from_subagent"
+	Kind      string `json:"kind,omitempty"` // "prompt" | "send_message" | "result" | "notification"
+	Text      string `json:"text"`
+	TS        string `json:"ts,omitempty"`
 }
 
 // ChatBlock is the discriminated-union wire shape matching @ton618/core/protocol ChatBlock.
@@ -425,7 +451,7 @@ type BackgroundJob struct {
 	Subtitle    string   `json:"subtitle,omitempty"`
 	TargetID    string   `json:"targetId,omitempty"`
 	Harness     string   `json:"harness,omitempty"`
-	Status      string   `json:"status"` // "running" | "completed" | "failed"
+	Status      string   `json:"status"`   // "running" | "completed" | "failed"
 	Progress    int      `json:"progress"` // 0..100
 	Stage       string   `json:"stage"`
 	Logs        []string `json:"logs,omitempty"`
@@ -788,7 +814,10 @@ type GitStatusAndDiff struct {
 
 // Project matches @ton618/core/protocol Project.
 type Project struct {
-	ID              string    `json:"id"`
+	ID string `json:"id"`
+	// SortOrder is the user-defined sidebar position (lower first). Projects never reorder
+	// on thread activity; 0 means "unsorted" and falls back to creation order.
+	SortOrder       int       `json:"sortOrder,omitempty"`
 	WorkspaceID     string    `json:"workspaceId,omitempty"`
 	Name            string    `json:"name"`
 	Slug            string    `json:"slug,omitempty"`
@@ -981,23 +1010,23 @@ const (
 
 // TurnRecord matches @ton618/core/protocol TurnRecord.
 type TurnRecord struct {
-	ID           string           `json:"id"`
-	ThreadID     string           `json:"threadId"`
-	UserID       string           `json:"-"`
-	TurnIndex    int              `json:"turnIndex,omitempty"`
-	UserMessage  string           `json:"userMessage"`
-	Attachments  []TurnAttachment `json:"attachments,omitempty"`
-	Harness      HarnessID        `json:"harness"`
-	ModelKey     string           `json:"modelKey"`
-	RouteID      string           `json:"routeId"`
-	Effort       EffortLevel      `json:"effort,omitempty"`
-	FastMode     bool             `json:"fastMode,omitempty"`
-	PlanMode     bool             `json:"planMode,omitempty"`
-	Status       TurnStatus       `json:"status"`
-	Usage        *TurnUsage       `json:"usage,omitempty"`
-	Steers       []string         `json:"steers,omitempty"`
-	ErrorCode    string           `json:"errorCode,omitempty"`
-	ErrorMessage string           `json:"errorMessage,omitempty"`
+	ID                        string           `json:"id"`
+	ThreadID                  string           `json:"threadId"`
+	UserID                    string           `json:"-"`
+	TurnIndex                 int              `json:"turnIndex,omitempty"`
+	UserMessage               string           `json:"userMessage"`
+	Attachments               []TurnAttachment `json:"attachments,omitempty"`
+	Harness                   HarnessID        `json:"harness"`
+	ModelKey                  string           `json:"modelKey"`
+	RouteID                   string           `json:"routeId"`
+	Effort                    EffortLevel      `json:"effort,omitempty"`
+	FastMode                  bool             `json:"fastMode,omitempty"`
+	PlanMode                  bool             `json:"planMode,omitempty"`
+	Status                    TurnStatus       `json:"status"`
+	Usage                     *TurnUsage       `json:"usage,omitempty"`
+	Steers                    []string         `json:"steers,omitempty"`
+	ErrorCode                 string           `json:"errorCode,omitempty"`
+	ErrorMessage              string           `json:"errorMessage,omitempty"`
 	StartedAt                 string           `json:"startedAt"`
 	CompletedAt               string           `json:"completedAt,omitempty"`
 	DurationMS                *int64           `json:"durationMs,omitempty"`

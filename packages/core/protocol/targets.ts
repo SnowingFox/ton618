@@ -198,6 +198,8 @@ export interface GitStatusAndDiff {
 
 export interface Project {
   id: string;
+  /** User-defined sidebar position (lower first); never changes on thread activity. */
+  sortOrder?: number;
   workspaceId?: string;
   name: string;
   slug?: string;
