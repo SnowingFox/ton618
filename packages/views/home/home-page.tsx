@@ -164,7 +164,15 @@ export function HomePage(): React.JSX.Element {
   // Initial / harness-compatible model selection is handled inside ComposerCard
   // (pickCompatibleModel), so a model the harness can't run is never submitted.
 
-  const effectiveCwd = selectedProject?.cwd || activeTarget?.defaultCwd || "";
+  // A project's cwd is a path on the project's own target. On any other target (e.g. a
+  // Cloud Devbox picked for a local project) it doesn't exist, so use that target's default.
+  const projectOnActiveTarget = Boolean(
+    selectedProject && activeTarget && selectedProject.targetId === activeTarget.id,
+  );
+  const effectiveCwd =
+    (projectOnActiveTarget ? selectedProject?.cwd : "") ||
+    activeTarget?.defaultCwd ||
+    "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
     enabled: Boolean(activeTarget?.id && effectiveCwd),
   });

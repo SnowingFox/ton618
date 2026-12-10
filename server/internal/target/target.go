@@ -109,8 +109,9 @@ type ExecutionTarget interface {
 	ListDirs(ctx context.Context, query string, limit int) ([]protocol.DirEntry, error)
 	ListBranches(ctx context.Context, cwd string) (*protocol.BranchList, error)
 	GitStatusAndDiff(ctx context.Context, cwd string) (*protocol.GitStatusAndDiff, error)
-	// EnsureWorktree returns the worktree checked out on branch for the repository at
-	// repoPath, creating the branch and/or worktree under the target's worktree root.
+	// EnsureWorktree returns the linked worktree checked out on branch for the repository at
+	// repoPath, creating the branch and/or worktree under the target's worktree root. It
+	// returns "" when branch is already checked out in the main checkout.
 	EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error)
 }
 

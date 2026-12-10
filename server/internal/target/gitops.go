@@ -632,7 +632,9 @@ func (g GitOps) DeleteBranch(ctx context.Context, cwd, name string, force bool) 
 	return err
 }
 
-// EnsureWorktree returns the worktree for branch, creating branch/worktree as needed.
+// EnsureWorktree returns the linked worktree for branch, creating branch/worktree as needed.
+// It returns "" (no error) when branch is checked out in the repository's main checkout:
+// that checkout is the thread's plain cwd, not a worktree, and must never be stored as one.
 func (g GitOps) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
 	if strings.TrimSpace(repoPath) == "" {
 		return "", errors.New("repoPath is required")
@@ -643,6 +645,9 @@ func (g GitOps) EnsureWorktree(ctx context.Context, repoPath, branch string) (st
 	wt, _, err := g.CreateWorktree(ctx, repoPath, branch, "", false)
 	if err != nil {
 		return "", err
+	}
+	if wt.IsMain {
+		return "", nil
 	}
 	return wt.Path, nil
 }

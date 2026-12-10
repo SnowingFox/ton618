@@ -241,6 +241,13 @@ func TestGitOpsHeadWorktreesBranchesOnLocalTarget(t *testing.T) {
 	if err != nil || p != wt2.Path {
 		t.Fatalf("EnsureWorktree reuse: %q err=%v", p, err)
 	}
+
+	// A branch checked out in the main checkout is not a worktree: EnsureWorktree must not
+	// hand back the repo root (threads would then offer to "remove" the main checkout).
+	p, err = lt.EnsureWorktree(ctx, repo, "feat/three") // the primary checkout's branch (switched above)
+	if err != nil || p != "" {
+		t.Fatalf("EnsureWorktree on the main checkout's branch: want \"\", got %q err=%v", p, err)
+	}
 }
 
 func TestParseBranchRefsSplitsRemoteOnly(t *testing.T) {

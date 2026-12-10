@@ -96,7 +96,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			if targetID == "" {
 				targetID = proj.TargetID
 			}
-			if cwd == "" {
+			// proj.Cwd is a path on the project's own target; on another target it doesn't
+			// exist (docker exec then fails with exit 127), so the target default applies.
+			if targetID != proj.TargetID && cwd == strings.TrimSpace(proj.Cwd) {
+				cwd = ""
+			}
+			if cwd == "" && targetID == proj.TargetID {
 				cwd = proj.Cwd
 			}
 			if branch == "" && in.CreateWorktree {

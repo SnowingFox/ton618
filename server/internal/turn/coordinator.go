@@ -200,6 +200,34 @@ func (c *Coordinator) SetTitleGenerator(fn func(ctx context.Context, thread prot
 	c.cfgMu.Unlock()
 }
 
+// dropMainCheckoutWorktree clears a worktreePath that points at the repository's main
+// checkout. Older builds stored the main checkout as a "worktree" when a thread's branch was
+// already checked out there; the sidebar then offered to remove it and git refused. The main
+// checkout is the thread's plain cwd, so it moves there and the row is repaired once.
+func (c *Coordinator) dropMainCheckoutWorktree(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget) protocol.Thread {
+	wp := strings.TrimSpace(thread.WorktreePath)
+	if wp == "" || execTarget == nil {
+		return thread
+	}
+	headCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	head, err := target.Git(execTarget).GitHead(headCtx, wp)
+	cancel()
+	if err != nil || !head.IsRepo || head.IsWorktree {
+		return thread
+	}
+	thread.Cwd = head.WorktreeRoot
+	thread.WorktreePath = ""
+	if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.WorktreePath) == wp {
+		latest.Cwd = head.WorktreeRoot
+		latest.WorktreePath = ""
+		if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+			thread.Cwd, thread.WorktreePath = updated.Cwd, updated.WorktreePath
+			c.broadcastThreadSnapshot(ctx, thread.ID)
+		}
+	}
+	return thread
+}
+
 // ActiveHarnessTurn returns the live harness.ActiveTurn handle for threadID if a turn is currently running.
 func (c *Coordinator) ActiveHarnessTurn(threadID string) harness.ActiveTurn {
 	c.mu.RLock()
@@ -509,6 +537,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Resolve optional project instructions and effective working directory / worktree.
 	var systemInstructions string
+	thread = c.dropMainCheckoutWorktree(ctx, thread, execTarget)
 	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
 	if effectiveCwd == "" {
 		effectiveCwd = strings.TrimSpace(thread.Cwd)
@@ -516,11 +545,16 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if thread.ProjectID != "" {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
-			if effectiveCwd == "" {
+			sameTarget := proj.TargetID == "" || proj.TargetID == thread.TargetID
+			if !sameTarget && effectiveCwd == strings.TrimSpace(proj.Cwd) {
+				// A project path from another target doesn't exist here.
+				effectiveCwd = ""
+			}
+			if effectiveCwd == "" && sameTarget {
 				effectiveCwd = strings.TrimSpace(proj.Cwd)
 			}
 			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
-			if thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
+			if sameTarget && thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
 				if wt, wtErr := execTarget.EnsureWorktree(ctx, proj.Cwd, thread.Branch); wtErr == nil && wt != "" {
 					thread.WorktreePath = wt
 					effectiveCwd = wt
@@ -608,6 +642,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			systemInstructions = brief
 		}
 	}
+	systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
 	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
@@ -1655,7 +1690,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		effectiveCwd = strings.TrimSpace(thread.Cwd)
 	}
 	if effectiveCwd == "" && thread.ProjectID != "" {
-		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {
+		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil && (proj.TargetID == "" || proj.TargetID == thread.TargetID) {
 			effectiveCwd = strings.TrimSpace(proj.Cwd)
 		}
 	}
