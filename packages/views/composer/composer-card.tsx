@@ -243,6 +243,7 @@ export function ComposerCard({
   );
 
   const hasPlanText = hasLeadingPlanToken(value);
+  const planActive = planMode || hasPlanText;
   const hasBtwText = hasLeadingBtwToken(value);
 
   const filteredCommands = React.useMemo(
@@ -576,6 +577,15 @@ export function ComposerCard({
   const selectSkill = (skill: SkillEntry) => {
     setMenuDismissed(false);
     replaceActiveSlashWithText(`/${skill.name}`);
+  };
+
+  /** Leave plan mode from the toolbar icon: drop the leading `/plan` and the mode. */
+  const exitPlanMode = () => {
+    const next = stripLeadingPlanToken(value);
+    if (next !== value) onChange(next);
+    prevPlanModeRef.current = false;
+    if (planMode) onPlanModeChange(false);
+    focusInputAt(0);
   };
 
   const executeSlashEntry = (entry: SlashMenuEntry) => {
@@ -1119,6 +1129,26 @@ export function ComposerCard({
                 <Plus className="size-3.5" />
               </TooltipTrigger>
               <TooltipContent side="top">Attach images or files</TooltipContent>
+            </Tooltip>
+          )}
+
+          {planActive && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={exitPlanMode}
+                    aria-label="Exit plan mode"
+                    data-slot="composer-plan-indicator"
+                    className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-token-plan transition-colors outline-none hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40"
+                  />
+                }
+              >
+                <ListTodo className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="top">Plan mode · click to exit</TooltipContent>
             </Tooltip>
           )}
 
