@@ -534,6 +534,81 @@ export function buildStepGroupSummary(
   }
 }
 
+function countGroupedTools(counts: ExplorationCounts): number {
+  return (
+    counts.directories +
+    counts.files +
+    counts.searches +
+    counts.web +
+    counts.mcpTools +
+    counts.commands +
+    counts.subagents
+  )
+}
+
+/**
+ * A run of steps that renders as its own rows, with no group header: thinking
+ * only, or one shell command. When the run grows into a real group (a tool joins
+ * the thinking, a second step joins the command) the same element gains its
+ * header, so rows already on screen stay put instead of remounting.
+ */
+export function isBareStepRun<T extends TranscriptStep>(group: ToolGroupProjection<T>): boolean {
+  if (countGroupedTools(group.counts) === 0) return true
+  const only = group.items.length === 1 ? group.items[0] : undefined
+  return only !== undefined && classifyExplorationTool(only) === "shell"
+}
+
+/**
+ * Id of the step group that is the newest work of a live turn, if any: the last
+ * projected item when it is a group. Its step rows stay listed between steps; it
+ * stops being live (and folds) once text, an edit, or the turn's end follows it.
+ */
+export function findLiveStepGroupId<T extends TranscriptStep>(
+  projected: readonly ProjectedTranscriptItem<T>[],
+  turnActive: boolean
+): string | undefined {
+  if (!turnActive) return undefined
+  const last = projected[projected.length - 1]
+  return last?.kind === "tool_group" ? last.id : undefined
+}
+
+/**
+ * Whether a step group lists its step rows under the header while collapsed. The
+ * newest group of a live turn keeps the list open between steps, so it doesn't
+ * fold and re-open around every command; an older group lists them only while one
+ * of its own steps still runs. An expanded group shows its full panel instead.
+ */
+export function shouldShowGroupPreview(opts: {
+  isStreaming: boolean
+  /** The group is the newest work of a live turn. */
+  live: boolean
+  /** The user expanded the group (its full step list shows instead). */
+  expanded: boolean
+  itemCount: number
+}): boolean {
+  if (opts.expanded || opts.itemCount === 0) return false
+  return opts.isStreaming || opts.live
+}
+
+/**
+ * Header text for a step group.
+ * - Tense: present ("Exploring", "running 3 commands") for as long as the group is
+ *   the newest work of a live turn, not only while a step runs, so the header
+ *   doesn't flip between "Exploring" and "Explored" around every tool call.
+ * - While the step rows are listed right under the header, a one-command group
+ *   reads "Running 1 command" instead of naming the command the row below shows.
+ */
+export function resolveGroupHeader<T extends TranscriptStep>(
+  group: ToolGroupProjection<T>,
+  opts: { live: boolean; previewShowing: boolean }
+): StepGroupSummaryDisplay {
+  return buildStepGroupSummary(
+    group.counts,
+    group.isStreaming || opts.live,
+    opts.previewShowing ? undefined : group.items
+  )
+}
+
 export function summarizeExplorationCounts(
   counts: Partial<ExplorationCounts>,
   isStreaming: boolean,
@@ -590,7 +665,16 @@ export function computeExplorationCounts(
  * steps in chronological order outside groups.
  */
 export function groupTranscriptSteps<T extends TranscriptStep>(
-  steps: readonly T[]
+  steps: readonly T[],
+  options: {
+    /**
+     * Emit a run of thinking steps as a `tool_group` too (keyed by its first step),
+     * so when a tool call joins the run the same group grows a header instead of
+     * the thinking rows remounting inside a new group. Render such a run without a
+     * header (`isBareStepRun`).
+     */
+    thinkingRuns?: boolean
+  } = {}
 ): ProjectedTranscriptItem<T>[] {
   const result: ProjectedTranscriptItem<T>[] = []
   let buffer: T[] = []
@@ -599,18 +683,11 @@ export function groupTranscriptSteps<T extends TranscriptStep>(
     if (buffer.length === 0) return
 
     const counts = computeExplorationCounts(buffer)
-    const groupedToolCount =
-      counts.directories +
-      counts.files +
-      counts.searches +
-      counts.web +
-      counts.mcpTools +
-      counts.commands +
-      counts.subagents
+    const groupedToolCount = countGroupedTools(counts)
 
     // Pure thinking blocks (zero tool calls) stay standalone so <ThinkingLine />
     // renders its dedicated streaming/auto-collapse UX directly.
-    if (groupedToolCount === 0) {
+    if (groupedToolCount === 0 && !options.thinkingRuns) {
       for (const item of buffer) {
         result.push({ kind: "item", item })
       }
