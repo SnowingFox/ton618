@@ -13,6 +13,8 @@ export interface SidebarBranchGroup {
   inWorktree: boolean;
   threads: Thread[];
   latestActivityMs: number;
+  /** Creation time of the oldest thread on this branch (stable sort key). */
+  firstCreatedMs: number;
 }
 
 export interface SidebarProjectGroup {
@@ -23,8 +25,8 @@ export interface SidebarProjectGroup {
   /** All threads in the project, most recent activity first. */
   threads: Thread[];
   /**
-   * Threads split by branch. Branch rows are ordered by most recent activity;
-   * threads without a branch come first, directly under the project.
+   * Threads split by branch in a stable order (see `groupThreadsByBranch`); threads without
+   * a branch come first, directly under the project.
    */
   branches: SidebarBranchGroup[];
   latestActivityMs: number;
@@ -86,19 +88,38 @@ export function sortProjectsStable(projects: readonly Project[]): Project[] {
   return [...projects].sort(compareProjectsStable);
 }
 
-/** Threads in one project grouped by branch; threads without a branch come first. */
-export function groupThreadsByBranch(threads: readonly Thread[]): SidebarBranchGroup[] {
+const FALLBACK_DEFAULT_BRANCHES = ["main", "master"];
+
+/**
+ * Threads in one project grouped by branch, in a STABLE order that never depends on activity:
+ * branchless threads first, then the default branch (project's `defaultBranch`, else
+ * main/master), then the other branches by when their first thread was created, then name.
+ * Threads inside a branch are ordered by most recent activity.
+ */
+export function groupThreadsByBranch(
+  threads: readonly Thread[],
+  defaultBranch?: string | null,
+): SidebarBranchGroup[] {
   const buckets = new Map<string, SidebarBranchGroup>();
   for (const thread of threads) {
     const branch = thread.branch?.trim() || null;
     const key = branch ? `branch:${branch}` : "folder";
     let bucket = buckets.get(key);
     if (!bucket) {
-      bucket = { key, branch, inWorktree: false, threads: [], latestActivityMs: 0 };
+      bucket = {
+        key,
+        branch,
+        inWorktree: false,
+        threads: [],
+        latestActivityMs: 0,
+        firstCreatedMs: Number.POSITIVE_INFINITY,
+      };
       buckets.set(key, bucket);
     }
     bucket.threads.push(thread);
     if (thread.worktreePath) bucket.inWorktree = true;
+    const created = parseActivityMs(thread.createdAt);
+    if (created > 0 && created < bucket.firstCreatedMs) bucket.firstCreatedMs = created;
   }
 
   const out = [...buckets.values()].map((bucket) => {
@@ -113,10 +134,19 @@ export function groupThreadsByBranch(threads: readonly Thread[]): SidebarBranchG
     };
   });
 
+  const explicitDefault = defaultBranch?.trim() || null;
+  const defaultRank = (branch: string | null): number => {
+    if (!branch) return 0;
+    if (explicitDefault) return branch === explicitDefault ? 1 : 3;
+    const idx = FALLBACK_DEFAULT_BRANCHES.indexOf(branch);
+    return idx === -1 ? 3 : 1 + idx;
+  };
   out.sort((a, b) => {
-    if ((a.branch === null) !== (b.branch === null)) return a.branch === null ? -1 : 1;
-    if (b.latestActivityMs !== a.latestActivityMs) {
-      return b.latestActivityMs - a.latestActivityMs;
+    const ra = defaultRank(a.branch);
+    const rb = defaultRank(b.branch);
+    if (ra !== rb) return ra - rb;
+    if (a.firstCreatedMs !== b.firstCreatedMs) {
+      return a.firstCreatedMs < b.firstCreatedMs ? -1 : 1;
     }
     return (a.branch ?? "").localeCompare(b.branch ?? "");
   });
@@ -130,8 +160,8 @@ export function groupThreadsByBranch(threads: readonly Thread[]): SidebarBranchG
  *   (Captains and their crew render in the Captains section).
  * - Project groups keep a stable order: pinned projects first, then `sortOrder`, then
  *   creation time. They never reorder on thread activity.
- * - Inside a project, threads are grouped by branch; threads within a branch are
- *   ordered by most recent activity.
+ * - Inside a project, threads are grouped by branch in a stable order (default branch first,
+ *   then by creation); threads within a branch are ordered by most recent activity.
  * - Threads without a matching active project fall into a trailing "No Project" group.
  */
 export function groupSidebarThreads(
@@ -205,7 +235,7 @@ export function groupSidebarThreads(
       project: bucket.project,
       isNoProject: bucket.project === null,
       threads: sortedThreads,
-      branches: groupThreadsByBranch(sortedThreads),
+      branches: groupThreadsByBranch(sortedThreads, bucket.project?.defaultBranch),
       latestActivityMs,
       workingCount,
       needsYouCount,
