@@ -42,8 +42,8 @@ export type GrantsCommandOptions = GlobalCliOptions & {
 type Client = ReturnType<TonCommandRuntime['createClient']>;
 type PrincipalType = PermissionGrant['principalType'];
 
-const GRANTS_USAGE = 'ton grants <list|create|delete|check> [...args]';
-const CONNECTORS_USAGE = 'ton connectors <list|discover> [...args]';
+const GRANTS_USAGE = 'ton grants <list|create|delete|check|connectors|discover> [...args]';
+const DISCOVER_USAGE = 'ton grants discover <connectorId>   (e.g. github)';
 const CREATE_USAGE =
   'ton grants create --connector github --principal machine:<id>|thread:<id>|project:<id>|user:<id>|api_key:<id>|workspace --resource repo:owner/name --actions read,write [--expires-days N]';
 const CHECK_USAGE =
@@ -163,7 +163,7 @@ export const formatConnectorInfoText = (
     '',
   ];
   if (accounts.length === 0) {
-    lines.push(`${bold('Accounts (0):')}\n  (none connected; run \`ton connectors discover <id>\` to pick up local credentials)`);
+    lines.push(`${bold('Accounts (0):')}\n  (none connected; run \`ton grants discover <id>\` to pick up local credentials)`);
   } else {
     lines.push(bold(`Accounts (${accounts.length}):`));
     lines.push(renderTable(ACCOUNT_HEADERS, accountRows(accounts, colorize, now), colorize));
@@ -293,32 +293,8 @@ export const runGrantsCommand = async (
           return result.allowed ? 0 : 1;
         }
 
-        default:
-          throw new SilentError(`Unknown grants subcommand "${subcommand}". Usage: ${GRANTS_USAGE}`);
-      }
-    }
-  );
-};
-
-export const runConnectorsCommand = async (
-  args: string[],
-  options: GrantsCommandOptions,
-  runtime: TonCommandRuntime
-): Promise<number> => {
-  const [subcommand, ...rest] = args;
-  const client = runtime.createClient(options);
-  const colorize = shouldColorize(options, runtime);
-  const now = runtime.now();
-  const json = isJsonMode(options);
-  const ref = rest[0];
-
-  return withApiHints(
-    { feature: 'connectors', noun: 'connector', ref, listCommand: 'ton connectors list' },
-    async () => {
-      switch (subcommand) {
-        case undefined:
-        case 'list':
-        case 'ls': {
+        case 'connectors':
+        case 'connector': {
           const connectors = await client.listPermissionConnectors();
           if (json) {
             writeJson(runtime, connectors);
@@ -329,8 +305,11 @@ export const runConnectorsCommand = async (
         }
 
         case 'discover': {
-          if (!ref) throw new SilentError('Usage: ton connectors discover <connectorId>   (e.g. github)');
-          const accounts = await client.discoverPermissionConnector(ref);
+          if (!ref) throw new SilentError(`Usage: ${DISCOVER_USAGE}`);
+          const accounts = await withApiHints(
+            { feature: 'permission connectors', noun: 'connector', ref, listCommand: 'ton grants connectors' },
+            () => client.discoverPermissionConnector(ref)
+          );
           if (json) {
             writeJson(runtime, accounts);
             return 0;
@@ -340,7 +319,7 @@ export const runConnectorsCommand = async (
         }
 
         default:
-          throw new SilentError(`Unknown connectors subcommand "${subcommand}". Usage: ${CONNECTORS_USAGE}`);
+          throw new SilentError(`Unknown grants subcommand "${subcommand}". Usage: ${GRANTS_USAGE}`);
       }
     }
   );
@@ -361,13 +340,5 @@ export const registerGrantsCommands = (cli: CAC, runtime: TonCommandRuntime) => 
     .option('-y, --yes', 'Skip delete confirmation (required with --ai)')
     .action((args: string[] | undefined, options: GrantsCommandOptions) =>
       runGrantsCommand((args ?? []).map(String), options, runtime)
-    );
-
-  cli
-    .command('connectors [...args]', 'Connector accounts (GitHub, Lark) that grants hand out')
-    .alias('connector')
-    .usage(CONNECTORS_USAGE)
-    .action((args: string[] | undefined, options: GrantsCommandOptions) =>
-      runConnectorsCommand((args ?? []).map(String), options, runtime)
     );
 };

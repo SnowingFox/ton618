@@ -7,6 +7,9 @@ import { createTestRuntime } from './helpers';
 
 const TURN = 'turn-7c1e0000';
 
+/** Query params as an object, so assertions don't depend on the client's serialization order. */
+const queryParams = (query: string | undefined) => Object.fromEntries(new URLSearchParams(query ?? ''));
+
 const overview: AdminOverview = {
   range: '7d',
   machines: { total: 3, byStatus: { sleeping: 1, active: 1, idle: 1 }, awakeMemoryGb: 12, memoryCapGb: 64 },
@@ -266,14 +269,14 @@ describe('ton admin', () => {
 
     output.stdout = '';
     expect(await runCli(ton('admin', 'gateway', '--limit', '2', '--api-key', 'key-ab12cd34'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)?.query).toBe('?limit=2&apiKeyId=key-ab12cd34');
+    expect(queryParams(requests.at(-1)?.query)).toEqual({ limit: '2', apiKeyId: 'key-ab12cd34' });
     text = plain(output.stdout);
     expect(text).toMatch(/1m ago\s+200\s+official\s+\/v1\/messages\s+claude-opus-5-5\s+turn turn-7c1\s+4\.2s\s+650ms\s+12\.0k\s+800\s+\$0\.09/);
     expect(text).toMatch(/2m ago\s+429\s+official.*key key-ab12\s+12ms\s+-\s+0\s+0\s+\$0\.00\s+rate limited/);
 
     output.stdout = '';
     expect(await runCli(ton('admin', 'audit', '--action', 'billing.topup'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)?.query).toBe('?limit=50&action=billing.topup');
+    expect(queryParams(requests.at(-1)?.query)).toEqual({ limit: '50', action: 'billing.topup' });
     expect(plain(output.stdout)).toMatch(/30m ago\s+user:u-1\s+billing\.topup\s+billing:default\s+allowed\s+\{"amountMicros":25000000\}/);
   });
 

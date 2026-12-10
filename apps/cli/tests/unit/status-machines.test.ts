@@ -91,8 +91,7 @@ describe('help for the machines round groups', () => {
       ['billing', ['ton billing', 'billing topup <usd>', 'billing usage']],
       ['keys', ['ton api-keys', 'api-keys create <name>']],
       ['whoami', ['ton whoami']],
-      ['grants', ['ton grants', 'grants check']],
-      ['connectors', ['ton connectors', 'connectors discover <id>']],
+      ['grants', ['ton grants', 'grants check', 'grants connectors', 'grants discover <id>']],
       ['admin', ['ton admin', 'admin trace <turnId>']],
     ];
     for (const [name, expected] of cases) {

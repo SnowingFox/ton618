@@ -9,11 +9,7 @@ import {
 } from './help-data/api-keys';
 import { BILLING_COMMANDS, BILLING_GROUP_COMMAND } from './help-data/billing';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
-import {
-  CONNECTORS_GROUP_COMMAND,
-  GRANTS_COMMANDS,
-  GRANTS_GROUP_COMMAND,
-} from './help-data/grants';
+import { GRANTS_COMMANDS, GRANTS_GROUP_COMMAND } from './help-data/grants';
 import {
   DEVICES_GROUP_COMMAND,
   ENV_GROUP_COMMAND,
@@ -315,8 +311,6 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   whoami: WHOAMI_HELP_COMMAND,
   grants: GRANTS_GROUP_COMMAND,
   grant: GRANTS_GROUP_COMMAND,
-  connectors: CONNECTORS_GROUP_COMMAND,
-  connector: CONNECTORS_GROUP_COMMAND,
   admin: ADMIN_GROUP_COMMAND,
 };
 
