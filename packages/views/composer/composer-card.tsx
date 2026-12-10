@@ -268,7 +268,7 @@ export function ComposerCard({
       return;
     }
     const width = chipRef.current?.offsetWidth ?? 0;
-    setChipIndent(width > 0 ? width + 6 : 0);
+    setChipIndent(width > 0 ? width + 8 : 0);
   }, [activeChip]);
 
   React.useEffect(() => {
@@ -810,9 +810,9 @@ export function ComposerCard({
             <span
               ref={chipRef}
               data-slot="composer-plan-chip"
-              className="pointer-events-auto inline-flex h-5 items-center gap-1 rounded-full bg-orange-50 pr-1 pl-2 text-micro leading-none font-medium text-orange-700 ring-1 ring-inset ring-orange-600/15 [.dark_&]:bg-orange-500/15 [.dark_&]:text-orange-300 [.dark_&]:ring-orange-400/20"
+              className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-[6px] border border-border-2 bg-secondary/85 pr-1 pl-1.5 text-[11.5px] leading-none font-medium text-foreground shadow-[0_0.5px_1px_oklch(0%_0_0/0.04)]"
             >
-              <ListTodo className="size-3 shrink-0" />
+              <ListTodo className="size-3 shrink-0 text-muted-foreground-1" />
               <span>Plan</span>
               <button
                 type="button"
@@ -823,7 +823,7 @@ export function ComposerCard({
                   onPlanModeChange(false);
                   textareaRef.current?.focus();
                 }}
-                className="inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full text-orange-700/80 transition-colors hover:bg-orange-200/70 hover:text-orange-900 [.dark_&]:text-orange-300/80 [.dark_&]:hover:bg-orange-400/20 [.dark_&]:hover:text-orange-100"
+                className="inline-flex size-4 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
               >
                 <X className="size-2.5" />
               </button>
@@ -836,10 +836,10 @@ export function ComposerCard({
             <span
               ref={chipRef}
               data-slot="composer-btw-chip"
-              className="pointer-events-auto inline-flex h-5 items-center gap-1 rounded-full bg-secondary pr-1 pl-2 text-micro leading-none font-medium text-foreground ring-1 ring-inset ring-border-2"
+              className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-[6px] border border-border-2 bg-secondary/85 pr-1 pl-1.5 font-mono text-[11.5px] leading-none font-medium text-foreground shadow-[0_0.5px_1px_oklch(0%_0_0/0.04)]"
             >
               <MessageCircleQuestion className="size-3 shrink-0 text-muted-foreground-1" />
-              <span>btw</span>
+              <span>/btw</span>
               <button
                 type="button"
                 aria-label="Cancel side question"
@@ -849,7 +849,7 @@ export function ComposerCard({
                   setBtwMode(false);
                   textareaRef.current?.focus();
                 }}
-                className="inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
+                className="inline-flex size-4 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
               >
                 <X className="size-2.5" />
               </button>

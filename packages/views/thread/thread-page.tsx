@@ -602,8 +602,11 @@ export function ThreadPage(): React.JSX.Element {
         },
         onError: (err) => {
           useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
-          if (errorCode(err) === "no_active_turn") {
-            // The turn finished in the meantime: send it as a normal message.
+          if (
+            errorCode(err) === "no_active_turn" ||
+            /stdin closed|broken pipe|turn input channel closed/i.test(err.message)
+          ) {
+            // The turn finished or closed its input stream in the meantime: send as a normal message.
             sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments });
             return;
           }
@@ -813,7 +816,7 @@ export function ThreadPage(): React.JSX.Element {
         status: "pending",
         createdAt: new Date().toISOString(),
       });
-      openRightPanel({ kind: "tasks", threadId, tab: "all" });
+      openRightPanel({ kind: "tasks", threadId, tab: "btw" });
       clearDraft(threadId);
       runBtw(threadId, entryId, trimmed);
     },

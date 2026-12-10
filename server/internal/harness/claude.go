@@ -360,16 +360,16 @@ func (t *claudeActiveTurn) cancelIdleCloseLocked() {
 	}
 }
 
-// scheduleCloseIfIdleLocked schedules a short grace timer to close stdin after
-// all background tasks finish when a `result` has already been seen. Any new
-// model activity, steer, or control frame cancels the timer so Claude can
-// continue running follow-up turns with stdin open.
+// scheduleCloseIfIdleLocked schedules a generous safety grace timer to close stdin
+// after all background tasks finish when a `result` has already been seen. Any new
+// model activity, steer, or control frame cancels the timer and clears sawResult so
+// Claude can run follow-up turns with stdin open even on slow TTFT models.
 func (t *claudeActiveTurn) scheduleCloseIfIdleLocked() {
 	if !t.sawResult || t.hasPendingSteerLocked() || t.hasActiveBackgroundTasksLocked() {
 		return
 	}
 	t.cancelIdleCloseLocked()
-	t.idleCloseTimer = time.AfterFunc(3*time.Second, func() {
+	t.idleCloseTimer = time.AfterFunc(45*time.Second, func() {
 		t.stateMu.Lock()
 		shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
 		t.idleCloseTimer = nil
@@ -845,6 +845,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 
 	case "stream_event":
 		t.stateMu.Lock()
+		t.sawResult = false
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
@@ -857,6 +858,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 
 	case "assistant":
 		t.stateMu.Lock()
+		t.sawResult = false
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
@@ -889,6 +891,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 
 	case "control_request":
 		t.stateMu.Lock()
+		t.sawResult = false
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		reqID := env.RequestID

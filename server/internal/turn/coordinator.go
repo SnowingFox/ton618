@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -1022,6 +1025,22 @@ func (c *Coordinator) SteerTurn(ctx context.Context, threadID, text string) erro
 // returning a SteerReceipt {steerId, turnId, status}. Harnesses supporting deferred consumption
 // (Claude Code, OpenCode) emit `turn_steered` with `steerId` when the harness actually consumes the message;
 // simpler harnesses fall back to immediate delivery.
+func isClosedInputErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, harness.ErrTurnClosing) ||
+		errors.Is(err, os.ErrClosed) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "stdin closed") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "file already closed")
+}
+
 func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" && len(attachments) == 0 {
@@ -1045,7 +1064,7 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 			Attachments: attachments,
 		})
 		if err != nil {
-			if errors.Is(err, harness.ErrTurnClosing) {
+			if isClosedInputErr(err) {
 				return protocol.SteerReceipt{}, ErrNoActiveTurn
 			}
 			return protocol.SteerReceipt{}, err
@@ -1066,7 +1085,7 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	}
 
 	if err := m.active.Steer(ctx, trimmed); err != nil {
-		if errors.Is(err, harness.ErrTurnClosing) {
+		if isClosedInputErr(err) {
 			return protocol.SteerReceipt{}, ErrNoActiveTurn
 		}
 		return protocol.SteerReceipt{}, err

@@ -2,9 +2,11 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
+  Copy,
   MessageCircleQuestion,
   RotateCcw,
   Square,
@@ -25,12 +27,14 @@ import {
   SubagentStatusIndicator,
   TextShimmer,
   cn,
+  copyText,
   formatShortShellCommand,
   formatWorkDuration,
   toast,
   useTaskElapsed,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { formatRelativeTimeAgo } from "../common/format";
 import type { BtwEntry } from "./btw-panel";
 import {
   getShellOutputTail,
@@ -128,12 +132,15 @@ export function ActivityPills({
   if (totalBtw > 0) parts.push(`${totalBtw} /btw`);
   const label = parts.join(", ");
 
+  const defaultTab: ActivityTab =
+    runningTasks === 0 && waiting === 0 && totalBtw > 0 ? "btw" : "all";
+
   return (
     <button
       type="button"
       data-slot="activity-pill"
       aria-expanded={false}
-      onClick={() => onTabChange("all")}
+      onClick={() => onTabChange(defaultTab)}
       className={cn(DOCK_PILL_CLASS, "glass-rise-in gap-2")}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
@@ -352,53 +359,91 @@ function BtwRow({
   onRetry?: (entry: BtwEntry) => void;
 }): React.JSX.Element {
   const platform = usePlatform();
+  const [copied, setCopied] = React.useState(false);
   const handleUrlClick = (url: string) => void platform.openExternal(url);
+  const ageLabel = formatRelativeTimeAgo(entry.createdAt);
+
+  const handleCopy = async () => {
+    if (!entry.answer) return;
+    if (await copyText(entry.answer)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
 
   return (
     <div
       data-slot="btw-entry"
       data-status={entry.status}
-      className="group/btw flex flex-col gap-1.5 rounded-md px-2 py-1.5"
+      className="group/btw flex flex-col gap-2 px-2.5 py-2.5"
     >
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 inline-flex shrink-0 items-center rounded-[4px] bg-secondary px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground-2">
+        <span className="mt-[2px] inline-flex shrink-0 items-center rounded-[5px] border border-border-1 bg-section px-1.5 py-0.5 font-mono text-[10.5px] leading-none font-medium text-muted-foreground-1">
           /btw
         </span>
-        <p className="min-w-0 flex-1 text-[13px] leading-snug font-medium break-words text-foreground">
+        <p className="min-w-0 flex-1 text-[13px] leading-[1.45] font-medium break-words text-foreground">
           {entry.question}
         </p>
-        {onDismiss && (
-          <button
-            type="button"
-            aria-label="Dismiss side question"
-            title="Dismiss"
-            onClick={() => onDismiss(entry.id)}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
-          >
-            <X className="size-3" />
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {ageLabel && (
+            <span className="text-[11px] text-muted-foreground-3 tabular-nums">
+              {ageLabel}
+            </span>
+          )}
+          {entry.status === "done" && entry.answer && (
+            <button
+              type="button"
+              aria-label="Copy answer"
+              title="Copy answer"
+              onClick={() => void handleCopy()}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
+            >
+              {copied ? (
+                <Check className="size-3 text-success" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+            </button>
+          )}
+          {onDismiss && (
+            <button
+              type="button"
+              aria-label="Dismiss side question"
+              title="Dismiss"
+              onClick={() => onDismiss(entry.id)}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
       </div>
 
       {entry.status === "pending" && (
-        <div className="pl-1 text-[12.5px]">
-          <TextShimmer tone="secondary" className="font-medium">
+        <div className="ml-1 flex items-center gap-2 border-l-2 border-border-2 pl-3 text-[12.5px]">
+          <DotGridLoader
+            shape="sine_3x3"
+            size={9}
+            label="Answering"
+            className="text-muted-foreground-2"
+          />
+          <TextShimmer tone="primary" className="font-medium">
             Answering side question…
           </TextShimmer>
         </div>
       )}
 
       {entry.status === "done" && entry.answer && (
-        <div className="flex flex-col gap-1 pl-1">
+        <div className="ml-1 flex flex-col gap-1.5 border-l-2 border-border-2 pl-3">
           <StreamingMarkdown
             content={entry.answer}
             isStreaming={false}
             mode="full"
             onUrlClick={handleUrlClick}
-            className="text-[13px] leading-[1.6] text-foreground/95"
+            className="text-[13px] leading-[1.65] text-foreground"
           />
           {(entry.model || entry.durationMs !== undefined) && (
-            <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground-3 tabular-nums">
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground-3 tabular-nums">
               {entry.model && (
                 <span className="truncate font-mono">{entry.model}</span>
               )}
@@ -414,7 +459,7 @@ function BtwRow({
       )}
 
       {entry.status === "error" && (
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-destructive-soft/35 px-2.5 py-1.5 text-[12px] text-destructive">
+        <div className="ml-1 flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive-soft/30 px-2.5 py-1.5 text-[12px] text-destructive">
           <span className="flex min-w-0 items-center gap-1.5">
             <AlertCircle className="size-3.5 shrink-0" />
             <span className="truncate">
@@ -480,15 +525,21 @@ export function ActivityPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onTabChange, fullscreen]);
 
-  // Keep latest /btw response visible when a new entry lands
+  const latestBtwKey =
+    btwEntries.length > 0
+      ? `${btwEntries.length}:${btwEntries[btwEntries.length - 1]?.id}:${btwEntries[btwEntries.length - 1]?.status}`
+      : "";
+
+  // Keep latest /btw response visible when switching to /btw or when an answer lands
   React.useEffect(() => {
     if (btwEntries.length === 0) return;
+    if (tab !== "btw" && tab !== "all") return;
     const raf = window.requestAnimationFrame(() => {
       const el = bodyRef.current;
       if (el) el.scrollTop = el.scrollHeight;
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [btwEntries.length]);
+  }, [latestBtwKey, tab, btwEntries.length]);
 
   const hasSubagents = summary.subagents.length > 0;
   const hasShells = summary.shells.length > 0;
@@ -634,20 +685,43 @@ export function ActivityPanel({
             )}
             {visibleBtw.length > 0 && (
               <>
-                <div className="flex items-center justify-between pr-1">
-                  <SectionLabel>Side questions</SectionLabel>
-                  {presentKinds <= 1 && visibleBtw.length > 1 && onClearBtw && (
-                    <button
-                      type="button"
-                      onClick={onClearBtw}
-                      className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
-                    >
-                      <Trash2 className="size-2.5" />
-                      <span>Clear</span>
-                    </button>
-                  )}
-                </div>
-                <div className="flex flex-col divide-y divide-border-1/60">
+                {tab !== "btw" && (
+                  <div className="flex items-center justify-between pr-1">
+                    <SectionLabel>Side questions</SectionLabel>
+                    {presentKinds <= 1 && visibleBtw.length > 1 && onClearBtw && (
+                      <button
+                        type="button"
+                        onClick={onClearBtw}
+                        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <Trash2 className="size-2.5" />
+                        <span>Clear</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {tab === "btw" && presentKinds <= 1 && (
+                  <div className="flex items-center justify-between border-b-[0.5px] border-border-1/70 px-2.5 py-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground-1">
+                      <MessageCircleQuestion className="size-3.5 text-muted-foreground-2" />
+                      <span>Side questions</span>
+                      <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
+                        {visibleBtw.length}
+                      </span>
+                    </span>
+                    {visibleBtw.length > 1 && onClearBtw && (
+                      <button
+                        type="button"
+                        onClick={onClearBtw}
+                        className="inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-[11px] text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                      >
+                        <Trash2 className="size-2.5" />
+                        <span>Clear</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="flex flex-col divide-y divide-border-1/70">
                   {visibleBtw.map((entry) => (
                     <BtwRow
                       key={entry.id}
