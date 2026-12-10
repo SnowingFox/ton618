@@ -279,6 +279,8 @@ export interface TurnViewProps {
   allTasks?: readonly ThreadTaskEntry[];
   /** Block ids of tasks that render live in the newest turn's tail. */
   continuedBelow?: ReadonlySet<string>;
+  /** A later turn exists (proposed plans here were never reviewed). */
+  isLatestTurn?: boolean;
 }
 
 export const TurnView = React.memo(function TurnView({
@@ -292,6 +294,7 @@ export const TurnView = React.memo(function TurnView({
   runningTail,
   allTasks,
   continuedBelow,
+  isLatestTurn = true,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
@@ -436,8 +439,8 @@ export const TurnView = React.memo(function TurnView({
   // 2. Split chronologically at mid-turn steer blocks so prior work settles
   //    above the steer bubble and post-steer work renders live below it.
   const segments = React.useMemo(
-    () => splitTurnIntoSegments(partition, startedAtMs, completedAtMs),
-    [partition, startedAtMs, completedAtMs],
+    () => splitTurnIntoSegments(partition, startedAtMs, completedAtMs, !isLatestTurn),
+    [partition, startedAtMs, completedAtMs, isLatestTurn],
   );
   const hasChronologicalSteers = segments.length > 1;
   const hasAnyErrorBlock = React.useMemo(

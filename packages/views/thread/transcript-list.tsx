@@ -303,6 +303,7 @@ export function TranscriptList({
                       threadBusy={activeTurnId !== null}
                       onOpenDiff={onOpenDiff}
                       continuedBelow={continuedBelow}
+                      isLatestTurn={isLatest}
                       runningTail={isLatest ? runningTail : null}
                       allTasks={isLatest && runningTail ? tasks : undefined}
                     />
