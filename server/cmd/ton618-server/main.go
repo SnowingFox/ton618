@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/api"
+	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -155,6 +156,7 @@ func main() {
 		Jobs:        jobManager,
 		Gateway:     gatewayRelay,
 		Connectors:  connectorManager,
+		BrowserHost: browserhost.NewHub(realtimeHub, browserhost.Options{}),
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 

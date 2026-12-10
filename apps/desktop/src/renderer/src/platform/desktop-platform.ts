@@ -1,5 +1,6 @@
 import type {
   PlatformAdapter,
+  PlatformBrowserBridge,
   PlatformChromeState,
   PlatformDaemonBridge,
   PlatformDaemonStatus,
@@ -100,6 +101,18 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
       }
     : undefined;
 
+  const browser: PlatformBrowserBridge | undefined = desktop?.browser
+    ? {
+        listTabs: () => desktop.browser.listTabs(),
+        openTab: (input) => desktop.browser.openTab(input),
+        navigate: (tabId, url) => desktop.browser.navigate(tabId, url),
+        nav: (tabId, action) => desktop.browser.nav(tabId, action),
+        closeTab: (tabId) => desktop.browser.closeTab(tabId),
+        place: (placement) => desktop.browser.place(placement),
+        onTabs: (listener) => desktop.browser.onTabs(listener),
+      }
+    : undefined;
+
   return {
     isDesktop: true,
     os: runtimeConfig?.platform ?? inferBrowserOs(),
@@ -143,5 +156,6 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
 
     daemon,
     updater,
+    browser,
   };
 }

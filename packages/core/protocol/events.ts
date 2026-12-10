@@ -1,4 +1,5 @@
 import type { BackgroundJob } from "./fleet";
+import type { BrowserTab } from "./browser";
 import type {
   ApprovalDecision,
   ApprovalStatus,
@@ -482,6 +483,13 @@ export type WorkspaceEvent =
       /** A connector was created, changed, deleted, or its runner status changed. */
       type: "connectors.updated";
       status?: string;
+      ts?: string;
+    }
+  | {
+      /** The desktop browser's tab list changed (or its host went online/offline). */
+      type: "browser.tabs";
+      status?: "online" | "offline";
+      tabs?: BrowserTab[];
       ts?: string;
     };
 
