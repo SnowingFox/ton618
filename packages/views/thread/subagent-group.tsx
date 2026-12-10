@@ -1,6 +1,11 @@
 import * as React from "react";
-import { ChevronRight, CornerDownRight } from "lucide-react";
-import { useShellStore, type BackgroundTask, type TaskBlock } from "@ton618/core";
+import { ChevronRight, CornerDownRight, RotateCcw } from "lucide-react";
+import {
+  useResumeTask,
+  useShellStore,
+  type BackgroundTask,
+  type TaskBlock,
+} from "@ton618/core";
 import {
   SubagentStatsInline,
   SubagentStatusIndicator,
@@ -8,6 +13,7 @@ import {
   TextShimmer,
   cn,
   formatCompactTokens,
+  toast,
   formatDuration,
   type SubagentTaskStats,
   type SubagentTaskStatus,
@@ -20,6 +26,7 @@ import {
   isTaskActive,
   parseTimeMs,
 } from "./transcript-model";
+import { getSubagentPaneActions } from "./subagent-view-model";
 
 export interface SubagentGroupProps {
   threadId: string;
@@ -28,11 +35,6 @@ export interface SubagentGroupProps {
   childrenByParent?: Readonly<Record<string, readonly TaskBlock[]>>;
   /** The owning turn was cancelled/failed: stale "running" tasks show as stopped. */
   turnSettledAbnormally?: boolean;
-  /**
-   * Block ids of tasks that are still running and render live at the bottom of
-   * the newest turn; here they only keep their name in the header.
-   */
-  continuedBelow?: ReadonlySet<string>;
 }
 
 function effectiveStatus(
@@ -123,8 +125,8 @@ export function SubagentChildRow({
       onClick={() => onOpen(task.taskId)}
       title={statsTitle(name, stats, durationMs)}
       className={cn(
-        "group/child flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2.5 pl-1 text-left text-[12px] outline-none transition-colors hover:bg-secondary/55 focus-visible:bg-secondary/55",
-        selected && "bg-secondary/70",
+        "group/child flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1 text-left text-[12.5px] outline-none transition-colors hover:bg-secondary/70 focus-visible:bg-secondary/70",
+        selected && "bg-secondary/80",
       )}
     >
       <CornerDownRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
@@ -132,9 +134,9 @@ export function SubagentChildRow({
         <SubagentStatusIndicator status={status} size={11} />
       </span>
       <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{name}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground-2">
+      <span className="min-w-0 flex-1 truncate text-muted-foreground-3">
         {running && text ? (
-          <TextShimmer tone="primary" className="min-w-0 truncate">
+          <TextShimmer tone="tertiary" className="min-w-0 truncate">
             {text}
           </TextShimmer>
         ) : (
@@ -143,10 +145,10 @@ export function SubagentChildRow({
       </span>
       <SubagentStatsInline
         stats={stats}
-        className="hidden text-[11.5px] text-muted-foreground-2 sm:inline-flex"
+        className="hidden text-[12px] text-muted-foreground-3 @[440px]/subagent-card:inline-flex"
       />
       {durationMs !== undefined && (
-        <span className="shrink-0 text-[11.5px] text-muted-foreground-2 tabular-nums">
+        <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
           {formatDuration(durationMs)}
         </span>
       )}
@@ -154,18 +156,50 @@ export function SubagentChildRow({
   );
 }
 
+/** Quiet "Retry" / "Resume" text action on a failed or interrupted card. */
+export function SubagentResumeAction({
+  threadId,
+  task,
+  status,
+}: {
+  threadId: string;
+  task: BackgroundTask;
+  status: SubagentTaskStatus;
+}): React.JSX.Element | null {
+  const resumeTask = useResumeTask();
+  const label = status === "error" ? "Retry" : "Resume";
+  return (
+    <button
+      type="button"
+      data-slot="subagent-resume-inline"
+      disabled={resumeTask.isPending}
+      onClick={() =>
+        resumeTask.mutate(
+          { threadId, taskId: task.taskId },
+          {
+            onSuccess: () => toast.success(status === "error" ? "Retrying subagent" : "Resuming subagent"),
+            onError: (err) => toast.error(err.message),
+          },
+        )
+      }
+      className="inline-flex h-[18px] cursor-pointer items-center gap-1 rounded-sm px-1 text-[12px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:text-foreground disabled:cursor-default disabled:opacity-50"
+    >
+      <RotateCcw className="size-3" />
+      <span>{resumeTask.isPending ? `${label}…` : label}</span>
+    </button>
+  );
+}
+
 /**
- * `SubagentTaskCard` rows grouped under a compact "Created A, B ⌄" summary line.
- * Children (subagents a subagent launched) nest inside their parent's card.
- * Tasks still running render live at the bottom of the newest turn instead;
- * here they only keep their name in the header ("running below").
+ * `SubagentTaskCard` rows grouped under a "Created ⠿ Subagent 1, ⠿ Subagent 2"
+ * summary line. Subagents stay in the turn that launched them; children
+ * (subagents a subagent launched) nest inside their parent's card.
  */
 export function SubagentGroup({
   threadId,
   tasks,
   childrenByParent,
   turnSettledAbnormally = false,
-  continuedBelow,
 }: SubagentGroupProps): React.JSX.Element | null {
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
@@ -180,9 +214,7 @@ export function SubagentGroup({
       })),
     [tasks, turnSettledAbnormally, childrenByParent],
   );
-  const visibleEntries = entries.filter((e) => !continuedBelow?.has(e.block.id));
-  const runningBelow = entries.length - visibleEntries.length;
-  const anyRunning = visibleEntries.some(
+  const anyRunning = entries.some(
     (e) =>
       e.status === "running" ||
       e.status === "waiting" ||
@@ -217,7 +249,7 @@ export function SubagentGroup({
         onClick={() => setOpen((prev) => !prev)}
         data-slot="subagent-group-header"
         title={headerTitle}
-        className="group/step flex min-h-6 w-fit max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12.5px] leading-[18px] outline-none select-none"
+        className="group/step flex min-h-6 w-fit max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[13px] leading-[18px] outline-none select-none"
       >
         <span className="shrink-0 font-medium text-muted-foreground-1">Created</span>
         <span className="flex min-w-0 items-center gap-0 truncate text-muted-foreground-2">
@@ -233,23 +265,12 @@ export function SubagentGroup({
             </React.Fragment>
           ))}
         </span>
-        {visibleEntries.length > 0 && (
-          <ChevronRight
-            aria-hidden="true"
-            className="glass-collapsible-chevron size-3.5 shrink-0 text-muted-foreground-2"
-          />
-        )}
-        {runningBelow > 0 && (
-          <span
-            data-slot="subagent-running-below"
-            className="shrink-0 text-[12px] text-muted-foreground-3"
-          >
-            · running below
-          </span>
-        )}
+        <ChevronRight
+          aria-hidden="true"
+          className="glass-collapsible-chevron size-3.5 shrink-0 text-muted-foreground-2"
+        />
       </button>
 
-      {visibleEntries.length > 0 && (
       <div
         className={cn(
           "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
@@ -257,8 +278,8 @@ export function SubagentGroup({
         )}
       >
         <div className="min-h-0 overflow-hidden">
-          <div className="flex flex-col gap-1.5 pt-1.5 pb-1">
-            {visibleEntries.map((entry) => {
+          <div className="flex flex-col gap-2 pt-2 pb-1">
+            {entries.map((entry) => {
               const task = entry.block.task;
               const stats = computeSubagentStats(task, entry.children.length);
               const activity = subagentActivityText(
@@ -267,6 +288,13 @@ export function SubagentGroup({
                 nowMs,
                 parseTimeMs(entry.block.updatedAt),
               );
+              const running = entry.status === "running" || entry.status === "waiting";
+              const canResume =
+                entry.status !== "completed" &&
+                getSubagentPaneActions(task, {
+                  synthesized: entry.block.id.startsWith("synth-"),
+                  running,
+                }).canResume;
               return (
                 <SubagentTaskCard
                   key={entry.block.id}
@@ -282,6 +310,12 @@ export function SubagentGroup({
                   stats={stats}
                   selected={selectedTaskId === task.taskId}
                   onClick={() => openTask(task.taskId)}
+                  action={
+                    canResume ? (
+                      <SubagentResumeAction threadId={threadId} task={task} status={entry.status} />
+                    ) : undefined
+                  }
+                  className={running ? "glass-rise-in" : undefined}
                 >
                   {entry.children.length > 0
                     ? entry.children.map((child, childIndex) => (
@@ -302,7 +336,6 @@ export function SubagentGroup({
           </div>
         </div>
       </div>
-      )}
     </div>
   );
 }

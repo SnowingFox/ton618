@@ -36,7 +36,8 @@ import {
   isGenericLiveActivity,
   isMainAgentStreaming,
   resolveThreadTaskEntry,
-  selectRunningTail,
+  selectWaitingHint,
+  shouldShowWaitingHint,
   SUBAGENT_IDLE_AFTER_MS,
   isPhantomSubagentTask,
   type ThreadTaskEntry,
@@ -772,43 +773,37 @@ function entry(
   };
 }
 
-describe("selectRunningTail", () => {
-  test("running work from older turns renders at the newest turn", () => {
+describe("selectWaitingHint", () => {
+  test("counts running work from any turn and pins the hint to the newest turn", () => {
     const entries = [
       entry("a", "t1", 3),
       entry("b", "t1", 4, { status: "completed" }),
       entry("sh", "t2", 8, { kind: "shell", startedAt: "2026-12-10T10:05:00.000Z" }),
     ];
-    const tail = selectRunningTail(["t1", "t2", "t3"], entries);
-    expect(tail?.turnId).toBe("t3");
-    expect(tail?.entries.map((e) => e.task.taskId)).toEqual(["a", "sh"]);
-    expect(tail?.subagents).toBe(1);
-    expect(tail?.shells).toBe(1);
-    expect(tail?.blockIds.has("task-a")).toBe(true);
-    expect(tail?.sinceMs).toBe(Date.parse("2026-12-10T10:00:00.000Z"));
+    const hint = selectWaitingHint(["t1", "t2", "t3"], entries);
+    expect(hint).toEqual({ turnId: "t3", subagents: 1, shells: 1 });
   });
 
-  test("stays on the newest turn even when it only holds a steer", () => {
-    const tail = selectRunningTail(["t1", "t2"], [entry("a", "t1", 3)], {
-      activeTurnId: "t2",
-      turnStartedAtMs: 42,
-    });
-    expect(tail?.turnId).toBe("t2");
-    expect(tail?.sinceMs).toBe(42);
-  });
-
-  test("nested children and foreground jobs are not separate tail rows", () => {
+  test("nested children and foreground jobs are not counted", () => {
     const entries = [
       entry("a", "t1", 3),
       entry("child", "t1", 4, {}, { parentBlockId: "task-a" }),
       entry("fg", "t1", 5, { kind: "shell" }, { nestedForeground: true }),
     ];
-    expect(selectRunningTail(["t1"], entries)?.entries.map((e) => e.task.taskId)).toEqual(["a"]);
+    expect(selectWaitingHint(["t1"], entries)).toEqual({ turnId: "t1", subagents: 1, shells: 0 });
   });
 
-  test("nothing running, no tail", () => {
-    expect(selectRunningTail(["t1"], [entry("a", "t1", 1, { status: "completed" })])).toBeNull();
-    expect(selectRunningTail([], [entry("a", "t1", 1)])).toBeNull();
+  test("nothing running, no hint", () => {
+    expect(selectWaitingHint(["t1"], [entry("a", "t1", 1, { status: "completed" })])).toBeNull();
+    expect(selectWaitingHint([], [entry("a", "t1", 1)])).toBeNull();
+  });
+
+  test("shows only while the main agent idles or the server reports waiting", () => {
+    const hint = { turnId: "t1", subagents: 2, shells: 0 };
+    expect(shouldShowWaitingHint(hint, { mainAgentBusy: true })).toBe(false);
+    expect(shouldShowWaitingHint(hint, { mainAgentBusy: false })).toBe(true);
+    expect(shouldShowWaitingHint(hint, { mainAgentBusy: true, waitingOnTasks: 2 })).toBe(true);
+    expect(shouldShowWaitingHint(null, { mainAgentBusy: false })).toBe(false);
   });
 
   test("waiting label", () => {

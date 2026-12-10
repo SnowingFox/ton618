@@ -130,6 +130,18 @@ describe("getSubagentPaneActions", () => {
       }).canResume,
     ).toBe(true);
     expect(
+      getSubagentPaneActions(task("a", { status: "error", agentId: "ag1" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(true);
+    expect(
+      getSubagentPaneActions(task("a", { status: "error" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(false);
+    expect(
       getSubagentPaneActions(task("a", { status: "completed", resumable: true }), {
         synthesized: false,
         running: false,

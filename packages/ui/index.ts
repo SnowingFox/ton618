@@ -1,6 +1,7 @@
 export * from "./lib/utils"
 export * from "./lib/duration"
 export * from "./lib/motion"
+export * from "./lib/use-presence"
 export * from "./lib/clipboard"
 export * from "./lib/themes"
 

@@ -9,14 +9,12 @@ import type {
 import { cn } from "@ton618/ui";
 import {
   collectThreadTasks,
-  parseTimeMs,
-  selectRunningTail,
+  selectWaitingHint,
   type ThreadTaskEntry,
 } from "./transcript-model";
 import { TurnView } from "./turn-view";
 
 const EMPTY_BLOCKS: readonly ChatBlock[] = [];
-const EMPTY_SET: ReadonlySet<string> = new Set();
 
 function sameBlocks(a: readonly ChatBlock[] | undefined, b: readonly ChatBlock[]): boolean {
   if (!a || a.length !== b.length) return false;
@@ -96,30 +94,24 @@ export function TranscriptList({
     return map;
   }, [stream]);
 
-  // Live background work renders at the bottom of the newest turn
+  // Running subagents stay in their own turn; the newest turn only carries a
+  // "Waiting for N subagents" hint while the agent idles on them
   const tasks = React.useMemo(
     () => tasksProp ?? collectThreadTasks(stream),
     [tasksProp, stream],
   );
-  const lastTurn = turns[turns.length - 1];
-  const runningTail = React.useMemo(
-    () =>
-      selectRunningTail(
-        turns.map((t) => t.id),
-        tasks,
-        {
-          activeTurnId,
-          turnStartedAtMs: parseTimeMs(lastTurn?.startedAt),
-        },
-      ),
-    [turns, tasks, activeTurnId, lastTurn?.startedAt],
+  const hint = React.useMemo(
+    () => selectWaitingHint(turns.map((t) => t.id), tasks),
+    [turns, tasks],
   );
-  const continuedSignature = runningTail
-    ? Array.from(runningTail.blockIds).sort().join("|")
-    : "";
-  const continuedBelow = React.useMemo<ReadonlySet<string>>(
-    () => (continuedSignature ? new Set(continuedSignature.split("|")) : EMPTY_SET),
-    [continuedSignature],
+  const hintSubagents = hint?.subagents ?? 0;
+  const hintShells = hint?.shells ?? 0;
+  const hintTurnId = hint?.turnId;
+  // Stable identity so the memoized TurnView only re-renders when the counts change
+  const waitingHint = React.useMemo(
+    () =>
+      hintTurnId ? { turnId: hintTurnId, subagents: hintSubagents, shells: hintShells } : null,
+    [hintTurnId, hintSubagents, hintShells],
   );
 
   const virtualizer = useVirtualizer({
@@ -251,7 +243,7 @@ export function TranscriptList({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [pinnedToBottom, lastSeq, turns.length, continuedSignature]);
+  }, [pinnedToBottom, lastSeq, turns.length, waitingHint]);
 
   // Content can grow after its row is measured (images loading, diagrams rendering);
   // stay at the bottom when it does.
@@ -320,10 +312,8 @@ export function TranscriptList({
                       isActiveTurn={turn.id === activeTurnId}
                       threadBusy={activeTurnId !== null}
                       onOpenDiff={onOpenDiff}
-                      continuedBelow={continuedBelow}
                       isLatestTurn={isLatest}
-                      runningTail={isLatest ? runningTail : null}
-                      allTasks={isLatest && runningTail ? tasks : undefined}
+                      waitingHint={isLatest ? waitingHint : null}
                     />
                   </div>
                 );

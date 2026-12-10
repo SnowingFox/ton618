@@ -26,12 +26,14 @@ import {
   PopoverContent,
   PopoverTrigger,
   StreamingMarkdown,
+  TextShimmer,
   WorkGroup,
   buildStepGroupSummary,
   computeExplorationCounts,
   cn,
   copyText,
   toast,
+  usePresence,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
 } from "@ton618/ui";
@@ -40,7 +42,6 @@ import {
   getSkillNamesFromAttachments,
   tokenizeComposerText,
 } from "../composer/composer-logic";
-import { RunningTailBlock } from "./running-tail";
 import { SubagentGroup } from "./subagent-group";
 import {
   deriveLiveActivity,
@@ -52,8 +53,9 @@ import {
   computeTurnLineStats,
   partitionTurnBlocks,
   splitTurnIntoSegments,
-  type RunningTail,
-  type ThreadTaskEntry,
+  formatWaitingLabel,
+  shouldShowWaitingHint,
+  type WaitingHint,
 } from "./transcript-model";
 
 /** Gap after the main agent's last output before the turn reads as "waiting". */
@@ -319,12 +321,8 @@ export interface TurnViewProps {
   /** Some turn in the thread is running (rewind is unavailable). */
   threadBusy?: boolean;
   onOpenDiff?: (filePath?: string) => void;
-  /** Live background work rendered at the bottom of this (the newest) turn. */
-  runningTail?: RunningTail | null;
-  /** Every task in the thread (only needed with `runningTail`). */
-  allTasks?: readonly ThreadTaskEntry[];
-  /** Block ids of tasks that render live in the newest turn's tail. */
-  continuedBelow?: ReadonlySet<string>;
+  /** Background work still running (only for the newest turn). */
+  waitingHint?: WaitingHint | null;
   /** A later turn exists (proposed plans here were never reviewed). */
   isLatestTurn?: boolean;
 }
@@ -337,9 +335,7 @@ export const TurnView = React.memo(function TurnView({
   isActiveTurn = false,
   threadBusy = false,
   onOpenDiff,
-  runningTail,
-  allTasks,
-  continuedBelow,
+  waitingHint,
   isLatestTurn = true,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
@@ -496,9 +492,17 @@ export const TurnView = React.memo(function TurnView({
 
   const lastSegmentBlocks = segments[segments.length - 1]?.blocks ?? blocks;
   const mainAgentBusy = useMainAgentBusy(lastSegmentBlocks, isActiveTurn);
-  // With background work still running, the live header moves to the tail
-  // below ("Waiting for N subagents"); the main agent's own group settles.
-  const tailWaiting = Boolean(runningTail) && !mainAgentBusy;
+  // Idle on background work: the main agent's group settles and a quiet
+  // "Waiting for N subagents" line sits at the bottom of the turn.
+  const tailWaiting = shouldShowWaitingHint(waitingHint, {
+    mainAgentBusy,
+    waitingOnTasks: turn.waitingOnTasks,
+  });
+  const hintPresence = usePresence(
+    tailWaiting && waitingHint
+      ? formatWaitingLabel(waitingHint.subagents, waitingHint.shells)
+      : null,
+  );
 
   const realOutputTokens = turn.usage?.outputTokens || turn.usage?.totalTokens;
   const estimatedTokens = React.useMemo(
@@ -713,7 +717,6 @@ export const TurnView = React.memo(function TurnView({
                     cwd={cwd}
                     turnActive={segIsActive}
                     blocks={seg.workBlocks}
-                    continuedBelow={continuedBelow}
                     onOpenDiff={onOpenDiff}
                     onUrlClick={handleUrlClick}
                     onFileClick={handleFileClick}
@@ -728,7 +731,6 @@ export const TurnView = React.memo(function TurnView({
                   tasks={seg.subagentTasks}
                   childrenByParent={partition.subagentChildren}
                   turnSettledAbnormally={settledAbnormally}
-                  continuedBelow={continuedBelow}
                 />
               )}
 
@@ -890,14 +892,20 @@ export const TurnView = React.memo(function TurnView({
           </div>
         )}
 
-        {/* Live background work: always at the bottom of the newest turn */}
-        {runningTail && (
-          <RunningTailBlock
-            threadId={threadId}
-            tail={runningTail}
-            allTasks={allTasks ?? []}
-            mainAgentStreaming={mainAgentBusy}
-          />
+        {/* Idle on background work: a quiet text hint (the cards stay in place above) */}
+        {hintPresence.value && (
+          <div
+            data-slot="waiting-hint"
+            aria-live="polite"
+            className={cn(
+              "flex min-h-6 items-center text-[13px] leading-[18px]",
+              hintPresence.leaving ? "glass-sink-out" : "glass-rise-in",
+            )}
+          >
+            <TextShimmer tone="secondary" className="font-medium">
+              {hintPresence.value}
+            </TextShimmer>
+          </div>
         )}
       </div>
     </article>

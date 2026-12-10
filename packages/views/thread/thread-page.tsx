@@ -50,6 +50,7 @@ import {
   Skeleton,
   cn,
   threadImageUrl,
+  usePresence,
   toast,
 } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
@@ -1121,8 +1122,11 @@ function ThreadPageContent(): React.JSX.Element {
     (activitySummary.runningCount > 0 ||
       activitySummary.waitingCount > 0 ||
       btwPill.visible);
+  // Keep the strip (and the pills) mounted through their exit transition
+  const jumpPresence = usePresence(showJumpToLatest ? true : null);
+  const activityPillPresence = usePresence(hasActivityPill ? true : null);
   const showOtherPills = Boolean(
-    hasMinimizedPill || showJumpToLatest || hasActivityPill,
+    hasMinimizedPill || jumpPresence.value || activityPillPresence.value,
   );
   const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
@@ -1649,15 +1653,20 @@ function ThreadPageContent(): React.JSX.Element {
                             </span>
                           )}
 
-                          {showJumpToLatest && (
+                          {jumpPresence.value && (
                             <button
                               type="button"
                               onClick={() =>
                                 scrollToBottomRef.current?.("smooth")
                               }
                               aria-label="Scroll to end"
+                              aria-hidden={jumpPresence.leaving || undefined}
+                              tabIndex={jumpPresence.leaving ? -1 : undefined}
                               data-slot="jump-to-latest"
-                              className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
+                              className={cn(
+                                DOCK_PILL_CLASS,
+                                jumpPresence.leaving ? "glass-sink-out" : "glass-rise-in",
+                              )}
                             >
                               <ArrowDown className="size-3.5 shrink-0" />
                               <span>Scroll to end</span>
@@ -1827,6 +1836,10 @@ function ThreadPageContent(): React.JSX.Element {
                       branch={gitData?.branch || thread?.branch}
                       diffStats={diffStats}
                       onOpenDiff={() => handleOpenDiff()}
+                      loading={
+                        (isLoading && !thread) ||
+                        (Boolean(thread?.targetId) && targetsQuery.isLoading)
+                      }
                     />
 
                     {(wsStatus === "reconnecting" ||
