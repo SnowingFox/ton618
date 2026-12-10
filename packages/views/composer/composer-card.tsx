@@ -63,8 +63,15 @@ import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
 
 export interface ComposerCardProps {
-  value: string;
-  onChange: (value: string) => void;
+  /** Controlled text. Omit it and pass `draftKey` to let the card own its draft. */
+  value?: string;
+  onChange?: (value: string) => void;
+  /**
+   * Read and write the draft for this thread straight from the composer store,
+   * so typing re-renders only the card (not the page around it). `null` means
+   * there is no thread yet: the input stays empty and edits are ignored.
+   */
+  draftKey?: string | null;
   onSubmit: (text: string) => void;
   onCancel?: () => void;
   /** While streaming, Enter / the send arrow call `onSteer ?? onSubmit`. */
@@ -102,14 +109,30 @@ export interface ComposerCardProps {
   className?: string;
 }
 
+// Toolbar children only depend on model/harness props, so typing (which
+// re-renders the card) must not re-render them.
+const MemoHarnessMenu = React.memo(HarnessMenu);
+const MemoModelPicker = React.memo(ModelPicker);
+const MemoContextUsageButton = React.memo(ContextUsageButton);
+
+/** A callback whose identity never changes but always calls the latest `fn`. */
+function useStableCallback<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = React.useRef(fn);
+  React.useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return React.useCallback((...args: A) => ref.current(...args), []);
+}
+
 function clampEffort(efforts: readonly EffortLevel[], effort: EffortLevel): EffortLevel {
   if (efforts.length === 0 || efforts.includes(effort)) return effort;
   return efforts[Math.min(efforts.length - 1, 2)] ?? efforts[0] ?? effort;
 }
 
 export function ComposerCard({
-  value,
-  onChange,
+  value: valueProp,
+  onChange: onChangeProp,
+  draftKey,
   onSubmit,
   onCancel,
   onSteer,
@@ -144,6 +167,18 @@ export function ComposerCard({
   const resolvedThreadId = threadId !== undefined ? threadId : routeThreadId;
   const enterToSend = useThemeStore((s) => s.enterToSend);
   const favorites = useComposerStore((s) => s.favorites);
+  const storeDraft = useComposerStore((s) =>
+    draftKey ? (s.draftsByThread[draftKey] ?? "") : "",
+  );
+  const setStoreDraft = useComposerStore((s) => s.setDraft);
+  const value = valueProp ?? storeDraft;
+  const onChange = React.useCallback(
+    (next: string) => {
+      if (onChangeProp) onChangeProp(next);
+      else if (draftKey) setStoreDraft(draftKey, next);
+    },
+    [onChangeProp, draftKey, setStoreDraft],
+  );
   const modelsQuery = useModels();
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
@@ -220,7 +255,7 @@ export function ComposerCard({
     [onSelectModel, onEffortChange, onFastModeChange, effort, fastMode],
   );
 
-  const handleHarnessSelect = (next: HarnessId) => {
+  const handleHarnessSelect = useStableCallback((next: HarnessId) => {
     if (next === harness) return;
     onHarnessChange(next);
     if (!models || models.length === 0) return;
@@ -228,7 +263,11 @@ export function ComposerCard({
     if (current && isModelCompatible(current, next)) return;
     const pick = pickCompatibleModel(models, next, { modelKey, routeId }, favorites);
     if (pick) applyModel(pick);
-  };
+  });
+  const stableSelectModel = useStableCallback(onSelectModel);
+  const stableEffortChange = useStableCallback(onEffortChange);
+  const stableFastModeChange = useStableCallback(onFastModeChange);
+  const stableCompact = useStableCallback(() => onCompact?.());
 
   // Safety net: a persisted/loaded model that the harness can't run (e.g. a
   // DeepSeek route on Codex) is swapped for the best compatible one.
@@ -847,29 +886,32 @@ export function ComposerCard({
             />
           )}
 
-          <HarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
+          <MemoHarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
 
           <span
             className="h-3.5 w-px shrink-0 bg-border-1 @max-[256px]/composer:hidden"
             aria-hidden="true"
           />
 
-          <ModelPicker
+          <MemoModelPicker
             harness={harness}
             targetId={target?.id}
             modelKey={modelKey}
             routeId={routeId}
             effort={effort}
             fastMode={fastMode}
-            onSelectModel={onSelectModel}
-            onEffortChange={onEffortChange}
-            onFastModeChange={onFastModeChange}
+            onSelectModel={stableSelectModel}
+            onEffortChange={stableEffortChange}
+            onFastModeChange={stableFastModeChange}
           />
         </div>
 
         {/* Right Controls: Context usage ring + single primary action (Stop while streaming with empty input, Send otherwise) */}
         <div className="flex shrink-0 items-center gap-1.5">
-          <ContextUsageButton threadId={resolvedThreadId} onCompact={onCompact} />
+          <MemoContextUsageButton
+            threadId={resolvedThreadId}
+            onCompact={onCompact ? stableCompact : undefined}
+          />
 
           {primaryControl === "stop" ? (
             <Tooltip>
