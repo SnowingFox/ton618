@@ -144,6 +144,7 @@ type Coordinator struct {
 	relayResolver  GatewayRelayURLResolver
 	onTurnFinished func(threadID string)
 	tonProbe       tonCLIProbe
+	botFiles       botFileTracker
 	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 
 	mu     sync.RWMutex
@@ -597,7 +598,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				fleetSnap = snap
 			}
 		}
-		brief = BuildCaptainSystemBrief(thread, fleetSnap, effectiveAPIURL)
+		// Captains are bots: home folder, SOUL.md, MEMORY.md and the bot preamble (fleet snapshot kept).
+		bot := c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		brief = bot.brief
+		prompt = bot.promptPrefix + prompt
 	} else {
 		brief = BuildWorkspaceCLIBrief(thread, effectiveAPIURL)
 	}
@@ -813,6 +817,9 @@ func (c *Coordinator) finishTurn(
 	}()
 
 	outcome, waitErr := c.harnessTurn(m).Wait()
+	if thread.IsCaptain {
+		c.absorbBotFiles(thread, execTarget)
+	}
 	if outcome == nil {
 		outcome = &harness.TurnOutcome{}
 		if waitErr != nil {

@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -296,6 +298,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		Pinned             bool                      `json:"pinned"`
 		InitialMessage     string                    `json:"initialMessage"`
 		Attachments        []protocol.TurnAttachment `json:"attachments"`
+		Soul               string                    `json:"soul"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -308,7 +311,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		title = strings.TrimSpace(in.Name)
 	}
 	if title == "" {
-		title = "New Captain"
+		title = "New Bot"
 	}
 	desc := strings.TrimSpace(in.CaptainDescription)
 	if desc == "" {
@@ -360,7 +363,18 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 
 	permMode := harness.NormalizePermissionMode(in.PermissionMode)
 
+	// A bot's home (SOUL.md, MEMORY.md, memory/) lives on its target; new bots run there unless a
+	// cwd was asked for. Best effort: when the target is unreachable the first turn creates it.
+	botID := uuid.NewString()
+	botHome, homeErr := s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, targetID)
+	if homeErr != nil {
+		log.Printf("bots: home for new bot %s not created yet (first turn retries): %v", botID, homeErr)
+	} else if strings.TrimSpace(in.Cwd) == "" {
+		cwd = botHome
+	}
+
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
+		ID:                 botID,
 		WorkspaceID:        s.workspaceID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
@@ -379,6 +393,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		IsCaptain:          true,
 		CaptainDescription: desc,
 		CaptainAvatar:      avatar,
+		BotHome:            botHome,
 	})
 	if err != nil {
 		handleDBError(w, err, "create captain failed")

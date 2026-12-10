@@ -280,6 +280,20 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/captains/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
 		api.Get("/fleet/summary", s.handleFleetSummary)
 
+		// Bots (Captains with a home folder; /api/captains stays as an alias)
+		api.Get("/bots", s.handleListCaptains)
+		api.Post("/bots", s.handleCreateCaptain)
+		api.Get("/bots/{id}", s.handleGetBot)
+		api.Get("/captains/{id}", s.handleGetBot)
+		api.Patch("/bots/{id}", s.handleUpdateCaptain)
+		api.Get("/bots/{id}/crew", s.handleListCaptainCrew)
+		api.Post("/bots/{id}/crew", s.handleRecruitCaptainCrew)
+		api.Delete("/bots/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
+		api.Get("/bots/{id}/soul", s.handleGetBotSoul)
+		api.Put("/bots/{id}/soul", s.handlePutBotSoul)
+		api.Get("/bots/{id}/memory", s.handleGetBotMemory)
+		api.Post("/bots/{id}/memory", s.handleAddBotMemory)
+
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)
 		api.Post("/threads", s.handleCreateThread)
