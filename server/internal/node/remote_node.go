@@ -453,6 +453,21 @@ func (n *RemoteDaemonNode) ReadFile(ctx context.Context, path string) ([]byte, e
 	return out.Data, nil
 }
 
+// ReadFileAbs reads an absolute path on a machine daemon (node.read_file_abs). The daemon
+// only serves paths under its configured read roots (machine mode: /workspace) and refuses
+// otherwise; files are capped at MaxReadFileBytes.
+func (n *RemoteDaemonNode) ReadFileAbs(ctx context.Context, path string) ([]byte, error) {
+	resp, err := n.callRPC(ctx, FrameReadFileAbs, ReadFilePayload{Path: path})
+	if err != nil {
+		return nil, err
+	}
+	var out ReadFileResultPayload
+	if err := json.Unmarshal(resp.Payload, &out); err != nil {
+		return nil, fmt.Errorf("decode read_file_abs response: %w", err)
+	}
+	return out.Data, nil
+}
+
 func (n *RemoteDaemonNode) HTTPGetLocal(ctx context.Context, rawURL string) ([]byte, int, error) {
 	if err := ValidateLocalHTTPURL(rawURL, false); err != nil {
 		return nil, 0, err

@@ -191,7 +191,14 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if wsID == "" {
 		wsID = h.defaultWSID
 	}
-	identity := NodeIdentity{NodeID: nodeID, WorkspaceID: wsID, Kind: strings.TrimSpace(reg.Kind)}
+	// Without an authenticator the daemon's claims are trusted as before (local mode).
+	identity := NodeIdentity{
+		NodeID:      nodeID,
+		WorkspaceID: wsID,
+		Kind:        strings.TrimSpace(reg.Kind),
+		MachineID:   strings.TrimSpace(reg.MachineID),
+		Generation:  reg.Generation,
+	}
 	if identity.Kind == "" {
 		identity.Kind = "daemon"
 	}
@@ -230,6 +237,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 		Arch:         reg.Arch,
 		Embedded:     false,
 		Status:       protocol.NodeStatusOnline,
+		Version:      strings.TrimSpace(reg.Version),
 		Capabilities: caps,
 		LastSeenAt:   nowStr,
 		CreatedAt:    nowStr,
