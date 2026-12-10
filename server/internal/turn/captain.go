@@ -26,6 +26,8 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	sb.WriteString(captain.ID)
 	sb.WriteString("`) are exported in your shell.\n\n")
 
+	sb.WriteString(ChatImageHint + "\n\n")
+
 	sb.WriteString("### Primary Interface: `ton` CLI\n")
 	sb.WriteString("Use the `ton` CLI (pass `--ai` for plain non-interactive output or `--json` for structured JSON; short thread ID prefixes work everywhere) instead of ad-hoc `curl`, direct PostgreSQL (`psql`) queries, OS process sampling, or reading Ton618 internal source code (only inspect server internals if the user explicitly asks you to debug Ton618 itself):\n")
 	sb.WriteString("- Fleet & workspace overview: `ton fleet` (or `ton status`, `ton fleet --attention`, `ton fleet --json`)\n")
@@ -109,6 +111,9 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	return strings.TrimSpace(sb.String())
 }
 
+// ChatImageHint tells agents the chat renders local images written as Markdown image links.
+const ChatImageHint = "- Show images in chat: write `![alt](/abs/path.png)` (or a path relative to your cwd) in your reply and Ton618 renders the file inline (png/jpg/gif/webp/svg, up to 20 MB); no upload needed."
+
 // BuildWorkspaceCLIBrief generates a concise (<=10 lines) Ton618 workspace, worktree,
 // and `ton` CLI brief injected into non-Captain threads so any session can manage branches,
 // worktrees, and workspace state without bloating normal coding prompts.
@@ -121,6 +126,7 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
 	sb.WriteString("- Resources & help: `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- If `ton` is not installed, query `$TON618_API_URL/api/fleet/summary` or `$TON618_API_URL/api/threads` via `curl`.\n")
+	sb.WriteString(ChatImageHint + "\n")
 	if strings.TrimSpace(thread.WorktreePath) != "" {
 		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")
 	}

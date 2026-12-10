@@ -22,3 +22,14 @@ export {
   type StreamingMarkdownProps,
 } from "./StreamingMarkdown"
 export { DiagramBlock, type DiagramBlockProps } from "./DiagramBlock"
+export {
+  MarkdownImage,
+  MarkdownImageResolverProvider,
+} from "./MarkdownImage"
+export {
+  isLocalImageSrc,
+  localImagePath,
+  markdownUrlTransform,
+  threadImageUrl,
+  type MarkdownImageResolver,
+} from "./image-utils"

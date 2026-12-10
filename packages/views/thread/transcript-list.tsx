@@ -253,6 +253,24 @@ export function TranscriptList({
     return () => window.cancelAnimationFrame(raf);
   }, [pinnedToBottom, lastSeq, turns.length, continuedSignature]);
 
+  // Content can grow after its row is measured (images loading, diagrams rendering);
+  // stay at the bottom when it does.
+  const contentRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    if (!el || !content || typeof ResizeObserver === "undefined") return;
+    let lastHeight = content.offsetHeight;
+    const observer = new ResizeObserver(() => {
+      const height = content.offsetHeight;
+      const grew = height > lastHeight;
+      lastHeight = height;
+      if (grew && pinnedRef.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
       <div
@@ -262,7 +280,7 @@ export function TranscriptList({
         data-slot="transcript-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-5"
       >
-        <div className="mx-auto flex w-full max-w-[740px] flex-col pb-14">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pb-14">
           {turns.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
               No messages in this thread yet. Send a prompt below to get started.

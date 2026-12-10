@@ -9,6 +9,8 @@ import { cn } from "../lib/utils"
 import { CodeBlock, InlineCode } from "./CodeBlock"
 import { DiagramBlock } from "./DiagramBlock"
 import { isFenceClosed, isMermaidLanguage } from "./diagram-utils"
+import { markdownUrlTransform } from "./image-utils"
+import { MarkdownImage } from "./MarkdownImage"
 
 export type RenderMode = "terminal" | "minimal" | "full"
 
@@ -68,12 +70,11 @@ function createComponents(
   onFileClick?: (path: string) => void
 ): Partial<Components> {
   const baseComponents: Partial<Components> = {
-    img: ({ src, alt }) => (
-      <img
-        src={src}
-        alt={alt ?? ""}
-        className="my-2 h-auto max-w-full rounded-md border-[0.5px] border-border-1"
-        loading="lazy"
+    img: ({ src, alt, title }) => (
+      <MarkdownImage
+        src={typeof src === "string" ? src : undefined}
+        alt={alt}
+        title={title}
       />
     ),
     a: ({ href, children }) => {
@@ -312,6 +313,7 @@ export function Markdown({
         <ReactMarkdown
           remarkPlugins={[remarkBreaks, [remarkGfm, { singleTilde: false }]]}
           components={components}
+          urlTransform={markdownUrlTransform}
         >
           {children}
         </ReactMarkdown>

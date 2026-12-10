@@ -1575,7 +1575,7 @@ func TestCoordinatorWorkspaceCLIInjectionForAllThreads(t *testing.T) {
 	if !strings.HasPrefix(localReq.SystemInstructions, "Follow Go style guidelines.\n\n## Ton618 Workspace CLI") {
 		t.Fatalf("expected project instructions followed by Workspace CLI brief, got %q", localReq.SystemInstructions)
 	}
-	for _, want := range []string{"thr-local", "http://127.0.0.1:8618", "ton fleet", "ton threads list", "ton threads show", "ton tasks list", "ton projects list", "ton targets list", "curl"} {
+	for _, want := range []string{"thr-local", "http://127.0.0.1:8618", "ton fleet", "ton threads list", "ton threads show", "ton tasks list", "ton projects list", "ton targets list", "curl", "![alt](/abs/path.png)"} {
 		if !strings.Contains(localReq.SystemInstructions, want) {
 			t.Fatalf("expected %q in non-captain SystemInstructions, got %q", want, localReq.SystemInstructions)
 		}

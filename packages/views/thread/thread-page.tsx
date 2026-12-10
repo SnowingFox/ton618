@@ -45,8 +45,10 @@ import {
 } from "@ton618/core";
 import {
   ErrorBoundary,
+  MarkdownImageResolverProvider,
   Skeleton,
   cn,
+  threadImageUrl,
   toast,
 } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
@@ -117,6 +119,21 @@ function newQueueId(): string {
 }
 
 export function ThreadPage(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  const api = useApi();
+  // Local image paths in agent Markdown (`![shot](/tmp/shot.png)`) load through the thread image endpoint
+  const resolveMarkdownImage = React.useCallback(
+    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src) : null),
+    [api.baseUrl, threadId],
+  );
+  return (
+    <MarkdownImageResolverProvider resolve={resolveMarkdownImage}>
+      <ThreadPageContent />
+    </MarkdownImageResolverProvider>
+  );
+}
+
+function ThreadPageContent(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useNavigation();
   const { detail, stream, wsStatus, isLoading, error } =

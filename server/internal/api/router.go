@@ -285,6 +285,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads", s.handleCreateThread)
 		api.Get("/threads/{id}", s.handleGetThread)
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
+		api.Get("/threads/{id}/image", s.handleGetThreadImage)
 		api.Get("/threads/{id}/git", s.handleGetThreadGit)
 		api.Post("/threads/{id}/worktree", s.handleSetThreadWorktree)
 		api.Patch("/threads/{id}", s.handleUpdateThread)
