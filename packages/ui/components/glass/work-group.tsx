@@ -5,7 +5,6 @@ import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
 import { ChevronRight } from "lucide-react"
 
 import {
-  durationSlotWidthCh,
   formatDuration,
   splitDuration,
   type DurationPart,
@@ -53,26 +52,44 @@ export function DurationRoll({
   className,
 }: DurationRollProps): React.JSX.Element {
   const segments = splitWorkDuration(ms)
+  // An invisible copy in the same font sizes the slot. Ticking units (and plain
+  // seconds) reserve two digits so "9s"→"10s" never nudges the row; the leading
+  // unit keeps its real digit count, so "6m 10s" leaves no gap after it.
+  const sizer = segments
+    .map((seg, index) => {
+      const digits =
+        index === 0 && seg.unit !== "s" ? String(seg.value).length : 2
+      return `${"0".repeat(Math.max(1, digits))}${seg.unit}`
+    })
+    .join(" ")
   return (
     <span
       data-slot="duration-roll"
-      style={{ minWidth: `${durationSlotWidthCh(ms)}ch` }}
-      className={cn(
-        "inline-flex items-baseline whitespace-pre font-sans tabular-nums",
-        align === "end" ? "justify-end" : "justify-start",
-        className
-      )}
+      className={cn("inline-grid font-sans tabular-nums", className)}
     >
-      {segments.map((seg, index) => (
-        <React.Fragment key={seg.unit}>
-          {index > 0 && <span>{" "}</span>}
-          <NumberRoll
-            value={seg.value}
-            suffix={seg.unit}
-            className="[font-family:inherit]"
-          />
-        </React.Fragment>
-      ))}
+      <span
+        aria-hidden="true"
+        className="invisible col-start-1 row-start-1 whitespace-pre"
+      >
+        {sizer}
+      </span>
+      <span
+        className={cn(
+          "col-start-1 row-start-1 inline-flex items-baseline whitespace-pre",
+          align === "end" ? "justify-end" : "justify-start"
+        )}
+      >
+        {segments.map((seg, index) => (
+          <React.Fragment key={seg.unit}>
+            {index > 0 && <span>{" "}</span>}
+            <NumberRoll
+              value={seg.value}
+              suffix={seg.unit}
+              className="font-sans"
+            />
+          </React.Fragment>
+        ))}
+      </span>
     </span>
   )
 }
@@ -405,7 +422,7 @@ export function WorkGroup({
             data-slot="work-group-panel"
             className="glass-collapsible-panel"
           >
-            <div className="flex flex-col gap-1.5 pt-1.5 pb-2">{children}</div>
+            <div className="flex flex-col gap-1 pt-1 pb-1.5">{children}</div>
           </CollapsiblePrimitive.Panel>
         )}
       </CollapsiblePrimitive.Root>
