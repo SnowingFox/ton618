@@ -14,13 +14,17 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/api"
 	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/checkpoint"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/machineexec"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
@@ -204,6 +208,46 @@ func main() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
+	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
+	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
+	// service. W2's controller consumes both through its deps:
+	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
+	// (checkpointService implements machines.CheckpointService, envService
+	// machines.EnvironmentService).
+	blobStore, err := blobstore.NewLocalFS(cfg.BlobDir)
+	if err != nil {
+		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
+	}
+	machineExec := machineexec.New(nodeHub)
+	var prebuildRunner envs.BuildRunner
+	if cfg.Machines.Enabled {
+		prebuildRunner = &envs.ProviderBuildRunner{
+			Providers:   machineProviders,
+			Exec:        machineExec,
+			WorkspaceID: db.DefaultWorkspaceID,
+			BaseImage:   cfg.Machines.Image,
+			ServerWS:    envs.MachineServerWS(cfg.Machines.ServerWSURL, serverBaseURL),
+		}
+	}
+	envService := envs.NewService(store, envs.Options{
+		BaseImage:       cfg.Machines.Image,
+		DefaultProvider: machines.ProviderID(cfg.Machines.DefaultProvider),
+		Providers:       machineProviders,
+		Exec:            machineExec,
+		Nodes:           nodeHub,
+		Builder:         prebuildRunner,
+		Telemetry:       telemetryRT.Sink,
+		Tracer:          telemetryRT.Tracer,
+		Broadcast:       realtimeHub.BroadcastWorkspaceEvent,
+		CheckEvery:      envs.ParseCheckEvery(cfg.Machines.PrebuildCheckEvery),
+	})
+	envService.Start(logger.Printf)
+	checkpointService := checkpoint.NewService(store, blobStore, machineExec, checkpoint.Options{
+		Telemetry: telemetryRT.Sink,
+		Tracer:    telemetryRT.Tracer,
+	})
+	_ = checkpointService // W2: machines.Deps{Checkpoints: checkpointService, Env: envService}
+
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	realtimeHub.SetActions(coordinator)
@@ -225,6 +269,8 @@ func main() {
 		// W6:
 		Telemetry:      telemetryRT.Sink,
 		TelemetryQuery: telemetryRT.Query,
+		// W3:
+		Envs: envService,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
@@ -297,6 +343,7 @@ func main() {
 
 	cancelWatch()
 	gitWatcher.Stop(shutCtx)
+	envService.Stop(shutCtx) // W3: cancel running prebuild builds and the check loop
 	coordinator.Shutdown(shutCtx)
 	jobManager.Close()
 	warmPool.CloseAll()

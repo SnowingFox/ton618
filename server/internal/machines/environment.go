@@ -23,6 +23,11 @@ type EnvironmentRepo struct {
 	Timeouts SetupTimeouts `json:"timeouts,omitempty"`
 	Lazy     bool          `json:"lazy,omitempty"`     // clone on demand; never in a prebuild
 	Prebuild *bool         `json:"prebuild,omitempty"` // include in prebuild (default true unless lazy)
+	// Source is "repo" when the repository's scripts, timeouts and its startup/commands
+	// entries come from its .ton618/setup.json (read-only in the app); SourceRef is the commit
+	// that file was read at.
+	Source    string `json:"source,omitempty"`
+	SourceRef string `json:"sourceRef,omitempty"`
 }
 
 // SetupScripts are bash scripts run from the repo dir with passwordless sudo.
@@ -45,6 +50,7 @@ type StartupTask struct {
 	Cwd     string `json:"cwd,omitempty"`
 	Port    int    `json:"port,omitempty"`
 	Timeout int    `json:"timeout,omitempty"` // seconds, 1..3600, default 300
+	Repo    string `json:"repo,omitempty"`    // url of the repository whose .ton618/setup.json owns it
 }
 
 // NamedCommand is an on-demand action (test, lint, build, servers).
@@ -53,6 +59,7 @@ type NamedCommand struct {
 	Command string `json:"command"`
 	Cwd     string `json:"cwd,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	Repo    string `json:"repo,omitempty"` // url of the repository whose .ton618/setup.json owns it
 }
 
 // PrebuildSettings controls snapshot builds.
