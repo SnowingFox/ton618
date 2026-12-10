@@ -5,9 +5,11 @@ import {
   ChevronDown,
   ChevronLeft,
   Copy,
+  CornerDownRight,
   List,
   Maximize2,
   Minimize2,
+  Play,
   Plus,
   Square,
   X,
@@ -15,11 +17,14 @@ import {
 } from "lucide-react";
 import {
   usePlatform,
+  useResumeTask,
   useStopTask,
   type QuestionBlock,
+  type SubagentMessage,
   type ThreadStreamState,
 } from "@ton618/core";
 import {
+  ActivitySpinner,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -31,15 +36,16 @@ import {
   SideSheetBody,
   SideSheetClose,
   StreamingMarkdown,
+  SubagentStatsInline,
   SubagentStatusIndicator,
-  TextRoll,
+  TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
   copyText,
   formatCompactTokens,
-  formatWorkDuration,
+  formatDuration,
   getSubagentStatusText,
   toast,
   useTaskElapsed,
@@ -47,15 +53,28 @@ import {
   type SubagentTaskStatus,
 } from "@ton618/ui";
 import { QuestionTray } from "./question-tray";
+import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
+import {
+  buildSubagentTimeline,
+  describePaneTab,
+  entryToTaskBlock,
+  findStepChildEntry,
+  getPromptPreview,
+  getStepCallId,
+  getSubagentChildren,
+  getSubagentPaneActions,
+  resolvePaneEntry,
+} from "./subagent-view-model";
 import {
   collectThreadTasks,
+  computeSubagentStats,
   getSubagentDisplayName,
   getTaskDurationMs,
   getTaskPrompt,
   getTaskResultText,
+  getTaskTokens,
   isAsyncAgentLaunchCall,
   isTaskActive,
-  parseSubagentReport,
   parseTimeMs,
   taskStepsToBlocks,
   type ThreadTaskEntry,
@@ -65,6 +84,7 @@ import { TranscriptStepList } from "./transcript-steps";
 export interface SubagentSideViewProps {
   threadId: string;
   taskId: string;
+  /** @deprecated No longer shown; kept so callers need not change. */
   threadTitle?: string;
   harness?: string;
   activeQuestion?: QuestionBlock | null;
@@ -134,7 +154,26 @@ function resolveTaskStatus(
   return entry.task.status;
 }
 
-/** Overview tab listing every subagent in the thread. */
+function useStopSubagent(threadId: string) {
+  const stopTask = useStopTask();
+  const stop = React.useCallback(
+    (taskId: string) =>
+      stopTask.mutate(
+        { threadId, taskId },
+        {
+          onSuccess: () => toast.success("Stopping subagent"),
+          onError: (err) => toast.error(err.message),
+        },
+      ),
+    [stopTask, threadId],
+  );
+  return { stop, pending: stopTask.isPending };
+}
+
+const SECONDARY_BUTTON_CLASS =
+  "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-[11.5px] font-medium text-foreground outline-none transition-colors hover:bg-card-hover focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45";
+
+/** Overview tab listing every top-level subagent; children nest under their parent. */
 function SubagentOverview({
   threadId,
   entries,
@@ -146,7 +185,13 @@ function SubagentOverview({
   stream: ThreadStreamState | undefined;
   onOpenTask: (taskId: string) => void;
 }): React.JSX.Element {
-  const stopTask = useStopTask();
+  const { stop, pending } = useStopSubagent(threadId);
+  const topLevel = React.useMemo(
+    () => entries.filter((entry) => !entry.parentBlockId),
+    [entries],
+  );
+  const anyRunning = entries.some((entry) => isTaskActive(entry.task));
+  const nowMs = useLiveClock(anyRunning);
 
   if (entries.length === 0) {
     return (
@@ -161,96 +206,110 @@ function SubagentOverview({
 
   return (
     <div data-slot="subagent-overview" className="flex flex-col gap-1.5 px-3 py-3">
-      <div className="flex items-center justify-between px-1 pb-1">
-        <span className="text-[11.5px] font-medium text-muted-foreground-2">
+      <div className="flex items-center justify-between px-1 pb-0.5">
+        <span className="text-[11.5px] font-medium text-muted-foreground-2 tabular-nums">
           Subagents ({entries.length})
         </span>
       </div>
-      {entries.map((entry, idx) => {
+      {topLevel.map((entry, idx) => {
         const status = resolveTaskStatus(entry, stream);
         const running = status === "running" || status === "waiting";
         const name = getSubagentDisplayName(entry.task, idx);
-        const duration = getTaskDurationMs(entry.task);
-        const report = parseSubagentReport(entry.task.output);
-        const tokens = report?.tokens;
+        const children = getSubagentChildren(entries, entry);
+        const stats = computeSubagentStats(entry.task, children.length);
+        const startedMs = parseTimeMs(entry.task.startedAt);
+        const duration = running
+          ? startedMs !== undefined
+            ? Math.max(0, nowMs - startedMs)
+            : undefined
+          : getTaskDurationMs(entry.task);
         const isSynthesized = entry.blockId.startsWith("synth-");
+        const activity = subagentActivityText(entry.task, status, nowMs);
         const subtitle = running
-          ? entry.task.liveActivity?.trim() || getSubagentStatusText(status)
-          : entry.task.error?.trim() ||
+          ? activity.text
+          : entry.task.error?.trim().split("\n")[0] ||
             getTaskResultText(entry.task)?.trim().split("\n")[0] ||
             getSubagentStatusText(status);
 
         return (
           <div
             key={entry.blockId}
-            className="group/ov flex items-start gap-2.5 rounded-[10px] border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2.5 transition-colors hover:border-border-2 hover:bg-secondary/65"
+            data-slot="subagent-overview-card"
+            className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)]"
           >
-            <button
-              type="button"
-              onClick={() => onOpenTask(entry.task.taskId)}
-              className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none"
-            >
-              <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
-                <SubagentStatusIndicator status={status} />
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <div className="flex min-w-0 items-baseline justify-between gap-2">
-                  <span
-                    className={cn(
-                      "truncate text-[13px] font-medium text-foreground",
-                      running && "italic",
-                    )}
-                  >
-                    {name}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-3 tabular-nums">
-                    {tokens !== undefined && tokens > 0 && (
-                      <span>{formatCompactTokens(tokens)}</span>
-                    )}
-                    {duration !== undefined && (
-                      <span>{formatWorkDuration(duration)}</span>
-                    )}
-                  </span>
-                </div>
-                {(entry.task.role || entry.task.model) && (
-                  <span className="truncate text-[11.5px] text-muted-foreground-3">
-                    {[entry.task.role, entry.task.model].filter(Boolean).join(" · ")}
-                  </span>
-                )}
-                {subtitle && (
-                  <span
-                    className={cn(
-                      "truncate text-[12px]",
-                      status === "error"
-                        ? "text-destructive"
-                        : "text-muted-foreground-2",
-                    )}
-                  >
-                    {subtitle}
-                  </span>
-                )}
-              </div>
-            </button>
-            {running && !isSynthesized && (
+            <div className="group/ov flex items-start gap-2 px-2.5 py-2 transition-colors hover:bg-secondary/45">
               <button
                 type="button"
-                aria-label={`Stop ${name}`}
-                title="Stop subagent"
-                disabled={stopTask.isPending}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  stopTask.mutate(
-                    { threadId, taskId: entry.task.taskId },
-                    {
-                      onSuccess: () => toast.success("Stopping subagent"),
-                      onError: (err) => toast.error(err.message),
-                    },
-                  );
-                }}
-                className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                onClick={() => onOpenTask(entry.task.taskId)}
+                title={describePaneTab(name, entry.task)}
+                className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-left outline-none"
               >
-                <Square className="size-2.5 fill-current" />
+                <span className="mt-[3px] flex size-3.5 shrink-0 items-center justify-center">
+                  <SubagentStatusIndicator status={status} />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-baseline justify-between gap-2">
+                    <span className="truncate text-[12.5px] font-medium text-foreground">
+                      {name}
+                    </span>
+                    {duration !== undefined && (
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground-2 tabular-nums">
+                        {formatDuration(duration)}
+                      </span>
+                    )}
+                  </span>
+                  {(entry.task.subagentType || entry.task.role || entry.task.model) && (
+                    <span className="truncate text-[11.5px] text-muted-foreground-3">
+                      {[entry.task.subagentType ?? entry.task.role, entry.task.model]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  )}
+                  {subtitle && (
+                    <span
+                      className={cn(
+                        "truncate text-[12px]",
+                        status === "error" ? "text-destructive" : "text-muted-foreground-1",
+                      )}
+                    >
+                      {running ? <TextShimmer tone="primary">{subtitle}</TextShimmer> : subtitle}
+                    </span>
+                  )}
+                  <SubagentStatsInline
+                    stats={stats}
+                    className="text-[11.5px] text-muted-foreground-2"
+                  />
+                </span>
               </button>
+              {running && !isSynthesized && (
+                <button
+                  type="button"
+                  aria-label={`Stop ${name}`}
+                  title="Stop subagent"
+                  disabled={pending}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stop(entry.task.taskId);
+                  }}
+                  className="mt-0.5 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                >
+                  <Square className="size-2.5 fill-current" />
+                </button>
+              )}
+            </div>
+            {children.length > 0 && (
+              <div className="flex flex-col border-t-[0.5px] border-border-1/70 py-0.5 pl-5">
+                {children.map((child, childIndex) => (
+                  <SubagentChildRow
+                    key={child.blockId}
+                    block={entryToTaskBlock(child)}
+                    index={childIndex}
+                    status={resolveTaskStatus(child, stream)}
+                    nowMs={nowMs}
+                    onOpen={onOpenTask}
+                  />
+                ))}
+              </div>
             )}
           </div>
         );
@@ -259,33 +318,86 @@ function SubagentOverview({
   );
 }
 
+/** A message sent to (right) or by (left) the subagent, inline in its timeline. */
+function SubagentMessageBubble({
+  message,
+  onUrlClick,
+}: {
+  message: SubagentMessage;
+  onUrlClick: (url: string) => void;
+}): React.JSX.Element {
+  const incoming = message.direction === "to_subagent";
+  const label = incoming
+    ? message.kind === "prompt"
+      ? "Prompt"
+      : "Message from main agent"
+    : message.kind === "notification"
+      ? "Notification"
+      : message.kind === "result"
+        ? "Reported back"
+        : "Message to main agent";
+  const time = formatShortTime(message.ts);
+  return (
+    <div
+      data-slot="subagent-message"
+      data-direction={message.direction}
+      className={cn("flex flex-col gap-1", incoming ? "items-end" : "items-start")}
+    >
+      <span className="flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground-3">
+        <span className="font-medium text-muted-foreground-2">{label}</span>
+        {time && <span className="tabular-nums">{time}</span>}
+      </span>
+      <div
+        className={cn(
+          "max-w-[88%] rounded-xl px-3 py-2 text-[12.5px] leading-[1.55] text-foreground",
+          incoming ? "bg-secondary/75" : "border-[0.5px] border-border-1 bg-card",
+        )}
+      >
+        <StreamingMarkdown
+          content={message.text}
+          isStreaming={false}
+          mode="full"
+          onUrlClick={onUrlClick}
+          className="text-[12.5px] leading-[1.55]"
+        />
+      </div>
+    </div>
+  );
+}
+
 /** Conversation view for a single subagent tab. */
 function SubagentConversation({
   threadId,
-  threadTitle,
   harness,
   activeQuestion,
   entry,
+  allEntries,
   index,
   stream,
+  stale,
+  onOpenTask,
   onOpenDiff,
 }: {
   threadId: string;
-  threadTitle?: string;
   harness?: string;
   activeQuestion?: QuestionBlock | null;
   entry: ThreadTaskEntry;
+  allEntries: readonly ThreadTaskEntry[];
   index: number;
   stream: ThreadStreamState | undefined;
+  /** The stream no longer lists this task (shown from the last known copy). */
+  stale: boolean;
+  onOpenTask: (taskId: string) => void;
   onOpenDiff?: (filePath?: string) => void;
 }): React.JSX.Element {
   const platform = usePlatform();
-  const stopTask = useStopTask();
+  const { stop, pending: stopPending } = useStopSubagent(threadId);
+  const resumeTask = useResumeTask();
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const pinnedRef = React.useRef(true);
   const [showScrollEnd, setShowScrollEnd] = React.useState(false);
   const [promptExpanded, setPromptExpanded] = React.useState(false);
-  const [stepsExpanded, setStepsExpanded] = React.useState(false);
+  const [earlierExpanded, setEarlierExpanded] = React.useState(false);
   const [copiedPrompt, setCopiedPrompt] = React.useState(false);
   const [copiedResult, setCopiedResult] = React.useState(false);
 
@@ -297,13 +409,22 @@ function SubagentConversation({
     parseTimeMs(task.startedAt),
     getTaskDurationMs(task),
   );
+  const nowMs = useLiveClock(running);
 
+  const children = React.useMemo(
+    () => getSubagentChildren(allEntries, entry),
+    [allEntries, entry],
+  );
+  const stats = React.useMemo(
+    () => computeSubagentStats(task, children.length),
+    [task, children.length],
+  );
   const stepBlocks = React.useMemo(
     () => taskStepsToBlocks(task, entry.turnId),
     [task, entry.turnId],
   );
-  const prompt = getTaskPrompt(entry.toolCall)?.trim() ?? "";
-  const longPrompt = prompt.length > 260 || prompt.split("\n").length > 5;
+  const prompt = getTaskPrompt(entry.toolCall, task)?.trim() ?? "";
+  const promptPreview = getPromptPreview(prompt);
   const output = getTaskResultText(task)?.trim() ?? "";
 
   const { workStepBlocks, finalStepText } = React.useMemo(() => {
@@ -329,13 +450,53 @@ function SubagentConversation({
   );
 
   const finalResponse = output || finalStepText;
+
+  // Steps and messages in time order; launch steps become child rows
+  const timeline = React.useMemo(
+    () =>
+      buildSubagentTimeline(workStepBlocks, task.messages, {
+        prompt,
+        result: finalResponse,
+        childForStep: (block) => {
+          const callId = getStepCallId(block);
+          if (!callId) return undefined;
+          const child = findStepChildEntry(allEntries, callId);
+          return child && child.blockId !== entry.blockId ? child : undefined;
+        },
+      }),
+    [workStepBlocks, task.messages, prompt, finalResponse, allEntries, entry.blockId],
+  );
+  // Children the steps don't mention (explicit parentTaskId) get their own section
+  const linkedChildIds = React.useMemo(
+    () =>
+      new Set(
+        timeline.flatMap((item) => (item.kind === "child" ? [item.child.blockId] : [])),
+      ),
+    [timeline],
+  );
+  const unlinkedChildren = children.filter((child) => !linkedChildIds.has(child.blockId));
+
+  // Long settled logs collapse to the newest items; while running everything shows
+  const COLLAPSED_TAIL = 2;
+  const hiddenCount =
+    !running && !earlierExpanded && timeline.length > COLLAPSED_TAIL + 1 && finalResponse
+      ? timeline.length - COLLAPSED_TAIL
+      : 0;
+  const visibleTimeline = hiddenCount > 0 ? timeline.slice(hiddenCount) : timeline;
+
   const isSynthesized = entry.blockId.startsWith("synth-");
   const launchedInBackground =
     isSynthesized && isAsyncAgentLaunchCall(entry.toolCall);
+  const actions = getSubagentPaneActions(task, { synthesized: isSynthesized, running });
+  const interrupted = Boolean(task.interrupted) && !running;
 
   const dayStamp = formatDayTimestamp(task.startedAt);
   const shortTime = formatShortTime(task.startedAt);
   const name = getSubagentDisplayName(task, index);
+  const meta = [task.subagentType ?? task.role, task.model].filter(
+    (part): part is string => Boolean(part?.trim()),
+  );
+  const liveLine = running ? subagentActivityText(task, status, nowMs) : undefined;
 
   const handleUrlClick = React.useCallback(
     (url: string) => void platform.openExternal(url),
@@ -359,7 +520,7 @@ function SubagentConversation({
     setShowScrollEnd(false);
   }, []);
 
-  // Follow the live tail while pinned
+  // Follow the live tail unless the reader scrolled up
   React.useEffect(() => {
     if (!running || !pinnedRef.current) return;
     const raf = window.requestAnimationFrame(() => {
@@ -367,7 +528,7 @@ function SubagentConversation({
       if (el) el.scrollTop = el.scrollHeight;
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [running, stepBlocks, task.liveActivity, output]);
+  }, [running, timeline, liveLine?.text, output]);
 
   const handleCopyPrompt = async () => {
     if (!prompt) return;
@@ -385,11 +546,11 @@ function SubagentConversation({
     }
   };
 
-  const handleStop = () => {
-    stopTask.mutate(
+  const handleResume = () => {
+    resumeTask.mutate(
       { threadId, taskId: task.taskId },
       {
-        onSuccess: () => toast.success("Stopping subagent"),
+        onSuccess: () => toast.success("Resuming subagent"),
         onError: (err) => toast.error(err.message),
       },
     );
@@ -418,72 +579,124 @@ function SubagentConversation({
     </span>
   );
 
+  const renderChild = (child: ThreadTaskEntry, key: string) => (
+    <SubagentChildRow
+      key={key}
+      block={entryToTaskBlock(child)}
+      index={0}
+      status={resolveTaskStatus(child, stream)}
+      nowMs={nowMs}
+      onOpen={onOpenTask}
+    />
+  );
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Quiet sub-meta bar when running or with role/model */}
-      {(task.role || task.model || (running && !isSynthesized)) && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1/70 px-4 py-1.5 text-[12px] text-muted-foreground-2">
-          <div className="flex min-w-0 items-center gap-1.5 truncate">
+      {/* Header: title · type · model, then stats and a compact Stop / Resume */}
+      <div
+        data-slot="subagent-pane-header"
+        className="flex shrink-0 flex-col gap-0.5 border-b-[0.5px] border-border-1/70 px-4 py-2"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="flex size-3.5 shrink-0 items-center justify-center">
             <SubagentStatusIndicator status={status} />
-            <span className="truncate font-medium text-foreground">{name}</span>
-            {(task.role || task.model) && (
-              <span className="truncate text-muted-foreground-3">
-                · {[task.role, task.model].filter(Boolean).join(" · ")}
-              </span>
-            )}
-          </div>
-          {running && !isSynthesized && (
+          </span>
+          <span
+            className="min-w-0 truncate text-[13px] font-medium text-foreground"
+            title={describePaneTab(name, task)}
+          >
+            {name}
+          </span>
+          {meta.length > 0 && (
+            <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground-3">
+              · {meta.join(" · ")}
+            </span>
+          )}
+          <span className="flex-1" />
+          {actions.canStop && (
             <button
               type="button"
-              onClick={handleStop}
-              disabled={stopTask.isPending}
+              onClick={() => stop(task.taskId)}
+              disabled={stopPending}
               data-slot="subagent-stop"
-              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-2 bg-button px-2 text-[11.5px] font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover disabled:opacity-45"
+              className={SECONDARY_BUTTON_CLASS}
             >
               <Square className="size-2.5 fill-current" />
-              <span>{stopTask.isPending ? "Stopping…" : "Stop"}</span>
+              <span>{stopPending ? "Stopping…" : "Stop"}</span>
+            </button>
+          )}
+          {actions.canResume && (
+            <button
+              type="button"
+              onClick={handleResume}
+              disabled={resumeTask.isPending}
+              data-slot="subagent-resume"
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              <Play className="size-2.5 fill-current" />
+              <span>{resumeTask.isPending ? "Resuming…" : "Resume"}</span>
             </button>
           )}
         </div>
-      )}
+        <div className="flex h-[18px] min-w-0 items-center gap-1.5 pl-5 text-[11.5px] text-muted-foreground-2 tabular-nums">
+          <span
+            className={cn(
+              "shrink-0",
+              status === "error" && "text-destructive",
+              interrupted && "text-foreground/80",
+            )}
+          >
+            {interrupted ? "Interrupted" : getSubagentStatusText(status)}
+          </span>
+          {elapsedMs !== undefined && (
+            <>
+              <span aria-hidden="true">·</span>
+              <DurationRoll ms={elapsedMs} />
+            </>
+          )}
+          <SubagentStatsInline stats={stats} leadingSeparator className="min-w-0" />
+          {stale && <span className="shrink-0 text-muted-foreground-3">· not in the live stream</span>}
+        </div>
+      </div>
 
       <SideSheetBody
         ref={bodyRef}
         onScroll={handleScroll}
-        className="px-4 pt-4 pb-12"
+        className="px-4 pt-3 pb-12"
       >
         <div className="mx-auto flex w-full max-w-[640px] flex-col gap-3">
-          {/* Centered day timestamp */}
           {dayStamp && (
-            <div className="py-1 text-center text-[11.5px] font-medium text-muted-foreground-3 tabular-nums">
+            <div className="text-center text-[11px] font-medium text-muted-foreground-3 tabular-nums">
               {dayStamp}
             </div>
           )}
 
-          {/* Right-aligned parent prompt bubble */}
+          {/* Prompt: first lines, expandable */}
           {prompt && (
-            <div className="group/subprompt flex flex-col items-end">
-              <div className="mb-1 flex items-center gap-1.5 pr-1 text-[11.5px] text-muted-foreground-3">
-                <span className="max-w-[220px] truncate font-medium text-muted-foreground-2">
-                  {threadTitle || "Parent thread"}
-                </span>
+            <div data-slot="subagent-prompt" className="group/subprompt flex flex-col gap-1">
+              <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground-3">
+                <span className="font-medium text-muted-foreground-2">Prompt</span>
                 {shortTime && <span className="tabular-nums">{shortTime}</span>}
-              </div>
-              <div className="relative w-full max-w-[92%] overflow-hidden rounded-2xl bg-secondary/75 px-4 py-3 text-[13.5px] leading-[1.6] text-foreground">
-                <div
-                  className={cn(
-                    "whitespace-pre-wrap break-words",
-                    longPrompt &&
-                      !promptExpanded &&
-                      "max-h-[120px] overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent_100%)]",
-                  )}
+                <span className="flex-1" />
+                <button
+                  type="button"
+                  onClick={handleCopyPrompt}
+                  aria-label="Copy prompt"
+                  title="Copy prompt"
+                  className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 opacity-0 transition-[opacity,color] group-hover/subprompt:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
                 >
-                  {prompt}
+                  {copiedPrompt ? <Check className="size-3" /> : <Copy className="size-3" />}
+                </button>
+              </div>
+              <div className="rounded-lg bg-secondary/60 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground">
+                <div className="whitespace-pre-wrap break-words">
+                  {promptExpanded ? prompt : promptPreview.preview}
                 </div>
-                {longPrompt && (
+                {promptPreview.truncated && (
                   <button
                     type="button"
                     onClick={() => setPromptExpanded((v) => !v)}
+                    aria-expanded={promptExpanded}
                     className="mt-1 inline-flex cursor-pointer items-center gap-1 text-[11.5px] font-medium text-muted-foreground-2 transition-colors hover:text-foreground"
                   >
                     <span>{promptExpanded ? "Show less" : "Show full prompt"}</span>
@@ -496,108 +709,109 @@ function SubagentConversation({
                   </button>
                 )}
               </div>
-              {/* Reserved-height action row below bubble (zero layout shift) */}
-              <div className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/subprompt:opacity-100 focus-within:opacity-100">
-                <button
-                  type="button"
-                  onClick={handleCopyPrompt}
-                  aria-label="Copy prompt"
-                  title="Copy prompt"
-                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
-                >
-                  {copiedPrompt ? (
-                    <Check className="size-[13px]" />
-                  ) : (
-                    <Copy className="size-[13px]" />
-                  )}
-                </button>
+            </div>
+          )}
+
+          {(elapsedMs !== undefined || timeline.length > 0 || running) && (
+            <MarkerDivider label={workedLabel} live={running} />
+          )}
+
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setEarlierExpanded(true)}
+              className="inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px] text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <ChevronDown className="size-3" />
+              <span className="tabular-nums">
+                Show {hiddenCount} earlier {hiddenCount === 1 ? "item" : "items"}
+              </span>
+            </button>
+          )}
+
+          {/* Step log, messages and child subagents in time order */}
+          {visibleTimeline.map((item) => {
+            if (item.kind === "message") {
+              return (
+                <SubagentMessageBubble
+                  key={item.key}
+                  message={item.message}
+                  onUrlClick={handleUrlClick}
+                />
+              );
+            }
+            if (item.kind === "child") {
+              return (
+                <div key={item.key} data-slot="subagent-step-child" className="-mx-1">
+                  {renderChild(item.child, item.key)}
+                </div>
+              );
+            }
+            return (
+              <div key={item.key} className="px-1">
+                <TranscriptStepList
+                  threadId={threadId}
+                  turnActive={running}
+                  blocks={item.blocks}
+                  onOpenDiff={onOpenDiff}
+                  onUrlClick={handleUrlClick}
+                  onFileClick={(path) => onOpenDiff?.(path)}
+                />
+              </div>
+            );
+          })}
+
+          {unlinkedChildren.length > 0 && (
+            <div data-slot="subagent-pane-children" className="flex flex-col gap-0.5">
+              <span className="flex items-center gap-1 px-1 text-[11.5px] font-medium text-muted-foreground-2">
+                <CornerDownRight className="size-3" />
+                Subagents
+              </span>
+              <div className="-mx-1 flex flex-col">
+                {unlinkedChildren.map((child) => renderChild(child, child.blockId))}
               </div>
             </div>
           )}
 
-          {/* Centered "Worked for Xs" divider (click to toggle recorded steps) */}
-          {(elapsedMs !== undefined || workStepBlocks.length > 0 || running) && (
-            <div className="flex flex-col gap-2 py-1">
-              {workStepBlocks.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setStepsExpanded((v) => !v)}
-                  className="group/div w-full cursor-pointer text-left outline-none"
-                  title={
-                    stepsExpanded
-                      ? "Hide steps"
-                      : `Show ${workStepBlocks.length} steps`
-                  }
-                >
-                  <MarkerDivider
-                    label={
-                      <span className="inline-flex items-center gap-1">
-                        {workedLabel}
-                        <span className="text-muted-foreground-3">
-                          · {workStepBlocks.length}{" "}
-                          {workStepBlocks.length === 1 ? "step" : "steps"}
-                        </span>
-                        <ChevronDown
-                          className={cn(
-                            "size-3 text-muted-foreground-3 transition-transform duration-150",
-                            stepsExpanded && "rotate-180",
-                          )}
-                        />
-                      </span>
-                    }
-                    live={running}
-                  />
-                </button>
-              ) : (
-                <MarkerDivider label={workedLabel} live={running} />
+          {/* Pinned live line: the newest step while running */}
+          {running && liveLine?.text && (
+            <div
+              data-slot="subagent-pane-live"
+              className="sticky bottom-0 z-[1] -mx-1 flex h-7 items-center gap-1.5 bg-panel/95 px-1 text-[12.5px] backdrop-blur-xs"
+            >
+              <ActivitySpinner size={12} className="text-muted-foreground-1" />
+              <TextShimmer tone="primary" className="min-w-0 truncate">
+                {liveLine.text}
+              </TextShimmer>
+              {liveLine.idleLabel && (
+                <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
+                  · {liveLine.idleLabel}
+                </span>
               )}
-
-              {workStepBlocks.length > 0 &&
-                (stepsExpanded || running || !finalResponse) && (
-                  <div className="px-1">
-                    <TranscriptStepList
-                      threadId={threadId}
-                      turnActive={running}
-                      blocks={workStepBlocks}
-                      onOpenDiff={onOpenDiff}
-                      onUrlClick={handleUrlClick}
-                      onFileClick={(path) => onOpenDiff?.(path)}
-                    />
-                  </div>
-                )}
-            </div>
-          )}
-
-          {/* Live tail status while running */}
-          {running && (
-            <div className="flex h-5 items-center px-1">
-              <TextRoll
-                text={task.liveActivity?.trim() || "Working on task…"}
-                shimmer
-                shimmerTone="secondary"
-                className="min-w-0 text-[13px]"
-              />
             </div>
           )}
 
           {/* Final subagent markdown response */}
           {!running && finalResponse && (
-            <div data-slot="subagent-result" className="group/subres flex flex-col gap-1 px-1">
-              <StreamingMarkdown
-                content={finalResponse}
-                isStreaming={false}
-                mode="full"
-                onUrlClick={handleUrlClick}
-                onFileClick={(path) => onOpenDiff?.(path)}
-                className="text-[13.5px] leading-[1.68] text-foreground"
-              />
-              <div className="flex h-6 items-center gap-1 pt-0.5 text-[11.5px] text-muted-foreground-3">
+            <div data-slot="subagent-result" className="group/subres flex flex-col gap-1">
+              <span className="px-1 text-[11.5px] font-medium text-muted-foreground-2">Result</span>
+              <div className="px-1">
+                <StreamingMarkdown
+                  content={finalResponse}
+                  isStreaming={false}
+                  mode="full"
+                  onUrlClick={handleUrlClick}
+                  onFileClick={(path) => onOpenDiff?.(path)}
+                  className="text-[13px] leading-[1.62] text-foreground"
+                />
+              </div>
+              <div className="flex h-6 items-center gap-1 px-1 text-[11.5px] text-muted-foreground-3">
                 <button
                   type="button"
                   onClick={handleCopyResult}
                   aria-label="Copy subagent response"
                   title="Copy response"
-                  className="inline-flex size-6 -ml-1 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                  className="-ml-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   {copiedResult ? (
                     <Check className="size-[13px]" />
@@ -605,12 +819,21 @@ function SubagentConversation({
                     <Copy className="size-[13px]" />
                   )}
                 </button>
-                {shortTime && <span className="tabular-nums">{shortTime}</span>}
+                {formatShortTime(task.completedAt) && (
+                  <span className="tabular-nums">{formatShortTime(task.completedAt)}</span>
+                )}
               </div>
             </div>
           )}
 
-          {!running && workStepBlocks.length === 0 && !finalResponse && !task.error && (
+          {interrupted && (
+            <p className="rounded-lg border-[0.5px] border-border-1 bg-card px-3 py-2 text-[12.5px] text-muted-foreground-1">
+              Interrupted when the session restarted.
+              {actions.canResume ? " Resume continues it where it stopped." : ""}
+            </p>
+          )}
+
+          {!running && timeline.length === 0 && !finalResponse && !task.error && !interrupted && (
             <p className="py-6 text-center text-[12.5px] text-muted-foreground-3">
               {launchedInBackground
                 ? "Ran in the background. Its result went straight to the main agent, and its steps weren't recorded."
@@ -671,7 +894,6 @@ function SubagentConversation({
 export function SubagentSideView({
   threadId,
   taskId,
-  threadTitle,
   harness,
   activeQuestion,
   stream,
@@ -701,25 +923,35 @@ export function SubagentSideView({
     setActiveTab({ kind: "task", taskId });
   }, [taskId]);
 
-  const entryById = React.useMemo(() => {
-    const map = new Map<string, { entry: ThreadTaskEntry; index: number }>();
-    allSubagents.forEach((entry, index) =>
-      map.set(entry.task.taskId, { entry, index }),
-    );
+  const indexByBlockId = React.useMemo(() => {
+    const map = new Map<string, number>();
+    allSubagents.forEach((entry, index) => map.set(entry.blockId, index));
     return map;
   }, [allSubagents]);
 
-  // Aggregate tokens across opened/active subagent (or all subagents on Overview)
+  // Tabs resolve through every id a task is known by (tool call id, native id,
+  // twin aliases), from any turn. A task the stream drops for a moment keeps
+  // its last known copy instead of "no longer part of the thread".
+  const lastKnownRef = React.useRef(new Map<string, ThreadTaskEntry>());
+  const resolveTab = React.useCallback(
+    (id: string) => {
+      const hit = resolvePaneEntry(allSubagents, id, lastKnownRef.current);
+      if (hit && !hit.stale) lastKnownRef.current.set(id, hit.entry);
+      return hit
+        ? { ...hit, index: indexByBlockId.get(hit.entry.blockId) ?? 0 }
+        : null;
+    },
+    [allSubagents, indexByBlockId],
+  );
+
+  // Tokens for the open subagent (or all of them on Overview)
   const headerTokens = React.useMemo(() => {
     if (activeTab.kind === "task") {
-      const hit = entryById.get(activeTab.taskId);
-      return hit ? (parseSubagentReport(hit.entry.task.output)?.tokens ?? 0) : 0;
+      const hit = resolveTab(activeTab.taskId);
+      return hit ? (getTaskTokens(hit.entry.task) ?? 0) : 0;
     }
-    return allSubagents.reduce(
-      (sum, e) => sum + (parseSubagentReport(e.task.output)?.tokens ?? 0),
-      0,
-    );
-  }, [activeTab, entryById, allSubagents]);
+    return allSubagents.reduce((sum, e) => sum + (getTaskTokens(e.task) ?? 0), 0);
+  }, [activeTab, resolveTab, allSubagents]);
 
   const openTaskTab = React.useCallback(
     (id: string) => {
@@ -744,10 +976,14 @@ export function SubagentSideView({
   };
 
   const activeEntryInfo =
-    activeTab.kind === "task" ? entryById.get(activeTab.taskId) : undefined;
-  const closedSubagents = allSubagents.filter(
-    (e) => !openTabIds.includes(e.task.taskId),
+    activeTab.kind === "task" ? resolveTab(activeTab.taskId) : null;
+  const openBlockIds = new Set(
+    openTabIds.flatMap((id) => {
+      const hit = resolveTab(id);
+      return hit ? [hit.entry.blockId] : [];
+    }),
   );
+  const closedSubagents = allSubagents.filter((e) => !openBlockIds.has(e.blockId));
   const isFullscreen = presentation === "fullscreen";
 
   return (
@@ -807,39 +1043,38 @@ export function SubagentSideView({
             </button>
 
             {openTabIds.map((id) => {
-              const info = entryById.get(id);
+              const info = resolveTab(id);
               const label = info
                 ? getSubagentDisplayName(info.entry.task, info.index)
                 : "Subagent";
               const status = info
                 ? resolveTaskStatus(info.entry, stream)
                 : "completed";
-              const running = status === "running" || status === "waiting";
               const selected =
                 activeTab.kind === "task" && activeTab.taskId === id;
+              const tooltip = info ? describePaneTab(label, info.entry.task) : label;
 
               return (
                 <div
                   key={id}
                   role="tab"
                   aria-selected={selected}
+                  data-status={status}
                   className={cn(
-                    "group/subtab flex h-7 max-w-[168px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-[12px] font-medium transition-colors",
+                    "group/subtab relative flex h-7 max-w-[180px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-[12px] font-medium transition-colors",
                     selected
-                      ? "bg-secondary text-foreground"
+                      ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
                       : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                   )}
                 >
                   <button
                     type="button"
                     onClick={() => openTaskTab(id)}
-                    title={label}
+                    title={tooltip}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 outline-none"
                   >
-                    <SubagentStatusIndicator status={status} />
-                    <span className={cn("truncate", running && "italic")}>
-                      {label}
-                    </span>
+                    <SubagentStatusIndicator status={status} size={11} />
+                    <span className="truncate">{label}</span>
                   </button>
                   <button
                     type="button"
@@ -878,10 +1113,9 @@ export function SubagentSideView({
                 <DropdownMenuContent side="bottom" align="start" className="w-60">
                   {(closedSubagents.length > 0 ? closedSubagents : allSubagents).map(
                     (entry) => {
-                      const info = entryById.get(entry.task.taskId);
                       const label = getSubagentDisplayName(
                         entry.task,
-                        info?.index ?? 0,
+                        indexByBlockId.get(entry.blockId) ?? 0,
                       );
                       const status = resolveTaskStatus(entry, stream);
                       return (
@@ -890,7 +1124,9 @@ export function SubagentSideView({
                           onClick={() => openTaskTab(entry.task.taskId)}
                         >
                           <SubagentStatusIndicator status={status} />
-                          <span className="truncate">{label}</span>
+                          <span className="truncate" title={describePaneTab(label, entry.task)}>
+                            {entry.parentBlockId ? `↳ ${label}` : label}
+                          </span>
                         </DropdownMenuItem>
                       );
                     },
@@ -945,20 +1181,22 @@ export function SubagentSideView({
           </SideSheetBody>
         ) : activeEntryInfo ? (
           <SubagentConversation
-            key={activeEntryInfo.entry.task.taskId}
+            key={activeEntryInfo.entry.blockId}
             threadId={threadId}
-            threadTitle={threadTitle}
             harness={harness}
             activeQuestion={activeQuestion}
             entry={activeEntryInfo.entry}
+            allEntries={allSubagents}
             index={activeEntryInfo.index}
             stream={stream}
+            stale={activeEntryInfo.stale}
+            onOpenTask={openTaskTab}
             onOpenDiff={onOpenDiff}
           />
         ) : (
           <SideSheetBody>
             <p className="py-10 text-center text-[13px] text-muted-foreground-2">
-              This subagent is no longer part of the thread.
+              This subagent isn't in the loaded thread.
             </p>
             <div className="flex justify-center">
               <button

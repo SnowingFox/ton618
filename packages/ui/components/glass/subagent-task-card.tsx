@@ -131,10 +131,13 @@ export function useTaskElapsed(
 /** Compact `3 files +120 −8 · 45.2k tok · +1 subagent` stats, monospace digits. */
 export function SubagentStatsInline({
   stats,
+  leadingSeparator = false,
   trailingSeparator = false,
   className,
 }: {
   stats: SubagentTaskStats | undefined
+  /** Prepend a "·" that is hidden together with the stats (so nothing dangles). */
+  leadingSeparator?: boolean
   /** Append a "·" that is hidden together with the stats (so nothing dangles). */
   trailingSeparator?: boolean
   className?: string
@@ -177,6 +180,7 @@ export function SubagentStatsInline({
       data-slot="subagent-stats"
       className={cn("inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums", className)}
     >
+      {leadingSeparator && <span aria-hidden="true">·</span>}
       {parts.map((part, index) => (
         <React.Fragment key={index}>
           {index > 0 && <span aria-hidden="true">·</span>}
