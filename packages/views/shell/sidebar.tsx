@@ -11,8 +11,6 @@ import {
   FolderKanban,
   FolderTree,
   GitBranch,
-  Home,
-  MessageSquare,
   Monitor,
   MoreHorizontal,
   Moon,
@@ -106,18 +104,6 @@ interface SidebarNavItem {
 }
 
 const NAV_ITEMS: readonly SidebarNavItem[] = [
-  {
-    to: "/new",
-    label: "Home",
-    icon: Home,
-    match: (p) => p === "/" || p === "/new",
-  },
-  {
-    to: "/threads",
-    label: "Threads",
-    icon: MessageSquare,
-    match: (p) => p === "/threads",
-  },
   {
     to: "/fleet",
     label: "Fleet",
