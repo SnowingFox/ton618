@@ -1,0 +1,355 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/connectors"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// connectorInput is the body of POST /api/connectors and PATCH /api/connectors/{id}.
+// On PATCH every field is optional; an empty lark.appSecret keeps the stored secret.
+type connectorInput struct {
+	Kind    protocol.ConnectorKind `json:"kind"`
+	Name    *string                `json:"name"`
+	BotID   *string                `json:"botId"`
+	Enabled *bool                  `json:"enabled"`
+	Lark    *struct {
+		AppID        *string   `json:"appId"`
+		AppSecret    *string   `json:"appSecret"`
+		Domain       *string   `json:"domain"`
+		AllowedUsers *[]string `json:"allowedUsers"`
+	} `json:"lark"`
+	GitHub *struct {
+		Repos           *[]string `json:"repos"`
+		TriggerWord     *string   `json:"triggerWord"`
+		AllowedLogins   *[]string `json:"allowedLogins"`
+		PollIntervalSec *int      `json:"pollIntervalSec"`
+	} `json:"github"`
+}
+
+func trimList(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[strings.ToLower(v)] {
+			continue
+		}
+		seen[strings.ToLower(v)] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// applyConnectorInput merges in onto c and validates the result.
+func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
+	if in.Name != nil {
+		c.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.BotID != nil {
+		c.BotID = strings.TrimSpace(*in.BotID)
+	}
+	if in.Enabled != nil {
+		c.Enabled = *in.Enabled
+	}
+	switch c.Kind {
+	case protocol.ConnectorKindLark:
+		if c.Lark == nil {
+			c.Lark = &protocol.LarkConnectorConfig{Domain: "feishu", AllowedUsers: []string{}}
+		}
+		if l := in.Lark; l != nil {
+			if l.AppID != nil {
+				c.Lark.AppID = strings.TrimSpace(*l.AppID)
+			}
+			if l.AppSecret != nil && strings.TrimSpace(*l.AppSecret) != "" {
+				c.Lark.AppSecret = strings.TrimSpace(*l.AppSecret)
+			}
+			if l.Domain != nil {
+				c.Lark.Domain = strings.ToLower(strings.TrimSpace(*l.Domain))
+			}
+			if l.AllowedUsers != nil {
+				c.Lark.AllowedUsers = trimList(*l.AllowedUsers)
+			}
+		}
+		if c.Lark.Domain == "" {
+			c.Lark.Domain = "feishu"
+		}
+		if c.Lark.Domain != "feishu" && c.Lark.Domain != "lark" {
+			return errors.New(`lark.domain must be "feishu" or "lark"`)
+		}
+		if c.Lark.AppID == "" {
+			return errors.New("lark.appId is required")
+		}
+		if c.Lark.AppSecret == "" {
+			return errors.New("lark.appSecret is required")
+		}
+		c.GitHub = nil
+	case protocol.ConnectorKindGitHub:
+		if c.GitHub == nil {
+			c.GitHub = &protocol.GitHubConnectorConfig{Repos: []string{}, AllowedLogins: []string{}}
+		}
+		if g := in.GitHub; g != nil {
+			if g.Repos != nil {
+				repos := make([]string, 0, len(*g.Repos))
+				for _, raw := range trimList(*g.Repos) {
+					repo, ok := connectors.NormalizeGitHubRepo(raw)
+					if !ok {
+						return errors.New("invalid repository " + strconv.Quote(raw) + " (use owner/repo)")
+					}
+					repos = append(repos, repo)
+				}
+				c.GitHub.Repos = trimList(repos)
+			}
+			if g.TriggerWord != nil {
+				c.GitHub.TriggerWord = strings.TrimSpace(*g.TriggerWord)
+			}
+			if g.AllowedLogins != nil {
+				logins := make([]string, 0, len(*g.AllowedLogins))
+				for _, l := range *g.AllowedLogins {
+					logins = append(logins, strings.TrimPrefix(strings.TrimSpace(l), "@"))
+				}
+				c.GitHub.AllowedLogins = trimList(logins)
+			}
+			if g.PollIntervalSec != nil {
+				c.GitHub.PollIntervalSec = *g.PollIntervalSec
+			}
+		}
+		if c.GitHub.TriggerWord == "" {
+			c.GitHub.TriggerWord = connectors.DefaultGitHubTrigger
+		}
+		if c.GitHub.PollIntervalSec < 0 || c.GitHub.PollIntervalSec > 3600 {
+			return errors.New("github.pollIntervalSec must be between 0 and 3600")
+		}
+		if len(c.GitHub.Repos) == 0 {
+			return errors.New("github.repos needs at least one owner/repo")
+		}
+		c.Lark = nil
+	default:
+		return errors.New(`kind must be "lark" or "github"`)
+	}
+	if c.BotID == "" {
+		return errors.New("botId is required")
+	}
+	if c.Name == "" {
+		c.Name = defaultConnectorName(*c)
+	}
+	return nil
+}
+
+func defaultConnectorName(c protocol.Connector) string {
+	switch c.Kind {
+	case protocol.ConnectorKindLark:
+		if c.Lark != nil && c.Lark.Domain == "lark" {
+			return "Lark"
+		}
+		return "Feishu"
+	case protocol.ConnectorKindGitHub:
+		if c.GitHub != nil && len(c.GitHub.Repos) > 0 {
+			return "GitHub " + strings.Join(c.GitHub.Repos, ", ")
+		}
+		return "GitHub"
+	}
+	return string(c.Kind)
+}
+
+// validateBot checks that botID is an existing bot (Captain) thread.
+func (s *Server) validateBot(ctx context.Context, botID string) error {
+	t, err := s.db.GetThread(ctx, botID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return errors.New("bot " + botID + " not found")
+		}
+		return err
+	}
+	if !t.IsCaptain {
+		return errors.New("thread " + botID + " is not a bot")
+	}
+	return nil
+}
+
+func (s *Server) reloadConnector(id string) {
+	if s.connectors == nil {
+		return
+	}
+	// Restarting a runner can wait on its long connection; never hold the request for it.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.connectors.Reload(ctx, id)
+	}()
+}
+
+func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
+	list, err := s.db.ListConnectors(r.Context(), s.workspaceID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	out := make([]protocol.Connector, 0, len(list))
+	for _, c := range list {
+		out = append(out, c.Masked())
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
+	c, err := s.db.GetConnector(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		handleDBError(w, err, "connector not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, c.Masked())
+}
+
+func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
+	var in connectorInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	c := protocol.Connector{Kind: in.Kind, WorkspaceID: s.workspaceID, Enabled: true}
+	// GitHub: default allowed logins to the server's own `gh` account.
+	if c.Kind == protocol.ConnectorKindGitHub && s.connectors != nil &&
+		(in.GitHub == nil || in.GitHub.AllowedLogins == nil || len(trimList(*in.GitHub.AllowedLogins)) == 0) {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		login, err := s.connectors.GitHubLogin(ctx)
+		cancel()
+		if err == nil && login != "" {
+			c.GitHub = &protocol.GitHubConnectorConfig{Repos: []string{}, AllowedLogins: []string{login}}
+		}
+	}
+	if err := applyConnectorInput(&c, in); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	if err := s.validateBot(r.Context(), c.BotID); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	created, err := s.db.CreateConnector(r.Context(), c)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	s.reloadConnector(created.ID)
+	writeJSON(w, http.StatusCreated, created.Masked())
+}
+
+func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	cur, err := s.db.GetConnector(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "connector not found")
+		return
+	}
+	var in connectorInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if in.Kind != "" && in.Kind != cur.Kind {
+		writeError(w, http.StatusBadRequest, "validation_error", "a connector's kind cannot change")
+		return
+	}
+	in.Kind = cur.Kind
+	if err := applyConnectorInput(&cur, in); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	if in.BotID != nil {
+		if err := s.validateBot(r.Context(), cur.BotID); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
+	}
+	updated, err := s.db.UpdateConnector(r.Context(), cur)
+	if err != nil {
+		handleDBError(w, err, "connector not found")
+		return
+	}
+	s.reloadConnector(updated.ID)
+	writeJSON(w, http.StatusOK, updated.Masked())
+}
+
+func (s *Server) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if err := s.db.DeleteConnector(r.Context(), id); err != nil {
+		handleDBError(w, err, "connector not found")
+		return
+	}
+	s.reloadConnector(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
+	if s.connectors == nil {
+		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	res, err := s.connectors.Test(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		handleDBError(w, err, "connector not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	list, err := s.db.ListExternalConversations(r.Context(), db.ExternalConversationFilter{
+		WorkspaceID: s.workspaceID,
+		ConnectorID: strings.TrimSpace(q.Get("connectorId")),
+		BotID:       strings.TrimSpace(q.Get("botId")),
+		Limit:       limit,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.Request) {
+	if s.connectors == nil {
+		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "text is required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	res, err := s.connectors.Reply(ctx, chi.URLParam(r, "id"), in.Text)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+		case errors.Is(err, connectors.ErrConnectorDisabled):
+			writeError(w, http.StatusConflict, "connector_disabled", err.Error())
+		default:
+			writeError(w, http.StatusBadGateway, "reply_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}

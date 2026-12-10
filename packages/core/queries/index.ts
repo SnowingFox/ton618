@@ -36,6 +36,14 @@ import {
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
 import type { ApprovalDecision } from "../protocol/blocks";
+import type {
+  Connector,
+  ConnectorReplyResult,
+  ConnectorTestResult,
+  CreateConnectorInput,
+  ExternalConversation,
+  UpdateConnectorInput,
+} from "../protocol/connectors";
 import type { WSClientMessage } from "../protocol/events";
 import type {
   BackgroundJob,
@@ -1515,5 +1523,100 @@ export function useThreadContext(
     queryKey: queryKeys.threads.context(threadId ?? ""),
     queryFn: ({ signal }) => api.getThreadContext(threadId ?? "", signal),
     enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}
+
+// ==================== Connectors (Lark, GitHub) ====================
+
+/** Connectors with live runner status (refreshed by `connectors.updated` workspace events). */
+export function useConnectors(
+  options?: QueryOptionOverrides<Connector[], typeof queryKeys.connectors.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 30_000,
+    ...options,
+    queryKey: queryKeys.connectors.all,
+    queryFn: ({ signal }) => api.listConnectors(signal),
+  });
+}
+
+/** External conversations (Lark chats, GitHub issues/PRs), newest activity first. */
+export function useExternalConversations(
+  params: { connectorId?: string; botId?: string } = {},
+  options?: QueryOptionOverrides<
+    ExternalConversation[],
+    ReturnType<typeof queryKeys.connectors.conversations>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.connectors.conversations(params.connectorId, params.botId),
+    queryFn: ({ signal }) => api.listExternalConversations(params, signal),
+  });
+}
+
+function invalidateConnectorQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+}
+
+export function useCreateConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Connector, Error, CreateConnectorInput>({
+    mutationFn: (input) => api.createConnector(input),
+    onSuccess: () => invalidateConnectorQueries(queryClient),
+  });
+}
+
+export function useUpdateConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Connector, Error, { id: string; patch: UpdateConnectorInput }>({
+    mutationFn: ({ id, patch }) => api.updateConnector(id, patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Connector[]>(queryKeys.connectors.all, (prev) =>
+        Array.isArray(prev)
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : prev,
+      );
+      invalidateConnectorQueries(queryClient);
+    },
+  });
+}
+
+export function useDeleteConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteConnector(id),
+    onSuccess: (_void, id) => {
+      queryClient.setQueryData<Connector[]>(queryKeys.connectors.all, (prev) =>
+        Array.isArray(prev) ? prev.filter((c) => c.id !== id) : prev,
+      );
+      invalidateConnectorQueries(queryClient);
+    },
+  });
+}
+
+export function useTestConnector() {
+  const api = useApi();
+  return useMutation<ConnectorTestResult, Error, string>({
+    mutationFn: (id) => api.testConnector(id),
+  });
+}
+
+export function useReplyExternalConversation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ConnectorReplyResult,
+    Error,
+    { conversationId: string; text: string }
+  >({
+    mutationFn: ({ conversationId, text }) =>
+      api.replyExternalConversation(conversationId, text),
+    onSuccess: () => invalidateConnectorQueries(queryClient),
   });
 }

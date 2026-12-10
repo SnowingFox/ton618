@@ -10,6 +10,7 @@ import {
   Cpu,
   GitBranch,
   Keyboard,
+  MessagesSquare,
   Palette,
   Plug,
   Search,
@@ -21,6 +22,7 @@ import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AppearanceSettings } from "./appearance-settings";
+import { ConnectorsSettings } from "./connectors/connectors-settings";
 import { DevboxesSettings, GitSettings } from "./devboxes-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
@@ -45,6 +47,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   models: Sparkles,
   harnesses: Cpu,
   mcp: Plug,
+  connectors: MessagesSquare,
   devboxes: Server,
   git: GitBranch,
   usage: BarChart3,
@@ -145,6 +148,7 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="models" element={<ModelsSettings />} />
       <Route path="harnesses" element={<HarnessesSettings />} />
       <Route path="mcp" element={<McpSettings />} />
+      <Route path="connectors" element={<ConnectorsSettings />} />
       <Route path="devboxes" element={<DevboxesSettings />} />
       <Route path="git" element={<GitSettings />} />
       <Route path="usage" element={<UsageSettings />} />

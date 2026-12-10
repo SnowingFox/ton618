@@ -1,0 +1,487 @@
+// Package connectors routes external conversations (Lark chats, GitHub issues and pull requests)
+// into bot threads and sends the bots' replies back. A Manager owns one runner per enabled
+// connector: Lark keeps a long connection open, GitHub polls repositories through the user's
+// own `gh` login. Inbound messages reach the bot through the turn coordinator's SendOrSteer
+// with the header `[via <kind> · conversation <id> · from <sender> · <where>]`; bots answer with
+// `ton connectors reply <conversationId> "..."`.
+package connectors
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// Store is the persistence the manager needs (satisfied by *db.DB).
+type Store interface {
+	ListConnectors(ctx context.Context, workspaceID string) ([]protocol.Connector, error)
+	GetConnector(ctx context.Context, id string) (protocol.Connector, error)
+	UpdateConnectorStatus(ctx context.Context, id, status, lastError string) error
+	UpdateConnectorState(ctx context.Context, id string, state json.RawMessage) error
+	UpsertExternalConversation(ctx context.Context, e protocol.ExternalConversation) (protocol.ExternalConversation, error)
+	GetExternalConversation(ctx context.Context, id string) (protocol.ExternalConversation, error)
+	MarkConnectorMessage(ctx context.Context, connectorID, externalID string) (bool, error)
+	UnmarkConnectorMessage(ctx context.Context, connectorID, externalID string) error
+	PruneConnectorMessages(ctx context.Context, maxAge time.Duration) error
+}
+
+// Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
+type Sender interface {
+	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
+}
+
+// Broadcaster pushes workspace events to the UI (satisfied by *realtime.Hub).
+type Broadcaster interface {
+	BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent)
+}
+
+// GHRunner runs `gh <args>` as the local user (stdin optional) and returns stdout.
+// A non-zero exit is an error carrying gh's first stderr line.
+type GHRunner interface {
+	Run(ctx context.Context, args []string, stdin []byte) (string, error)
+}
+
+// Deps wires a Manager. Store and Sender are required; the rest have defaults.
+type Deps struct {
+	Store       Store
+	Sender      Sender
+	Broadcaster Broadcaster
+	GH          GHRunner
+	Logger      *log.Logger
+	WorkspaceID string
+
+	// NewLarkAPI and NewLarkStream build Lark clients (default: the official SDK). Tests pass fakes.
+	NewLarkAPI    func(cfg protocol.LarkConnectorConfig) LarkAPI
+	NewLarkStream LarkStreamFactory
+
+	// RestartBackoff is the first wait before restarting a failed runner (doubles up to MaxBackoff).
+	RestartBackoff time.Duration
+	MaxBackoff     time.Duration
+	// SendRetryDelay is the wait between delivery retries while the bot's turn cannot take input.
+	SendRetryDelay time.Duration
+}
+
+// Manager owns the connector runners and the reply path.
+type Manager struct {
+	deps Deps
+	log  *log.Logger
+
+	reloadMu sync.Mutex // serializes Reload/Start/Close
+	mu       sync.Mutex
+	baseCtx  context.Context
+	cancel   context.CancelFunc
+	runners  map[string]*runnerHandle
+	statuses map[string]statusEntry
+	larkAPIs map[string]cachedLarkAPI
+	closed   bool
+}
+
+type runnerHandle struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+type statusEntry struct {
+	status, lastError string
+}
+
+type cachedLarkAPI struct {
+	key string
+	api LarkAPI
+}
+
+// runner is one connector's long-running loop. run returns nil when ctx ends, or the error that
+// stopped it (the manager records it and restarts the runner after a backoff).
+type runner interface {
+	run(ctx context.Context, rep *reporter) error
+}
+
+// NewManager builds a Manager; call Start to launch the enabled connectors.
+func NewManager(deps Deps) *Manager {
+	if deps.Logger == nil {
+		deps.Logger = log.New(log.Writer(), "[connectors] ", log.LstdFlags)
+	}
+	if deps.WorkspaceID == "" {
+		deps.WorkspaceID = db.DefaultWorkspaceID
+	}
+	if deps.NewLarkAPI == nil {
+		deps.NewLarkAPI = newSDKLarkAPI
+	}
+	if deps.NewLarkStream == nil {
+		deps.NewLarkStream = newSDKLarkStream
+	}
+	if deps.RestartBackoff <= 0 {
+		deps.RestartBackoff = 30 * time.Second
+	}
+	if deps.MaxBackoff <= 0 {
+		deps.MaxBackoff = 10 * time.Minute
+	}
+	if deps.SendRetryDelay <= 0 {
+		deps.SendRetryDelay = 3 * time.Second
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Manager{
+		deps:     deps,
+		log:      deps.Logger,
+		baseCtx:  ctx,
+		cancel:   cancel,
+		runners:  make(map[string]*runnerHandle),
+		statuses: make(map[string]statusEntry),
+		larkAPIs: make(map[string]cachedLarkAPI),
+	}
+}
+
+// Start launches a runner for every enabled connector and marks disabled ones.
+func (m *Manager) Start(ctx context.Context) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	list, err := m.deps.Store.ListConnectors(ctx, m.deps.WorkspaceID)
+	if err != nil {
+		m.log.Printf("list connectors: %v", err)
+		return
+	}
+	_ = m.deps.Store.PruneConnectorMessages(ctx, 30*24*time.Hour)
+	for _, c := range list {
+		m.apply(c)
+	}
+	m.broadcast("")
+}
+
+// Reload restarts (or stops) the runner of connector id after it was created, changed or deleted.
+func (m *Manager) Reload(ctx context.Context, id string) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	m.stopRunner(id)
+	m.mu.Lock()
+	delete(m.larkAPIs, id)
+	m.mu.Unlock()
+	c, err := m.deps.Store.GetConnector(ctx, id)
+	if err != nil {
+		m.mu.Lock()
+		delete(m.statuses, id)
+		m.mu.Unlock()
+		m.broadcast("")
+		return
+	}
+	m.apply(c)
+	m.broadcast("")
+}
+
+// Close stops every runner and waits up to ctx for them to exit.
+func (m *Manager) Close(ctx context.Context) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	m.mu.Lock()
+	m.closed = true
+	handles := make([]*runnerHandle, 0, len(m.runners))
+	for id, h := range m.runners {
+		handles = append(handles, h)
+		delete(m.runners, id)
+	}
+	m.mu.Unlock()
+	m.cancel()
+	for _, h := range handles {
+		select {
+		case <-h.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// apply starts the runner for an enabled connector or records it as disabled, replacing any
+// runner the connector already has. Callers hold reloadMu.
+func (m *Manager) apply(c protocol.Connector) {
+	m.stopRunner(c.ID)
+	if !c.Enabled {
+		m.setStatus(c.ID, protocol.ConnectorStatusDisabled, "")
+		return
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(m.baseCtx)
+	h := &runnerHandle{cancel: cancel, done: make(chan struct{})}
+	m.runners[c.ID] = h
+	m.mu.Unlock()
+	go m.supervise(ctx, h, c)
+}
+
+func (m *Manager) stopRunner(id string) {
+	m.mu.Lock()
+	h := m.runners[id]
+	delete(m.runners, id)
+	m.mu.Unlock()
+	if h == nil {
+		return
+	}
+	h.cancel()
+	select {
+	case <-h.done:
+	case <-time.After(15 * time.Second):
+		m.log.Printf("connector %s: runner did not stop within 15s", id)
+	}
+}
+
+// supervise runs a connector's runner until ctx ends, restarting it with backoff after failures.
+func (m *Manager) supervise(ctx context.Context, h *runnerHandle, c protocol.Connector) {
+	defer close(h.done)
+	backoff := m.deps.RestartBackoff
+	for {
+		rep := &reporter{m: m, id: c.ID}
+		rep.set(protocol.ConnectorStatusStarting, "")
+		var err error
+		r, buildErr := m.newRunner(c)
+		if buildErr != nil {
+			err = buildErr
+		} else {
+			err = runSafely(ctx, r, rep)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			err = errors.New("connector stopped unexpectedly")
+		}
+		m.log.Printf("connector %s (%s %q): %v; retrying in %s", c.ID, c.Kind, c.Name, err, backoff)
+		rep.set(protocol.ConnectorStatusError, err.Error())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > m.deps.MaxBackoff {
+			backoff = m.deps.MaxBackoff
+		}
+		if fresh, gerr := m.deps.Store.GetConnector(ctx, c.ID); gerr == nil {
+			c = fresh
+		}
+	}
+}
+
+func runSafely(ctx context.Context, r runner, rep *reporter) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("connector panicked: %v", p)
+		}
+	}()
+	return r.run(ctx, rep)
+}
+
+func (m *Manager) newRunner(c protocol.Connector) (runner, error) {
+	switch c.Kind {
+	case protocol.ConnectorKindLark:
+		if c.Lark == nil {
+			return nil, errors.New("lark config is missing")
+		}
+		return &larkRunner{m: m, conn: c, cfg: *c.Lark}, nil
+	case protocol.ConnectorKindGitHub:
+		if c.GitHub == nil {
+			return nil, errors.New("github config is missing")
+		}
+		return &githubRunner{m: m, conn: c, cfg: *c.GitHub}, nil
+	default:
+		return nil, fmt.Errorf("unknown connector kind %q", c.Kind)
+	}
+}
+
+// reporter records a runner's status (DB + connectors.updated broadcast), skipping no-op writes.
+type reporter struct {
+	m  *Manager
+	id string
+}
+
+func (r *reporter) set(status, lastError string) { r.m.setStatus(r.id, status, lastError) }
+func (r *reporter) running(notice string)        { r.set(protocol.ConnectorStatusRunning, notice) }
+func (r *reporter) fail(err error) {
+	if err != nil {
+		r.set(protocol.ConnectorStatusError, err.Error())
+	}
+}
+
+func (m *Manager) setStatus(id, status, lastError string) {
+	lastError = truncateRunes(lastError, 500)
+	m.mu.Lock()
+	prev, ok := m.statuses[id]
+	if ok && prev.status == status && prev.lastError == lastError {
+		m.mu.Unlock()
+		return
+	}
+	m.statuses[id] = statusEntry{status: status, lastError: lastError}
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.deps.Store.UpdateConnectorStatus(ctx, id, status, lastError); err != nil && !errors.Is(err, db.ErrNotFound) {
+		m.log.Printf("connector %s: record status: %v", id, err)
+	}
+	m.broadcast(status)
+}
+
+func (m *Manager) broadcast(status string) {
+	if m.deps.Broadcaster == nil {
+		return
+	}
+	m.deps.Broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		Type:   protocol.ConnectorsUpdatedEvent,
+		Status: status,
+	})
+}
+
+// --- Inbound delivery ---
+
+// inbound is one external message bound for a bot.
+type inbound struct {
+	externalID  string // dedupe key, e.g. "lark:om_x" or "gh:comment:123"
+	externalKey string // conversation key, e.g. "lark:oc_x" or "github:o/r#12"
+	sender      string
+	where       string
+	text        string
+	meta        protocol.ExternalConversationMeta
+}
+
+// deliver upserts the conversation and sends the message into the bot thread, retrying briefly
+// while the bot's live turn cannot take input. It returns the conversation id.
+func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound) (string, error) {
+	meta := in.meta
+	meta.Sender = in.sender
+	meta.Where = in.where
+	meta.LastMessageID = in.externalID
+	meta.LastMessageText = truncateRunes(in.text, 280)
+	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
+	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
+		ConnectorID: c.ID,
+		ExternalKey: in.externalKey,
+		ThreadID:    c.BotID,
+		Meta:        meta,
+	})
+	if err != nil {
+		return "", err
+	}
+	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, in.text)
+	for attempt := 0; ; attempt++ {
+		_, err = m.deps.Sender.SendOrSteer(ctx, c.BotID, turn.StartTurnInput{
+			Message: msg,
+			UserID:  db.DefaultUserID,
+		})
+		if err == nil {
+			return conv.ID, nil
+		}
+		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
+			return conv.ID, fmt.Errorf("deliver to bot %s: %w", c.BotID, err)
+		}
+		select {
+		case <-ctx.Done():
+			return conv.ID, ctx.Err()
+		case <-time.After(m.deps.SendRetryDelay):
+		}
+	}
+}
+
+// claim marks an external message as handled; false means it was already delivered.
+func (m *Manager) claim(ctx context.Context, connectorID, externalID string) bool {
+	fresh, err := m.deps.Store.MarkConnectorMessage(ctx, connectorID, externalID)
+	if err != nil {
+		m.log.Printf("connector %s: dedupe %s: %v", connectorID, externalID, err)
+		return false
+	}
+	return fresh
+}
+
+func (m *Manager) unclaim(connectorID, externalID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = m.deps.Store.UnmarkConnectorMessage(ctx, connectorID, externalID)
+}
+
+// --- Test & reply ---
+
+// ErrConnectorDisabled is returned when replying through a disabled connector.
+var ErrConnectorDisabled = errors.New("connector is disabled")
+
+// Test checks a connector's credentials and reachability without delivering anything.
+func (m *Manager) Test(ctx context.Context, id string) (protocol.ConnectorTestResult, error) {
+	c, err := m.deps.Store.GetConnector(ctx, id)
+	if err != nil {
+		return protocol.ConnectorTestResult{}, err
+	}
+	switch c.Kind {
+	case protocol.ConnectorKindLark:
+		return m.testLark(ctx, c), nil
+	case protocol.ConnectorKindGitHub:
+		return m.testGitHub(ctx, c), nil
+	default:
+		return protocol.ConnectorTestResult{Message: fmt.Sprintf("unknown connector kind %q", c.Kind)}, nil
+	}
+}
+
+// Reply sends text to an external conversation through its connector.
+func (m *Manager) Reply(ctx context.Context, conversationID, text string) (protocol.ConnectorReplyResult, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return protocol.ConnectorReplyResult{}, errors.New("reply text is required")
+	}
+	conv, err := m.deps.Store.GetExternalConversation(ctx, conversationID)
+	if err != nil {
+		return protocol.ConnectorReplyResult{}, err
+	}
+	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+	if err != nil {
+		return protocol.ConnectorReplyResult{}, err
+	}
+	if !c.Enabled {
+		return protocol.ConnectorReplyResult{}, ErrConnectorDisabled
+	}
+	var res protocol.ConnectorReplyResult
+	switch c.Kind {
+	case protocol.ConnectorKindLark:
+		res, err = m.replyLark(ctx, c, conv, text)
+	case protocol.ConnectorKindGitHub:
+		res, err = m.replyGitHub(ctx, c, conv, text)
+	default:
+		err = fmt.Errorf("unknown connector kind %q", c.Kind)
+	}
+	if err != nil {
+		return protocol.ConnectorReplyResult{}, err
+	}
+	res.OK = true
+	res.ConversationID = conv.ID
+	return res, nil
+}
+
+// GitHubLogin returns the login of the server's `gh` account (used to pre-fill allowed logins).
+func (m *Manager) GitHubLogin(ctx context.Context) (string, error) {
+	gh, err := m.gh()
+	if err != nil {
+		return "", err
+	}
+	return ghLogin(ctx, gh)
+}
+
+// larkAPI returns a cached Lark API client for the connector's current credentials.
+func (m *Manager) larkAPI(c protocol.Connector) LarkAPI {
+	cfg := protocol.LarkConnectorConfig{}
+	if c.Lark != nil {
+		cfg = *c.Lark
+	}
+	key := cfg.AppID + "\x00" + cfg.AppSecret + "\x00" + cfg.Domain
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cached, ok := m.larkAPIs[c.ID]; ok && cached.key == key {
+		return cached.api
+	}
+	api := m.deps.NewLarkAPI(cfg)
+	m.larkAPIs[c.ID] = cachedLarkAPI{key: key, api: api}
+	return api
+}
