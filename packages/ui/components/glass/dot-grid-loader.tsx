@@ -3,17 +3,12 @@
 import * as React from "react"
 import { cn } from "../../lib/utils"
 
-export type DotGridLoaderShape = "ring_3x3" | "sine_3x3" | "braille_3x3" | "braille_4x4"
+export type DotGridLoaderShape = "sweep_3x3" | "sine_3x3" | "braille_3x3" | "braille_4x4"
 
 export interface DotGridShapeSpec {
   dimension: number
   frames: readonly number[]
   defaultIntervalMs: number
-  /**
-   * Optional per-frame cell opacities (row-major, `dimension * dimension` long). When set,
-   * cells fade by these levels instead of the binary lit/unlit `frames` masks.
-   */
-  levels?: readonly (readonly number[])[]
 }
 
 function cellBit(dimension: number, row: number, col: number): number {
@@ -43,43 +38,33 @@ function buildOrbitFrames(dimension: number, tailLength: number): readonly numbe
   return frames
 }
 
-/** Border cells of an n×n grid in clockwise order, starting top-left. */
-function clockwiseRing(dimension: number): Array<[number, number]> {
+/**
+ * Build a clockwise sweep: the center stays lit while an arc of `arcLength` border cells
+ * turns clockwise one cell per frame, like a clock hand with a short trail. Frame 0 lights
+ * the top row (12 o'clock), which is also the static pattern under reduced motion.
+ */
+function buildClockwiseSweepFrames(dimension: number, arcLength: number): readonly number[] {
   const ring: Array<[number, number]> = []
   for (let c = 0; c < dimension; c++) ring.push([0, c])
   for (let r = 1; r < dimension; r++) ring.push([r, dimension - 1])
   for (let c = dimension - 2; c >= 0; c--) ring.push([dimension - 1, c])
   for (let r = dimension - 2; r >= 1; r--) ring.push([r, 0])
-  return ring
-}
 
-const RING_BASE_OPACITY = 0.16
-/** Head first, then the fading tail behind it. */
-const RING_TAIL_OPACITY = [0.9, 0.55, 0.32] as const
-
-/** A head that orbits the border clockwise with a fading tail; the center stays dim. */
-function buildClockwiseRing(dimension: number): {
-  frames: readonly number[]
-  levels: readonly (readonly number[])[]
-} {
-  const ring = clockwiseRing(dimension)
+  const center = Math.floor(dimension / 2)
+  const centerBit = cellBit(dimension, center, center)
+  const len = ring.length
   const frames: number[] = []
-  const levels: number[][] = []
-  for (let head = 0; head < ring.length; head++) {
-    const cells = new Array<number>(dimension * dimension).fill(RING_BASE_OPACITY)
-    let mask = 0
-    RING_TAIL_OPACITY.forEach((opacity, back) => {
-      const [r, c] = ring[(head - back + ring.length) % ring.length]!
-      cells[r * dimension + c] = opacity
+  for (let step = 0; step < len; step++) {
+    const head = (step + arcLength - 1) % len
+    let mask = centerBit
+    for (let back = 0; back < arcLength; back++) {
+      const [r, c] = ring[(head - back + len) % len]!
       mask |= cellBit(dimension, r, c)
-    })
+    }
     frames.push(mask)
-    levels.push(cells)
   }
-  return { frames, levels }
+  return frames
 }
-
-const RING_3X3 = buildClockwiseRing(3)
 
 /** Build a diagonal wave sweeping across an n×n grid and back. */
 function buildDiagonalWaveFrames(dimension: number): readonly number[] {
@@ -109,11 +94,10 @@ function buildDiagonalWaveFrames(dimension: number): readonly number[] {
  * Bits are MSB-first from top-left cell (0,0) to bottom-right cell (n-1,n-1).
  */
 export const DOT_GRID_LOADER_SHAPES: Record<DotGridLoaderShape, DotGridShapeSpec> = {
-  ring_3x3: {
+  sweep_3x3: {
     dimension: 3,
-    frames: RING_3X3.frames,
-    levels: RING_3X3.levels,
-    defaultIntervalMs: 95,
+    frames: buildClockwiseSweepFrames(3, 3),
+    defaultIntervalMs: 120,
   },
   sine_3x3: {
     dimension: 3,
@@ -134,7 +118,7 @@ export const DOT_GRID_LOADER_SHAPES: Record<DotGridLoaderShape, DotGridShapeSpec
 
 export interface DotGridLoaderProps
   extends Omit<React.SVGProps<SVGSVGElement>, "ref"> {
-  /** Animation grid shape & frame sequence. Default: "ring_3x3" (clockwise orbit). */
+  /** Animation grid shape & frame sequence. Default: "sweep_3x3" (clockwise). */
   shape?: DotGridLoaderShape
   /** Rendered width and height in pixels (10–16 typical). Default: 12. */
   size?: number
@@ -150,7 +134,7 @@ export interface DotGridLoaderProps
  * fallback under `prefers-reduced-motion`.
  */
 export function DotGridLoader({
-  shape = "ring_3x3",
+  shape = "sweep_3x3",
   size = 12,
   intervalMs,
   label = "Loading",
@@ -182,9 +166,7 @@ export function DotGridLoader({
 
   const dimension = spec.dimension
   const totalCells = dimension * dimension
-  const currentFrame = reducedMotion ? 0 : frameIndex % spec.frames.length
-  const activeMask = spec.frames[currentFrame] ?? 0
-  const activeLevels = spec.levels?.[currentFrame]
+  const activeMask = spec.frames[reducedMotion ? 0 : frameIndex % spec.frames.length] ?? 0
 
   const dotSize = 2.2
   const gap = 1.4
@@ -209,7 +191,6 @@ export function DotGridLoader({
         const col = idx % dimension
         const bitPosition = totalCells - 1 - idx
         const lit = ((activeMask >> bitPosition) & 1) === 1
-        const opacity = activeLevels?.[idx] ?? (lit ? 0.85 : 0.16)
         return (
           <rect
             key={idx}
@@ -220,7 +201,7 @@ export function DotGridLoader({
             rx={0.65}
             fill="currentColor"
             style={{
-              opacity,
+              opacity: lit ? 0.85 : 0.16,
               transition: reducedMotion ? "none" : "opacity 90ms ease",
             }}
           />

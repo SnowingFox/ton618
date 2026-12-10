@@ -565,7 +565,7 @@ export function BackgroundTaskRow({
         collapsible={false}
         trailing={
           active ? (
-            <DotGridLoader shape="ring_3x3" size={10} label="Running" />
+            <DotGridLoader shape="sweep_3x3" size={10} label="Running" />
           ) : statusLabel ? (
             <span
               className={

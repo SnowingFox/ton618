@@ -69,13 +69,21 @@ describe("DotGridLoader frames & spinner verbs", () => {
       }
     }
     expect(DOT_GRID_LOADER_SHAPES.sine_3x3.dimension).toBe(3)
-    // ring_3x3: the head walks the 8 border cells clockwise (top row left→right first).
-    const ring = DOT_GRID_LOADER_SHAPES.ring_3x3
-    expect(ring.frames).toHaveLength(8)
-    const headCell = (frame: number) =>
-      ring.levels![frame]!.indexOf(Math.max(...ring.levels![frame]!))
-    expect(ring.frames.map((_, i) => headCell(i))).toEqual([0, 1, 2, 5, 8, 7, 6, 3])
-    expect(ring.levels!.every((cells) => cells[4] === Math.min(...cells))).toBe(true)
+    // sweep_3x3: center always lit, a 3-cell arc turns clockwise from 12 o'clock.
+    const sweep = DOT_GRID_LOADER_SHAPES.sweep_3x3
+    const litCells = (mask: number) =>
+      Array.from({ length: 9 }, (_, i) => i).filter((i) => ((mask >> (8 - i)) & 1) === 1)
+    expect(sweep.frames).toHaveLength(8)
+    expect(litCells(sweep.frames[0]!)).toEqual([0, 1, 2, 4])
+    for (const mask of sweep.frames) {
+      expect(litCells(mask)).toContain(4)
+      expect(litCells(mask)).toHaveLength(4)
+    }
+    const newlyLit = sweep.frames.map((mask, i) => {
+      const prev = sweep.frames[(i - 1 + sweep.frames.length) % sweep.frames.length]!
+      return litCells(mask & ~prev)
+    })
+    expect(newlyLit).toEqual([[2], [5], [8], [7], [6], [3], [0], [1]])
     expect(DOT_GRID_LOADER_SHAPES.braille_3x3.dimension).toBe(3)
     expect(DOT_GRID_LOADER_SHAPES.braille_3x3.frames).toHaveLength(8)
     expect(DOT_GRID_LOADER_SHAPES.braille_4x4.dimension).toBe(4)
