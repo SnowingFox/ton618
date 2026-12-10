@@ -21,6 +21,7 @@ import {
   getSubagentDisplayName,
   isAsyncAgentLaunchCall,
   normalizeToolInput,
+  findFinalTextIndex,
   partitionTurnBlocks,
   resolveTaskBlocks,
   splitTurnIntoSegments,
@@ -997,3 +998,72 @@ describe("mergeQueuedSteers", () => {
     expect(merged.attachments?.map((a) => a.id)).toEqual(["a1", "a2"]);
   });
 });
+
+describe("findFinalTextIndex", () => {
+  const text = (id: string, content: string, extra: Partial<ChatBlock> = {}): ChatBlock =>
+    ({ kind: "text", id, turnId: "t1", seq: 1, content, ...extra }) as ChatBlock;
+  const report = `I've built the site.\n\n![Home](/tmp/site/home.png)\n\n${"Details. ".repeat(10)}`;
+
+  test("a trailing text block is the answer", () => {
+    expect(findFinalTextIndex([toolCall("a", "Bash", "shell"), text("x", "Done.")])).toBe(1);
+  });
+
+  test("an ended turn lifts its last report even when tool calls follow it", () => {
+    const blocks = [
+      toolCall("a", "Bash", "shell"),
+      text("report", report),
+      text("note", "Restarting the dev server."),
+      toolCall("b", "Bash", "shell"),
+    ];
+    expect(findFinalTextIndex(blocks)).toBe(1);
+  });
+
+  test("short narration followed by more work stays in the group", () => {
+    expect(
+      findFinalTextIndex([text("n", "Running the tests."), toolCall("a", "Bash", "shell")]),
+    ).toBe(-1);
+  });
+
+  test("a live turn only lifts a trailing text block, so nothing jumps mid-turn", () => {
+    const blocks = [text("report", report), toolCall("b", "Bash", "shell", { status: "running" })];
+    expect(findFinalTextIndex(blocks, true)).toBe(-1);
+  });
+
+  test("splitTurnIntoSegments moves the lifted report out of the work blocks", () => {
+    const blocks = [
+      toolCall("a", "Bash", "shell", { seq: 1 }),
+      text("report", report, { seq: 2 }),
+      toolCall("b", "Bash", "shell", { seq: 3 }),
+    ];
+    const segments = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:05:00.000Z"),
+    );
+    expect(segments[0]?.finalTextBlock?.id).toBe("report");
+    expect(segments[0]?.workBlocks.map((b) => b.id)).toEqual(["tool-a", "tool-b"]);
+  });
+
+  test("an ended segment shows every earlier message with an image, not just the answer", () => {
+    const shot = (id: string, seq: number): ChatBlock =>
+      text(id, "Here it is.\n\n![Shot](/tmp/shot.png)", { seq });
+    const blocks = [
+      toolCall("a", "Bash", "shell", { seq: 1 }),
+      shot("shot-1", 2),
+      toolCall("b", "Bash", "shell", { seq: 3 }),
+      text("answer", "All done.", { seq: 4 }),
+    ];
+    const ended = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:05:00.000Z"),
+    );
+    expect(ended[0]?.finalTextBlock?.id).toBe("answer");
+    expect(ended[0]?.liftedTextBlocks.map((b) => b.id)).toEqual(["shot-1"]);
+    expect(ended[0]?.workBlocks.map((b) => b.id)).toEqual(["tool-a", "tool-b"]);
+
+    const live = splitTurnIntoSegments(partitionTurnBlocks(blocks), Date.parse("2026-12-10T10:00:00.000Z"));
+    expect(live[0]?.liftedTextBlocks).toEqual([]);
+  });
+});
+
