@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -67,6 +68,8 @@ type Server struct {
 	grantStore *grants.Store
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
+	// W3: dev environments and prebuilds.
+	envs *envs.Service
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -97,6 +100,9 @@ type Dependencies struct {
 	// W6: admin query API over the telemetry database (nil = empty admin views). Main-database
 	// hooks left nil on TelemetryQuery are filled from DB.
 	TelemetryQuery *telemetry.Query
+
+	// W3: dev environments, versions, .ton618/setup.json sync and prebuilds (nil = 503).
+	Envs *envs.Service
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -122,6 +128,7 @@ func NewServer(deps Dependencies) *Server {
 		metrics:     newMetricsCache(),
 		ledger:      deps.Ledger,
 		grantStore:  deps.GrantStore,
+		envs:        deps.Envs,
 	}
 	if s.auth == nil {
 		s.auth = auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}
@@ -391,6 +398,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/grants/{id}", s.handleDeleteGrant)
 		// W6: Admin observability (/api/admin/*)
 		s.mountAdminRoutes(api)
+		// W3: Environments & prebuilds
+		s.mountEnvironmentRoutes(api)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).

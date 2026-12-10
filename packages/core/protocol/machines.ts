@@ -256,6 +256,10 @@ export interface EnvironmentRepo {
   timeouts?: { initialize?: number; refresh?: number };
   lazy?: boolean;
   prebuild?: boolean;
+  /** "repo" when scripts/timeouts come from the repo's .ton618/setup.json (read-only in the app). */
+  source?: "app" | "repo";
+  /** Commit the setup file was read at. */
+  sourceRef?: string;
 }
 
 export interface StartupTask {
@@ -264,6 +268,8 @@ export interface StartupTask {
   cwd?: string;
   port?: number;
   timeout?: number;
+  /** Set when the entry comes from that repository's .ton618/setup.json (read-only). */
+  repo?: string;
 }
 
 export interface NamedCommand {
@@ -271,6 +277,8 @@ export interface NamedCommand {
   command: string;
   cwd?: string;
   port?: number;
+  /** Set when the entry comes from that repository's .ton618/setup.json (read-only). */
+  repo?: string;
 }
 
 export interface EnvironmentSpec {
