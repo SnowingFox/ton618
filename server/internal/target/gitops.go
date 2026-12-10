@@ -25,6 +25,7 @@ type GitTarget interface {
 	SwitchBranch(ctx context.Context, cwd, branch, base string, create bool) error
 	CreateWorktree(ctx context.Context, cwd, branch, base string, newBranch bool) (*protocol.WorktreeInfo, bool, error)
 	RemoveWorktree(ctx context.Context, cwd, wtPath string, force bool) error
+	DeleteBranch(ctx context.Context, cwd, name string, force bool) error
 	WorktreePathFor(repoRoot, branch string) string
 }
 
@@ -614,6 +615,20 @@ func (g GitOps) RemoveWorktree(ctx context.Context, cwd, wtPath string, force bo
 	}
 	args = append(args, "--", match.Path)
 	_, err = g.gitOK(ctx, list.MainWorktree, "worktree remove", 30*time.Second, args...)
+	return err
+}
+
+// DeleteBranch deletes a local branch in the repository containing cwd (`-d`, or `-D` when force).
+func (g GitOps) DeleteBranch(ctx context.Context, cwd, name string, force bool) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("branch name is required")
+	}
+	flag := "-d"
+	if force {
+		flag = "-D"
+	}
+	_, err := g.gitOK(ctx, cwd, "branch delete", 15*time.Second, "branch", flag, "--", name)
 	return err
 }
 

@@ -178,9 +178,10 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 
 func (s *Server) handleRemoveTargetWorktree(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Cwd   string `json:"cwd"`
-		Path  string `json:"path"`
-		Force bool   `json:"force"`
+		Cwd          string `json:"cwd"`
+		Path         string `json:"path"`
+		Force        bool   `json:"force"`
+		DeleteBranch bool   `json:"deleteBranch"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -206,10 +207,59 @@ func (s *Server) handleRemoveTargetWorktree(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "worktree_in_use", "a running thread works in this worktree; stop it first or pass force")
 		return
 	}
+
+	// Capture the worktree's branch and main checkout before removing it so we can optionally
+	// delete the branch and gently fall affected threads back to the main checkout.
+	var removedBranch, mainCheckout, mainBranch string
+	if wtList, err := gt.ListWorktrees(r.Context(), cwd); err == nil && wtList != nil && wtList.IsRepo {
+		mainCheckout = wtList.MainWorktree
+		cleanTarget := path.Clean(wtPath)
+		for _, item := range wtList.Worktrees {
+			if item.IsMain && item.Branch != "" {
+				mainBranch = item.Branch
+			}
+			if path.Clean(item.Path) == cleanTarget {
+				removedBranch = item.Branch
+			}
+		}
+	}
+
 	if err := gt.RemoveWorktree(r.Context(), cwd, wtPath, in.Force); err != nil {
 		writeGitError(w, err)
 		return
 	}
+
+	if in.DeleteBranch && removedBranch != "" && removedBranch != mainBranch {
+		branchBase := mainCheckout
+		if branchBase == "" {
+			branchBase = cwd
+		}
+		_ = gt.DeleteBranch(r.Context(), branchBase, removedBranch, in.Force)
+	}
+
+	// Any idle thread that pointed into the deleted worktree falls back to the main checkout
+	// instead of keeping a dangling path.
+	if mainCheckout != "" && s.db != nil {
+		if affectedIDs, err := s.db.ListThreadIDsInDir(r.Context(), s.workspaceID, tgtCfg.ID, path.Clean(wtPath)); err == nil {
+			for _, tid := range affectedIDs {
+				thr, getErr := s.db.GetThread(r.Context(), tid)
+				if getErr != nil {
+					continue
+				}
+				thr.WorktreePath = ""
+				if pathWithin(thr.Cwd, wtPath) {
+					thr.Cwd = mainCheckout
+				}
+				if mainBranch != "" {
+					thr.Branch = mainBranch
+				}
+				if updated, updErr := s.db.UpdateThread(r.Context(), thr); updErr == nil {
+					s.broadcastThreadUpdated(updated)
+				}
+			}
+		}
+	}
+
 	s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

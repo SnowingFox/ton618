@@ -204,6 +204,7 @@ export interface RemoveWorktreeInput {
   cwd: string;
   path: string;
   force?: boolean;
+  deleteBranch?: boolean;
 }
 
 export interface SetThreadWorktreeInput {
