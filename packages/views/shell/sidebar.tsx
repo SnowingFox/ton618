@@ -12,7 +12,6 @@ import {
   FolderTree,
   GitBranch,
   Home,
-  MessageSquare,
   Monitor,
   MoreHorizontal,
   Moon,
@@ -107,30 +106,20 @@ interface SidebarNavItem {
   match: (pathname: string) => boolean;
 }
 
+// Home and the thread list are reached from New thread and the project groups below;
+// Captains have their own section under the nav.
 const NAV_ITEMS: readonly SidebarNavItem[] = [
   {
-    to: "/new",
-    label: "Home",
-    icon: Home,
-    match: (p) => p === "/" || p === "/new",
-  },
-  {
-    to: "/threads",
-    label: "Threads",
-    icon: MessageSquare,
-    match: (p) => p === "/threads",
+    to: "/machines",
+    label: "Machines",
+    icon: Server,
+    match: (p) => p.startsWith("/machines") || p.startsWith("/devboxes"),
   },
   {
     to: "/fleet",
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/devboxes",
-    label: "Devboxes",
-    icon: Server,
-    match: (p) => p.startsWith("/devboxes"),
   },
   {
     to: "/projects",
@@ -845,9 +834,9 @@ function SidebarAccountFooter({
             <BarChart3 className="size-3.5" />
             Usage
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/devboxes")}>
+          <DropdownMenuItem onClick={() => go("/machines")}>
             <Server className="size-3.5" />
-            Devboxes
+            Machines
           </DropdownMenuItem>
           {updateStatus.state === "downloaded" ? (
             <DropdownMenuItem

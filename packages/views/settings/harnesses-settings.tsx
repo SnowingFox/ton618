@@ -124,7 +124,7 @@ export function HarnessesSettings(): React.JSX.Element {
           title="No devboxes yet"
           body="Add a devbox first, then install Claude Code, Codex or OpenCode on it from here."
           action={
-            <AppLink to="/devboxes" className={buttonVariants({ variant: "outline", size: "xs" })}>
+            <AppLink to="/machines" className={buttonVariants({ variant: "outline", size: "xs" })}>
               Add a devbox
               <ArrowRight className="size-3" />
             </AppLink>
