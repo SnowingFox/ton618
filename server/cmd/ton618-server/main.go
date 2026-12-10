@@ -19,6 +19,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -113,6 +115,16 @@ func main() {
 		WorkspaceID: db.DefaultWorkspaceID,
 	})
 	defer jobManager.Close()
+
+	// W10: machine providers. W2's block creates machineRegistry; until it lands this block
+	// creates it, and W2's block reuses this variable instead of declaring its own.
+	machineRegistry := machines.NewRegistry()
+	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
+	if err := cloudflare.RegisterIfEnabled(machineRegistry, cfg); err != nil {
+		logger.Fatalf("failed to configure the Cloudflare machine provider: %v", err)
+	} else if cfg.Cloudflare.Enabled() {
+		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
+	}
 
 	var apiServer *api.Server
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {

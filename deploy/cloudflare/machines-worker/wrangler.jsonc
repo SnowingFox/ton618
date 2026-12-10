@@ -1,0 +1,42 @@
+// Production config: `npx wrangler deploy` (or `npm run deploy`).
+// The machine image is the ton618 base image (deploy/machines/Dockerfile, built from the repo
+// root). Wrangler builds it for linux/amd64 and pushes it to the Cloudflare registry; the
+// Durable Object starts it as ctx.container.images.machine.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ton618-machines",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "upload_source_maps": true,
+  "observability": { "enabled": true },
+  "vars": {
+    "DEFAULT_IMAGE": "machine",
+    "DEFAULT_ENTRYPOINT": "[\"/opt/ton618/bin/ton618-daemon\",\"machine\"]",
+    "KEEPALIVE_WINDOW_MS": "600000"
+  },
+  // TON618_CF_TOKEN: bearer the ton618 server sends. Optional secrets (not listed so deploys work
+  // without them): CF_API_TOKEN (Containers Write) + CF_ACCOUNT_ID enable DELETE /v1/snapshots/:id.
+  "secrets": { "required": ["TON618_CF_TOKEN"] },
+  "containers": [
+    {
+      "class_name": "MachineSandbox",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "machine": {
+          "dockerfile": "../../machines/Dockerfile",
+          "build_context": "../../.."
+        }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "MACHINES", "class_name": "MachineSandbox" },
+      { "name": "REGISTRY", "class_name": "Registry" }
+    ]
+  },
+  "exports": {
+    "MachineSandbox": { "type": "durable-object", "storage": "sqlite" },
+    "Registry": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
