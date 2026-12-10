@@ -1,0 +1,709 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
+)
+
+// Device pairing (Capy-style approval codes) for `ton618-daemon pair`:
+//
+//  1. The daemon calls POST /devices/pair/start (unauthenticated, rate-limited per IP) and
+//     shows the code; it keeps the pollSecret (only its sha256 is stored).
+//  2. A signed-in user approves the code (POST /devices/pairings/{id|code}/approve). The
+//     server picks node id `device-<8hex>` / `pool-<8hex>`, registers the node row and mints a
+//     node token through auth.Authenticator.
+//  3. The daemon's next POST /devices/pair/poll claims the pairing (exactly once, CAS in the
+//     DB) and receives the token. Later polls see status "claimed" and no token.
+//
+// The plaintext token lives only in process memory (pairingState) between approval and claim,
+// at most until the code's expiry. If the server restarts in between, the claiming poll
+// revokes the lost token and mints a fresh one, so nothing secret is ever written to the DB.
+
+const (
+	pairingTTL          = 10 * time.Minute
+	pairStartPerMinute  = 10 // per client IP
+	maxPendingPairings  = 200
+	pairingCodeLetters  = "ABCDEFGHJKMNPQRSTUVWXYZ" // no I, L, O
+	pairingCodeDigits   = "23456789"                // no 0, 1
+	deviceAccessShared  = "shared"
+	deviceAccessPrivate = "personal"
+)
+
+type pendingToken struct {
+	nodeID    string
+	token     string
+	expiresAt time.Time
+}
+
+// pairingState holds approved-but-unclaimed node tokens and the pair/start rate limiter.
+type pairingState struct {
+	mu     sync.Mutex
+	tokens map[string]pendingToken // pairing id → token
+	starts map[string][]time.Time  // client ip → recent pair/start times
+	now    func() time.Time
+}
+
+func newPairingState() *pairingState {
+	return &pairingState{tokens: map[string]pendingToken{}, starts: map[string][]time.Time{}, now: time.Now}
+}
+
+func (p *pairingState) sweepLocked(now time.Time) {
+	for id, t := range p.tokens {
+		if now.After(t.expiresAt) {
+			delete(p.tokens, id)
+		}
+	}
+	for ip, times := range p.starts {
+		kept := times[:0]
+		for _, at := range times {
+			if now.Sub(at) < time.Minute {
+				kept = append(kept, at)
+			}
+		}
+		if len(kept) == 0 {
+			delete(p.starts, ip)
+		} else {
+			p.starts[ip] = kept
+		}
+	}
+}
+
+// allowStart records a pair/start from ip and reports whether it is within the rate limit.
+func (p *pairingState) allowStart(ip string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	p.sweepLocked(now)
+	if len(p.starts[ip]) >= pairStartPerMinute {
+		return false
+	}
+	p.starts[ip] = append(p.starts[ip], now)
+	return true
+}
+
+func (p *pairingState) putToken(pairingID, nodeID, token string, expiresAt time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sweepLocked(p.now())
+	p.tokens[pairingID] = pendingToken{nodeID: nodeID, token: token, expiresAt: expiresAt}
+}
+
+// takeToken removes and returns the token held for a pairing.
+func (p *pairingState) takeToken(pairingID string) (pendingToken, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t, ok := p.tokens[pairingID]
+	delete(p.tokens, pairingID)
+	if ok && p.now().After(t.expiresAt) {
+		return pendingToken{}, false
+	}
+	return t, ok
+}
+
+// newPairingCode returns `ABCD-2345`: four unambiguous letters, a dash, four digits.
+func newPairingCode() (string, error) {
+	buf := make([]byte, 8)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for i, v := range buf {
+		if i == 4 {
+			b.WriteByte('-')
+		}
+		if i < 4 {
+			b.WriteByte(pairingCodeLetters[int(v)%len(pairingCodeLetters)])
+		} else {
+			b.WriteByte(pairingCodeDigits[int(v)%len(pairingCodeDigits)])
+		}
+	}
+	return b.String(), nil
+}
+
+func randomToken(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// newDeviceNodeID returns `device-<8hex>` or `pool-<8hex>`.
+func newDeviceNodeID(kind string) (string, error) {
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return kind + "-" + hex.EncodeToString(buf), nil
+}
+
+func normalizePairKind(kind string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "", "device":
+		return "device", true
+	case "pool":
+		return "pool", true
+	}
+	return "", false
+}
+
+func normalizeAccess(access string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(access)) {
+	case "", deviceAccessPrivate:
+		return deviceAccessPrivate, true
+	case deviceAccessShared:
+		return deviceAccessShared, true
+	}
+	return "", false
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// principal returns the caller: the auth middleware's principal when present, else the
+// configured authenticator's view of the request (local owner with NoopAuthenticator).
+func (s *Server) principal(r *http.Request) (auth.Principal, error) {
+	if p := auth.FromContext(r.Context()); p.Kind != auth.PrincipalAnonymous {
+		return p, nil
+	}
+	return s.auth.Resolve(r)
+}
+
+// requireUser returns the calling user (local owner or API-key user) or writes 401/403.
+func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p, err := s.principal(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "sign in to manage devices")
+		return auth.Principal{}, false
+	}
+	switch p.Kind {
+	case auth.PrincipalLocalOwner, auth.PrincipalUser:
+		return p, true
+	}
+	writeError(w, http.StatusForbidden, "forbidden", "only users can manage devices")
+	return auth.Principal{}, false
+}
+
+func isWorkspaceAdmin(p auth.Principal) bool {
+	return p.Kind == auth.PrincipalLocalOwner || p.Role.AtLeast(auth.RoleAdmin)
+}
+
+func (s *Server) broadcastPairing(p db.DevicePairing) {
+	if s.realtimeHub == nil {
+		return
+	}
+	cp := p
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: "device.pairing", Pairing: &cp, Status: p.Status})
+}
+
+func (s *Server) approveURL(r *http.Request, code string) string {
+	base := strings.TrimRight(strings.TrimSpace(s.cfg.PublicURL), "/")
+	if base == "" {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		base = scheme + "://" + r.Host
+	}
+	return base + "/machines?pair=" + url.QueryEscape(code)
+}
+
+// POST /api/devices/pair/start (unauthenticated)
+func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
+	if !s.pairing.allowStart(clientIP(r)) {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pairing requests; try again in a minute")
+		return
+	}
+	var in struct {
+		Hostname string `json:"hostname"`
+		OS       string `json:"os"`
+		Arch     string `json:"arch"`
+		Name     string `json:"name"`
+		Kind     string `json:"kind"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	kind, ok := normalizePairKind(in.Kind)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "validation_error", "kind must be device or pool")
+		return
+	}
+	ctx := r.Context()
+	now := time.Now().UTC()
+	expired, _ := s.db.ExpireDevicePairings(ctx, now)
+	for _, p := range expired {
+		s.broadcastPairing(p)
+	}
+	if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pending pairings")
+		return
+	}
+
+	pollSecret, err := randomToken(32)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	var created db.DevicePairing
+	for attempt := 0; ; attempt++ {
+		code, err := newPairingCode()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		created, err = s.db.CreateDevicePairing(ctx, db.DevicePairing{
+			ID:             uuid.NewString(),
+			WorkspaceID:    s.workspaceID,
+			Code:           code,
+			PollSecretHash: sha256Hex(pollSecret),
+			Hostname:       clip(in.Hostname, 255),
+			OS:             clip(in.OS, 64),
+			Arch:           clip(in.Arch, 64),
+			RequestedName:  clip(in.Name, 255),
+			Kind:           kind,
+			ExpiresAt:      now.Add(pairingTTL),
+		})
+		if errors.Is(err, db.ErrPairingCodeTaken) && attempt < 5 {
+			continue
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		break
+	}
+	s.broadcastPairing(created)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"pairingId":  created.ID,
+		"code":       created.Code,
+		"pollSecret": pollSecret,
+		"expiresAt":  created.ExpiresAt.UTC().Format(time.RFC3339),
+		"approveUrl": s.approveURL(r, created.Code),
+	})
+}
+
+// POST /api/devices/pair/poll (unauthenticated; proves possession of the poll secret)
+func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PairingID  string `json:"pairingId"`
+		PollSecret string `json:"pollSecret"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	ctx := r.Context()
+	p, err := s.db.GetDevicePairing(ctx, strings.TrimSpace(in.PairingID))
+	if err != nil || subtle.ConstantTimeCompare([]byte(sha256Hex(in.PollSecret)), []byte(p.PollSecretHash)) != 1 {
+		// Same answer for unknown ids and wrong secrets.
+		writeError(w, http.StatusNotFound, "not_found", "pairing not found")
+		return
+	}
+
+	now := time.Now().UTC()
+	switch p.Status {
+	case db.PairingPending:
+		if !now.Before(p.ExpiresAt) {
+			if expired, _ := s.db.ExpireDevicePairings(ctx, now); len(expired) > 0 {
+				for _, e := range expired {
+					s.broadcastPairing(e)
+				}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingExpired})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingPending})
+	case db.PairingApproved:
+		claimed, ok, err := s.db.ClaimDevicePairing(ctx, p.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if !ok {
+			// Another poll claimed it first.
+			writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingClaimed, "nodeId": p.NodeID})
+			return
+		}
+		token, err := s.claimToken(ctx, claimed)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "token_unavailable", err.Error())
+			return
+		}
+		s.broadcastPairing(claimed)
+		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingApproved, "nodeId": claimed.NodeID, "token": token})
+	case db.PairingClaimed:
+		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingClaimed, "nodeId": p.NodeID})
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"status": p.Status})
+	}
+}
+
+// claimToken hands out the token minted at approval, or (after a server restart lost it)
+// revokes whatever was minted for the node and mints a fresh one.
+func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, error) {
+	if t, ok := s.pairing.takeToken(p.ID); ok && t.nodeID == p.NodeID {
+		return t.token, nil
+	}
+	if err := s.auth.RevokeNodeTokens(ctx, p.NodeID); err != nil {
+		return "", err
+	}
+	return s.auth.IssueNodeToken(ctx, p.WorkspaceID, p.NodeID, p.Kind, "", 0, 0)
+}
+
+// findPairing resolves a pairing by id or by code.
+func (s *Server) findPairing(ctx context.Context, idOrCode string) (db.DevicePairing, error) {
+	idOrCode = strings.TrimSpace(idOrCode)
+	if _, err := uuid.Parse(idOrCode); err == nil {
+		return s.db.GetDevicePairing(ctx, idOrCode)
+	}
+	return s.db.GetDevicePairingByCode(ctx, s.workspaceID, idOrCode)
+}
+
+// GET /api/devices/pairings → pending pairings
+func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r); !ok {
+		return
+	}
+	now := time.Now().UTC()
+	expired, _ := s.db.ExpireDevicePairings(r.Context(), now)
+	for _, p := range expired {
+		s.broadcastPairing(p)
+	}
+	list, err := s.db.ListPendingDevicePairings(r.Context(), s.workspaceID, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func writePairingDecisionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "pairing not found")
+	case errors.Is(err, db.ErrPairingNotPending):
+		writeError(w, http.StatusConflict, "pairing_not_pending", "this pairing was already decided or has expired")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	}
+}
+
+// POST /api/devices/pairings/{id}/approve  {name?, access?}
+func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Name   string `json:"name"`
+		Access string `json:"access"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	access, valid := normalizeAccess(in.Access)
+	if !valid {
+		writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
+		return
+	}
+	ctx := r.Context()
+	p, err := s.findPairing(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		writePairingDecisionError(w, err)
+		return
+	}
+	if p.Kind == "pool" && access != deviceAccessShared {
+		// Pool hosts run everyone's machines.
+		access = deviceAccessShared
+	}
+	if access == deviceAccessShared && !isWorkspaceAdmin(caller) {
+		writeError(w, http.StatusForbidden, "forbidden", "only admins can add shared devices and pool hosts")
+		return
+	}
+	now := time.Now().UTC()
+	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
+		writePairingDecisionError(w, db.ErrPairingNotPending)
+		return
+	}
+
+	nodeID, err := newDeviceNodeID(p.Kind)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	token, err := s.auth.IssueNodeToken(ctx, p.WorkspaceID, nodeID, p.Kind, "", 0, 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "token_issue_failed", err.Error())
+		return
+	}
+	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingApproved, nodeID, caller.UserID, now)
+	if err != nil {
+		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
+		writePairingDecisionError(w, err)
+		return
+	}
+	s.pairing.putToken(decided.ID, nodeID, token, decided.ExpiresAt)
+
+	name := clip(in.Name, 255)
+	if name == "" {
+		name = decided.RequestedName
+	}
+	if name == "" {
+		name = decided.Hostname
+	}
+	if name == "" {
+		name = nodeID
+	}
+	device, err := s.db.CreatePairedDevice(ctx, db.PairedDeviceRow{
+		NodeID:      nodeID,
+		WorkspaceID: decided.WorkspaceID,
+		Name:        name,
+		Hostname:    decided.Hostname,
+		OS:          decided.OS,
+		Arch:        decided.Arch,
+		Kind:        decided.Kind,
+		Access:      access,
+		OwnerUserID: caller.UserID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	s.telemetry.Audit(telemetry.AuditEntry{
+		Time: now, WorkspaceID: decided.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
+		Action: "node.pair", Resource: "node:" + nodeID, Outcome: "allowed",
+		Detail: map[string]any{"kind": decided.Kind, "access": access, "hostname": decided.Hostname, "pairingId": decided.ID},
+	})
+	s.broadcastPairing(decided)
+	writeJSON(w, http.StatusOK, map[string]any{"pairing": decided, "device": s.pairedDeviceJSON(device)})
+}
+
+// POST /api/devices/pairings/{id}/reject
+func (s *Server) handleRejectPairing(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	p, err := s.findPairing(ctx, chi.URLParam(r, "id"))
+	if err != nil {
+		writePairingDecisionError(w, err)
+		return
+	}
+	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingRejected, "", caller.UserID, time.Now().UTC())
+	if err != nil {
+		writePairingDecisionError(w, err)
+		return
+	}
+	s.broadcastPairing(decided)
+	writeJSON(w, http.StatusOK, decided)
+}
+
+// pairedDevice is the PairedDevice wire shape (packages/core/protocol/machines.ts).
+type pairedDevice struct {
+	NodeID      string `json:"nodeId"`
+	Name        string `json:"name"`
+	Hostname    string `json:"hostname"`
+	OS          string `json:"os"`
+	Arch        string `json:"arch"`
+	Kind        string `json:"kind"`
+	Access      string `json:"access"`
+	OwnerUserID string `json:"ownerUserId,omitempty"`
+	Online      bool   `json:"online"`
+	LastSeenAt  string `json:"lastSeenAt,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	RevokedAt   string `json:"revokedAt,omitempty"`
+}
+
+func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
+	out := pairedDevice{
+		NodeID:      n.NodeID,
+		Name:        n.Name,
+		Hostname:    n.Hostname,
+		OS:          n.OS,
+		Arch:        n.Arch,
+		Kind:        n.Kind,
+		Access:      n.Access,
+		OwnerUserID: n.OwnerUserID,
+		CreatedAt:   n.CreatedAt.UTC().Format(time.RFC3339Nano),
+	}
+	if !n.LastSeenAt.IsZero() {
+		out.LastSeenAt = n.LastSeenAt.UTC().Format(time.RFC3339Nano)
+	}
+	if n.RevokedAt != nil {
+		out.RevokedAt = n.RevokedAt.UTC().Format(time.RFC3339Nano)
+	} else if s.nodeHub != nil {
+		if rt, ok := s.nodeHub.GetNode(n.NodeID); ok {
+			info := rt.Info()
+			out.Online = info.Status == protocol.NodeStatusOnline
+			out.LastSeenAt = info.LastSeenAt
+		}
+	}
+	return out
+}
+
+func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	return isWorkspaceAdmin(p) || n.Access == deviceAccessShared || n.OwnerUserID == p.UserID
+}
+
+func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
+}
+
+// GET /api/devices[?includeRevoked=true]
+func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	includeRevoked := r.URL.Query().Get("includeRevoked") == "true"
+	rows, err := s.db.ListPairedDevices(r.Context(), s.workspaceID, includeRevoked)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	out := make([]pairedDevice, 0, len(rows))
+	for _, n := range rows {
+		if canSeeDevice(caller, n) {
+			out = append(out, s.pairedDeviceJSON(n))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) loadManagedDevice(w http.ResponseWriter, r *http.Request, caller auth.Principal) (db.PairedDeviceRow, bool) {
+	n, err := s.db.GetPairedDevice(r.Context(), strings.TrimSpace(chi.URLParam(r, "nodeId")))
+	if err != nil {
+		handleDBError(w, err, "device not found")
+		return db.PairedDeviceRow{}, false
+	}
+	if !canSeeDevice(caller, n) {
+		writeError(w, http.StatusNotFound, "not_found", "device not found")
+		return db.PairedDeviceRow{}, false
+	}
+	if !canManageDevice(caller, n) {
+		writeError(w, http.StatusForbidden, "forbidden", "only the device owner or an admin can change it")
+		return db.PairedDeviceRow{}, false
+	}
+	return n, true
+}
+
+// PATCH /api/devices/{nodeId}  {name?, access?}
+func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Name   *string `json:"name"`
+		Access *string `json:"access"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	n, ok := s.loadManagedDevice(w, r, caller)
+	if !ok {
+		return
+	}
+	name, access := "", ""
+	if in.Name != nil {
+		if name = clip(*in.Name, 255); name == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "name cannot be empty")
+			return
+		}
+	}
+	if in.Access != nil {
+		a, valid := normalizeAccess(*in.Access)
+		if !valid || strings.TrimSpace(*in.Access) == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "access must be personal or shared")
+			return
+		}
+		if n.Kind == "pool" && a != deviceAccessShared {
+			writeError(w, http.StatusBadRequest, "validation_error", "pool hosts are always shared")
+			return
+		}
+		if a == deviceAccessShared && !isWorkspaceAdmin(caller) {
+			writeError(w, http.StatusForbidden, "forbidden", "only admins can share devices")
+			return
+		}
+		access = a
+	}
+	updated, err := s.db.UpdatePairedDevice(r.Context(), n.NodeID, name, access)
+	if err != nil {
+		handleDBError(w, err, "device not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
+}
+
+// DELETE /api/devices/{nodeId}: revoke its node tokens, mark it revoked and disconnect it.
+func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	n, ok := s.loadManagedDevice(w, r, caller)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if err := s.auth.RevokeNodeTokens(ctx, n.NodeID); err != nil {
+		writeError(w, http.StatusInternalServerError, "revoke_failed", err.Error())
+		return
+	}
+	revoked, err := s.db.RevokePairedDevice(ctx, n.NodeID)
+	if err != nil {
+		handleDBError(w, err, "device not found")
+		return
+	}
+	if s.nodeHub != nil {
+		s.nodeHub.Disconnect(n.NodeID)
+	}
+	s.telemetry.Audit(telemetry.AuditEntry{
+		Time: time.Now().UTC(), WorkspaceID: revoked.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
+		Action: "node.revoke", Resource: "node:" + n.NodeID, Outcome: "allowed",
+		Detail: map[string]any{"kind": n.Kind},
+	})
+	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(revoked))
+}

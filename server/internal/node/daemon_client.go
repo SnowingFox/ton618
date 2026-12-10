@@ -32,7 +32,37 @@ type DaemonConfig struct {
 	WorktreeRoot    string
 	HomeDirOverride string // optional, primarily for deterministic testing
 	Logger          *log.Logger
+
+	// Machines round. Token authenticates the node (sent in node.register and as
+	// `Authorization: Bearer` on the upgrade). Kind is daemon (desktop app, default) | device |
+	// pool | machine.
+	Token        string
+	Kind         string
+	MachineID    string
+	Generation   int64
+	Version      string
+	Capabilities []string // default: local, ssh, docker, magpie, worktrees
+
+	// Metrics, when set, is sampled every MetricsInterval (default 15s) into node.metrics.
+	Metrics         MetricsCollector
+	MetricsInterval time.Duration
+	// ReadRoots enables node.read_file_abs for absolute paths under these roots (machine
+	// mode: /workspace). Empty disables it.
+	ReadRoots []string
+	// StreamGrace keeps streamed processes running for this long after the server connection
+	// drops (output buffered up to MaxDetachedStreamBuffer) instead of killing them at once.
+	// 0 kills them immediately (desktop daemon behaviour).
+	StreamGrace time.Duration
 }
+
+// MaxDetachedStreamBuffer caps the output kept per stream while it is detached from the server.
+const MaxDetachedStreamBuffer = 16 << 20
+
+// DefaultCapabilities are advertised by daemons that don't set DaemonConfig.Capabilities.
+var DefaultCapabilities = []string{"local", "ssh", "docker", "magpie", "worktrees"}
+
+// ErrNotConnected means the daemon has no live session with the server.
+var ErrNotConnected = errors.New("not connected to ton618-server")
 
 // DaemonClient connects an edge host to ton618-server over `/ws/nodes`,
 // serving host targets, local Magpie discovery, local CLIs, and ~/.ssh/config.
@@ -41,6 +71,14 @@ type DaemonClient struct {
 	factory     *target.Factory
 	httpClient  *http.Client
 	proxyClient *http.Client
+
+	sessMu     sync.Mutex
+	sess       *daemonSession
+	sessChange chan struct{} // closed and replaced whenever sess changes
+	registered int           // successful registrations (boot.ready on the first)
+
+	detachedMu sync.Mutex
+	detached   map[string]*daemonStream // streams kept alive after a disconnect
 }
 
 // NewDaemonClient constructs a DaemonClient with safe defaults.
@@ -61,9 +99,20 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 	if cfg.Logger == nil {
 		cfg.Logger = log.New(os.Stderr, "[ton618-daemon] ", log.LstdFlags)
 	}
+	if strings.TrimSpace(cfg.Kind) == "" {
+		cfg.Kind = "daemon"
+	}
+	if len(cfg.Capabilities) == 0 {
+		cfg.Capabilities = append([]string(nil), DefaultCapabilities...)
+	}
+	if cfg.MetricsInterval <= 0 {
+		cfg.MetricsInterval = 15 * time.Second
+	}
 	return &DaemonClient{
-		cfg:     cfg,
-		factory: target.NewFactory(cfg.SSHControlDir, cfg.WorktreeRoot),
+		sessChange: make(chan struct{}),
+		detached:   map[string]*daemonStream{},
+		cfg:        cfg,
+		factory:    target.NewFactory(cfg.SSHControlDir, cfg.WorktreeRoot),
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
 		},
@@ -84,6 +133,7 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 	backoff := time.Second
 	const maxBackoff = 30 * time.Second
+	defer c.killDetached()
 
 	for {
 		if ctx.Err() != nil {
@@ -119,8 +169,15 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
 	}
-	conn, _, err := dialer.DialContext(ctx, c.cfg.ServerWSURL, nil)
+	header := http.Header{}
+	if tok := strings.TrimSpace(c.cfg.Token); tok != "" {
+		header.Set("Authorization", "Bearer "+tok)
+	}
+	conn, resp, err := dialer.DialContext(ctx, c.cfg.ServerWSURL, header)
 	if err != nil {
+		if resp != nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+			return fmt.Errorf("dial %s: %s (node token rejected)", c.cfg.ServerWSURL, resp.Status)
+		}
 		return fmt.Errorf("dial %s: %w", c.cfg.ServerWSURL, err)
 	}
 	defer conn.Close()
@@ -138,7 +195,12 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		Hostname:     hostname,
 		OS:           runtime.GOOS,
 		Arch:         runtime.GOARCH,
-		Capabilities: []string{"local", "ssh", "docker", "magpie", "worktrees"},
+		Capabilities: c.cfg.Capabilities,
+		Token:        c.cfg.Token,
+		Kind:         c.cfg.Kind,
+		MachineID:    c.cfg.MachineID,
+		Generation:   c.cfg.Generation,
+		Version:      c.cfg.Version,
 	}, "")
 	if err != nil {
 		return err
@@ -167,7 +229,9 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		client:  c,
 		conn:    conn,
 		ctx:     sessionCtx,
-		streams: make(map[string]*target.StreamProcess),
+		parent:  ctx,
+		streams: make(map[string]*daemonStream),
+		pending: make(map[string]chan Frame),
 	}
 
 	go func() {
@@ -175,7 +239,24 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 		_ = conn.Close()
 	}()
 
-	defer sess.cancelAllStreams()
+	c.setSession(sess)
+	defer c.clearSession(sess)
+	defer sess.failPending()
+	defer sess.releaseStreams()
+
+	c.sessMu.Lock()
+	c.registered++
+	first := c.registered == 1
+	c.sessMu.Unlock()
+	go sess.sendEvent("boot.ready", map[string]any{
+		"kind":       c.cfg.Kind,
+		"version":    c.cfg.Version,
+		"generation": c.cfg.Generation,
+		"reconnect":  !first,
+	})
+	if c.cfg.Metrics != nil {
+		go sess.metricsLoop()
+	}
 
 	for {
 		var f Frame
@@ -189,14 +270,115 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	}
 }
 
+func (c *DaemonClient) setSession(s *daemonSession) {
+	c.sessMu.Lock()
+	c.sess = s
+	close(c.sessChange)
+	c.sessChange = make(chan struct{})
+	c.sessMu.Unlock()
+}
+
+func (c *DaemonClient) clearSession(s *daemonSession) {
+	c.sessMu.Lock()
+	if c.sess == s {
+		c.sess = nil
+		close(c.sessChange)
+		c.sessChange = make(chan struct{})
+	}
+	c.sessMu.Unlock()
+}
+
+// RequestCredential asks the server for a git credential (node.credential), waiting up to
+// ctx for a connection when the daemon is between reconnects.
+func (c *DaemonClient) RequestCredential(ctx context.Context, req CredentialRequestPayload) (CredentialResultPayload, error) {
+	for {
+		c.sessMu.Lock()
+		sess, changed := c.sess, c.sessChange
+		c.sessMu.Unlock()
+		if sess != nil {
+			resp, err := sess.call(ctx, FrameCredential, req)
+			if err != nil {
+				return CredentialResultPayload{}, err
+			}
+			var out CredentialResultPayload
+			if err := json.Unmarshal(resp.Payload, &out); err != nil {
+				return CredentialResultPayload{}, fmt.Errorf("decode credential result: %w", err)
+			}
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return CredentialResultPayload{}, fmt.Errorf("%w: %v", ErrNotConnected, ctx.Err())
+		case <-changed:
+		}
+	}
+}
+
+// daemonStream is a streamed process. While its session is gone (StreamGrace) output is
+// kept in a bounded buffer instead of sent; when grace ends the process is cancelled.
+type daemonStream struct {
+	id   string
+	proc *target.StreamProcess
+
+	mu            sync.Mutex
+	sess          *daemonSession // nil while detached
+	exited        bool           // the process finished; never (re)detach it
+	buffer        []Frame        // output frames produced while detached
+	bufferedBytes int
+	droppedBytes  int
+	graceStop     *time.Timer
+}
+
+// emit sends a chunk on the stream's session, or buffers it while detached. Past
+// MaxDetachedStreamBuffer further output is dropped (the process keeps running and its pipes
+// keep draining so it never blocks on a full pipe).
+func (st *daemonStream) emit(frameType string, chunk StreamChunkPayload) {
+	fr, _ := marshalFrame(st.id, frameType, chunk, "")
+	st.mu.Lock()
+	sess := st.sess
+	if sess == nil {
+		if n := len(chunk.Data); st.bufferedBytes+n <= MaxDetachedStreamBuffer {
+			st.buffer = append(st.buffer, fr)
+			st.bufferedBytes += n
+		} else {
+			st.droppedBytes += n
+		}
+		st.mu.Unlock()
+		return
+	}
+	st.mu.Unlock()
+	if err := sess.writeFrame(fr); err != nil {
+		st.detach()
+	}
+}
+
+// Buffered returns the bytes of output held while detached and the bytes dropped past the cap.
+func (st *daemonStream) Buffered() (held, dropped int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.bufferedBytes, st.droppedBytes
+}
+
+// detach drops the stream's session: later output is buffered (bounded) until it exits.
+func (st *daemonStream) detach() {
+	st.mu.Lock()
+	st.sess = nil
+	st.mu.Unlock()
+}
+
 type daemonSession struct {
 	client  *DaemonClient
 	conn    *websocket.Conn
 	ctx     context.Context
+	parent  context.Context // the daemon's run context; done means shutdown, not disconnect
 	writeMu sync.Mutex
 
 	streamMu sync.Mutex
-	streams  map[string]*target.StreamProcess
+	streams  map[string]*daemonStream
+
+	pendingMu sync.Mutex
+	pending   map[string]chan Frame
+	closed    bool
 }
 
 func (s *daemonSession) writeFrame(f Frame) error {
@@ -210,17 +392,189 @@ func (s *daemonSession) sendError(id, msg string) {
 	_ = s.writeFrame(Frame{ID: id, Type: FrameError, Error: msg})
 }
 
-func (s *daemonSession) cancelAllStreams() {
+// call sends a daemon → server request frame and waits for its reply (<type>.result).
+func (s *daemonSession) call(ctx context.Context, frameType string, payload any) (Frame, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultRPCTimeout)
+		defer cancel()
+	}
+	id := uuid.NewString()
+	ch := make(chan Frame, 1)
+	s.pendingMu.Lock()
+	if s.closed {
+		s.pendingMu.Unlock()
+		return Frame{}, ErrNotConnected
+	}
+	s.pending[id] = ch
+	s.pendingMu.Unlock()
+	defer func() {
+		s.pendingMu.Lock()
+		delete(s.pending, id)
+		s.pendingMu.Unlock()
+	}()
+
+	f, err := marshalFrame(id, frameType, payload, "")
+	if err != nil {
+		return Frame{}, err
+	}
+	if err := s.writeFrame(f); err != nil {
+		return Frame{}, fmt.Errorf("%w: %v", ErrNotConnected, err)
+	}
+	select {
+	case resp, ok := <-ch:
+		if !ok {
+			return Frame{}, ErrNotConnected
+		}
+		if resp.Error != "" {
+			return Frame{}, errors.New(resp.Error)
+		}
+		return resp, nil
+	case <-ctx.Done():
+		return Frame{}, ctx.Err()
+	case <-s.ctx.Done():
+		return Frame{}, ErrNotConnected
+	}
+}
+
+func (s *daemonSession) deliver(f Frame) bool {
+	s.pendingMu.Lock()
+	ch, ok := s.pending[f.ID]
+	if ok {
+		delete(s.pending, f.ID)
+	}
+	s.pendingMu.Unlock()
+	if ok {
+		ch <- f
+	}
+	return ok
+}
+
+func (s *daemonSession) failPending() {
+	s.pendingMu.Lock()
+	s.closed = true
+	pending := s.pending
+	s.pending = map[string]chan Frame{}
+	s.pendingMu.Unlock()
+	for _, ch := range pending {
+		close(ch)
+	}
+}
+
+func (s *daemonSession) sendEvent(typ string, data map[string]any) {
+	f, err := marshalFrame("", FrameNodeEvent, NodeEventPayload{Type: typ, Data: data}, "")
+	if err == nil {
+		_ = s.writeFrame(f)
+	}
+}
+
+func (s *daemonSession) metricsLoop() {
+	collector := s.client.cfg.Metrics
+	collector.Sample() // prime CPU deltas
+	ticker := time.NewTicker(s.client.cfg.MetricsInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			sample, ok := collector.Sample()
+			if !ok {
+				continue
+			}
+			f, err := marshalFrame("", FrameNodeMetrics, sample, "")
+			if err != nil {
+				continue
+			}
+			if err := s.writeFrame(f); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// releaseStreams runs when the session ends. Without StreamGrace, or when the daemon itself is
+// shutting down, every stream is cancelled (desktop daemon behaviour). With it, after a lost
+// connection streams keep running detached and are cancelled when grace expires; output
+// produced meanwhile is buffered up to MaxDetachedStreamBuffer.
+func (s *daemonSession) releaseStreams() {
 	s.streamMu.Lock()
-	procs := make([]*target.StreamProcess, 0, len(s.streams))
-	for id, p := range s.streams {
-		procs = append(procs, p)
+	streams := make([]*daemonStream, 0, len(s.streams))
+	for id, st := range s.streams {
+		streams = append(streams, st)
 		delete(s.streams, id)
 	}
 	s.streamMu.Unlock()
 
-	for _, p := range procs {
-		_ = p.Cancel()
+	grace := s.client.cfg.StreamGrace
+	shuttingDown := s.parent != nil && s.parent.Err() != nil
+	for _, st := range streams {
+		if grace <= 0 || shuttingDown {
+			st.detach()
+			_ = st.proc.Cancel()
+			continue
+		}
+		s.client.keepDetached(st, grace)
+	}
+}
+
+// keepDetached keeps st running without a session for grace, then cancels it.
+func (c *DaemonClient) keepDetached(st *daemonStream, grace time.Duration) {
+	c.detachedMu.Lock()
+	defer c.detachedMu.Unlock()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.sess = nil
+	if st.exited {
+		return
+	}
+	c.detached[st.id] = st
+	if st.graceStop == nil {
+		st.graceStop = time.AfterFunc(grace, func() {
+			c.cfg.Logger.Printf("stream %s still detached after %s; stopping it", st.id, grace)
+			c.forgetDetached(st.id)
+			_ = st.proc.Cancel()
+		})
+	}
+	c.cfg.Logger.Printf("server connection lost; keeping stream %s alive for %s", st.id, grace)
+}
+
+func (c *DaemonClient) forgetDetached(id string) {
+	c.detachedMu.Lock()
+	st := c.detached[id]
+	delete(c.detached, id)
+	c.detachedMu.Unlock()
+	if st != nil {
+		st.mu.Lock()
+		if st.graceStop != nil {
+			st.graceStop.Stop()
+		}
+		st.mu.Unlock()
+	}
+}
+
+// DetachedStreams returns how many streamed processes are running without a server session
+// and the total output bytes buffered for them.
+func (c *DaemonClient) DetachedStreams() (streams int, bufferedBytes int) {
+	c.detachedMu.Lock()
+	defer c.detachedMu.Unlock()
+	for _, st := range c.detached {
+		held, _ := st.Buffered()
+		bufferedBytes += held
+	}
+	return len(c.detached), bufferedBytes
+}
+
+func (c *DaemonClient) killDetached() {
+	c.detachedMu.Lock()
+	streams := make([]*daemonStream, 0, len(c.detached))
+	for id, st := range c.detached {
+		streams = append(streams, st)
+		delete(c.detached, id)
+	}
+	c.detachedMu.Unlock()
+	for _, st := range streams {
+		_ = st.proc.Cancel()
 	}
 }
 
@@ -244,6 +598,9 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameReadFile:
 		go s.handleReadFile(f)
 
+	case FrameReadFileAbs:
+		go s.handleReadFileAbs(f)
+
 	case FrameHTTPGetLocal:
 		go s.handleHTTPGetLocal(f)
 
@@ -255,6 +612,9 @@ func (s *daemonSession) dispatch(f Frame) {
 
 	case FrameDiscoverDocker:
 		go s.handleDiscoverDocker(f)
+
+	case FrameCredentialResult, FrameError, FramePong:
+		s.deliver(f)
 	}
 }
 
@@ -294,14 +654,21 @@ func (s *daemonSession) handleExecStreamStart(f Frame) {
 		return
 	}
 
-	proc, err := tgt.ExecStream(s.ctx, req.Request)
+	// With StreamGrace the process must outlive this session, so it is not bound to the
+	// session context; release/cancel frames and grace expiry stop it instead.
+	procCtx := s.ctx
+	if s.client.cfg.StreamGrace > 0 {
+		procCtx = context.WithoutCancel(s.ctx)
+	}
+	proc, err := tgt.ExecStream(procCtx, req.Request)
 	if err != nil {
 		s.sendError(f.ID, err.Error())
 		return
 	}
 
+	st := &daemonStream{id: f.ID, proc: proc, sess: s}
 	s.streamMu.Lock()
-	s.streams[f.ID] = proc
+	s.streams[f.ID] = st
 	s.streamMu.Unlock()
 
 	_ = s.writeFrame(Frame{ID: f.ID, Type: FrameExecStreamStarted})
@@ -316,15 +683,10 @@ func (s *daemonSession) handleExecStreamStart(f Frame) {
 		for {
 			n, readErr := r.Read(buf)
 			if n > 0 {
-				chunk := append([]byte(nil), buf[:n]...)
-				fr, _ := marshalFrame(f.ID, frameType, StreamChunkPayload{Data: chunk}, "")
-				if writeErr := s.writeFrame(fr); writeErr != nil {
-					return
-				}
+				st.emit(frameType, StreamChunkPayload{Data: append([]byte(nil), buf[:n]...)})
 			}
 			if readErr != nil {
-				eofFrame, _ := marshalFrame(f.ID, frameType, StreamChunkPayload{EOF: true}, "")
-				_ = s.writeFrame(eofFrame)
+				st.emit(frameType, StreamChunkPayload{EOF: true})
 				return
 			}
 		}
@@ -340,14 +702,29 @@ func (s *daemonSession) handleExecStreamStart(f Frame) {
 	s.streamMu.Lock()
 	delete(s.streams, f.ID)
 	s.streamMu.Unlock()
+	st.mu.Lock()
+	st.exited = true
+	st.mu.Unlock()
+	s.client.forgetDetached(f.ID)
 
 	exitPayload := StreamExitPayload{}
 	if waitErr != nil {
 		exitPayload.ExitCode = 1
 		exitPayload.Error = waitErr.Error()
 	}
-	exitFrame, _ := marshalFrame(f.ID, FrameExecStreamExit, exitPayload, "")
-	_ = s.writeFrame(exitFrame)
+	st.mu.Lock()
+	sess := st.sess
+	st.mu.Unlock()
+	if sess != nil {
+		exitFrame, _ := marshalFrame(f.ID, FrameExecStreamExit, exitPayload, "")
+		_ = sess.writeFrame(exitFrame)
+	}
+}
+
+func (s *daemonSession) lookupStream(id string) *daemonStream {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	return s.streams[id]
 }
 
 func (s *daemonSession) handleExecStreamStdin(f Frame) {
@@ -355,27 +732,57 @@ func (s *daemonSession) handleExecStreamStdin(f Frame) {
 	if err := json.Unmarshal(f.Payload, &chunk); err != nil {
 		return
 	}
-	s.streamMu.Lock()
-	proc := s.streams[f.ID]
-	s.streamMu.Unlock()
-	if proc == nil || proc.Stdin == nil {
+	st := s.lookupStream(f.ID)
+	if st == nil || st.proc.Stdin == nil {
 		return
 	}
 	if len(chunk.Data) > 0 {
-		_, _ = proc.Stdin.Write(chunk.Data)
+		_, _ = st.proc.Stdin.Write(chunk.Data)
 	}
 	if chunk.EOF {
-		_ = proc.Stdin.Close()
+		_ = st.proc.Stdin.Close()
 	}
 }
 
 func (s *daemonSession) handleExecStreamCancel(f Frame) {
-	s.streamMu.Lock()
-	proc := s.streams[f.ID]
-	s.streamMu.Unlock()
-	if proc != nil {
-		go func() { _ = proc.Cancel() }()
+	if st := s.lookupStream(f.ID); st != nil {
+		go func() { _ = st.proc.Cancel() }()
 	}
+}
+
+// handleReadFileAbs serves node.read_file_abs: absolute paths under cfg.ReadRoots only.
+func (s *daemonSession) handleReadFileAbs(f Frame) {
+	var req ReadFilePayload
+	if err := json.Unmarshal(f.Payload, &req); err != nil {
+		s.sendError(f.ID, "invalid read_file_abs payload: "+err.Error())
+		return
+	}
+	if len(s.client.cfg.ReadRoots) == 0 {
+		s.sendError(f.ID, "read_file_abs is not enabled on this node")
+		return
+	}
+	safePath, err := ResolveReadRootPath(s.client.cfg.ReadRoots, req.Path)
+	if err != nil {
+		s.sendError(f.ID, err.Error())
+		return
+	}
+	fp, err := os.Open(safePath)
+	if err != nil {
+		s.sendError(f.ID, err.Error())
+		return
+	}
+	defer fp.Close()
+	data, err := io.ReadAll(io.LimitReader(fp, MaxReadFileBytes+1))
+	if err != nil {
+		s.sendError(f.ID, err.Error())
+		return
+	}
+	if len(data) > MaxReadFileBytes {
+		s.sendError(f.ID, fmt.Sprintf("file exceeds %d byte limit", MaxReadFileBytes))
+		return
+	}
+	resp, _ := marshalFrame(f.ID, FrameReadFileAbsResult, ReadFileResultPayload{Data: data}, "")
+	_ = s.writeFrame(resp)
 }
 
 func (s *daemonSession) handleReadFile(f Frame) {
