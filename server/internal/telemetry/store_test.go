@@ -495,9 +495,17 @@ func TestAdminOverviewAggregates(t *testing.T) {
 	if cost != 10_000+9*1000 {
 		t.Fatalf("series cost = %d", cost)
 	}
-	last := ov.Series[len(ov.Series)-1]
-	if last.AwakeMachines != 1 {
-		t.Fatalf("expected mach-a awake in the current hour, got %+v", last)
+	// mach-a reports metrics 10–30 minutes ago, so it is awake in the bucket(s) covering that
+	// window — the current hour, or the previous one when the test runs early in an hour.
+	metricsBucket := now.Add(-10 * time.Minute).UTC().Truncate(time.Hour).Format(time.RFC3339)
+	var awakeIn *OverviewSeriesPoint
+	for i := range ov.Series {
+		if ov.Series[i].T == metricsBucket {
+			awakeIn = &ov.Series[i]
+		}
+	}
+	if awakeIn == nil || awakeIn.AwakeMachines != 1 {
+		t.Fatalf("expected mach-a awake in bucket %s, got %+v", metricsBucket, awakeIn)
 	}
 
 	// Daily series for 7d: 8 buckets at midnight UTC.
