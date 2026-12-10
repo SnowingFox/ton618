@@ -17,8 +17,11 @@ import {
   StepGroupSummary,
   StreamingMarkdown,
   ThinkingLine,
+  cn,
+  findLiveStepGroupId,
   formatShortShellCommand,
   groupTranscriptSteps,
+  useKeysAtMount,
   type ProjectedTranscriptItem,
   type StepStatus,
   type TranscriptStep,
@@ -590,6 +593,11 @@ export interface TranscriptStepListProps {
   cwd?: string;
   /** True while the owning turn is live; prevents stale running UI on settled turns. */
   turnActive?: boolean;
+  /**
+   * These blocks end with the turn's newest work, so a trailing step group keeps
+   * its rows listed between steps. Defaults to `turnActive`.
+   */
+  liveTail?: boolean;
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick?: (url: string) => void;
   onFileClick?: (path: string) => void;
@@ -597,13 +605,17 @@ export interface TranscriptStepListProps {
 
 /**
  * Renders a run of transcript blocks with collapsible step grouping. Shared by
- * the turn WorkGroup and the subagent side view.
+ * the turn WorkGroup and the subagent side view. Each step has one row at a time:
+ * a running command is its own "Running …" row inside its group and settles in
+ * place; no other live line repeats it. Rows that appear after the list mounted
+ * fade in; rows already there on first paint never animate.
  */
 export function TranscriptStepList({
   threadId,
   blocks,
   cwd,
   turnActive = true,
+  liveTail,
   onOpenDiff,
   onUrlClick,
   onFileClick,
@@ -627,10 +639,17 @@ export function TranscriptStepList({
     return changed ? settled : blocks;
   }, [blocks, turnActive]);
 
+  // Thinking runs project as (headerless) groups too, so when a tool joins them the
+  // same group grows a header instead of the thinking rows remounting.
   const projected = React.useMemo<ProjectedTranscriptItem<BlockStep>[]>(
-    () => groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep)),
+    () =>
+      groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep), {
+        thinkingRuns: true,
+      }),
     [effectiveBlocks],
   );
+  const liveGroupId = findLiveStepGroupId(projected, liveTail ?? turnActive);
+  const keysAtMount = useKeysAtMount(projected.map(projectedKey));
 
   const renderStepInGroup = (step: BlockStep): React.ReactNode => {
     const block = step.block;
@@ -662,33 +681,12 @@ export function TranscriptStepList({
 
   const renderItem = (proj: ProjectedTranscriptItem<BlockStep>) => {
     if (proj.kind === "tool_group") {
-      // A lone shell call renders directly (no group header around a single row)
-      const loneStep = proj.items.length === 1 ? proj.items[0] : undefined;
-      if (loneStep) {
-        if (loneStep.block.kind === "task") {
-          return (
-            <BackgroundTaskRow
-              key={proj.id}
-              threadId={threadId}
-              block={loneStep.block}
-            />
-          );
-        }
-        if (
-          loneStep.block.kind === "tool_call" &&
-          loneStep.block.category === "shell"
-        ) {
-          return (
-            <CompactToolStepRow key={proj.id} block={loneStep.block} threadId={threadId} />
-          );
-        }
-      }
-
+      // A lone command or a thinking-only run renders as its bare rows; the group
+      // keeps its identity as it grows, so nothing remounts when a step joins
       return (
         <StepGroupSummary
-          key={proj.id}
           group={proj}
-          turnActive={turnActive}
+          live={proj.id === liveGroupId}
           renderStep={(step) => renderStepInGroup(step)}
         />
       );
@@ -762,5 +760,24 @@ export function TranscriptStepList({
     }
   };
 
-  return <>{projected.map((proj) => renderItem(proj))}</>;
+  return (
+    <>
+      {projected.map((proj) => {
+        const key = projectedKey(proj);
+        return (
+          <div
+            key={key}
+            data-slot="transcript-step-item"
+            className={cn(!keysAtMount.has(key) && "sd-block-in")}
+          >
+            {renderItem(proj)}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function projectedKey(proj: ProjectedTranscriptItem<BlockStep>): string {
+  return proj.kind === "tool_group" ? proj.id : proj.item.id;
 }

@@ -225,3 +225,37 @@ export function entryToTaskBlock(entry: ThreadTaskEntry): TaskBlock {
 export function getStepCallId(block: ChatBlock): string | undefined {
   return block.kind === "tool_call" && isSubagentToolCall(block) ? block.callId : undefined;
 }
+
+/** Newest timeline items a long settled log keeps visible when it collapses. */
+export const COLLAPSED_TIMELINE_TAIL = 2;
+
+/**
+ * How many leading timeline items a subagent pane folds behind "Show N earlier
+ * items". Only a log that was already settled when the pane opened folds: one the
+ * reader watched while it ran stays as it is when the subagent finishes, so its
+ * steps don't vanish from under them.
+ */
+export function getHiddenTimelineCount(opts: {
+  running: boolean;
+  /** The pane showed this subagent while it was running. */
+  watchedLive: boolean;
+  /** The reader asked to see everything. */
+  expanded: boolean;
+  itemCount: number;
+  hasResult: boolean;
+  tail?: number;
+}): number {
+  const tail = opts.tail ?? COLLAPSED_TIMELINE_TAIL;
+  if (opts.running || opts.watchedLive || opts.expanded || !opts.hasResult) return 0;
+  return opts.itemCount > tail + 1 ? opts.itemCount - tail : 0;
+}
+
+/** Key of the timeline's last step run, the one a running subagent is adding to. */
+export function getLiveStepRunKey(
+  timeline: readonly SubagentTimelineItem[],
+  running: boolean,
+): string | undefined {
+  if (!running) return undefined;
+  const last = timeline[timeline.length - 1];
+  return last?.kind === "steps" ? last.key : undefined;
+}

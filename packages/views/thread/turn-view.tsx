@@ -792,6 +792,8 @@ export const TurnView = React.memo(function TurnView({
                     threadId={threadId}
                     cwd={cwd}
                     turnActive={segIsActive}
+                    // Once the answer streams below, the last group is no longer live
+                    liveTail={segIsActive && !seg.finalTextBlock}
                     blocks={seg.workBlocks}
                     onOpenDiff={onOpenDiff}
                     onUrlClick={handleUrlClick}
