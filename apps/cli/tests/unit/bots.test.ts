@@ -153,6 +153,19 @@ describe('ton bots / ton bot', () => {
     expect(output.stderr).toContain('Usage: ton bot memory add "<fact>"');
   });
 
+  test('`--bot` takes an all-digit id prefix (cac parses it as a number)', async () => {
+    const numericId = '54060114-4042-4b5b-b482-2a08820c0eb5';
+    const { runtime, requests, output } = createTestRuntime(({ path }) => {
+      if (path === '/api/captains') return { body: [{ ...card, id: numericId }] };
+      if (path === `/api/bots/${numericId}/memory`) return { body: memory('# Memory\n') };
+      return { status: 404, body: {} };
+    });
+    const code = await runCli(['node', 'ton', 'bot', 'memory', '--bot', '54060114'], '/repo', runtime);
+    expect(output.stderr).toBe('');
+    expect(code).toBe(0);
+    expect(requests.map((r) => r.path)).toEqual(['/api/captains', `/api/bots/${numericId}/memory`]);
+  });
+
   test('`ton bot` without a bot id explains where the id comes from', async () => {
     const { runtime, output } = createTestRuntime(() => ({ status: 404, body: {} }));
     expect(await runCli(['node', 'ton', 'bot', 'memory'], '/repo', runtime)).toBe(1);

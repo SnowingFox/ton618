@@ -21,7 +21,13 @@ const resolveBotId = (
   options: BotCommandOptions,
   runtime: TonCommandRuntime
 ): Promise<string> =>
-  resolveCaptainRef(runtime.createClient(options), options.bot, runtime, options);
+  resolveCaptainRef(
+    runtime.createClient(options),
+    // cac parses an all-digit id prefix such as `--bot 54060114` as a number.
+    options.bot === undefined ? undefined : String(options.bot),
+    runtime,
+    options
+  );
 
 /** Text for `ton bot memory`: MEMORY.md, then the memory/ notes it keeps details in. */
 export const formatBotMemoryText = (
