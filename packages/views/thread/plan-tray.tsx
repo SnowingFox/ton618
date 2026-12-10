@@ -4,9 +4,10 @@ import {
   ChevronDown,
   Edit3,
   FileText,
+  ListTodo,
   MessageSquareWarning,
-  Minus,
   ShieldCheck,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -176,55 +177,63 @@ export function PlanTray({
         <div
           data-slot="plan-tray"
           className={cn(
-            "animate-transcript-enter rounded-2xl border border-border-2 bg-card/98 px-4 pt-3.5 pb-3 shadow-[var(--sh-sheet)] backdrop-blur-md",
+            "glass-rise-in flex flex-col gap-1.5 rounded-[var(--radius-card)] border-[0.5px] border-[var(--card-hairline)] bg-card px-3 pt-2 pb-2 shadow-[var(--sh-card)]",
             className,
           )}
         >
-          {/* Top row */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[12px] font-medium text-muted-foreground-2">
-              Review Plan
+          {/* Header: label · title · close */}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ListTodo className="size-3.5 shrink-0 text-muted-foreground-2" />
+            <span className="shrink-0 text-[11.5px] text-muted-foreground-2">Plan</span>
+            <span aria-hidden="true" className="text-[11.5px] text-muted-foreground-3">
+              ·
             </span>
+            <h3 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
+              {plan.title || "Implementation Plan"}
+            </h3>
             <button
               type="button"
               onClick={() => onMinimizedChange(true)}
-              aria-label="Minimize plan"
-              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+              aria-label="Hide plan"
+              title="Hide (the Plan pill brings it back)"
+              className="-mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
             >
-              <Minus className="size-3.5" />
+              <X className="size-3.5" />
             </button>
           </div>
 
-          {/* Title */}
-          <h3 className="mt-1 truncate text-[15px] font-semibold tracking-[-0.01em] text-foreground">
-            {plan.title || "Implementation Plan"}
-          </h3>
-
           {/* Overview excerpt */}
-          <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed text-muted-foreground-1">
+          <p className="line-clamp-2 text-[12.5px] leading-[1.5] text-muted-foreground-1">
             {overview}
           </p>
 
           {/* Footer actions */}
-          <div className="mt-3 flex items-center justify-end gap-2">
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => openViewer("read", true)}
+              className="inline-flex h-6 cursor-pointer items-center rounded-md px-2 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+            >
+              Request changes
+            </button>
             <button
               type="button"
               onClick={() => openViewer("read")}
-              className="inline-flex h-8 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+              className="inline-flex h-6 cursor-pointer items-center rounded-md border-[0.5px] border-border-2 px-2 text-[12px] font-medium text-foreground outline-none transition-colors hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40"
             >
-              View Plan
+              View plan
             </button>
 
-            <div className="inline-flex h-8 items-center overflow-hidden rounded-full bg-primary text-primary-foreground shadow-xs">
+            <div className="inline-flex h-6 items-center overflow-hidden rounded-md bg-primary text-primary-foreground">
               <button
                 type="button"
                 disabled={decidePlan.isPending}
                 onClick={() => handleBuild()}
-                className="inline-flex h-full cursor-pointer items-center px-3.5 text-[13px] font-medium outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
+                className="inline-flex h-full cursor-pointer items-center px-2.5 text-[12px] font-medium outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
               >
                 Build
               </button>
-              <span className="h-4 w-px bg-primary-foreground/25" aria-hidden="true" />
+              <span className="h-3.5 w-px bg-primary-foreground/25" aria-hidden="true" />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -232,11 +241,11 @@ export function PlanTray({
                       type="button"
                       disabled={decidePlan.isPending}
                       aria-label="More build options"
-                      className="inline-flex h-full cursor-pointer items-center px-2 outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
+                      className="inline-flex h-full cursor-pointer items-center px-1.5 outline-none transition-colors hover:bg-primary/90 disabled:opacity-50 focus-visible:ring-1 focus-visible:ring-primary-foreground/50"
                     />
                   }
                 >
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-3" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="end" className="w-52">
                   <DropdownMenuItem onClick={() => handleBuild("acceptEdits")}>
@@ -393,7 +402,9 @@ export function ResolvedPlanPill({
         ? "Plan edited & approved"
         : block.status === "changes_requested"
           ? "Requested plan changes"
-          : "Plan superseded";
+          : block.status === "proposed"
+            ? "Plan (not reviewed)"
+            : "Plan superseded";
 
   return (
     <CollapsibleStep

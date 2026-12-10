@@ -73,6 +73,7 @@ import {
   fileIconForName,
 } from "./file-workspace";
 import { GitDiffDrawer } from "./git-diff-drawer";
+import { isPlanStale, resolvePlanDockState } from "./dock-model";
 import { PlanTray } from "./plan-tray";
 import { QuestionTray, useQuestionComposerRouting } from "./question-tray";
 import {
@@ -198,6 +199,8 @@ export function ThreadPage(): React.JSX.Element {
   const [minimizedApprovalId, setMinimizedApprovalId] = React.useState<
     string | null
   >(null);
+  // A plan whose pill was dismissed stays out of the dock until a new plan arrives
+  const [dismissedPlanId, setDismissedPlanId] = React.useState<string | null>(null);
 
   const thread = detail?.thread;
   const targets = targetsQuery.data ?? [];
@@ -242,8 +245,11 @@ export function ThreadPage(): React.JSX.Element {
 
   const activeApproval = pendingApprovals[0] ?? null;
   const activeQuestion = pendingQuestions[0] ?? null;
+  // A proposed plan from an earlier turn was never reviewed: no tray or pill
   const activePlan =
-    stream?.pendingPlan && stream.pendingPlan.status === "proposed"
+    stream?.pendingPlan &&
+    stream.pendingPlan.status === "proposed" &&
+    !isPlanStale(stream.pendingPlan.turnId, stream.turnOrder)
       ? stream.pendingPlan
       : null;
 
@@ -253,17 +259,22 @@ export function ThreadPage(): React.JSX.Element {
   const questionMinimized = Boolean(
     activeQuestion && minimizedQuestionId === activeQuestion.questionId,
   );
-  const planMinimized = Boolean(
-    activePlan && minimizedPlanId === activePlan.planId,
-  );
 
   // Priority stack above composer: ApprovalTray > QuestionTray > PlanTray
+  const planDock = resolvePlanDockState(
+    activePlan?.planId,
+    minimizedPlanId,
+    dismissedPlanId,
+    Boolean(
+      (activeApproval && !approvalMinimized) || (activeQuestion && !questionMinimized),
+    ),
+  );
   const activeTrayKind: "approval" | "question" | "plan" | null =
     activeApproval && !approvalMinimized
       ? "approval"
       : activeQuestion && !questionMinimized
         ? "question"
-        : activePlan && !planMinimized
+        : planDock === "open"
           ? "plan"
           : null;
 
@@ -1010,8 +1021,7 @@ export function ThreadPage(): React.JSX.Element {
   const hasMinimizedPill =
     (activeApproval && approvalMinimized) ||
     (activeQuestion && questionMinimized) ||
-    (activePlan && planMinimized) ||
-    (activePlan && activeTrayKind !== "plan") ||
+    planDock === "pill" ||
     (activeQuestion && activeTrayKind !== "question");
   const showJumpToLatest =
     !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
@@ -1511,8 +1521,11 @@ export function ThreadPage(): React.JSX.Element {
                               </button>
                             )}
 
-                          {activePlan &&
-                            (planMinimized || activeTrayKind !== "plan") && (
+                          {activePlan && planDock === "pill" && (
+                            <span
+                              data-slot="plan-pill"
+                              className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1528,12 +1541,22 @@ export function ThreadPage(): React.JSX.Element {
                                     );
                                   }
                                 }}
-                                className={DOCK_PILL_CLASS}
+                                className="inline-flex cursor-pointer items-center gap-1.5 outline-none"
                               >
-                                <FileText className="size-3.5 text-muted-foreground-2" />
+                                <FileText className="size-3.5 text-foreground/75" />
                                 <span>Plan</span>
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                aria-label="Dismiss plan"
+                                title="Dismiss until the next plan"
+                                onClick={() => setDismissedPlanId(activePlan.planId)}
+                                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            </span>
+                          )}
 
                           {showJumpToLatest && (
                             <button
@@ -1631,7 +1654,7 @@ export function ThreadPage(): React.JSX.Element {
                     />
                   )}
 
-                  {activePlan && (
+                  {activePlan && planDock !== "hidden" && (
                     <PlanTray
                       threadId={threadId ?? ""}
                       plan={activePlan}
