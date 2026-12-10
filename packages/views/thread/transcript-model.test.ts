@@ -38,6 +38,7 @@ import {
   resolveThreadTaskEntry,
   selectRunningTail,
   SUBAGENT_IDLE_AFTER_MS,
+  isPhantomSubagentTask,
   type ThreadTaskEntry,
 } from "./transcript-model";
 import { acknowledgeSteers, findUndeliveredSteers, type QueuedSteer } from "./steer-queue";
@@ -288,10 +289,13 @@ describe("helpers", () => {
     ).toBe(100);
   });
 
-  test("generic subagent titles get numbered names", () => {
+  test("generic subagent titles are never numbered", () => {
     expect(getSubagentDisplayName(taskBlock("a", { title: "Subagent" }).task, 1)).toBe(
-      "Subagent 2",
+      "Subagent",
     );
+    expect(
+      getSubagentDisplayName(taskBlock("a", { title: "Agent", subagentType: "Explore" }).task, 1),
+    ).toBe("Explore");
     expect(getSubagentDisplayName(taskBlock("a", { title: "Count lines" }).task, 0)).toBe(
       "Count lines",
     );
@@ -881,5 +885,108 @@ describe("tasks that outlive their turn", () => {
     const running = { taskId: "t", kind: "subagent", title: "x", status: "running" } as BackgroundTask;
     expect(getSettledTaskStatus(running, now - 5_000, ctx)).toBe("running");
     expect(getSettledTaskStatus(running, now - 200_000, ctx)).toBe("completed");
+  });
+});
+
+describe("legacy phantom subagents", () => {
+  const phantom = (taskId: string, extra: Partial<BackgroundTask> = {}) =>
+    taskBlock(taskId, {
+      title: "Subagent",
+      status: "completed",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      completedAt: "2026-12-10T10:00:00.010Z",
+      ...extra,
+    });
+
+  test("generic, instant, empty finished tasks are phantoms", () => {
+    expect(isPhantomSubagentTask(phantom("toolu_p1").task)).toBe(true);
+    expect(isPhantomSubagentTask(phantom("toolu_p2", { title: "Build CLI" }).task)).toBe(false);
+    expect(isPhantomSubagentTask(phantom("toolu_p3", { status: "running" }).task)).toBe(false);
+    expect(isPhantomSubagentTask(phantom("toolu_p4", { prompt: "do it" }).task)).toBe(false);
+    expect(
+      isPhantomSubagentTask(phantom("toolu_p5", { completedAt: "2026-12-10T10:00:05.000Z" }).task),
+    ).toBe(false);
+  });
+
+  test("phantoms are hidden from the transcript and the thread task list", () => {
+    const real = taskBlock("toolu_real", { title: "Fix harness" }, 2);
+    const ghost = phantom("toolu_ghost");
+    ghost.seq = 3;
+    expect(partitionTurnBlocks([real, ghost]).subagentTasks.map((b) => b.task.taskId)).toEqual([
+      "toolu_real",
+    ]);
+    const state = createEmptyThreadStreamState("th");
+    state.turnsById.t1 = { id: "t1", status: "running" } as ThreadStreamState["turnsById"][string];
+    state.turnOrder.push("t1");
+    state.activeTurnId = "t1";
+    for (const block of [real, ghost]) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    expect(collectThreadTasks(state).map((e) => e.task.taskId)).toEqual(["toolu_real"]);
+  });
+});
+
+describe("subagent nesting is exact", () => {
+  const agentStep = (callId: string) => ({
+    id: `tool-${callId}`,
+    kind: "tool_call",
+    toolName: "Agent",
+    category: "subagent",
+    callId,
+    status: "completed",
+    input: { description: "child" },
+  });
+
+  test("a child linked from one parent's Agent step nests under that parent only", () => {
+    const parentA = taskBlock("toolu_A", { title: "Git/worktree", steps: [agentStep("toolu_child")] as never }, 2);
+    const parentB = taskBlock("toolu_B", { title: "Polish UI" }, 3);
+    const child = taskBlock("toolu_child", { title: "Build ton CLI", status: "completed" }, 4);
+    const partition = partitionTurnBlocks([parentA, parentB, child]);
+    expect(partition.subagentTasks.map((b) => b.task.taskId)).toEqual(["toolu_A", "toolu_B"]);
+    expect(partition.subagentChildren[parentA.id]?.map((b) => b.task.taskId)).toEqual(["toolu_child"]);
+    expect(partition.subagentChildren[parentB.id]).toBeUndefined();
+  });
+
+  test("a task linked from two parents attaches to neither", () => {
+    const parentA = taskBlock("toolu_A", { title: "A", steps: [agentStep("toolu_child")] as never }, 2);
+    const parentB = taskBlock("toolu_B", { title: "B", steps: [agentStep("toolu_child")] as never }, 3);
+    const child = taskBlock("toolu_child", { title: "Shared", status: "completed" }, 4);
+    const partition = partitionTurnBlocks([parentA, parentB, child]);
+    expect(partition.subagentChildren).toEqual({});
+    expect(partition.subagentTasks.map((b) => b.task.taskId)).toEqual(["toolu_A", "toolu_B", "toolu_child"]);
+  });
+
+  test("a non-Agent step (e.g. Bash) never makes a subagent a child", () => {
+    const parentA = taskBlock(
+      "toolu_A",
+      {
+        title: "A",
+        steps: [{ id: "tool-toolu_x", kind: "tool_call", toolName: "Bash", category: "shell", callId: "toolu_x", status: "completed", input: {} }] as never,
+      },
+      2,
+    );
+    const leaked = taskBlock("toolu_x", { title: "Run tests", status: "completed" }, 3);
+    expect(partitionTurnBlocks([parentA, leaked]).subagentChildren).toEqual({});
+  });
+});
+
+describe("stale proposed plans", () => {
+  test("render in the transcript once a later turn exists", () => {
+    const plan: ChatBlock = {
+      kind: "plan",
+      id: "plan-1",
+      turnId: "t1",
+      seq: 2,
+      planId: "p1",
+      markdown: "# Plan",
+      status: "proposed",
+    };
+    const partition = partitionTurnBlocks([plan]);
+    const live = splitTurnIntoSegments(partition);
+    expect(live[0]?.pureTextBlocks.length ?? 0).toBe(0);
+    expect(live[0]?.workBlocks.some((b) => b.kind === "plan")).toBe(false);
+    const stale = splitTurnIntoSegments(partition, undefined, undefined, true);
+    expect(stale[0]?.workBlocks.some((b) => b.kind === "plan")).toBe(true);
   });
 });

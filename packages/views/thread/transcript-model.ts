@@ -65,6 +65,36 @@ export function isTaskActive(task: BackgroundTask): boolean {
   return task.status === "running" || task.status === "waiting";
 }
 
+/** "Subagent", "Agent", "Task" or empty: a title that names nothing. */
+export function isGenericSubagentTitle(title: string | undefined): boolean {
+  return GENERIC_SUBAGENT_TITLES.has((title ?? "").trim().toLowerCase());
+}
+
+export const PHANTOM_TASK_MAX_MS = 3_000;
+
+/**
+ * Legacy phantom subagents: older harness builds leaked a subagent's own tool
+ * calls (and orphaned native twins) as finished "Subagent" tasks with no steps,
+ * no prompt and a near-zero run time. They are not real subagents; hide them.
+ */
+export function isPhantomSubagentTask(task: BackgroundTask): boolean {
+  if (getTaskFamily(task) !== "subagent") return false;
+  if (!isGenericSubagentTitle(task.title)) return false;
+  if (task.status !== "completed" && task.status !== "stopped") return false;
+  if ((task.steps?.length ?? 0) > 0) return false;
+  if (str(task.prompt)) return false;
+  if ((task.messages?.length ?? 0) > 0) return false;
+  const start = parseTimeMs(task.startedAt);
+  const end = parseTimeMs(task.completedAt);
+  const ms =
+    typeof task.durationMs === "number"
+      ? task.durationMs
+      : start !== undefined && end !== undefined
+        ? end - start
+        : undefined;
+  return ms !== undefined && ms >= 0 && ms < PHANTOM_TASK_MAX_MS;
+}
+
 // Claude Code's own task ids are short (`a774c3536c7458e19`, `b1duag6iw`);
 // tool call ids carry a provider prefix or are long.
 const TOOL_CALL_ID_RE = /^(?:toolu_|call_|chatcmpl-|tool_|fc_|functions\.)/i;
@@ -418,6 +448,10 @@ export function resolveTaskBlocks(
   }
 
   // 2. Jobs launched from inside a subagent (matched through its steps).
+  //    A subagent child must come from an Agent/Task step, and a job linked
+  //    from more than one subagent is ambiguous and stays top-level.
+  const parentsOf = new Map<string, Set<string>>();
+  const foregroundCandidates = new Set<string>();
   for (const block of tasks) {
     if (getTaskFamily(block.task) !== "subagent") continue;
     for (const step of block.task.steps ?? []) {
@@ -428,21 +462,34 @@ export function resolveTaskBlocks(
         raw.input && typeof raw.input === "object"
           ? normalizeToolInput(raw.input as Record<string, unknown>)
           : {};
+      const stepLaunchesSubagent =
+        step.category === "subagent" ||
+        SUBAGENT_TOOL_NAMES.has((step.toolName ?? "").trim().toLowerCase());
       const backgrounded = stepInput.run_in_background === true;
       const nativeIds = extractNativeTaskIds(stringifyToolOutput(step.output));
       for (const candidate of tasks) {
         if (candidate.id === block.id) continue;
         const candidateCallId = getTaskCallId(candidate.task);
         const byCall =
-          candidate.task.taskId === stepCallId || candidateCallId === stepCallId;
+          candidate.task.taskId === stepCallId ||
+          candidateCallId === stepCallId ||
+          `tool-${candidateCallId}` === stepCallId;
         const byNative = nativeIds.includes(candidate.task.taskId);
         if (!byCall && !byNative) continue;
-        nestedIn.set(candidate.id, block.id);
+        if (getTaskFamily(candidate.task) === "subagent" && !stepLaunchesSubagent) continue;
+        const parents = parentsOf.get(candidate.id) ?? new Set<string>();
+        parents.add(block.id);
+        parentsOf.set(candidate.id, parents);
         if (byCall && !backgrounded && !isMonitorTask(candidate.task)) {
-          nestedForeground.add(candidate.id);
+          foregroundCandidates.add(candidate.id);
         }
       }
     }
+  }
+  for (const [candidateId, parents] of parentsOf) {
+    if (parents.size !== 1) continue;
+    nestedIn.set(candidateId, [...parents][0]!);
+    if (foregroundCandidates.has(candidateId)) nestedForeground.add(candidateId);
   }
 
   // 3. Fallback while the tool result hasn't landed yet: same turn, same
@@ -596,6 +643,7 @@ function finalizeTurnSegment(
   steerAfter: SteerBlock | undefined,
   startedAtMs: number | undefined,
   endedAtMs: number | undefined,
+  stalePlans = false,
 ): TurnSegment {
   const diffs: DiffBlock[] = [];
   const errors: ErrorBlock[] = [];
@@ -611,8 +659,9 @@ function finalizeTurnSegment(
       continue;
     }
     // Pending interactive blocks render in floating dock trays above Composer
+    // (a stale proposed plan was never reviewed: it stays in the transcript)
     if (
-      (block.kind === "plan" && block.status === "proposed") ||
+      (block.kind === "plan" && block.status === "proposed" && !stalePlans) ||
       (block.kind === "question" && block.status === "pending") ||
       (block.kind === "approval" && block.status === "pending")
     ) {
@@ -691,6 +740,8 @@ export function splitTurnIntoSegments(
   partition: TurnBlockPartition,
   turnStartedAtMs?: number,
   turnEndedAtMs?: number,
+  /** A later turn exists: proposed plans here were never reviewed and render inline. */
+  stalePlans = false,
 ): TurnSegment[] {
   const segments: TurnSegment[] = [];
   let currentBlocks: ChatBlock[] = [];
@@ -716,6 +767,7 @@ export function splitTurnIntoSegments(
           block,
           segStartMs,
           steerMs,
+          stalePlans,
         ),
       );
       currentBlocks = [];
@@ -734,6 +786,7 @@ export function splitTurnIntoSegments(
       undefined,
       segStartMs,
       turnEndedAtMs,
+      stalePlans,
     ),
   );
 
@@ -760,6 +813,7 @@ export function partitionTurnBlocks(
   for (const raw of blocks) {
     if (raw.kind === "task") {
       if (shadowOf.has(raw.id)) continue;
+      if (isPhantomSubagentTask(raw.task)) continue;
       const nestedParent = nestedIn.get(raw.id);
       const isSubagent = getTaskFamily(raw.task) === "subagent";
       // Jobs a subagent started belong to its side view; subagents it started nest under it
@@ -794,13 +848,14 @@ export function partitionTurnBlocks(
     out.push(block);
   }
 
-  // Attach each nested subagent to its parent in this turn. One whose parent is
-  // in another turn is left out here (it shows in the side view and the tail).
-  const allSubagents = [...subagentTasks, ...nestedSubagents.map((n) => n.block)];
+  // Attach each nested subagent to exactly one parent in this turn: the step
+  // link from resolveTaskBlocks, else an explicit `parentTaskId` (matched by
+  // id). One whose parent is elsewhere shows in the side view and the tail.
+  const candidates = [...subagentTasks, ...nestedSubagents.map((n) => n.block)];
   for (const { block, parentBlockId } of nestedSubagents) {
     const parentId =
       parentBlockId ??
-      allSubagents.find(
+      candidates.find(
         (candidate) =>
           candidate.id !== block.id && taskMatchesRef(candidate.task, block.task.parentTaskId),
       )?.id;
@@ -871,6 +926,7 @@ export function collectThreadTasks(
   for (const block of ordered) {
     if (block.kind === "task") {
       if (shadowOf.has(block.id)) continue;
+      if (isPhantomSubagentTask(block.task)) continue;
       const callId = getTaskCallId(block.task) ?? block.task.taskId;
       const settled = settleTaskBlock(block, settleContextFor(block.turnId));
       result.push({
@@ -967,11 +1023,14 @@ export function getTaskDurationMs(task: BackgroundTask): number | undefined {
   return durationBetween(task.startedAt, task.completedAt);
 }
 
-/** Display name for a subagent; falls back to "Subagent N" for generic titles. */
-export function getSubagentDisplayName(task: BackgroundTask, index: number): string {
+/**
+ * Display name for a subagent. Generic titles use the subagent type
+ * ("Explore") when known, else plain "Subagent" (never a made-up number).
+ */
+export function getSubagentDisplayName(task: BackgroundTask, _index = 0): string {
   const title = task.title?.trim() ?? "";
-  if (GENERIC_SUBAGENT_TITLES.has(title.toLowerCase())) {
-    return `Subagent ${index + 1}`;
+  if (isGenericSubagentTitle(title)) {
+    return str(task.subagentType) ?? str(task.role) ?? "Subagent";
   }
   return title;
 }
