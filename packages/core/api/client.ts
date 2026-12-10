@@ -236,6 +236,23 @@ export interface SendTurnInput {
   permissionMode?: PermissionMode;
 }
 
+/**
+ * POST /threads/{id}/turns answered with 202 when a live turn on the thread accepted the
+ * message as a steer (e.g. Claude waiting on background subagents) instead of starting a turn.
+ */
+export interface SteeredTurnResponse extends SteerReceipt {
+  steered: true;
+}
+
+/** Either the newly started turn, or a steer receipt when the message joined a live turn. */
+export type SendTurnResult = TurnRecord | SteeredTurnResponse;
+
+export function isSteeredTurnResponse(
+  res: SendTurnResult | undefined,
+): res is SteeredTurnResponse {
+  return Boolean(res && (res as SteeredTurnResponse).steered === true);
+}
+
 export interface EditTurnInput {
   message: string;
   harness?: HarnessId;
@@ -775,8 +792,9 @@ export class Ton618ApiClient {
   }
 
   // Turns & Thread Controls
-  sendTurn(threadId: string, input: SendTurnInput): Promise<TurnRecord> {
-    return this.request<TurnRecord>(`/api/threads/${enc(threadId)}/turns`, {
+  /** Start a turn, or steer the live one when the thread already has a running turn. */
+  sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
+    return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
       method: "POST",
       body: input,
     });

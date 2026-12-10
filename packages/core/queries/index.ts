@@ -20,6 +20,7 @@ import type {
   ProbeProviderInput,
   ProbeProviderResult,
   SendTurnInput,
+  SendTurnResult,
   UpdateProjectInput,
   UpdateProviderInput,
   UpdateTargetInput,
@@ -667,7 +668,7 @@ export function useSendTurn() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<
-    TurnRecord,
+    SendTurnResult,
     Error,
     { threadId: string; input: SendTurnInput }
   >({

@@ -151,6 +151,12 @@ type TaskStopper interface {
 	StopTask(ctx context.Context, taskID string) error
 }
 
+// InputStateReporter is optionally implemented by an ActiveTurn whose input stream can close
+// before the turn itself finishes (Claude Code closes stdin after its final `result`).
+type InputStateReporter interface {
+	AcceptsInput() bool
+}
+
 // ContextUsageProvider is optionally implemented by an ActiveTurn that can report live context breakdown via control_request.
 type ContextUsageProvider interface {
 	GetContextUsage(ctx context.Context) (*protocol.ThreadContextUsage, error)

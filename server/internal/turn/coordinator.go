@@ -557,6 +557,63 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	return turnRecord, nil
 }
 
+// SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
+// message was routed into the already-running turn as a steer (Steer set).
+type SendResult struct {
+	Turn  *protocol.TurnRecord
+	Steer *protocol.SteerReceipt
+}
+
+// SendOrSteer starts a turn, or, when a live turn on the thread can still accept input (e.g. a
+// Claude Code session waiting on background subagents after an intermediate `result`), delivers
+// the message to it as a steer instead of failing with ErrTurnAlreadyActive. Steering never
+// changes the thread's plan mode or other settings. ErrTurnAlreadyActive is returned only when
+// the active turn cannot take input (still starting, or its input stream has closed).
+func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	if c.canSteer(threadID) {
+		receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
+		if err == nil {
+			return SendResult{Steer: &receipt}, nil
+		}
+		if !errors.Is(err, ErrNoActiveTurn) {
+			return SendResult{}, err
+		}
+		// The turn finished or closed its input meanwhile: fall through to a normal start.
+		if waitErr := c.waitTurnSettled(ctx, threadID, 3*time.Second); waitErr != nil {
+			return SendResult{}, ErrTurnAlreadyActive
+		}
+	}
+	rec, err := c.StartTurn(ctx, threadID, input)
+	if err != nil {
+		return SendResult{}, err
+	}
+	return SendResult{Turn: &rec}, nil
+}
+
+// canSteer reports whether threadID has a live harness turn that accepts steering input.
+func (c *Coordinator) canSteer(threadID string) bool {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m.active == nil {
+		return false
+	}
+	if _, ok := m.active.(harness.SteerableTurn); !ok {
+		return false
+	}
+	if in, ok := m.active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
+		return false
+	}
+	return true
+}
+
+// waitTurnSettled waits briefly for a finishing turn to release the thread slot.
+func (c *Coordinator) waitTurnSettled(ctx context.Context, threadID string, max time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, max)
+	defer cancel()
+	return c.WaitThreadIdle(waitCtx, threadID)
+}
+
 func (c *Coordinator) finishTurn(
 	m *managedTurn,
 	thread protocol.Thread,

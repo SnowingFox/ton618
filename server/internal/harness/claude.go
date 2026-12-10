@@ -286,6 +286,8 @@ type claudeActiveTurn struct {
 	idleCloseTimer       *time.Timer
 
 	cancelled atomic.Bool
+	// inputClosed mirrors stdinClosed without taking writeMu (which is held during writes).
+	inputClosed atomic.Bool
 	ctrlWg    sync.WaitGroup
 
 	doneCh  chan struct{}

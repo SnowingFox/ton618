@@ -366,7 +366,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := s.coordinator.StartTurn(r.Context(), threadID, turn.StartTurnInput{
+	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
 		Message:        in.Message,
 		Attachments:    in.Attachments,
 		Harness:        in.Harness,
@@ -389,7 +389,18 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, http.StatusCreated, rec)
+	if res.Steer != nil {
+		// A live turn accepted the message as a steer: 202 with a body the client can tell apart
+		// from a TurnRecord (`steered: true`).
+		writeJSON(w, http.StatusAccepted, struct {
+			Steered bool   `json:"steered"`
+			SteerID string `json:"steerId"`
+			TurnID  string `json:"turnId"`
+			Status  string `json:"status"`
+		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
+		return
+	}
+	writeJSON(w, http.StatusCreated, res.Turn)
 }
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
