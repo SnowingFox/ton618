@@ -466,6 +466,49 @@ export interface ListAuditLogParams {
   action?: string;
 }
 
+/** Range for machine metric series. */
+export type MachineMetricsRange = "1h" | "24h";
+
+/**
+ * Cursor pages: `before` is the cursor of the last row already shown. Ledger and audit rows
+ * page by numeric `id`; telemetry rows (events, runs, gateway) page by RFC3339 time.
+ */
+export interface CursorPageQuery {
+  limit?: number;
+  before?: string;
+}
+
+export interface BillingUsageQuery {
+  /** RFC3339; defaults to the current billing period on the server. */
+  from?: string;
+  to?: string;
+  groupBy?: BillingUsageReport["groupBy"];
+}
+
+export interface AdminEventsQuery extends CursorPageQuery {
+  type?: string;
+  machineId?: string;
+  threadId?: string;
+  severity?: TelemetryEvent["severity"];
+}
+
+export interface AdminRunsQuery extends CursorPageQuery {
+  status?: string;
+}
+
+export interface GatewayRequestsQuery extends CursorPageQuery {
+  apiKeyId?: string;
+}
+
+export interface AuditLogQuery extends CursorPageQuery {
+  action?: string;
+}
+
+export interface CheckGrantResult {
+  allowed: boolean;
+  reason: string;
+}
+
 export interface Ton618ApiClientOptions {
   baseUrl: string;
   fetch?: typeof globalThis.fetch;
@@ -1583,22 +1626,22 @@ export class Ton618ApiClient {
   }
 
   async listLedger(
-    params: ListLedgerParams = {},
+    query: CursorPageQuery = {},
     signal?: AbortSignal,
   ): Promise<LedgerEntry[]> {
     const data = await this.request<unknown>("/api/billing/ledger", {
-      query: { limit: params.limit, before: params.before },
+      query: { limit: query.limit, before: query.before },
       signal,
     });
     return asArray<LedgerEntry>(data);
   }
 
   getBillingUsage(
-    params: BillingUsageParams = {},
+    query: BillingUsageQuery = {},
     signal?: AbortSignal,
   ): Promise<BillingUsageReport> {
     return this.request<BillingUsageReport>("/api/billing/usage", {
-      query: { from: params.from, to: params.to, groupBy: params.groupBy },
+      query: { from: query.from, to: query.to, groupBy: query.groupBy },
       signal,
     });
   }
@@ -1617,20 +1660,6 @@ export class Ton618ApiClient {
     });
   }
 
-  // Connector accounts & permission grants
-  async listConnectors(signal?: AbortSignal): Promise<ConnectorInfo[]> {
-    const data = await this.request<unknown>("/api/connectors", { signal });
-    return asArray<ConnectorInfo>(data);
-  }
-
-  async discoverConnector(id: string): Promise<ConnectorAccount[]> {
-    const data = await this.request<unknown>(
-      `/api/connectors/${enc(id)}/discover`,
-      { method: "POST" },
-    );
-    return asArray<ConnectorAccount>(data);
-  }
-
   async listGrants(signal?: AbortSignal): Promise<PermissionGrant[]> {
     const data = await this.request<unknown>("/api/grants", { signal });
     return asArray<PermissionGrant>(data);
@@ -1647,16 +1676,49 @@ export class Ton618ApiClient {
     return this.request<void>(`/api/grants/${enc(id)}`, { method: "DELETE" });
   }
 
-  checkGrant(input: CheckGrantInput): Promise<GrantCheckResult> {
-    return this.request<GrantCheckResult>("/api/grants/check", {
+  checkGrant(input: CheckGrantInput): Promise<CheckGrantResult> {
+    return this.request<CheckGrantResult>("/api/grants/check", {
       method: "POST",
       body: input,
     });
   }
 
+  async discoverPermissionConnector(id: string): Promise<ConnectorAccount[]> {
+    const data = await this.request<unknown>(
+      `/api/permissions/connectors/${enc(id)}/discover`,
+      { method: "POST" },
+    );
+    return asArray<ConnectorAccount>(data);
+  }
+
+  getAdminMachineMetrics(
+    id: string,
+    range: MachineMetricsRange = "1h",
+    signal?: AbortSignal,
+  ): Promise<MachineMetricsSeries> {
+    return this.request<MachineMetricsSeries>(
+      `/api/admin/machines/${enc(id)}/metrics`,
+      { query: { range }, signal },
+    );
+  }
+
+  async listAdminMachines(signal?: AbortSignal): Promise<MachineDetail[]> {
+    const data = await this.request<unknown>("/api/admin/machines", { signal });
+    return asArray<MachineDetail>(data);
+  }
+
+  // Permission connectors & grants (connector accounts the credential broker mints from;
+  // distinct from the bot connectors at /api/connectors)
+  async listPermissionConnectors(signal?: AbortSignal): Promise<ConnectorInfo[]> {
+    const data = await this.request<unknown>("/api/permissions/connectors", {
+      signal,
+    });
+    return asArray<ConnectorInfo>(data);
+  }
+
   // Admin observability
   getAdminOverview(
-    range?: AdminRange,
+    range: AdminRange = "24h",
     signal?: AbortSignal,
   ): Promise<AdminOverview> {
     return this.request<AdminOverview>("/api/admin/overview", {
@@ -1666,17 +1728,17 @@ export class Ton618ApiClient {
   }
 
   async listAdminEvents(
-    params: ListAdminEventsParams = {},
+    query: AdminEventsQuery = {},
     signal?: AbortSignal,
   ): Promise<TelemetryEvent[]> {
     const data = await this.request<unknown>("/api/admin/events", {
       query: {
-        type: params.type,
-        machineId: params.machineId,
-        threadId: params.threadId,
-        severity: params.severity,
-        limit: params.limit,
-        before: params.before,
+        type: query.type,
+        machineId: query.machineId,
+        threadId: query.threadId,
+        severity: query.severity,
+        limit: query.limit,
+        before: query.before,
       },
       signal,
     });
@@ -1684,25 +1746,24 @@ export class Ton618ApiClient {
   }
 
   async listAdminRuns(
-    params: ListAdminRunsParams = {},
+    query: AdminRunsQuery = {},
     signal?: AbortSignal,
   ): Promise<AdminRun[]> {
     const data = await this.request<unknown>("/api/admin/runs", {
-      query: { status: params.status, limit: params.limit, before: params.before },
+      query: { status: query.status, limit: query.limit, before: query.before },
       signal,
     });
     return asArray<AdminRun>(data);
   }
 
   getAdminTrace(turnId: string, signal?: AbortSignal): Promise<AdminTrace> {
-    return this.request<AdminTrace>(
-      `/api/admin/runs/${enc(turnId)}/trace`,
-      { signal },
-    );
+    return this.request<AdminTrace>(`/api/admin/runs/${enc(turnId)}/trace`, {
+      signal,
+    });
   }
 
   getAdminStability(
-    range?: AdminRange,
+    range: AdminRange = "7d",
     signal?: AbortSignal,
   ): Promise<AdminStability> {
     return this.request<AdminStability>("/api/admin/stability", {
@@ -1712,14 +1773,14 @@ export class Ton618ApiClient {
   }
 
   async listGatewayRequests(
-    params: ListGatewayRequestsParams = {},
+    query: GatewayRequestsQuery = {},
     signal?: AbortSignal,
   ): Promise<GatewayRequestLog[]> {
     const data = await this.request<unknown>("/api/admin/gateway", {
       query: {
-        limit: params.limit,
-        before: params.before,
-        apiKeyId: params.apiKeyId,
+        apiKeyId: query.apiKeyId,
+        limit: query.limit,
+        before: query.before,
       },
       signal,
     });
@@ -1727,11 +1788,11 @@ export class Ton618ApiClient {
   }
 
   async listAuditLog(
-    params: ListAuditLogParams = {},
+    query: AuditLogQuery = {},
     signal?: AbortSignal,
   ): Promise<AuditLogEntry[]> {
     const data = await this.request<unknown>("/api/admin/audit", {
-      query: { limit: params.limit, before: params.before, action: params.action },
+      query: { action: query.action, limit: query.limit, before: query.before },
       signal,
     });
     return asArray<AuditLogEntry>(data);

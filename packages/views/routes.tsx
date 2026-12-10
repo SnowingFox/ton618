@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useThread } from "@ton618/core";
+import { AdminLayout } from "./admin/admin-layout";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
@@ -37,6 +38,7 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/machines/:machineId" element={<MachinesPage />} />
       <Route path="/devboxes" element={<Navigate to="/machines" replace />} />
       <Route path="/settings/*" element={<SettingsLayout />} />
+      <Route path="/admin/*" element={<AdminLayout />} />
       <Route path="*" element={<Navigate to="/new" replace />} />
     </Routes>
   );

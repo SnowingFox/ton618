@@ -101,8 +101,9 @@ export function Ton618Shell({
     [],
   );
 
-  // Hide main sidebar on Settings routes (replaced by SettingsSidebar)
-  const isSettingsRoute = nav.pathname.startsWith("/settings");
+  // Hide main sidebar on Settings and Admin routes (each has its own left nav)
+  const isSettingsRoute =
+    nav.pathname.startsWith("/settings") || nav.pathname.startsWith("/admin");
   const showDesktopSidebar = sidebarOpen && !isSettingsRoute;
 
   return (
