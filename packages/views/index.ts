@@ -36,6 +36,7 @@ export { ProjectHoverCard } from "./projects/project-hover-card";
 export { ProjectMonogram } from "./projects/project-ui";
 export { DevboxesPage } from "./devboxes/devboxes-page";
 export { SettingsLayout } from "./settings/settings-layout";
+export { AdminLayout } from "./admin/admin-layout";
 export { UpdatesSettings } from "./settings/updates-settings";
 export { UpdateNotification } from "./updates/update-notification";
 export { AppearanceSync } from "./common/appearance-sync";

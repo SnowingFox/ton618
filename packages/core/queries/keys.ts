@@ -1,5 +1,14 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ListThreadsParams } from "../api/client";
+import type {
+  AdminEventsQuery,
+  AdminRange,
+  AdminRunsQuery,
+  AuditLogQuery,
+  BillingUsageQuery,
+  GatewayRequestsQuery,
+  ListThreadsParams,
+  MachineMetricsRange,
+} from "../api/client";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { QuotaStatus } from "../protocol/models";
@@ -100,6 +109,49 @@ export const queryKeys = {
   },
   fleet: {
     summary: () => ["fleet", "summary"] as const,
+  },
+  auth: {
+    whoami: () => ["auth", "whoami"] as const,
+  },
+  billing: {
+    all: ["billing"] as const,
+    plans: () => ["billing", "plans"] as const,
+    account: () => ["billing", "account"] as const,
+    ledger: (limit: number) => ["billing", "ledger", limit] as const,
+    usage: (q: BillingUsageQuery) =>
+      ["billing", "usage", q.groupBy ?? "day", q.from ?? "", q.to ?? ""] as const,
+  },
+  permissionConnectors: {
+    all: ["permissions", "connectors"] as const,
+  },
+  grants: {
+    all: ["grants"] as const,
+  },
+  admin: {
+    all: ["admin"] as const,
+    overview: (range: AdminRange) => ["admin", "overview", range] as const,
+    machines: () => ["admin", "machines"] as const,
+    machine: (id: string) => ["admin", "machines", id] as const,
+    machineMetrics: (id: string, range: MachineMetricsRange) =>
+      ["admin", "machines", id, "metrics", range] as const,
+    events: (q: AdminEventsQuery) =>
+      [
+        "admin",
+        "events",
+        q.type ?? "",
+        q.machineId ?? "",
+        q.threadId ?? "",
+        q.severity ?? "",
+        q.limit ?? 0,
+      ] as const,
+    runs: (q: AdminRunsQuery) =>
+      ["admin", "runs", q.status ?? "", q.limit ?? 0] as const,
+    trace: (turnId: string) => ["admin", "trace", turnId] as const,
+    stability: (range: AdminRange) => ["admin", "stability", range] as const,
+    gateway: (q: GatewayRequestsQuery) =>
+      ["admin", "gateway", q.apiKeyId ?? "", q.limit ?? 0] as const,
+    audit: (q: AuditLogQuery) =>
+      ["admin", "audit", q.action ?? "", q.limit ?? 0] as const,
   },
 } as const;
 
@@ -284,6 +336,12 @@ export function applyWorkspaceEventToQueryClient(
       void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "billing.updated": {
+      // Metering tick, top-up or plan change: account, ledger and usage all move.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.billing.all });
       break;
     }
   }
