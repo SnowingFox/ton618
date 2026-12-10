@@ -89,7 +89,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		)
 		VALUES (
@@ -97,26 +97,26 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$6, $7, $8, $9, $10, $11, $12, $13,
 			$14, $15, $16, $17, $18, $19, $20, '',
 			0, NULL, 0, 0, $21, $22,
-			$23, $24, $25, $26,
+			$23, $24, $25, $26, $28,
 			$27, $27, $27
 		)
 		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, t.ID, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
 		t.Cwd, t.Branch, t.WorktreePath, t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID,
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now).Scan(
+		now, t.BotHome).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -137,7 +137,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		FROM threads WHERE id = $1
 	`, id).Scan(
@@ -145,7 +145,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -172,7 +172,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		FROM threads
 		WHERE workspace_id = $1
@@ -203,7 +203,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 			&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 			&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 			&lastActivityAt, &createdAt, &updatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
@@ -282,7 +282,7 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, t.ID, nullableString(t.ProjectID), t.TargetID, t.Cwd, t.Branch, t.WorktreePath,
 		t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID, string(t.Effort),
@@ -294,7 +294,7 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -345,14 +345,14 @@ func (d *DB) UpdateThreadTitleAuto(ctx context.Context, threadID, title string) 
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, title, now).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -381,20 +381,33 @@ func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, nullableString(captainID), now).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return protocol.Thread{}, mapNotFound(err)
 	}
 	return hydrateThread(t, projectID, createdBy, cid, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+// SetThreadBotHome records a bot's home folder (absolute path on its target) without touching
+// other columns, so it never races a concurrent UpdateThread.
+func (d *DB) SetThreadBotHome(ctx context.Context, threadID, home string) error {
+	ct, err := d.pool.Exec(ctx, `UPDATE threads SET bot_home = $2, updated_at = $3 WHERE id = $1`, threadID, home, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("set thread bot home: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ActiveTaskBlockRow pairs a persisted running/waiting task block with its last update timestamp.

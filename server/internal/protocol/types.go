@@ -1046,6 +1046,7 @@ type Thread struct {
 	CaptainID          string         `json:"captainId,omitempty"`
 	CaptainDescription string         `json:"captainDescription,omitempty"`
 	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
+	BotHome            string         `json:"botHome,omitempty"` // bot (captain) home folder on its target
 	LastActivityAt     string         `json:"lastActivityAt"`
 	CreatedAt          string         `json:"createdAt"`
 	UpdatedAt          string         `json:"updatedAt"`
