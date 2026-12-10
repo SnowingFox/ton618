@@ -16,6 +16,7 @@ import {
   shortId,
   truncate,
 } from '../../ui/format';
+import { pathBasename } from '../../ui/git';
 import type { ThreadsListOptions } from './types';
 
 export const formatThreadListText = (
@@ -39,9 +40,11 @@ export const formatThreadListText = (
     return [
       shortId(t.id),
       formatStatus(t.status, colorize),
-      truncate(t.title || 'untitled', 36),
+      truncate(t.title || 'untitled', 32),
       t.harness,
-      t.modelKey ? truncate(t.modelKey, 24) : '-',
+      t.modelKey ? truncate(t.modelKey, 20) : '-',
+      t.branch ? truncate(t.branch, 24) : '-',
+      t.worktreePath ? truncate(pathBasename(t.worktreePath), 20) : '-',
       role,
       formatCost(t.totalCostUsd),
       formatRelativeTime(t.lastActivityAt, now),
@@ -51,7 +54,18 @@ export const formatThreadListText = (
   return [
     bold(`Threads (${threads.length}):`),
     renderTable(
-      ['ID', 'STATUS', 'TITLE', 'HARNESS', 'MODEL', 'ROLE', 'COST', 'ACTIVE'],
+      [
+        'ID',
+        'STATUS',
+        'TITLE',
+        'HARNESS',
+        'MODEL',
+        'BRANCH',
+        'WORKTREE',
+        'ROLE',
+        'COST',
+        'ACTIVE',
+      ],
       rows,
       colorize
     ),

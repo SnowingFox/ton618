@@ -26,6 +26,10 @@ export interface FleetThreadStatus {
   harness: HarnessId;
   modelKey?: string;
   targetName?: string;
+  targetId?: string;
+  projectId?: string;
+  cwd?: string;
+  worktreePath?: string;
   branch?: string;
   captainId?: string;
   activeTasksCount: number;

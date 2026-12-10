@@ -27,6 +27,9 @@ export const queryKeys = {
       ["targets", id, "dirs", query ?? "", limit ?? 0] as const,
     branches: (id: string, cwd: string) =>
       ["targets", id, "branches", cwd] as const,
+    head: (id: string, cwd: string) => ["targets", id, "head", cwd] as const,
+    worktrees: (id: string, cwd: string) =>
+      ["targets", id, "worktrees", cwd] as const,
     discoverSsh: (nodeId?: string) =>
       ["targets", "discover", "ssh", nodeId ?? ""] as const,
     discoverDocker: (nodeId?: string) =>
@@ -54,6 +57,7 @@ export const queryKeys = {
       ["threads", "list", params ?? {}] as const,
     detail: (id: string) => ["threads", "detail", id] as const,
     context: (id: string) => ["threads", "context", id] as const,
+    git: (id: string) => ["threads", "git", id] as const,
   },
   models: {
     all: ["models"] as const,
@@ -237,6 +241,36 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.quotas.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "git.changed": {
+      // A checkout moved underneath us (agent ran `git checkout -b`, `git worktree add`, ...).
+      // Git data on this target is cheap to refetch and only re-runs for mounted queries.
+      void queryClient.invalidateQueries({
+        predicate: (query) => {
+          const key = query.queryKey;
+          return (
+            key[0] === "targets" &&
+            key[1] === event.targetId &&
+            (key[2] === "branches" ||
+              key[2] === "worktrees" ||
+              key[2] === "head" ||
+              key[2] === "git")
+          );
+        },
+      });
+      for (const threadId of event.threadIds ?? []) {
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.threads.git(threadId),
+        });
+      }
+      break;
+    }
+
+    case "projects.updated": {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
       break;
     }

@@ -462,7 +462,7 @@ type BackgroundJob struct {
 
 // WorkspaceEvent matches @ton618/core/protocol WorkspaceEvent.
 type WorkspaceEvent struct {
-	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed"
+	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated"
 	Thread     *Thread          `json:"thread,omitempty"`
 	ThreadID   string           `json:"threadId,omitempty"`
 	TargetID   string           `json:"targetId,omitempty"`
@@ -474,7 +474,11 @@ type WorkspaceEvent struct {
 	Quota      *QuotaStatus     `json:"quota,omitempty"`
 	ProviderID string           `json:"providerId,omitempty"`
 	Job        *BackgroundJob   `json:"job,omitempty"`
-	TS         string           `json:"ts,omitempty"`
+	// git.changed: a watched checkout moved (branch switch, worktree added/removed).
+	Cwd       string       `json:"cwd,omitempty"`
+	Head      *GitHeadInfo `json:"head,omitempty"`
+	ThreadIDs []string     `json:"threadIds,omitempty"`
+	TS        string       `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -748,6 +752,76 @@ type BranchList struct {
 	Branches      []string `json:"branches"`
 }
 
+// WorktreeInfo is one entry of `git worktree list --porcelain` on a target.
+type WorktreeInfo struct {
+	Path         string `json:"path"`
+	Head         string `json:"head,omitempty"`
+	Branch       string `json:"branch,omitempty"` // short name ("feat/x"); empty when detached or bare
+	Detached     bool   `json:"detached,omitempty"`
+	Bare         bool   `json:"bare,omitempty"`
+	Locked       bool   `json:"locked,omitempty"`
+	LockedReason string `json:"lockedReason,omitempty"`
+	Prunable     bool   `json:"prunable,omitempty"`
+	IsMain       bool   `json:"isMain,omitempty"` // the primary checkout (first porcelain record)
+}
+
+// WorktreeList is the worktree set of the repository containing a cwd.
+// IsRepo is false for plain folders, which have no branches or worktrees.
+type WorktreeList struct {
+	IsRepo       bool           `json:"isRepo"`
+	MainWorktree string         `json:"mainWorktree,omitempty"`
+	Worktrees    []WorktreeInfo `json:"worktrees"`
+}
+
+// GitHeadInfo describes where a cwd sits in git: which repository, which checkout, which branch.
+type GitHeadInfo struct {
+	Cwd          string `json:"cwd"`
+	IsRepo       bool   `json:"isRepo"`
+	RepoRoot     string `json:"repoRoot,omitempty"`     // primary checkout of the repository
+	WorktreeRoot string `json:"worktreeRoot,omitempty"` // top level of the checkout that contains cwd
+	CommonDir    string `json:"commonDir,omitempty"`
+	GitDir       string `json:"gitDir,omitempty"`
+	Prefix       string `json:"prefix,omitempty"` // cwd relative to WorktreeRoot ("" at the top level)
+	Branch       string `json:"branch,omitempty"` // empty when detached
+	Head         string `json:"head,omitempty"`   // commit sha; empty on an unborn branch
+	Detached     bool   `json:"detached,omitempty"`
+	IsWorktree   bool   `json:"isWorktree,omitempty"` // cwd is inside a linked worktree, not the primary checkout
+}
+
+// GitStatusSummary is a cheap working-tree summary (no diffs).
+type GitStatusSummary struct {
+	Branch    string `json:"branch,omitempty"`
+	Upstream  string `json:"upstream,omitempty"`
+	Ahead     int    `json:"ahead,omitempty"`
+	Behind    int    `json:"behind,omitempty"`
+	Dirty     bool   `json:"dirty"`
+	Files     int    `json:"files"`
+	Staged    int    `json:"staged"`
+	Untracked int    `json:"untracked"`
+}
+
+// ThreadGitInfo is a thread's effective working directory plus its live git state.
+type ThreadGitInfo struct {
+	ThreadID     string            `json:"threadId"`
+	TargetID     string            `json:"targetId"`
+	ProjectID    string            `json:"projectId,omitempty"`
+	Cwd          string            `json:"cwd"`
+	WorktreePath string            `json:"worktreePath,omitempty"`
+	EffectiveCwd string            `json:"effectiveCwd"`
+	Branch       string            `json:"branch,omitempty"` // persisted thread branch
+	Head         *GitHeadInfo      `json:"head,omitempty"`
+	Status       *GitStatusSummary `json:"status,omitempty"`
+}
+
+// ThreadWorktreeResult is returned after re-pointing a thread to a branch or worktree.
+type ThreadWorktreeResult struct {
+	Thread   Thread        `json:"thread"`
+	Mode     string        `json:"mode"` // "worktree" | "checkout"
+	Worktree *WorktreeInfo `json:"worktree,omitempty"`
+	Head     *GitHeadInfo  `json:"head,omitempty"`
+	Created  bool          `json:"created,omitempty"` // a new branch or worktree was created
+}
+
 // GitHubRepo represents a GitHub repository discovered via the `gh` CLI.
 type GitHubRepo struct {
 	NameWithOwner string `json:"nameWithOwner"`
@@ -975,6 +1049,10 @@ type FleetThreadStatus struct {
 	Harness          HarnessID    `json:"harness"`
 	ModelKey         string       `json:"modelKey,omitempty"`
 	TargetName       string       `json:"targetName,omitempty"`
+	TargetID         string       `json:"targetId,omitempty"`
+	ProjectID        string       `json:"projectId,omitempty"`
+	Cwd              string       `json:"cwd,omitempty"`
+	WorktreePath     string       `json:"worktreePath,omitempty"`
 	Branch           string       `json:"branch,omitempty"`
 	CaptainID        string       `json:"captainId,omitempty"`
 	ActiveTasksCount int          `json:"activeTasksCount"`

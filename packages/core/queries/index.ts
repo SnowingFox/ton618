@@ -8,18 +8,22 @@ import {
 import { useCallback, useEffect, useRef } from "react";
 import type {
   AnswerQuestionInput,
+  CreateBranchInput,
   CreateMcpServerInput,
   CreateProjectInput,
   CreateProviderInput,
   CreateTargetInput,
   CreateThreadInput,
+  CreateWorktreeInput,
   DecidePlanInput,
   EditTurnInput,
   HealthResponse,
   ListThreadsParams,
   ProbeProviderInput,
   ProbeProviderResult,
+  RemoveWorktreeInput,
   SendTurnInput,
+  SetThreadWorktreeInput,
   UpdateProjectInput,
   UpdateProviderInput,
   UpdateTargetInput,
@@ -62,6 +66,7 @@ import type {
   DockerAction,
   DockerContainerInfo,
   ExecutionTarget,
+  GitHeadInfo,
   GitHubRepo,
   GitHubStatus,
   GitStatusAndDiff,
@@ -73,8 +78,12 @@ import type {
   TargetFileEntry,
   Thread,
   ThreadDetail,
+  ThreadGitInfo,
+  ThreadWorktreeResult,
   TurnAttachment,
   TurnRecord,
+  WorktreeInfo,
+  WorktreeList,
 } from "../protocol/targets";
 import {
   useThreadStreamStore,
@@ -414,6 +423,60 @@ export function useTargetBranches(
   });
 }
 
+/** Where `cwd` sits in git (repo / worktree / branch). `isRepo: false` for plain folders. */
+export function useTargetHead(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  options?: QueryOptionOverrides<
+    GitHeadInfo,
+    ReturnType<typeof queryKeys.targets.head>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    ...options,
+    queryKey: queryKeys.targets.head(targetId ?? "", cwd ?? ""),
+    queryFn: ({ signal }) => api.getTargetHead(targetId!, cwd!, signal),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useTargetWorktrees(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  options?: QueryOptionOverrides<
+    WorktreeList,
+    ReturnType<typeof queryKeys.targets.worktrees>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    ...options,
+    queryKey: queryKeys.targets.worktrees(targetId ?? "", cwd ?? ""),
+    queryFn: ({ signal }) => api.listTargetWorktrees(targetId!, cwd!, signal),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useThreadGit(
+  threadId: string | undefined,
+  options?: QueryOptionOverrides<
+    ThreadGitInfo,
+    ReturnType<typeof queryKeys.threads.git>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    ...options,
+    queryKey: queryKeys.threads.git(threadId ?? ""),
+    queryFn: ({ signal }) => api.getThreadGit(threadId!, signal),
+    enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}
+
 export function useGitHubStatus(
   options?: QueryOptionOverrides<
     GitHubStatus,
@@ -646,6 +709,77 @@ export function useUpdateThread() {
         (prev) => (prev ? { ...prev, thread: updated } : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+    },
+  });
+}
+
+/** Point a thread at a branch: in place (`checkout`) or in an isolated worktree. */
+export function useSetThreadWorktree() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ThreadWorktreeResult,
+    Error,
+    { id: string; input: SetThreadWorktreeInput }
+  >({
+    mutationFn: ({ id, input }) => api.setThreadWorktree(id, input),
+    onSuccess: (result) => {
+      const updated = result.thread;
+      queryClient.setQueryData<ThreadDetail>(
+        queryKeys.threads.detail(updated.id),
+        (prev) => (prev ? { ...prev, thread: updated } : prev),
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      void queryClient.invalidateQueries({
+        queryKey: ["targets", updated.targetId],
+      });
+    },
+  });
+}
+
+export function useCreateTargetBranch() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    GitHeadInfo,
+    Error,
+    { targetId: string; input: CreateBranchInput }
+  >({
+    mutationFn: ({ targetId, input }) => api.createTargetBranch(targetId, input),
+    onSuccess: (_head, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
+    },
+  });
+}
+
+export function useCreateTargetWorktree() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    WorktreeInfo,
+    Error,
+    { targetId: string; input: CreateWorktreeInput }
+  >({
+    mutationFn: ({ targetId, input }) =>
+      api.createTargetWorktree(targetId, input),
+    onSuccess: (_wt, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
+    },
+  });
+}
+
+export function useRemoveTargetWorktree() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    void,
+    Error,
+    { targetId: string; input: RemoveWorktreeInput }
+  >({
+    mutationFn: ({ targetId, input }) =>
+      api.removeTargetWorktree(targetId, input),
+    onSuccess: (_v, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
     },
   });
 }

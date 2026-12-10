@@ -207,7 +207,7 @@ export function GitSettings(): React.JSX.Element {
         <SettingsCard>
           <SettingsRow
             title="Per-thread git worktrees"
-            description="Toggle isolated branch worktrees directly from the Home branch selector before launching a thread."
+            description="Pick a branch or an isolated worktree from the Home branch selector (git repositories only; plain folders run in place)."
             control={<Badge variant="secondary">Per-thread</Badge>}
           />
         </SettingsCard>

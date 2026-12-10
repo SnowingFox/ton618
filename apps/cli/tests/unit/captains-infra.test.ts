@@ -17,6 +17,8 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
                 targetId: 'local-target',
                 cwd: '/repo',
                 title: 'Crew 1',
+                branch: 'feat/crew',
+                worktreePath: '/home/dev/.ton618/worktrees/repo/wt-crew',
                 harness: 'claude-code',
                 modelKey: 'claude-opus-5-5',
                 routeId: 'magpie',
@@ -50,6 +52,8 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
 
     expect(await runCli(['node', 'ton', 'captains', 'crew'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('Crew 1');
+    expect(output.stdout).toMatch(/HARNESS\s+WHERE\s+ACTIVE/);
+    expect(output.stdout).toContain('wt:wt-crew @feat/crew');
 
     expect(await runCli(['node', 'ton', 'captains', 'recruit', threadId], '/repo', runtime)).toBe(0);
     expect(await runCli(['node', 'ton', 'captains', 'release', threadId], '/repo', runtime)).toBe(0);
