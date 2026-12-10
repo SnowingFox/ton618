@@ -21,6 +21,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Skeleton,
   cn,
   copyText,
   toast,
@@ -72,6 +73,24 @@ export interface TargetFooterPopoverProps {
   branch?: string;
   diffStats: DiffChangeStats;
   onOpenDiff: () => void;
+  /** Thread detail / targets still loading: render a same-size skeleton, never nothing. */
+  loading?: boolean;
+}
+
+/** Same footprint as the real strip so switching threads never shifts the composer. */
+export function TargetFooterSkeleton(): React.JSX.Element {
+  return (
+    <div
+      data-slot="composer-target-footer-skeleton"
+      aria-hidden="true"
+      className="inline-flex h-6 items-center gap-1.5 px-1.5"
+    >
+      <Skeleton className="size-3.5 rounded-[3px]" />
+      <Skeleton className="h-3 w-20 rounded-[3px]" />
+      <Skeleton className="h-3 w-28 rounded-[3px]" />
+      <Skeleton className="size-1.5 rounded-full" />
+    </div>
+  );
 }
 
 /**
@@ -86,6 +105,7 @@ export function TargetFooterPopover({
   branch,
   diffStats,
   onOpenDiff,
+  loading = false,
 }: TargetFooterPopoverProps): React.JSX.Element | null {
   const nav = useNavigation();
   const [open, setOpen] = React.useState(false);
@@ -100,7 +120,11 @@ export function TargetFooterPopover({
   // A plain folder has no branches or worktrees: never show "main" / "Worktree" for it.
   const isFolder = gitQuery.data?.isRepo === false;
 
-  if (!target && !thread?.branch && !thread?.cwd) return null;
+  // Until the thread, its target and (for the branch) git status are known, hold the
+  // strip's space with a skeleton instead of popping in a beat later.
+  const gitPending = gitQuery.isLoading && !gitQuery.data && !branch && !thread?.branch;
+  if (loading || !thread || gitPending) return <TargetFooterSkeleton />;
+  if (!target && !thread.branch && !thread.cwd) return null;
 
   const effectiveBranch = isFolder
     ? undefined
