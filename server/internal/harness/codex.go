@@ -329,9 +329,20 @@ func buildCodexUserInput(text string, attachments []protocol.TurnAttachment) ([]
 	if err != nil {
 		return nil, func() {}, err
 	}
-	items := make([]map[string]any, 0, len(imgPaths)+1)
+	items := make([]map[string]any, 0, len(imgPaths)+len(attachments)+1)
 	if strings.TrimSpace(promptText) != "" || len(imgPaths) == 0 {
 		items = append(items, map[string]any{"type": "text", "text": promptText})
+	}
+	for _, att := range attachments {
+		if strings.ToLower(strings.TrimSpace(att.Kind)) == "skill" &&
+			strings.TrimSpace(att.Name) != "" &&
+			strings.TrimSpace(att.Path) != "" {
+			items = append(items, map[string]any{
+				"type": "skill",
+				"name": strings.TrimSpace(att.Name),
+				"path": strings.TrimSpace(att.Path),
+			})
+		}
 	}
 	for _, fp := range imgPaths {
 		items = append(items, map[string]any{"type": "localImage", "path": fp})

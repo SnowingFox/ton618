@@ -51,6 +51,7 @@ import {
 } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
 import { ComposerCard } from "../composer/composer-card";
+import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import {
@@ -507,6 +508,7 @@ export function ThreadPage(): React.JSX.Element {
         attempt?: number;
         /** For messages that left the composer earlier (queued steers). */
         attachments?: TurnAttachment[];
+        planMode?: boolean;
       } = {
         fromComposer: true,
       },
@@ -514,9 +516,16 @@ export function ThreadPage(): React.JSX.Element {
       if (!threadId) return;
       const attempt = options.attempt ?? 0;
       const composer = useComposerStore.getState();
+      const baseAttachments = options.fromComposer
+        ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS).filter(
+            (a) => a.kind !== "skill",
+          )
+        : [];
+      const extraAttachments = options.attachments ?? [];
       const outgoingAttachments = options.fromComposer
-        ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS)
-        : (options.attachments ?? []);
+        ? [...baseAttachments, ...extraAttachments]
+        : extraAttachments;
+      const effectivePlanMode = options.planMode ?? false;
       sendTurn.mutate(
         {
           threadId,
@@ -529,7 +538,7 @@ export function ThreadPage(): React.JSX.Element {
             routeId: composer.routeId,
             effort: composer.effort,
             fastMode: composer.fastMode,
-            planMode: composer.planMode,
+            planMode: effectivePlanMode,
             permissionMode: composer.permissionMode,
           },
         },
@@ -587,12 +596,22 @@ export function ThreadPage(): React.JSX.Element {
     [threadId, sendTurn, clearDraft, clearAttachments, restoreToComposer],
   );
 
-  const handleSend = (text: string) => {
+  const handleSend = (text: string, meta?: ComposerSubmitMeta) => {
     if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
       if (threadId) clearDraft(threadId);
       return;
     }
-    sendMessage(text, { fromComposer: true });
+    const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      name: sk.name,
+      path: sk.path,
+    }));
+    sendMessage(text, {
+      fromComposer: true,
+      planMode: meta?.planMode ?? false,
+      attachments: skillAttachments,
+    });
   };
 
   const updateQueued = React.useCallback(
@@ -608,14 +627,23 @@ export function ThreadPage(): React.JSX.Element {
     [updateQueued],
   );
 
-  const handleSteer = (text: string) => {
+  const handleSteer = (text: string, meta?: ComposerSubmitMeta) => {
     if (!threadId) return;
     const targetThreadId = threadId;
     const trimmed = text.trim();
     const composer = useComposerStore.getState();
-    const threadAttachments = composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS;
+    const threadAttachments = (
+      composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS
+    ).filter((a) => a.kind !== "skill");
+    const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      name: sk.name,
+      path: sk.path,
+    }));
+    const combinedAttachments = [...threadAttachments, ...skillAttachments];
     const steerAttachments =
-      threadAttachments.length > 0 ? [...threadAttachments] : undefined;
+      combinedAttachments.length > 0 ? combinedAttachments : undefined;
     if (!trimmed && !steerAttachments) return;
     if (
       trimmed &&
@@ -678,7 +706,11 @@ export function ThreadPage(): React.JSX.Element {
             /stdin closed|broken pipe|turn input channel closed/i.test(err.message)
           ) {
             // The turn finished or closed its input stream in the meantime: send as a normal message.
-            sendMessage(trimmed, { fromComposer: false, attachments: steerAttachments });
+            sendMessage(trimmed, {
+              fromComposer: false,
+              attachments: steerAttachments,
+              planMode: meta?.planMode ?? false,
+            });
             return;
           }
           restoreToComposer(trimmed, steerAttachments);
@@ -1716,17 +1748,20 @@ export function ThreadPage(): React.JSX.Element {
                     onCancel={handleCancel}
                     onCompact={handleCompact}
                     onClear={() => {
-                      if (threadId) clearDraft(threadId);
+                      if (threadId) {
+                        clearDraft(threadId);
+                        clearAttachments(threadId);
+                      }
                     }}
                     isStreaming={isStreaming}
                     isSubmitting={sendTurn.isPending}
                     placeholder={
                       questionRouting.answerAsOther
                         ? questionRouting.placeholder
-                        : "Reply, /plan, /btw, /compact, or @file…"
+                        : "Reply, / for commands & skills, or @file…"
                     }
                     target={target}
-                    cwd={thread?.cwd}
+                    cwd={effectiveCwd}
                     harness={harness}
                     onHarnessChange={handleHarnessChange}
                     modelKey={modelKey}

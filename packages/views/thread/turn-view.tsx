@@ -36,6 +36,10 @@ import {
   type WorkGroupAggregateSummary,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import {
+  getSkillNamesFromAttachments,
+  tokenizeComposerText,
+} from "../composer/composer-logic";
 import { RunningTailBlock } from "./running-tail";
 import { SubagentGroup } from "./subagent-group";
 import {
@@ -80,15 +84,55 @@ import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
 
 const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
 
-/** Neutral inline slash-command token (never a colored box). */
+/** Pure-text colored inline slash tokens matching the composer. */
 function PlanToken(): React.JSX.Element {
   return (
     <span
       data-slot="plan-token"
-      className="mr-1.5 inline-flex h-[19px] -translate-y-px items-center rounded-[5px] bg-foreground/[0.07] px-1.5 align-middle font-mono text-[12px] font-medium text-muted-foreground-1"
+      className="mr-1.5 text-token-plan decoration-[1.5px] underline-offset-[3px] hover:underline"
     >
       /plan
     </span>
+  );
+}
+
+function InlineHighlightedText({
+  text,
+  attachments,
+}: {
+  text: string;
+  attachments?: readonly TurnAttachment[];
+}): React.JSX.Element {
+  const skillNames = React.useMemo(
+    () => getSkillNamesFromAttachments(attachments),
+    [attachments],
+  );
+  const segments = React.useMemo(
+    () => tokenizeComposerText(text, skillNames),
+    [text, skillNames],
+  );
+
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.kind === "text" ? (
+          <React.Fragment key={idx}>{seg.text}</React.Fragment>
+        ) : (
+          <span
+            key={idx}
+            data-slot={`${seg.kind}-token`}
+            className={cn(
+              "decoration-[1.5px] underline-offset-[3px] hover:underline",
+              seg.kind === "plan" && "text-token-plan",
+              seg.kind === "btw" && "text-token-btw",
+              seg.kind === "skill" && "text-token-skill",
+            )}
+          >
+            {seg.text}
+          </span>
+        ),
+      )}
+    </>
   );
 }
 
@@ -103,9 +147,11 @@ function AttachmentThumbnails({
 }): React.JSX.Element | null {
   const [openId, setOpenId] = React.useState<string | null>(null);
   const images = attachments.filter((a) => a.kind === "image" && a.dataUrl);
-  const files = attachments.filter((a) => !(a.kind === "image" && a.dataUrl));
+  const files = attachments.filter(
+    (a) => !(a.kind === "image" && a.dataUrl) && a.kind !== "skill",
+  );
   const open = images.find((a) => a.id === openId);
-  if (attachments.length === 0) return null;
+  if (images.length === 0 && files.length === 0) return null;
   return (
     <>
       {images.length > 0 && (
@@ -553,7 +599,12 @@ export const TurnView = React.memo(function TurnView({
                 {(turn.planMode || userMessageText) && (
                   <p className="whitespace-pre-wrap break-words">
                     {turn.planMode && <PlanToken />}
-                    {userMessageText}
+                    {userMessageText && (
+                      <InlineHighlightedText
+                        text={userMessageText}
+                        attachments={turn.attachments}
+                      />
+                    )}
                   </p>
                 )}
               </div>
@@ -772,7 +823,10 @@ export const TurnView = React.memo(function TurnView({
                         )}
                         {steerText && (
                           <p className="whitespace-pre-wrap break-words">
-                            {steerText}
+                            <InlineHighlightedText
+                              text={steerText}
+                              attachments={steerAttachments}
+                            />
                           </p>
                         )}
                       </div>

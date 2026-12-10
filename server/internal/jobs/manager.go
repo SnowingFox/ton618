@@ -2,10 +2,15 @@ package jobs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -434,6 +439,7 @@ func (m *Manager) runDockerDevboxProvision(
 			"run", "-d",
 			"--name", containerName,
 			"--workdir", "/workspace",
+			"--add-host", "host.docker.internal:host-gateway",
 			"--label", "ton618.managed=true",
 			image,
 			"sleep", "infinity",
@@ -484,6 +490,8 @@ func (m *Manager) runDockerDevboxProvision(
 		}, false)
 	}
 
+	m.installTonCLIInDocker(ctx, entry.job.ID, hostTarget, containerName)
+
 	created, err := m.store.CreateTarget(ctx, protocol.ExecutionTarget{
 		WorkspaceID: m.workspaceID,
 		NodeID:      nodeID,
@@ -500,6 +508,7 @@ func (m *Manager) runDockerDevboxProvision(
 		Env: map[string]string{
 			"TON618_MANAGED_DEVBOX": "true",
 			"TON618_DEVBOX_IMAGE":   image,
+			"IS_SANDBOX":            "1",
 		},
 	})
 	if err != nil {
@@ -882,4 +891,400 @@ func sanitizeSlug(s string) string {
 
 func nowRFC3339() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
+const (
+	dockerTonCLIInstallDir = "/opt/ton618-cli"
+	dockerTonCLIBinPath    = "/usr/local/bin/ton"
+	maxTonCLIScriptBytes   = 32 * 1024 * 1024
+)
+
+type tonCLIPackageJSON struct {
+	Name         string            `json:"name"`
+	Type         string            `json:"type"`
+	Dependencies map[string]string `json:"dependencies"`
+}
+
+// installTonCLIInDocker copies a portable host Node.js `ton` CLI bundle into the
+// sandbox container and links `/usr/local/bin/ton`. Failures are strictly non-fatal.
+func (m *Manager) installTonCLIInDocker(
+	ctx context.Context,
+	jobID string,
+	hostTarget target.ExecutionTarget,
+	containerName string,
+) {
+	bundlePath := resolveHostTonCLIBundle()
+	if bundlePath == "" {
+		return
+	}
+
+	stageDir, err := stageTonCLIBundle(bundlePath)
+	if err != nil {
+		m.updateJob(jobID, func(j *protocol.BackgroundJob) {
+			appendJobLog(j, "Skipped ton CLI install (optional): "+err.Error())
+		}, false)
+		return
+	}
+	defer os.RemoveAll(stageDir)
+
+	mkRes, mkErr := hostTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "docker",
+		Args:    []string{"exec", containerName, "mkdir", "-p", dockerTonCLIInstallDir},
+		Timeout: 15 * time.Second,
+	})
+	if mkErr != nil || mkRes == nil || mkRes.ExitCode != 0 {
+		m.updateJob(jobID, func(j *protocol.BackgroundJob) {
+			appendJobLog(j, "Skipped ton CLI install (optional): failed to prepare "+dockerTonCLIInstallDir)
+		}, false)
+		return
+	}
+
+	cpRes, cpErr := hostTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "docker",
+		Args:    []string{"cp", stageDir + "/.", containerName + ":" + dockerTonCLIInstallDir},
+		Timeout: 30 * time.Second,
+	})
+	if cpErr != nil || cpRes == nil || cpRes.ExitCode != 0 {
+		m.updateJob(jobID, func(j *protocol.BackgroundJob) {
+			appendJobLog(j, "Skipped ton CLI install (optional): failed to copy CLI bundle into sandbox")
+		}, false)
+		return
+	}
+
+	linkCmd := fmt.Sprintf(
+		"chmod +x %s/dist/cli.js && ln -sf %s/dist/cli.js %s && %s --version >/dev/null 2>&1 || { rm -f %s; rm -rf %s; exit 1; }",
+		dockerTonCLIInstallDir,
+		dockerTonCLIInstallDir,
+		dockerTonCLIBinPath,
+		dockerTonCLIBinPath,
+		dockerTonCLIBinPath,
+		dockerTonCLIInstallDir,
+	)
+	linkRes, linkErr := hostTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "docker",
+		Args:    []string{"exec", containerName, "sh", "-lc", linkCmd},
+		Timeout: 15 * time.Second,
+	})
+	if linkErr != nil || linkRes == nil || linkRes.ExitCode != 0 {
+		m.updateJob(jobID, func(j *protocol.BackgroundJob) {
+			appendJobLog(j, "Skipped ton CLI install (optional): sandbox verification failed")
+		}, false)
+		return
+	}
+
+	m.updateJob(jobID, func(j *protocol.BackgroundJob) {
+		appendJobLog(j, "Installed ton CLI at "+dockerTonCLIBinPath)
+	}, false)
+}
+
+func resolveHostTonCLIBundle() string {
+	if explicit := strings.TrimSpace(os.Getenv("TON618_CLI_PATH")); explicit != "" {
+		if resolved, ok := isPortableNodeScript(explicit); ok {
+			return resolved
+		}
+		return ""
+	}
+
+	var candidates []string
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		cur := wd
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(cur, "apps", "cli", "dist", "cli.js"))
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		if realExe, rErr := filepath.EvalSymlinks(exe); rErr == nil {
+			exe = realExe
+		}
+		cur := filepath.Dir(exe)
+		for i := 0; i < 5; i++ {
+			candidates = append(candidates, filepath.Join(cur, "apps", "cli", "dist", "cli.js"))
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	if lookedUp, err := exec.LookPath("ton"); err == nil && lookedUp != "" {
+		candidates = append(candidates, lookedUp)
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	for _, cand := range candidates {
+		if _, dup := seen[cand]; dup {
+			continue
+		}
+		seen[cand] = struct{}{}
+		if resolved, ok := isPortableNodeScript(cand); ok {
+			return resolved
+		}
+	}
+	return ""
+}
+
+// isPortableNodeScript verifies that path resolves to a regular, non-binary Node.js
+// JavaScript entrypoint (rejecting native Mach-O/ELF binaries and host shell wrappers).
+func isPortableNodeScript(path string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxTonCLIScriptBytes {
+		return "", false
+	}
+
+	f, err := os.Open(resolved)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+
+	var header [512]byte
+	n, err := f.Read(header[:])
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	sample := header[:n]
+	if len(sample) == 0 || hasBinaryMagic(sample) {
+		return "", false
+	}
+
+	firstLine := string(sample)
+	if idx := strings.IndexByte(firstLine, '\n'); idx >= 0 {
+		firstLine = firstLine[:idx]
+	}
+	firstLine = strings.TrimSpace(firstLine)
+	if strings.HasPrefix(firstLine, "#!") {
+		return resolved, strings.Contains(strings.ToLower(firstLine), "node")
+	}
+
+	switch strings.ToLower(filepath.Ext(resolved)) {
+	case ".js", ".mjs", ".cjs":
+		return resolved, true
+	default:
+		return "", false
+	}
+}
+
+func hasBinaryMagic(sample []byte) bool {
+	if bytes.IndexByte(sample, 0) >= 0 {
+		return true
+	}
+	if len(sample) >= 4 {
+		switch {
+		case bytes.Equal(sample[:4], []byte{0x7f, 'E', 'L', 'F'}): // ELF
+			return true
+		case bytes.Equal(sample[:4], []byte{0xcf, 0xfa, 0xed, 0xfe}), // Mach-O 64 LE
+			bytes.Equal(sample[:4], []byte{0xfe, 0xed, 0xfa, 0xcf}), // Mach-O 64 BE
+			bytes.Equal(sample[:4], []byte{0xce, 0xfa, 0xed, 0xfe}), // Mach-O 32 LE
+			bytes.Equal(sample[:4], []byte{0xfe, 0xed, 0xfa, 0xce}), // Mach-O 32 BE
+			bytes.Equal(sample[:4], []byte{0xca, 0xfe, 0xba, 0xbe}), // Fat Mach-O BE
+			bytes.Equal(sample[:4], []byte{0xbe, 0xba, 0xfe, 0xca}): // Fat Mach-O LE
+			return true
+		}
+	}
+	return false
+}
+
+func stageTonCLIBundle(bundlePath string) (string, error) {
+	rawScript, err := os.ReadFile(bundlePath)
+	if err != nil {
+		return "", err
+	}
+
+	stageDir, err := os.MkdirTemp("", "ton618-cli-stage-*")
+	if err != nil {
+		return "", err
+	}
+	cleanupOnErr := true
+	defer func() {
+		if cleanupOnErr {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
+
+	distDir := filepath.Join(stageDir, "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		return "", err
+	}
+	if !bytes.HasPrefix(rawScript, []byte("#!")) {
+		rawScript = append([]byte("#!/usr/bin/env node\n"), rawScript...)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "cli.js"), rawScript, 0o755); err != nil {
+		return "", err
+	}
+
+	pkgDir, pkgMeta := findTonCLIPackageRoot(bundlePath)
+	if pkgMeta != nil {
+		stagedPkg := map[string]any{
+			"name":    "@ton618/cli",
+			"private": true,
+		}
+		if pkgMeta.Type != "" {
+			stagedPkg["type"] = pkgMeta.Type
+		}
+		pkgBytes, err := json.Marshal(stagedPkg)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(stageDir, "package.json"), pkgBytes, 0o644); err != nil {
+			return "", err
+		}
+		if len(pkgMeta.Dependencies) > 0 {
+			if err := stageNodeDependencies(pkgDir, pkgMeta.Dependencies, filepath.Join(stageDir, "node_modules")); err != nil {
+				return "", err
+			}
+		}
+	} else if strings.EqualFold(filepath.Ext(bundlePath), ".mjs") {
+		if err := os.WriteFile(filepath.Join(stageDir, "package.json"), []byte(`{"type":"module"}`), 0o644); err != nil {
+			return "", err
+		}
+	}
+
+	cleanupOnErr = false
+	return stageDir, nil
+}
+
+func findTonCLIPackageRoot(bundlePath string) (string, *tonCLIPackageJSON) {
+	dir := filepath.Dir(bundlePath)
+	candidates := []string{dir}
+	switch strings.ToLower(filepath.Base(dir)) {
+	case "dist", "bin", "build":
+		candidates = append(candidates, filepath.Dir(dir))
+	}
+	for _, cand := range candidates {
+		raw, err := os.ReadFile(filepath.Join(cand, "package.json"))
+		if err != nil {
+			continue
+		}
+		var meta tonCLIPackageJSON
+		if json.Unmarshal(raw, &meta) == nil {
+			return cand, &meta
+		}
+	}
+	return "", nil
+}
+
+func stageNodeDependencies(rootPkgDir string, rootDeps map[string]string, destNodeModules string) error {
+	type depItem struct {
+		name    string
+		fromDir string
+	}
+	queue := make([]depItem, 0, len(rootDeps))
+	for name, ver := range rootDeps {
+		if strings.HasPrefix(strings.TrimSpace(ver), "workspace:") {
+			continue
+		}
+		queue = append(queue, depItem{name: name, fromDir: rootPkgDir})
+	}
+	if len(queue) == 0 {
+		return nil
+	}
+
+	resolved := make(map[string]string)
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+		if _, seen := resolved[item.name]; seen {
+			continue
+		}
+		pkgPath := resolveNodePackageDir(item.name, item.fromDir)
+		if pkgPath == "" {
+			continue
+		}
+		resolved[item.name] = pkgPath
+
+		raw, err := os.ReadFile(filepath.Join(pkgPath, "package.json"))
+		if err != nil {
+			continue
+		}
+		var sub tonCLIPackageJSON
+		if json.Unmarshal(raw, &sub) == nil {
+			for depName, depVer := range sub.Dependencies {
+				if strings.HasPrefix(strings.TrimSpace(depVer), "workspace:") {
+					continue
+				}
+				if _, seen := resolved[depName]; !seen {
+					queue = append(queue, depItem{name: depName, fromDir: pkgPath})
+				}
+			}
+		}
+	}
+
+	for name, srcDir := range resolved {
+		if strings.Contains(name, "..") || filepath.IsAbs(name) {
+			return fmt.Errorf("invalid dependency name %q", name)
+		}
+		dstDir := filepath.Join(destNodeModules, filepath.FromSlash(name))
+		if err := copyPureJSDepDir(srcDir, dstDir); err != nil {
+			return fmt.Errorf("stage dependency %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func resolveNodePackageDir(pkgName, startDir string) string {
+	rel := filepath.FromSlash(pkgName)
+	cur := startDir
+	for {
+		cand := filepath.Join(cur, "node_modules", rel)
+		if info, err := os.Stat(filepath.Join(cand, "package.json")); err == nil && !info.IsDir() {
+			if realPath, err := filepath.EvalSymlinks(cand); err == nil {
+				return realPath
+			}
+			return cand
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return ""
+		}
+		cur = parent
+	}
+}
+
+func copyPureJSDepDir(srcDir, dstDir string) error {
+	return filepath.WalkDir(srcDir, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return os.MkdirAll(dstDir, 0o755)
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == "node_modules" || name == ".git" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dstDir, rel), 0o755)
+		}
+		if strings.EqualFold(filepath.Ext(name), ".node") {
+			return fmt.Errorf("native addon %s is not portable across architectures", name)
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dstDir, rel), data, 0o644)
+	})
 }

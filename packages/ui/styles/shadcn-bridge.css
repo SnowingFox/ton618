@@ -53,6 +53,9 @@
   --color-pink: var(--pink);
   --color-orange: var(--orange);
   --color-lime: var(--lime);
+  --color-token-plan: var(--token-plan);
+  --color-token-btw: var(--token-btw);
+  --color-token-skill: var(--token-skill);
 
   /* Diff colors */
   --color-diff-add: var(--diff-add);

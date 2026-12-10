@@ -35,13 +35,18 @@ var AllowedImageMimeTypes = map[string]string{
 	"image/webp": ".webp",
 }
 
-// ValidateAttachments checks attachment count, image MIME types (png/jpeg/gif/webp), and decoded image sizes (<= 10 MiB).
+// ValidateAttachments checks upload attachment count, image MIME types (png/jpeg/gif/webp), and decoded image sizes (<= 10 MiB).
 func ValidateAttachments(attachments []protocol.TurnAttachment) error {
-	if len(attachments) > MaxAttachmentsPerTurn {
-		return fmt.Errorf("too many attachments: maximum %d per message, got %d", MaxAttachmentsPerTurn, len(attachments))
-	}
+	uploadCount := 0
 	for i, att := range attachments {
-		if strings.ToLower(strings.TrimSpace(att.Kind)) != "image" {
+		kind := strings.ToLower(strings.TrimSpace(att.Kind))
+		if kind != "skill" {
+			uploadCount++
+			if uploadCount > MaxAttachmentsPerTurn {
+				return fmt.Errorf("too many attachments: maximum %d per message, got %d", MaxAttachmentsPerTurn, uploadCount)
+			}
+		}
+		if kind != "image" {
 			continue
 		}
 		if _, err := DecodeImageAttachment(att); err != nil {
@@ -135,12 +140,12 @@ func ExtractImageAttachments(attachments []protocol.TurnAttachment) ([]*DecodedI
 }
 
 // FormatPromptWithFileAttachments appends `@path` file/mention references to text while leaving
-// image attachments to be passed natively by each harness runner.
+// image and skill attachments to be passed natively by each harness runner.
 func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAttachment) string {
 	var refs []string
 	for _, att := range attachments {
 		kind := strings.ToLower(strings.TrimSpace(att.Kind))
-		if kind == "image" {
+		if kind == "image" || kind == "skill" {
 			continue
 		}
 		p := strings.TrimSpace(att.Path)

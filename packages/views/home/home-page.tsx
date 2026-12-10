@@ -47,6 +47,12 @@ import {
   pickCompatibleModel,
 } from "../model-picker/model-compat";
 import { ComposerCard } from "../composer/composer-card";
+import {
+  hasLeadingPlanToken,
+  prependLeadingPlanToken,
+  stripLeadingPlanToken,
+  type ComposerSubmitMeta,
+} from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
@@ -192,7 +198,7 @@ export function HomePage(): React.JSX.Element {
     setModel(entry.key, entry.routeId);
   };
 
-  const handleSubmit = (text: string) => {
+  const handleSubmit = (text: string, meta?: ComposerSubmitMeta) => {
     if (!activeTarget) {
       toast.error("No execution target available. Add a Devbox first.");
       return;
@@ -212,6 +218,17 @@ export function HomePage(): React.JSX.Element {
       setModel(resolvedModel.key, resolvedModel.routeId);
     }
 
+    const skillAttachments = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill" as const,
+      name: sk.name,
+      path: sk.path,
+    }));
+    const outgoingAttachments = [
+      ...attachments.filter((a) => a.kind !== "skill"),
+      ...skillAttachments,
+    ];
+
     const initialMessage =
       text.trim() ||
       (attachments.some((a) => a.kind === "image")
@@ -219,6 +236,8 @@ export function HomePage(): React.JSX.Element {
         : attachments.length > 0
           ? "See attached file."
           : "");
+
+    const effectivePlanMode = meta?.planMode ?? false;
 
     createThread.mutate(
       {
@@ -232,15 +251,17 @@ export function HomePage(): React.JSX.Element {
         routeId: resolvedModel?.routeId || routeId || "default",
         effort,
         fastMode,
-        planMode,
+        planMode: effectivePlanMode,
         permissionMode,
         initialMessage,
-        attachments: attachments.length > 0 ? [...attachments] : undefined,
+        attachments:
+          outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
       },
       {
         onSuccess: (thread) => {
           clearDraft(NEW_THREAD_DRAFT_KEY);
           clearAttachments(NEW_THREAD_DRAFT_KEY);
+          setPlanMode(false);
           nav.push(`/threads/${thread.id}`);
         },
         onError: (err) => toast.error(err.message),
@@ -551,8 +572,19 @@ export function HomePage(): React.JSX.Element {
                   ))}
                   <button
                     type="button"
-                    onClick={() => setPlanMode(!planMode)}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
+                    onClick={() => {
+                      const next = hasLeadingPlanToken(draft)
+                        ? stripLeadingPlanToken(draft)
+                        : prependLeadingPlanToken(draft);
+                      setDraft(NEW_THREAD_DRAFT_KEY, next);
+                      setPlanMode(hasLeadingPlanToken(next));
+                    }}
+                    className={cn(
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
+                      hasLeadingPlanToken(draft)
+                        ? "border-primary/35 bg-primary-soft text-primary-ink"
+                        : "border-border-1 bg-card/70 text-muted-foreground-1 hover:border-border-2 hover:bg-card hover:text-foreground",
+                    )}
                   >
                     <Sparkles className="size-3" />
                     <span>Start in Plan Mode</span>
@@ -586,7 +618,11 @@ export function HomePage(): React.JSX.Element {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPlanMode(true)}
+                    onClick={() => {
+                      const next = prependLeadingPlanToken(draft);
+                      setDraft(NEW_THREAD_DRAFT_KEY, next);
+                      setPlanMode(true);
+                    }}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
                   >
                     <Sparkles className="size-3" />

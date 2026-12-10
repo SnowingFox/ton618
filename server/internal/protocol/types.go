@@ -741,6 +741,16 @@ type TargetFileEntry struct {
 	ModifiedAt string `json:"modifiedAt,omitempty"`
 }
 
+// SkillEntry describes a user-invocable agent skill discovered on an execution target.
+type SkillEntry struct {
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Scope        string `json:"scope"`  // "project" | "user" | "system"
+	Source       string `json:"source"` // "claude" | "codex" | "opencode" | "agents"
+	Path         string `json:"path"`
+	ArgumentHint string `json:"argumentHint,omitempty"`
+}
+
 // DirEntry represents a directory candidate returned by target directory autocomplete.
 type DirEntry struct {
 	Path          string `json:"path"`
@@ -986,7 +996,7 @@ type TurnUsage struct {
 // TurnAttachment matches @ton618/core/protocol TurnAttachment.
 type TurnAttachment struct {
 	ID       string `json:"id"`
-	Kind     string `json:"kind"` // "file" | "image" | "mention"
+	Kind     string `json:"kind"` // "file" | "image" | "mention" | "skill"
 	Name     string `json:"name"`
 	Path     string `json:"path,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`

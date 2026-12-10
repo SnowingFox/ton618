@@ -1,3 +1,5 @@
+import type { SkillEntry, TurnAttachment } from "@ton618/core";
+
 export type SlashCommandId = "plan" | "btw" | "compact" | "clear" | "fast";
 
 export interface SlashCommandItem {
@@ -7,11 +9,32 @@ export interface SlashCommandItem {
   description: string;
 }
 
+export type SlashMenuEntry =
+  | { kind: "command"; command: SlashCommandItem }
+  | { kind: "skill"; skill: SkillEntry };
+
+export interface ComposerSubmitMeta {
+  planMode: boolean;
+  skills: SkillEntry[];
+}
+
+export type ComposerTextSegment =
+  | { kind: "text"; text: string; start: number; end: number }
+  | { kind: "plan"; text: string; start: number; end: number }
+  | { kind: "btw"; text: string; start: number; end: number }
+  | {
+      kind: "skill";
+      text: string;
+      skillName: string;
+      start: number;
+      end: number;
+    };
+
 export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: "plan",
     command: "/plan",
-    label: "Toggle Plan Mode",
+    label: "Plan Mode",
     description: "Ask the agent to propose a structured plan before editing files",
   },
   {
@@ -40,11 +63,37 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   },
 ];
 
-/** `/plan ` typed at the very start of the input turns into the Plan chip. */
-export const PLAN_PREFIX = /^\/plan\s/i;
+/** Leading `/plan ` prefix with trailing whitespace. */
+export const PLAN_PREFIX = /^\s*\/plan\s+/i;
 
-/** `/btw ` typed at the very start of the input turns into the btw chip. */
-export const BTW_PREFIX = /^\/btw\s/i;
+/** Leading `/btw ` prefix with trailing whitespace. */
+export const BTW_PREFIX = /^\s*\/btw\s+/i;
+
+const LEADING_PLAN_TOKEN_RE = /^(\s*)(\/plan)(?=\s|$)/i;
+const LEADING_BTW_TOKEN_RE = /^(\s*)(\/btw)(?=\s|$)/i;
+const SLASH_WORD_RE = /(^|\s)(\/([a-zA-Z0-9_.:-]+))(?=\s|$)/g;
+
+export function hasLeadingPlanToken(text: string): boolean {
+  return LEADING_PLAN_TOKEN_RE.test(text);
+}
+
+export function hasLeadingBtwToken(text: string): boolean {
+  return LEADING_BTW_TOKEN_RE.test(text);
+}
+
+export function stripLeadingPlanToken(text: string): string {
+  return text.replace(/^\s*\/plan(?:\s+|$)/i, "");
+}
+
+export function stripLeadingBtwToken(text: string): string {
+  return text.replace(/^\s*\/btw(?:\s+|$)/i, "");
+}
+
+export function prependLeadingPlanToken(text: string): string {
+  if (hasLeadingPlanToken(text)) return text;
+  const trimmedStart = text.trimStart();
+  return trimmedStart ? `/plan ${trimmedStart}` : "/plan ";
+}
 
 export function getActiveMentionToken(
   text: string,
@@ -58,14 +107,28 @@ export function getActiveMentionToken(
   return { start, query };
 }
 
+/**
+ * Detect an active `/...` token at the caret.
+ * - At the start of the input (`isAtStart: true`), shows Commands + Skills.
+ * - After whitespace later in the input (`isAtStart: false`), shows Skills.
+ * - Never triggers inside URLs (`https://...`), Unix paths (`/Users/foo`), or
+ *   when the caret sits in the middle of an already-typed word.
+ */
 export function getActiveSlashToken(
   text: string,
   caretPos: number,
-): { query: string } | null {
+): { start: number; query: string; isAtStart: boolean } | null {
+  const nextChar = text[caretPos];
+  if (nextChar !== undefined && !/\s/.test(nextChar)) {
+    return null;
+  }
   const before = text.slice(0, caretPos);
-  const match = /^\/([a-zA-Z]*)$/.exec(before);
+  const match = /(?:^|\s)\/([a-zA-Z0-9_.:-]*)$/.exec(before);
   if (!match) return null;
-  return { query: (match[1] ?? "").toLowerCase() };
+  const query = (match[1] ?? "").toLowerCase();
+  const start = caretPos - query.length - 1;
+  const isAtStart = text.slice(0, start).trim().length === 0;
+  return { start, query, isAtStart };
 }
 
 export function filterSlashCommands(query: string): SlashCommandItem[] {
@@ -78,59 +141,251 @@ export function filterSlashCommands(query: string): SlashCommandItem[] {
   );
 }
 
+function skillMatchRank(skill: SkillEntry, q: string): number {
+  const name = skill.name.toLowerCase();
+  if (name === q) return 0;
+  if (name.startsWith(q)) return 1;
+  const segments = name.split(/[-_.:]+/);
+  if (segments.some((seg) => seg.startsWith(q))) return 2;
+  if (name.includes(q)) return 3;
+  if (skill.description.toLowerCase().includes(q)) return 4;
+  return -1;
+}
+
+export function filterSkills(
+  skills: readonly SkillEntry[],
+  query: string,
+): SkillEntry[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...skills];
+
+  return skills
+    .map((skill, index) => ({
+      skill,
+      index,
+      rank: skillMatchRank(skill, q),
+    }))
+    .filter((item) => item.rank >= 0)
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((item) => item.skill);
+}
+
+/**
+ * Split composer or transcript text into plain text and inline highlighted
+ * slash tokens (`/plan`, `/btw`, and any known `/<skill>`).
+ * Preserves the original string byte-for-byte so backdrop overlays align
+ * identically with `<textarea>` glyph positions.
+ */
+export function tokenizeComposerText(
+  text: string,
+  knownSkillNames: ReadonlySet<string>,
+): ComposerTextSegment[] {
+  if (!text) return [];
+
+  const segments: ComposerTextSegment[] = [];
+  let cursor = 0;
+
+  // 1. Check leading `/plan` or `/btw` token.
+  const planMatch = LEADING_PLAN_TOKEN_RE.exec(text);
+  const btwMatch = !planMatch ? LEADING_BTW_TOKEN_RE.exec(text) : null;
+  if (planMatch) {
+    const ws = planMatch[1] ?? "";
+    const tok = planMatch[2] ?? "/plan";
+    if (ws.length > 0) {
+      segments.push({ kind: "text", text: ws, start: 0, end: ws.length });
+    }
+    segments.push({
+      kind: "plan",
+      text: tok,
+      start: ws.length,
+      end: ws.length + tok.length,
+    });
+    cursor = ws.length + tok.length;
+  } else if (btwMatch) {
+    const ws = btwMatch[1] ?? "";
+    const tok = btwMatch[2] ?? "/btw";
+    if (ws.length > 0) {
+      segments.push({ kind: "text", text: ws, start: 0, end: ws.length });
+    }
+    segments.push({
+      kind: "btw",
+      text: tok,
+      start: ws.length,
+      end: ws.length + tok.length,
+    });
+    cursor = ws.length + tok.length;
+  }
+
+  // 2. Scan remaining text for known `/<skill>` tokens (outside `/btw` questions).
+  if (!btwMatch && knownSkillNames.size > 0 && cursor < text.length) {
+    const rest = text.slice(cursor);
+    SLASH_WORD_RE.lastIndex = 0;
+    let lastEmit = 0;
+    let m: RegExpExecArray | null;
+    while ((m = SLASH_WORD_RE.exec(rest)) !== null) {
+      const leadWs = m[1] ?? "";
+      const fullTok = m[2] ?? "";
+      const rawName = m[3] ?? "";
+      if (!knownSkillNames.has(rawName.toLowerCase())) {
+        continue;
+      }
+      const tokStartInRest = m.index + leadWs.length;
+      const tokEndInRest = tokStartInRest + fullTok.length;
+      if (tokStartInRest > lastEmit) {
+        segments.push({
+          kind: "text",
+          text: rest.slice(lastEmit, tokStartInRest),
+          start: cursor + lastEmit,
+          end: cursor + tokStartInRest,
+        });
+      }
+      segments.push({
+        kind: "skill",
+        text: fullTok,
+        skillName: rawName,
+        start: cursor + tokStartInRest,
+        end: cursor + tokEndInRest,
+      });
+      lastEmit = tokEndInRest;
+    }
+    if (lastEmit < rest.length) {
+      segments.push({
+        kind: "text",
+        text: rest.slice(lastEmit),
+        start: cursor + lastEmit,
+        end: text.length,
+      });
+    }
+  } else if (cursor < text.length) {
+    segments.push({
+      kind: "text",
+      text: text.slice(cursor),
+      start: cursor,
+      end: text.length,
+    });
+  }
+
+  return segments;
+}
+
+/**
+ * Extract unique discovered skills referenced via `/<skill>` anywhere in `text`.
+ */
+export function extractSkillMentions(
+  text: string,
+  availableSkills: readonly SkillEntry[],
+): SkillEntry[] {
+  if (!text || availableSkills.length === 0) return [];
+  const byName = new Map<string, SkillEntry>();
+  for (const sk of availableSkills) {
+    byName.set(sk.name.toLowerCase(), sk);
+  }
+  const knownNames = new Set(byName.keys());
+  const segments = tokenizeComposerText(text, knownNames);
+  const seen = new Set<string>();
+  const matched: SkillEntry[] = [];
+  for (const seg of segments) {
+    if (seg.kind !== "skill") continue;
+    const key = seg.skillName.toLowerCase();
+    if (seen.has(key)) continue;
+    const found = byName.get(key);
+    if (found) {
+      seen.add(key);
+      matched.push(found);
+    }
+  }
+  return matched;
+}
+
+/**
+ * Collect lowercase skill names attached to a TurnRecord (or steer block) for
+ * highlighting `/<skill>` tokens in sent transcript bubbles.
+ */
+export function getSkillNamesFromAttachments(
+  attachments?: readonly TurnAttachment[],
+): Set<string> {
+  const names = new Set<string>();
+  if (!attachments) return names;
+  for (const att of attachments) {
+    if (att.kind === "skill" && att.name.trim()) {
+      names.add(att.name.trim().toLowerCase());
+    }
+  }
+  return names;
+}
+
 export type ComposerSubmitAction =
   | { type: "none" }
   | { type: "slash"; command: SlashCommandItem }
   | { type: "btw"; question: string }
-  | { type: "steer"; text: string }
-  | { type: "submit"; text: string };
+  | { type: "steer"; text: string; planMode: boolean; skills: SkillEntry[] }
+  | { type: "submit"; text: string; planMode: boolean; skills: SkillEntry[] };
 
 export type ComposerPrimaryControl = "stop" | "send";
 
 /**
- * While streaming with an empty input, show only Stop; once the user enters
- * text (or attaches files outside `/btw` mode), swap directly to Send so both
- * buttons never appear side by side.
+ * While streaming with no sendable input, show only Stop; once the user enters
+ * sendable text (or attaches files outside `/btw`), swap directly to Send so
+ * both buttons never appear side by side.
  */
 export function resolveComposerPrimaryControl(params: {
   isStreaming: boolean;
   value: string;
-  btwMode: boolean;
   hasAttachments: boolean;
 }): ComposerPrimaryControl {
-  const hasText = params.value.trim().length > 0;
-  const hasInput = params.btwMode ? hasText : hasText || params.hasAttachments;
+  const trimmed = params.value.trim();
+  let hasInput = false;
+  if (hasLeadingBtwToken(trimmed)) {
+    hasInput = stripLeadingBtwToken(trimmed).trim().length > 0;
+  } else if (hasLeadingPlanToken(trimmed)) {
+    hasInput =
+      stripLeadingPlanToken(trimmed).trim().length > 0 || params.hasAttachments;
+  } else {
+    hasInput = trimmed.length > 0 || params.hasAttachments;
+  }
   return params.isStreaming && !hasInput ? "stop" : "send";
 }
 
 /**
- * Decide what Enter / Send should do given the current input, mode, and
- * streaming state. `/btw` always routes to `btw` (even while streaming) and
- * never falls through to `submit` or `steer`.
+ * Decide what Enter / Send should do directly from the editable text.
+ * `/btw <question>` always routes to `btw` (even while streaming).
+ * `/plan <prompt>` routes to `submit` (or `steer`) with `planMode: true` and
+ * the clean prompt body.
+ * Immediate commands (`/compact`, `/fast`, `/clear`) execute on exact match.
  */
 export function resolveComposerSubmitAction(params: {
   value: string;
-  btwMode: boolean;
   isStreaming: boolean;
   hasAttachments: boolean;
+  availableSkills?: readonly SkillEntry[];
 }): ComposerSubmitAction {
   const trimmed = params.value.trim();
+  const availableSkills = params.availableSkills ?? [];
 
-  if (params.btwMode) {
-    if (!trimmed) return { type: "none" };
-    return { type: "btw", question: trimmed };
-  }
-
-  // Handle pasted or direct `/btw <question>` submission.
-  if (BTW_PREFIX.test(trimmed)) {
-    const question = trimmed.replace(BTW_PREFIX, "").trim();
+  if (hasLeadingBtwToken(trimmed)) {
+    const question = stripLeadingBtwToken(trimmed).trim();
     if (!question) return { type: "none" };
     return { type: "btw", question };
   }
 
+  if (hasLeadingPlanToken(trimmed)) {
+    const rest = stripLeadingPlanToken(trimmed).trim();
+    if (!rest && !params.hasAttachments) {
+      return { type: "none" };
+    }
+    const skills = extractSkillMentions(rest, availableSkills);
+    if (params.isStreaming) {
+      return { type: "steer", text: rest, planMode: true, skills };
+    }
+    return { type: "submit", text: rest, planMode: true, skills };
+  }
+
   if (trimmed) {
     const exactSlash = SLASH_COMMANDS.find(
-      (c) => c.command === trimmed.toLowerCase(),
+      (c) =>
+        c.id !== "plan" &&
+        c.id !== "btw" &&
+        c.command === trimmed.toLowerCase(),
     );
     if (exactSlash) {
       return { type: "slash", command: exactSlash };
@@ -141,9 +396,10 @@ export function resolveComposerSubmitAction(params: {
     return { type: "none" };
   }
 
+  const skills = extractSkillMentions(trimmed, availableSkills);
   if (params.isStreaming) {
-    return { type: "steer", text: trimmed };
+    return { type: "steer", text: trimmed, planMode: false, skills };
   }
 
-  return { type: "submit", text: trimmed };
+  return { type: "submit", text: trimmed, planMode: false, skills };
 }

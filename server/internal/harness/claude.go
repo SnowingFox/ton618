@@ -45,6 +45,11 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 	if _, ok := env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"]; !ok {
 		env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
 	}
+	if resolveClaudePermissionMode(req) == "bypassPermissions" {
+		if _, ok := env["IS_SANDBOX"]; !ok {
+			env["IS_SANDBOX"] = "1"
+		}
+	}
 
 	userContent, err := BuildClaudeUserContent(req.Prompt, req.Attachments)
 	if err != nil {
@@ -155,12 +160,7 @@ func buildClaudeArgs(req TurnRequest) []string {
 		args = append(args, "--effort", string(req.Effort))
 	}
 
-	permMode := NormalizePermissionMode(req.PermissionMode)
-	if req.Mode == "plan" {
-		permMode = "plan"
-	} else if permMode == "plan" {
-		permMode = "bypassPermissions"
-	}
+	permMode := resolveClaudePermissionMode(req)
 	args = append(args, "--permission-mode", permMode)
 
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
@@ -171,6 +171,17 @@ func buildClaudeArgs(req TurnRequest) []string {
 		args = append(args, "--mcp-config", mcpJSON)
 	}
 	return args
+}
+
+func resolveClaudePermissionMode(req TurnRequest) string {
+	permMode := NormalizePermissionMode(req.PermissionMode)
+	if req.Mode == "plan" {
+		return "plan"
+	}
+	if permMode == "plan" {
+		return "bypassPermissions"
+	}
+	return permMode
 }
 
 func buildClaudeMCPConfigJSON(servers []protocol.MCPServer) string {

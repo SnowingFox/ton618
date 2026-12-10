@@ -1418,7 +1418,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 		t.Fatalf("WaitThreadIdle failed: %v", err)
 	}
 
-	if captured.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || captured.ExtraEnv["TON618_CAPTAIN_ID"] != "cap-1" {
+	if captured.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || captured.ExtraEnv["TON618_CAPTAIN_ID"] != "cap-1" || captured.ExtraEnv["TON618_THREAD_ID"] != "cap-1" {
 		t.Fatalf("expected captain env vars injected, got %+v", captured.ExtraEnv)
 	}
 	if captured.ExtraEnv["TON618_THREAD_ID"] != "cap-1" || captured.ExtraEnv["TON618_TARGET_ID"] != "ssh-devbox" {
@@ -1430,6 +1430,9 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 
 	if !strings.Contains(captured.SystemInstructions, "ton fleet") || !strings.Contains(captured.SystemInstructions, "crew-99") {
 		t.Fatalf("expected captain coordinator brief (`ton` CLI) + live fleet snapshot in SystemInstructions, got %q", captured.SystemInstructions)
+	}
+	if strings.Contains(captured.SystemInstructions, "## Ton618 Workspace CLI") {
+		t.Fatalf("captain thread should receive Captain Coordinator Brief, not non-captain Workspace CLI brief")
 	}
 	if captured.RouteMeta.BaseURL != "http://10.0.0.5:8618/gateway" {
 		t.Fatalf("expected remote SSH Magpie turn to use gateway relay URL, got %q", captured.RouteMeta.BaseURL)
@@ -1477,5 +1480,133 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	}
 	if n := strings.Count(captured.SystemInstructions, "\n") + 1; n > 10 {
 		t.Fatalf("workspace brief must stay <= 10 lines, got %d", n)
+	}
+}
+
+func TestCoordinatorWorkspaceCLIInjectionForAllThreads(t *testing.T) {
+	store := newMemStore()
+	store.projects["proj-1"] = protocol.Project{
+		ID:           "proj-1",
+		WorkspaceID:  "default",
+		Name:         "Backend",
+		Cwd:          "/workspace/backend",
+		Instructions: "Follow Go style guidelines.",
+	}
+	store.targets["docker-devbox"] = protocol.ExecutionTarget{
+		ID:         "docker-devbox",
+		NodeID:     "local-node",
+		Name:       "Cloud Devbox",
+		Kind:       protocol.TargetKindDocker,
+		Status:     protocol.TargetStatusOnline,
+		DefaultCwd: "/workspace",
+	}
+	store.targets["custom-env-target"] = protocol.ExecutionTarget{
+		ID:         "custom-env-target",
+		NodeID:     "local-node",
+		Name:       "Custom Target",
+		Kind:       protocol.TargetKindDocker,
+		Status:     protocol.TargetStatusOnline,
+		DefaultCwd: "/workspace",
+		Env:        map[string]string{"TON618_API_URL": "http://custom.internal:9999"},
+	}
+
+	store.threads["thr-local"] = protocol.Thread{
+		ID:          "thr-local",
+		WorkspaceID: "default",
+		ProjectID:   "proj-1",
+		TargetID:    "local-target",
+		Title:       "Regular Local Bot",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+	store.threads["thr-docker"] = protocol.Thread{
+		ID:          "thr-docker",
+		WorkspaceID: "default",
+		TargetID:    "docker-devbox",
+		Title:       "Cloud Devbox Bot",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+	store.threads["thr-custom"] = protocol.Thread{
+		ID:          "thr-custom",
+		WorkspaceID: "default",
+		TargetID:    "custom-env-target",
+		Title:       "Custom API URL Bot",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+
+	var mu sync.Mutex
+	capturedByThread := make(map[string]harness.TurnRequest)
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			mu.Lock()
+			capturedByThread[req.ThreadID] = req
+			mu.Unlock()
+			return &harness.TurnOutcome{FinalText: "ok"}, nil
+		},
+	})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
+
+	for _, tid := range []string{"thr-local", "thr-docker", "thr-custom"} {
+		if _, err := coord.StartTurn(context.Background(), tid, turn.StartTurnInput{Message: "How many threads are working?"}); err != nil {
+			t.Fatalf("StartTurn %s failed: %v", tid, err)
+		}
+		if err := coord.WaitThreadIdle(context.Background(), tid); err != nil {
+			t.Fatalf("WaitThreadIdle %s failed: %v", tid, err)
+		}
+	}
+
+	// 1. Regular local thread receives TON618_API_URL + TON618_THREAD_ID and appends concise Workspace CLI brief after project instructions.
+	localReq := capturedByThread["thr-local"]
+	if localReq.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || localReq.ExtraEnv["TON618_THREAD_ID"] != "thr-local" {
+		t.Fatalf("unexpected local thread env: %+v", localReq.ExtraEnv)
+	}
+	if _, hasCap := localReq.ExtraEnv["TON618_CAPTAIN_ID"]; hasCap {
+		t.Fatalf("non-captain thread must not set TON618_CAPTAIN_ID: %+v", localReq.ExtraEnv)
+	}
+	if !strings.HasPrefix(localReq.SystemInstructions, "Follow Go style guidelines.\n\n## Ton618 Workspace CLI") {
+		t.Fatalf("expected project instructions followed by Workspace CLI brief, got %q", localReq.SystemInstructions)
+	}
+	for _, want := range []string{"thr-local", "http://127.0.0.1:8618", "ton fleet", "ton threads list", "ton threads show", "ton tasks list", "ton projects list", "ton targets list", "curl"} {
+		if !strings.Contains(localReq.SystemInstructions, want) {
+			t.Fatalf("expected %q in non-captain SystemInstructions, got %q", want, localReq.SystemInstructions)
+		}
+	}
+	if strings.Contains(localReq.SystemInstructions, "Ton618 Captain Coordinator Brief") {
+		t.Fatalf("non-captain thread should not receive full Captain brief")
+	}
+
+	// 2. Docker target rewrites localhost TON618_API_URL to host.docker.internal for non-captain threads too.
+	dockerReq := capturedByThread["thr-docker"]
+	if dockerReq.ExtraEnv["TON618_API_URL"] != "http://host.docker.internal:8618" || dockerReq.ExtraEnv["TON618_THREAD_ID"] != "thr-docker" {
+		t.Fatalf("unexpected docker thread env: %+v", dockerReq.ExtraEnv)
+	}
+	if !strings.Contains(dockerReq.SystemInstructions, "http://host.docker.internal:8618") {
+		t.Fatalf("expected rewritten docker API URL in SystemInstructions, got %q", dockerReq.SystemInstructions)
+	}
+
+	// 3. Explicit target TON618_API_URL override is respected.
+	customReq := capturedByThread["thr-custom"]
+	if customReq.ExtraEnv["TON618_API_URL"] != "http://custom.internal:9999" || customReq.ExtraEnv["TON618_THREAD_ID"] != "thr-custom" {
+		t.Fatalf("expected explicit target TON618_API_URL preserved, got %+v", customReq.ExtraEnv)
+	}
+	if !strings.Contains(customReq.SystemInstructions, "http://custom.internal:9999") {
+		t.Fatalf("expected custom API URL in SystemInstructions, got %q", customReq.SystemInstructions)
+	}
+
+	// 4. ResolveWorkspaceAPIURL and backward-compatible ResolveCaptainAPIURL match.
+	if got := turn.ResolveWorkspaceAPIURL("http://127.0.0.1:8618", protocol.TargetKindDocker); got != "http://host.docker.internal:8618" {
+		t.Fatalf("ResolveWorkspaceAPIURL docker = %q, want http://host.docker.internal:8618", got)
+	}
+	if got := turn.ResolveCaptainAPIURL("http://127.0.0.1:8618", protocol.TargetKindDocker); got != "http://host.docker.internal:8618" {
+		t.Fatalf("ResolveCaptainAPIURL docker = %q, want http://host.docker.internal:8618", got)
 	}
 }

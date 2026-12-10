@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -247,12 +250,14 @@ func TestJobsManagerCloudDevboxProvisionTemplateAndDocker(t *testing.T) {
 	// 1. Docker-available path
 	store := newMemJobStore()
 	broadcaster := &recordingBroadcaster{}
+	var dockerRunArgs []string
 	dockerTgt := &fakeJobTarget{
 		execOnceFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
 			if req.Command == "docker" && len(req.Args) > 0 && req.Args[0] == "info" {
 				return &target.ExecResult{Stdout: "27.0.0\n", ExitCode: 0}, nil
 			}
 			if req.Command == "docker" && len(req.Args) > 0 && req.Args[0] == "run" {
+				dockerRunArgs = append([]string(nil), req.Args...)
 				return &target.ExecResult{Stdout: "abcdef1234567890\n", ExitCode: 0}, nil
 			}
 			return &target.ExecResult{ExitCode: 0}, nil
@@ -292,6 +297,13 @@ func TestJobsManagerCloudDevboxProvisionTemplateAndDocker(t *testing.T) {
 	if err != nil || created.Kind != protocol.TargetKindDocker || created.Docker == nil || created.Docker.ContainerID != "abcdef123456" {
 		t.Fatalf("expected created docker devbox target, got %+v err=%v", created, err)
 	}
+	if created.Env["IS_SANDBOX"] != "1" {
+		t.Fatalf("expected IS_SANDBOX=1 on provisioned docker target, got env=%+v", created.Env)
+	}
+	joinedRun := strings.Join(dockerRunArgs, " ")
+	if !strings.Contains(joinedRun, "--add-host host.docker.internal:host-gateway") {
+		t.Fatalf("expected --add-host host.docker.internal:host-gateway in docker run args, got %q", joinedRun)
+	}
 	if len(mgr.List()) != 1 {
 		t.Fatalf("expected 1 job in manager list, got %d", len(mgr.List()))
 	}
@@ -328,4 +340,260 @@ func TestJobsManagerCloudDevboxProvisionTemplateAndDocker(t *testing.T) {
 	if err != nil || created2.DefaultCwd != "/tmp/ton618-sandbox-template" || created2.Env["TON618_DEVBOX_MODE"] != "template" {
 		t.Fatalf("unexpected template devbox target: %+v err=%v", created2, err)
 	}
+}
+
+func TestJobsManagerDockerDevboxTonCLIInstall(t *testing.T) {
+	// 1. Valid ESM JS bundle with runtime + transitive dependencies is staged and copied into /opt/ton618-cli & linked to /usr/local/bin/ton.
+	t.Run("installs portable node bundle with dependencies", func(t *testing.T) {
+		cliRoot := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(cliRoot, "dist"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cliRoot, "node_modules", "dep-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(cliRoot, "node_modules", "dep-b"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cliRoot, "package.json"), []byte(`{"name":"@ton618/cli","type":"module","dependencies":{"dep-a":"^1.0.0","@ton618/core":"workspace:*"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cliRoot, "node_modules", "dep-a", "package.json"), []byte(`{"name":"dep-a","type":"module","main":"index.js","dependencies":{"dep-b":"^1.0.0"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cliRoot, "node_modules", "dep-a", "index.js"), []byte(`import { tag } from "dep-b"; export const msg = "ok-" + tag;`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cliRoot, "node_modules", "dep-b", "package.json"), []byte(`{"name":"dep-b","type":"module","main":"index.js"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cliRoot, "node_modules", "dep-b", "index.js"), []byte(`export const tag = "v1";`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cliEntry := filepath.Join(cliRoot, "dist", "cli.js")
+		if err := os.WriteFile(cliEntry, []byte("#!/usr/bin/env node\nimport { msg } from \"dep-a\";\nconsole.log(msg);\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TON618_CLI_PATH", cliEntry)
+
+		var sawCopy, sawLink bool
+		var stagedNodeOutput string
+		store := newMemJobStore()
+		dockerTgt := &fakeJobTarget{
+			execOnceFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+				if req.Command == "docker" && len(req.Args) > 0 {
+					switch req.Args[0] {
+					case "info":
+						return &target.ExecResult{Stdout: "27.0.0\n", ExitCode: 0}, nil
+					case "run":
+						return &target.ExecResult{Stdout: "fedcba654321\n", ExitCode: 0}, nil
+					case "cp":
+						sawCopy = true
+						srcDir := strings.TrimSuffix(req.Args[1], "/.")
+						// Verify staged directory contains dist/cli.js, package.json, and both direct + transitive deps.
+						for _, rel := range []string{"dist/cli.js", "package.json", "node_modules/dep-a/index.js", "node_modules/dep-b/index.js"} {
+							if _, err := os.Stat(filepath.Join(srcDir, rel)); err != nil {
+								return &target.ExecResult{ExitCode: 1, Stderr: "missing staged file " + rel}, nil
+							}
+						}
+						// If node is installed on the test machine, verify the staged bundle executes cleanly in isolation.
+						if nodePath, err := exec.LookPath("node"); err == nil {
+							out, runErr := exec.Command(nodePath, filepath.Join(srcDir, "dist", "cli.js"), "--version").CombinedOutput()
+							if runErr != nil {
+								return &target.ExecResult{ExitCode: 1, Stderr: string(out)}, nil
+							}
+							stagedNodeOutput = strings.TrimSpace(string(out))
+						}
+						return &target.ExecResult{ExitCode: 0}, nil
+					case "exec":
+						joined := strings.Join(req.Args, " ")
+						if strings.Contains(joined, "/usr/local/bin/ton") {
+							sawLink = true
+						}
+						return &target.ExecResult{ExitCode: 0}, nil
+					}
+				}
+				return &target.ExecResult{ExitCode: 0}, nil
+			},
+		}
+
+		mgr := jobs.NewManager(jobs.Dependencies{
+			Store:       store,
+			Nodes:       fakeNodeResolver{rt: &fakeJobNode{tgt: dockerTgt}},
+			WorkspaceID: "default",
+		})
+		defer mgr.Close()
+
+		job, err := mgr.StartCloudDevboxProvision(context.Background(), "CLI Sandbox", "node:22-bookworm", "", "")
+		if err != nil {
+			t.Fatalf("StartCloudDevboxProvision failed: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		doneJob, err := mgr.Wait(ctx, job.ID)
+		if err != nil || doneJob.Status != "completed" {
+			t.Fatalf("expected completed job, got %+v err=%v", doneJob, err)
+		}
+		if !sawCopy || !sawLink {
+			t.Fatalf("expected docker cp (%v) and /usr/local/bin/ton link (%v) to run", sawCopy, sawLink)
+		}
+		if stagedNodeOutput != "" && stagedNodeOutput != "ok-v1" {
+			t.Fatalf("expected staged node execution to output ok-v1, got %q", stagedNodeOutput)
+		}
+	})
+
+	// 2. Native Mach-O binary is rejected so macOS binaries are never copied into Linux containers.
+	t.Run("rejects native Mach-O binary", func(t *testing.T) {
+		dir := t.TempDir()
+		machoPath := filepath.Join(dir, "ton")
+		if err := os.WriteFile(machoPath, []byte{0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01}, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TON618_CLI_PATH", machoPath)
+
+		var sawCopy bool
+		store := newMemJobStore()
+		dockerTgt := &fakeJobTarget{
+			execOnceFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+				if req.Command == "docker" && len(req.Args) > 0 {
+					switch req.Args[0] {
+					case "info":
+						return &target.ExecResult{Stdout: "27.0.0\n", ExitCode: 0}, nil
+					case "run":
+						return &target.ExecResult{Stdout: "112233445566\n", ExitCode: 0}, nil
+					case "cp":
+						sawCopy = true
+					}
+				}
+				return &target.ExecResult{ExitCode: 0}, nil
+			},
+		}
+
+		mgr := jobs.NewManager(jobs.Dependencies{
+			Store:       store,
+			Nodes:       fakeNodeResolver{rt: &fakeJobNode{tgt: dockerTgt}},
+			WorkspaceID: "default",
+		})
+		defer mgr.Close()
+
+		job, err := mgr.StartCloudDevboxProvision(context.Background(), "Binary Guard", "node:22-bookworm", "", "")
+		if err != nil {
+			t.Fatalf("StartCloudDevboxProvision failed: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		doneJob, err := mgr.Wait(ctx, job.ID)
+		if err != nil || doneJob.Status != "completed" {
+			t.Fatalf("expected completed job, got %+v err=%v", doneJob, err)
+		}
+		if sawCopy {
+			t.Fatalf("must not copy native Mach-O binary into Docker container")
+		}
+	})
+
+	// 3. Failure during docker cp is strictly non-fatal and provisioning still succeeds.
+	t.Run("docker cp failure is non-fatal", func(t *testing.T) {
+		dir := t.TempDir()
+		scriptPath := filepath.Join(dir, "cli.js")
+		if err := os.WriteFile(scriptPath, []byte("#!/usr/bin/env node\nconsole.log('ok');\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TON618_CLI_PATH", scriptPath)
+
+		store := newMemJobStore()
+		dockerTgt := &fakeJobTarget{
+			execOnceFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+				if req.Command == "docker" && len(req.Args) > 0 {
+					switch req.Args[0] {
+					case "info":
+						return &target.ExecResult{Stdout: "27.0.0\n", ExitCode: 0}, nil
+					case "run":
+						return &target.ExecResult{Stdout: "665544332211\n", ExitCode: 0}, nil
+					case "cp":
+						return &target.ExecResult{ExitCode: 1, Stderr: "cp error"}, nil
+					}
+				}
+				return &target.ExecResult{ExitCode: 0}, nil
+			},
+		}
+
+		mgr := jobs.NewManager(jobs.Dependencies{
+			Store:       store,
+			Nodes:       fakeNodeResolver{rt: &fakeJobNode{tgt: dockerTgt}},
+			WorkspaceID: "default",
+		})
+		defer mgr.Close()
+
+		job, err := mgr.StartCloudDevboxProvision(context.Background(), "NonFatal CLI", "node:22-bookworm", "", "")
+		if err != nil {
+			t.Fatalf("StartCloudDevboxProvision failed: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		doneJob, err := mgr.Wait(ctx, job.ID)
+		if err != nil || doneJob.Status != "completed" || doneJob.TargetID == "" {
+			t.Fatalf("expected non-fatal completion despite docker cp failure, got %+v err=%v", doneJob, err)
+		}
+	})
+
+	// 4. If the repository's real apps/cli/dist/cli.js and node are present, verify the staged copy runs standalone.
+	t.Run("stages real repo apps/cli/dist/cli.js standalone", func(t *testing.T) {
+		repoCLI, err := filepath.Abs(filepath.Join("..", "..", "..", "apps", "cli", "dist", "cli.js"))
+		if err != nil {
+			t.Skip("cannot resolve repo CLI path")
+		}
+		if _, err := os.Stat(repoCLI); err != nil {
+			t.Skip("apps/cli/dist/cli.js not built")
+		}
+		nodePath, err := exec.LookPath("node")
+		if err != nil {
+			t.Skip("node not installed")
+		}
+		t.Setenv("TON618_CLI_PATH", repoCLI)
+
+		var versionOut string
+		store := newMemJobStore()
+		dockerTgt := &fakeJobTarget{
+			execOnceFn: func(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+				if req.Command == "docker" && len(req.Args) > 0 {
+					switch req.Args[0] {
+					case "info":
+						return &target.ExecResult{Stdout: "27.0.0\n", ExitCode: 0}, nil
+					case "run":
+						return &target.ExecResult{Stdout: "998877665544\n", ExitCode: 0}, nil
+					case "cp":
+						srcDir := strings.TrimSuffix(req.Args[1], "/.")
+						out, runErr := exec.Command(nodePath, filepath.Join(srcDir, "dist", "cli.js"), "--version").CombinedOutput()
+						if runErr != nil {
+							return &target.ExecResult{ExitCode: 1, Stderr: string(out)}, nil
+						}
+						versionOut = strings.TrimSpace(string(out))
+						return &target.ExecResult{ExitCode: 0}, nil
+					}
+				}
+				return &target.ExecResult{ExitCode: 0}, nil
+			},
+		}
+
+		mgr := jobs.NewManager(jobs.Dependencies{
+			Store:       store,
+			Nodes:       fakeNodeResolver{rt: &fakeJobNode{tgt: dockerTgt}},
+			WorkspaceID: "default",
+		})
+		defer mgr.Close()
+
+		job, err := mgr.StartCloudDevboxProvision(context.Background(), "Real CLI Check", "node:22-bookworm", "", "")
+		if err != nil {
+			t.Fatalf("StartCloudDevboxProvision failed: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		doneJob, err := mgr.Wait(ctx, job.ID)
+		if err != nil || doneJob.Status != "completed" {
+			t.Fatalf("expected completed job, got %+v err=%v", doneJob, err)
+		}
+		if !strings.HasPrefix(versionOut, "ton ") {
+			t.Fatalf("expected staged real ton CLI to run standalone and print version, got %q (logs: %v)", versionOut, doneJob.Logs)
+		}
+	})
 }

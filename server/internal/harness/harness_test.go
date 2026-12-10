@@ -2115,3 +2115,74 @@ func TestClaudeExitPlanModeEmptyPlanIgnoresInterimText(t *testing.T) {
 		t.Fatalf("expected an explicit empty plan, got %q", proposed.Markdown)
 	}
 }
+
+func TestClaudeBypassPermissionsSetsIsSandboxEnv(t *testing.T) {
+	runCase := func(t *testing.T, req harness.TurnRequest) target.ExecRequest {
+		t.Helper()
+		mock := &mockExecTarget{
+			handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+				sc := bufio.NewScanner(stdin)
+				_ = sc.Scan()
+				_ = sc.Scan()
+				writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
+				return nil
+			},
+		}
+		active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), mock, req, harness.Callbacks{})
+		if err != nil {
+			t.Fatalf("StartTurn failed: %v", err)
+		}
+		_, _ = active.Wait()
+		if len(mock.requests) != 1 {
+			t.Fatalf("expected 1 exec request, got %d", len(mock.requests))
+		}
+		return mock.requests[0]
+	}
+
+	// 1. Default empty PermissionMode resolves to bypassPermissions and injects IS_SANDBOX=1.
+	execReq := runCase(t, harness.TurnRequest{TurnID: "t-default", Prompt: "hi", Mode: "normal"})
+	if execReq.Env["IS_SANDBOX"] != "1" {
+		t.Fatalf("expected IS_SANDBOX=1 for default bypassPermissions, got env=%+v", execReq.Env)
+	}
+
+	// 2. Explicit bypassPermissions injects IS_SANDBOX=1.
+	execReq = runCase(t, harness.TurnRequest{TurnID: "t-bypass", Prompt: "hi", PermissionMode: "bypassPermissions"})
+	if execReq.Env["IS_SANDBOX"] != "1" {
+		t.Fatalf("expected IS_SANDBOX=1 for explicit bypassPermissions, got env=%+v", execReq.Env)
+	}
+
+	// 3. Normal mode with stale PermissionMode="plan" resolves to bypassPermissions and injects IS_SANDBOX=1.
+	execReq = runCase(t, harness.TurnRequest{TurnID: "t-stale-plan", Prompt: "hi", Mode: "normal", PermissionMode: "plan"})
+	if execReq.Env["IS_SANDBOX"] != "1" {
+		t.Fatalf("expected IS_SANDBOX=1 when PermissionMode=plan resolves to bypassPermissions, got env=%+v", execReq.Env)
+	}
+
+	// 4. Plan mode and non-bypass permission modes do NOT inject IS_SANDBOX.
+	for _, tc := range []struct {
+		name string
+		req  harness.TurnRequest
+	}{
+		{"plan-mode", harness.TurnRequest{TurnID: "t-plan", Prompt: "hi", Mode: "plan"}},
+		{"auto", harness.TurnRequest{TurnID: "t-auto", Prompt: "hi", PermissionMode: "auto"}},
+		{"acceptEdits", harness.TurnRequest{TurnID: "t-accept", Prompt: "hi", PermissionMode: "acceptEdits"}},
+		{"default", harness.TurnRequest{TurnID: "t-def", Prompt: "hi", PermissionMode: "default"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runCase(t, tc.req)
+			if _, exists := got.Env["IS_SANDBOX"]; exists {
+				t.Fatalf("expected IS_SANDBOX not set for %s, got %q", tc.name, got.Env["IS_SANDBOX"])
+			}
+		})
+	}
+
+	// 5. Explicit IS_SANDBOX override in ExtraEnv is respected even under bypassPermissions.
+	execReq = runCase(t, harness.TurnRequest{
+		TurnID:         "t-override",
+		Prompt:         "hi",
+		PermissionMode: "bypassPermissions",
+		ExtraEnv:       map[string]string{"IS_SANDBOX": "0"},
+	})
+	if execReq.Env["IS_SANDBOX"] != "0" {
+		t.Fatalf("expected explicit IS_SANDBOX=0 override preserved, got %q", execReq.Env["IS_SANDBOX"])
+	}
+}

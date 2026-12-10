@@ -20,12 +20,14 @@ import {
   useComposerStore,
   useModels,
   useTargetFiles,
+  useTargetSkills,
   useThemeStore,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
   type ModelCatalogEntry,
   type PermissionMode,
+  type SkillEntry,
   type TurnAttachment,
 } from "@ton618/core";
 import {
@@ -50,14 +52,20 @@ import {
   processAttachmentFiles,
 } from "./attachments";
 import {
-  BTW_PREFIX,
-  PLAN_PREFIX,
+  filterSkills,
   filterSlashCommands,
   getActiveMentionToken,
   getActiveSlashToken,
+  hasLeadingBtwToken,
+  hasLeadingPlanToken,
+  prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
+  stripLeadingPlanToken,
+  tokenizeComposerText,
+  type ComposerSubmitMeta,
   type SlashCommandItem,
+  type SlashMenuEntry,
 } from "./composer-logic";
 import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
@@ -72,10 +80,10 @@ export interface ComposerCardProps {
    * there is no thread yet: the input stays empty and edits are ignored.
    */
   draftKey?: string | null;
-  onSubmit: (text: string) => void;
+  onSubmit: (text: string, meta?: ComposerSubmitMeta) => void;
   onCancel?: () => void;
   /** While streaming, Enter / the send arrow call `onSteer ?? onSubmit`. */
-  onSteer?: (text: string) => void;
+  onSteer?: (text: string, meta?: ComposerSubmitMeta) => void;
   /** Ask a side question via `/btw <question>` without interrupting the main turn. */
   onBtw?: (question: string) => void;
   onCompact?: () => void;
@@ -143,7 +151,7 @@ export function ComposerCard({
   docked = false,
   isStreaming = false,
   isSubmitting = false,
-  placeholder = "Ask anything, / for commands, @ for files…",
+  placeholder = "Ask anything, / for commands & skills, @ for files…",
   target,
   cwd,
   harness,
@@ -182,13 +190,17 @@ export function ComposerCard({
   const modelsQuery = useModels();
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const backdropRef = React.useRef<HTMLDivElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const slashMenuRef = React.useRef<HTMLDivElement>(null);
   const dragDepthRef = React.useRef(0);
 
   const [caretPos, setCaretPos] = React.useState(0);
   const [menuIndex, setMenuIndex] = React.useState(0);
   const [menuDismissed, setMenuDismissed] = React.useState(false);
-  const [btwMode, setBtwMode] = React.useState(false);
+  const [scrollTop, setScrollTop] = React.useState(0);
+  const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
+  const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
 
@@ -212,10 +224,50 @@ export function ComposerCard({
     mentionToken?.query,
     { enabled: Boolean(mentionToken && target?.id && effectiveCwd) },
   );
+  const skillsQuery = useTargetSkills(target?.id, effectiveCwd, harness, {
+    enabled: Boolean(target?.id),
+  });
+  const availableSkills = skillsQuery.data ?? [];
+  const knownSkillNames = React.useMemo(
+    () => new Set(availableSkills.map((sk) => sk.name.toLowerCase())),
+    [availableSkills],
+  );
 
-  const filteredSlash = React.useMemo(
-    () => (slashToken ? filterSlashCommands(slashToken.query) : []),
+  const segments = React.useMemo(
+    () => tokenizeComposerText(value, knownSkillNames),
+    [value, knownSkillNames],
+  );
+  const hasHighlightedTokens = React.useMemo(
+    () => segments.some((seg) => seg.kind !== "text"),
+    [segments],
+  );
+
+  const hasPlanText = hasLeadingPlanToken(value);
+  const hasBtwText = hasLeadingBtwToken(value);
+
+  const filteredCommands = React.useMemo(
+    () =>
+      slashToken && slashToken.isAtStart
+        ? filterSlashCommands(slashToken.query)
+        : [],
     [slashToken],
+  );
+  const filteredSkills = React.useMemo(
+    () =>
+      slashToken && !hasBtwText
+        ? filterSkills(availableSkills, slashToken.query)
+        : [],
+    [slashToken, hasBtwText, availableSkills],
+  );
+  const slashEntries = React.useMemo<SlashMenuEntry[]>(
+    () => [
+      ...filteredCommands.map((command) => ({
+        kind: "command" as const,
+        command,
+      })),
+      ...filteredSkills.map((skill) => ({ kind: "skill" as const, skill })),
+    ],
+    [filteredCommands, filteredSkills],
   );
 
   const mentionFiles = React.useMemo(() => {
@@ -223,7 +275,7 @@ export function ComposerCard({
     return (filesQuery.data ?? []).slice(0, 8);
   }, [mentionToken, filesQuery.data]);
 
-  const slashOpen = Boolean(slashToken && filteredSlash.length > 0);
+  const slashOpen = Boolean(slashToken && slashEntries.length > 0);
   const mentionOpen = Boolean(
     mentionToken && (mentionFiles.length > 0 || filesQuery.isLoading),
   );
@@ -233,16 +285,20 @@ export function ComposerCard({
     [attachments],
   );
   const nonImageAttachments = React.useMemo(
-    () => attachments.filter((att) => !(att.kind === "image" && Boolean(att.dataUrl))),
+    () =>
+      attachments.filter(
+        (att) =>
+          !(att.kind === "image" && Boolean(att.dataUrl)) &&
+          att.kind !== "skill",
+      ),
     [attachments],
   );
+  const hasVisibleAttachments =
+    imageAttachments.length > 0 || nonImageAttachments.length > 0;
   const hasUploadAttachments = React.useMemo(
     () => attachments.some((att) => att.kind === "image" || att.kind === "file"),
     [attachments],
   );
-
-  // Active mode chip in the toolbar: btw takes precedence while composing a side question.
-  const activeChip: "btw" | "plan" | null = btwMode ? "btw" : planMode ? "plan" : null;
 
   // ---- Model selection that always respects harness compatibility ----------
   const applyModel = React.useCallback(
@@ -284,31 +340,7 @@ export function ComposerCard({
     if (pick && (pick.key !== modelKey || pick.routeId !== routeId)) applyModel(pick);
   }, [models, harness, modelKey, routeId, favorites, applyModel]);
 
-  // ---- Layout -------------------------------------------------------------
-  // Auto-grow textarea height smoothly; keep single line when empty so placeholder never wraps.
-  React.useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (!value) {
-      el.style.height = "";
-      return;
-    }
-    el.style.height = "auto";
-    const maxPx = 240;
-    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
-  }, [value]);
-
-  React.useEffect(() => {
-    setMenuIndex(0);
-  }, [slashToken?.query, mentionToken?.query]);
-
-  React.useEffect(() => {
-    if (autoFocus) {
-      textareaRef.current?.focus();
-    }
-  }, [autoFocus]);
-
-  const focusInputAt = (pos: number) => {
+  const focusInputAt = React.useCallback((pos: number) => {
     window.requestAnimationFrame(() => {
       const el = textareaRef.current;
       if (!el) return;
@@ -316,6 +348,110 @@ export function ComposerCard({
       el.setSelectionRange(pos, pos);
       setCaretPos(pos);
     });
+  }, []);
+
+  // Keep external Plan Mode triggers (e.g., HomePage pill, Command Palette) in
+  // sync with literal `/plan ` text in the composer without touching drafts on
+  // thread switches.
+  const prevThreadRef = React.useRef(resolvedThreadId);
+  const prevPlanModeRef = React.useRef(planMode);
+  React.useEffect(() => {
+    if (prevThreadRef.current !== resolvedThreadId) {
+      prevThreadRef.current = resolvedThreadId;
+      prevPlanModeRef.current = planMode;
+      return;
+    }
+    const prevPlan = prevPlanModeRef.current;
+    prevPlanModeRef.current = planMode;
+    if (planMode === prevPlan) return;
+    if (planMode && !hasLeadingPlanToken(value)) {
+      const next = prependLeadingPlanToken(value);
+      onChange(next);
+      focusInputAt(next.length);
+    } else if (!planMode && hasLeadingPlanToken(value)) {
+      const next = stripLeadingPlanToken(value);
+      onChange(next);
+      focusInputAt(0);
+    }
+  }, [planMode, resolvedThreadId, value, onChange, focusInputAt]);
+
+  // ---- Layout -------------------------------------------------------------
+  // Auto-grow textarea height smoothly; keep single line when empty so placeholder never wraps.
+  React.useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    if (!value) {
+      el.style.height = "";
+      setScrollTop(0);
+      setScrollbarGutter(0);
+      return;
+    }
+    el.style.height = "auto";
+    const maxPx = 240;
+    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+    const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
+    setScrollbarGutter((prev) => (prev === gutter ? prev : gutter));
+  }, [value]);
+
+  React.useEffect(() => {
+    if (!hasHighlightedTokens && hoveredTokenIndex !== null) {
+      setHoveredTokenIndex(null);
+    }
+  }, [hasHighlightedTokens, hoveredTokenIndex]);
+
+  React.useEffect(() => {
+    setMenuIndex(0);
+  }, [slashToken?.query, mentionToken?.query]);
+
+  React.useEffect(() => {
+    if (!slashOpen) return;
+    const active = slashMenuRef.current?.querySelector<HTMLElement>(
+      `[data-slash-idx="${menuIndex}"]`,
+    );
+    active?.scrollIntoView({ block: "nearest" });
+  }, [slashOpen, menuIndex]);
+
+  React.useEffect(() => {
+    if (autoFocus) {
+      textareaRef.current?.focus();
+    }
+  }, [autoFocus]);
+
+  // Hit-test backdrop token rects on mousemove so hovered pure-text tokens
+  // underline natively even though the transparent textarea sits on top.
+  const handleTextareaMouseMove = (
+    event: React.MouseEvent<HTMLTextAreaElement>,
+  ) => {
+    if (!hasHighlightedTokens || !backdropRef.current) {
+      if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
+      return;
+    }
+    const { clientX, clientY } = event;
+    const nodes = backdropRef.current.querySelectorAll<HTMLElement>(
+      "[data-token-index]",
+    );
+    let hit: number | null = null;
+    for (const node of nodes) {
+      const rects = node.getClientRects();
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (
+          r &&
+          clientX >= r.left &&
+          clientX <= r.right &&
+          clientY >= r.top &&
+          clientY <= r.bottom
+        ) {
+          const parsed = Number(node.dataset.tokenIndex);
+          if (!Number.isNaN(parsed)) hit = parsed;
+          break;
+        }
+      }
+      if (hit !== null) break;
+    }
+    if (hit !== hoveredTokenIndex) {
+      setHoveredTokenIndex(hit);
+    }
   };
 
   // ---- File / Image Attachments -------------------------------------------
@@ -387,30 +523,67 @@ export function ComposerCard({
     textareaRef.current?.focus();
   };
 
-  // ---- Commands & Input ---------------------------------------------------
+  // ---- Commands, Skills & Input -------------------------------------------
+  const syncPlanModeFromText = (nextText: string) => {
+    const nextHasPlan = hasLeadingPlanToken(nextText);
+    if (nextHasPlan !== planMode) {
+      prevPlanModeRef.current = nextHasPlan;
+      onPlanModeChange(nextHasPlan);
+    }
+  };
+
+  const replaceActiveSlashWithText = (tokenText: string) => {
+    const start = slashToken?.start ?? 0;
+    const before = value.slice(0, start);
+    const after = value.slice(caretPos);
+    const needsSpace = after.length === 0 || !/^\s/.test(after);
+    const inserted = needsSpace ? `${tokenText} ` : tokenText;
+    const nextValue = `${before}${inserted}${after}`;
+    onChange(nextValue);
+    syncPlanModeFromText(nextValue);
+    setMenuDismissed(false);
+    focusInputAt(before.length + inserted.length);
+  };
+
   const executeSlash = (cmd: SlashCommandItem) => {
-    onChange("");
     setMenuDismissed(false);
     switch (cmd.id) {
       case "plan":
-        setBtwMode(false);
-        onPlanModeChange(!planMode);
-        break;
+        replaceActiveSlashWithText("/plan");
+        return;
       case "btw":
-        setBtwMode(true);
-        break;
+        replaceActiveSlashWithText("/btw");
+        return;
       case "fast":
+        onChange("");
         onFastModeChange(!fastMode);
-        break;
+        textareaRef.current?.focus();
+        return;
       case "compact":
+        onChange("");
         onCompact?.();
-        break;
+        textareaRef.current?.focus();
+        return;
       case "clear":
-        setBtwMode(false);
+        onChange("");
+        syncPlanModeFromText("");
         onClear?.();
-        break;
+        textareaRef.current?.focus();
+        return;
     }
-    textareaRef.current?.focus();
+  };
+
+  const selectSkill = (skill: SkillEntry) => {
+    setMenuDismissed(false);
+    replaceActiveSlashWithText(`/${skill.name}`);
+  };
+
+  const executeSlashEntry = (entry: SlashMenuEntry) => {
+    if (entry.kind === "command") {
+      executeSlash(entry.command);
+    } else {
+      selectSkill(entry.skill);
+    }
   };
 
   const insertFileMention = (filePath: string) => {
@@ -434,70 +607,56 @@ export function ComposerCard({
   };
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    let next = event.target.value;
-    let caret = event.target.selectionStart ?? next.length;
-
-    const btwPrefix = BTW_PREFIX.exec(next);
-    if (btwPrefix) {
-      next = next.slice(btwPrefix[0].length);
-      caret = Math.max(0, caret - btwPrefix[0].length);
-      if (!btwMode) setBtwMode(true);
-      onChange(next);
-      setMenuDismissed(false);
-      focusInputAt(caret);
-      return;
-    }
-
-    const planPrefix = PLAN_PREFIX.exec(next);
-    if (planPrefix) {
-      next = next.slice(planPrefix[0].length);
-      caret = Math.max(0, caret - planPrefix[0].length);
-      if (btwMode) setBtwMode(false);
-      if (!planMode) onPlanModeChange(true);
-      onChange(next);
-      setMenuDismissed(false);
-      focusInputAt(caret);
-      return;
-    }
-
+    const next = event.target.value;
+    const caret = event.target.selectionStart ?? next.length;
     onChange(next);
+    syncPlanModeFromText(next);
     setCaretPos(caret);
     setMenuDismissed(false);
   };
 
-  const trimmed = value.trim();
-  const canSend = btwMode
-    ? trimmed.length > 0
-    : (trimmed.length > 0 || hasUploadAttachments) && !isSubmitting;
+  const submitAction = React.useMemo(
+    () =>
+      resolveComposerSubmitAction({
+        value,
+        isStreaming,
+        hasAttachments: hasUploadAttachments,
+        availableSkills,
+      }),
+    [value, isStreaming, hasUploadAttachments, availableSkills],
+  );
+
+  const canSend =
+    submitAction.type === "btw"
+      ? true
+      : submitAction.type !== "none" && !isSubmitting;
 
   const triggerPrimaryAction = () => {
-    const action = resolveComposerSubmitAction({
-      value,
-      btwMode,
-      isStreaming,
-      hasAttachments: hasUploadAttachments,
-    });
-
-    switch (action.type) {
+    switch (submitAction.type) {
       case "none":
         return;
       case "slash":
-        executeSlash(action.command);
+        executeSlash(submitAction.command);
         return;
       case "btw":
         onChange("");
-        setBtwMode(false);
         if (onBtw) {
-          onBtw(action.question);
+          onBtw(submitAction.question);
         } else {
           toast.info("Open a thread to ask a /btw side question.");
         }
         return;
       case "steer":
-        (onSteer ?? onSubmit)(action.text);
+        (onSteer ?? onSubmit)(submitAction.text, {
+          planMode: submitAction.planMode,
+          skills: submitAction.skills,
+        });
         return;
       case "submit":
-        onSubmit(action.text);
+        onSubmit(submitAction.text, {
+          planMode: submitAction.planMode,
+          skills: submitAction.skills,
+        });
         return;
     }
   };
@@ -508,40 +667,23 @@ export function ComposerCard({
       return;
     }
 
-    if (
-      event.key === "Backspace" &&
-      event.currentTarget.selectionStart === 0 &&
-      event.currentTarget.selectionEnd === 0
-    ) {
-      if (btwMode) {
-        event.preventDefault();
-        setBtwMode(false);
-        return;
-      }
-      if (planMode) {
-        event.preventDefault();
-        onPlanModeChange(false);
-        return;
-      }
-    }
-
     if (slashOpen) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        setMenuIndex((i) => (i + 1) % filteredSlash.length);
+        setMenuIndex((i) => (i + 1) % slashEntries.length);
         return;
       }
       if (event.key === "ArrowUp") {
         event.preventDefault();
         setMenuIndex(
-          (i) => (i - 1 + filteredSlash.length) % filteredSlash.length,
+          (i) => (i - 1 + slashEntries.length) % slashEntries.length,
         );
         return;
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
-        const item = filteredSlash[menuIndex];
-        if (item) executeSlash(item);
+        const item = slashEntries[menuIndex];
+        if (item) executeSlashEntry(item);
         return;
       }
       if (event.key === "Escape") {
@@ -594,26 +736,21 @@ export function ComposerCard({
     }
   };
 
-  const effectivePlaceholder = btwMode
-    ? "Ask a side question without interrupting…"
-    : isStreaming
-      ? "Steer without interrupting"
-      : planMode
-        ? "Describe what to plan…"
-        : placeholder;
+  const effectivePlaceholder = isStreaming
+    ? "Steer without interrupting"
+    : placeholder;
 
   const primaryControl = resolveComposerPrimaryControl({
     isStreaming,
     value,
-    btwMode,
     hasAttachments: hasUploadAttachments,
   });
 
   return (
     <div
       data-slot="composer-card"
-      data-plan-mode={planMode || undefined}
-      data-btw-mode={btwMode || undefined}
+      data-plan-mode={hasPlanText || undefined}
+      data-btw-mode={hasBtwText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
       onDragEnter={handleDragEnter}
@@ -658,46 +795,113 @@ export function ComposerCard({
         </div>
       )}
 
-      {/* Floating Slash Command Popup */}
+      {/* Floating Slash Commands & Skills Popup */}
       {slashOpen && (
         <div
+          ref={slashMenuRef}
           data-slot="composer-slash-menu"
-          className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover p-1 shadow-[var(--sh-overlay)]"
+          className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-72 overflow-y-auto rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover p-1 shadow-[var(--sh-overlay)]"
         >
-          <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
-            Commands
-          </div>
-          {filteredSlash.map((item, idx) => (
-            <button
-              key={item.id}
-              type="button"
-              onMouseEnter={() => setMenuIndex(idx)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                executeSlash(item);
-              }}
-              className={cn(
-                "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                idx === menuIndex
-                  ? "bg-popover-hover text-foreground"
-                  : "text-foreground/85",
-              )}
-            >
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
-                {item.id === "plan" && <ListTodo className="size-3" />}
-                {item.id === "btw" && <MessageCircleQuestion className="size-3" />}
-                {item.id === "compact" && <Minimize2 className="size-3" />}
-                {item.id === "fast" && <Zap className="size-3" />}
-                {item.id === "clear" && <Trash2 className="size-3" />}
-              </span>
-              <span className="font-mono font-medium text-foreground">
-                {item.command}
-              </span>
-              <span className="truncate text-muted-foreground-2">
-                {item.description}
-              </span>
-            </button>
-          ))}
+          {filteredCommands.length > 0 && (
+            <>
+              <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
+                Commands
+              </div>
+              {filteredCommands.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-slash-idx={idx}
+                  onMouseEnter={() => setMenuIndex(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    executeSlash(item);
+                  }}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
+                    idx === menuIndex
+                      ? "bg-popover-hover text-foreground"
+                      : "text-foreground/85",
+                  )}
+                >
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
+                    {item.id === "plan" && <ListTodo className="size-3" />}
+                    {item.id === "btw" && <MessageCircleQuestion className="size-3" />}
+                    {item.id === "compact" && <Minimize2 className="size-3" />}
+                    {item.id === "fast" && <Zap className="size-3" />}
+                    {item.id === "clear" && <Trash2 className="size-3" />}
+                  </span>
+                  <span
+                    className={cn(
+                      "shrink-0 font-medium",
+                      item.id === "plan"
+                        ? "text-token-plan"
+                        : item.id === "btw"
+                          ? "text-token-btw"
+                          : "font-mono text-foreground",
+                    )}
+                  >
+                    {item.command}
+                  </span>
+                  <span className="truncate text-muted-foreground-2">
+                    {item.description}
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
+
+          {filteredSkills.length > 0 && (
+            <>
+              <div
+                className={cn(
+                  "flex items-center justify-between px-2 py-1 text-micro font-medium text-muted-foreground-2",
+                  filteredCommands.length > 0 &&
+                    "mt-1 border-t-[0.5px] border-border-1 pt-1.5",
+                )}
+              >
+                <span>Skills</span>
+                <span className="tabular-nums opacity-70">
+                  {filteredSkills.length}
+                </span>
+              </div>
+              {filteredSkills.map((skill, skillIdx) => {
+                const idx = filteredCommands.length + skillIdx;
+                return (
+                  <button
+                    key={`${skill.scope}:${skill.name}`}
+                    type="button"
+                    data-slash-idx={idx}
+                    onMouseEnter={() => setMenuIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectSkill(skill);
+                    }}
+                    className={cn(
+                      "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
+                      idx === menuIndex
+                        ? "bg-popover-hover text-foreground"
+                        : "text-foreground/85",
+                    )}
+                  >
+                    <span className="shrink-0 font-medium text-token-skill">
+                      /{skill.name}
+                    </span>
+                    {skill.description && (
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground-2">
+                        {skill.description}
+                      </span>
+                    )}
+                    {skill.scope !== "user" && (
+                      <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
+                        {skill.scope}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </>
+          )}
         </div>
       )}
 
@@ -749,7 +953,7 @@ export function ComposerCard({
       )}
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
-      {attachments.length > 0 && (
+      {hasVisibleAttachments && (
         <div
           data-slot="composer-attachments"
           className="flex flex-col gap-2 px-3.5 pt-3"
@@ -830,22 +1034,65 @@ export function ComposerCard({
         </div>
       )}
 
-      {/* Input row (the Plan / btw mode chip lives in the toolbar, never over the text) */}
-      <div className="relative">
+      {/* Editable textarea with pixel-aligned inline color/underline syntax highlight */}
+      <div className="relative overflow-hidden">
+        {hasHighlightedTokens && (
+          <div
+            ref={backdropRef}
+            aria-hidden="true"
+            data-slot="composer-highlight-backdrop"
+            style={{
+              transform: scrollTop > 0 ? `translateY(${-scrollTop}px)` : undefined,
+              paddingRight:
+                scrollbarGutter > 0 ? `${14 + scrollbarGutter}px` : undefined,
+            }}
+            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] whitespace-pre-wrap break-words text-foreground"
+          >
+            {segments.map((seg, idx) =>
+              seg.kind === "text" ? (
+                <React.Fragment key={idx}>{seg.text}</React.Fragment>
+              ) : (
+                <span
+                  key={idx}
+                  data-token-index={idx}
+                  data-token-kind={seg.kind}
+                  className={cn(
+                    seg.kind === "plan" && "text-token-plan",
+                    seg.kind === "btw" && "text-token-btw",
+                    seg.kind === "skill" && "text-token-skill",
+                    hoveredTokenIndex === idx &&
+                      "underline decoration-[1.5px] underline-offset-[3px]",
+                  )}
+                >
+                  {seg.text}
+                </span>
+              ),
+            )}
+            {value.endsWith("\n") ? "​" : null}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           rows={1}
           value={value}
           onChange={handleInputChange}
           onPaste={handlePaste}
+          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          onMouseMove={handleTextareaMouseMove}
+          onMouseLeave={() => {
+            if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
+          }}
           onSelect={(e) => {
             setCaretPos(e.currentTarget.selectionStart ?? 0);
           }}
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}
           className={cn(
-            "block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
-            !value && "overflow-hidden whitespace-nowrap text-ellipsis",
+            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
+            value ? "whitespace-pre-wrap break-words" : "overflow-hidden whitespace-nowrap text-ellipsis",
+            hasHighlightedTokens &&
+              "[-webkit-text-fill-color:transparent] caret-foreground [&::placeholder]:[-webkit-text-fill-color:var(--muted-foreground-2)]",
           )}
         />
       </div>
@@ -873,17 +1120,6 @@ export function ComposerCard({
               </TooltipTrigger>
               <TooltipContent side="top">Attach images or files</TooltipContent>
             </Tooltip>
-          )}
-
-          {activeChip && (
-            <ComposerModeChip
-              mode={activeChip}
-              onExit={() => {
-                if (activeChip === "btw") setBtwMode(false);
-                else onPlanModeChange(false);
-                textareaRef.current?.focus();
-              }}
-            />
           )}
 
           <MemoHarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
@@ -939,7 +1175,7 @@ export function ComposerCard({
                     disabled={!canSend}
                     onClick={triggerPrimaryAction}
                     aria-label={
-                      btwMode
+                      hasBtwText
                         ? "Ask side question"
                         : isStreaming
                           ? "Send without interrupting"
@@ -960,7 +1196,7 @@ export function ComposerCard({
               <TooltipContent side="top">
                 <span className="inline-flex items-center gap-1">
                   <span>
-                    {btwMode
+                    {hasBtwText
                       ? "Ask side question (/btw)"
                       : isStreaming
                         ? "Steer without interrupting"
@@ -1030,44 +1266,5 @@ export function ComposerCard({
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-/** Toolbar chip for the active composer mode (Plan or /btw). Backspace at the
- * start of the input and the x both leave the mode. */
-function ComposerModeChip({
-  mode,
-  onExit,
-}: {
-  mode: "plan" | "btw";
-  onExit: () => void;
-}): React.JSX.Element {
-  const isBtw = mode === "btw";
-  const exitLabel = isBtw ? "Cancel side question" : "Exit plan mode";
-  return (
-    <span
-      data-slot={isBtw ? "composer-btw-chip" : "composer-plan-chip"}
-      className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-secondary pr-0.5 pl-1.5 text-[11.5px] leading-none font-medium text-foreground",
-        isBtw && "font-mono",
-      )}
-    >
-      {isBtw ? (
-        <MessageCircleQuestion className="size-3 shrink-0 text-muted-foreground-1" />
-      ) : (
-        <ListTodo className="size-3 shrink-0 text-muted-foreground-1" />
-      )}
-      <span className="@max-[300px]/composer:hidden">{isBtw ? "/btw" : "Plan"}</span>
-      <button
-        type="button"
-        aria-label={exitLabel}
-        title={`${exitLabel} (Backspace at start)`}
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={onExit}
-        className="inline-flex size-5 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
-      >
-        <X className="size-2.5" />
-      </button>
-    </span>
   );
 }

@@ -76,6 +76,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
   SSHConfigHost,
+  SkillEntry,
   TargetFileEntry,
   Thread,
   ThreadDetail,
@@ -368,6 +369,26 @@ export function useTargetFile(
       Boolean(targetId && cwd && filePath),
       options?.enabled,
     ),
+  });
+}
+
+export function useTargetSkills(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  harness?: HarnessId,
+  options?: QueryOptionOverrides<
+    SkillEntry[],
+    ReturnType<typeof queryKeys.targets.skills>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: queryKeys.targets.skills(targetId ?? "", cwd, harness),
+    queryFn: ({ signal }) =>
+      api.listTargetSkills(targetId!, cwd, harness, signal),
+    enabled: combineEnabled(Boolean(targetId), options?.enabled),
   });
 }
 

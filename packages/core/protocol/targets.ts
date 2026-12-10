@@ -126,6 +126,17 @@ export interface TargetFileEntry {
   modifiedAt?: string;
 }
 
+export type SkillScope = "project" | "user" | "system";
+
+export interface SkillEntry {
+  name: string;
+  description: string;
+  scope: SkillScope | string;
+  source: string;
+  path: string;
+  argumentHint?: string;
+}
+
 export interface DirEntry {
   path: string;
   name: string;
@@ -367,7 +378,7 @@ export interface TurnUsage {
 
 export interface TurnAttachment {
   id: string;
-  kind: "file" | "image" | "mention";
+  kind: "file" | "image" | "mention" | "skill";
   name: string;
   path?: string;
   mimeType?: string;

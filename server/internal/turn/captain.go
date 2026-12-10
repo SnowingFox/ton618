@@ -109,8 +109,27 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	return strings.TrimSpace(sb.String())
 }
 
-// ResolveCaptainAPIURL returns a reachable TON618_API_URL for the execution target kind.
-func ResolveCaptainAPIURL(serverAPIURL string, targetKind protocol.TargetKind) string {
+// BuildWorkspaceCLIBrief generates a concise (<=10 lines) Ton618 workspace, worktree,
+// and `ton` CLI brief injected into non-Captain threads so any session can manage branches,
+// worktrees, and workspace state without bloating normal coding prompts.
+func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
+	var sb strings.Builder
+
+	sb.WriteString("## Ton618 Workspace CLI\n")
+	sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`$TON618_THREAD_ID`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, apiURL))
+	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
+	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
+	sb.WriteString("- Resources & help: `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
+	sb.WriteString("- If `ton` is not installed, query `$TON618_API_URL/api/fleet/summary` or `$TON618_API_URL/api/threads` via `curl`.\n")
+	if strings.TrimSpace(thread.WorktreePath) != "" {
+		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")
+	}
+
+	return strings.TrimSpace(sb.String())
+}
+
+// ResolveWorkspaceAPIURL returns a reachable TON618_API_URL for the execution target kind.
+func ResolveWorkspaceAPIURL(serverAPIURL string, targetKind protocol.TargetKind) string {
 	base := strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
 	if base == "" {
 		base = "http://127.0.0.1:8618"
@@ -132,6 +151,12 @@ func ResolveCaptainAPIURL(serverAPIURL string, targetKind protocol.TargetKind) s
 		return u.String()
 	}
 	return base
+}
+
+// ResolveCaptainAPIURL returns a reachable TON618_API_URL for the execution target kind.
+// Kept exported for backward compatibility; delegates to ResolveWorkspaceAPIURL.
+func ResolveCaptainAPIURL(serverAPIURL string, targetKind protocol.TargetKind) string {
+	return ResolveWorkspaceAPIURL(serverAPIURL, targetKind)
 }
 
 func collapseCaptainPreview(s string, maxLen int) string {

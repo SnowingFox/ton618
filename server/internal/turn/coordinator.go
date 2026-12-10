@@ -158,8 +158,8 @@ func NewCoordinator(
 	}
 }
 
-// SetCaptainConfig configures the server API URL and live FleetSummary builder used when
-// injecting cross-session supervision context into Captain threads.
+// SetCaptainConfig configures the server API URL (exported to all threads) and live FleetSummary builder
+// used when injecting cross-session supervision context into Captain threads.
 func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetSnapshotProvider) {
 	c.cfgMu.Lock()
 	c.serverAPIURL = strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
@@ -455,7 +455,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
-	extraEnv := make(map[string]string, len(tgtCfg.Env)+2)
+	extraEnv := make(map[string]string, len(tgtCfg.Env)+3)
 	for k, v := range tgtCfg.Env {
 		extraEnv[k] = v
 	}
@@ -463,36 +463,31 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	// Self-awareness env for every thread (who/where am I, how to reach the API); target Env wins for the URL.
 	c.cfgMu.RLock()
 	apiBase := c.serverAPIURL
+	fleetFn := c.fleetProvider
 	c.cfgMu.RUnlock()
-	effectiveAPIURL := extraEnv["TON618_API_URL"]
-	if strings.TrimSpace(effectiveAPIURL) == "" {
-		effectiveAPIURL = ResolveCaptainAPIURL(apiBase, tgtCfg.Kind)
+
+	effectiveAPIURL := strings.TrimSpace(extraEnv["TON618_API_URL"])
+	if effectiveAPIURL == "" {
+		effectiveAPIURL = ResolveWorkspaceAPIURL(apiBase, tgtCfg.Kind)
 	}
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
 	}
-	if !thread.IsCaptain && c.tonProbe.available(ctx, tgtCfg.ID, execTarget) {
-		brief := BuildAgentWorkspaceBrief(thread)
-		if strings.TrimSpace(systemInstructions) != "" {
-			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + brief
-		} else {
-			systemInstructions = brief
-		}
-	}
 
-	// Cross-session supervision injection for Captain threads across all harnesses.
+	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
+	var brief string
 	if thread.IsCaptain {
-		c.cfgMu.RLock()
-		fleetFn := c.fleetProvider
-		c.cfgMu.RUnlock()
-
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {
 			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
 				fleetSnap = snap
 			}
 		}
-		brief := BuildCaptainSystemBrief(thread, fleetSnap, effectiveAPIURL)
+		brief = BuildCaptainSystemBrief(thread, fleetSnap, effectiveAPIURL)
+	} else {
+		brief = BuildWorkspaceCLIBrief(thread, effectiveAPIURL)
+	}
+	if strings.TrimSpace(brief) != "" {
 		if strings.TrimSpace(systemInstructions) != "" {
 			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + brief
 		} else {

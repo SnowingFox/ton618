@@ -437,7 +437,7 @@ function BtwRow({
               !canExpand && "opacity-0",
             )}
           />
-          <span className="shrink-0 rounded-[4px] border-[0.5px] border-border-2 px-1 py-px font-mono text-[10.5px] leading-none text-muted-foreground-1">
+          <span className="shrink-0 text-[12.5px] leading-none font-normal text-token-btw decoration-[1.5px] underline-offset-[3px] hover:underline">
             /btw
           </span>
           <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">

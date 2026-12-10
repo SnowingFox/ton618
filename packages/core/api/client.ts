@@ -52,6 +52,7 @@ import type {
   ProjectOverview,
   SSHConfigHost,
   SSHTargetConfig,
+  SkillEntry,
   TargetFileEntry,
   TargetKind,
   Thread,
@@ -645,6 +646,19 @@ export class Ton618ApiClient {
       query: { cwd, path: filePath },
       signal,
     });
+  }
+
+  async listTargetSkills(
+    id: string,
+    cwd?: string,
+    harness?: HarnessId,
+    signal?: AbortSignal,
+  ): Promise<SkillEntry[]> {
+    const data = await this.request<unknown>(`/api/targets/${enc(id)}/skills`, {
+      query: { cwd, harness },
+      signal,
+    });
+    return asArray<SkillEntry>(data);
   }
 
   getTargetGit(
