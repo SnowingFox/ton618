@@ -71,6 +71,19 @@ func NewNormalizer(
 	}
 }
 
+// setProvider updates the provider name recorded on usage rows (known once the route resolves).
+func (n *Normalizer) setProvider(provider string) {
+	n.mu.Lock()
+	n.provider = provider
+	n.mu.Unlock()
+}
+
+func (n *Normalizer) providerName() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.provider
+}
+
 // Emit persists ev in thread_events (assigning monotonic seq), updates materialized blocks,
 // flushes block boundaries, and broadcasts the event to thread WS subscribers.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
@@ -1132,7 +1145,7 @@ func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) 
 	}
 	u.TurnID = n.turnID
 	u.ThreadID = n.threadID
-	u.Provider = n.provider
+	u.Provider = n.providerName()
 	u.ModelKey = n.modelKey
 
 	n.mu.Lock()
@@ -1154,7 +1167,7 @@ func (n *Normalizer) persistLiveQuota(ctx context.Context, ev *protocol.StreamEv
 	} else {
 		prov := strings.TrimSpace(ev.Provider)
 		if prov == "" {
-			prov = n.provider
+			prov = n.providerName()
 		}
 		if prov == "" {
 			prov = "unknown"

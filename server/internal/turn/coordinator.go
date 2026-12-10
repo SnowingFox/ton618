@@ -115,6 +115,17 @@ type managedTurn struct {
 	// shutdown is set when the server (not the user) is ending the turn, so still-running
 	// subagents are recorded as interrupted/resumable instead of stopped.
 	shutdown atomic.Bool
+	// launched is closed once the async launch has either started the harness (active set)
+	// or given up; steers that arrive during launch wait on it.
+	launched     chan struct{}
+	launchedOnce sync.Once
+}
+
+func (m *managedTurn) markLaunched() {
+	if m.launched == nil {
+		return
+	}
+	m.launchedOnce.Do(func() { close(m.launched) })
 }
 
 // Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
@@ -249,8 +260,8 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 		if m.cancelCtx != nil {
 			m.cancelCtx()
 		}
-		if m.active != nil {
-			_ = m.active.Cancel(ctx)
+		if active := c.harnessTurn(m); active != nil {
+			_ = active.Cancel(ctx)
 		}
 	}
 	for _, m := range turns {
@@ -264,6 +275,12 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 
 // StartTurn validates and launches a new turn on threadID, returning the created TurnRecord immediately
 // while streaming harness events asynchronously.
+//
+// Only fail-fast work runs on the request path: input validation, loading the thread and target,
+// reserving the per-thread slot, persisting the TurnRecord and emitting turn_started. Slow work
+// (worktree setup, route resolution, MCP config, the `ton` CLI probe, the captain fleet snapshot,
+// the harness process start and title generation) runs in launchTurn; its failures end the turn
+// with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, errors.New("message is required")
@@ -278,14 +295,18 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	}
 
 	// Reserve the single active-turn slot atomically before touching external processes.
+	turnCtx, cancelTurn := context.WithCancel(context.Background())
 	placeholder := &managedTurn{
 		threadID:  threadID,
+		cancelCtx: cancelTurn,
 		startedAt: time.Now(),
 		done:      make(chan struct{}),
+		launched:  make(chan struct{}),
 	}
 	c.mu.Lock()
 	if _, exists := c.active[threadID]; exists {
 		c.mu.Unlock()
+		cancelTurn()
 		return protocol.TurnRecord{}, ErrTurnAlreadyActive
 	}
 	c.active[threadID] = placeholder
@@ -294,12 +315,8 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	releaseOnErr := true
 	defer func() {
 		if releaseOnErr {
-			c.mu.Lock()
-			if c.active[threadID] == placeholder {
-				delete(c.active, threadID)
-			}
-			c.mu.Unlock()
-			close(placeholder.done)
+			cancelTurn()
+			c.releaseSlot(placeholder)
 		}
 	}()
 
@@ -340,7 +357,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	}
 	shouldAutoTitle := !thread.IsCaptain && (thread.TitleSource == "" || thread.TitleSource == "default") && (thread.Title == "" || thread.Title == "New Thread")
 
-	// Resolve ExecutionTarget + NodeRuntime.
+	// Resolve ExecutionTarget + NodeRuntime (in-memory / one DB read; fails fast when offline).
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("load execution target %s: %w", thread.TargetID, err)
@@ -353,31 +370,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
 	}
-
-	// Resolve optional project instructions and effective working directory / worktree.
-	var systemInstructions string
-	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
-	if effectiveCwd == "" {
-		effectiveCwd = strings.TrimSpace(thread.Cwd)
-	}
-	if thread.ProjectID != "" {
-		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
-			systemInstructions = proj.Instructions
-			if effectiveCwd == "" {
-				effectiveCwd = strings.TrimSpace(proj.Cwd)
-			}
-			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
-			if thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
-				if wt, wtErr := execTarget.EnsureWorktree(ctx, proj.Cwd, thread.Branch); wtErr == nil && wt != "" {
-					thread.WorktreePath = wt
-					effectiveCwd = wt
-					threadDirty = true
-				}
-			}
-		}
-	}
-	if effectiveCwd == "" {
-		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+	runner := c.registry.GetOrDefault(thread.Harness)
+	if runner == nil {
+		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
 	}
 
 	thread.Status = protocol.ThreadStatusRunning
@@ -388,20 +383,6 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	} else {
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusRunning)
 	}
-
-	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
-	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
-	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
-		c.cfgMu.RLock()
-		relayFn := c.relayResolver
-		c.cfgMu.RUnlock()
-		if relayFn != nil {
-			if relayURL := strings.TrimSpace(relayFn(ctx, tgtCfg.Kind)); relayURL != "" {
-				routeInfo.Meta.BaseURL = relayURL
-			}
-		}
-	}
-	mcpServers, _ := c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
 
 	// Persist TurnRecord.
 	turnRecord, err := c.store.CreateTurn(ctx, protocol.TurnRecord{
@@ -422,13 +403,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, fmt.Errorf("create turn record: %w", err)
 	}
 
-	providerName := routeInfo.Meta.Provider
-	if providerName == "" {
-		providerName = string(thread.Harness)
-	}
-	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, providerName)
+	// The provider name is refined from the resolved route before the harness emits usage.
+	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, string(thread.Harness))
+	c.mu.Lock()
 	placeholder.turnID = turnRecord.ID
 	placeholder.normalizer = norm
+	c.mu.Unlock()
 
 	fastMode := thread.FastMode
 	planMode := thread.PlanMode
@@ -445,6 +425,140 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		StartedAt:   turnRecord.StartedAt,
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)
+
+	releaseOnErr = false
+	go c.launchTurn(turnCtx, turnLaunch{
+		m:               placeholder,
+		thread:          thread,
+		turnRecord:      turnRecord,
+		input:           input,
+		tgtCfg:          tgtCfg,
+		execTarget:      execTarget,
+		runner:          runner,
+		norm:            norm,
+		shouldAutoTitle: shouldAutoTitle,
+	})
+
+	return turnRecord, nil
+}
+
+// turnLaunch carries what StartTurn resolved synchronously into the async launch.
+type turnLaunch struct {
+	m               *managedTurn
+	thread          protocol.Thread
+	turnRecord      protocol.TurnRecord
+	input           StartTurnInput
+	tgtCfg          protocol.ExecutionTarget
+	execTarget      target.ExecutionTarget
+	runner          harness.Runner
+	norm            *Normalizer
+	shouldAutoTitle bool
+}
+
+// releaseSlot frees the thread's active-turn slot held by m (no-op if another turn owns it).
+func (c *Coordinator) releaseSlot(m *managedTurn) {
+	c.mu.Lock()
+	if c.active[m.threadID] == m {
+		delete(c.active, m.threadID)
+	}
+	c.mu.Unlock()
+	m.markLaunched()
+	close(m.done)
+}
+
+// failLaunch ends a turn whose async launch failed or was cancelled before the harness started:
+// it records the terminal status, emits turn_failed / turn_cancelled and releases the slot.
+func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
+	ctx := context.Background()
+	l.m.cancelCtx()
+	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	durMS := time.Since(l.m.startedAt).Milliseconds()
+	if code == "" {
+		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
+		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
+			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: "cancelled", CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
+	} else {
+		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusFailed, code, launchErr.Error(), &durMS)
+		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
+			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
+		})
+		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
+	}
+	c.releaseSlot(l.m)
+	c.broadcastThreadSnapshot(ctx, l.thread.ID)
+	c.cfgMu.RLock()
+	onFin := c.onTurnFinished
+	c.cfgMu.RUnlock()
+	if onFin != nil {
+		onFin(l.thread.ID)
+	}
+}
+
+// launchTurn performs the slow part of starting a turn off the request path, then starts the
+// harness and hands the live turn to finishTurn.
+func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.failLaunch(l, "start_turn_failed", fmt.Errorf("start turn panicked: %v", r))
+		}
+	}()
+	ctx := turnCtx
+	thread, tgtCfg, execTarget, input := l.thread, l.tgtCfg, l.execTarget, l.input
+
+	// Resolve optional project instructions and effective working directory / worktree.
+	var systemInstructions string
+	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(thread.Cwd)
+	}
+	if thread.ProjectID != "" {
+		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
+			systemInstructions = proj.Instructions
+			if effectiveCwd == "" {
+				effectiveCwd = strings.TrimSpace(proj.Cwd)
+			}
+			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
+			if thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
+				if wt, wtErr := execTarget.EnsureWorktree(ctx, proj.Cwd, thread.Branch); wtErr == nil && wt != "" {
+					thread.WorktreePath = wt
+					effectiveCwd = wt
+					if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && latest.WorktreePath == "" {
+						latest.WorktreePath = wt
+						if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
+							thread = updated
+						}
+						c.broadcastThreadSnapshot(ctx, thread.ID)
+					}
+				}
+			}
+		}
+	}
+	if effectiveCwd == "" {
+		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+	}
+	if ctx.Err() != nil {
+		c.failLaunch(l, "", nil)
+		return
+	}
+
+	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
+	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
+		c.cfgMu.RLock()
+		relayFn := c.relayResolver
+		c.cfgMu.RUnlock()
+		if relayFn != nil {
+			if relayURL := strings.TrimSpace(relayFn(ctx, tgtCfg.Kind)); relayURL != "" {
+				routeInfo.Meta.BaseURL = relayURL
+			}
+		}
+	}
+	if routeInfo.Meta.Provider != "" {
+		l.norm.setProvider(routeInfo.Meta.Provider)
+	}
+	mcpServers, _ := c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
 
 	mode := "normal"
 	if thread.PlanMode {
@@ -495,17 +609,10 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		}
 	}
 
-	turnCtx, cancelTurn := context.WithCancel(context.Background())
-	placeholder.cancelCtx = cancelTurn
-
-	runner := c.registry.GetOrDefault(thread.Harness)
-	if runner == nil {
-		cancelTurn()
-		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
-	}
-
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
 	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
+	turnRecord := l.turnRecord
+	norm := l.norm
 
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -529,7 +636,11 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		ExtraEnv:           extraEnv,
 	}
 
-	active, err := runner.StartTurn(turnCtx, execTarget, turnReq, harness.Callbacks{
+	if ctx.Err() != nil {
+		c.failLaunch(l, "", nil)
+		return
+	}
+	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, harness.Callbacks{
 		OnEvent: func(ev protocol.StreamEvent) {
 			_, _ = norm.Emit(context.Background(), ev)
 		},
@@ -550,32 +661,28 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		},
 	})
 	if err != nil {
-		cancelTurn()
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, "start_turn_failed", err.Error(), nil)
-		_, _ = norm.Emit(ctx, protocol.StreamEvent{
-			Type:        "turn_failed",
-			TurnID:      turnRecord.ID,
-			Code:        "start_turn_failed",
-			Message:     err.Error(),
-			CompletedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		})
-		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
-		c.broadcastThreadSnapshot(ctx, thread.ID)
-		return protocol.TurnRecord{}, fmt.Errorf("start harness turn: %w", err)
+		if ctx.Err() != nil {
+			c.failLaunch(l, "", nil)
+			return
+		}
+		c.failLaunch(l, "start_turn_failed", fmt.Errorf("start harness turn: %w", err))
+		return
 	}
 
 	c.mu.Lock()
-	placeholder.active = active
+	l.m.active = active
 	c.mu.Unlock()
+	l.m.markLaunched()
+	if ctx.Err() != nil {
+		// Cancelled while the process was starting: stop it; finishTurn records the outcome.
+		_ = active.Cancel(context.Background())
+	}
 
-	if shouldAutoTitle && strings.TrimSpace(input.Message) != "" {
+	if l.shouldAutoTitle && strings.TrimSpace(input.Message) != "" {
 		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
 	}
 
-	releaseOnErr = false
-	go c.finishTurn(placeholder, thread, turnRecord, execTarget, effectiveCwd, turnReq)
-
-	return turnRecord, nil
+	c.finishTurn(l.m, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
 
 // SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
@@ -588,10 +695,12 @@ type SendResult struct {
 // SendOrSteer starts a turn, or, when a live turn on the thread can still accept input (e.g. a
 // Claude Code session waiting on background subagents after an intermediate `result`), delivers
 // the message to it as a steer instead of failing with ErrTurnAlreadyActive. Steering never
-// changes the thread's plan mode or other settings. ErrTurnAlreadyActive is returned only when
-// the active turn cannot take input (still starting, or its input stream has closed).
+// changes the thread's plan mode or other settings. A turn that is still launching (worktree,
+// process start) is waited for briefly so the message steers it once it is live.
+// ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
+// stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
-	if c.canSteer(threadID) {
+	if c.canSteer(ctx, threadID) {
 		receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
 		if err == nil {
 			return SendResult{Steer: &receipt}, nil
@@ -611,18 +720,55 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 	return SendResult{Turn: &rec}, nil
 }
 
-// canSteer reports whether threadID has a live harness turn that accepts steering input.
-func (c *Coordinator) canSteer(threadID string) bool {
+// harnessTurn reads m.active under the coordinator lock (it is set by the async launch).
+func (c *Coordinator) harnessTurn(m *managedTurn) harness.ActiveTurn {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return m.active
+}
+
+// launchWait bounds how long a send waits for a launching turn to start its harness.
+const launchWait = 30 * time.Second
+
+// liveTurn returns the thread's managed turn and its harness turn, waiting for an in-progress
+// launch to finish (up to launchWait). active is nil when there is no turn or it never started.
+func (c *Coordinator) liveTurn(ctx context.Context, threadID string) (*managedTurn, harness.ActiveTurn) {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
+	var active harness.ActiveTurn
+	if ok {
+		active = m.active
+	}
 	c.mu.RUnlock()
-	if !ok || m.active == nil {
+	if !ok {
+		return nil, nil
+	}
+	if active == nil && m.launched != nil {
+		timer := time.NewTimer(launchWait)
+		select {
+		case <-m.launched:
+		case <-m.done:
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+		c.mu.RLock()
+		active = m.active
+		c.mu.RUnlock()
+	}
+	return m, active
+}
+
+// canSteer reports whether threadID has a live harness turn that accepts steering input.
+func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
+	_, active := c.liveTurn(ctx, threadID)
+	if active == nil {
 		return false
 	}
-	if _, ok := m.active.(harness.SteerableTurn); !ok {
+	if _, ok := active.(harness.SteerableTurn); !ok {
 		return false
 	}
-	if in, ok := m.active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
+	if in, ok := active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
 		return false
 	}
 	return true
@@ -659,7 +805,7 @@ func (c *Coordinator) finishTurn(
 		}
 	}()
 
-	outcome, waitErr := m.active.Wait()
+	outcome, waitErr := c.harnessTurn(m).Wait()
 	if outcome == nil {
 		outcome = &harness.TurnOutcome{}
 		if waitErr != nil {
@@ -897,13 +1043,18 @@ func (c *Coordinator) restoreRunningThreadStatus(ctx context.Context, threadID s
 func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
+	var active harness.ActiveTurn
+	if ok {
+		active = m.active
+	}
 	c.mu.RUnlock()
 	if !ok {
 		return c.reconcileStuckThread(ctx, threadID)
 	}
+	// A turn still launching observes the cancelled context and ends with turn_cancelled.
 	m.cancelCtx()
-	if m.active != nil {
-		return m.active.Cancel(ctx)
+	if active != nil {
+		return active.Cancel(ctx)
 	}
 	return nil
 }
@@ -1030,8 +1181,8 @@ func (c *Coordinator) StopTask(ctx context.Context, threadID, taskID string) err
 	c.mu.RUnlock()
 
 	if hasActive && m != nil {
-		if m.active != nil {
-			if stopper, ok := m.active.(harness.TaskStopper); ok {
+		if active := c.harnessTurn(m); active != nil {
+			if stopper, ok := active.(harness.TaskStopper); ok {
 				_ = stopper.StopTask(ctx, taskID)
 			}
 		}
@@ -1131,15 +1282,13 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	if err := harness.ValidateAttachments(attachments); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
-	c.mu.RLock()
-	m, ok := c.active[threadID]
-	c.mu.RUnlock()
-	if !ok || m.active == nil {
+	m, active := c.liveTurn(ctx, threadID)
+	if active == nil {
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
 
 	steerID := uuid.NewString()
-	if steerable, ok := m.active.(harness.SteerableTurn); ok {
+	if steerable, ok := active.(harness.SteerableTurn); ok {
 		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
 			SteerID:     steerID,
 			Text:        trimmed,
@@ -1166,7 +1315,7 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 		}, nil
 	}
 
-	if err := m.active.Steer(ctx, trimmed); err != nil {
+	if err := active.Steer(ctx, trimmed); err != nil {
 		if isClosedInputErr(err) {
 			return protocol.SteerReceipt{}, ErrNoActiveTurn
 		}
@@ -1197,13 +1346,11 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 	if steerID == "" {
 		return harness.ErrSteerNotFound
 	}
-	c.mu.RLock()
-	m, ok := c.active[threadID]
-	c.mu.RUnlock()
-	if !ok || m.active == nil {
+	m, active := c.liveTurn(ctx, threadID)
+	if active == nil {
 		return ErrNoActiveTurn
 	}
-	steerable, ok := m.active.(harness.SteerableTurn)
+	steerable, ok := active.(harness.SteerableTurn)
 	if !ok {
 		return harness.ErrSteerAlreadyDelivered
 	}
