@@ -730,8 +730,6 @@ export const TurnView = React.memo(function TurnView({
                   threadId={threadId}
                   tasks={seg.subagentTasks}
                   toolCallsByTaskId={partition.subagentToolCalls}
-                  turnHarness={turn.harness}
-                  turnModel={turn.modelKey}
                   childrenByParent={partition.subagentChildren}
                   turnSettledAbnormally={settledAbnormally}
                 />
