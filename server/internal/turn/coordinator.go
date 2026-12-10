@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -111,6 +112,9 @@ type managedTurn struct {
 	normalizer *Normalizer
 	startedAt  time.Time
 	done       chan struct{}
+	// shutdown is set when the server (not the user) is ending the turn, so still-running
+	// subagents are recorded as interrupted/resumable instead of stopped.
+	shutdown atomic.Bool
 }
 
 // Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
@@ -240,7 +244,10 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 	c.mu.RUnlock()
 
 	for _, m := range turns {
-		m.cancelCtx()
+		m.shutdown.Store(true)
+		if m.cancelCtx != nil {
+			m.cancelCtx()
+		}
 		if m.active != nil {
 			_ = m.active.Cancel(ctx)
 		}
@@ -527,6 +534,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
 			return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
 		},
+		LookupTask: func(id, title string) *protocol.BackgroundTask {
+			return c.lookupThreadTask(context.Background(), thread.ID, id, title)
+		},
+		UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
+			c.updatePriorTask(context.Background(), thread.ID, task, ev)
+		},
 	})
 	if err != nil {
 		cancelTurn()
@@ -662,7 +675,11 @@ func (c *Coordinator) finishTurn(
 
 	switch {
 	case outcome.Cancelled:
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		if m.shutdown.Load() {
+			m.normalizer.InterruptOpenTasks(ctx)
+		} else {
+			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		}
 		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, "", "", &durMS)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
@@ -673,7 +690,7 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
 	case outcome.ErrorMessage != "":
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		m.normalizer.InterruptOpenTasks(ctx)
 		errCode := outcome.ErrorCode
 		if errCode == "" {
 			errCode = "turn_failed"
@@ -713,9 +730,9 @@ func (c *Coordinator) finishTurn(
 			hasProposedPlan = c.maybeCaptureImplicitPlan(ctx, m.normalizer, turnRecord.Harness, outcome)
 		}
 
-		// Finalize any tasks belonging to this turn that never received an explicit task_completed
-		// (the harness process for claude-code exits when the turn completes, so no live tasks remain).
-		m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+		// Tasks still running when the harness process exited never finished: mark them interrupted
+		// (resumable when Claude gave the subagent an agent id) rather than silently stopped.
+		m.normalizer.InterruptOpenTasks(ctx)
 
 		finalUsage := outcome.Usage
 		if finalUsage == nil {

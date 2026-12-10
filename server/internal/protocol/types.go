@@ -218,6 +218,8 @@ type BackgroundTask struct {
 	// (server restart, process exit) rather than being stopped by the user.
 	Interrupted bool   `json:"interrupted,omitempty"`
 	ResumedFrom string `json:"resumedFrom,omitempty"`
+	// ParentTaskID links a nested subagent (launched by another subagent) to its parent task.
+	ParentTaskID string `json:"parentTaskId,omitempty"`
 }
 
 // SubagentMessage is one message exchanged between a parent agent and a subagent

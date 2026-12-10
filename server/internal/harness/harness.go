@@ -106,6 +106,22 @@ type Callbacks struct {
 	OnApproval  func(ctx context.Context, req ApprovalRequest) (decision string, err error)
 	OnQuestion  func(ctx context.Context, req QuestionRequest) (answers map[string][]string, skipped bool, err error)
 	OnSessionID func(sessionID string)
+	// LookupTask finds a task recorded earlier in the thread (previous turns) by task id, native
+	// agent id or tool call id, falling back to the most recent subagent with exactly that title
+	// (older rows never stored the native id). Used when a resumed Claude session replays
+	// notifications for tasks the current turn never saw. Returns nil when unknown.
+	LookupTask func(id, title string) *protocol.BackgroundTask
+	// UpdatePriorTask persists an update to a task block that belongs to an earlier turn
+	// (identified by task.ID / task.TurnID) and broadcasts it. ev carries the task_* event.
+	UpdatePriorTask func(task protocol.BackgroundTask, ev protocol.StreamEvent)
+}
+
+func (c Callbacks) lookupTask(id, title string) *protocol.BackgroundTask {
+	id, title = strings.TrimSpace(id), strings.TrimSpace(title)
+	if c.LookupTask == nil || (id == "" && title == "") {
+		return nil
+	}
+	return c.LookupTask(id, title)
 }
 
 func (c Callbacks) emit(ev protocol.StreamEvent) {
