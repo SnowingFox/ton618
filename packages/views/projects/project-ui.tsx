@@ -99,6 +99,15 @@ export function useLaunchProjectThread(onAfterNavigate?: () => void) {
   );
 }
 
+export function stripMarkdownInline(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function projectInitial(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return "P";
@@ -255,7 +264,7 @@ export function ProjectMonogram({
       data-slot="project-monogram"
       style={customStyle}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center border border-border-1 bg-secondary/80 font-semibold tracking-tight text-muted-foreground-1 select-none",
+        "inline-flex shrink-0 items-center justify-center border-[0.5px] border-border-1 bg-secondary/80 font-semibold tracking-tight text-muted-foreground-1 select-none",
         MONOGRAM_SIZES[size],
         className,
       )}

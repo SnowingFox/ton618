@@ -164,7 +164,7 @@ function ProjectCard({
           onOpen();
         }
       }}
-      className="group/project-card relative flex cursor-pointer flex-col justify-between gap-3 rounded-xl border border-border-1 bg-card p-4 text-left shadow-card transition-all outline-none hover:border-border-2 hover:bg-card/90 focus-visible:ring-2 focus-visible:ring-ring/40"
+      className="group/project-card relative flex cursor-pointer flex-col justify-between gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 text-left shadow-card transition-colors outline-none hover:bg-card-hover focus-visible:ring-2 focus-visible:ring-ring/25"
     >
       {/* Top row: Monogram + Title + Description */}
       <div className="flex items-start gap-3">
@@ -372,7 +372,7 @@ export function ProjectsPage(): React.JSX.Element {
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search all projects..."
                 aria-label="Search all projects"
-                className="h-9 w-full rounded-lg border border-border-1 bg-card pr-8 pl-9 text-caption text-foreground shadow-plate transition-colors outline-none placeholder:text-muted-foreground-3 focus:border-border-2 focus:ring-2 focus:ring-ring/20"
+                className="h-9 w-full rounded-lg border-[0.5px] border-border-2 bg-card pr-8 pl-9 text-caption text-foreground shadow-plate transition-colors outline-none placeholder:text-muted-foreground-3 focus:border-ring focus:ring-2 focus:ring-ring/20"
               />
               {search && (
                 <button

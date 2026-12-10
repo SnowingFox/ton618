@@ -12,7 +12,7 @@ const buttonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary/90",
         outline:
-          "border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover aria-expanded:bg-button-hover",
+          "border-[0.5px] border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover aria-expanded:bg-button-hover",
         brand:
           "border-brand bg-brand text-brand-foreground hover:bg-brand/90 active:bg-brand/85 aria-expanded:bg-brand/90",
         brandSubtle:
@@ -23,6 +23,8 @@ const buttonVariants = cva(
           "text-foreground hover:bg-secondary aria-expanded:bg-secondary",
         destructive:
           "bg-destructive-soft text-destructive hover:bg-destructive-soft-hover focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
+        destructiveGhost:
+          "bg-transparent text-destructive hover:bg-destructive-soft focus-visible:border-destructive/40 focus-visible:ring-destructive/20",
         link: "text-primary-ink underline-offset-4 hover:underline",
       },
       size: {

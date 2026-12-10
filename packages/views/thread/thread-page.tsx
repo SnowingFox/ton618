@@ -1061,8 +1061,8 @@ export function ThreadPage(): React.JSX.Element {
                   "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption transition-colors outline-none",
                   hasSecondaryTabs
                     ? isThreadTabActive
-                      ? "border border-border-1 bg-card font-medium text-foreground shadow-plate"
-                      : "border border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
+                      ? "border-[0.5px] border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-[0.5px] border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
                     : "hover:bg-secondary",
                 )}
               >
@@ -1115,7 +1115,7 @@ export function ThreadPage(): React.JSX.Element {
                     }
                   }}
                   className={cn(
-                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingFilesTab
                       ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
@@ -1182,7 +1182,7 @@ export function ThreadPage(): React.JSX.Element {
                         }
                       }}
                       className={cn(
-                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                         isActive
                           ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
                           : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
@@ -1242,7 +1242,7 @@ export function ThreadPage(): React.JSX.Element {
                     }
                   }}
                   className={cn(
-                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
                     showingChangesTab
                       ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
                       : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
@@ -1339,6 +1339,7 @@ export function ThreadPage(): React.JSX.Element {
             cwd={effectiveCwd}
             focusFilterNonce={workspace.focusFilesFilterNonce}
             onOpenFileTab={(path) => openFileTab(threadId, path)}
+            onReferenceInChat={handleReferenceInChat}
           />
         ) : showingFileTab && threadId ? (
           <WorkspaceFileTabView

@@ -371,15 +371,15 @@ function FileDiffCard({
       data-slot="review-file-card"
       data-file-path={item.path}
       className={cn(
-        "overflow-hidden rounded-lg border bg-card transition-colors",
+        "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card shadow-card transition-colors",
         highlighted
           ? "border-ring/50 ring-1 ring-ring/20"
-          : "border-border-1",
+          : "border-card-hairline",
         reviewed && "opacity-75",
       )}
     >
       {/* Sticky file header */}
-      <div className="sticky top-0 z-[2] flex h-9 items-center justify-between gap-2 border-b border-border-1/80 bg-card/95 px-2.5 backdrop-blur-xs">
+      <div className="sticky top-0 z-[2] flex h-9 items-center justify-between gap-2 border-b-[0.5px] border-border-1 bg-card/95 px-2.5 backdrop-blur-xs">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -848,8 +848,8 @@ export function GitDiffDrawer({
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Optional jump rail */}
           {showFileRail && visibleItems.length > 1 && (
-            <div className="flex w-56 shrink-0 flex-col border-r border-border-1 bg-section/30">
-              <div className="flex items-center justify-between border-b border-border-1 px-3 py-2 text-[11px] font-medium text-muted-foreground-2">
+            <div className="flex w-56 shrink-0 flex-col border-r-[0.5px] border-border-1">
+              <div className="flex items-center justify-between border-b-[0.5px] border-border-1 px-3 py-2 text-[11px] font-medium text-muted-foreground-2">
                 <span>Files ({visibleItems.length})</span>
                 <span className="tabular-nums text-muted-foreground-3">
                   {reviewedCount}/{visibleItems.length}

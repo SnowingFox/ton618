@@ -17,7 +17,6 @@ import {
   Search,
   Server,
   Settings,
-  Trash2,
 } from "lucide-react";
 import {
   useDeleteProject,
@@ -38,11 +37,19 @@ import {
   Badge,
   Button,
   CodeBlock,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DotGridLoader,
   HarnessLogo,
   Input,
-  Label,
   Markdown,
+  SettingsCard,
+  SettingsRow,
+  SettingsSection,
   Skeleton,
   Tabs,
   TabsContent,
@@ -74,6 +81,7 @@ import {
   detectCodeLanguage,
   formatCompactAge,
   formatFileSize,
+  stripMarkdownInline,
   useLaunchProjectThread,
   usePinnedProjects,
 } from "./project-ui";
@@ -125,7 +133,7 @@ function CommitRow({ commit }: { commit: ProjectCommit }): React.JSX.Element {
         type="button"
         onClick={handleCopyHash}
         title={`Copy full commit SHA (${commit.hash})`}
-        className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-1 bg-section/60 px-2 font-mono text-[11px] text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+        className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-1 px-2 font-mono text-[11px] text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
       >
         <span>{commit.shortHash}</span>
         {copied ? (
@@ -239,10 +247,103 @@ function ProjectFilesTab({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
-      {/* Left file list */}
-      <div className="flex max-h-[600px] flex-col overflow-hidden rounded-xl border border-border-1 bg-card">
-        <div className="border-b border-border-1 p-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
+      {/* Left file preview */}
+      <div className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+        <div className="flex h-10 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <FileText className="size-3.5 shrink-0 text-muted-foreground-3" />
+            <span className="truncate font-mono text-caption text-foreground">
+              {selectedPath ?? "Select a file"}
+            </span>
+            {fileData && (
+              <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+                {formatFileSize(fileData.size)}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {isMarkdown && fileData && !fileData.binary && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setShowRawMarkdown((v) => !v)}
+              >
+                {showRawMarkdown ? "Preview" : "Raw"}
+              </Button>
+            )}
+            {fileData && !fileData.binary && fileData.content && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={handleCopyContent}
+              >
+                {copied ? (
+                  <Check className="size-3 text-success" />
+                ) : (
+                  <Copy className="size-3" />
+                )}
+                <span>{copied ? "Copied" : "Copy"}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="min-h-[360px] max-h-[600px] overflow-auto">
+          {!selectedPath ? (
+            <div className="flex h-full items-center justify-center p-8 text-caption text-muted-foreground-3">
+              Choose a file on the right to inspect its contents.
+            </div>
+          ) : fileQuery.isLoading ? (
+            <div className="flex flex-col gap-2 p-5">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+            </div>
+          ) : fileQuery.error ? (
+            <div className="p-6 text-caption text-destructive">
+              {fileQuery.error.message}
+            </div>
+          ) : fileData?.binary ? (
+            <div className="p-8 text-center text-caption text-muted-foreground-2">
+              Binary file ({formatFileSize(fileData.size)}) — preview unavailable.
+            </div>
+          ) : fileData ? (
+            <div className="flex flex-col">
+              {fileData.truncated && (
+                <div className="border-b-[0.5px] border-border-1 px-4 py-1.5 text-micro text-muted-foreground-2">
+                  Showing first 256 KB of {formatFileSize(fileData.size)}.
+                </div>
+              )}
+              {isMarkdown && !showRawMarkdown ? (
+                <div className="px-6 py-5">
+                  <Markdown
+                    mode="full"
+                    onUrlClick={(url) => void platform.openExternal(url)}
+                  >
+                    {fileData.content}
+                  </Markdown>
+                </div>
+              ) : (
+                <div className="p-3">
+                  <CodeBlock
+                    code={fileData.content}
+                    language={language}
+                    mode="full"
+                    className="my-0"
+                  />
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Right file list */}
+      <div className="flex max-h-[600px] flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+        <div className="border-b-[0.5px] border-border-1 p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-muted-foreground-3" />
             <input
@@ -250,7 +351,7 @@ function ProjectFilesTab({
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter files..."
-              className="h-7 w-full rounded-md border border-border-1 bg-background pr-2 pl-7 text-micro text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-border-2"
+              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg pr-2 pl-7 text-micro text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-ring"
             />
           </div>
         </div>
@@ -294,98 +395,6 @@ function ProjectFilesTab({
           )}
         </div>
       </div>
-
-      {/* Right file preview */}
-      <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border-1 bg-card">
-        <div className="flex items-center justify-between gap-2 border-b border-border-1 bg-section/50 px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <FileText className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span className="truncate font-mono text-caption text-foreground">
-              {selectedPath ?? "Select a file"}
-            </span>
-            {fileData && (
-              <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
-                {formatFileSize(fileData.size)}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {isMarkdown && fileData && !fileData.binary && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => setShowRawMarkdown((v) => !v)}
-              >
-                {showRawMarkdown ? "Preview" : "Raw"}
-              </Button>
-            )}
-            {fileData && !fileData.binary && fileData.content && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={handleCopyContent}
-              >
-                {copied ? (
-                  <Check className="size-3 text-success" />
-                ) : (
-                  <Copy className="size-3" />
-                )}
-                <span>{copied ? "Copied" : "Copy"}</span>
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="min-h-[360px] max-h-[600px] overflow-auto">
-          {!selectedPath ? (
-            <div className="flex h-full items-center justify-center p-8 text-caption text-muted-foreground-3">
-              Choose a file on the left to inspect its contents.
-            </div>
-          ) : fileQuery.isLoading ? (
-            <div className="flex flex-col gap-2 p-5">
-              <Skeleton className="h-4 w-3/4" />
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-5/6" />
-            </div>
-          ) : fileQuery.error ? (
-            <div className="p-6 text-caption text-destructive">
-              {fileQuery.error.message}
-            </div>
-          ) : fileData?.binary ? (
-            <div className="p-8 text-center text-caption text-muted-foreground-2">
-              Binary file ({formatFileSize(fileData.size)}) — preview unavailable.
-            </div>
-          ) : fileData ? (
-            <div className="flex flex-col">
-              {fileData.truncated && (
-                <div className="border-b border-border-1 bg-section/40 px-4 py-1.5 text-micro text-muted-foreground-2">
-                  Showing first 256 KB of {formatFileSize(fileData.size)}.
-                </div>
-              )}
-              {isMarkdown && !showRawMarkdown ? (
-                <div className="px-6 py-5">
-                  <Markdown
-                    mode="full"
-                    onUrlClick={(url) => void platform.openExternal(url)}
-                  >
-                    {fileData.content}
-                  </Markdown>
-                </div>
-              ) : (
-                <div className="p-3">
-                  <CodeBlock
-                    code={fileData.content}
-                    language={language}
-                    mode="full"
-                  />
-                </div>
-              )}
-            </div>
-          ) : null}
-        </div>
-      </div>
     </div>
   );
 }
@@ -423,6 +432,7 @@ function ProjectSettingsTab({
     project.instructions ?? "",
   );
   const [color, setColor] = React.useState(project.color ?? "");
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
 
   React.useEffect(() => {
     setName(project.name);
@@ -463,6 +473,7 @@ function ProjectSettingsTab({
   const handleDelete = () => {
     deleteProject.mutate(project.id, {
       onSuccess: () => {
+        setConfirmDeleteOpen(false);
         toast.success(`Deleted project "${project.name}"`);
         onDeleted();
       },
@@ -471,140 +482,212 @@ function ProjectSettingsTab({
   };
 
   return (
-    <form onSubmit={handleSave} className="flex flex-col gap-5">
-      <div className="flex flex-col gap-4 rounded-xl border border-border-1 bg-card p-5">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="proj-name">Name</Label>
-            <Input
-              id="proj-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="proj-branch">Default branch</Label>
-            <Input
-              id="proj-branch"
-              value={defaultBranch}
-              onChange={(e) => setDefaultBranch(e.target.value)}
-              placeholder="main"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="proj-desc">Description</Label>
-          <Input
-            id="proj-desc"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Short summary shown in project cards and hover previews"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label>Default harness</Label>
-          <div className="flex flex-wrap gap-2">
-            {HARNESS_ORDER.map((h) => {
-              const active = defaultHarness === h;
-              return (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => setDefaultHarness(h)}
-                  className={cn(
-                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-caption transition-colors",
-                    active
-                      ? "border-foreground/30 bg-secondary font-medium text-foreground"
-                      : "border-border-1 bg-background text-muted-foreground-1 hover:bg-secondary/60",
-                  )}
-                >
-                  <HarnessLogo harness={h} size={13} />
-                  <span>{HARNESS_META[h].label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label>Monogram accent</Label>
-          <div className="flex items-center gap-2">
-            {ACCENT_SWATCHES.map((swatch) => {
-              const selected = color === swatch;
-              return (
-                <button
-                  key={swatch || "neutral"}
-                  type="button"
-                  aria-label={swatch ? `Color ${swatch}` : "Neutral"}
-                  onClick={() => setColor(swatch)}
-                  style={swatch ? { backgroundColor: swatch } : undefined}
-                  className={cn(
-                    "size-6 cursor-pointer rounded-full border transition-transform",
-                    !swatch && "bg-secondary",
-                    selected
-                      ? "scale-110 ring-2 ring-foreground/60 ring-offset-2 ring-offset-card"
-                      : "border-border-2 hover:scale-105",
-                  )}
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="proj-instructions">System instructions</Label>
-          <Textarea
-            id="proj-instructions"
-            rows={4}
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            placeholder="Optional conventions injected into every thread in this project..."
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="proj-setup">Setup script</Label>
-          <Textarea
-            id="proj-setup"
-            rows={2}
-            value={setupScript}
-            onChange={(e) => setSetupScript(e.target.value)}
-            placeholder="Optional shell command run when initializing a new worktree..."
-            className="font-mono text-micro"
-          />
-        </div>
-
-        <div className="flex items-center justify-end border-t border-border-1 pt-3">
-          <Button type="submit" size="sm" disabled={updateProject.isPending}>
-            {updateProject.isPending ? "Saving..." : "Save changes"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-4 rounded-xl border border-destructive/25 bg-destructive-soft/15 px-5 py-4">
-        <div>
-          <p className="text-caption font-medium text-foreground">
-            Delete project
-          </p>
-          <p className="text-micro text-muted-foreground-2">
-            Removes the project registration from Ton618. Local files and git
-            history on disk are never deleted.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={deleteProject.isPending}
-          onClick={handleDelete}
+    <div className="flex flex-col gap-6">
+      <form onSubmit={handleSave} className="flex flex-col gap-6">
+        <SettingsSection
+          title="General"
+          description="Identity, repository branch, and default coding agent."
         >
-          <Trash2 className="size-3.5" />
-          <span>Delete</span>
-        </Button>
-      </div>
-    </form>
+          <SettingsCard>
+            <SettingsRow
+              title="Name"
+              description="Displayed in navigation, project cards, and thread headers."
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <Input
+                  id="proj-name"
+                  aria-label="Name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title="Default branch"
+              description="Base branch used when creating new threads or worktrees."
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <Input
+                  id="proj-branch"
+                  aria-label="Default branch"
+                  value={defaultBranch}
+                  onChange={(e) => setDefaultBranch(e.target.value)}
+                  placeholder="main"
+                  className="w-full font-mono sm:w-64"
+                />
+              }
+            />
+            <SettingsRow
+              title="Description"
+              description="Short summary shown in project cards and hover previews."
+              stacked
+              control={
+                <Input
+                  id="proj-desc"
+                  aria-label="Description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Short summary shown in project cards and hover previews"
+                />
+              }
+            />
+            <SettingsRow
+              title="Default harness"
+              description="Pre-selected coding agent for new threads in this project."
+              className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
+              control={
+                <div className="inline-flex w-fit rounded-md bg-secondary p-0.5">
+                  {HARNESS_ORDER.map((h) => {
+                    const active = defaultHarness === h;
+                    return (
+                      <button
+                        key={h}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDefaultHarness(h)}
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                          active
+                            ? "bg-card text-foreground shadow-plate"
+                            : "text-muted-foreground-1 hover:text-foreground",
+                        )}
+                      >
+                        <HarnessLogo harness={h} size={13} />
+                        <span>{HARNESS_META[h].label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              }
+            />
+            <SettingsRow
+              title="Monogram accent"
+              description="Subtle tint applied to the project badge."
+              control={
+                <div className="flex items-center gap-2">
+                  {ACCENT_SWATCHES.map((swatch) => {
+                    const selected = color === swatch;
+                    return (
+                      <button
+                        key={swatch || "neutral"}
+                        type="button"
+                        aria-label={swatch ? `Color ${swatch}` : "Neutral"}
+                        aria-pressed={selected}
+                        onClick={() => setColor(swatch)}
+                        style={swatch ? { backgroundColor: swatch } : undefined}
+                        className={cn(
+                          "size-5 cursor-pointer rounded-full border-[0.5px] transition-transform outline-none",
+                          !swatch && "bg-secondary",
+                          selected
+                            ? "scale-110 border-transparent ring-2 ring-foreground/65 ring-offset-2 ring-offset-card"
+                            : "border-border-2 hover:scale-105",
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+              }
+            />
+          </SettingsCard>
+        </SettingsSection>
+
+        <SettingsSection
+          title="Context & environment"
+          description="Instructions and bootstrap commands applied to new threads."
+        >
+          <SettingsCard>
+            <SettingsRow
+              title="System instructions"
+              description="Optional conventions injected into every thread in this project."
+              stacked
+              control={
+                <Textarea
+                  id="proj-instructions"
+                  aria-label="System instructions"
+                  rows={4}
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="Optional conventions injected into every thread in this project..."
+                />
+              }
+            />
+            <SettingsRow
+              title="Setup script"
+              description="Optional shell command run when initializing a new worktree."
+              stacked
+              control={
+                <Textarea
+                  id="proj-setup"
+                  aria-label="Setup script"
+                  rows={2}
+                  value={setupScript}
+                  onChange={(e) => setSetupScript(e.target.value)}
+                  placeholder="Optional shell command run when initializing a new worktree..."
+                  className="font-mono text-caption"
+                />
+              }
+            />
+            <div className="flex items-center justify-end px-4 py-3">
+              <Button type="submit" size="sm" disabled={updateProject.isPending}>
+                {updateProject.isPending ? "Saving..." : "Save changes"}
+              </Button>
+            </div>
+          </SettingsCard>
+        </SettingsSection>
+      </form>
+
+      <SettingsSection title="Danger zone">
+        <SettingsCard>
+          <SettingsRow
+            title="Delete project"
+            description="Removes the project registration from Ton618. Local files and git history on disk are never deleted."
+            control={
+              <Button
+                type="button"
+                variant="destructiveGhost"
+                size="sm"
+                disabled={deleteProject.isPending}
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                Delete project
+              </Button>
+            }
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {project.name}?</DialogTitle>
+            <DialogDescription>
+              Removes this project registration from Ton618. Local files, git
+              history, and existing thread records are never deleted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleteProject.isPending}
+              onClick={handleDelete}
+            >
+              {deleteProject.isPending ? "Deleting…" : "Delete project"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }
 
@@ -682,7 +765,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
   const description =
     project.description?.trim() ||
-    overview?.readmeExcerpt ||
+    (overview?.readmeExcerpt ? stripMarkdownInline(overview.readmeExcerpt) : "") ||
     compactPath(project.cwd);
   const branch = overview?.branch || project.defaultBranch;
 
@@ -804,25 +887,25 @@ export function ProjectDetailPage(): React.JSX.Element {
               size="lg"
             />
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-[20px] leading-tight font-semibold tracking-tight text-foreground">
+              <h1 className="truncate text-[20px] leading-tight font-semibold tracking-[-0.02em] text-foreground">
                 {project.name}
               </h1>
               <p className="mt-1 text-caption leading-relaxed text-muted-foreground-1">
                 {description}
               </p>
-              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-micro text-muted-foreground-2">
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-muted-foreground-2">
                 {target && (
-                  <Badge variant="secondary" className="gap-1 font-normal">
-                    <Server className="size-3" />
+                  <span className="inline-flex items-center gap-1.5">
+                    <Server className="size-3 text-muted-foreground-3" />
                     <span>{target.name}</span>
-                  </Badge>
+                  </span>
                 )}
-                <Badge variant="outline" className="font-mono font-normal">
+                <span className="inline-flex items-center font-mono text-muted-foreground-2">
                   {compactPath(project.cwd)}
-                </Badge>
+                </span>
                 {branch && (
-                  <Badge variant="outline" className="gap-1 font-mono font-normal">
-                    <GitBranch className="size-3" />
+                  <span className="inline-flex items-center gap-1 font-mono text-muted-foreground-2">
+                    <GitBranch className="size-3 text-muted-foreground-3" />
                     <span>{branch}</span>
                     {overview?.dirty && (
                       <span
@@ -830,13 +913,13 @@ export function ProjectDetailPage(): React.JSX.Element {
                         className="ml-0.5 size-1.5 rounded-full bg-warning"
                       />
                     )}
-                  </Badge>
+                  </span>
                 )}
                 {project.defaultHarness && (
-                  <Badge variant="secondary" className="gap-1 font-normal">
+                  <span className="inline-flex items-center gap-1.5">
                     <HarnessLogo harness={project.defaultHarness} size={11} />
                     <span>{getHarnessLabel(project.defaultHarness)}</span>
-                  </Badge>
+                  </span>
                 )}
               </div>
             </div>
@@ -848,12 +931,12 @@ export function ProjectDetailPage(): React.JSX.Element {
             onValueChange={(v) => setTab(normalizeTab(String(v)))}
             className="gap-5"
           >
-            <div className="border-b border-border-1">
-              <TabsList variant="line" className="h-9 gap-4 p-0">
-                <TabsTrigger value="readme" className="px-1 pb-2">
+            <div className="border-b-[0.5px] border-border-1">
+              <TabsList variant="line" className="h-9 gap-5 p-0">
+                <TabsTrigger value="readme" className="px-0.5 pb-2">
                   README
                 </TabsTrigger>
-                <TabsTrigger value="threads" className="px-1 pb-2">
+                <TabsTrigger value="threads" className="px-0.5 pb-2">
                   <span>Threads</span>
                   {threads.length > 0 && (
                     <span className="text-micro text-muted-foreground-3 tabular-nums">
@@ -861,7 +944,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     </span>
                   )}
                 </TabsTrigger>
-                <TabsTrigger value="commits" className="px-1 pb-2">
+                <TabsTrigger value="commits" className="px-0.5 pb-2">
                   <span>Commits</span>
                   {overview && overview.totalCommits !== undefined && overview.totalCommits > 0 && (
                     <span className="text-micro text-muted-foreground-3 tabular-nums">
@@ -869,7 +952,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     </span>
                   )}
                 </TabsTrigger>
-                <TabsTrigger value="files" className="px-1 pb-2">
+                <TabsTrigger value="files" className="px-0.5 pb-2">
                   <span>Files</span>
                   {overview && overview.filesCount !== undefined && overview.filesCount > 0 && (
                     <span className="text-micro text-muted-foreground-3 tabular-nums">
@@ -877,7 +960,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     </span>
                   )}
                 </TabsTrigger>
-                <TabsTrigger value="settings" className="px-1 pb-2">
+                <TabsTrigger value="settings" className="px-0.5 pb-2">
                   Settings
                 </TabsTrigger>
               </TabsList>
@@ -885,17 +968,17 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* README tab */}
             <TabsContent value="readme">
-              <div className="overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
-                <div className="flex items-center justify-between border-b border-border-1 bg-section/50 px-4 py-2.5">
-                  <span className="font-mono text-caption text-muted-foreground-1">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+                <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-5">
+                  <span className="font-mono text-caption text-muted-foreground-2">
                     {overview?.readmePath ?? "README.md"}
                   </span>
                   <button
                     type="button"
                     onClick={() => setTab("files")}
-                    className="cursor-pointer text-caption font-medium text-muted-foreground-1 transition-colors hover:text-foreground"
+                    className="cursor-pointer text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
                   >
-                    Browse Files
+                    Browse files
                   </button>
                 </div>
 
@@ -931,7 +1014,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                         variant="outline"
                         onClick={() => setTab("files")}
                       >
-                        Browse Files
+                        Browse files
                       </Button>
                       <Button size="xs" onClick={() => launchThread(project)}>
                         New Thread
@@ -944,15 +1027,15 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* Threads tab */}
             <TabsContent value="threads">
-              <div className="overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
-                <div className="flex items-center justify-between border-b border-border-1 bg-section/50 px-4 py-2.5">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+                <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-4">
                   <span className="text-caption font-medium text-muted-foreground-1">
                     {threads.length}{" "}
                     {threads.length === 1 ? "thread" : "threads"}
                   </span>
                   <Button
                     size="xs"
-                    variant="outline"
+                    variant="ghost"
                     onClick={() => launchThread(project)}
                   >
                     <MessageSquarePlus className="size-3" />
@@ -970,7 +1053,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     </Button>
                   </div>
                 ) : (
-                  <div className="divide-y divide-border-1">
+                  <div className="divide-y-[0.5px] divide-border-1">
                     {threads.map((thread) => (
                       <ProjectThreadRow key={thread.id} thread={thread} />
                     ))}
@@ -981,10 +1064,10 @@ export function ProjectDetailPage(): React.JSX.Element {
 
             {/* Commits tab */}
             <TabsContent value="commits">
-              <div className="overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
-                <div className="flex items-center justify-between border-b border-border-1 bg-section/50 px-4 py-2.5">
+              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+                <div className="flex h-10 items-center justify-between border-b-[0.5px] border-border-1 px-4">
                   <span className="flex items-center gap-1.5 text-caption font-medium text-muted-foreground-1">
-                    <GitCommitHorizontal className="size-3.5" />
+                    <GitCommitHorizontal className="size-3.5 text-muted-foreground-2" />
                     <span>
                       Recent commits
                       {branch ? ` on ${branch}` : ""}
@@ -1005,7 +1088,7 @@ export function ProjectDetailPage(): React.JSX.Element {
                     <Skeleton className="h-8 w-full" />
                   </div>
                 ) : overview && overview.commits.length > 0 ? (
-                  <div className="divide-y divide-border-1">
+                  <div className="divide-y-[0.5px] divide-border-1">
                     {overview.commits.map((commit) => (
                       <CommitRow key={commit.hash} commit={commit} />
                     ))}

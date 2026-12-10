@@ -142,13 +142,13 @@ export function HarnessesSettings(): React.JSX.Element {
 
 function HarnessSummary({ targets }: { targets: readonly ExecutionTarget[] }): React.JSX.Element {
   return (
-    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-border-1 bg-border-1 shadow-card @lg:grid-cols-3">
+    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card @lg:grid-cols-3 @lg:divide-x-[0.5px] @lg:divide-y-0">
       {HARNESS_ORDER.map((harness) => {
         const installed = countInstalled(targets, harness);
         return (
           <div
             key={harness}
-            className="flex min-w-0 items-center justify-between gap-3 bg-card px-4 py-2.5 @lg:flex-col @lg:items-start @lg:justify-start @lg:gap-1 @lg:py-3"
+            className="flex min-w-0 items-center justify-between gap-3 px-4 py-2.5 @lg:flex-col @lg:items-start @lg:justify-start @lg:gap-1 @lg:py-3"
           >
             <div className="flex items-center gap-2">
               <HarnessLogo harness={harness} size={14} />
@@ -180,7 +180,7 @@ function HarnessMatrix({
   jobs: readonly BackgroundJob[] | undefined;
 }): React.JSX.Element {
   return (
-    <section className="overflow-hidden rounded-lg border border-border-1 bg-card shadow-card">
+    <section className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       <div className="@xl:hidden">
         {targets.map((target, index) => (
           <MatrixRow
@@ -194,7 +194,7 @@ function HarnessMatrix({
       </div>
       <div className="hidden overflow-x-auto @xl:block">
         <div className="min-w-[560px]">
-          <div className={cn(GRID, "h-9 border-b border-border-1 bg-section/60 text-micro font-medium text-muted-foreground-2")}>
+          <div className={cn(GRID, "h-9 border-b-[0.5px] border-border-1 text-micro font-medium text-muted-foreground-2")}>
             <span className="px-4">Devbox</span>
             {HARNESS_ORDER.map((harness) => (
               <span key={harness} className="flex items-center gap-1.5 px-3">
@@ -261,9 +261,9 @@ const MatrixRow = React.memo(function MatrixRow({
 
   if (stacked) {
     return (
-      <div className={cn("flex min-w-0 flex-col", !last && "border-b border-border-1")}>
+      <div className={cn("flex min-w-0 flex-col", !last && "border-b-[0.5px] border-border-1")}>
         <div className="flex min-w-0 items-center gap-2.5 px-4 pt-3 pb-1.5">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border-1 bg-section text-muted-foreground-1">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
             <DevboxKindIcon kind={kind} className="size-3.5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -291,7 +291,7 @@ const MatrixRow = React.memo(function MatrixRow({
           {cells.map(({ harness, state }) => (
             <div
               key={harness}
-              className="flex min-h-11 min-w-0 items-center gap-2 border-t border-border-1/60 first:border-t-0"
+              className="flex min-h-11 min-w-0 items-center gap-2 border-t-[0.5px] border-border-1 first:border-t-0"
             >
               <HarnessLogo harness={harness} size={13} className="shrink-0" />
               <span className="min-w-0 shrink truncate text-caption text-foreground">{HARNESS_META[harness].label}</span>
@@ -313,10 +313,10 @@ const MatrixRow = React.memo(function MatrixRow({
   }
 
   return (
-    <div className={cn("group/row", !last && "border-b border-border-1/70")}>
+    <div className={cn("group/row", !last && "border-b-[0.5px] border-border-1")}>
       <div className={cn(GRID, "min-h-14 py-2")}>
         <div className="flex min-w-0 items-center gap-2.5 px-4">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border-1 bg-section text-muted-foreground-1">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
             <DevboxKindIcon kind={kind} className="size-3.5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -503,9 +503,9 @@ function HarnessCell({
 
 function MatrixSkeleton(): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-px overflow-hidden rounded-lg border border-border-1 bg-card shadow-card">
+    <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       {[0, 1, 2].map((i) => (
-        <div key={i} className={cn(GRID, "h-14 border-b border-border-1/70 last:border-b-0")}>
+        <div key={i} className={cn(GRID, "h-14")}>
           <div className="flex items-center gap-2.5 px-4">
             <Skeleton className="size-7" />
             <div className="flex flex-col gap-1.5">
@@ -534,7 +534,7 @@ function MatrixMessage({
   action?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col items-start gap-2 rounded-lg border border-border-1 bg-card px-4 py-5 shadow-card">
+    <div className="flex flex-col items-start gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-5 shadow-card">
       <span className="text-label font-medium text-foreground">{title}</span>
       <span className="max-w-md text-caption text-muted-foreground-2">{body}</span>
       {action && <div className="pt-1">{action}</div>}

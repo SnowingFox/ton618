@@ -76,9 +76,9 @@ export function ApprovalQueue({
         return (
           <div
             data-slot="approval-card"
-            className="overflow-hidden rounded-xl border border-border-2 bg-card text-card-foreground shadow-overlay"
+            className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-card text-card-foreground shadow-overlay"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border-1 bg-section/60 px-3.5 py-2">
+            <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2">
                 <ShieldAlert className="size-4 shrink-0 text-muted-foreground-1" />
                 <span className="truncate text-label font-medium text-foreground">
@@ -108,10 +108,10 @@ export function ApprovalQueue({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border-1 bg-section/40 px-3.5 py-2">
+            <div className="flex flex-wrap items-center justify-end gap-1.5 border-t-[0.5px] border-border-1 px-3.5 py-2">
               <Button
                 type="button"
-                variant="destructive"
+                variant="destructiveGhost"
                 size="sm"
                 disabled={disabled}
                 onClick={() => handleDecision(item, "deny")}

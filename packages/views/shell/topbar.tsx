@@ -60,7 +60,7 @@ export function TopBar({
       className={cn(
         "desktop-drag-region sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 px-3 select-none",
         !transparent && "bg-panel/90 backdrop-blur-xs",
-        bordered && "border-b border-border-1",
+        bordered && "border-b-[0.5px] border-border-1",
         needsTrafficLightPad && "pl-[78px]",
         className,
       )}

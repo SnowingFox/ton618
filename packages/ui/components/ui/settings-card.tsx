@@ -44,14 +44,14 @@ function SettingsSection({
 }
 
 /**
- * Grouped settings card with automatic hairline row dividers.
+ * Grouped settings card with hairline frame and 0.5px row dividers.
  */
 function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="settings-card"
       className={cn(
-        "divide-y divide-border-1 overflow-hidden rounded-lg border border-border-1 bg-card shadow-card",
+        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
         className
       )}
       {...props}

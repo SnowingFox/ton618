@@ -18,7 +18,7 @@ import (
 )
 
 func TestParseProjectOverviewOutput(t *testing.T) {
-	readme := "# ton618\n\n![badge](x.svg)\n\nA **local-first** AI coding workbench for `Claude Code`, Codex, and OpenCode.\n\n## Highlights\n"
+	readme := "# ton618\n\n![badge](x.svg)\n\nA **local-first** AI coding workbench for [`Claude Code`](https://example.com), Codex, and OpenCode.\n\n## Highlights\n"
 	b64 := base64.StdEncoding.EncodeToString([]byte(readme))
 
 	raw := strings.Join([]string{
@@ -48,7 +48,7 @@ func TestParseProjectOverviewOutput(t *testing.T) {
 	if full.ReadmePath != "README.md" || full.ReadmeContent != readme {
 		t.Fatalf("unexpected readme content: path=%q len=%d", full.ReadmePath, len(full.ReadmeContent))
 	}
-	if !strings.Contains(full.ReadmeExcerpt, "local-first AI coding workbench") || strings.Contains(full.ReadmeExcerpt, "**") {
+	if !strings.Contains(full.ReadmeExcerpt, "local-first AI coding workbench for Claude Code") || strings.Contains(full.ReadmeExcerpt, "**") || strings.Contains(full.ReadmeExcerpt, "https://") {
 		t.Fatalf("unexpected readme excerpt: %q", full.ReadmeExcerpt)
 	}
 

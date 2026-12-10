@@ -290,7 +290,7 @@ export function ConnectionsSection(): React.JSX.Element {
         {/* Column header bar (subscriptions quota metrics align under these columns) */}
         {(visibleSubs.length > 0 || customProviders.length > 0) &&
           !isLoading && (
-            <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_88px] items-center gap-2.5 bg-section/45 px-4 py-1.5 text-micro font-medium text-muted-foreground-3 sm:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_88px] items-center gap-2.5 px-4 py-2 text-micro font-medium text-muted-foreground-3 sm:grid">
               <span>Account</span>
               <span>5h left</span>
               <span>7d left</span>
@@ -341,7 +341,7 @@ export function ConnectionsSection(): React.JSX.Element {
 
             {/* Quiet add CTA footer when zero active connections exist */}
             {totalConnections === 0 && (
-              <div className="flex items-center justify-between gap-3 bg-section/25 px-4 py-2.5">
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
                 <span className="text-caption text-muted-foreground-2">
                   Sign in via CLI or connect an API key or custom endpoint.
                 </span>
@@ -445,7 +445,7 @@ function SubscriptionConnectionRow({
         <div className="flex min-w-0 items-center gap-3">
           <span
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section",
+              "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary",
               !connected && "opacity-55",
             )}
           >
@@ -562,7 +562,7 @@ function SubscriptionConnectionRow({
 
       {/* Inline subscription detail drawer */}
       {expanded && hasDetails && (
-        <div className="flex flex-col gap-2 border-t border-border-1/70 bg-section/40 px-4 py-3 text-caption sm:pl-[60px]">
+        <div className="flex flex-col gap-2 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[60px]">
           <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {sub.sources.length > 0 && (
               <div className="flex items-baseline gap-2">
@@ -639,7 +639,7 @@ function ProviderConnectionRow({
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section transition-opacity",
+              "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary transition-opacity",
               !provider.enabled && "opacity-45",
             )}
           >
@@ -737,7 +737,7 @@ function ProviderConnectionRow({
 
       {/* Expandable detail drawer */}
       {expanded && (
-        <div className="flex flex-col gap-3 border-t border-border-1/70 bg-section/40 px-4 py-3 text-caption sm:pl-[60px]">
+        <div className="flex flex-col gap-3 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[60px]">
           <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="shrink-0 text-muted-foreground-3">Endpoint</span>

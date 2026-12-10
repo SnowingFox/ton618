@@ -62,7 +62,7 @@ export function GatewaySection(): React.JSX.Element {
     >
       <SettingsCard>
         <div className="flex items-center gap-3 px-4 py-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary">
             <MagpieLogo size={16} />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">

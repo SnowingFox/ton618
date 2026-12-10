@@ -86,12 +86,12 @@ export function CloudDevboxCard({
     <div
       data-slot="cloud-devbox-card"
       className={cn(
-        "@container overflow-hidden rounded-xl border border-border-1 bg-card shadow-card",
+        "@container overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
         className,
       )}
     >
       <div className="flex flex-wrap items-start gap-3 p-4">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary">
           <Cloud className="size-4 text-foreground" />
         </div>
         <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
@@ -134,7 +134,7 @@ export function CloudDevboxCard({
       </div>
 
       {optionsOpen && (
-        <div className="grid grid-cols-1 gap-3 border-t border-border-1 bg-section/50 px-4 py-3 @md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 border-t-[0.5px] border-border-1 px-4 py-3 @md:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="cloud-name">Name</Label>
             <Input

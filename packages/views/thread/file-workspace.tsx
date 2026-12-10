@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   ChevronRight,
@@ -14,7 +15,7 @@ import {
   FolderTree,
   Image as ImageIcon,
   MessageSquarePlus,
-  PanelLeft,
+  PanelRight,
   RefreshCw,
   Search,
   Terminal,
@@ -148,19 +149,21 @@ interface WorkspaceTreeListProps {
   cwd?: string;
   selectedPath?: string | null;
   onSelectFile: (path: string) => void;
+  onDoubleClickFile?: (path: string) => void;
   focusFilterNonce?: number;
   compact?: boolean;
 }
 
 /**
- * Reusable interactive file tree used both inside the full `Files` tab
- * and inside the optional collapsible left rail of any opened file tab.
+ * Reusable interactive file tree rendered in the right-hand file explorer rail
+ * of both the `Files` tab and any opened file tab.
  */
 function WorkspaceTreeList({
   targetId,
   cwd,
   selectedPath,
   onSelectFile,
+  onDoubleClickFile,
   focusFilterNonce = 0,
   compact = false,
 }: WorkspaceTreeListProps): React.JSX.Element {
@@ -315,91 +318,113 @@ function WorkspaceTreeList({
       {/* Filter + controls */}
       <div
         className={cn(
-          "flex items-center gap-1.5 border-b border-border-1",
+          "flex flex-col gap-1.5 border-b-[0.5px] border-border-1",
           compact ? "px-2.5 py-2" : "px-4 py-2.5",
         )}
       >
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-3" />
-          <input
-            ref={filterInputRef}
-            type="text"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter files by name or path…"
-            aria-label="Filter workspace files"
-            className="h-8 w-full rounded-md border border-border-1 bg-background pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-border-2"
-          />
-          {filter && (
-            <button
-              type="button"
-              onClick={() => setFilter("")}
-              aria-label="Clear filter"
-              className="absolute top-1/2 right-2 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:text-foreground"
+        <div className="flex items-center gap-1">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3 -translate-y-1/2 text-muted-foreground-3" />
+            <input
+              ref={filterInputRef}
+              type="text"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder={compact ? "Filter files…" : "Filter files by name or path…"}
+              aria-label="Filter workspace files"
+              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-ring"
+            />
+            {filter && (
+              <button
+                type="button"
+                onClick={() => setFilter("")}
+                aria-label="Clear filter"
+                className="absolute top-1/2 right-1.5 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </div>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setExpandedDirs(new Set())}
+                  aria-label="Collapse all folders"
+                />
+              }
             >
-              <X className="size-3" />
-            </button>
-          )}
+              <ChevronsDownUp className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Collapse all folders</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => void filesQuery.refetch()}
+                  aria-label="Refresh files"
+                />
+              }
+            >
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  filesQuery.isFetching && "animate-spin",
+                )}
+              />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Refresh files</TooltipContent>
+          </Tooltip>
         </div>
 
         {changedCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setChangedOnly((v) => !v)}
-            aria-pressed={changedOnly}
-            className={cn(
-              "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-micro font-medium transition-colors",
-              changedOnly
-                ? "border-border-2 bg-secondary text-foreground"
-                : "border-border-1 bg-card text-muted-foreground-2 hover:text-foreground",
-            )}
-          >
-            <span className="size-1.5 rounded-full bg-warning-fg/80" />
-            <span>Changed</span>
-            <span className="tabular-nums text-muted-foreground-3">
-              {changedCount}
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-md bg-secondary p-0.5">
+              <button
+                type="button"
+                aria-pressed={!changedOnly}
+                onClick={() => setChangedOnly(false)}
+                className={cn(
+                  "inline-flex h-5 cursor-pointer items-center rounded-[calc(var(--radius-button)-2px)] px-2 text-micro font-medium transition-colors",
+                  !changedOnly
+                    ? "bg-card text-foreground shadow-plate"
+                    : "text-muted-foreground-2 hover:text-foreground",
+                )}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                aria-pressed={changedOnly}
+                onClick={() => setChangedOnly(true)}
+                className={cn(
+                  "inline-flex h-5 cursor-pointer items-center gap-1 rounded-[calc(var(--radius-button)-2px)] px-2 text-micro font-medium transition-colors",
+                  changedOnly
+                    ? "bg-card text-foreground shadow-plate"
+                    : "text-muted-foreground-2 hover:text-foreground",
+                )}
+              >
+                <span className="size-1.5 rounded-full bg-warning-fg/80" />
+                <span>Changed</span>
+                <span className="tabular-nums text-muted-foreground-3">
+                  {changedCount}
+                </span>
+              </button>
+            </div>
+            <span className="text-micro text-muted-foreground-3 tabular-nums">
+              {entriesForTree.length}
             </span>
-          </button>
+          </div>
         )}
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => setExpandedDirs(new Set())}
-                aria-label="Collapse all folders"
-              />
-            }
-          >
-            <ChevronsDownUp className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Collapse all folders</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => void filesQuery.refetch()}
-                aria-label="Refresh files"
-              />
-            }
-          >
-            <RefreshCw
-              className={cn(
-                "size-3.5",
-                filesQuery.isFetching && "animate-spin",
-              )}
-            />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Refresh files</TooltipContent>
-        </Tooltip>
       </div>
 
       {/* Scrollable tree */}
@@ -454,6 +479,11 @@ function WorkspaceTreeList({
                     setFocusedPath(node.path);
                     if (node.isDir) toggleDir(node.path);
                     else onSelectFile(node.path);
+                  }}
+                  onDoubleClick={() => {
+                    if (!node.isDir && onDoubleClickFile) {
+                      onDoubleClickFile(node.path);
+                    }
                   }}
                   onKeyDown={(e) => handleRowKeyDown(e, row, idx)}
                   style={{ paddingLeft: `${indentPx}px` }}
@@ -534,19 +564,56 @@ export interface WorkspaceFilesBrowserProps {
   targetId?: string;
   cwd?: string;
   onOpenFileTab: (path: string) => void;
+  onReferenceInChat?: (reference: string) => void;
   focusFilterNonce?: number;
 }
 
 /**
- * Full-pane `Files` tab showing the hierarchical workspace tree.
- * Clicking any file opens (or activates) its dedicated full-canvas file tab.
+ * Split-pane `Files` workspace tab: file viewer on the left, interactive file tree on the right.
+ * Clicking a file previews it immediately on the left; double-clicking (or clicking "Open in tab")
+ * pins it into its own top-bar file tab.
  */
 export function WorkspaceFilesBrowser({
   targetId,
   cwd,
   onOpenFileTab,
+  onReferenceInChat,
   focusFilterNonce,
 }: WorkspaceFilesBrowserProps): React.JSX.Element {
+  const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
+  const [treeRailOpen, setTreeRailOpen] = React.useState(true);
+
+  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
+    limit: 2000,
+    staleTime: 30_000,
+    enabled: Boolean(targetId && cwd),
+  });
+
+  const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
+  const prevWorkspaceRef = React.useRef(workspaceKey);
+  React.useEffect(() => {
+    if (prevWorkspaceRef.current !== workspaceKey) {
+      prevWorkspaceRef.current = workspaceKey;
+      setSelectedPath(null);
+    }
+  }, [workspaceKey]);
+
+  // Auto-select README.md (or the first file) once the listing arrives so the left pane isn't blank.
+  React.useEffect(() => {
+    const entries = filesQuery.data;
+    if (!entries || entries.length === 0) return;
+    if (selectedPath && entries.some((e) => e.path === selectedPath)) return;
+    const readme = entries.find((e) => /^readme\.md$/i.test(e.path));
+    setSelectedPath(readme?.path ?? entries[0]!.path);
+  }, [filesQuery.data, selectedPath]);
+
+  // Focusing the filter (e.g. via `+` tab shortcut) ensures the right-side tree rail is visible.
+  React.useEffect(() => {
+    if (focusFilterNonce && focusFilterNonce > 0) {
+      setTreeRailOpen(true);
+    }
+  }, [focusFilterNonce]);
+
   if (!targetId || !cwd) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-2">
@@ -559,16 +626,78 @@ export function WorkspaceFilesBrowser({
   return (
     <div
       data-slot="workspace-files-browser"
-      className="flex min-h-0 flex-1 flex-col bg-panel"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel md:flex-row"
     >
-      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
-        <WorkspaceTreeList
+      {/* Left: File View area */}
+      {selectedPath ? (
+        <FileViewerColumn
           targetId={targetId}
           cwd={cwd}
-          onSelectFile={onOpenFileTab}
-          focusFilterNonce={focusFilterNonce}
+          filePath={selectedPath}
+          treeRailOpen={treeRailOpen}
+          onToggleTreeRail={() => setTreeRailOpen((v) => !v)}
+          onOpenInTab={() => onOpenFileTab(selectedPath)}
+          onReferenceInChat={onReferenceInChat}
         />
-      </div>
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3">
+            <span className="text-caption text-muted-foreground-2">Files</span>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setTreeRailOpen((v) => !v)}
+                    aria-pressed={treeRailOpen}
+                    aria-label="Toggle file tree sidebar"
+                    className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
+                  />
+                }
+              >
+                <PanelRight className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {treeRailOpen ? "Hide file tree" : "Show file tree"}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-3">
+            {filesQuery.isLoading ? (
+              <div className="flex w-full max-w-md flex-col gap-2">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-4/5" />
+              </div>
+            ) : (
+              <>
+                <FileText className="size-6 opacity-40" />
+                <span>Select a file from the tree on the right to inspect.</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Right: File Tree sidebar */}
+      {treeRailOpen && (
+        <aside
+          aria-label="Workspace file tree"
+          className="flex h-[42%] shrink-0 flex-col border-t-[0.5px] border-border-1 md:h-auto md:w-72 md:border-t-0 md:border-l-[0.5px] lg:w-80"
+        >
+          <WorkspaceTreeList
+            targetId={targetId}
+            cwd={cwd}
+            selectedPath={selectedPath}
+            onSelectFile={setSelectedPath}
+            onDoubleClickFile={onOpenFileTab}
+            focusFilterNonce={focusFilterNonce}
+            compact
+          />
+        </aside>
+      )}
     </div>
   );
 }
@@ -582,9 +711,8 @@ export interface WorkspaceFileTabViewProps {
 }
 
 /**
- * Full-canvas file viewer rendered inside an opened file tab (`docker-compose.yml ×`).
- * Includes optional collapsible tree sidebar, Shiki syntax highlighting, line numbers,
- * git change gutter highlights, clickable line/range selection, and in-file search.
+ * Full-canvas file viewer rendered inside an opened file tab (`docker-compose.yml ×`),
+ * paired with a collapsible file tree on the right.
  */
 export function WorkspaceFileTabView({
   targetId,
@@ -593,8 +721,64 @@ export function WorkspaceFileTabView({
   onOpenFileTab,
   onReferenceInChat,
 }: WorkspaceFileTabViewProps): React.JSX.Element {
+  const [treeRailOpen, setTreeRailOpen] = React.useState(() =>
+    typeof window === "undefined" ? true : window.innerWidth >= 900,
+  );
+
+  return (
+    <div
+      data-slot="workspace-file-view"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel md:flex-row"
+    >
+      {/* Left: File View area */}
+      <FileViewerColumn
+        targetId={targetId}
+        cwd={cwd}
+        filePath={filePath}
+        treeRailOpen={treeRailOpen}
+        onToggleTreeRail={() => setTreeRailOpen((v) => !v)}
+        onReferenceInChat={onReferenceInChat}
+      />
+
+      {/* Right: Collapsible File Tree rail */}
+      {treeRailOpen && (
+        <aside
+          aria-label="Workspace file tree"
+          className="flex h-[42%] shrink-0 flex-col border-t-[0.5px] border-border-1 md:h-auto md:w-72 md:border-t-0 md:border-l-[0.5px] lg:w-80"
+        >
+          <WorkspaceTreeList
+            targetId={targetId}
+            cwd={cwd}
+            selectedPath={filePath}
+            onSelectFile={onOpenFileTab}
+            compact
+          />
+        </aside>
+      )}
+    </div>
+  );
+}
+
+interface FileViewerColumnProps {
+  targetId?: string;
+  cwd?: string;
+  filePath: string;
+  treeRailOpen: boolean;
+  onToggleTreeRail: () => void;
+  onOpenInTab?: () => void;
+  onReferenceInChat?: (reference: string) => void;
+}
+
+function FileViewerColumn({
+  targetId,
+  cwd,
+  filePath,
+  treeRailOpen,
+  onToggleTreeRail,
+  onOpenInTab,
+  onReferenceInChat,
+}: FileViewerColumnProps): React.JSX.Element {
   const platform = usePlatform();
-  const [treeRailOpen, setTreeRailOpen] = React.useState(false);
   const [wrap, setWrap] = React.useState(false);
   const [rawMarkdown, setRawMarkdown] = React.useState(false);
   const [findOpen, setFindOpen] = React.useState(false);
@@ -613,7 +797,7 @@ export function WorkspaceFileTabView({
     enabled: Boolean(targetId && cwd),
   });
 
-  // Reset per-file viewer state when switching between open file tabs
+  // Reset per-file viewer state when switching between files
   React.useEffect(() => {
     setHighlightRange(null);
     setRawMarkdown(false);
@@ -732,80 +916,41 @@ export function WorkspaceFileTabView({
   );
 
   return (
-    <div
-      data-slot="workspace-file-view"
-      className="flex min-h-0 flex-1 overflow-hidden bg-panel"
-    >
-      {/* Optional collapsible left tree rail */}
-      {treeRailOpen && (
-        <div className="flex w-64 shrink-0 flex-col border-r border-border-1 bg-section/25">
-          <WorkspaceTreeList
-            targetId={targetId}
-            cwd={cwd}
-            selectedPath={filePath}
-            onSelectFile={onOpenFileTab}
-            compact
-          />
-        </div>
-      )}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Quiet file header bar */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {fileIconForName(filePath.split("/").pop() ?? filePath)}
+          <span
+            title={filePath}
+            className="truncate font-mono text-[12px] text-foreground"
+          >
+            {filePath}
+          </span>
 
-      {/* Main full-canvas file column */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Quiet file header bar */}
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-1 bg-section/35 px-3">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    onClick={() => setTreeRailOpen((v) => !v)}
-                    aria-pressed={treeRailOpen}
-                    aria-label="Toggle file tree sidebar"
-                    className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
-                  />
-                }
-              >
-                <PanelLeft className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {treeRailOpen ? "Hide file tree" : "Show file tree"}
-              </TooltipContent>
-            </Tooltip>
-
-            {fileIconForName(filePath.split("/").pop() ?? filePath)}
+          {statusMeta && (
             <span
-              title={filePath}
-              className="truncate font-mono text-[12px] text-foreground"
+              title={statusMeta.label}
+              className={cn(
+                "shrink-0 rounded border-[0.5px] border-border-1 bg-card px-1 font-mono text-[10px] font-medium",
+                statusMeta.textClass,
+              )}
             >
-              {filePath}
+              {statusMeta.letter}
             </span>
+          )}
 
-            {statusMeta && (
-              <span
-                title={statusMeta.label}
-                className={cn(
-                  "shrink-0 rounded border border-border-1 bg-card px-1 font-mono text-[10px] font-medium",
-                  statusMeta.textClass,
-                )}
-              >
-                {statusMeta.letter}
-              </span>
-            )}
+          {fileData && !fileData.binary && (
+            <span className="hidden shrink-0 text-[11px] text-muted-foreground-3 tabular-nums sm:inline">
+              · {lines.length} lines · {formatFileSize(fileData.size)}
+            </span>
+          )}
+        </div>
 
-            {fileData && !fileData.binary && (
-              <span className="hidden shrink-0 text-[11px] text-muted-foreground-3 tabular-nums sm:inline">
-                · {lines.length} lines · {formatFileSize(fileData.size)}
-              </span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {/* Active highlighted line range actions */}
-            {highlightRange && (
-              <div className="mr-1 inline-flex h-6 items-center gap-1 rounded-md border border-border-2 bg-card px-1.5 text-[11px] text-foreground shadow-plate">
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Active highlighted line range actions */}
+          {highlightRange && (
+            <div className="mr-1 inline-flex h-6 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-1.5 text-[11px] text-foreground shadow-plate">
                 <span className="font-mono text-muted-foreground-1">
                   {rangeLabel}
                 </span>
@@ -961,12 +1106,52 @@ export function WorkspaceFileTabView({
               </TooltipTrigger>
               <TooltipContent side="bottom">Reload file</TooltipContent>
             </Tooltip>
+
+            {onOpenInTab && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={onOpenInTab}
+                      aria-label="Open in tab"
+                    />
+                  }
+                >
+                  <ArrowUpRight className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Open in tab</TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={onToggleTreeRail}
+                    aria-pressed={treeRailOpen}
+                    aria-label="Toggle file tree sidebar"
+                    className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
+                  />
+                }
+              >
+                <PanelRight className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {treeRailOpen ? "Hide file tree" : "Show file tree"}
+              </TooltipContent>
+            </Tooltip>
           </div>
         </div>
 
         {/* Inline find bar */}
         {findOpen && (
-          <div className="flex items-center gap-2 border-b border-border-1 bg-section/50 px-3 py-1.5">
+          <div className="flex items-center gap-2 border-b-[0.5px] border-border-1 px-3 py-1.5">
             <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
             <input
               ref={findInputRef}
@@ -1050,7 +1235,7 @@ export function WorkspaceFileTabView({
           ) : fileData ? (
             <div className="flex min-h-full flex-col">
               {fileData.truncated && (
-                <div className="border-b border-border-1 bg-section/50 px-4 py-1.5 text-micro text-muted-foreground-2">
+                <div className="border-b-[0.5px] border-border-1 px-4 py-1.5 text-micro text-muted-foreground-2">
                   Showing first 256 KB of {formatFileSize(fileData.size)}.
                 </div>
               )}
@@ -1079,6 +1264,5 @@ export function WorkspaceFileTabView({
           ) : null}
         </div>
       </div>
-    </div>
   );
 }

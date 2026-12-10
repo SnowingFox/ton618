@@ -29,6 +29,7 @@
   --color-overlay-fg: var(--overlay-fg);
 
   /* Borders & tiered muted text */
+  --color-card-hairline: var(--card-hairline);
   --color-border-1: var(--border-1);
   --color-border-2: var(--border-2);
   --color-border-3: var(--border-3);

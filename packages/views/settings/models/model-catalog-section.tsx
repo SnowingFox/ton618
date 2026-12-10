@@ -47,9 +47,9 @@ export function ModelCatalogSection(): React.JSX.Element {
       title="Models"
       description="Everything you can pick in the composer, grouped by how it is reached."
     >
-      <div className="flex flex-col overflow-hidden rounded-lg border border-border-1 bg-card shadow-card">
+      <div className="flex flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
         {/* Toolbar: search + provider rail */}
-        <div className="flex flex-col gap-2 border-b border-border-1 p-2">
+        <div className="flex flex-col gap-2 border-b-[0.5px] border-border-1 p-2">
           <div className="flex h-8 items-center gap-2 rounded-md bg-section px-2.5">
             <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
             <input
@@ -156,8 +156,8 @@ function RouteGroupBlock({
   const hidden = group.models.length - visible.length;
 
   return (
-    <div className="border-b border-border-1 last:border-b-0">
-      <div className="flex items-center gap-2 bg-section/60 px-4 py-1.5 text-micro font-medium text-muted-foreground-2">
+    <div className="border-b-[0.5px] border-border-1 last:border-b-0">
+      <div className="flex items-center gap-2 border-b-[0.5px] border-border-1 px-4 py-2 text-micro font-medium text-muted-foreground-2">
         <ProviderLogo
           provider={resolveRouteLogo(group.routeKind, group.routeId)}
           size={11}
@@ -166,7 +166,7 @@ function RouteGroupBlock({
         <span>{group.routeLabel}</span>
         <span className="text-muted-foreground-3 tabular-nums">{group.models.length}</span>
       </div>
-      <div className="divide-y divide-border-1/60">
+      <div className="divide-y-[0.5px] divide-border-1">
         {visible.map((model) => (
           <ModelRow key={model.id} model={model} />
         ))}

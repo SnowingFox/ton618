@@ -210,13 +210,13 @@ export function ThreadsListPage(): React.JSX.Element {
 
           {/* List */}
           {filtered.length === 0 ? (
-            <div className="rounded-xl border border-border-1 bg-card px-6 py-14 text-center text-caption text-muted-foreground-2">
+            <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-6 py-14 text-center text-caption text-muted-foreground-2 shadow-card">
               {threadsQuery.isLoading
                 ? "Loading threads…"
                 : "No threads match your filters."}
             </div>
           ) : (
-            <div className="divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
+            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
               {filtered.map((thread) => {
                 const statusMeta = getThreadStatusMeta(thread.status);
                 const project = projects.find((p) => p.id === thread.projectId);
@@ -233,7 +233,7 @@ export function ThreadsListPage(): React.JSX.Element {
                       }
                       className="flex min-w-0 flex-1 items-center gap-3 outline-none"
                     >
-                      <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md border border-border-1 bg-section">
+                      <div className="relative flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary">
                         <HarnessLogo harness={thread.harness} size={14} />
                         <span
                           className={cn(

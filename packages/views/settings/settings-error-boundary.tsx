@@ -36,7 +36,7 @@ export class SettingsErrorBoundary extends React.Component<
     return (
       <div
         role="alert"
-        className="flex flex-col items-start gap-2 rounded-lg border border-border-1 bg-card px-4 py-5 shadow-card"
+        className="flex flex-col items-start gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-5 shadow-card"
       >
         <span className="text-label font-medium text-foreground">This page couldn’t be shown</span>
         <code className="max-w-full overflow-x-auto rounded bg-secondary px-2 py-1 font-mono text-micro whitespace-pre-wrap text-muted-foreground-1">

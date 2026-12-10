@@ -165,7 +165,7 @@ export function DevboxesPage(): React.JSX.Element {
               )}
             </div>
 
-            <div className="divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
+            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
               {targetsQuery.isLoading ? (
                 <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
                   Loading devboxes…
@@ -190,7 +190,7 @@ export function DevboxesPage(): React.JSX.Element {
                 Devboxes are reached through a node.
               </p>
             </div>
-            <div className="divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card shadow-card">
+            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
               {nodes.length === 0 ? (
                 <div className="px-4 py-6 text-caption text-muted-foreground-2">
                   Waiting for the local node…
@@ -230,7 +230,7 @@ export function DevboxesPage(): React.JSX.Element {
               <button
                 type="button"
                 onClick={() => void handleCopyDaemonCmd()}
-                className="group flex w-full cursor-pointer items-center gap-2 bg-section/50 px-4 py-2.5 text-left transition-colors hover:bg-section"
+                className="group flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-row-hover"
               >
                 <span className="shrink-0 text-caption text-muted-foreground-2">
                   Connect another machine
@@ -299,7 +299,7 @@ function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3">
       <div className="flex items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section text-muted-foreground-1">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1">
           <DevboxKindIcon kind={kind} className="size-4" />
         </span>
         <div className="min-w-0 flex-1">

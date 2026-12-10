@@ -127,13 +127,13 @@ export function PlanCard({
     <div
       data-slot="plan-card"
       className={cn(
-        "mx-[var(--ui-tool-call-card-outdent)] overflow-hidden rounded-xl border bg-card text-card-foreground shadow-card",
-        isProposed ? "border-primary/35" : "border-border-2",
+        "mx-[var(--ui-tool-call-card-outdent)] overflow-hidden rounded-[var(--radius-card)] border-[0.5px] bg-card text-card-foreground shadow-card",
+        isProposed ? "border-border-2" : "border-card-hairline",
         className,
       )}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-border-1 bg-section/60 px-3.5 py-2">
+      <div className="flex items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <FileText className="size-4 shrink-0 text-primary-ink" />
           <span className="truncate text-label font-medium text-foreground">
@@ -193,7 +193,7 @@ export function PlanCard({
 
       {/* Interactive decision footer when proposed */}
       {isProposed && (
-        <div className="flex flex-col gap-2.5 border-t border-border-1 bg-section/40 px-3.5 py-2.5">
+        <div className="flex flex-col gap-2.5 border-t-[0.5px] border-border-1 px-3.5 py-2.5">
           {showFeedback && (
             <div className="flex flex-col gap-2">
               <Textarea
@@ -254,7 +254,7 @@ export function PlanCard({
       )}
 
       {!isProposed && block.status === "approved" && (
-        <div className="flex items-center gap-1.5 border-t border-border-1 bg-section/30 px-3.5 py-1.5 text-caption text-muted-foreground-2">
+        <div className="flex items-center gap-1.5 border-t-[0.5px] border-border-1 px-3.5 py-2 text-caption text-muted-foreground-2">
           <Check className="size-3.5 text-success" />
           <span>Plan approved for implementation</span>
         </div>

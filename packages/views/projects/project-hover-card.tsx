@@ -25,7 +25,7 @@ import {
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { AppLink, useNavigation } from "../navigation";
-import { authorInitials, formatCompactAge } from "./project-ui";
+import { authorInitials, formatCompactAge, stripMarkdownInline } from "./project-ui";
 
 export interface ProjectHoverCardProps {
   project: Project;
@@ -67,7 +67,7 @@ export function ProjectHoverCard({
   const overview = overviewQuery.data;
   const description =
     project.description?.trim() ||
-    overview?.readmeExcerpt ||
+    (overview?.readmeExcerpt ? stripMarkdownInline(overview.readmeExcerpt) : "") ||
     compactPath(project.cwd);
   const branch = overview?.branch || project.defaultBranch;
 

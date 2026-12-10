@@ -3,7 +3,7 @@
 import * as React from "react"
 import { createHighlighterCore, type HighlighterCore, type LanguageRegistration } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, WrapText } from "lucide-react"
 
 import { cn } from "../lib/utils"
 import { copyText } from "../lib/clipboard"
@@ -198,6 +198,7 @@ export function CodeBlock({
     () => highlightCache.get(cacheKey) ?? null
   )
   const [copied, setCopied] = React.useState(false)
+  const [wrapped, setWrapped] = React.useState(false)
 
   React.useEffect(() => {
     if (mode === "terminal") return
@@ -302,36 +303,67 @@ export function CodeBlock({
     <div
       data-slot="code-block"
       className={cn(
-        "group relative my-3 overflow-hidden rounded-lg border border-border-1 bg-card text-foreground last:mb-0",
+        "group relative my-3 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-panel text-foreground last:mb-0",
         className
       )}
     >
-      <div className="flex items-center justify-between border-b border-border-1 bg-section/60 px-3 py-1.5 text-caption">
-        <span className="font-mono text-micro font-medium tracking-wide text-muted-foreground-2 uppercase">
+      <div className="flex h-8 items-center justify-between border-b-[0.5px] border-border-1 pr-1.5 pl-3">
+        <span className="font-mono text-caption text-muted-foreground-2">
           {resolvedLang !== "text" ? resolvedLang : "plain text"}
         </span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label="Copy code"
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 opacity-0 outline-none transition-[opacity,background-color,color] group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-ring/40"
-        >
-          {copied ? (
-            <Check className="size-3.5 text-success" />
-          ) : (
-            <Copy className="size-3.5" />
+        <div
+          className={cn(
+            "flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
+            (wrapped || copied) && "opacity-100"
           )}
-        </button>
+        >
+          <button
+            type="button"
+            onClick={() => setWrapped((v) => !v)}
+            aria-label={wrapped ? "Disable line wrapping" : "Wrap lines"}
+            aria-pressed={wrapped}
+            title={wrapped ? "Disable line wrapping" : "Wrap lines"}
+            className={cn(
+              "inline-flex size-6 cursor-pointer items-center justify-center rounded-md outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40",
+              wrapped
+                ? "bg-secondary text-foreground"
+                : "text-muted-foreground-2"
+            )}
+          >
+            <WrapText className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label={copied ? "Copied" : "Copy code"}
+            title={copied ? "Copied" : "Copy code"}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+          >
+            {copied ? (
+              <Check className="size-3.5 text-success" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
-      <div className="overflow-x-auto p-3">
+      <div className={cn("px-3 py-2.5", wrapped ? "overflow-x-hidden" : "overflow-x-auto")}>
         {!highlighted ? (
-          <pre className="font-mono text-[13px] leading-relaxed whitespace-pre text-foreground">
+          <pre
+            className={cn(
+              "font-mono text-[13px] leading-[1.55] text-foreground",
+              wrapped ? "break-words whitespace-pre-wrap" : "whitespace-pre"
+            )}
+          >
             <code className="font-mono">{code}</code>
           </pre>
         ) : (
           <div
-            className="font-mono text-[13px] leading-relaxed [&_code]:!bg-transparent [&_code]:font-mono [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:font-mono"
+            className={cn(
+              "font-mono text-[13px] leading-[1.55] [&_code]:!bg-transparent [&_code]:font-mono [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_pre]:font-mono",
+              wrapped && "[&_code]:break-words [&_pre]:whitespace-pre-wrap"
+            )}
             dangerouslySetInnerHTML={{ __html: highlighted }}
           />
         )}

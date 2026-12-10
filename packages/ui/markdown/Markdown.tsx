@@ -72,7 +72,7 @@ function createComponents(
       <img
         src={src}
         alt={alt ?? ""}
-        className="my-2 h-auto max-w-full rounded-md border border-border-1"
+        className="my-2 h-auto max-w-full rounded-md border-[0.5px] border-border-1"
         loading="lazy"
       />
     ),
@@ -152,16 +152,23 @@ function createComponents(
       ),
       li: ({ children }) => <li className="leading-relaxed">{children}</li>,
       table: ({ children }) => (
-        <div className="my-2.5 overflow-x-auto rounded-md border border-border-1">
-          <table className="min-w-full text-label">{children}</table>
+        <div className="my-2.5 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
+          <table className="w-full border-collapse text-caption">{children}</table>
         </div>
       ),
-      thead: ({ children }) => <thead className="border-b border-border-1 bg-section">{children}</thead>,
+      thead: ({ children }) => (
+        <thead className="border-b-[0.5px] border-border-1">{children}</thead>
+      ),
+      tbody: ({ children }) => (
+        <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
+          {children}
+        </tbody>
+      ),
       th: ({ children }) => (
-        <th className="px-3 py-1.5 text-left font-medium text-muted-foreground-1">{children}</th>
+        <th className="px-2.5 py-1.5 text-left font-medium text-foreground">{children}</th>
       ),
       td: ({ children }) => (
-        <td className="border-b border-border-1 px-3 py-1.5 last:border-b-0">{children}</td>
+        <td className="px-2.5 py-1.5 text-foreground/90">{children}</td>
       ),
       h1: ({ children }) => <h1 className="mt-4 mb-2 font-sans text-title-sm font-semibold first:mt-0">{children}</h1>,
       h2: ({ children }) => <h2 className="mt-4 mb-2 font-sans text-body font-semibold first:mt-0">{children}</h2>,
@@ -171,7 +178,7 @@ function createComponents(
           {children}
         </blockquote>
       ),
-      hr: () => <hr className="my-3 border-border-1" />,
+      hr: () => <hr className="my-3 border-0 border-t-[0.5px] border-border-1" />,
       strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
       em: ({ children }) => <em className="italic">{children}</em>,
       del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
@@ -218,15 +225,24 @@ function createComponents(
     ),
     li: ({ children }) => <li className="leading-[1.65] pl-0.5">{children}</li>,
     table: ({ children }) => (
-      <div className="my-3 overflow-x-auto rounded-lg border border-border-1">
-        <table className="min-w-full divide-y divide-border-1 text-label">{children}</table>
+      <div className="my-3 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
+        <table className="w-full border-collapse text-label">{children}</table>
       </div>
     ),
-    thead: ({ children }) => <thead className="bg-section/60">{children}</thead>,
-    tbody: ({ children }) => <tbody className="divide-y divide-border-1">{children}</tbody>,
-    th: ({ children }) => <th className="px-3.5 py-2 text-left font-medium text-muted-foreground-1">{children}</th>,
-    td: ({ children }) => <td className="px-3.5 py-2">{children}</td>,
-    tr: ({ children }) => <tr className="transition-colors hover:bg-section/50">{children}</tr>,
+    thead: ({ children }) => (
+      <thead className="border-b-[0.5px] border-border-1">{children}</thead>
+    ),
+    tbody: ({ children }) => (
+      <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
+        {children}
+      </tbody>
+    ),
+    th: ({ children }) => (
+      <th className="px-3 py-2 text-left font-medium text-foreground">{children}</th>
+    ),
+    td: ({ children }) => (
+      <td className="px-3 py-2 text-foreground/90">{children}</td>
+    ),
     h1: ({ children }) => (
       <h1 className="mt-5 mb-2.5 font-sans text-[18px] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground first:mt-0">
         {children}
@@ -265,7 +281,7 @@ function createComponents(
       }
       return <input type={type} />
     },
-    hr: () => <hr className="my-4 border-border-1" />,
+    hr: () => <hr className="my-4 border-0 border-t-[0.5px] border-border-1" />,
     strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
     em: ({ children }) => <em className="italic">{children}</em>,
     del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,

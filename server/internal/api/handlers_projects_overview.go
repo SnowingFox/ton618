@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -254,6 +255,11 @@ func parseProjectOverviewOutput(projectID, stdout string, summaryOnly bool) prot
 	return out
 }
 
+var (
+	mdImageRe = regexp.MustCompile(`!\[([^\]]*)\]\([^)]*\)`)
+	mdLinkRe  = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+)
+
 // extractReadmeExcerpt returns the first readable prose paragraph from a Markdown README
 // (skipping headings, badges, images, HTML tags, and code fences) for hover cards & summaries.
 func extractReadmeExcerpt(md string) string {
@@ -298,7 +304,9 @@ func extractReadmeExcerpt(md string) string {
 		return ""
 	}
 	joined := strings.Join(para, " ")
-	// Strip simple inline markdown emphasis/backticks for clean plain text.
+	// Strip inline markdown links, images, emphasis, and backticks for clean plain text.
+	joined = mdImageRe.ReplaceAllString(joined, "$1")
+	joined = mdLinkRe.ReplaceAllString(joined, "$1")
 	joined = strings.ReplaceAll(joined, "**", "")
 	joined = strings.ReplaceAll(joined, "__", "")
 	joined = strings.ReplaceAll(joined, "`", "")

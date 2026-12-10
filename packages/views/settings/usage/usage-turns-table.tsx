@@ -82,7 +82,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
   );
 
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border-1 bg-card shadow-card">
+    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <h3 className="text-label font-medium text-foreground">Turns</h3>
         <span className="text-caption text-muted-foreground-2 tabular-nums">
@@ -92,14 +92,14 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       </div>
 
       {turns.length === 0 ? (
-        <div className="border-t border-border-1 px-4 py-10 text-center text-caption text-muted-foreground-2">
+        <div className="border-t-[0.5px] border-border-1 px-4 py-10 text-center text-caption text-muted-foreground-2">
           No turns in this range.
         </div>
       ) : (
         <>
         {/* Narrow containers: stacked rows, never a page-level horizontal scroll. */}
-        <div className="flex flex-col border-t border-border-1 @2xl:hidden">
-          <div className="flex items-center gap-1 border-b border-border-1/70 bg-section/60 px-3 py-1.5 text-micro text-muted-foreground-2">
+        <div className="flex flex-col border-t-[0.5px] border-border-1 @2xl:hidden">
+          <div className="flex items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5 text-micro text-muted-foreground-2">
             <span className="mr-1">Sort</span>
             {(["time", "tokens", "cost"] as const).map((key) => (
               <button
@@ -147,9 +147,9 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
             </AppLink>
           ))}
         </div>
-        <div className="hidden overflow-x-auto border-t border-border-1 @2xl:block">
+        <div className="hidden overflow-x-auto border-t-[0.5px] border-border-1 @2xl:block">
           <table className="w-full min-w-[600px] table-fixed border-collapse text-caption">
-            <thead className="bg-section/60">
+            <thead className="border-b-[0.5px] border-border-1">
               <tr>
                 {header("time", "Time", "w-[112px]")}
                 {header(null, "Thread · model")}
@@ -159,11 +159,11 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                 {header(null, "Duration", "w-[80px] text-right")}
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y-[0.5px] divide-border-1">
               {rows.map(({ turn, index }) => (
                 <tr
                   key={`${turn.turnId}-${index}`}
-                  className="border-t border-border-1/70 transition-colors hover:bg-section/60"
+                  className="transition-colors hover:bg-row-hover"
                 >
                   <td className="px-3 py-2 whitespace-nowrap text-muted-foreground-2 tabular-nums">
                     {TIME_FMT.format(new Date(turn.createdAt))}
@@ -207,7 +207,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       )}
 
       {(pageCount > 1 || canLoadMore) && (
-        <div className="flex items-center justify-between gap-3 border-t border-border-1 px-4 py-2">
+        <div className="flex items-center justify-between gap-3 border-t-[0.5px] border-border-1 px-4 py-2">
           <span className="text-micro text-muted-foreground-2 tabular-nums">
             {page * PAGE_SIZE + 1}–{Math.min(sorted.length, (page + 1) * PAGE_SIZE)} of {sorted.length}
           </span>

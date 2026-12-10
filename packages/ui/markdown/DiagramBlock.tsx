@@ -273,12 +273,12 @@ export function DiagramBlock({
       data-slot="diagram-block"
       data-state={view === "code" ? "code" : state.status}
       className={cn(
-        "group relative my-3 overflow-hidden rounded-lg border border-border-1 bg-card text-foreground last:mb-0",
+        "group relative my-3 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-panel text-foreground last:mb-0",
         className
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border-1 bg-section/60 px-3 py-1.5 text-caption">
-        <span className="truncate font-mono text-micro font-medium tracking-wide text-muted-foreground-2 uppercase">
+      <div className="flex h-8 items-center justify-between gap-2 border-b-[0.5px] border-border-1 pr-1.5 pl-3">
+        <span className="truncate font-mono text-caption text-muted-foreground-2">
           {label}
         </span>
         <div
