@@ -7,7 +7,22 @@ import type {
   TurnRecord,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import {
+  collectThreadTasks,
+  parseTimeMs,
+  selectRunningTail,
+  type ThreadTaskEntry,
+} from "./transcript-model";
 import { TurnView } from "./turn-view";
+
+const EMPTY_BLOCKS: readonly ChatBlock[] = [];
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
+function sameBlocks(a: readonly ChatBlock[] | undefined, b: readonly ChatBlock[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 export interface TranscriptListProps {
   threadId: string;
@@ -25,6 +40,8 @@ export interface TranscriptListProps {
   scrollToBottomRef?: React.MutableRefObject<
     ((behavior?: ScrollBehavior) => void) | null
   >;
+  /** Background tasks of the thread (the page settles stale turns); computed here if absent. */
+  tasks?: readonly ThreadTaskEntry[];
   className?: string;
 }
 
@@ -36,6 +53,7 @@ export function TranscriptList({
   onOpenDiff,
   onPinnedChange,
   scrollToBottomRef,
+  tasks: tasksProp,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -53,6 +71,9 @@ export function TranscriptList({
     return list;
   }, [stream]);
 
+  // Per-turn block arrays keep their identity while their blocks are unchanged,
+  // so memoized TurnViews for settled turns skip re-rendering on each event.
+  const blocksCacheRef = React.useRef<Map<string, ChatBlock[]>>(new Map());
   const blocksByTurn = React.useMemo(() => {
     const map = new Map<string, ChatBlock[]>();
     if (!stream) return map;
@@ -66,8 +87,40 @@ export function TranscriptList({
         map.set(blk.turnId, [blk]);
       }
     }
+    const prev = blocksCacheRef.current;
+    for (const [turnId, arr] of map) {
+      const cached = prev.get(turnId);
+      if (cached && sameBlocks(cached, arr)) map.set(turnId, cached);
+    }
+    blocksCacheRef.current = map;
     return map;
   }, [stream]);
+
+  // Live background work renders at the bottom of the newest turn
+  const tasks = React.useMemo(
+    () => tasksProp ?? collectThreadTasks(stream),
+    [tasksProp, stream],
+  );
+  const lastTurn = turns[turns.length - 1];
+  const runningTail = React.useMemo(
+    () =>
+      selectRunningTail(
+        turns.map((t) => t.id),
+        tasks,
+        {
+          activeTurnId,
+          turnStartedAtMs: parseTimeMs(lastTurn?.startedAt),
+        },
+      ),
+    [turns, tasks, activeTurnId, lastTurn?.startedAt],
+  );
+  const continuedSignature = runningTail
+    ? Array.from(runningTail.blockIds).sort().join("|")
+    : "";
+  const continuedBelow = React.useMemo<ReadonlySet<string>>(
+    () => (continuedSignature ? new Set(continuedSignature.split("|")) : EMPTY_SET),
+    [continuedSignature],
+  );
 
   const virtualizer = useVirtualizer({
     count: turns.length,
@@ -198,7 +251,7 @@ export function TranscriptList({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [pinnedToBottom, lastSeq, turns.length]);
+  }, [pinnedToBottom, lastSeq, turns.length, continuedSignature]);
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
@@ -225,7 +278,8 @@ export function TranscriptList({
               {virtualizer.getVirtualItems().map((vRow) => {
                 const turn = turns[vRow.index];
                 if (!turn) return null;
-                const turnBlocks = blocksByTurn.get(turn.id) ?? [];
+                const turnBlocks = blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS;
+                const isLatest = vRow.index === turns.length - 1;
 
                 return (
                   <div
@@ -248,6 +302,9 @@ export function TranscriptList({
                       isActiveTurn={turn.id === activeTurnId}
                       threadBusy={activeTurnId !== null}
                       onOpenDiff={onOpenDiff}
+                      continuedBelow={continuedBelow}
+                      runningTail={isLatest ? runningTail : null}
+                      allTasks={isLatest && runningTail ? tasks : undefined}
                     />
                   </div>
                 );

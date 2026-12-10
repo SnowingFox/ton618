@@ -28,6 +28,17 @@ import {
   SHELL_STALE_AFTER_MS,
   tailLines,
   taskStepsToBlocks,
+  computeSubagentStats,
+  deriveSubagentLiveLine,
+  describePeerToolCall,
+  findTaskByRef,
+  formatWaitingLabel,
+  isGenericLiveActivity,
+  isMainAgentStreaming,
+  resolveThreadTaskEntry,
+  selectRunningTail,
+  SUBAGENT_IDLE_AFTER_MS,
+  type ThreadTaskEntry,
 } from "./transcript-model";
 import { acknowledgeSteers, findUndeliveredSteers, type QueuedSteer } from "./steer-queue";
 import { summarizeActivity } from "./activity-tray";
@@ -648,5 +659,227 @@ describe("turn line stats", () => {
       } as ChatBlock,
     ];
     expect(computeTurnLineStats(blocks)).toEqual({ additions: 1204, deletions: 87 });
+  });
+});
+
+describe("subagent stats", () => {
+  test("counts unique edited files, line stats and tokens", () => {
+    const task = {
+      taskId: "a1",
+      kind: "subagent",
+      title: "Fix it",
+      status: "completed",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 45_200 },
+      steps: [
+        { id: "s1", kind: "tool_call", toolName: "Edit", category: "edit", status: "completed", input: { file_path: "/r/a.ts", old_string: "x", new_string: "y\nz" } },
+        { id: "s2", kind: "tool_call", toolName: "Write", category: "edit", status: "completed", input: { file_path: "/r/b.ts", content: "1\n2\n3" } },
+        { id: "s3", kind: "tool_call", toolName: "Edit", category: "edit", status: "completed", input: { file_path: "/r/a.ts", old_string: "q", new_string: "r" } },
+        { id: "s4", kind: "tool_call", toolName: "Edit", category: "edit", status: "error", input: { file_path: "/r/c.ts", old_string: "q", new_string: "r" } },
+        { id: "s5", kind: "tool_call", toolName: "Bash", category: "shell", status: "completed", input: { command: "ls" } },
+      ],
+    } as unknown as BackgroundTask;
+    expect(computeSubagentStats(task, 1)).toEqual({
+      files: 2,
+      additions: 6,
+      deletions: 2,
+      tokens: 45_200,
+      children: 1,
+    });
+  });
+
+  test("falls back to the hand-back report for tokens", () => {
+    const task = {
+      taskId: "a2",
+      kind: "subagent",
+      title: "x",
+      status: "completed",
+      startedAt: "",
+      output: "Done.\nagentId: abc123\n<usage>subagent_tokens: 1200</usage>",
+    } as BackgroundTask;
+    expect(computeSubagentStats(task).tokens).toBe(1200);
+    expect(computeSubagentStats({ ...task, output: "" }).tokens).toBeUndefined();
+  });
+});
+
+describe("deriveSubagentLiveLine", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const base = {
+    taskId: "a1",
+    kind: "subagent",
+    title: "x",
+    status: "running",
+    startedAt: "2026-12-10T11:00:00.000Z",
+  } as BackgroundTask;
+
+  test("generic labels are replaced by the newest step", () => {
+    expect(isGenericLiveActivity("Planning next moves")).toBe(true);
+    expect(isGenericLiveActivity("Using Agent")).toBe(true);
+    expect(isGenericLiveActivity("Thinking")).toBe(true);
+    expect(isGenericLiveActivity("Reading client.ts")).toBe(false);
+    const task = {
+      ...base,
+      liveActivity: "Planning next moves",
+      steps: [
+        { id: "s1", kind: "tool_call", toolName: "Read", status: "completed", input: { file_path: "/x/features_test.go" }, completedAt: "2026-12-10T11:59:50.000Z" },
+        { id: "s2", kind: "tool_call", toolName: "Bash", status: "running", input: { command: "grep -n useQuestionComposerRouting packages" }, startedAt: "2026-12-10T11:59:58.000Z" },
+      ],
+    } as unknown as BackgroundTask;
+    expect(deriveSubagentLiveLine(task, now)).toEqual({
+      text: "Bash · grep -n useQuestionComposerRouting packages",
+      idleMs: undefined,
+    });
+  });
+
+  test("a specific harness activity is kept", () => {
+    const task = { ...base, liveActivity: "Reading coordinator.go" } as BackgroundTask;
+    expect(deriveSubagentLiveLine(task, now).text).toBe("Reading coordinator.go");
+  });
+
+  test("falls back to Working… and reports idleness after a minute", () => {
+    const line = deriveSubagentLiveLine(base, now);
+    expect(line.text).toBe("Working…");
+    expect(line.idleMs).toBe(3_600_000);
+    const fresh = deriveSubagentLiveLine(base, Date.parse(base.startedAt) + SUBAGENT_IDLE_AFTER_MS - 1);
+    expect(fresh.idleMs).toBeUndefined();
+  });
+});
+
+function entry(
+  taskId: string,
+  turnId: string,
+  seq: number,
+  task: Partial<BackgroundTask> = {},
+  extra: Partial<ThreadTaskEntry> = {},
+): ThreadTaskEntry {
+  return {
+    task: {
+      taskId,
+      kind: "subagent",
+      title: taskId,
+      status: "running",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      ...task,
+    } as BackgroundTask,
+    turnId,
+    blockId: `task-${taskId}`,
+    seq,
+    ...extra,
+  };
+}
+
+describe("selectRunningTail", () => {
+  test("running work from older turns renders at the newest turn", () => {
+    const entries = [
+      entry("a", "t1", 3),
+      entry("b", "t1", 4, { status: "completed" }),
+      entry("sh", "t2", 8, { kind: "shell", startedAt: "2026-12-10T10:05:00.000Z" }),
+    ];
+    const tail = selectRunningTail(["t1", "t2", "t3"], entries);
+    expect(tail?.turnId).toBe("t3");
+    expect(tail?.entries.map((e) => e.task.taskId)).toEqual(["a", "sh"]);
+    expect(tail?.subagents).toBe(1);
+    expect(tail?.shells).toBe(1);
+    expect(tail?.blockIds.has("task-a")).toBe(true);
+    expect(tail?.sinceMs).toBe(Date.parse("2026-12-10T10:00:00.000Z"));
+  });
+
+  test("stays on the newest turn even when it only holds a steer", () => {
+    const tail = selectRunningTail(["t1", "t2"], [entry("a", "t1", 3)], {
+      activeTurnId: "t2",
+      turnStartedAtMs: 42,
+    });
+    expect(tail?.turnId).toBe("t2");
+    expect(tail?.sinceMs).toBe(42);
+  });
+
+  test("nested children and foreground jobs are not separate tail rows", () => {
+    const entries = [
+      entry("a", "t1", 3),
+      entry("child", "t1", 4, {}, { parentBlockId: "task-a" }),
+      entry("fg", "t1", 5, { kind: "shell" }, { nestedForeground: true }),
+    ];
+    expect(selectRunningTail(["t1"], entries)?.entries.map((e) => e.task.taskId)).toEqual(["a"]);
+  });
+
+  test("nothing running, no tail", () => {
+    expect(selectRunningTail(["t1"], [entry("a", "t1", 1, { status: "completed" })])).toBeNull();
+    expect(selectRunningTail([], [entry("a", "t1", 1)])).toBeNull();
+  });
+
+  test("waiting label", () => {
+    expect(formatWaitingLabel(1, 0)).toBe("Waiting for 1 subagent");
+    expect(formatWaitingLabel(3, 1)).toBe("Waiting for 3 subagents and 1 shell");
+  });
+});
+
+describe("main agent idleness", () => {
+  test("idle when the last block settled and only an Agent call is open", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("c1", "Read", "read"),
+      toolCall("c2", "Agent", "subagent", { status: "running" }),
+    ];
+    expect(isMainAgentStreaming(blocks)).toBe(false);
+    expect(isMainAgentStreaming([...blocks, toolCall("c3", "Bash", "shell", { status: "running" })])).toBe(true);
+    expect(
+      isMainAgentStreaming([{ kind: "text", id: "x", turnId: "t1", seq: 4, content: "hi", streaming: true }]),
+    ).toBe(true);
+  });
+});
+
+describe("peer tools", () => {
+  test("SendMessage resolves its target by native agent id", () => {
+    const call = toolCall("c9", "SendMessage", "other", {
+      input: { to: "ae3f58b8d7659a730", message: "please also check router.go" },
+    });
+    const peer = describePeerToolCall(call);
+    expect(peer).toEqual({
+      kind: "send_message",
+      targetRef: "ae3f58b8d7659a730",
+      message: "please also check router.go",
+    });
+    const blocks = [
+      taskBlock("toolu_x", { title: "Fix harness", agentId: "ae3f58b8d7659a730" }),
+    ];
+    expect(findTaskByRef(blocks, peer?.targetRef)?.title).toBe("Fix harness");
+    expect(findTaskByRef(blocks, "Fix harness")?.taskId).toBe("toolu_x");
+    expect(describePeerToolCall(toolCall("c10", "Read", "read"))).toBeUndefined();
+  });
+});
+
+describe("nested subagents", () => {
+  test("children nest under their parent, never as top-level cards", () => {
+    const parent = taskBlock("toolu_parent", { title: "Parent", agentId: "agentP" }, 2);
+    const child = taskBlock("toolu_child", { title: "Child", parentTaskId: "agentP" }, 3);
+    const partition = partitionTurnBlocks([parent, child]);
+    expect(partition.subagentTasks.map((b) => b.task.taskId)).toEqual(["toolu_parent"]);
+    expect(partition.subagentChildren[parent.id]?.map((b) => b.task.taskId)).toEqual(["toolu_child"]);
+
+    const state = createEmptyThreadStreamState("th");
+    state.turnsById.t1 = { id: "t1", status: "running" } as ThreadStreamState["turnsById"][string];
+    state.turnOrder.push("t1");
+    state.activeTurnId = "t1";
+    for (const block of [parent, child]) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    const entries = collectThreadTasks(state);
+    expect(entries.find((e) => e.task.taskId === "toolu_child")?.parentBlockId).toBe(parent.id);
+    expect(resolveThreadTaskEntry(entries, "agentP")?.task.taskId).toBe("toolu_parent");
+  });
+});
+
+describe("tasks that outlive their turn", () => {
+  test("a subagent still reporting after a completed turn stays running", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const ctx = {
+      turnActive: false,
+      turnStatus: "completed",
+      turnEndedAtMs: now - 120_000,
+      nowMs: now,
+    };
+    const running = { taskId: "t", kind: "subagent", title: "x", status: "running" } as BackgroundTask;
+    expect(getSettledTaskStatus(running, now - 5_000, ctx)).toBe("running");
+    expect(getSettledTaskStatus(running, now - 200_000, ctx)).toBe("completed");
   });
 });

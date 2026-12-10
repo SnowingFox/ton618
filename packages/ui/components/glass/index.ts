@@ -62,6 +62,10 @@ export {
   type SpinningLoaderSpeed,
 } from "./spinning-loader"
 export {
+  ActivitySpinner,
+  type ActivitySpinnerProps,
+} from "./activity-spinner"
+export {
   DotGridLoader,
   DOT_GRID_LOADER_SHAPES,
   type DotGridLoaderProps,
@@ -79,10 +83,12 @@ export {
 } from "./spinner-verbs"
 export {
   SubagentTaskCard,
+  SubagentStatsInline,
   SubagentStatusIndicator,
   getSubagentStatusText,
   useTaskElapsed,
   type SubagentTaskCardProps,
+  type SubagentTaskStats,
   type SubagentTaskStatus,
 } from "./subagent-task-card"
 export { MarkerDivider, type MarkerDividerProps } from "./marker-divider"

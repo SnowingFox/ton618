@@ -197,6 +197,7 @@ export interface BackgroundTask {
   /** Did not finish because the harness session ended (restart / process exit). */
   interrupted?: boolean;
   resumedFrom?: string;
+  parentTaskId?: string;
 }
 
 export interface SubagentMessage {

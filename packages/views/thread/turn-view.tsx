@@ -36,16 +36,46 @@ import {
   type WorkGroupAggregateSummary,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { RunningTailBlock } from "./running-tail";
 import { SubagentGroup } from "./subagent-group";
 import {
   deriveLiveActivity,
   estimateTokensFromBlocks,
+  isMainAgentStreaming,
   isTaskActive,
+  lastMainAgentActivityMs,
   parseTimeMs,
   computeTurnLineStats,
   partitionTurnBlocks,
   splitTurnIntoSegments,
+  type RunningTail,
+  type ThreadTaskEntry,
 } from "./transcript-model";
+
+/** Gap after the main agent's last output before the turn reads as "waiting". */
+const MAIN_AGENT_QUIET_MS = 6_000;
+
+/**
+ * Is the main agent itself working (streaming, running a tool, or between two
+ * of those moments)? Settles to false a few seconds after its last output so
+ * the header can switch to "Waiting for N subagents" without flickering.
+ */
+function useMainAgentBusy(blocks: readonly ChatBlock[], active: boolean): boolean {
+  const streaming = active && isMainAgentStreaming(blocks);
+  const lastMs = active ? lastMainAgentActivityMs(blocks) : undefined;
+  const [, forceTick] = React.useState(0);
+  const quietForMs = lastMs !== undefined ? Date.now() - lastMs : Infinity;
+  const recentlyActive = quietForMs < MAIN_AGENT_QUIET_MS;
+  React.useEffect(() => {
+    if (!active || streaming || !recentlyActive) return;
+    const timer = window.setTimeout(
+      () => forceTick((n) => n + 1),
+      Math.max(50, MAIN_AGENT_QUIET_MS - quietForMs),
+    );
+    return () => window.clearTimeout(timer);
+  }, [active, streaming, recentlyActive, quietForMs]);
+  return streaming || (active && recentlyActive);
+}
 import { TranscriptStepList, toTranscriptStep } from "./transcript-steps";
 
 const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
@@ -243,6 +273,12 @@ export interface TurnViewProps {
   /** Some turn in the thread is running (rewind is unavailable). */
   threadBusy?: boolean;
   onOpenDiff?: (filePath?: string) => void;
+  /** Live background work rendered at the bottom of this (the newest) turn. */
+  runningTail?: RunningTail | null;
+  /** Every task in the thread (only needed with `runningTail`). */
+  allTasks?: readonly ThreadTaskEntry[];
+  /** Block ids of tasks that render live in the newest turn's tail. */
+  continuedBelow?: ReadonlySet<string>;
 }
 
 export const TurnView = React.memo(function TurnView({
@@ -253,6 +289,9 @@ export const TurnView = React.memo(function TurnView({
   isActiveTurn = false,
   threadBusy = false,
   onOpenDiff,
+  runningTail,
+  allTasks,
+  continuedBelow,
 }: TurnViewProps): React.JSX.Element {
   const platform = usePlatform();
   const editTurn = useEditTurn();
@@ -367,14 +406,6 @@ export const TurnView = React.memo(function TurnView({
     !isActiveTurn && (turn.status === "running" || turn.status === "queued")
       ? "completed"
       : turn.status;
-  const partition = React.useMemo(
-    () =>
-      partitionTurnBlocks(blocks, {
-        turnActive: isActiveTurn,
-        turnStatus: taskTurnStatus,
-      }),
-    [blocks, isActiveTurn, taskTurnStatus],
-  );
   const startedAtMs = React.useMemo(
     () => parseTimeMs(turn.startedAt),
     [turn.startedAt],
@@ -382,6 +413,15 @@ export const TurnView = React.memo(function TurnView({
   const completedAtMs = React.useMemo(
     () => parseTimeMs(turn.completedAt),
     [turn.completedAt],
+  );
+  const partition = React.useMemo(
+    () =>
+      partitionTurnBlocks(blocks, {
+        turnActive: isActiveTurn,
+        turnStatus: taskTurnStatus,
+        turnEndedAtMs: completedAtMs,
+      }),
+    [blocks, isActiveTurn, taskTurnStatus, completedAtMs],
   );
 
   const durationMs = React.useMemo(() => {
@@ -404,6 +444,12 @@ export const TurnView = React.memo(function TurnView({
     () => segments.some((seg) => seg.errorBlocks.length > 0),
     [segments],
   );
+
+  const lastSegmentBlocks = segments[segments.length - 1]?.blocks ?? blocks;
+  const mainAgentBusy = useMainAgentBusy(lastSegmentBlocks, isActiveTurn);
+  // With background work still running, the live header moves to the tail
+  // below ("Waiting for N subagents"); the main agent's own group settles.
+  const tailWaiting = Boolean(runningTail) && !mainAgentBusy;
 
   const realOutputTokens = turn.usage?.outputTokens || turn.usage?.totalTokens;
   const estimatedTokens = React.useMemo(
@@ -556,7 +602,7 @@ export const TurnView = React.memo(function TurnView({
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
-          const segIsActive = isActiveTurn && isLastSegment;
+          const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
           const segHasFinalAnswer = Boolean(
             seg.finalTextBlock && seg.finalTextBlock.content.trim().length > 0,
           );
@@ -573,14 +619,24 @@ export const TurnView = React.memo(function TurnView({
             : undefined;
           const segAggregateSummary = buildAggregateSummary(seg.workBlocks);
           const segLineStats = computeTurnLineStats(seg.blocks);
-          const segDurationMs = !hasChronologicalSteers
-            ? durationMs
-            : segIsActive
-              ? undefined
-              : seg.durationMs;
           const segStartedAtMs = !hasChronologicalSteers
             ? startedAtMs
             : seg.startedAtMs;
+          const segQuietSince =
+            isActiveTurn && isLastSegment && tailWaiting
+              ? lastMainAgentActivityMs(seg.blocks)
+              : undefined;
+          const segDurationMs = !hasChronologicalSteers
+            ? (durationMs ??
+              (segQuietSince !== undefined && startedAtMs !== undefined
+                ? Math.max(0, segQuietSince - startedAtMs)
+                : undefined))
+            : segIsActive
+              ? undefined
+              : (seg.durationMs ??
+                (segQuietSince !== undefined && segStartedAtMs !== undefined
+                  ? Math.max(0, segQuietSince - segStartedAtMs)
+                  : undefined));
 
           return (
             <React.Fragment key={seg.id}>
@@ -603,6 +659,7 @@ export const TurnView = React.memo(function TurnView({
                     cwd={cwd}
                     turnActive={segIsActive}
                     blocks={seg.workBlocks}
+                    continuedBelow={continuedBelow}
                     onOpenDiff={onOpenDiff}
                     onUrlClick={handleUrlClick}
                     onFileClick={handleFileClick}
@@ -615,8 +672,9 @@ export const TurnView = React.memo(function TurnView({
                 <SubagentGroup
                   threadId={threadId}
                   tasks={seg.subagentTasks}
-                  isActiveTurn={segIsActive}
+                  childrenByParent={partition.subagentChildren}
                   turnSettledAbnormally={settledAbnormally}
+                  continuedBelow={continuedBelow}
                 />
               )}
 
@@ -773,6 +831,16 @@ export const TurnView = React.memo(function TurnView({
             {timestampLabel && <span>{timestampLabel}</span>}
             {turn.status === "cancelled" && <span>· Cancelled</span>}
           </div>
+        )}
+
+        {/* Live background work: always at the bottom of the newest turn */}
+        {runningTail && (
+          <RunningTailBlock
+            threadId={threadId}
+            tail={runningTail}
+            allTasks={allTasks ?? []}
+            mainAgentStreaming={mainAgentBusy}
+          />
         )}
       </div>
     </article>

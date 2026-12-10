@@ -321,6 +321,20 @@
   animation-iteration-count: infinite;
 }
 
+/* ── 7b. Ring Spinner Arc ───────────────────────────────────────────────── */
+
+@keyframes ton-spinner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.glass-spinner-arc {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: ton-spinner-turn 0.9s linear infinite;
+}
+
 /* ── 8. Crossfades & Overflow Fade Masks ─────────────────────────────────── */
 
 @keyframes fade-in {
@@ -498,6 +512,7 @@
   .glass-approval-exit,
   .glass-approval-silhouette,
   .glass-loader-spoke,
+  .glass-spinner-arc,
   .animate-crossfade-in,
   .animate-crossfade-out,
   .glass-divider-rule,

@@ -916,6 +916,16 @@ export class Ton618ApiClient {
     );
   }
 
+  resumeTask(threadId: string, taskId: string, message?: string): Promise<void> {
+    return this.request<void>(
+      `/api/threads/${enc(threadId)}/tasks/${enc(taskId)}/resume`,
+      {
+        method: "POST",
+        body: message ? { message } : {},
+      },
+    );
+  }
+
   // Context window usage
   getThreadContext(
     threadId: string,

@@ -267,6 +267,8 @@ export interface TaskSettleContext {
   /** The owning turn is still running. */
   turnActive: boolean;
   turnStatus?: string;
+  /** When the owning turn ended; events after it prove a task outlived the turn. */
+  turnEndedAtMs?: number;
   nowMs?: number;
 }
 
@@ -288,6 +290,16 @@ export function getSettledTaskStatus(
   if (getTaskFamily(task) === "shell" && lastEventMs !== undefined) {
     const now = ctx.nowMs ?? Date.now();
     if (now - lastEventMs < SHELL_STALE_AFTER_MS) return task.status;
+  }
+  // A background subagent that kept reporting after a completed turn is still live
+  if (
+    ctx.turnStatus === "completed" &&
+    lastEventMs !== undefined &&
+    ctx.turnEndedAtMs !== undefined &&
+    lastEventMs > ctx.turnEndedAtMs &&
+    (ctx.nowMs ?? Date.now()) - lastEventMs < SHELL_STALE_AFTER_MS
+  ) {
+    return task.status;
   }
   return ctx.turnStatus === "completed" ? "completed" : "stopped";
 }
@@ -547,10 +559,12 @@ function collectTaskKeys(blocks: Iterable<ChatBlock>): Set<string> {
 export interface TurnBlockPartition {
   /** Turn blocks minus subagent tasks and tool calls superseded by task blocks. */
   blocks: ChatBlock[];
-  /** Subagent tasks in spawn order (task blocks win over their Agent tool call). */
+  /** Top-level subagent tasks in spawn order (task blocks win over their Agent tool call). */
   subagentTasks: TaskBlock[];
   /** Agent/Task tool call per subagent task id (carries the prompt). */
   subagentToolCalls: Record<string, ToolCallBlock>;
+  /** Subagents launched by another subagent of this turn, keyed by the parent's block id. */
+  subagentChildren: Record<string, TaskBlock[]>;
 }
 
 /**
@@ -740,13 +754,24 @@ export function partitionTurnBlocks(
   const out: ChatBlock[] = [];
   const subagentTasks: TaskBlock[] = [];
   const subagentToolCalls: Record<string, ToolCallBlock> = {};
+  const subagentChildren: Record<string, TaskBlock[]> = {};
+  const nestedSubagents: Array<{ block: TaskBlock; parentBlockId?: string }> = [];
 
   for (const raw of blocks) {
     if (raw.kind === "task") {
-      // Native duplicates and jobs a subagent started (shown in its side view)
-      if (shadowOf.has(raw.id) || nestedIn.has(raw.id)) continue;
+      if (shadowOf.has(raw.id)) continue;
+      const nestedParent = nestedIn.get(raw.id);
+      const isSubagent = getTaskFamily(raw.task) === "subagent";
+      // Jobs a subagent started belong to its side view; subagents it started nest under it
+      if (nestedParent || (isSubagent && raw.task.parentTaskId)) {
+        if (isSubagent) {
+          const block = settle ? settleTaskBlock(raw, settle) : raw;
+          nestedSubagents.push({ block, parentBlockId: nestedParent });
+        }
+        continue;
+      }
       const block = settle ? settleTaskBlock(raw, settle) : raw;
-      if (getTaskFamily(block.task) === "subagent") {
+      if (isSubagent) {
         subagentTasks.push(block);
       } else {
         out.push(block);
@@ -769,7 +794,21 @@ export function partitionTurnBlocks(
     out.push(block);
   }
 
-  return { blocks: out, subagentTasks, subagentToolCalls };
+  // Attach each nested subagent to its parent in this turn. One whose parent is
+  // in another turn is left out here (it shows in the side view and the tail).
+  const allSubagents = [...subagentTasks, ...nestedSubagents.map((n) => n.block)];
+  for (const { block, parentBlockId } of nestedSubagents) {
+    const parentId =
+      parentBlockId ??
+      allSubagents.find(
+        (candidate) =>
+          candidate.id !== block.id && taskMatchesRef(candidate.task, block.task.parentTaskId),
+      )?.id;
+    if (!parentId) continue;
+    (subagentChildren[parentId] ??= []).push(block);
+  }
+
+  return { blocks: out, subagentTasks, subagentToolCalls, subagentChildren };
 }
 
 export interface ThreadTaskEntry {
@@ -782,6 +821,8 @@ export interface ThreadTaskEntry {
   parentBlockId?: string;
   /** A subagent's foreground command (not a background job). */
   nestedForeground?: boolean;
+  /** Other ids this task is known by (native ids of de-duplicated twin blocks). */
+  aliases?: string[];
 }
 
 /** All background tasks in a thread (task blocks + synthesized legacy subagents), in order. */
@@ -811,8 +852,20 @@ export function collectThreadTasks(
       : {
           turnActive: stream.activeTurnId === turnId,
           turnStatus: stream.turnsById[turnId]?.status,
+          turnEndedAtMs: parseTimeMs(stream.turnsById[turnId]?.completedAt),
           nowMs,
         };
+
+  // Native twins are hidden, but their ids must still find the owning task
+  const aliasesByBlockId = new Map<string, string[]>();
+  for (const [shadowId, ownerId] of shadowOf) {
+    const shadow = stream.blocksById[shadowId];
+    if (shadow?.kind !== "task") continue;
+    const list = aliasesByBlockId.get(ownerId) ?? [];
+    list.push(shadow.task.taskId);
+    if (shadow.task.agentId) list.push(shadow.task.agentId);
+    aliasesByBlockId.set(ownerId, list);
+  }
 
   const result: ThreadTaskEntry[] = [];
   for (const block of ordered) {
@@ -828,6 +881,7 @@ export function collectThreadTasks(
         toolCall: toolCallsByCallId.get(callId) ?? toolCallsByCallId.get(block.task.taskId),
         parentBlockId: nestedIn.get(block.id),
         nestedForeground: nestedForeground.has(block.id) || undefined,
+        aliases: aliasesByBlockId.get(block.id),
       });
     } else if (
       block.kind === "tool_call" &&
@@ -848,7 +902,37 @@ export function collectThreadTasks(
       });
     }
   }
+  // Harness-reported nesting (a subagent that launched its own subagent)
+  for (const entry of result) {
+    const parentRef = entry.task.parentTaskId;
+    if (!parentRef || entry.parentBlockId) continue;
+    const parent = result.find(
+      (candidate) => candidate !== entry && taskMatchesRef(candidate.task, parentRef),
+    );
+    if (parent) entry.parentBlockId = parent.blockId;
+  }
   return result;
+}
+
+/** Does `ref` (a task id, tool call id, or native agent id) name this task? */
+export function taskMatchesRef(task: BackgroundTask, ref: string | undefined): boolean {
+  if (!ref) return false;
+  return task.taskId === ref || getTaskCallId(task) === ref || task.agentId === ref;
+}
+
+/** Does this entry answer to `ref` (its own ids, native agent id, or a twin's id)? */
+export function entryMatchesRef(entry: ThreadTaskEntry, ref: string | undefined): boolean {
+  if (!ref) return false;
+  return taskMatchesRef(entry.task, ref) || Boolean(entry.aliases?.includes(ref));
+}
+
+/** Resolve a task id from any turn (including ids of de-duplicated native twins). */
+export function resolveThreadTaskEntry(
+  entries: readonly ThreadTaskEntry[],
+  taskId: string,
+): ThreadTaskEntry | null {
+  if (!taskId) return null;
+  return entries.find((entry) => entryMatchesRef(entry, taskId)) ?? null;
 }
 
 export function findThreadTask(
@@ -856,15 +940,15 @@ export function findThreadTask(
   taskId: string,
 ): ThreadTaskEntry | null {
   if (!stream || !taskId) return null;
-  return (
-    collectThreadTasks(stream).find(
-      (entry) =>
-        entry.task.taskId === taskId || getTaskCallId(entry.task) === taskId,
-    ) ?? null
-  );
+  return resolveThreadTaskEntry(collectThreadTasks(stream), taskId);
 }
 
-export function getTaskPrompt(toolCall: ToolCallBlock | undefined): string | undefined {
+export function getTaskPrompt(
+  toolCall: ToolCallBlock | undefined,
+  task?: BackgroundTask,
+): string | undefined {
+  const fromTask = str(task?.prompt);
+  if (fromTask) return fromTask;
   if (!toolCall) return undefined;
   const input = normalizeToolInput(toolCall.input);
   return str(input.prompt) ?? str(input.instruction) ?? str(input.message);
@@ -1254,4 +1338,357 @@ export function taskStepsToBlocks(task: BackgroundTask, turnId: string): ChatBlo
     }
   });
   return blocks;
+}
+
+// ---------------------------------------------------------------------------
+// Subagent card: stats and live line
+// ---------------------------------------------------------------------------
+
+export interface SubagentStats {
+  /** Unique files the subagent edited or wrote. */
+  files: number;
+  additions: number;
+  deletions: number;
+  /** Tokens the subagent used (harness usage, else the hand-back report). */
+  tokens?: number;
+  /** Subagents it launched itself. */
+  children: number;
+}
+
+function editedFilePath(block: ToolCallBlock): string | undefined {
+  const input = normalizeToolInput(block.input);
+  const fromInput =
+    str(input.file_path) ?? str(input.filePath) ?? str(input.path) ?? str(input.notebook_path);
+  if (fromInput) return fromInput;
+  const diff = block.diff;
+  if (Array.isArray(diff)) return diff[0]?.path;
+  if (diff && typeof diff === "object") return (diff as { path?: string }).path;
+  return undefined;
+}
+
+/** Unique files touched by edit/write tool calls (the same calls `computeTurnLineStats` sums). */
+export function countEditedFiles(blocks: readonly ChatBlock[]): number {
+  const paths = new Set<string>();
+  let unnamed = 0;
+  for (const block of blocks) {
+    if (block.kind !== "tool_call" || block.category !== "edit") continue;
+    if (block.status === "error" || block.status === "denied") continue;
+    const path = editedFilePath(block);
+    if (path) paths.add(path);
+    else unnamed += 1;
+  }
+  return paths.size + unnamed;
+}
+
+export function getTaskTokens(task: BackgroundTask): number | undefined {
+  const usage = task.usage;
+  if (usage) {
+    const total =
+      usage.totalTokens ||
+      (usage.inputTokens ?? 0) +
+        (usage.outputTokens ?? 0) +
+        (usage.cacheReadTokens ?? 0) +
+        (usage.cacheWriteTokens ?? 0);
+    if (total > 0) return total;
+  }
+  const reported =
+    parseSubagentReport(taskOutputText(task))?.tokens ??
+    parseSubagentReport(str((task as unknown as { summary?: unknown }).summary))?.tokens;
+  return reported && reported > 0 ? reported : undefined;
+}
+
+/** Files changed, lines, tokens and child count for a subagent card. */
+export function computeSubagentStats(task: BackgroundTask, children = 0): SubagentStats {
+  const blocks = taskStepsToBlocks(task, "");
+  const lines = computeTurnLineStats(blocks);
+  return {
+    files: countEditedFiles(blocks),
+    additions: lines.additions,
+    deletions: lines.deletions,
+    tokens: getTaskTokens(task),
+    children,
+  };
+}
+
+const GENERIC_LIVE_ACTIVITY_RE =
+  /^(?:thinking|planning(?: next moves)?|responding|working(?: in background)?|running in background|using [\w.:-]+)[.…]*$/i;
+
+/** Placeholder activity labels that say nothing about what the subagent is doing. */
+export function isGenericLiveActivity(text: string | undefined): boolean {
+  const trimmed = text?.trim() ?? "";
+  return trimmed === "" || GENERIC_LIVE_ACTIVITY_RE.test(trimmed);
+}
+
+function stepTimeMs(step: Record<string, unknown>): number | undefined {
+  for (const key of ["completedAt", "startedAt", "updatedAt", "createdAt"]) {
+    const ms = parseTimeMs(str(step[key]));
+    if (ms !== undefined) return ms;
+  }
+  return undefined;
+}
+
+/** "Bash · grep -n foo", "Read · client.ts", "Grep · useThing" for one tool step. */
+export function describeToolStep(toolName: string, input: Record<string, unknown>): string {
+  const normalized = normalizeToolInput(input);
+  const category = inferToolCategory(toolName);
+  let detail: string | undefined;
+  switch (category) {
+    case "shell":
+      detail = formatShortShellCommand(
+        str(normalized.command) ?? str(normalized.cmd) ?? str(normalized.script),
+        56,
+      );
+      break;
+    case "read":
+    case "edit": {
+      const path =
+        str(normalized.file_path) ??
+        str(normalized.filePath) ??
+        str(normalized.path) ??
+        str(normalized.notebook_path);
+      detail = path ? basenameTail(path, 1) : undefined;
+      break;
+    }
+    case "search":
+      detail = (str(normalized.pattern) ?? str(normalized.query))?.slice(0, 48);
+      break;
+    case "web": {
+      const url = str(normalized.url);
+      if (url) {
+        try {
+          detail = new URL(url).host;
+        } catch {
+          detail = url.slice(0, 48);
+        }
+      } else {
+        detail = str(normalized.query)?.slice(0, 48);
+      }
+      break;
+    }
+    default:
+      detail = str(normalized.description)?.slice(0, 56);
+  }
+  const name = toolName.replace(/^mcp__(?:[^_]+__)?/i, "");
+  return detail ? `${name} · ${detail}` : name;
+}
+
+export interface SubagentLiveLine {
+  text: string;
+  /** Set when nothing new has happened for over a minute. */
+  idleMs?: number;
+}
+
+export const SUBAGENT_IDLE_AFTER_MS = 60_000;
+
+/**
+ * The one live line under a running subagent: the harness's own activity when
+ * it is specific, else the newest step ("Bash · grep -n …"), else "Working…".
+ */
+export function deriveSubagentLiveLine(
+  task: BackgroundTask,
+  nowMs: number = Date.now(),
+  lastEventMs?: number,
+): SubagentLiveLine {
+  const steps = Array.isArray(task.steps)
+    ? (task.steps as unknown as Record<string, unknown>[])
+    : [];
+  const live = task.liveActivity?.trim();
+  let text: string | undefined = live && !isGenericLiveActivity(live) ? live : undefined;
+
+  if (!text && steps.length > 0) {
+    const running = [...steps]
+      .reverse()
+      .find((step) => str(step.kind) === "tool_call" && str(step.status) === "running");
+    const newest = running ?? steps[steps.length - 1]!;
+    const kind = str(newest.kind) ?? "text";
+    if (kind === "tool_call") {
+      text = describeToolStep(
+        str(newest.toolName) ?? "Tool",
+        newest.input && typeof newest.input === "object"
+          ? (newest.input as Record<string, unknown>)
+          : {},
+      );
+    } else if (kind === "thinking") {
+      text = cleanThinkingTitle(str(newest.title)) || "Thinking";
+    } else if (kind === "text") {
+      text = "Writing response";
+    }
+  }
+
+  let lastMs = lastEventMs;
+  for (const step of steps) {
+    const ms = stepTimeMs(step);
+    if (ms !== undefined && (lastMs === undefined || ms > lastMs)) lastMs = ms;
+  }
+  if (lastMs === undefined) lastMs = parseTimeMs(task.startedAt);
+  const idleMs = lastMs !== undefined ? nowMs - lastMs : undefined;
+
+  return {
+    text: text || "Working…",
+    idleMs: idleMs !== undefined && idleMs > SUBAGENT_IDLE_AFTER_MS ? idleMs : undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Running work always shows at the bottom of the newest turn
+// ---------------------------------------------------------------------------
+
+export interface RunningTail {
+  /** The newest turn: the tail renders after its last block. */
+  turnId: string;
+  /** Running top-level subagents and background shells, oldest first. */
+  entries: ThreadTaskEntry[];
+  subagents: number;
+  shells: number;
+  /** Block ids of tail entries (their own turn shows a "continued below" row instead). */
+  blockIds: Set<string>;
+  /** Start of the live elapsed timer: the newest turn while it runs, else the oldest task. */
+  sinceMs?: number;
+}
+
+/**
+ * Where live background work renders: every still-running subagent or shell,
+ * from any turn, sits at the bottom of the newest turn, so the live status
+ * never stays behind on an older turn while newer messages sit below it.
+ */
+export function selectRunningTail(
+  turnOrder: readonly string[],
+  entries: readonly ThreadTaskEntry[],
+  options: { activeTurnId?: string | null; turnStartedAtMs?: number } = {},
+): RunningTail | null {
+  const turnId = turnOrder[turnOrder.length - 1];
+  if (!turnId) return null;
+  const running = entries
+    .filter(
+      (entry) =>
+        isTaskActive(entry.task) && !entry.parentBlockId && !entry.nestedForeground,
+    )
+    .sort((a, b) => a.seq - b.seq);
+  if (running.length === 0) return null;
+  const subagents = running.filter((e) => getTaskFamily(e.task) === "subagent").length;
+  const taskStarts = running
+    .map((e) => parseTimeMs(e.task.startedAt))
+    .filter((ms): ms is number => ms !== undefined);
+  const sinceMs =
+    options.activeTurnId === turnId && options.turnStartedAtMs !== undefined
+      ? options.turnStartedAtMs
+      : taskStarts.length > 0
+        ? Math.min(...taskStarts)
+        : undefined;
+  return {
+    turnId,
+    entries: running,
+    subagents,
+    shells: running.length - subagents,
+    blockIds: new Set(running.map((e) => e.blockId)),
+    sinceMs,
+  };
+}
+
+/** "Waiting for 2 subagents", "Waiting for 1 subagent and 1 shell". */
+export function formatWaitingLabel(subagents: number, shells: number): string {
+  const parts: string[] = [];
+  if (subagents > 0) parts.push(`${subagents} ${subagents === 1 ? "subagent" : "subagents"}`);
+  if (shells > 0) parts.push(`${shells} ${shells === 1 ? "shell" : "shells"}`);
+  return parts.length > 0 ? `Waiting for ${parts.join(" and ")}` : "Waiting";
+}
+
+/**
+ * Is the main agent producing anything right now? False when its last block is
+ * settled and no tool call is running (it is only waiting on background work).
+ */
+export function isMainAgentStreaming(blocks: readonly ChatBlock[]): boolean {
+  for (const block of blocks) {
+    if ((block.kind === "text" || block.kind === "thinking") && block.streaming) return true;
+    if (block.kind === "tool_call" && block.status === "running") {
+      // A foreground Agent call is the main agent waiting on its subagent
+      if (isSubagentToolCall(block)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Last time the main agent itself produced output in these blocks. */
+export function lastMainAgentActivityMs(blocks: readonly ChatBlock[]): number | undefined {
+  let last: number | undefined;
+  for (const block of blocks) {
+    if (block.kind === "task") continue;
+    const ms =
+      parseTimeMs(block.updatedAt) ??
+      (block.kind === "tool_call"
+        ? (parseTimeMs(block.completedAt) ?? parseTimeMs(block.startedAt))
+        : undefined) ??
+      parseTimeMs(block.createdAt);
+    if (ms !== undefined && (last === undefined || ms > last)) last = ms;
+  }
+  return last;
+}
+
+// ---------------------------------------------------------------------------
+// Agent-to-agent tools (SendMessage / ListAgents / TaskStop)
+// ---------------------------------------------------------------------------
+
+export type PeerToolKind = "send_message" | "list_agents" | "stop_task" | "task_output";
+
+const PEER_TOOL_KINDS: Record<string, PeerToolKind> = {
+  sendmessage: "send_message",
+  send_message: "send_message",
+  listagents: "list_agents",
+  list_agents: "list_agents",
+  taskstop: "stop_task",
+  task_stop: "stop_task",
+  killshell: "stop_task",
+  kill_shell: "stop_task",
+  stoptask: "stop_task",
+  taskoutput: "task_output",
+  task_output: "task_output",
+  bashoutput: "task_output",
+};
+
+export function getPeerToolKind(toolName: string): PeerToolKind | undefined {
+  return PEER_TOOL_KINDS[toolName.trim().toLowerCase()];
+}
+
+export interface PeerToolCall {
+  kind: PeerToolKind;
+  /** The agent/task the call addresses (raw id or name from the input). */
+  targetRef?: string;
+  /** Message text for SendMessage. */
+  message?: string;
+}
+
+export function describePeerToolCall(block: ToolCallBlock): PeerToolCall | undefined {
+  const kind = getPeerToolKind(block.toolName);
+  if (!kind) return undefined;
+  const input = normalizeToolInput(block.input);
+  const targetRef =
+    str(input.to) ??
+    str(input.agentId) ??
+    str(input.agent_id) ??
+    str(input.recipient) ??
+    str(input.task_id) ??
+    str(input.taskId) ??
+    str(input.shell_id) ??
+    str(input.bash_id);
+  const message = str(input.message) ?? str(input.content) ?? str(input.text) ?? str(input.prompt);
+  return { kind, targetRef, message };
+}
+
+/** Find the task a peer tool addresses: by id, native agent id, or title. */
+export function findTaskByRef(
+  blocks: Iterable<ChatBlock>,
+  ref: string | undefined,
+): BackgroundTask | undefined {
+  if (!ref) return undefined;
+  let byTitle: BackgroundTask | undefined;
+  const wanted = normalizeTitle(ref);
+  for (const block of blocks) {
+    if (block.kind !== "task") continue;
+    const task = block.task;
+    if (taskMatchesRef(task, ref)) return task;
+    if (extractNativeTaskIds(taskOutputText(task)).includes(ref)) return task;
+    if (!byTitle && wanted && normalizeTitle(task.title) === wanted) byTitle = task;
+  }
+  return byTitle;
 }

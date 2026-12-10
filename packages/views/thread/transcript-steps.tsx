@@ -1,6 +1,8 @@
 import * as React from "react";
+import { ArrowRight, List, Square } from "lucide-react";
 import {
   useShellStore,
+  useThreadStreamStore,
   type BackgroundTask,
   type ChatBlock,
   type DiffFileSummary,
@@ -8,8 +10,8 @@ import {
   type ToolCallBlock,
 } from "@ton618/core";
 import {
+  ActivitySpinner,
   CollapsibleStep,
-  DotGridLoader,
   EditToolView,
   ShellToolView,
   StepGroupSummary,
@@ -25,8 +27,13 @@ import { ResolvedApprovalPill } from "./approval-card";
 import { ResolvedPlanPill } from "./plan-tray";
 import { ResolvedQuestionPill } from "./question-tray";
 import {
+  describePeerToolCall,
+  findTaskByRef,
+  getSubagentDisplayName,
   getTaskExitCode,
+  isAsyncAgentLaunchCall,
   isMonitorTask,
+  isSubagentToolCall,
   isTaskActive,
   normalizeToolInput,
   stringifyToolOutput,
@@ -181,7 +188,8 @@ export function toTranscriptStep(block: ChatBlock): BlockStep {
         id: block.id,
         kind: "tool_call",
         toolName: block.toolName,
-        toolCategory: mapToolCategoryForGrouping(block),
+        // Agent-to-agent tools stay out of "Ran N commands" groups (own line each)
+        toolCategory: describePeerToolCall(block) ? "other" : mapToolCategoryForGrouping(block),
         title: extractToolSummary(block),
         content: block.error ?? stringifyToolOutput(block.output),
         status,
@@ -328,11 +336,97 @@ export function extractEditInfo(block: ToolCallBlock): {
   return { filePath };
 }
 
-export function CompactToolStepRow({
+/** Title of the task a peer tool call addresses, resolved from the thread's task blocks. */
+function usePeerTargetTitle(threadId: string, ref: string | undefined): string | undefined {
+  return useThreadStreamStore((state) => {
+    if (!ref) return undefined;
+    const stream = state.threads[threadId];
+    if (!stream) return undefined;
+    const blocks = stream.blockOrder
+      .map((id) => stream.blocksById[id])
+      .filter((b): b is ChatBlock => Boolean(b));
+    const task = findTaskByRef(blocks, ref);
+    return task ? getSubagentDisplayName(task, 0) : undefined;
+  });
+}
+
+/**
+ * SendMessage / ListAgents / TaskStop as one quiet line ("→ Sent message to
+ * Fix harness"); the message text is collapsible and the raw JSON result of
+ * the call is never shown.
+ */
+export function PeerToolStepRow({
+  threadId,
   block,
 }: {
+  threadId: string;
   block: ToolCallBlock;
+}): React.JSX.Element | null {
+  const peer = describePeerToolCall(block);
+  const targetTitle = usePeerTargetTitle(threadId, peer?.targetRef);
+  if (!peer) return null;
+  const running = block.status === "running";
+  const failed = block.status === "error" || block.status === "denied";
+  const target = targetTitle ?? (peer.targetRef ? peer.targetRef.slice(0, 24) : undefined);
+
+  let action: string;
+  let icon: React.ReactNode;
+  switch (peer.kind) {
+    case "send_message":
+      action = running ? "Sending message" : failed ? "Couldn't send message" : "Sent message";
+      icon = <ArrowRight className="size-3" />;
+      break;
+    case "list_agents":
+      action = running ? "Listing agents" : "Listed agents";
+      icon = <List className="size-3" />;
+      break;
+    case "stop_task":
+      action = running ? "Stopping" : failed ? "Couldn't stop" : "Stopped";
+      icon = <Square className="size-2.5" />;
+      break;
+    case "task_output":
+      action = running ? "Checking output of" : "Checked output of";
+      icon = <List className="size-3" />;
+      break;
+  }
+  const details =
+    peer.kind === "send_message"
+      ? target
+        ? `to ${target}`
+        : undefined
+      : target;
+
+  return (
+    <div data-slot="peer-tool-row" data-peer-kind={peer.kind}>
+    <CollapsibleStep
+      action={action}
+      details={details}
+      icon={icon}
+      loading={running}
+      tone="tertiary"
+      collapsible={Boolean(peer.message || (failed && block.error))}
+    >
+      {(peer.message || (failed && block.error)) && (
+        <div className="ml-4.5 max-h-48 overflow-auto rounded-md border-[0.5px] border-[var(--card-hairline)] bg-card px-2.5 py-1.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-muted-foreground-1">
+          {failed && block.error ? block.error : peer.message}
+        </div>
+      )}
+    </CollapsibleStep>
+    </div>
+  );
+}
+
+export function CompactToolStepRow({
+  block,
+  threadId,
+}: {
+  block: ToolCallBlock;
+  /** Needed to resolve SendMessage targets to subagent titles. */
+  threadId?: string;
 }): React.JSX.Element {
+  if (threadId && describePeerToolCall(block)) {
+    return <PeerToolStepRow threadId={threadId} block={block} />;
+  }
   if (block.category === "shell") {
     const command =
       getStringField(block.input, ["command", "cmd", "script"]) ??
@@ -357,7 +451,11 @@ export function CompactToolStepRow({
   const isRunning = block.status === "running";
   const isError = block.status === "error" || block.status === "denied";
   const { action, detail } = formatCompactToolAction(block);
-  const outputText = block.error || stringifyToolOutput(block.output);
+  // An Agent call that only launched a background subagent returns launch
+  // metadata, not a result: the subagent's card shows the real outcome.
+  const launchOnly =
+    isSubagentToolCall(block) && (isAsyncAgentLaunchCall(block) || isLaunchMetadata(block.output));
+  const outputText = block.error || (launchOnly ? "" : stringifyToolOutput(block.output));
 
   return (
     <CollapsibleStep
@@ -382,6 +480,19 @@ export function CompactToolStepRow({
       )}
     </CollapsibleStep>
   );
+}
+
+/** `{"status":"async_launched", …}` style launch receipts. */
+function isLaunchMetadata(output: unknown): boolean {
+  if (!output) return false;
+  if (typeof output === "object") {
+    const status = (output as { status?: unknown }).status;
+    return status === "async_launched" || status === "backgrounded";
+  }
+  if (typeof output === "string") {
+    return /"status"\s*:\s*"(?:async_launched|backgrounded)"/.test(output);
+  }
+  return false;
 }
 
 function backgroundTaskStatusLabel(task: BackgroundTask): string | undefined {
@@ -454,7 +565,7 @@ export function BackgroundTaskRow({
         collapsible={false}
         trailing={
           active ? (
-            <DotGridLoader shape="sine_3x3" size={10} label="Running" />
+            <ActivitySpinner size={11} label="Running" className="text-muted-foreground-2" />
           ) : statusLabel ? (
             <span
               className={
@@ -482,6 +593,8 @@ export interface TranscriptStepListProps {
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick?: (url: string) => void;
   onFileClick?: (path: string) => void;
+  /** Background jobs rendered live in the newest turn's tail (skipped here). */
+  continuedBelow?: ReadonlySet<string>;
 }
 
 /**
@@ -496,13 +609,18 @@ export function TranscriptStepList({
   onOpenDiff,
   onUrlClick,
   onFileClick,
+  continuedBelow,
 }: TranscriptStepListProps): React.JSX.Element {
   // Never let a cancelled/completed turn keep shimmering "Running" or open
   // streaming thinking blocks if a terminal block update was missed.
   const effectiveBlocks = React.useMemo<readonly ChatBlock[]>(() => {
-    if (turnActive) return blocks;
+    const visible =
+      continuedBelow && continuedBelow.size > 0
+        ? blocks.filter((block) => !(block.kind === "task" && continuedBelow.has(block.id)))
+        : blocks;
+    if (turnActive) return visible;
     let changed = false;
-    const settled = blocks.map((block) => {
+    const settled = visible.map((block) => {
       if ((block.kind === "thinking" || block.kind === "text") && block.streaming) {
         changed = true;
         return { ...block, streaming: false };
@@ -513,8 +631,8 @@ export function TranscriptStepList({
       }
       return block;
     });
-    return changed ? settled : blocks;
-  }, [blocks, turnActive]);
+    return changed ? settled : visible;
+  }, [blocks, turnActive, continuedBelow]);
 
   const projected = React.useMemo<ProjectedTranscriptItem<BlockStep>[]>(
     () => groupTranscriptSteps(effectiveBlocks.map(toTranscriptStep)),
@@ -533,7 +651,7 @@ export function TranscriptStepList({
       );
     }
     if (block.kind === "tool_call") {
-      return <CompactToolStepRow block={block} />;
+      return <CompactToolStepRow block={block} threadId={threadId} />;
     }
     if (block.kind === "task") {
       return <BackgroundTaskRow threadId={threadId} block={block} />;
@@ -567,7 +685,9 @@ export function TranscriptStepList({
           loneStep.block.kind === "tool_call" &&
           loneStep.block.category === "shell"
         ) {
-          return <CompactToolStepRow key={proj.id} block={loneStep.block} />;
+          return (
+            <CompactToolStepRow key={proj.id} block={loneStep.block} threadId={threadId} />
+          );
         }
       }
 
@@ -623,7 +743,7 @@ export function TranscriptStepList({
             />
           );
         }
-        return <CompactToolStepRow key={block.id} block={block} />;
+        return <CompactToolStepRow key={block.id} block={block} threadId={threadId} />;
       }
       case "task":
         return (

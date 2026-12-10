@@ -847,6 +847,24 @@ export function useStopTask() {
   });
 }
 
+export function useResumeTask() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    void,
+    Error,
+    { threadId: string; taskId: string; message?: string }
+  >({
+    mutationFn: ({ threadId, taskId, message }) =>
+      api.resumeTask(threadId, taskId, message),
+    onSuccess: (_data, { threadId }) => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.threads.detail(threadId),
+      });
+    },
+  });
+}
+
 export function useCreateTarget() {
   const api = useApi();
   const queryClient = useQueryClient();

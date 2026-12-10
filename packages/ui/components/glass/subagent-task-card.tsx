@@ -3,9 +3,9 @@
 import * as React from "react"
 import { Check, ChevronRight, Square, X } from "lucide-react"
 import { cn } from "../../lib/utils"
-import { DotGridLoader } from "./dot-grid-loader"
-import { TextRoll } from "./text-roll"
-import { DurationRoll } from "./work-group"
+import { ActivitySpinner } from "./activity-spinner"
+import { TextShimmer } from "./text-shimmer"
+import { DurationRoll, formatCompactTokens } from "./work-group"
 
 export type SubagentTaskStatus =
   | "running"
@@ -13,6 +13,15 @@ export type SubagentTaskStatus =
   | "completed"
   | "error"
   | "stopped"
+
+export interface SubagentTaskStats {
+  files?: number
+  additions?: number
+  deletions?: number
+  tokens?: number
+  /** Subagents this one launched. */
+  children?: number
+}
 
 export interface SubagentTaskCardProps {
   /** Concise task heading (e.g. "Inspect auth middleware"). */
@@ -22,14 +31,22 @@ export interface SubagentTaskCardProps {
   /** Optional model label shown after the role. */
   model?: string
   status: SubagentTaskStatus
-  /** Live rolling activity line while running, or concise final summary when done. */
+  /** Live activity line while running, or concise final summary when done. */
   liveActivity?: string
+  /** Shown after the live line when the subagent has been quiet for a while. */
+  idleLabel?: string
   /** Epoch ms the task started; drives the live duration while running. */
   startedAtMs?: number
   /** Final duration once settled (falls back to completedAt - startedAt). */
   durationMs?: number
+  /** Files changed / tokens / child subagents, shown before the duration. */
+  stats?: SubagentTaskStats
+  /** Stopped because the harness session ended (shows its own state line). */
+  interrupted?: boolean
   /** Highlight the row (e.g. its side view is open). */
   selected?: boolean
+  /** Nested child rows (subagents this one launched). */
+  children?: React.ReactNode
   onClick?: () => void
   className?: string
 }
@@ -37,7 +54,7 @@ export interface SubagentTaskCardProps {
 export function getSubagentStatusText(status: SubagentTaskStatus): string {
   switch (status) {
     case "running":
-      return "Planning next moves"
+      return "Working…"
     case "waiting":
       return "Waiting"
     case "completed":
@@ -61,15 +78,11 @@ export function SubagentStatusIndicator({
 }): React.JSX.Element {
   if (status === "running" || status === "waiting") {
     return (
-      <DotGridLoader
-        shape="sine_3x3"
+      <ActivitySpinner
         size={size}
+        paused={status === "waiting"}
         label={status === "running" ? "Running" : "Waiting"}
-        className={cn(
-          "text-muted-foreground-1",
-          status === "waiting" && "opacity-50",
-          className
-        )}
+        className={cn("text-muted-foreground-1", className)}
       />
     )
   }
@@ -115,11 +128,64 @@ export function useTaskElapsed(
   return Math.max(0, nowMs - startedAtMs)
 }
 
+/** Compact `3 files +120 −8 · 45.2k tok · +1 subagent` stats, monospace digits. */
+export function SubagentStatsInline({
+  stats,
+  className,
+}: {
+  stats: SubagentTaskStats | undefined
+  className?: string
+}): React.JSX.Element | null {
+  if (!stats) return null
+  const parts: React.ReactNode[] = []
+  if (stats.files && stats.files > 0) {
+    parts.push(
+      <span key="files" className="inline-flex items-baseline gap-1">
+        <span>
+          {stats.files} {stats.files === 1 ? "file" : "files"}
+        </span>
+        {(stats.additions ?? 0) > 0 && (
+          <span className="text-diff-add/80">+{stats.additions}</span>
+        )}
+        {(stats.deletions ?? 0) > 0 && (
+          <span className="text-diff-del/80">−{stats.deletions}</span>
+        )}
+      </span>
+    )
+  }
+  if (stats.tokens && stats.tokens > 0) {
+    parts.push(<span key="tokens">{formatCompactTokens(stats.tokens)} tok</span>)
+  }
+  if (stats.children && stats.children > 0) {
+    parts.push(
+      <span key="children">
+        +{stats.children} {stats.children === 1 ? "subagent" : "subagents"}
+      </span>
+    )
+  }
+  if (parts.length === 0) return null
+  return (
+    <span
+      data-slot="subagent-stats"
+      className={cn("inline-flex items-baseline gap-1.5 whitespace-nowrap tabular-nums", className)}
+    >
+      {parts.map((part, index) => (
+        <React.Fragment key={index}>
+          {index > 0 && <span aria-hidden="true">·</span>}
+          {part}
+        </React.Fragment>
+      ))}
+    </span>
+  )
+}
+
 /**
  * Compact `SubagentTaskCard` row:
- * - Left indicator: 3x3 `DotGridLoader` while running, check / x / square when settled.
- * - Title + muted role/model on the first line, shimmering rolling activity on the second.
- * - Muted tabular duration on the right; hover reveals an "open" chevron.
+ * - Left indicator: ring spinner while running, check / x / square when settled.
+ * - Title + muted role/model on the first line; the live activity (latest step)
+ *   or final summary on the second, in a readable muted tone.
+ * - Stats (files, tokens, children) and a fixed-width duration on the right.
+ * - Optional nested child rows below (subagents this one launched).
  */
 export function SubagentTaskCard({
   title,
@@ -127,20 +193,26 @@ export function SubagentTaskCard({
   model,
   status,
   liveActivity,
+  idleLabel,
   startedAtMs,
   durationMs,
+  stats,
+  interrupted = false,
   selected = false,
+  children,
   onClick,
   className,
 }: SubagentTaskCardProps): React.JSX.Element {
   const isRunning = status === "running" || status === "waiting"
-  const activityText = liveActivity?.trim() || getSubagentStatusText(status)
+  const activityText = interrupted
+    ? "Interrupted — session restarted"
+    : liveActivity?.trim() || getSubagentStatusText(status)
   const meta = [role, model].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0
   )
   const elapsedMs = useTaskElapsed(isRunning, startedAtMs, durationMs)
 
-  const content = (
+  const row = (
     <>
       <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
         <SubagentStatusIndicator status={status} />
@@ -148,40 +220,59 @@ export function SubagentTaskCard({
 
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="truncate text-[13px] leading-[18px] font-medium text-foreground">
+          <span className="truncate text-[12.5px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
           {meta.length > 0 && (
-            <span className="min-w-0 shrink truncate text-[12.5px] leading-[18px] text-muted-foreground-3">
+            <span className="min-w-0 shrink truncate text-[12px] leading-[18px] text-muted-foreground-3">
               {meta.join(" · ")}
             </span>
           )}
         </span>
 
-        <span className="flex h-[18px] min-w-0 items-center">
+        <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px] leading-[18px]">
           {isRunning ? (
-            <TextRoll
-              text={activityText}
-              shimmer
-              shimmerTone="tertiary"
-              minHoldMs={1200}
-              className="h-[18px] min-w-0 text-[12.5px] leading-[18px]"
-            />
+            <TextShimmer
+              tone="primary"
+              data-slot="subagent-live-line"
+              className="min-w-0 truncate"
+            >
+              {activityText}
+            </TextShimmer>
           ) : (
             <span
               className={cn(
-                "truncate text-[12.5px] leading-[18px]",
-                status === "error" ? "text-destructive" : "text-muted-foreground-2"
+                "min-w-0 truncate",
+                status === "error"
+                  ? "text-destructive"
+                  : interrupted
+                    ? "text-foreground/80"
+                    : "text-muted-foreground-1"
               )}
             >
               {activityText}
             </span>
           )}
+          {isRunning && idleLabel && (
+            <span className="shrink-0 text-muted-foreground-3 tabular-nums">
+              · {idleLabel}
+            </span>
+          )}
         </span>
       </span>
 
-      <span className="flex h-[18px] shrink-0 items-center gap-1 text-[12px] text-muted-foreground-3 tabular-nums">
-        {elapsedMs !== undefined && <DurationRoll ms={elapsedMs} />}
+      <span className="flex h-[18px] shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-2 tabular-nums">
+        <SubagentStatsInline stats={stats} className="hidden @[380px]/subagent-card:inline-flex" />
+        {elapsedMs !== undefined && (
+          <>
+            {stats && hasAnyStat(stats) && (
+              <span aria-hidden="true" className="hidden @[380px]/subagent-card:inline">
+                ·
+              </span>
+            )}
+            <DurationRoll ms={elapsedMs} align="end" />
+          </>
+        )}
         {onClick && (
           <ChevronRight
             aria-hidden="true"
@@ -192,38 +283,48 @@ export function SubagentTaskCard({
     </>
   )
 
-  // Rounded card on a subtle surface. No negative outdent: the collapsible
-  // wrapper is overflow-hidden and would clip the left edge + radius.
-  const sharedClassName = cn(
-    "group/subagent flex w-full items-start gap-2.5 rounded-[10px] border-[0.5px] border-border-1 bg-secondary/40 px-3.5 py-2.5 text-left outline-none transition-[background-color,border-color] duration-150",
-    onClick &&
-      "cursor-pointer hover:border-border-2 hover:bg-secondary/70 focus-visible:border-border-2 focus-visible:bg-secondary/70",
-    selected && "border-border-2 bg-secondary/80",
-    className
+  const rowClassName = cn(
+    "group/subagent flex w-full items-start gap-2 px-2.5 py-1.5 text-left outline-none transition-colors duration-150",
+    onClick && "cursor-pointer hover:bg-secondary/55 focus-visible:bg-secondary/55",
+    selected && "bg-secondary/70"
   )
 
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        data-slot="subagent-task-card"
-        data-status={status}
-        data-selected={selected || undefined}
-        onClick={onClick}
-        className={sharedClassName}
-      >
-        {content}
-      </button>
-    )
-  }
-
+  // Hairline card; no negative outdent (the collapsible wrapper is
+  // overflow-hidden and would clip the left edge + radius).
   return (
     <div
       data-slot="subagent-task-card"
       data-status={status}
-      className={sharedClassName}
+      data-selected={selected || undefined}
+      className={cn(
+        "@container/subagent-card flex w-full flex-col overflow-hidden rounded-lg border-[0.5px] border-[var(--card-hairline)] bg-card shadow-[var(--sh-card)]",
+        selected && "border-border-2",
+        className
+      )}
     >
-      {content}
+      {onClick ? (
+        <button type="button" onClick={onClick} className={rowClassName}>
+          {row}
+        </button>
+      ) : (
+        <div className={rowClassName}>{row}</div>
+      )}
+      {children && (
+        <div
+          data-slot="subagent-children"
+          className="flex flex-col border-t-[0.5px] border-border-1/70 py-0.5 pl-5"
+        >
+          {children}
+        </div>
+      )}
     </div>
+  )
+}
+
+function hasAnyStat(stats: SubagentTaskStats): boolean {
+  return Boolean(
+    (stats.files && stats.files > 0) ||
+      (stats.tokens && stats.tokens > 0) ||
+      (stats.children && stats.children > 0)
   )
 }
