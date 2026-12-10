@@ -1,0 +1,5 @@
+# Copy to .dev.vars for `npm run dev`. The ton618 server sends this as TON618_CF_TOKEN.
+TON618_CF_TOKEN=dev-token-change-me
+# Optional: enable DELETE /v1/snapshots/:id against the real Cloudflare API.
+# CF_API_TOKEN=
+# CF_ACCOUNT_ID=

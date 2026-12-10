@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
+	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -166,6 +167,12 @@ func main() {
 	machineProviders := machines.NewRegistry()
 	if cfg.Machines.Enabled {
 		machineProviders.Register(dockerprovider.New(nodeHub, cfg.Machines))
+	}
+	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
+	if err := cloudflare.RegisterIfEnabled(machineProviders, cfg); err != nil {
+		logger.Fatalf("failed to configure the Cloudflare machine provider: %v", err)
+	} else if cfg.Cloudflare.Enabled() {
+		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
