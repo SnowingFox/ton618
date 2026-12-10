@@ -2,6 +2,7 @@ import type { BackgroundJob } from "./fleet";
 import type {
   ApprovalDecision,
   ApprovalStatus,
+  BackgroundTask,
   BackgroundTaskKind,
   BackgroundTaskStatus,
   BackgroundTaskStep,
@@ -267,6 +268,8 @@ export interface TaskStartedEvent {
   cwd?: string;
   liveActivity?: string;
   startedAt?: string;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export interface TaskUpdatedEvent {
@@ -283,6 +286,8 @@ export interface TaskUpdatedEvent {
   output?: string;
   step?: BackgroundTaskStep;
   steps?: BackgroundTaskStep[];
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export interface TaskCompletedEvent {
@@ -297,6 +302,8 @@ export interface TaskCompletedEvent {
   exitCode?: number;
   completedAt?: string;
   durationMs?: number;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
 }
 
 export type StreamEvent =

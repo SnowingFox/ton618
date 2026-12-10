@@ -894,4 +894,37 @@ describe("thread_rewound", () => {
     assert.equal(turn.waitingOnTasks, undefined);
     assert.equal(useThreadStreamStore.getState().threads[THREAD_ID]!.lastAppliedSeq, 6);
   });
+
+  it("merges task snapshot metadata (usage, agentId, prompt) from task events", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "task_started",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      title: "Explore",
+      task: { prompt: "Find it", subagentType: "Explore" },
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      liveActivity: "Read: a.go",
+      task: { agentId: "a77", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 1000 } },
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "task_completed",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      status: "completed",
+      task: { usage: { inputTokens: 0, outputTokens: 0, totalTokens: 5400 } },
+    });
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const block = state.blocksById["task-call_ag"] as TaskBlock;
+    assert.equal(block.task.prompt, "Find it");
+    assert.equal(block.task.subagentType, "Explore");
+    assert.equal(block.task.agentId, "a77");
+    assert.equal(block.task.usage?.totalTokens, 5400);
+    assert.equal(block.task.status, "completed");
+  });
 });

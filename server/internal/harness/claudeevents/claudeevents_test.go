@@ -45,7 +45,8 @@ func TestParseTaskNotifications(t *testing.T) {
 		{
 			name: "completed agent with tool-use id and result",
 			text: "<task-notification>\n<task-id>a198440a3c41516b2</task-id>\n<tool-use-id>toolu_01NK</tool-use-id>\n<status>completed</status>\n" +
-				"<summary>Agent \"Explore CLI and captains\" finished</summary>\n<result>## Report\nAll good</result>\n</task-notification>",
+				"<summary>Agent \"Explore CLI and captains\" finished</summary>\n<result>## Report\nAll good</result>\n" +
+				"<usage><subagent_tokens>134583</subagent_tokens><tool_uses>39</tool_uses><duration_ms>263401</duration_ms></usage>\n</task-notification>",
 			want: []TaskNotification{{
 				TaskIDs:   []string{"a198440a3c41516b2"},
 				ToolUseID: "toolu_01NK",
@@ -53,6 +54,7 @@ func TestParseTaskNotifications(t *testing.T) {
 				Summary:   "Agent \"Explore CLI and captains\" finished",
 				Result:    "## Report\nAll good",
 				Titles:    map[string]string{"a198440a3c41516b2": "Explore CLI and captains"},
+				Usage:     Usage{TotalTokens: 134583, ToolUses: 39, DurationMS: 263401},
 			}},
 			ended: []bool{false},
 		},

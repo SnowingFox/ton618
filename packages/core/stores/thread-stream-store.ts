@@ -542,6 +542,27 @@ function mergeTaskSteps(
   return result;
 }
 
+/**
+ * Metadata from a server task snapshot that event fields don't carry (usage, agent id, prompt,
+ * messages, interruption). Status/steps/output stay owned by the event reducers.
+ */
+function taskSnapshotMetadata(
+  snapshot: (Partial<BackgroundTask> & { id?: string }) | undefined,
+): Partial<BackgroundTask> {
+  if (!snapshot) return {};
+  const out: Partial<BackgroundTask> = {};
+  if (snapshot.usage) out.usage = snapshot.usage;
+  if (snapshot.agentId) out.agentId = snapshot.agentId;
+  if (snapshot.prompt) out.prompt = snapshot.prompt;
+  if (snapshot.subagentType) out.subagentType = snapshot.subagentType;
+  if (snapshot.messages && snapshot.messages.length > 0) out.messages = snapshot.messages;
+  if (snapshot.parentTaskId) out.parentTaskId = snapshot.parentTaskId;
+  if (snapshot.resumedFrom) out.resumedFrom = snapshot.resumedFrom;
+  if (snapshot.interrupted !== undefined) out.interrupted = snapshot.interrupted;
+  if (snapshot.resumable !== undefined) out.resumable = snapshot.resumable;
+  return out;
+}
+
 /** Main-agent activity (or turn end) that ends a turn's idle-waiting phase. */
 const CLEARS_TURN_WAITING = new Set<StreamEvent["type"]>([
   "text_delta",
@@ -1791,6 +1812,8 @@ function reduceThreadEventInner(
         output: existingTask?.output,
         steps: existingTask?.steps,
         startedAt: event.startedAt ?? existingTask?.startedAt ?? ts,
+        ...taskSnapshotMetadata(existingTask),
+        ...taskSnapshotMetadata(event.task),
       };
 
       const block: TaskBlock = {
@@ -1850,6 +1873,7 @@ function reduceThreadEventInner(
               : existing.task.liveActivity,
           output: nextOutput,
           steps: mergeTaskSteps(existing.task.steps, event.step, event.steps),
+          ...taskSnapshotMetadata(event.task),
         };
 
         const updatedBlock: TaskBlock = {
@@ -1934,6 +1958,7 @@ function reduceThreadEventInner(
             event.durationMs ??
             existing.task.durationMs ??
             computeDurationMs(existing.task.startedAt, completedAt),
+          ...taskSnapshotMetadata(event.task),
         };
 
         const updatedBlock: TaskBlock = {

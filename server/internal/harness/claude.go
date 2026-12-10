@@ -87,6 +87,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		subToolMeta:       make(map[string]*claudeToolMeta),
 		subToolOwner:      make(map[string]string),
 		seenForeignTasks:  make(map[string]string),
+		taskUsageEmitAt:   make(map[string]time.Time),
 		pendingSteers:     make(map[string]*claudePendingSteer),
 		pendingCtrl:       make(map[string]chan claudeCtrlReply),
 		sessionID:         req.ProviderSessionID,
@@ -274,7 +275,9 @@ type claudeActiveTurn struct {
 	subToolOwner map[string]string
 	// seenForeignTasks records task ids from earlier turns already updated by a notification
 	// in this turn (id → applied status) so duplicate notifications stay idempotent.
-	seenForeignTasks     map[string]string
+	seenForeignTasks map[string]string
+	// taskUsageEmitAt throttles live task usage snapshots per task.
+	taskUsageEmitAt      map[string]time.Time
 	streamedText         bool
 	streamedThinking     bool
 	blockSeq             int

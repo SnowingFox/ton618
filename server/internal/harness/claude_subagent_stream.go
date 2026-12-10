@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/harness/claudeevents"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -151,7 +152,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 				StartedAt: now,
 				CreatedAt: now,
 			}
-			t.emitSubagentUpdate(taskID, summarizeToolActivity(toolName, input), step)
+			t.emitSubagentUpdate(taskID, claudeevents.ToolActivity(toolName, input), step)
 
 		default:
 			t.stateMu.Unlock()
@@ -289,7 +290,7 @@ func (t *claudeActiveTurn) handleSubagentStreamEvent(taskID string, raw json.Raw
 					Status:   string(protocol.ToolCallRunning),
 					Input:    parsed,
 				}
-				t.emitSubagentUpdate(taskID, summarizeToolActivity(toolName, parsed), step)
+				t.emitSubagentUpdate(taskID, claudeevents.ToolActivity(toolName, parsed), step)
 			}
 
 		default:
@@ -404,7 +405,7 @@ func (t *claudeActiveTurn) handleSubagentAssistantMessage(taskID string, raw jso
 				StartedAt: now,
 				CreatedAt: now,
 			}
-			t.emitSubagentUpdate(taskID, summarizeToolActivity(block.Name, input), step)
+			t.emitSubagentUpdate(taskID, claudeevents.ToolActivity(block.Name, input), step)
 		}
 	}
 }
@@ -471,7 +472,8 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw json.Raw
 			CompletedAt: nowRFC3339(),
 			Diff:        diffRaw,
 		}
-		t.emitSubagentUpdate(taskID, "Thinking", step)
+		// Keep the last concrete tool line as the activity; the next model output replaces it.
+		t.emitSubagentUpdate(taskID, "", step)
 	}
 }
 
