@@ -46,4 +46,5 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
   ['ton help targets', 'Show execution targets, git inspection, and projects'],
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],
+  ['ton help browser', 'Show desktop browser commands: open, snapshot, click, fill, read, screenshot'],
 ];

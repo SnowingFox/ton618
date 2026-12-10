@@ -1,6 +1,7 @@
 import type { CAC, Command } from 'cac';
 import pc from 'picocolors';
 import { renderLogo } from '../ui/banner';
+import { BROWSER_COMMANDS, BROWSER_GROUP_COMMAND } from './help-data/browser';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
 import { MODELS_HELP_COMMAND, TELEMETRY_COMMANDS } from './help-data/models';
 import { DETAILED_HELP, getCliVersion, TAGLINE } from './help-data/root';
@@ -243,6 +244,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...CAPTAINS_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
+  ...BROWSER_COMMANDS,
   ...TELEMETRY_COMMANDS,
 ];
 
@@ -277,6 +279,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   quota: MODELS_HELP_COMMAND,
   usage: MODELS_HELP_COMMAND,
   mcp: MODELS_HELP_COMMAND,
+  browser: BROWSER_GROUP_COMMAND,
+  br: BROWSER_GROUP_COMMAND,
 };
 
 const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {
