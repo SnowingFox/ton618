@@ -199,6 +199,19 @@ func (n *Normalizer) FinalizeOpenTasks(ctx context.Context, status protocol.Back
 	}
 }
 
+// HasOpenTasks reports whether any task block of this turn is still running or waiting.
+func (n *Normalizer) HasOpenTasks() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, blk := range n.blocks {
+		if blk.Kind == protocol.BlockKindTask && blk.Task != nil &&
+			(blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting) {
+			return true
+		}
+	}
+	return false
+}
+
 // PlanProposed reports whether a plan_proposed event was emitted during this turn.
 func (n *Normalizer) PlanProposed() bool {
 	n.mu.Lock()

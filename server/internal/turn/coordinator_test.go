@@ -661,6 +661,9 @@ func TestCoordinatorPlanModeApproveAndRequestChanges(t *testing.T) {
 			if req.Mode == "plan" {
 				md := "# Plan v" + string(rune('0'+callIdx)) + "\n- Edit files"
 				cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: md})
+				// Claude Code proposes plans only through ExitPlanMode (never implicitly).
+				planID := "plan-v" + string(rune('0'+callIdx))
+				cb.OnEvent(protocol.StreamEvent{Type: "plan_proposed", TurnID: req.TurnID, PlanID: planID, Title: "Plan", Markdown: md})
 				return &harness.TurnOutcome{SessionID: "same-session-id", FinalText: md}, nil
 			}
 			cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: "Implemented!"})

@@ -653,7 +653,7 @@ func (c *Coordinator) finishTurn(
 		// Plan Mode: ensure a proposed plan block exists and transition thread to awaiting_plan.
 		hasProposedPlan := m.normalizer.PlanProposed()
 		if turnRecord.PlanMode && !hasProposedPlan {
-			hasProposedPlan = c.maybeCaptureImplicitPlan(ctx, m.normalizer, outcome)
+			hasProposedPlan = c.maybeCaptureImplicitPlan(ctx, m.normalizer, turnRecord.Harness, outcome)
 		}
 
 		// Finalize any tasks belonging to this turn that never received an explicit task_completed

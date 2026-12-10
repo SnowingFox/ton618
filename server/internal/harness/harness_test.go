@@ -2060,3 +2060,58 @@ func TestDefaultBypassPermissionsAcrossHarnesses(t *testing.T) {
 		t.Fatalf("expected --auto in opencode run fallback args, got %q", ocArgs)
 	}
 }
+
+// ExitPlanMode with no inline plan and an unreadable plan file must not present the turn's
+// interim chatter as the plan.
+func TestClaudeExitPlanModeEmptyPlanIgnoresInterimText(t *testing.T) {
+	mock := &mockExecTarget{
+		handler: func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			if !sc.Scan() || !sc.Scan() {
+				return errors.New("expected init + user frames")
+			}
+			writeJSON(stdout, map[string]any{
+				"type":    "assistant",
+				"message": map[string]any{"content": []map[string]any{{"type": "text", "text": "Agents are running; I'll write the plan once they report back."}}},
+			})
+			writeJSON(stdout, map[string]any{
+				"type":       "control_request",
+				"request_id": "req-plan-empty",
+				"request": map[string]any{
+					"subtype":   "can_use_tool",
+					"tool_name": "ExitPlanMode",
+					"input":     map[string]any{"planFilePath": "/nonexistent/plan.md"},
+				},
+			})
+			if !sc.Scan() {
+				return errors.New("expected control_response")
+			}
+			writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
+			return nil
+		},
+	}
+	unreadable := &planFileMockTarget{mockExecTarget: mock, fileContent: ""}
+	var proposed *protocol.StreamEvent
+	active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), unreadable, harness.TurnRequest{
+		TurnID: "turn-plan-empty",
+		Prompt: "Plan something",
+		Mode:   "plan",
+	}, harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			if ev.Type == "plan_proposed" {
+				cp := ev
+				proposed = &cp
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+	_, _ = active.Wait()
+	if proposed == nil {
+		t.Fatalf("expected plan_proposed for the ExitPlanMode call")
+	}
+	if proposed.Markdown != "(empty plan)" {
+		t.Fatalf("expected an explicit empty plan, got %q", proposed.Markdown)
+	}
+}

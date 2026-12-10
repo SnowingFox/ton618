@@ -218,6 +218,7 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 
 	switch req.ToolName {
 	case "ExitPlanMode":
+		// Never fall back to the turn's streamed text: that is interim chatter, not the plan.
 		markdown := firstStringField(req.Input, "plan", "markdown", "content")
 		if markdown == "" {
 			if planPath := firstStringField(req.Input, "planFilePath", "file_path", "filePath", "path"); planPath != "" {
@@ -225,9 +226,7 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			}
 		}
 		if markdown == "" {
-			t.stateMu.Lock()
-			markdown = strings.TrimSpace(t.finalText.String())
-			t.stateMu.Unlock()
+			markdown = "(empty plan)"
 		}
 		planID := uuid.NewString()
 		t.cb.emit(protocol.StreamEvent{
