@@ -218,6 +218,7 @@ export interface TaskBlock extends ChatBlockBase {
 export interface SteerBlock extends ChatBlockBase {
   kind: "steer";
   steerId?: string;
+  mergedSteerIds?: string[];
   text: string;
   steerText?: string;
   attachments?: TurnAttachment[];

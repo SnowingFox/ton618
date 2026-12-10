@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -112,4 +113,61 @@ func (w *wrapRunner) StartTurn(ctx context.Context, tgt target.ExecutionTarget, 
 		return nil, err
 	}
 	return w.wrap(act), nil
+}
+
+// Two concurrent POST /turns on an idle thread must never conflict: one starts the turn
+// and the second waits for the launch and steers into it.
+func TestConcurrentSendOrSteerNeverReturnsConflict(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-race"] = protocol.Thread{
+		ID: "thr-race", WorkspaceID: "default", Title: "race", TargetID: "local-target", Cwd: "/repo",
+		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-opus-5-5", Status: protocol.ThreadStatusIdle,
+	}
+	release := make(chan struct{})
+	var starts atomic.Int32
+	reg := harness.NewRegistry(nil)
+	reg.Register(&steerableFakeRunner{
+		id: protocol.HarnessClaudeCode,
+		onTurn: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
+			starts.Add(1)
+			ft := &steerableFakeTurn{steers: map[string]string{}, consumed: map[string]bool{}, cb: cb, turnID: req.TurnID, done: make(chan struct{})}
+			go func() {
+				<-release
+				ft.out = &harness.TurnOutcome{}
+				close(ft.done)
+			}()
+			return ft
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+	var wg sync.WaitGroup
+	results := make([]turn.SendResult, 2)
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = coord.SendOrSteer(context.Background(), "thr-race", turn.StartTurnInput{Message: "msg"})
+		}(i)
+	}
+	wg.Wait()
+	close(release)
+	_ = coord.WaitThreadIdle(context.Background(), "thr-race")
+
+	var started, steered int
+	for i := 0; i < 2; i++ {
+		if errs[i] != nil {
+			t.Fatalf("SendOrSteer[%d] failed: %v", i, errs[i])
+		}
+		if results[i].Turn != nil {
+			started++
+		}
+		if results[i].Steer != nil {
+			steered++
+		}
+	}
+	if started != 1 || steered != 1 || starts.Load() != 1 {
+		t.Fatalf("expected 1 start + 1 steer, got started=%d steered=%d starts=%d", started, steered, starts.Load())
+	}
 }

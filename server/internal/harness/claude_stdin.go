@@ -118,6 +118,19 @@ func (t *claudeActiveTurn) Steer(ctx context.Context, text string) error {
 	return err
 }
 
+func joinSteerTexts(a, b string) string {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + "\n\n" + b
+	}
+}
+
 func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return SteerReceipt{}, err
@@ -129,7 +142,68 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	if steerID == "" {
 		steerID = uuid.NewString()
 	}
-	content, err := BuildClaudeUserContent(input.Text, input.Attachments)
+
+	// Serialize steer coalescing so rapid bursts merge into one combined user frame cleanly.
+	t.steerMu.Lock()
+	defer t.steerMu.Unlock()
+
+	mergedText := input.Text
+	mergedAttachments := append([]protocol.TurnAttachment(nil), input.Attachments...)
+	mergedIDs := []string{steerID}
+
+	// If an earlier steer is still unconsumed in Claude's async queue, cancel it and fold
+	// both messages into ONE combined frame instead of feeding them one by one.
+	t.stateMu.Lock()
+	prevID := t.lastPendingSteerID
+	var prev *claudePendingSteer
+	if prevID != "" {
+		if candidate, ok := t.pendingSteers[prevID]; ok && !candidate.consumed && !candidate.cancelled && !candidate.completed {
+			prev = candidate
+		}
+	}
+	t.stateMu.Unlock()
+
+	if prev != nil {
+		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		raw, err := t.sendControlRequest(callCtx, map[string]any{
+			"subtype":      "cancel_async_message",
+			"message_uuid": prev.steerID,
+		})
+		cancel()
+		if err == nil {
+			var resp struct {
+				Cancelled bool `json:"cancelled"`
+			}
+			_ = json.Unmarshal(raw, &resp)
+			if resp.Cancelled {
+				t.stateMu.Lock()
+				if cur, ok := t.pendingSteers[prev.steerID]; ok && !cur.consumed && !cur.cancelled {
+					cur.cancelled = true
+					mergedText = joinSteerTexts(cur.text, input.Text)
+					combinedAtt := make([]protocol.TurnAttachment, 0, len(cur.attachments)+len(input.Attachments))
+					combinedAtt = append(combinedAtt, cur.attachments...)
+					combinedAtt = append(combinedAtt, input.Attachments...)
+					mergedAttachments = combinedAtt
+					ids := make([]string, 0, len(cur.mergedIDs)+1)
+					if len(cur.mergedIDs) > 0 {
+						ids = append(ids, cur.mergedIDs...)
+					} else {
+						ids = append(ids, cur.steerID)
+					}
+					ids = append(ids, steerID)
+					mergedIDs = ids
+					for _, oldID := range ids {
+						if oldID != steerID {
+							t.steerAlias[oldID] = steerID
+						}
+					}
+				}
+				t.stateMu.Unlock()
+			}
+		}
+	}
+
+	content, err := BuildClaudeUserContent(mergedText, mergedAttachments)
 	if err != nil {
 		return SteerReceipt{}, err
 	}
@@ -138,9 +212,11 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	t.cancelIdleCloseLocked()
 	t.pendingSteers[steerID] = &claudePendingSteer{
 		steerID:     steerID,
-		text:        input.Text,
-		attachments: input.Attachments,
+		mergedIDs:   mergedIDs,
+		text:        mergedText,
+		attachments: mergedAttachments,
 	}
+	t.lastPendingSteerID = steerID
 	t.steers = append(t.steers, input.Text)
 	t.stateMu.Unlock()
 
@@ -155,6 +231,9 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 	if err := t.writeJSONLine(frame); err != nil {
 		t.stateMu.Lock()
 		delete(t.pendingSteers, steerID)
+		if t.lastPendingSteerID == steerID {
+			t.lastPendingSteerID = ""
+		}
 		t.stateMu.Unlock()
 		return SteerReceipt{}, err
 	}
@@ -170,6 +249,9 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 		return ErrSteerNotFound
 	}
 	t.stateMu.Lock()
+	if canonical, aliased := t.steerAlias[steerID]; aliased {
+		steerID = canonical
+	}
 	st, ok := t.pendingSteers[steerID]
 	if !ok {
 		t.stateMu.Unlock()
@@ -254,17 +336,25 @@ func (t *claudeActiveTurn) markSteerConsumed(steerID string) {
 		return
 	}
 	st.consumed = true
+	if t.lastPendingSteerID == steerID {
+		t.lastPendingSteerID = ""
+	}
 	text := st.text
 	attachments := st.attachments
+	var mergedIDs []string
+	if len(st.mergedIDs) > 1 {
+		mergedIDs = append([]string(nil), st.mergedIDs...)
+	}
 	t.stateMu.Unlock()
 
 	t.cb.emit(protocol.StreamEvent{
-		Type:        "turn_steered",
-		TurnID:      t.req.TurnID,
-		SteerID:     steerID,
-		Text:        text,
-		SteerText:   text,
-		Attachments: attachments,
-		TS:          nowRFC3339(),
+		Type:           "turn_steered",
+		TurnID:         t.req.TurnID,
+		SteerID:        steerID,
+		MergedSteerIDs: mergedIDs,
+		Text:           text,
+		SteerText:      text,
+		Attachments:    attachments,
+		TS:             nowRFC3339(),
 	})
 }

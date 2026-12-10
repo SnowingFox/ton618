@@ -94,6 +94,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		seenForeignTasks:  make(map[string]string),
 		taskUsageEmitAt:   make(map[string]time.Time),
 		pendingSteers:     make(map[string]*claudePendingSteer),
+		steerAlias:        make(map[string]string),
 		pendingCtrl:       make(map[string]chan claudeCtrlReply),
 		sessionID:         req.ProviderSessionID,
 		userMsgUUID:       initialMsgUUID,
@@ -236,6 +237,7 @@ type claudeToolMeta struct {
 
 type claudePendingSteer struct {
 	steerID     string
+	mergedIDs   []string
 	text        string
 	attachments []protocol.TurnAttachment
 	consumed    bool
@@ -260,6 +262,7 @@ type claudeActiveTurn struct {
 
 	writeMu     sync.Mutex
 	stdinClosed bool
+	steerMu     sync.Mutex
 
 	ctrlMu      sync.Mutex
 	pendingCtrl map[string]chan claudeCtrlReply
@@ -300,6 +303,8 @@ type claudeActiveTurn struct {
 	msgOutputTokens      int64
 	steers               []string
 	pendingSteers        map[string]*claudePendingSteer
+	steerAlias           map[string]string
+	lastPendingSteerID   string
 	outcomeUsage         *protocol.TurnUsage
 	stopReason           string
 	errCode              string
@@ -310,6 +315,8 @@ type claudeActiveTurn struct {
 	idleCloseTimer *time.Timer
 
 	cancelled atomic.Bool
+	// mainInterrupted is set when InterruptMain interrupts the main agent while background tasks stay alive.
+	mainInterrupted atomic.Bool
 	// inputClosed mirrors stdinClosed without taking writeMu (which is held during writes).
 	inputClosed atomic.Bool
 	ctrlWg      sync.WaitGroup
@@ -324,6 +331,47 @@ func (t *claudeActiveTurn) Cancel(_ context.Context) error {
 	t.cancelCtx()
 	t.closeStdin()
 	return t.proc.Cancel()
+}
+
+// InterruptMain sends Claude Code's `interrupt` control_request when background subagents or
+// shells are still running so stopping the main turn does not kill them. Returns keptAlive=false
+// when no background tasks are active (caller falls back to full Cancel).
+func (t *claudeActiveTurn) InterruptMain(ctx context.Context) (bool, error) {
+	if t.cancelled.Load() || t.inputClosed.Load() {
+		return false, nil
+	}
+	t.stateMu.Lock()
+	activeCount := t.countActiveBackgroundTasksLocked()
+	t.stateMu.Unlock()
+	if activeCount == 0 {
+		return false, nil
+	}
+
+	t.mainInterrupted.Store(true)
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := t.sendControlRequest(callCtx, map[string]any{"subtype": "interrupt"}); err != nil {
+		// Still keep background tasks alive if stdin remains open and tasks are running.
+		t.stateMu.Lock()
+		stillActive := t.countActiveBackgroundTasksLocked()
+		t.stateMu.Unlock()
+		if stillActive == 0 || t.inputClosed.Load() {
+			t.mainInterrupted.Store(false)
+			return false, err
+		}
+		activeCount = stillActive
+	}
+	t.stateMu.Lock()
+	n := t.countActiveBackgroundTasksLocked()
+	if n > 0 {
+		t.waitingOn = n
+	}
+	t.stateMu.Unlock()
+	if n > 0 {
+		t.emitTurnWaiting(n)
+		return true, nil
+	}
+	return false, nil
 }
 
 // StopTask sends a Claude Code SDK stop_task control_request for a running subagent or background shell.

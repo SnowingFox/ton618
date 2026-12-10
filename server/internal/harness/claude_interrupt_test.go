@@ -1,0 +1,262 @@
+package harness_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// Stopping the main turn while background subagents run sends an `interrupt` control_request
+// instead of killing the CLI process, keeping background tasks running and stdin open for steers.
+func TestClaudeInterruptMainKeepsBackgroundSubagentsAlive(t *testing.T) {
+	interrupted := make(chan struct{}, 1)
+	finish := make(chan struct{})
+	subagentStarted := make(chan struct{}, 1)
+
+	mock := &mockExecTarget{
+		handler: func(ctx context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			// Consume initialize + first user prompt
+			for i := 0; i < 2 && sc.Scan(); i++ {
+			}
+			// Spawn a background subagent
+			writeJSON(stdout, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_use", "id": "call_bg", "name": "Agent", "input": map[string]any{
+					"description": "Worker", "prompt": "Do work", "run_in_background": true}},
+			}}})
+			writeJSON(stdout, map[string]any{"type": "user", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "call_bg", "content": "Async agent launched.\nagentId: a99"},
+			}}, "tool_use_result": map[string]any{"isAsync": true, "status": "async_launched", "agentId": "a99"}})
+
+			for sc.Scan() {
+				var frame map[string]any
+				if json.Unmarshal(sc.Bytes(), &frame) != nil {
+					continue
+				}
+				if frame["type"] == "control_request" {
+					reqID, _ := frame["request_id"].(string)
+					reqMap, _ := frame["request"].(map[string]any)
+					if reqMap["subtype"] == "interrupt" {
+						writeJSON(stdout, map[string]any{
+							"type": "control_response",
+							"response": map[string]any{
+								"subtype":    "success",
+								"request_id": reqID,
+								"response":   map[string]any{},
+							},
+						})
+						writeJSON(stdout, map[string]any{
+							"type": "result", "subtype": "error_during_execution", "is_error": true,
+							"errors": []string{"interrupted"},
+						})
+						select {
+						case interrupted <- struct{}{}:
+						default:
+						}
+					}
+				} else if frame["type"] == "user" {
+					uid, _ := frame["uuid"].(string)
+					writeJSON(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": uid, "state": "started"})
+					writeJSON(stdout, map[string]any{"type": "user", "message": map[string]any{"role": "user",
+						"content": "<task-notification><task-id>a99</task-id><tool-use-id>call_bg</tool-use-id><status>completed</status><summary>done</summary><result>ok</result></task-notification>"}})
+					writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
+					close(finish)
+					return nil
+				}
+			}
+			return nil
+		},
+	}
+
+	var mu sync.Mutex
+	var events []protocol.StreamEvent
+	cb := harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "task_started" && ev.TaskID == "call_bg" {
+				select {
+				case subagentStarted <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+
+	active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		ThreadID: "thr-int", TurnID: "turn-1", Prompt: "go",
+	}, cb)
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	select {
+	case <-subagentStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for subagent start")
+	}
+
+	interruptible, ok := active.(harness.InterruptibleTurn)
+	if !ok {
+		t.Fatal("claudeActiveTurn must implement InterruptibleTurn")
+	}
+	keptAlive, err := interruptible.InterruptMain(context.Background())
+	if err != nil || !keptAlive {
+		t.Fatalf("InterruptMain: keptAlive=%v err=%v", keptAlive, err)
+	}
+	select {
+	case <-interrupted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("CLI never received interrupt control_request")
+	}
+
+	// Process and stdin must still be alive so a follow-up steer succeeds.
+	if in, ok := active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
+		t.Fatal("stdin was closed after InterruptMain while subagent is still running")
+	}
+	steerable := active.(harness.SteerableTurn)
+	if _, err := steerable.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "st-after", Text: "follow up"}); err != nil {
+		t.Fatalf("steer after InterruptMain failed: %v", err)
+	}
+
+	select {
+	case <-finish:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn completion")
+	}
+	out, err := active.Wait()
+	if err != nil || out == nil || out.ErrorMessage != "" {
+		t.Fatalf("expected clean outcome after InterruptMain+follow-up, got out=%+v err=%v", out, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	sawWaiting := false
+	for _, ev := range events {
+		if ev.Type == "turn_waiting" && ev.WaitingOn != nil && *ev.WaitingOn > 0 {
+			sawWaiting = true
+		}
+		if ev.Type == "task_completed" && ev.Status == string(protocol.BackgroundTaskStopped) {
+			t.Fatalf("background subagent was flipped to stopped on InterruptMain: %+v", ev)
+		}
+	}
+	if !sawWaiting {
+		t.Fatal("expected turn_waiting event after InterruptMain")
+	}
+}
+
+// When multiple steers arrive while the previous steer is still unconsumed, the harness
+// cancels the pending async message and merges them into ONE combined user frame.
+func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
+	var stdinMu sync.Mutex
+	var userFrames []map[string]any
+	readyForSteers := make(chan struct{}, 1)
+	secondWritten := make(chan struct{}, 1)
+
+	mock := &mockExecTarget{
+		handler: func(ctx context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for i := 0; i < 2 && sc.Scan(); i++ {
+			}
+			// Keep turn busy so steers queue
+			writeJSON(stdout, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_use", "id": "call_b", "name": "Bash", "input": map[string]any{"command": "sleep 1"}},
+			}}})
+			readyForSteers <- struct{}{}
+
+			for sc.Scan() {
+				var frame map[string]any
+				if json.Unmarshal(sc.Bytes(), &frame) != nil {
+					continue
+				}
+				switch frame["type"] {
+				case "control_request":
+					reqID, _ := frame["request_id"].(string)
+					reqMap, _ := frame["request"].(map[string]any)
+					if reqMap["subtype"] == "cancel_async_message" {
+						writeJSON(stdout, map[string]any{
+							"type": "control_response",
+							"response": map[string]any{
+								"subtype":    "success",
+								"request_id": reqID,
+								"response":   map[string]any{"cancelled": true},
+							},
+						})
+					}
+				case "user":
+					stdinMu.Lock()
+					userFrames = append(userFrames, frame)
+					count := len(userFrames)
+					stdinMu.Unlock()
+					if count == 2 {
+						uid, _ := frame["uuid"].(string)
+						writeJSON(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": uid, "state": "started"})
+						writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
+						secondWritten <- struct{}{}
+						return nil
+					}
+				}
+			}
+			return nil
+		},
+	}
+
+	var evMu sync.Mutex
+	var steeredEvents []protocol.StreamEvent
+	cb := harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			if ev.Type == "turn_steered" {
+				evMu.Lock()
+				steeredEvents = append(steeredEvents, ev)
+				evMu.Unlock()
+			}
+		},
+	}
+
+	active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		ThreadID: "thr-merge", TurnID: "turn-m", Prompt: "go",
+	}, cb)
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	<-readyForSteers
+
+	st := active.(harness.SteerableTurn)
+	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "s1", Text: "first point"}); err != nil {
+		t.Fatalf("steer 1: %v", err)
+	}
+	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "s2", Text: "second point"}); err != nil {
+		t.Fatalf("steer 2: %v", err)
+	}
+
+	select {
+	case <-secondWritten:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for merged steer")
+	}
+	_, _ = active.Wait()
+
+	evMu.Lock()
+	defer evMu.Unlock()
+	if len(steeredEvents) != 1 {
+		t.Fatalf("expected 1 merged turn_steered event, got %d: %+v", len(steeredEvents), steeredEvents)
+	}
+	ev := steeredEvents[0]
+	if ev.SteerText != "first point\n\nsecond point" {
+		t.Fatalf("unexpected merged text: %q", ev.SteerText)
+	}
+	if len(ev.MergedSteerIDs) != 2 || ev.MergedSteerIDs[0] != "s1" || ev.MergedSteerIDs[1] != "s2" {
+		t.Fatalf("expected mergedSteerIds=[s1 s2], got %v", ev.MergedSteerIDs)
+	}
+}

@@ -700,24 +700,31 @@ type SendResult struct {
 // ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
 // stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
-	if c.canSteer(ctx, threadID) {
-		receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
-		if err == nil {
-			return SendResult{Steer: &receipt}, nil
+	for attempt := 0; attempt < 2; attempt++ {
+		if c.canSteer(ctx, threadID) {
+			receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
+			if err == nil {
+				return SendResult{Steer: &receipt}, nil
+			}
+			if !errors.Is(err, ErrNoActiveTurn) {
+				return SendResult{}, err
+			}
+			// The turn finished or closed its input meanwhile: fall through to a normal start.
+			if waitErr := c.waitTurnSettled(ctx, threadID, 3*time.Second); waitErr != nil {
+				return SendResult{}, ErrTurnAlreadyActive
+			}
 		}
-		if !errors.Is(err, ErrNoActiveTurn) {
+		rec, err := c.StartTurn(ctx, threadID, input)
+		if err == nil {
+			return SendResult{Turn: &rec}, nil
+		}
+		if !errors.Is(err, ErrTurnAlreadyActive) {
 			return SendResult{}, err
 		}
-		// The turn finished or closed its input meanwhile: fall through to a normal start.
-		if waitErr := c.waitTurnSettled(ctx, threadID, 3*time.Second); waitErr != nil {
-			return SendResult{}, ErrTurnAlreadyActive
-		}
+		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
+		// its launch and routes this message as a steer instead of returning 409.
 	}
-	rec, err := c.StartTurn(ctx, threadID, input)
-	if err != nil {
-		return SendResult{}, err
-	}
-	return SendResult{Turn: &rec}, nil
+	return SendResult{}, ErrTurnAlreadyActive
 }
 
 // harnessTurn reads m.active under the coordinator lock (it is set by the async launch).
@@ -1050,6 +1057,15 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 	c.mu.RUnlock()
 	if !ok {
 		return c.reconcileStuckThread(ctx, threadID)
+	}
+	// If background subagents or shells are running, interrupt only the main turn so
+	// those background tasks keep running (matches Claude Code ESC behaviour).
+	if active != nil {
+		if interruptible, ok := active.(harness.InterruptibleTurn); ok {
+			if keptAlive, err := interruptible.InterruptMain(ctx); err == nil && keptAlive {
+				return nil
+			}
+		}
 	}
 	// A turn still launching observes the cancelled context and ends with turn_cancelled.
 	m.cancelCtx()
