@@ -237,6 +237,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		PermissionMode     *string                 `json:"permissionMode"`
 		Pinned             *bool                   `json:"pinned"`
 		Archived           *bool                   `json:"archived"`
+		IsCaptain          *bool                   `json:"isCaptain"`
 		CaptainID          *string                 `json:"captainId"`
 		CaptainDescription *string                 `json:"captainDescription"`
 		CaptainAvatar      *protocol.CaptainAvatar `json:"captainAvatar"`
@@ -277,6 +278,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
+	}
+	if in.IsCaptain != nil {
+		existing.IsCaptain = *in.IsCaptain
+		if *in.IsCaptain {
+			existing.CaptainID = ""
+		}
 	}
 	if in.CaptainID != nil {
 		existing.CaptainID = strings.TrimSpace(*in.CaptainID)

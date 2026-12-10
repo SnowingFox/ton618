@@ -1,3 +1,5 @@
+import type { TurnAttachment } from "./targets";
+
 export type HarnessId = "claude-code" | "codex" | "opencode";
 
 export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
@@ -195,6 +197,7 @@ export interface SteerBlock extends ChatBlockBase {
   steerId?: string;
   text: string;
   steerText?: string;
+  attachments?: TurnAttachment[];
 }
 
 export interface ErrorBlock extends ChatBlockBase {

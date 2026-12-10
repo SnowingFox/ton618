@@ -1411,16 +1411,17 @@ func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.Thr
 				id = "steer-" + se.steerID
 			}
 			blocks = append(blocks, protocol.ChatBlock{
-				ID:        id,
-				ThreadID:  threadID,
-				TurnID:    se.turnID,
-				Kind:      protocol.BlockKindSteer,
-				Seq:       se.seq,
-				SteerID:   se.steerID,
-				Text:      se.text,
-				SteerText: se.text,
-				CreatedAt: se.createdAt,
-				UpdatedAt: se.createdAt,
+				ID:          id,
+				ThreadID:    threadID,
+				TurnID:      se.turnID,
+				Kind:        protocol.BlockKindSteer,
+				Seq:         se.seq,
+				SteerID:     se.steerID,
+				Text:        se.text,
+				SteerText:   se.text,
+				Attachments: se.attachments,
+				CreatedAt:   se.createdAt,
+				UpdatedAt:   se.createdAt,
 			})
 			added = true
 		}
@@ -1447,11 +1448,12 @@ func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.Thr
 }
 
 type turnSteerEvent struct {
-	seq       int64
-	turnID    string
-	steerID   string
-	text      string
-	createdAt string
+	seq         int64
+	turnID      string
+	steerID     string
+	text        string
+	attachments []protocol.TurnAttachment
+	createdAt   string
 }
 
 func (d *DB) listTurnSteerEvents(ctx context.Context, threadID string) ([]turnSteerEvent, error) {
@@ -1476,22 +1478,24 @@ func (d *DB) listTurnSteerEvents(ctx context.Context, threadID string) ([]turnSt
 			return nil, err
 		}
 		var ev struct {
-			SteerID   string `json:"steerId"`
-			Text      string `json:"text"`
-			SteerText string `json:"steerText"`
+			SteerID     string                    `json:"steerId"`
+			Text        string                    `json:"text"`
+			SteerText   string                    `json:"steerText"`
+			Attachments []protocol.TurnAttachment `json:"attachments"`
 		}
 		if json.Unmarshal(rawPayload, &ev) == nil {
 			txt := strings.TrimSpace(ev.SteerText)
 			if txt == "" {
 				txt = strings.TrimSpace(ev.Text)
 			}
-			if txt != "" {
+			if txt != "" || len(ev.Attachments) > 0 {
 				out = append(out, turnSteerEvent{
-					seq:       seq,
-					turnID:    turnID,
-					steerID:   strings.TrimSpace(ev.SteerID),
-					text:      txt,
-					createdAt: createdAt.UTC().Format(time.RFC3339Nano),
+					seq:         seq,
+					turnID:      turnID,
+					steerID:     strings.TrimSpace(ev.SteerID),
+					text:        txt,
+					attachments: ev.Attachments,
+					createdAt:   createdAt.UTC().Format(time.RFC3339Nano),
 				})
 			}
 		}

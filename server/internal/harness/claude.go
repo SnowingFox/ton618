@@ -221,11 +221,12 @@ type claudeToolMeta struct {
 }
 
 type claudePendingSteer struct {
-	steerID   string
-	text      string
-	consumed  bool
-	cancelled bool
-	completed bool
+	steerID     string
+	text        string
+	attachments []protocol.TurnAttachment
+	consumed    bool
+	cancelled   bool
+	completed   bool
 }
 
 type claudeCtrlReply struct {
@@ -411,8 +412,9 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 
 	t.stateMu.Lock()
 	t.pendingSteers[steerID] = &claudePendingSteer{
-		steerID: steerID,
-		text:    input.Text,
+		steerID:     steerID,
+		text:        input.Text,
+		attachments: input.Attachments,
 	}
 	t.steers = append(t.steers, input.Text)
 	t.stateMu.Unlock()
@@ -907,15 +909,17 @@ func (t *claudeActiveTurn) markSteerConsumed(steerID string) {
 	}
 	st.consumed = true
 	text := st.text
+	attachments := st.attachments
 	t.stateMu.Unlock()
 
 	t.cb.emit(protocol.StreamEvent{
-		Type:      "turn_steered",
-		TurnID:    t.req.TurnID,
-		SteerID:   steerID,
-		Text:      text,
-		SteerText: text,
-		TS:        nowRFC3339(),
+		Type:        "turn_steered",
+		TurnID:      t.req.TurnID,
+		SteerID:     steerID,
+		Text:        text,
+		SteerText:   text,
+		Attachments: attachments,
+		TS:          nowRFC3339(),
 	})
 }
 
@@ -1846,14 +1850,23 @@ func (t *claudeActiveTurn) handleResult(
 ) {
 	usage := parseClaudeResultUsage(rawModelUsage, rawUsage, totalCostUSD)
 
-	var newlyConsumed []struct{ id, text string }
+	type consumedSteer struct {
+		id          string
+		text        string
+		attachments []protocol.TurnAttachment
+	}
+	var newlyConsumed []consumedSteer
 	t.stateMu.Lock()
 	if len(userMsgUUIDs) > 0 {
 		for _, uid := range userMsgUUIDs {
 			if st, ok := t.pendingSteers[uid]; ok && !st.cancelled {
 				if !st.consumed {
 					st.consumed = true
-					newlyConsumed = append(newlyConsumed, struct{ id, text string }{id: st.steerID, text: st.text})
+					newlyConsumed = append(newlyConsumed, consumedSteer{
+						id:          st.steerID,
+						text:        st.text,
+						attachments: st.attachments,
+					})
 				}
 				st.completed = true
 			}
@@ -1902,12 +1915,13 @@ func (t *claudeActiveTurn) handleResult(
 
 	for _, item := range newlyConsumed {
 		t.cb.emit(protocol.StreamEvent{
-			Type:      "turn_steered",
-			TurnID:    t.req.TurnID,
-			SteerID:   item.id,
-			Text:      item.text,
-			SteerText: item.text,
-			TS:        nowRFC3339(),
+			Type:        "turn_steered",
+			TurnID:      t.req.TurnID,
+			SteerID:     item.id,
+			Text:        item.text,
+			SteerText:   item.text,
+			Attachments: item.attachments,
+			TS:          nowRFC3339(),
 		})
 	}
 

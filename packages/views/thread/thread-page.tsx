@@ -3,14 +3,12 @@ import { useParams } from "react-router-dom";
 import {
   ArrowDown,
   Check,
-  Container,
   FileDiff,
   FileText,
-  GitBranch,
+  FolderTree,
   HelpCircle,
-  Laptop,
   Pencil,
-  Server,
+  Plus,
   ShieldAlert,
   X,
 } from "lucide-react";
@@ -20,33 +18,32 @@ import {
   useCancelTurn,
   useCompactThread,
   useComposerStore,
+  useDeleteThread,
+  useProjects,
   useSendTurn,
   useShellStore,
   useSteerTurn,
   useTargetGit,
   useTargets,
   useThreadStream,
+  useThreadStreamStore,
   useUpdateThread,
   type ApprovalBlock,
-  type ExecutionTarget,
   type ModelCatalogEntry,
   type PermissionMode,
   type QuestionBlock,
   type TurnAttachment,
+  type TurnRecord,
 } from "@ton618/core";
 import {
   ErrorBoundary,
-  HarnessLogo,
-  NumberRoll,
   Skeleton,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   cn,
   toast,
 } from "@ton618/ui";
-import { getEffortShortLabel, getThreadStatusMeta } from "../common/format";
+import { getThreadStatusMeta } from "../common/format";
 import { ComposerCard } from "../composer/composer-card";
+import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import {
   ActivityPanel,
@@ -57,6 +54,12 @@ import {
 } from "./activity-tray";
 import { ApprovalTray } from "./approval-tray";
 import type { BtwEntry } from "./btw-panel";
+import { ComposerChangesPill } from "./changes-pill";
+import {
+  WorkspaceFileTabView,
+  WorkspaceFilesBrowser,
+  fileIconForName,
+} from "./file-workspace";
 import { GitDiffDrawer } from "./git-diff-drawer";
 import { PlanTray } from "./plan-tray";
 import { QuestionTray, useQuestionComposerRouting } from "./question-tray";
@@ -69,9 +72,19 @@ import {
   type QueuedSteer,
 } from "./steer-queue";
 import { SubagentSideView } from "./subagent-side-view";
+import { TargetFooterPopover } from "./target-footer-popover";
+import { ThreadTopBarActions } from "./thread-actions-menu";
+import {
+  computeGitChangeStats,
+  computeThreadUsageTotals,
+} from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
 import { collectThreadTasks } from "./transcript-model";
 import { useThreadLayout } from "./use-thread-layout";
+import {
+  DEFAULT_THREAD_WORKSPACE,
+  useThreadWorkspaceStore,
+} from "./workspace-tabs";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -88,29 +101,16 @@ function newQueueId(): string {
   return `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-function TargetMiniIcon({
-  kind,
-}: {
-  kind: ExecutionTarget["kind"];
-}): React.JSX.Element {
-  switch (kind) {
-    case "ssh":
-      return <Server className="size-3 text-muted-foreground-1" />;
-    case "docker":
-      return <Container className="size-3 text-muted-foreground-1" />;
-    case "local":
-    default:
-      return <Laptop className="size-3 text-muted-foreground-1" />;
-  }
-}
-
 export function ThreadPage(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
+  const nav = useNavigation();
   const { detail, stream, wsStatus, isLoading, error } =
     useThreadStream(threadId);
   const targetsQuery = useTargets();
+  const projectsQuery = useProjects();
 
   const updateThread = useUpdateThread();
+  const deleteThread = useDeleteThread();
   const sendTurn = useSendTurn();
   const cancelTurn = useCancelTurn();
   const steerTurn = useSteerTurn();
@@ -155,7 +155,19 @@ export function ThreadPage(): React.JSX.Element {
   const [focusedDiffFile, setFocusedDiffFile] = React.useState<string | null>(
     null,
   );
+  const [diffDocked, setDiffDocked] = React.useState(false);
   const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
+
+  const workspace = useThreadWorkspaceStore((s) =>
+    threadId ? (s.byThread[threadId] ?? DEFAULT_THREAD_WORKSPACE) : DEFAULT_THREAD_WORKSPACE,
+  );
+  const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
+  const openFilesTab = useThreadWorkspaceStore((s) => s.openFilesTab);
+  const toggleFilesTab = useThreadWorkspaceStore((s) => s.toggleFilesTab);
+  const openChangesTab = useThreadWorkspaceStore((s) => s.openChangesTab);
+  const toggleChangesTab = useThreadWorkspaceStore((s) => s.toggleChangesTab);
+  const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
+  const closeWorkspaceTab = useThreadWorkspaceStore((s) => s.closeTab);
   const scrollToBottomRef = React.useRef<
     ((behavior?: ScrollBehavior) => void) | null
   >(null);
@@ -177,9 +189,20 @@ export function ThreadPage(): React.JSX.Element {
     () => targets.find((t) => t.id === thread?.targetId),
     [targets, thread?.targetId],
   );
+  const projects = projectsQuery.data ?? [];
+  const project = React.useMemo(
+    () =>
+      thread?.projectId
+        ? projects.find((p) => p.id === thread.projectId)
+        : undefined,
+    [projects, thread?.projectId],
+  );
 
-  const gitQuery = useTargetGit(thread?.targetId, thread?.cwd, {
-    enabled: Boolean(thread?.targetId && thread?.cwd),
+  const effectiveCwd =
+    thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
+
+  const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
+    enabled: Boolean(thread?.targetId && effectiveCwd),
   });
 
   // Sync composer state whenever switching to a different thread
@@ -496,14 +519,18 @@ export function ThreadPage(): React.JSX.Element {
   const handleSteer = (text: string) => {
     if (!threadId) return;
     const trimmed = text.trim();
-    if (!trimmed) return;
-    if (questionRouting.answerAsOther && questionRouting.submitText(trimmed)) {
-      clearDraft(threadId);
-      return;
-    }
     const composer = useComposerStore.getState();
     const steerAttachments =
       composer.attachments.length > 0 ? [...composer.attachments] : undefined;
+    if (!trimmed && !steerAttachments) return;
+    if (
+      trimmed &&
+      questionRouting.answerAsOther &&
+      questionRouting.submitText(trimmed)
+    ) {
+      clearDraft(threadId);
+      return;
+    }
     const turnId = activeTurnId;
     const baseline = turnId
       ? (stream?.turnsById[turnId]?.steers ?? []).filter(
@@ -511,6 +538,15 @@ export function ThreadPage(): React.JSX.Element {
         ).length
       : 0;
     const id = newQueueId();
+    if (steerAttachments && turnId) {
+      useThreadStreamStore
+        .getState()
+        .rememberSteerAttachments(
+          threadId,
+          [`${turnId}:${trimmed}`],
+          steerAttachments,
+        );
+    }
     setSteerQueue((queue) => [
       ...queue,
       {
@@ -528,12 +564,22 @@ export function ThreadPage(): React.JSX.Element {
     steerTurn.mutate(
       { threadId, text: trimmed, attachments: steerAttachments },
       {
-        onSuccess: (receipt) =>
+        onSuccess: (receipt) => {
+          if (steerAttachments && receipt?.steerId) {
+            useThreadStreamStore
+              .getState()
+              .rememberSteerAttachments(
+                threadId,
+                [receipt.steerId, `${receipt.turnId ?? turnId ?? ""}:${trimmed}`],
+                steerAttachments,
+              );
+          }
           updateQueued(id, {
             status: receipt?.status === "delivered" ? "delivered" : "queued",
             steerId: receipt?.steerId,
             turnId: receipt?.turnId ?? turnId,
-          }),
+          });
+        },
         onError: (err) => {
           setSteerQueue((queue) => queue.filter((item) => item.id !== id));
           if (errorCode(err) === "no_active_turn") {
@@ -781,29 +827,146 @@ export function ThreadPage(): React.JSX.Element {
 
   const handleOpenDiff = React.useCallback(
     (filePath?: string) => {
+      if (!threadId) return;
       if (filePath) setFocusedDiffFile(filePath);
       if (useShellStore.getState().rightPanel?.kind === "subagent") {
         closeRightPanel();
       }
-      setDiffDrawerOpen(true);
+      setDiffDocked(false);
+      setDiffDrawerOpen(false);
+      openChangesTab(threadId);
     },
-    [closeRightPanel, setDiffDrawerOpen],
+    [threadId, closeRightPanel, setDiffDrawerOpen, openChangesTab],
   );
 
   const handleToggleDiff = () => {
+    if (!threadId) return;
     if (subagentPanel) {
       closeRightPanel();
-      setDiffDrawerOpen(true);
+      setDiffDocked(false);
+      setDiffDrawerOpen(false);
+      openChangesTab(threadId);
       return;
     }
-    setDiffDrawerOpen(!diffDrawerOpen);
+    if (diffDocked && diffDrawerOpen) {
+      setDiffDrawerOpen(false);
+      setDiffDocked(false);
+      return;
+    }
+    setDiffDocked(false);
+    setDiffDrawerOpen(false);
+    toggleChangesTab(threadId);
   };
 
+  const handleToggleFileTree = () => {
+    if (!threadId) return;
+    if (subagentPanel) {
+      closeRightPanel();
+    }
+    toggleFilesTab(threadId);
+  };
+
+  const handleReferenceInChat = React.useCallback(
+    (reference: string) => {
+      if (!threadId) return;
+      const currentDraft = useComposerStore.getState().draftsByThread[threadId] ?? "";
+      const nextDraft = currentDraft.trim()
+        ? `${currentDraft.trimEnd()} ${reference} `
+        : `${reference} `;
+      setDraft(threadId, nextDraft);
+      setActiveWorkspaceTab(threadId, { kind: "thread" });
+      toast.success(`Added ${reference} to composer`);
+    },
+    [threadId, setDraft, setActiveWorkspaceTab],
+  );
+
   const gitData = gitQuery.data;
-  const totalAdds = gitData?.totalAdditions ?? 0;
-  const totalDels = gitData?.totalDeletions ?? 0;
-  const hasChanges =
-    totalAdds > 0 || totalDels > 0 || (gitData?.files?.length ?? 0) > 0;
+  const diffStats = React.useMemo(
+    () => computeGitChangeStats(gitData),
+    [gitData],
+  );
+
+  const threadTurns = React.useMemo<TurnRecord[]>(() => {
+    if (stream && stream.turnOrder.length > 0) {
+      return stream.turnOrder
+        .map((id) => stream.turnsById[id])
+        .filter((t): t is TurnRecord => Boolean(t));
+    }
+    return detail?.turns ?? [];
+  }, [stream, detail?.turns]);
+
+  const usageTotals = React.useMemo(
+    () =>
+      computeThreadUsageTotals(
+        threadTurns,
+        stream?.lastUsage ?? thread?.lastUsage,
+        thread?.totalCostUsd,
+      ),
+    [threadTurns, stream?.lastUsage, thread?.lastUsage, thread?.totalCostUsd],
+  );
+
+  const handlePinToggle = () => {
+    if (!thread) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { pinned: !thread.pinned } },
+      {
+        onSuccess: () =>
+          toast.success(thread.pinned ? "Unpinned thread" : "Pinned thread"),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handlePromoteToCaptain = () => {
+    if (!thread) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { isCaptain: true } },
+      {
+        onSuccess: () => {
+          toast.success("Promoted thread to Captain");
+          nav.push(`/captains/${thread.id}`);
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleArchiveToggle = () => {
+    if (!thread) return;
+    const nextArchived = !thread.archived;
+    updateThread.mutate(
+      { id: thread.id, patch: { archived: nextArchived } },
+      {
+        onSuccess: () => {
+          toast.success(nextArchived ? "Thread archived" : "Thread unarchived");
+          if (nextArchived) nav.push("/new");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleDeleteThread = () => {
+    if (!thread) return;
+    deleteThread.mutate(thread.id, {
+      onSuccess: () => {
+        toast.success("Thread deleted");
+        nav.push("/new");
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const activeWorkspaceTab = workspace.activeTab;
+  const hasSecondaryTabs =
+    workspace.filesTabOpen ||
+    workspace.changesTabOpen ||
+    workspace.openFilePaths.length > 0;
+  const showingFilesTab = activeWorkspaceTab.kind === "files";
+  const showingFileTab = activeWorkspaceTab.kind === "file";
+  const showingChangesTab =
+    activeWorkspaceTab.kind === "changes" && !diffDocked;
+  const isThreadTabActive = activeWorkspaceTab.kind === "thread";
 
   const hasMinimizedPill =
     (activeApproval && approvalMinimized) ||
@@ -818,13 +981,14 @@ export function ThreadPage(): React.JSX.Element {
     (activitySummary.runningCount > 0 ||
       activitySummary.waitingCount > 0 ||
       btwEntries.length > 0);
-  const showPillStrip = Boolean(
+  const showOtherPills = Boolean(
     hasMinimizedPill || showJumpToLatest || hasActivityPill,
   );
+  const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
   return (
     <div data-slot="thread-page" className="flex min-h-0 flex-1 flex-col">
-      {/* Minimal Thread TopBar */}
+      {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
       <TopBar
         title={
           editingTitle ? (
@@ -863,440 +1027,704 @@ export function ThreadPage(): React.JSX.Element {
               </button>
             </form>
           ) : (
-            <button
-              type="button"
-              onClick={startTitleEdit}
-              title="Click to rename thread"
-              className="group/title flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-secondary"
+            <div
+              role="tablist"
+              aria-label="Thread workspace tabs"
+              data-slot="thread-workspace-tabs"
+              className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-0.5"
             >
-              <span
+              {/* Permanent Thread tab */}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isThreadTabActive}
+                onClick={() => {
+                  if (!isThreadTabActive && threadId) {
+                    setActiveWorkspaceTab(threadId, { kind: "thread" });
+                  } else {
+                    startTitleEdit();
+                  }
+                }}
+                title={
+                  isThreadTabActive
+                    ? "Click to rename thread"
+                    : "Switch back to thread conversation"
+                }
                 className={cn(
-                  "size-2 shrink-0 rounded-full",
-                  statusMeta.dotClass,
-                  statusMeta.pulse && "animate-pulse",
+                  "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption transition-colors outline-none",
+                  hasSecondaryTabs
+                    ? isThreadTabActive
+                      ? "border border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
+                    : "hover:bg-secondary",
                 )}
-              />
-              <span
-                key={thread?.title ?? "loading"}
-                className="animate-crossfade-in max-w-[260px] truncate font-medium text-foreground sm:max-w-[380px]"
               >
-                {thread?.title || (isLoading ? "Loading…" : "Thread")}
-              </span>
-              <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
-            </button>
+                <span
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    statusMeta.dotClass,
+                    statusMeta.pulse && "animate-pulse",
+                  )}
+                />
+                <span
+                  key={thread?.title ?? "loading"}
+                  className={cn(
+                    "animate-crossfade-in truncate font-medium",
+                    hasSecondaryTabs
+                      ? "max-w-[180px] sm:max-w-[220px]"
+                      : "max-w-[240px] sm:max-w-[360px]",
+                    isThreadTabActive
+                      ? "text-foreground"
+                      : "text-muted-foreground-1",
+                  )}
+                >
+                  {thread?.title || (isLoading ? "Loading…" : "Thread")}
+                </span>
+                {isThreadTabActive && (
+                  <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
+                )}
+              </button>
+
+              {/* Files browser tab */}
+              {workspace.filesTabOpen && threadId && (
+                <div
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={showingFilesTab}
+                  data-slot="workspace-tab-files"
+                  onClick={() =>
+                    setActiveWorkspaceTab(threadId, { kind: "files" })
+                  }
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      closeWorkspaceTab(threadId, { kind: "files" });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setActiveWorkspaceTab(threadId, { kind: "files" });
+                    }
+                  }}
+                  className={cn(
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                    showingFilesTab
+                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                  )}
+                >
+                  <FolderTree className="size-3.5 shrink-0 opacity-80" />
+                  <span>Files</span>
+                  <button
+                    type="button"
+                    aria-label="Close Files tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeWorkspaceTab(threadId, { kind: "files" });
+                    }}
+                    className={cn(
+                      "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                      showingFilesTab
+                        ? "opacity-75 hover:opacity-100"
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Open File tabs (`docker-compose.yml ×`, etc.) */}
+              {threadId &&
+                workspace.openFilePaths.map((filePath) => {
+                  const isActive =
+                    activeWorkspaceTab.kind === "file" &&
+                    activeWorkspaceTab.path === filePath;
+                  const fileName = filePath.split("/").pop() ?? filePath;
+                  return (
+                    <div
+                      key={filePath}
+                      role="tab"
+                      tabIndex={0}
+                      aria-selected={isActive}
+                      title={filePath}
+                      data-slot="workspace-tab-file"
+                      onClick={() =>
+                        setActiveWorkspaceTab(threadId, {
+                          kind: "file",
+                          path: filePath,
+                        })
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          closeWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                        isActive
+                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                      )}
+                    >
+                      {fileIconForName(fileName, "size-3.5")}
+                      <span className="min-w-0 truncate">{fileName}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close ${fileName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }}
+                        className={cn(
+                          "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                          isActive
+                            ? "opacity-75 hover:opacity-100"
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        )}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {/* Changes review tab */}
+              {workspace.changesTabOpen && threadId && (
+                <div
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={showingChangesTab}
+                  data-slot="workspace-tab-changes"
+                  onClick={() => {
+                    setDiffDocked(false);
+                    setDiffDrawerOpen(false);
+                    setActiveWorkspaceTab(threadId, { kind: "changes" });
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      closeWorkspaceTab(threadId, { kind: "changes" });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      setActiveWorkspaceTab(threadId, { kind: "changes" });
+                    }
+                  }}
+                  className={cn(
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption transition-colors outline-none",
+                    showingChangesTab
+                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                  )}
+                >
+                  <FileDiff className="size-3.5 shrink-0 opacity-80" />
+                  <span>Changes</span>
+                  {diffStats.fileCount > 0 && (
+                    <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
+                      {diffStats.fileCount}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close Changes tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      closeWorkspaceTab(threadId, { kind: "changes" });
+                    }}
+                    className={cn(
+                      "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                      showingChangesTab
+                        ? "opacity-75 hover:opacity-100"
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Quick `+` tab button to browse & open another file */}
+              {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
+                <button
+                  type="button"
+                  aria-label="Open another file"
+                  title="Browse files"
+                  onClick={() => openFilesTab(threadId, { focusFilter: true })}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              )}
+            </div>
           )
         }
         actions={
-          <div className="flex items-center gap-1.5">
-            {/* Devbox Target Chip */}
-            {target && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span className="hidden h-6 items-center gap-1.5 rounded-md border border-border-1 bg-card px-2 text-micro text-muted-foreground-1 sm:inline-flex" />
-                  }
-                >
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      target.status === "online"
-                        ? "bg-success"
-                        : target.status === "error"
-                          ? "bg-destructive"
-                          : "bg-muted-foreground-3",
-                    )}
-                  />
-                  <TargetMiniIcon kind={target.kind} />
-                  <span className="max-w-[110px] truncate font-medium text-foreground">
-                    {target.name}
-                  </span>
-                  {thread?.branch && (
-                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground-2">
-                      <GitBranch className="size-2.5" />
-                      {thread.branch}
-                    </span>
-                  )}
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {thread?.cwd || target.defaultCwd || target.name}
-                </TooltipContent>
-              </Tooltip>
-            )}
-
-            {/* Active Harness + Model Pill */}
-            {thread && (
-              <span className="hidden h-6 items-center gap-1.5 rounded-md border border-border-1 bg-card px-2 text-micro text-muted-foreground-1 lg:inline-flex">
-                <HarnessLogo harness={harness} size={12} />
-                <span className="max-w-[140px] truncate font-medium text-foreground">
-                  {modelKey || thread.modelKey}
-                </span>
-                <span className="text-muted-foreground-3">
-                  {getEffortShortLabel(effort)}
-                </span>
-              </span>
-            )}
-
-            {/* Live +N -M Git Diff Drawer Toggle */}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    onClick={handleToggleDiff}
-                    aria-pressed={diffDrawerOpen && !subagentPanel}
-                    data-slot="diff-drawer-toggle"
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-caption font-medium transition-colors",
-                      diffDrawerOpen && !subagentPanel
-                        ? "border-border-2 bg-secondary text-foreground"
-                        : "border-border-2 bg-button text-foreground shadow-plate hover:bg-button-hover",
-                    )}
-                  />
-                }
-              >
-                <FileDiff className="size-3.5 shrink-0" />
-                {hasChanges ? (
-                  <span className="inline-flex items-center gap-1 font-mono text-micro tabular-nums">
-                    {totalAdds > 0 && (
-                      <NumberRoll
-                        value={totalAdds}
-                        prefix="+"
-                        className="text-diff-add"
-                      />
-                    )}
-                    {totalDels > 0 && (
-                      <NumberRoll
-                        value={totalDels}
-                        prefix="-"
-                        className="text-diff-del"
-                      />
-                    )}
-                    {totalAdds === 0 && totalDels === 0 && (
-                      <span>{gitData?.files.length}</span>
-                    )}
-                  </span>
-                ) : (
-                  <span className="hidden text-micro sm:inline">Diff</span>
-                )}
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                Toggle Git Diff Drawer
-              </TooltipContent>
-            </Tooltip>
-          </div>
+          <ThreadTopBarActions
+            thread={thread}
+            project={project}
+            usage={usageTotals}
+            diffStats={diffStats}
+            isStreaming={isStreaming}
+            fileTreeOpen={showingFilesTab || showingFileTab}
+            hasWorkspaceFiles={Boolean(thread?.targetId && effectiveCwd)}
+            onToggleFileTree={handleToggleFileTree}
+            onRename={startTitleEdit}
+            onPinToggle={handlePinToggle}
+            onPromoteToCaptain={handlePromoteToCaptain}
+            onCompact={handleCompact}
+            onOpenChanges={() => handleOpenDiff()}
+            onArchiveToggle={handleArchiveToggle}
+            onDelete={handleDeleteThread}
+          />
         }
       />
 
-      {/* Main Content + Collapsible Git Diff Drawer */}
+      {/* Main Content: Files tab | Opened File tab | Changes tab | Thread conversation */}
       <div
         ref={threadLayout.containerRef}
         data-side-presentation={threadLayout.mode}
         className="relative flex min-h-0 flex-1 overflow-hidden"
       >
-        {/* Transcript + Floating Dock Stack + Anchored Composer */}
-        <div
-          className={cn(
-            "flex min-w-0 flex-1 flex-col overflow-hidden",
-            threadLayout.mode === "docked" && "min-w-[420px]",
-          )}
-        >
-          {isLoading && !stream ? (
-            <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
-              <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
-              <Skeleton className="h-4 w-40 rounded-md" />
-              <Skeleton className="h-24 w-full rounded-xl" />
-            </div>
-          ) : error && !stream ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-              <p className="text-label font-medium text-destructive">
-                Failed to load thread
-              </p>
-              <p className="text-caption text-muted-foreground-2">
-                {error.message}
-              </p>
-            </div>
-          ) : (
-            <TranscriptList
-              threadId={threadId ?? ""}
-              cwd={thread?.cwd}
-              stream={stream}
-              activeTurnId={activeTurnId}
-              onOpenDiff={handleOpenDiff}
-              onPinnedChange={setPinnedToBottom}
-              scrollToBottomRef={scrollToBottomRef}
-            />
-          )}
-
-          {/* Unified Bottom Dock Stack (activity drawer + pills + composer) */}
-          <div
-            className={cn(
-              "shrink-0 pt-1.5 sm:px-5 sm:pb-3",
-              threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-3",
-            )}
-          >
-            <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
-              {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
-              {activityVisible && activityTab && threadId && (
-                <ErrorBoundary
-                  resetKeys={[threadId, activityTab]}
-                  title="Couldn't show thread activity"
-                >
-                  <ActivityPanel
-                    threadId={threadId}
-                    summary={activitySummary}
-                    btwEntries={btwEntries}
-                    tab={activityTab}
-                    onTabChange={handleActivityTabChange}
-                    onDismissBtw={(id) =>
-                      setBtwEntries((list) => {
-                        const next = list.filter((item) => item.id !== id);
-                        if (
-                          next.length === 0 &&
-                          activitySummary.subagents.length === 0 &&
-                          activitySummary.shells.length === 0
-                        ) {
-                          closeRightPanel();
-                        }
-                        return next;
-                      })
-                    }
-                    onClearBtw={() => {
-                      setBtwEntries([]);
-                      if (
-                        activitySummary.subagents.length === 0 &&
-                        activitySummary.shells.length === 0
-                      ) {
-                        closeRightPanel();
-                      }
-                    }}
-                    onRetryBtw={handleRetryBtw}
-                    fullscreen={threadLayout.isPhone}
-                  />
-                </ErrorBoundary>
-              )}
-
-              {/* 1. Centered dock pill strip: Activity pill, Scroll to end, minimized trays */}
-              {showPillStrip && (
-                <div
-                  data-slot="bottom-dock-pills"
-                  className="flex flex-wrap items-center justify-center gap-1.5 px-0.5"
-                >
-                  <ErrorBoundary
-                    resetKeys={[threadId]}
-                    fallback={null}
-                  >
-                    <ActivityPills
-                      summary={activitySummary}
-                      btwEntries={btwEntries}
-                      tab={activityVisible ? activityTab : null}
-                      onTabChange={handleActivityTabChange}
-                    />
-                  </ErrorBoundary>
-
-                  {activeApproval && approvalMinimized && (
-                    <button
-                      type="button"
-                      onClick={() => setMinimizedApprovalId(null)}
-                      className={DOCK_PILL_CLASS}
-                    >
-                      <ShieldAlert className="size-3.5 text-muted-foreground-2" />
-                      <span>
-                        Approval
-                        {pendingApprovals.length > 1
-                          ? ` (${pendingApprovals.length})`
-                          : ""}
-                      </span>
-                    </button>
-                  )}
-
-                  {activeQuestion &&
-                    (questionMinimized || activeTrayKind !== "question") && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMinimizedQuestionId(null);
-                          if (activeApproval) {
-                            setMinimizedApprovalId(activeApproval.approvalId);
-                          }
-                        }}
-                        className={DOCK_PILL_CLASS}
-                      >
-                        <HelpCircle className="size-3.5 text-muted-foreground-2" />
-                        <span>Question</span>
-                      </button>
-                    )}
-
-                  {activePlan &&
-                    (planMinimized || activeTrayKind !== "plan") && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMinimizedPlanId(null);
-                          if (activeApproval) {
-                            setMinimizedApprovalId(activeApproval.approvalId);
-                          }
-                          if (activeQuestion) {
-                            setMinimizedQuestionId(activeQuestion.questionId);
-                          }
-                        }}
-                        className={DOCK_PILL_CLASS}
-                      >
-                        <FileText className="size-3.5 text-muted-foreground-2" />
-                        <span>Plan</span>
-                      </button>
-                    )}
-
-                  {showJumpToLatest && (
-                    <button
-                      type="button"
-                      onClick={() => scrollToBottomRef.current?.("smooth")}
-                      aria-label="Scroll to end"
-                      data-slot="jump-to-latest"
-                      className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
-                    >
-                      <ArrowDown className="size-3.5 shrink-0" />
-                      <span>Scroll to end</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
-              {activeTrayKind === "approval" && activeApproval && (
-                <ApprovalTray
-                  threadId={threadId ?? ""}
-                  approvals={pendingApprovals}
-                  minimized={approvalMinimized}
-                  onMinimizedChange={(min) =>
-                    setMinimizedApprovalId(
-                      min ? activeApproval.approvalId : null,
-                    )
-                  }
-                />
-              )}
-
-              {activeTrayKind === "question" && activeQuestion && (
-                <QuestionTray
-                  threadId={threadId ?? ""}
-                  block={activeQuestion}
-                  harness={thread?.harness}
-                  minimized={questionMinimized}
-                  onMinimizedChange={(min) =>
-                    setMinimizedQuestionId(
-                      min ? activeQuestion.questionId : null,
-                    )
-                  }
-                />
-              )}
-
-              {activePlan && (
-                <PlanTray
-                  threadId={threadId ?? ""}
-                  plan={activePlan}
-                  minimized={activeTrayKind !== "plan"}
-                  onMinimizedChange={(min) =>
-                    setMinimizedPlanId(min ? activePlan.planId : null)
-                  }
-                  onPermissionModeChange={handlePermissionModeChange}
-                />
-              )}
-
-              {/* 3. Messages sent while running (queued until turn_steered) */}
-              <SteerQueue
-                items={steerQueue}
-                onEdit={handleEditQueued}
-                onSendNow={handleSendNowQueued}
-                onRemove={handleRemoveQueued}
-                interruptPending={pendingInterrupt !== null}
-              />
-
-              {/* 4. Composer Card */}
-              <ComposerCard
-                threadId={threadId}
-                docked={threadLayout.isPhone}
-                value={draft}
-                onChange={(val) => {
-                  if (threadId) setDraft(threadId, val);
-                }}
-                onSubmit={handleSend}
-                onSteer={handleSteer}
-                onBtw={handleBtw}
-                onCancel={handleCancel}
-                onCompact={handleCompact}
-                onClear={() => {
-                  if (threadId) clearDraft(threadId);
-                }}
-                isStreaming={isStreaming}
-                isSubmitting={sendTurn.isPending}
-                placeholder={
-                  questionRouting.answerAsOther
-                    ? questionRouting.placeholder
-                    : "Reply, /plan, /btw, /compact, or @file…"
-                }
-                target={target}
-                cwd={thread?.cwd}
-                harness={harness}
-                onHarnessChange={handleHarnessChange}
-                modelKey={modelKey}
-                routeId={routeId}
-                onSelectModel={handleSelectModel}
-                effort={effort}
-                onEffortChange={handleEffortChange}
-                fastMode={fastMode}
-                onFastModeChange={setFastMode}
-                planMode={planMode}
-                onPlanModeChange={handlePlanModeChange}
-                permissionMode={permissionMode}
-                onPermissionModeChange={handlePermissionModeChange}
-                attachments={attachments}
-                onAddAttachment={addAttachment}
-                onRemoveAttachment={removeAttachment}
-              />
-
-              {/* Subtle connection / rate limit hint */}
-              {(wsStatus === "reconnecting" || stream?.rateLimit?.message) && (
-                <div className="flex items-center justify-between px-1 text-micro text-muted-foreground-2">
-                  <span>
-                    {wsStatus === "reconnecting"
-                      ? "Reconnecting live event stream…"
-                      : ""}
-                  </span>
-                  {stream?.rateLimit?.message && (
-                    <span className="text-muted-foreground-1">
-                      {stream.rateLimit.message}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right side view: subagent transcript side sheet or Git diff drawer */}
-        {subagentPanel && threadId ? (
-          <SubagentSideView
-            threadId={threadId}
-            taskId={subagentPanel.taskId}
-            threadTitle={thread?.title}
-            harness={thread?.harness}
-            activeQuestion={activeQuestion}
-            stream={stream}
-            onSelectTask={(nextTaskId) =>
-              openRightPanel({ kind: "subagent", threadId, taskId: nextTaskId })
-            }
-            onClose={closeRightPanel}
-            onOpenDiff={handleOpenDiff}
-            presentation={threadLayout.mode}
-          />
-        ) : diffDrawerOpen && (
+        {showingChangesTab && threadId ? (
           <GitDiffDrawer
             targetId={thread?.targetId}
-            cwd={thread?.cwd}
+            cwd={effectiveCwd}
             focusedFile={focusedDiffFile}
             onSelectFile={setFocusedDiffFile}
-            onClose={() => setDiffDrawerOpen(false)}
+            onClose={() => closeWorkspaceTab(threadId, { kind: "changes" })}
+            expanded
+            onToggleExpanded={() => {
+              setDiffDocked(true);
+              setDiffDrawerOpen(true);
+              setActiveWorkspaceTab(threadId, { kind: "thread" });
+            }}
             presentation={threadLayout.mode}
           />
+        ) : showingFilesTab && threadId ? (
+          <WorkspaceFilesBrowser
+            targetId={thread?.targetId}
+            cwd={effectiveCwd}
+            focusFilterNonce={workspace.focusFilesFilterNonce}
+            onOpenFileTab={(path) => openFileTab(threadId, path)}
+          />
+        ) : showingFileTab && threadId ? (
+          <WorkspaceFileTabView
+            targetId={thread?.targetId}
+            cwd={effectiveCwd}
+            filePath={activeWorkspaceTab.path}
+            onOpenFileTab={(path) => openFileTab(threadId, path)}
+            onReferenceInChat={handleReferenceInChat}
+          />
+        ) : (
+          <>
+            {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
+            <div
+              className={cn(
+                "relative flex min-w-0 flex-1 flex-col overflow-hidden",
+                threadLayout.mode === "docked" && "min-w-[420px]",
+              )}
+            >
+              {isLoading && !stream ? (
+                <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
+                  <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
+                  <Skeleton className="h-4 w-40 rounded-md" />
+                  <Skeleton className="h-24 w-full rounded-xl" />
+                </div>
+              ) : error && !stream ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+                  <p className="text-label font-medium text-destructive">
+                    Failed to load thread
+                  </p>
+                  <p className="text-caption text-muted-foreground-2">
+                    {error.message}
+                  </p>
+                </div>
+              ) : (
+                <TranscriptList
+                  threadId={threadId ?? ""}
+                  cwd={thread?.cwd}
+                  stream={stream}
+                  activeTurnId={activeTurnId}
+                  onOpenDiff={handleOpenDiff}
+                  onPinnedChange={setPinnedToBottom}
+                  scrollToBottomRef={scrollToBottomRef}
+                />
+              )}
+
+              {/* Bottom Dock Stack: gradient + floating pills overlay the transcript right above the composer */}
+              <div
+                className={cn(
+                  "relative z-20 shrink-0 bg-panel sm:px-5 sm:pb-2.5",
+                  threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-2.5",
+                )}
+              >
+                {/* Soft scroll fade directly above the dock — zero extra dead space */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-full h-11 bg-gradient-to-t from-panel from-15% via-panel/60 via-55% to-transparent"
+                />
+
+                {/* Floating pill strip overlaid over the bottom of the transcript */}
+                {showPillStrip && (
+                  <div
+                    data-slot="bottom-dock-pills"
+                    className={cn(
+                      "pointer-events-none absolute inset-x-0 bottom-full z-20 pb-2 sm:px-5",
+                      threadLayout.isPhone ? "px-2.5" : "px-3",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "mx-auto flex w-full max-w-[740px] flex-wrap items-center gap-1.5 px-0.5",
+                        diffStats.hasChanges
+                          ? "justify-between"
+                          : "justify-center",
+                      )}
+                    >
+                      {diffStats.hasChanges && (
+                        <div className="pointer-events-auto">
+                          <ComposerChangesPill
+                            stats={diffStats}
+                            active={
+                              showingChangesTab ||
+                              (diffDocked && diffDrawerOpen && !subagentPanel)
+                            }
+                            onClick={handleToggleDiff}
+                          />
+                        </div>
+                      )}
+
+                      {showOtherPills && (
+                        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+                          <ErrorBoundary
+                            resetKeys={[threadId]}
+                            fallback={null}
+                          >
+                            <ActivityPills
+                              summary={activitySummary}
+                              btwEntries={btwEntries}
+                              tab={activityVisible ? activityTab : null}
+                              onTabChange={handleActivityTabChange}
+                            />
+                          </ErrorBoundary>
+
+                          {activeApproval && approvalMinimized && (
+                            <button
+                              type="button"
+                              onClick={() => setMinimizedApprovalId(null)}
+                              className={DOCK_PILL_CLASS}
+                            >
+                              <ShieldAlert className="size-3.5 text-muted-foreground-2" />
+                              <span>
+                                Approval
+                                {pendingApprovals.length > 1
+                                  ? ` (${pendingApprovals.length})`
+                                  : ""}
+                              </span>
+                            </button>
+                          )}
+
+                          {activeQuestion &&
+                            (questionMinimized ||
+                              activeTrayKind !== "question") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMinimizedQuestionId(null);
+                                  if (activeApproval) {
+                                    setMinimizedApprovalId(
+                                      activeApproval.approvalId,
+                                    );
+                                  }
+                                }}
+                                className={DOCK_PILL_CLASS}
+                              >
+                                <HelpCircle className="size-3.5 text-muted-foreground-2" />
+                                <span>Question</span>
+                              </button>
+                            )}
+
+                          {activePlan &&
+                            (planMinimized || activeTrayKind !== "plan") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMinimizedPlanId(null);
+                                  if (activeApproval) {
+                                    setMinimizedApprovalId(
+                                      activeApproval.approvalId,
+                                    );
+                                  }
+                                  if (activeQuestion) {
+                                    setMinimizedQuestionId(
+                                      activeQuestion.questionId,
+                                    );
+                                  }
+                                }}
+                                className={DOCK_PILL_CLASS}
+                              >
+                                <FileText className="size-3.5 text-muted-foreground-2" />
+                                <span>Plan</span>
+                              </button>
+                            )}
+
+                          {showJumpToLatest && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                scrollToBottomRef.current?.("smooth")
+                              }
+                              aria-label="Scroll to end"
+                              data-slot="jump-to-latest"
+                              className={cn(DOCK_PILL_CLASS, "glass-rise-in")}
+                            >
+                              <ArrowDown className="size-3.5 shrink-0" />
+                              <span>Scroll to end</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
+                  {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
+                  {activityVisible && activityTab && threadId && (
+                    <ErrorBoundary
+                      resetKeys={[threadId, activityTab]}
+                      title="Couldn't show thread activity"
+                    >
+                      <ActivityPanel
+                        threadId={threadId}
+                        summary={activitySummary}
+                        btwEntries={btwEntries}
+                        tab={activityTab}
+                        onTabChange={handleActivityTabChange}
+                        onDismissBtw={(id) =>
+                          setBtwEntries((list) => {
+                            const next = list.filter((item) => item.id !== id);
+                            if (
+                              next.length === 0 &&
+                              activitySummary.subagents.length === 0 &&
+                              activitySummary.shells.length === 0
+                            ) {
+                              closeRightPanel();
+                            }
+                            return next;
+                          })
+                        }
+                        onClearBtw={() => {
+                          setBtwEntries([]);
+                          if (
+                            activitySummary.subagents.length === 0 &&
+                            activitySummary.shells.length === 0
+                          ) {
+                            closeRightPanel();
+                          }
+                        }}
+                        onRetryBtw={handleRetryBtw}
+                        fullscreen={threadLayout.isPhone}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
+                  {activeTrayKind === "approval" && activeApproval && (
+                    <ApprovalTray
+                      threadId={threadId ?? ""}
+                      approvals={pendingApprovals}
+                      minimized={approvalMinimized}
+                      onMinimizedChange={(min) =>
+                        setMinimizedApprovalId(
+                          min ? activeApproval.approvalId : null,
+                        )
+                      }
+                    />
+                  )}
+
+                  {activeTrayKind === "question" && activeQuestion && (
+                    <QuestionTray
+                      threadId={threadId ?? ""}
+                      block={activeQuestion}
+                      harness={thread?.harness}
+                      minimized={questionMinimized}
+                      onMinimizedChange={(min) =>
+                        setMinimizedQuestionId(
+                          min ? activeQuestion.questionId : null,
+                        )
+                      }
+                    />
+                  )}
+
+                  {activePlan && (
+                    <PlanTray
+                      threadId={threadId ?? ""}
+                      plan={activePlan}
+                      minimized={activeTrayKind !== "plan"}
+                      onMinimizedChange={(min) =>
+                        setMinimizedPlanId(min ? activePlan.planId : null)
+                      }
+                      onPermissionModeChange={handlePermissionModeChange}
+                    />
+                  )}
+
+                  {/* 3. Messages sent while running (waiting for next turn boundary) */}
+                  <SteerQueue
+                    items={steerQueue}
+                    onEdit={handleEditQueued}
+                    onSendNow={handleSendNowQueued}
+                    onRemove={handleRemoveQueued}
+                    interruptPending={pendingInterrupt !== null}
+                  />
+
+                  {/* 4. Composer Card */}
+                  <ComposerCard
+                    threadId={threadId}
+                    docked={threadLayout.isPhone}
+                    value={draft}
+                    onChange={(val) => {
+                      if (threadId) setDraft(threadId, val);
+                    }}
+                    onSubmit={handleSend}
+                    onSteer={handleSteer}
+                    onBtw={handleBtw}
+                    onCancel={handleCancel}
+                    onCompact={handleCompact}
+                    onClear={() => {
+                      if (threadId) clearDraft(threadId);
+                    }}
+                    isStreaming={isStreaming}
+                    isSubmitting={sendTurn.isPending}
+                    placeholder={
+                      questionRouting.answerAsOther
+                        ? questionRouting.placeholder
+                        : "Reply, /plan, /btw, /compact, or @file…"
+                    }
+                    target={target}
+                    cwd={thread?.cwd}
+                    harness={harness}
+                    onHarnessChange={handleHarnessChange}
+                    modelKey={modelKey}
+                    routeId={routeId}
+                    onSelectModel={handleSelectModel}
+                    effort={effort}
+                    onEffortChange={handleEffortChange}
+                    fastMode={fastMode}
+                    onFastModeChange={setFastMode}
+                    planMode={planMode}
+                    onPlanModeChange={handlePlanModeChange}
+                    permissionMode={permissionMode}
+                    onPermissionModeChange={handlePermissionModeChange}
+                    attachments={attachments}
+                    onAddAttachment={addAttachment}
+                    onRemoveAttachment={removeAttachment}
+                  />
+
+                  {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-2 text-micro text-muted-foreground-2",
+                      threadLayout.isPhone ? "px-2.5 pb-1.5" : "px-0.5",
+                    )}
+                  >
+                    <TargetFooterPopover
+                      target={target}
+                      thread={thread}
+                      project={project}
+                      branch={gitData?.branch || thread?.branch}
+                      diffStats={diffStats}
+                      onOpenDiff={() => handleOpenDiff()}
+                    />
+
+                    {(wsStatus === "reconnecting" ||
+                      stream?.rateLimit?.message) && (
+                      <div className="flex min-w-0 items-center gap-2 truncate">
+                        {wsStatus === "reconnecting" && (
+                          <span>Reconnecting…</span>
+                        )}
+                        {stream?.rateLimit?.message && (
+                          <span className="truncate text-muted-foreground-1">
+                            {stream.rateLimit.message}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right side view: subagent transcript side sheet or docked Git diff drawer */}
+            {subagentPanel && threadId ? (
+              <SubagentSideView
+                threadId={threadId}
+                taskId={subagentPanel.taskId}
+                threadTitle={thread?.title}
+                harness={thread?.harness}
+                activeQuestion={activeQuestion}
+                stream={stream}
+                onSelectTask={(nextTaskId) =>
+                  openRightPanel({
+                    kind: "subagent",
+                    threadId,
+                    taskId: nextTaskId,
+                  })
+                }
+                onClose={closeRightPanel}
+                onOpenDiff={handleOpenDiff}
+                presentation={threadLayout.mode}
+              />
+            ) : (
+              diffDocked &&
+              diffDrawerOpen &&
+              threadId && (
+                <GitDiffDrawer
+                  targetId={thread?.targetId}
+                  cwd={effectiveCwd}
+                  focusedFile={focusedDiffFile}
+                  onSelectFile={setFocusedDiffFile}
+                  onClose={() => {
+                    setDiffDrawerOpen(false);
+                    setDiffDocked(false);
+                  }}
+                  expanded={false}
+                  onToggleExpanded={() => {
+                    setDiffDocked(false);
+                    setDiffDrawerOpen(false);
+                    openChangesTab(threadId);
+                  }}
+                  presentation={threadLayout.mode}
+                />
+              )
+            )}
+          </>
         )}
       </div>
     </div>

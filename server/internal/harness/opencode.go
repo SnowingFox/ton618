@@ -395,12 +395,13 @@ func (t *openCodeACPTurn) runPrompt() {
 			break
 		}
 		t.cb.emit(protocol.StreamEvent{
-			Type:      "turn_steered",
-			TurnID:    t.req.TurnID,
-			SteerID:   next.steerID,
-			Text:      next.text,
-			SteerText: next.text,
-			TS:        nowRFC3339(),
+			Type:        "turn_steered",
+			TurnID:      t.req.TurnID,
+			SteerID:     next.steerID,
+			Text:        next.text,
+			SteerText:   next.text,
+			Attachments: next.attachments,
+			TS:          nowRFC3339(),
 		})
 		steerBlocks, bErr := buildOpenCodeACPPrompt(next.text, next.attachments)
 		if bErr != nil {

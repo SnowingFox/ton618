@@ -1053,12 +1053,13 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	}
 	if m.normalizer != nil {
 		_, _ = m.normalizer.Emit(context.Background(), protocol.StreamEvent{
-			Type:      "turn_steered",
-			TurnID:    m.turnID,
-			SteerID:   steerID,
-			Text:      trimmed,
-			SteerText: trimmed,
-			TS:        time.Now().UTC().Format(time.RFC3339Nano),
+			Type:        "turn_steered",
+			TurnID:      m.turnID,
+			SteerID:     steerID,
+			Text:        trimmed,
+			SteerText:   trimmed,
+			Attachments: attachments,
+			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	}
 	return protocol.SteerReceipt{

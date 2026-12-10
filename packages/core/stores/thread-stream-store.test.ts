@@ -582,6 +582,66 @@ describe("useThreadStreamStore", () => {
     assert.equal(steerBlocks.length, 1);
     assert.equal(steerBlocks[0]?.seq, 2);
     assert.equal(turn.usage?.inputTokens, 4200);
+
+    // Simulating switching to another thread and back: REST hydrate without
+    // steer blocks (e.g. older server snapshot) must preserve chronological
+    // steer blocks and their cached attachments in seq order.
+    store.rememberSteerAttachments(THREAD_ID, [`${TURN_ID}:Keep JWT middleware backwards-compatible`], [
+      { id: "img-1", kind: "image", name: "shot.png", dataUrl: "data:image/png;base64,AA==" },
+    ]);
+    store.hydrate(THREAD_ID, {
+      thread: {
+        id: THREAD_ID,
+        targetId: "local",
+        cwd: "/repo",
+        title: "Refactor auth",
+        harness: "claude-code",
+        modelKey: "claude-opus-5-5",
+        routeId: "magpie",
+        effort: "high",
+        status: "idle",
+        lastActivityAt: "2026-12-09T10:00:08.000Z",
+        createdAt: "2026-12-09T10:00:00.000Z",
+        updatedAt: "2026-12-09T10:00:08.000Z",
+      },
+      turns: [turn],
+      blocks: [
+        {
+          id: "tool-1",
+          turnId: TURN_ID,
+          seq: 1,
+          kind: "tool_call",
+          callId: "c1",
+          toolName: "Read",
+          category: "read",
+          status: "completed",
+          input: {},
+          startedAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          id: "tool-2",
+          turnId: TURN_ID,
+          seq: 4,
+          kind: "tool_call",
+          callId: "c2",
+          toolName: "Edit",
+          category: "edit",
+          status: "completed",
+          input: {},
+          startedAt: "2026-12-09T10:00:03.000Z",
+        },
+      ],
+      latestSeq: 5,
+    });
+    const rehydrated = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const orderedKinds = rehydrated.blockOrder.map((id) => rehydrated.blocksById[id]?.kind);
+    assert.deepEqual(orderedKinds, ["tool_call", "steer", "tool_call"]);
+    const preservedSteer = rehydrated.blocksById[rehydrated.blockOrder[1]!]!;
+    assert.equal(preservedSteer.kind, "steer");
+    if (preservedSteer.kind === "steer") {
+      assert.equal(preservedSteer.attachments?.length, 1);
+      assert.equal(preservedSteer.attachments?.[0]?.name, "shot.png");
+    }
     assert.equal(turn.usage?.outputTokens, 1450);
     assert.equal(turn.durationMs, 8000);
 

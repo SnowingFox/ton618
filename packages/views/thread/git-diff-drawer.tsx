@@ -1,10 +1,22 @@
 import * as React from "react";
 import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Circle,
   Columns2,
+  Copy,
   FileDiff,
   GitBranch,
+  ListTree,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   Rows2,
+  WrapText,
   X,
 } from "lucide-react";
 import {
@@ -12,6 +24,7 @@ import {
   useThemeStore,
   useUpdatePreferences,
   type DiffFileSummary,
+  type GitFileChange,
   type GitFileStatus,
 } from "@ton618/core";
 import {
@@ -23,10 +36,16 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
+  copyText,
   parseUnifiedDiff,
+  toast,
   type DiffLine,
   type SideSheetPresentation,
 } from "@ton618/ui";
+import {
+  computeGitChangeStats,
+  countPairedModifiedLines,
+} from "./thread-metrics";
 
 export interface GitDiffDrawerProps {
   targetId?: string;
@@ -34,30 +53,66 @@ export interface GitDiffDrawerProps {
   focusedFile?: string | null;
   onSelectFile?: (path: string | null) => void;
   onClose: () => void;
+  /** When true, renders full-width inside the main thread pane. */
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
   className?: string;
   /** Docked beside the transcript, over it (tablets), or full screen (phones). */
   presentation?: SideSheetPresentation;
 }
 
+type ChangeScope = "all" | "unstaged" | "staged";
+
 function fileStatusBadge(status: GitFileStatus | string): {
   letter: string;
+  label: string;
   className: string;
 } {
   switch (status) {
     case "added":
-      return { letter: "A", className: "bg-diff-add-wash text-diff-add" };
+      return {
+        letter: "A",
+        label: "Added",
+        className: "border-diff-add/25 bg-diff-add-wash text-diff-add",
+      };
     case "deleted":
-      return { letter: "D", className: "bg-diff-del-wash text-diff-del" };
+      return {
+        letter: "D",
+        label: "Deleted",
+        className: "border-diff-del/25 bg-diff-del-wash text-diff-del",
+      };
     case "renamed":
-      return { letter: "R", className: "bg-primary-soft text-primary-ink" };
+      return {
+        letter: "R",
+        label: "Renamed",
+        className: "border-primary/25 bg-primary-soft text-primary-ink",
+      };
     case "untracked":
-      return { letter: "?", className: "bg-secondary text-muted-foreground-1" };
+      return {
+        letter: "?",
+        label: "Untracked",
+        className: "border-border-2 bg-secondary text-muted-foreground-1",
+      };
     case "conflicted":
-      return { letter: "!", className: "bg-destructive-soft text-destructive" };
+      return {
+        letter: "!",
+        label: "Conflicted",
+        className: "border-destructive/30 bg-destructive-soft text-destructive",
+      };
     case "modified":
     default:
-      return { letter: "M", className: "bg-foreground/[0.07] text-foreground" };
+      return {
+        letter: "M",
+        label: "Modified",
+        className: "border-warning-fg/25 bg-warning-subtle text-warning-fg",
+      };
   }
+}
+
+function splitFilePath(fullPath: string): { dir: string; name: string } {
+  const idx = fullPath.lastIndexOf("/");
+  if (idx === -1) return { dir: "", name: fullPath };
+  return { dir: fullPath.slice(0, idx + 1), name: fullPath.slice(idx + 1) };
 }
 
 interface SplitRow {
@@ -82,7 +137,6 @@ function toSplitRows(lines: readonly DiffLine[]): SplitRow[] {
       i += 1;
       continue;
     }
-    // Pair consecutive deletions & additions side by side
     const dels: DiffLine[] = [];
     const adds: DiffLine[] = [];
     while (i < lines.length && lines[i]?.type === "del") {
@@ -102,16 +156,15 @@ function toSplitRows(lines: readonly DiffLine[]): SplitRow[] {
 }
 
 function DiffPatchViewer({
-  diff,
+  patch,
   mode,
+  wrap,
 }: {
-  diff: DiffFileSummary;
+  patch: string;
   mode: "unified" | "split";
+  wrap: boolean;
 }): React.JSX.Element {
-  const lines = React.useMemo(
-    () => parseUnifiedDiff(diff.patch || ""),
-    [diff.patch],
-  );
+  const lines = React.useMemo(() => parseUnifiedDiff(patch || ""), [patch]);
   const splitRows = React.useMemo(
     () => (mode === "split" ? toSplitRows(lines) : []),
     [lines, mode],
@@ -119,16 +172,20 @@ function DiffPatchViewer({
 
   if (lines.length === 0) {
     return (
-      <div className="px-3 py-4 text-caption text-muted-foreground-2">
+      <div className="px-4 py-3 text-caption text-muted-foreground-2">
         No textual diff available for this file.
       </div>
     );
   }
 
+  const lineTextClass = wrap
+    ? "whitespace-pre-wrap break-words"
+    : "whitespace-pre";
+
   if (mode === "split") {
     return (
       <div
-        className="overflow-x-auto font-mono leading-[18px]"
+        className="overflow-x-auto font-mono leading-[20px]"
         style={{ fontSize: "var(--code-font-size, 12px)" }}
       >
         {splitRows.map((row, idx) => {
@@ -136,7 +193,7 @@ function DiffPatchViewer({
             return (
               <div
                 key={idx}
-                className="bg-section px-2.5 py-0.5 text-[11px] text-muted-foreground-2 select-none"
+                className="border-y border-border-1/70 bg-section/60 px-3 py-1 text-[11px] text-muted-foreground-2 select-none first:border-t-0"
               >
                 {row.hunk}
               </div>
@@ -149,33 +206,29 @@ function DiffPatchViewer({
             >
               <div
                 className={cn(
-                  "grid grid-cols-[2rem_minmax(0,1fr)] px-1.5",
+                  "grid grid-cols-[2.5rem_minmax(0,1fr)] px-2 py-px",
                   row.left?.type === "del"
                     ? "bg-diff-del-wash text-foreground"
-                    : "text-muted-foreground-1",
+                    : "text-foreground/80",
                 )}
               >
-                <span className="pr-1.5 text-right text-[10px] text-muted-foreground-3 tabular-nums select-none">
+                <span className="pr-2 text-right text-[11px] text-muted-foreground-3/85 tabular-nums select-none">
                   {row.left?.oldLine ?? ""}
                 </span>
-                <span className="whitespace-pre-wrap break-all">
-                  {row.left?.content ?? ""}
-                </span>
+                <span className={lineTextClass}>{row.left?.content ?? ""}</span>
               </div>
               <div
                 className={cn(
-                  "grid grid-cols-[2rem_minmax(0,1fr)] px-1.5",
+                  "grid grid-cols-[2.5rem_minmax(0,1fr)] px-2 py-px",
                   row.right?.type === "add"
                     ? "bg-diff-add-wash text-foreground"
-                    : "text-muted-foreground-1",
+                    : "text-foreground/80",
                 )}
               >
-                <span className="pr-1.5 text-right text-[10px] text-muted-foreground-3 tabular-nums select-none">
+                <span className="pr-2 text-right text-[11px] text-muted-foreground-3/85 tabular-nums select-none">
                   {row.right?.newLine ?? ""}
                 </span>
-                <span className="whitespace-pre-wrap break-all">
-                  {row.right?.content ?? ""}
-                </span>
+                <span className={lineTextClass}>{row.right?.content ?? ""}</span>
               </div>
             </div>
           );
@@ -186,7 +239,7 @@ function DiffPatchViewer({
 
   return (
     <div
-      className="overflow-x-auto font-mono leading-[18px]"
+      className="overflow-x-auto font-mono leading-[20px]"
       style={{ fontSize: "var(--code-font-size, 12px)" }}
     >
       {lines.map((line, idx) => {
@@ -194,46 +247,255 @@ function DiffPatchViewer({
           return (
             <div
               key={idx}
-              className="bg-section px-3 py-0.5 text-[11px] text-muted-foreground-2 select-none"
+              className="border-y border-border-1/70 bg-section/60 px-3 py-1 text-[11px] text-muted-foreground-2 select-none first:border-t-0"
             >
               {line.content}
             </div>
           );
         }
-        const marker =
-          line.type === "add" ? "+" : line.type === "del" ? "-" : " ";
         return (
           <div
             key={idx}
             className={cn(
-              "grid grid-cols-[2rem_2rem_0.9rem_minmax(0,1fr)] px-2",
+              "grid grid-cols-[2.5rem_2.5rem_minmax(0,1fr)] px-2 py-px",
               line.type === "add" && "bg-diff-add-wash text-foreground",
               line.type === "del" && "bg-diff-del-wash text-foreground",
-              line.type === "context" && "text-muted-foreground-1",
+              line.type === "context" && "text-foreground/80",
             )}
           >
-            <span className="pr-1.5 text-right text-[10px] text-muted-foreground-3 tabular-nums select-none">
+            <span className="pr-2 text-right text-[11px] text-muted-foreground-3/85 tabular-nums select-none">
               {line.oldLine ?? ""}
             </span>
-            <span className="pr-1.5 text-right text-[10px] text-muted-foreground-3 tabular-nums select-none">
+            <span className="pr-2.5 text-right text-[11px] text-muted-foreground-3/85 tabular-nums select-none">
               {line.newLine ?? ""}
             </span>
-            <span
-              className={cn(
-                "font-semibold select-none",
-                line.type === "add" && "text-diff-add",
-                line.type === "del" && "text-diff-del",
-                line.type === "context" && "text-muted-foreground-3",
-              )}
-            >
-              {marker}
-            </span>
-            <span className="whitespace-pre-wrap break-all">
-              {line.content}
-            </span>
+            <span className={cn("pl-1", lineTextClass)}>{line.content}</span>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+interface ReviewFileItem {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus | string;
+  staged: boolean;
+  additions: number;
+  deletions: number;
+  modified: number;
+  patch: string;
+}
+
+function buildReviewFiles(
+  files: readonly GitFileChange[],
+  diffs: readonly DiffFileSummary[],
+): ReviewFileItem[] {
+  const diffByPath = new Map(diffs.map((d) => [d.path, d]));
+  const seen = new Set<string>();
+  const out: ReviewFileItem[] = [];
+
+  for (const file of files) {
+    seen.add(file.path);
+    const diff = diffByPath.get(file.path);
+    const patch = diff?.patch ?? "";
+    out.push({
+      path: file.path,
+      oldPath: file.oldPath ?? diff?.oldPath,
+      status: file.status,
+      staged: Boolean(file.staged),
+      additions: diff?.additions ?? file.additions ?? 0,
+      deletions: diff?.deletions ?? file.deletions ?? 0,
+      modified: countPairedModifiedLines(patch),
+      patch,
+    });
+  }
+
+  for (const diff of diffs) {
+    if (seen.has(diff.path)) continue;
+    out.push({
+      path: diff.path,
+      oldPath: diff.oldPath,
+      status: diff.status,
+      staged: false,
+      additions: diff.additions ?? 0,
+      deletions: diff.deletions ?? 0,
+      modified: countPairedModifiedLines(diff.patch),
+      patch: diff.patch ?? "",
+    });
+  }
+
+  return out;
+}
+
+interface FileDiffCardProps {
+  item: ReviewFileItem;
+  collapsed: boolean;
+  reviewed: boolean;
+  highlighted: boolean;
+  mode: "unified" | "split";
+  wrap: boolean;
+  onToggleCollapse: () => void;
+  onToggleReviewed: () => void;
+  cardRef?: (el: HTMLDivElement | null) => void;
+}
+
+function FileDiffCard({
+  item,
+  collapsed,
+  reviewed,
+  highlighted,
+  mode,
+  wrap,
+  onToggleCollapse,
+  onToggleReviewed,
+  cardRef,
+}: FileDiffCardProps): React.JSX.Element {
+  const badge = fileStatusBadge(item.status);
+  const { dir, name } = splitFilePath(item.path);
+  const [copied, setCopied] = React.useState(false);
+
+  const handleCopyPath = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (await copyText(item.path)) {
+      setCopied(true);
+      toast.success("Copied file path");
+      window.setTimeout(() => setCopied(false), 1400);
+    }
+  };
+
+  return (
+    <div
+      ref={cardRef}
+      data-slot="review-file-card"
+      data-file-path={item.path}
+      className={cn(
+        "overflow-hidden rounded-lg border bg-card transition-colors",
+        highlighted
+          ? "border-ring/50 ring-1 ring-ring/20"
+          : "border-border-1",
+        reviewed && "opacity-75",
+      )}
+    >
+      {/* Sticky file header */}
+      <div className="sticky top-0 z-[2] flex h-9 items-center justify-between gap-2 border-b border-border-1/80 bg-card/95 px-2.5 backdrop-blur-xs">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={!collapsed}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
+        >
+          {collapsed ? (
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+          ) : (
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground-3" />
+          )}
+          <span className="min-w-0 truncate font-mono text-[12.5px]">
+            {item.oldPath && (
+              <span className="text-muted-foreground-3">
+                {item.oldPath} →{" "}
+              </span>
+            )}
+            {dir && <span className="text-muted-foreground-2">{dir}</span>}
+            <span className="font-semibold text-foreground">{name}</span>
+          </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {/* +add -del ~mod stats */}
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px] font-normal tabular-nums">
+            {item.additions > 0 && (
+              <span className="text-diff-add/85">+{item.additions}</span>
+            )}
+            {item.deletions > 0 && (
+              <span className="text-diff-del/85">-{item.deletions}</span>
+            )}
+            {item.modified > 0 && (
+              <span className="text-warning-fg/85">~{item.modified}</span>
+            )}
+          </span>
+
+          {/* Status letter box (M / A / D / R / ?) */}
+          <span
+            title={badge.label}
+            className={cn(
+              "inline-flex size-5 shrink-0 items-center justify-center rounded border font-mono text-[10.5px] font-semibold",
+              badge.className,
+            )}
+          >
+            {badge.letter}
+          </span>
+
+          {/* Copy path */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={handleCopyPath}
+                  aria-label="Copy file path"
+                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              {copied ? (
+                <Check className="size-3 text-success" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="top">Copy path</TooltipContent>
+          </Tooltip>
+
+          {/* Mark reviewed toggle */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleReviewed();
+                  }}
+                  aria-pressed={reviewed}
+                  aria-label={reviewed ? "Mark unreviewed" : "Mark reviewed"}
+                  className={cn(
+                    "inline-flex size-6 cursor-pointer items-center justify-center rounded transition-colors hover:bg-secondary",
+                    reviewed
+                      ? "text-success"
+                      : "text-muted-foreground-3 hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              {reviewed ? (
+                <CheckCircle2 className="size-3.5" />
+              ) : (
+                <Circle className="size-3.5" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              {reviewed ? "Reviewed (click to unmark)" : "Mark as reviewed"}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Patch body */}
+      {!collapsed && (
+        <div className="bg-background/40">
+          {item.patch ? (
+            <DiffPatchViewer patch={item.patch} mode={mode} wrap={wrap} />
+          ) : (
+            <div className="px-4 py-3 text-caption text-muted-foreground-2">
+              {item.status === "untracked"
+                ? "Untracked file — stage or open in editor to inspect full contents."
+                : "No textual diff available for this file."}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -244,6 +506,8 @@ export function GitDiffDrawer({
   focusedFile,
   onSelectFile,
   onClose,
+  expanded = false,
+  onToggleExpanded,
   className,
   presentation = "docked",
 }: GitDiffDrawerProps): React.JSX.Element {
@@ -256,25 +520,68 @@ export function GitDiffDrawer({
   });
 
   const data = gitQuery.data;
-  const files = data?.files ?? [];
-  const diffs = data?.diffs ?? [];
+  const allItems = React.useMemo(
+    () => buildReviewFiles(data?.files ?? [], data?.diffs ?? []),
+    [data?.files, data?.diffs],
+  );
+  const stats = React.useMemo(() => computeGitChangeStats(data), [data]);
 
-  const [selectedPath, setSelectedPath] = React.useState<string | null>(
+  const [scope, setScope] = React.useState<ChangeScope>("all");
+  const [wrap, setWrap] = React.useState(true);
+  const [showFileRail, setShowFileRail] = React.useState(expanded);
+  const [collapsedMap, setCollapsedMap] = React.useState<Record<string, boolean>>({});
+  const [reviewedMap, setReviewedMap] = React.useState<Record<string, boolean>>({});
+  const [activePath, setActivePath] = React.useState<string | null>(
     focusedFile ?? null,
+  );
+  const cardRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
+
+  React.useEffect(() => {
+    setShowFileRail(expanded && allItems.length > 1);
+  }, [expanded, allItems.length]);
+
+  const hasStaged = allItems.some((item) => item.staged);
+  const hasUnstaged = allItems.some((item) => !item.staged);
+
+  const visibleItems = React.useMemo(() => {
+    if (scope === "staged") return allItems.filter((item) => item.staged);
+    if (scope === "unstaged") return allItems.filter((item) => !item.staged);
+    return allItems;
+  }, [allItems, scope]);
+
+  const scrollToFile = React.useCallback(
+    (path: string) => {
+      setActivePath(path);
+      onSelectFile?.(path);
+      setCollapsedMap((prev) => ({ ...prev, [path]: false }));
+      window.requestAnimationFrame(() => {
+        cardRefs.current
+          .get(path)
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    },
+    [onSelectFile],
   );
 
   React.useEffect(() => {
     if (focusedFile) {
-      setSelectedPath(focusedFile);
+      scrollToFile(focusedFile);
     }
-  }, [focusedFile]);
+  }, [focusedFile, scrollToFile]);
 
-  const effectivePath =
-    selectedPath && (files.some((f) => f.path === selectedPath) || diffs.some((d) => d.path === selectedPath))
-      ? selectedPath
-      : (diffs[0]?.path ?? files[0]?.path ?? null);
+  const reviewedCount = visibleItems.filter((i) => reviewedMap[i.path]).length;
+  const allCollapsed =
+    visibleItems.length > 0 && visibleItems.every((i) => collapsedMap[i.path]);
 
-  const activeDiff = diffs.find((d) => d.path === effectivePath);
+  const toggleAllCollapsed = () => {
+    if (allCollapsed) {
+      setCollapsedMap({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const item of visibleItems) next[item.path] = true;
+      setCollapsedMap(next);
+    }
+  };
 
   const toggleDiffMode = () => {
     const next = diffView === "unified" ? "split" : "unified";
@@ -282,46 +589,101 @@ export function GitDiffDrawer({
     updatePrefs.mutate({ diffView: next });
   };
 
-  return (
-    <SideSheet
-      data-slot="git-diff-drawer"
-      label="Changes"
-      onClose={onClose}
-      presentation={presentation}
-      className={className}
+  const scopeHeaderLabel = React.useMemo(() => {
+    const branchLabel = (data?.branch || "HEAD").toUpperCase();
+    const stateLabel =
+      scope === "staged"
+        ? "STAGED"
+        : scope === "unstaged"
+          ? "UNSTAGED"
+          : hasStaged && hasUnstaged
+            ? "STAGED & UNSTAGED"
+            : hasStaged
+              ? "STAGED"
+              : "UNSTAGED";
+    return `${branchLabel} · ${stateLabel}`;
+  }, [data?.branch, scope, hasStaged, hasUnstaged]);
+
+  const content = (
+    <div
+      data-slot="changes-review-panel"
+      className="flex min-h-0 flex-1 flex-col bg-panel"
     >
-      {/* Header */}
+      {/* Top Action & View Controls Bar */}
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-1 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <SideSheetBack className="-ml-1" />
-          <FileDiff className="size-4 shrink-0 text-muted-foreground-1" />
-          <span className="truncate text-label font-medium text-foreground">
-            Changes
+        <div className="flex min-w-0 items-center gap-1.5">
+          {!expanded && <SideSheetBack className="-ml-1" />}
+          <span className="inline-flex items-center gap-1.5 text-caption font-medium text-foreground">
+            <GitBranch className="size-3.5 shrink-0 text-muted-foreground-2" />
+            <span>Uncommitted</span>
           </span>
-          {data?.branch && (
-            <span className="inline-flex max-w-[130px] items-center gap-1 truncate rounded-sm bg-secondary px-1.5 py-0.5 font-mono text-micro text-muted-foreground-1">
-              <GitBranch className="size-3 shrink-0" />
-              <span className="truncate">{data.branch}</span>
-            </span>
+
+          {hasStaged && hasUnstaged && (
+            <div className="ml-1 hidden items-center rounded-md border border-border-1 bg-section/60 p-0.5 text-[11px] sm:inline-flex">
+              {(["all", "unstaged", "staged"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setScope(s)}
+                  className={cn(
+                    "cursor-pointer rounded px-2 py-0.5 capitalize transition-colors",
+                    scope === s
+                      ? "bg-card font-medium text-foreground shadow-plate"
+                      : "text-muted-foreground-2 hover:text-foreground",
+                  )}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {visibleItems.length > 1 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    onClick={() => setShowFileRail((v) => !v)}
+                    aria-pressed={showFileRail}
+                    className={cn(
+                      "ml-1 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro transition-colors",
+                      showFileRail
+                        ? "bg-secondary text-foreground"
+                        : "text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                    )}
+                  />
+                }
+              >
+                <ListTree className="size-3.5" />
+                <span className="tabular-nums">{visibleItems.length}</span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {showFileRail ? "Hide file list" : "Show file list"}
+              </TooltipContent>
+            </Tooltip>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {data && (data.totalAdditions > 0 || data.totalDeletions > 0) && (
-            <span className="mr-1 inline-flex items-center gap-1 font-mono text-micro tabular-nums">
-              {data.totalAdditions > 0 && (
+          {stats.hasChanges && (
+            <span className="mr-1.5 inline-flex items-center gap-1.5 font-mono text-[11.5px] font-normal tabular-nums">
+              {stats.additions > 0 && (
                 <NumberRoll
-                  value={data.totalAdditions}
+                  value={stats.additions}
                   prefix="+"
-                  className="text-diff-add"
+                  className="text-diff-add/85"
                 />
               )}
-              {data.totalDeletions > 0 && (
+              {stats.deletions > 0 && (
                 <NumberRoll
-                  value={data.totalDeletions}
+                  value={stats.deletions}
                   prefix="-"
-                  className="text-diff-del"
+                  className="text-diff-del/85"
                 />
+              )}
+              {stats.modified > 0 && (
+                <span className="text-warning-fg/85">~{stats.modified}</span>
               )}
             </span>
           )}
@@ -345,29 +707,118 @@ export function GitDiffDrawer({
               )}
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              Switch to {diffView === "unified" ? "split" : "unified"} diff
+              Switch to {diffView === "unified" ? "split" : "unified"} view
             </TooltipContent>
           </Tooltip>
 
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => void gitQuery.refetch()}
-            aria-label="Refresh git diff"
-          >
-            <RefreshCw
-              className={cn("size-3.5", gitQuery.isFetching && "animate-spin")}
-            />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setWrap((w) => !w)}
+                  aria-pressed={wrap}
+                  aria-label="Toggle word wrap"
+                  className={wrap ? "bg-secondary/70 text-foreground" : undefined}
+                />
+              }
+            >
+              <WrapText className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {wrap ? "Disable line wrap" : "Enable line wrap"}
+            </TooltipContent>
+          </Tooltip>
+
+          {visibleItems.length > 1 && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={toggleAllCollapsed}
+                    aria-label={
+                      allCollapsed ? "Expand all files" : "Collapse all files"
+                    }
+                  />
+                }
+              >
+                {allCollapsed ? (
+                  <ChevronsUpDown className="size-3.5" />
+                ) : (
+                  <ChevronsDownUp className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {allCollapsed ? "Expand all files" : "Collapse all files"}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => void gitQuery.refetch()}
+                  aria-label="Refresh git diff"
+                />
+              }
+            >
+              <RefreshCw
+                className={cn(
+                  "size-3.5",
+                  gitQuery.isFetching && "animate-spin",
+                )}
+              />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Refresh changes</TooltipContent>
+          </Tooltip>
+
+          {onToggleExpanded && presentation !== "fullscreen" && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={onToggleExpanded}
+                    aria-label={
+                      expanded
+                        ? "Dock changes beside thread"
+                        : "Expand changes full width"
+                    }
+                  />
+                }
+              >
+                {expanded ? (
+                  <Minimize2 className="size-3.5" />
+                ) : (
+                  <Maximize2 className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {expanded ? "Dock beside thread" : "Expand full width"}
+              </TooltipContent>
+            </Tooltip>
+          )}
 
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
             onClick={onClose}
-            aria-label="Close diff drawer"
-            className={presentation === "fullscreen" ? "hidden" : undefined}
+            aria-label="Close changes review"
+            className={
+              !expanded && presentation === "fullscreen" ? "hidden" : undefined
+            }
           >
             <X className="size-3.5" />
           </Button>
@@ -377,98 +828,170 @@ export function GitDiffDrawer({
       {/* Body */}
       {gitQuery.isLoading ? (
         <div className="flex flex-1 items-center justify-center text-caption text-muted-foreground-2">
-          Loading git status…
+          Loading uncommitted changes…
         </div>
       ) : !data?.isRepo ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center text-caption text-muted-foreground-2">
+        <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-caption text-muted-foreground-2">
           <FileDiff className="size-6 opacity-40" />
           <span>Working directory is not a git repository.</span>
         </div>
-      ) : files.length === 0 && diffs.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center text-caption text-muted-foreground-2">
+      ) : visibleItems.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-caption text-muted-foreground-2">
           <FileDiff className="size-6 opacity-40" />
-          <span>Working tree clean</span>
+          <span>
+            {allItems.length === 0
+              ? "Working tree clean"
+              : `No ${scope} changes`}
+          </span>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* File list */}
-          <div className="max-h-48 shrink-0 overflow-y-auto border-b border-border-1 p-1.5">
-            {files.map((file) => {
-              const badge = fileStatusBadge(file.status);
-              const active = file.path === effectivePath;
-              const diffMatch = diffs.find((d) => d.path === file.path);
-              const adds = file.additions ?? diffMatch?.additions ?? 0;
-              const dels = file.deletions ?? diffMatch?.deletions ?? 0;
-
-              return (
-                <button
-                  key={file.path}
-                  type="button"
-                  onClick={() => {
-                    setSelectedPath(file.path);
-                    onSelectFile?.(file.path);
-                  }}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-caption transition-colors",
-                    active
-                      ? "bg-secondary-hover text-foreground"
-                      : "text-foreground/85 hover:bg-secondary",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "inline-flex size-4 shrink-0 items-center justify-center rounded-xs font-mono text-[10px] font-semibold",
-                      badge.className,
-                    )}
-                  >
-                    {badge.letter}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
-                    {file.path}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1 font-mono text-micro tabular-nums">
-                    {adds > 0 && <span className="text-diff-add">+{adds}</span>}
-                    {dels > 0 && <span className="text-diff-del">-{dels}</span>}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Active file patch */}
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {effectivePath && (
-              <div className="flex items-center justify-between gap-2 border-b border-border-1 bg-section/40 px-3 py-1.5 font-mono text-micro text-muted-foreground-1">
-                <span className="truncate">{effectivePath}</span>
-                {activeDiff && (
-                  <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                    {activeDiff.additions > 0 && (
-                      <span className="text-diff-add">
-                        +{activeDiff.additions}
-                      </span>
-                    )}
-                    {activeDiff.deletions > 0 && (
-                      <span className="text-diff-del">
-                        -{activeDiff.deletions}
-                      </span>
-                    )}
-                  </span>
-                )}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          {/* Optional jump rail */}
+          {showFileRail && visibleItems.length > 1 && (
+            <div className="flex w-56 shrink-0 flex-col border-r border-border-1 bg-section/30">
+              <div className="flex items-center justify-between border-b border-border-1 px-3 py-2 text-[11px] font-medium text-muted-foreground-2">
+                <span>Files ({visibleItems.length})</span>
+                <span className="tabular-nums text-muted-foreground-3">
+                  {reviewedCount}/{visibleItems.length}
+                </span>
               </div>
-            )}
+              <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+                {visibleItems.map((item) => {
+                  const badge = fileStatusBadge(item.status);
+                  const { name } = splitFilePath(item.path);
+                  const isReviewed = Boolean(reviewedMap[item.path]);
+                  const isActive = activePath === item.path;
+                  return (
+                    <button
+                      key={item.path}
+                      type="button"
+                      title={item.path}
+                      onClick={() => scrollToFile(item.path)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] transition-colors",
+                        isActive
+                          ? "bg-row-active text-foreground"
+                          : "text-foreground/85 hover:bg-row-hover",
+                        isReviewed && "opacity-60",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "inline-flex size-4 shrink-0 items-center justify-center rounded border font-mono text-[9.5px] font-semibold",
+                          badge.className,
+                        )}
+                      >
+                        {badge.letter}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                        {name}
+                      </span>
+                      {isReviewed ? (
+                        <CheckCircle2 className="size-3 shrink-0 text-success" />
+                      ) : (
+                        <span className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                          {item.additions > 0 && (
+                            <span className="text-diff-add">
+                              +{item.additions}
+                            </span>
+                          )}
+                          {item.deletions > 0 && (
+                            <span className="text-diff-del">
+                              -{item.deletions}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-            <div className="min-h-0 flex-1 overflow-auto">
-              {activeDiff ? (
-                <DiffPatchViewer diff={activeDiff} mode={diffView} />
-              ) : (
-                <div className="px-4 py-6 text-caption text-muted-foreground-2">
-                  Select a modified file to inspect its patch.
-                </div>
+          {/* Scrollable all-files diff cards stream */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <div
+              className={cn(
+                "mx-auto flex w-full flex-col gap-3",
+                expanded ? "max-w-[1160px]" : "max-w-full",
               )}
+            >
+              {/* Sub-header row: DEV · UNSTAGED + reviewed counter */}
+              <div className="flex items-center justify-between px-0.5 text-[11px] font-medium tracking-wider text-muted-foreground-3 uppercase">
+                <span>{scopeHeaderLabel}</span>
+                <span className="tabular-nums">
+                  {reviewedCount} / {visibleItems.length} reviewed
+                </span>
+              </div>
+
+              {visibleItems.map((item) => {
+                const isCollapsed = Boolean(collapsedMap[item.path]);
+                const isReviewed = Boolean(reviewedMap[item.path]);
+                return (
+                  <FileDiffCard
+                    key={item.path}
+                    item={item}
+                    collapsed={isCollapsed}
+                    reviewed={isReviewed}
+                    highlighted={activePath === item.path}
+                    mode={diffView}
+                    wrap={wrap}
+                    onToggleCollapse={() =>
+                      setCollapsedMap((prev) => ({
+                        ...prev,
+                        [item.path]: !prev[item.path],
+                      }))
+                    }
+                    onToggleReviewed={() => {
+                      const nextReviewed = !isReviewed;
+                      setReviewedMap((prev) => ({
+                        ...prev,
+                        [item.path]: nextReviewed,
+                      }));
+                      // Auto-collapse on mark-reviewed for swift review flow
+                      if (nextReviewed) {
+                        setCollapsedMap((prev) => ({
+                          ...prev,
+                          [item.path]: true,
+                        }));
+                      }
+                    }}
+                    cardRef={(el) => {
+                      if (el) cardRefs.current.set(item.path, el);
+                      else cardRefs.current.delete(item.path);
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+
+  if (expanded) {
+    return (
+      <div
+        data-slot="git-diff-drawer"
+        data-expanded="true"
+        className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <SideSheet
+      data-slot="git-diff-drawer"
+      label="Changes"
+      onClose={onClose}
+      presentation={presentation}
+      className={className}
+    >
+      {content}
     </SideSheet>
   );
 }

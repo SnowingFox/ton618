@@ -244,6 +244,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
 		api.Post("/targets/{id}/docker", s.handleDockerAction)
 		api.Get("/targets/{id}/files", s.handleListTargetFiles)
+		api.Get("/targets/{id}/file", s.handleGetTargetFile)
 		api.Get("/targets/{id}/dirs", s.handleListTargetDirs)
 		api.Get("/targets/{id}/branches", s.handleListTargetBranches)
 		api.Get("/targets/{id}/git", s.handleGetTargetGit)

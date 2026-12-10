@@ -185,6 +185,7 @@ export interface UpdateThreadInput {
   fastMode?: boolean;
   planMode?: boolean;
   permissionMode?: PermissionMode;
+  isCaptain?: boolean;
   captainId?: string;
   captainDescription?: string;
   pinned?: boolean;
@@ -512,12 +513,25 @@ export class Ton618ApiClient {
     cwd: string,
     query?: string,
     signal?: AbortSignal,
+    limit?: number,
   ): Promise<TargetFileEntry[]> {
     const data = await this.request<unknown>(`/api/targets/${enc(id)}/files`, {
-      query: { cwd, q: query },
+      query: { cwd, q: query, limit },
       signal,
     });
     return asArray<TargetFileEntry>(data);
+  }
+
+  getTargetFile(
+    id: string,
+    cwd: string,
+    filePath: string,
+    signal?: AbortSignal,
+  ): Promise<ProjectFileContent> {
+    return this.request<ProjectFileContent>(`/api/targets/${enc(id)}/file`, {
+      query: { cwd, path: filePath },
+      signal,
+    });
   }
 
   getTargetGit(

@@ -323,15 +323,38 @@ export function useTargetFiles(
   options?: QueryOptionOverrides<
     TargetFileEntry[],
     ReturnType<typeof queryKeys.targets.files>
+  > & { limit?: number },
+) {
+  const api = useApi();
+  const limit = options?.limit;
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.targets.files(targetId ?? "", cwd ?? "", query, limit),
+    queryFn: ({ signal }) =>
+      api.listTargetFiles(targetId!, cwd!, query, signal, limit),
+    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+  });
+}
+
+export function useTargetFile(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  filePath: string | undefined,
+  options?: QueryOptionOverrides<
+    ProjectFileContent,
+    ReturnType<typeof queryKeys.targets.file>
   >,
 ) {
   const api = useApi();
   return useQuery({
     ...options,
-    queryKey: queryKeys.targets.files(targetId ?? "", cwd ?? "", query),
+    queryKey: queryKeys.targets.file(targetId ?? "", cwd ?? "", filePath ?? ""),
     queryFn: ({ signal }) =>
-      api.listTargetFiles(targetId!, cwd!, query, signal),
-    enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
+      api.getTargetFile(targetId!, cwd!, filePath!, signal),
+    enabled: combineEnabled(
+      Boolean(targetId && cwd && filePath),
+      options?.enabled,
+    ),
   });
 }
 

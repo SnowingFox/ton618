@@ -254,9 +254,10 @@ type ChatBlock struct {
 	Answers    QuestionAnswers `json:"answers,omitempty"`
 
 	// steer
-	SteerID   string `json:"steerId,omitempty"`
-	Text      string `json:"text,omitempty"`
-	SteerText string `json:"steerText,omitempty"`
+	SteerID     string           `json:"steerId,omitempty"`
+	Text        string           `json:"text,omitempty"`
+	SteerText   string           `json:"steerText,omitempty"`
+	Attachments []TurnAttachment `json:"attachments,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`
@@ -313,10 +314,11 @@ type StreamEvent struct {
 	Feedback string `json:"feedback,omitempty"`
 
 	// turn_steered / steer_cancelled
-	Text      string `json:"text,omitempty"`
-	SteerText string `json:"steerText,omitempty"`
-	SteerID   string `json:"steerId,omitempty"`
-	TS        string `json:"ts,omitempty"`
+	Text        string           `json:"text,omitempty"`
+	SteerText   string           `json:"steerText,omitempty"`
+	SteerID     string           `json:"steerId,omitempty"`
+	Attachments []TurnAttachment `json:"attachments,omitempty"`
+	TS          string           `json:"ts,omitempty"`
 
 	// thread_rewound
 	RemovedTurnIDs []string `json:"removedTurnIds,omitempty"`

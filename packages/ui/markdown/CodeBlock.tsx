@@ -120,6 +120,66 @@ function resolveSupportedLang(lang: string): SupportedLang | null {
   return normalized in LANG_LOADERS ? (normalized as SupportedLang) : null
 }
 
+export type HighlightedToken = {
+  content: string
+  lightColor?: string
+  darkColor?: string
+  fontStyle?: number
+}
+
+const tokenLinesCache = new Map<string, HighlightedToken[][]>()
+const TOKEN_CACHE_MAX_SIZE = 80
+
+/**
+ * Tokenize source code into per-line dual-theme Shiki tokens (`github-light` / `github-dark`).
+ * Returns `null` for unsupported languages or errors so callers can fall back cleanly to plaintext.
+ */
+export async function tokenizeCodeLines(
+  code: string,
+  language?: string
+): Promise<HighlightedToken[][] | null> {
+  const langLower = (language || "text").trim().toLowerCase()
+  const resolvedLang = LANGUAGE_ALIASES[langLower] ?? langLower
+  const supported = resolveSupportedLang(resolvedLang)
+  if (!supported) return null
+
+  const cacheKey = `${supported}:${code}`
+  const cached = tokenLinesCache.get(cacheKey)
+  if (cached) return cached
+
+  try {
+    const hl = await getHighlighter()
+    if (!loadedLangs.has(supported)) {
+      const mod = await LANG_LOADERS[supported]()
+      await hl.loadLanguage(...mod.default)
+      loadedLangs.add(supported)
+    }
+    const rawLines = hl.codeToTokensWithThemes(code, {
+      lang: supported,
+      themes: {
+        light: "github-light",
+        dark: "github-dark",
+      },
+    })
+    const mapped: HighlightedToken[][] = rawLines.map((line) =>
+      line.map((tok) => ({
+        content: tok.content,
+        lightColor: tok.variants.light?.color,
+        darkColor: tok.variants.dark?.color,
+        fontStyle: tok.variants.light?.fontStyle ?? tok.variants.dark?.fontStyle,
+      }))
+    )
+    if (tokenLinesCache.size >= TOKEN_CACHE_MAX_SIZE) {
+      const oldest = tokenLinesCache.keys().next().value
+      if (oldest !== undefined) tokenLinesCache.delete(oldest)
+    }
+    tokenLinesCache.set(cacheKey, mapped)
+    return mapped
+  } catch {
+    return null
+  }
+}
+
 /**
  * Dual-theme Shiki syntax highlighter (`github-light` / `github-dark`) with
  * instant plaintext first paint, lazy per-language loading, LRU caching, and copy button.

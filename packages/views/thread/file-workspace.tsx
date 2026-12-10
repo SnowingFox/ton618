@@ -1,0 +1,1084 @@
+import * as React from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  Copy,
+  File,
+  FileCode2,
+  FileJson,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderTree,
+  Image as ImageIcon,
+  MessageSquarePlus,
+  PanelLeft,
+  RefreshCw,
+  Search,
+  Terminal,
+  WrapText,
+  X,
+} from "lucide-react";
+import {
+  usePlatform,
+  useTargetFile,
+  useTargetFiles,
+  useTargetGit,
+  type GitFileStatus,
+} from "@ton618/core";
+import {
+  Button,
+  CodeViewer,
+  Markdown,
+  Skeleton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+  copyText,
+  toast,
+  type LineHighlightRange,
+} from "@ton618/ui";
+import { detectCodeLanguage, formatFileSize } from "../projects/project-ui";
+import {
+  buildFileTree,
+  filterFileTree,
+  flattenVisibleTree,
+  pickInitialExpandedDirs,
+  type FileTreeNode,
+  type FlatTreeRow,
+} from "./file-tree-model";
+import { extractFileLineChanges } from "./workspace-tabs";
+
+export function fileIconForName(name: string, sizeClass = "size-3.5"): React.JSX.Element {
+  const lower = name.toLowerCase();
+  const ext = lower.includes(".") ? lower.split(".").pop() ?? "" : "";
+
+  if (["ts", "tsx", "mts", "cts"].includes(ext)) {
+    return (
+      <FileCode2
+        className={cn(sizeClass, "shrink-0 text-sky-600/80 dark:text-sky-400/80")}
+      />
+    );
+  }
+  if (["js", "jsx", "mjs", "cjs"].includes(ext)) {
+    return (
+      <FileCode2
+        className={cn(sizeClass, "shrink-0 text-amber-600/80 dark:text-amber-400/80")}
+      />
+    );
+  }
+  if (ext === "go") {
+    return (
+      <FileCode2
+        className={cn(sizeClass, "shrink-0 text-cyan-600/80 dark:text-cyan-400/80")}
+      />
+    );
+  }
+  if (["rs", "c", "cpp", "h", "hpp"].includes(ext)) {
+    return (
+      <FileCode2
+        className={cn(
+          sizeClass,
+          "shrink-0 text-orange-600/80 dark:text-orange-400/80",
+        )}
+      />
+    );
+  }
+  if (ext === "py") {
+    return (
+      <FileCode2
+        className={cn(
+          sizeClass,
+          "shrink-0 text-emerald-600/80 dark:text-emerald-400/80",
+        )}
+      />
+    );
+  }
+  if (["json", "jsonc", "yaml", "yml", "toml"].includes(ext)) {
+    return <FileJson className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
+  }
+  if (["md", "mdx", "markdown", "txt"].includes(ext)) {
+    return <FileText className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
+  }
+  if (
+    ["sh", "bash", "zsh"].includes(ext) ||
+    lower === "makefile" ||
+    lower.startsWith("dockerfile")
+  ) {
+    return <Terminal className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
+  }
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"].includes(ext)) {
+    return <ImageIcon className={cn(sizeClass, "shrink-0 text-muted-foreground-2")} />;
+  }
+  return <File className={cn(sizeClass, "shrink-0 text-muted-foreground-3")} />;
+}
+
+function gitStatusMeta(status: GitFileStatus | string | undefined): {
+  letter: string;
+  label: string;
+  textClass: string;
+} | null {
+  switch (status) {
+    case "added":
+      return { letter: "A", label: "Added", textClass: "text-diff-add/85" };
+    case "deleted":
+      return { letter: "D", label: "Deleted", textClass: "text-diff-del/85" };
+    case "renamed":
+      return { letter: "R", label: "Renamed", textClass: "text-primary-ink/85" };
+    case "untracked":
+      return { letter: "U", label: "Untracked", textClass: "text-diff-add/75" };
+    case "conflicted":
+      return { letter: "!", label: "Conflicted", textClass: "text-destructive" };
+    case "modified":
+      return {
+        letter: "M",
+        label: "Modified",
+        textClass: "text-warning-fg/85",
+      };
+    default:
+      return null;
+  }
+}
+
+interface WorkspaceTreeListProps {
+  targetId?: string;
+  cwd?: string;
+  selectedPath?: string | null;
+  onSelectFile: (path: string) => void;
+  focusFilterNonce?: number;
+  compact?: boolean;
+}
+
+/**
+ * Reusable interactive file tree used both inside the full `Files` tab
+ * and inside the optional collapsible left rail of any opened file tab.
+ */
+function WorkspaceTreeList({
+  targetId,
+  cwd,
+  selectedPath,
+  onSelectFile,
+  focusFilterNonce = 0,
+  compact = false,
+}: WorkspaceTreeListProps): React.JSX.Element {
+  const [filter, setFilter] = React.useState("");
+  const [changedOnly, setChangedOnly] = React.useState(false);
+  const [expandedDirs, setExpandedDirs] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+  const [focusedPath, setFocusedPath] = React.useState<string | null>(null);
+  const initializedRef = React.useRef<string | null>(null);
+  const filterInputRef = React.useRef<HTMLInputElement>(null);
+  const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
+    limit: 2000,
+    staleTime: 30_000,
+  });
+  const gitQuery = useTargetGit(targetId, cwd, {
+    enabled: Boolean(targetId && cwd),
+  });
+
+  const gitStatusByPath = React.useMemo(() => {
+    const map = new Map<string, GitFileStatus | string>();
+    for (const f of gitQuery.data?.files ?? []) {
+      map.set(f.path, f.status);
+    }
+    return map;
+  }, [gitQuery.data?.files]);
+
+  const rawEntries = filesQuery.data ?? [];
+  const entriesForTree = React.useMemo(() => {
+    if (!changedOnly) return rawEntries;
+    return rawEntries.filter((e) => gitStatusByPath.has(e.path));
+  }, [rawEntries, changedOnly, gitStatusByPath]);
+
+  const fullTree = React.useMemo<FileTreeNode[]>(
+    () => buildFileTree(entriesForTree, gitStatusByPath),
+    [entriesForTree, gitStatusByPath],
+  );
+
+  const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
+  React.useEffect(() => {
+    setFilter("");
+    setChangedOnly(false);
+    initializedRef.current = null;
+  }, [workspaceKey]);
+
+  React.useEffect(() => {
+    if (fullTree.length === 0) return;
+    if (initializedRef.current === workspaceKey) return;
+    initializedRef.current = workspaceKey;
+    setExpandedDirs(pickInitialExpandedDirs(fullTree, 2));
+  }, [fullTree, workspaceKey]);
+
+  React.useEffect(() => {
+    if (focusFilterNonce > 0) {
+      window.requestAnimationFrame(() => filterInputRef.current?.focus());
+    }
+  }, [focusFilterNonce]);
+
+  const filtered = React.useMemo(
+    () => filterFileTree(fullTree, filter),
+    [fullTree, filter],
+  );
+  const activeExpanded = React.useMemo(() => {
+    if (filter.trim()) return filtered.expandedPaths;
+    if (changedOnly) {
+      const allDirs = new Set<string>();
+      const walk = (nodes: readonly FileTreeNode[]) => {
+        for (const n of nodes) {
+          if (n.isDir) {
+            allDirs.add(n.path);
+            if (n.children) walk(n.children);
+          }
+        }
+      };
+      walk(fullTree);
+      return allDirs;
+    }
+    return expandedDirs;
+  }, [filter, filtered.expandedPaths, changedOnly, fullTree, expandedDirs]);
+
+  const visibleRows = React.useMemo<FlatTreeRow[]>(
+    () => flattenVisibleTree(filtered.nodes, activeExpanded),
+    [filtered.nodes, activeExpanded],
+  );
+
+  const toggleDir = React.useCallback((dirPath: string) => {
+    setExpandedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirPath)) next.delete(dirPath);
+      else next.add(dirPath);
+      return next;
+    });
+  }, []);
+
+  const focusRowAt = React.useCallback(
+    (index: number) => {
+      const target = visibleRows[index];
+      if (!target) return;
+      setFocusedPath(target.node.path);
+      rowRefs.current.get(target.node.path)?.focus();
+    },
+    [visibleRows],
+  );
+
+  const handleRowKeyDown = (
+    e: React.KeyboardEvent,
+    row: FlatTreeRow,
+    index: number,
+  ) => {
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        focusRowAt(Math.min(visibleRows.length - 1, index + 1));
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        focusRowAt(Math.max(0, index - 1));
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        if (row.node.isDir) {
+          if (!row.isExpanded) toggleDir(row.node.path);
+          else focusRowAt(Math.min(visibleRows.length - 1, index + 1));
+        }
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        if (row.node.isDir && row.isExpanded) {
+          toggleDir(row.node.path);
+        } else if (row.parentPath) {
+          const parentIdx = visibleRows.findIndex(
+            (r) => r.node.path === row.parentPath,
+          );
+          if (parentIdx >= 0) focusRowAt(parentIdx);
+        }
+        break;
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        if (row.node.isDir) toggleDir(row.node.path);
+        else onSelectFile(row.node.path);
+        break;
+    }
+  };
+
+  const changedCount = gitStatusByPath.size;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Filter + controls */}
+      <div
+        className={cn(
+          "flex items-center gap-1.5 border-b border-border-1",
+          compact ? "px-2.5 py-2" : "px-4 py-2.5",
+        )}
+      >
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-3" />
+          <input
+            ref={filterInputRef}
+            type="text"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter files by name or path…"
+            aria-label="Filter workspace files"
+            className="h-8 w-full rounded-md border border-border-1 bg-background pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-border-2"
+          />
+          {filter && (
+            <button
+              type="button"
+              onClick={() => setFilter("")}
+              aria-label="Clear filter"
+              className="absolute top-1/2 right-2 inline-flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+
+        {changedCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setChangedOnly((v) => !v)}
+            aria-pressed={changedOnly}
+            className={cn(
+              "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-micro font-medium transition-colors",
+              changedOnly
+                ? "border-border-2 bg-secondary text-foreground"
+                : "border-border-1 bg-card text-muted-foreground-2 hover:text-foreground",
+            )}
+          >
+            <span className="size-1.5 rounded-full bg-warning-fg/80" />
+            <span>Changed</span>
+            <span className="tabular-nums text-muted-foreground-3">
+              {changedCount}
+            </span>
+          </button>
+        )}
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setExpandedDirs(new Set())}
+                aria-label="Collapse all folders"
+              />
+            }
+          >
+            <ChevronsDownUp className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Collapse all folders</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => void filesQuery.refetch()}
+                aria-label="Refresh files"
+              />
+            }
+          >
+            <RefreshCw
+              className={cn(
+                "size-3.5",
+                filesQuery.isFetching && "animate-spin",
+              )}
+            />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Refresh files</TooltipContent>
+        </Tooltip>
+      </div>
+
+      {/* Scrollable tree */}
+      <div
+        role="tree"
+        aria-label="Workspace files"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto",
+          compact ? "px-1.5 py-1.5" : "px-3 py-2",
+        )}
+      >
+        {filesQuery.isLoading ? (
+          <div className="flex flex-col gap-2 p-2">
+            <Skeleton className="h-5 w-3/4" />
+            <Skeleton className="h-5 w-2/3" />
+            <Skeleton className="h-5 w-4/5" />
+            <Skeleton className="h-5 w-1/2" />
+          </div>
+        ) : filesQuery.error ? (
+          <div className="p-4 text-caption text-destructive">
+            {filesQuery.error.message}
+          </div>
+        ) : visibleRows.length === 0 ? (
+          <div className="py-10 text-center text-caption text-muted-foreground-3">
+            {filter
+              ? `No files match "${filter}"`
+              : changedOnly
+                ? "No modified files"
+                : "No files found"}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-px">
+            {visibleRows.map((row, idx) => {
+              const { node, depth, isExpanded } = row;
+              const isSelected = !node.isDir && selectedPath === node.path;
+              const status = !node.isDir ? gitStatusMeta(node.gitStatus) : null;
+              const indentPx = 8 + depth * 16;
+
+              return (
+                <button
+                  key={node.path}
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(node.path, el);
+                    else rowRefs.current.delete(node.path);
+                  }}
+                  type="button"
+                  role="treeitem"
+                  aria-expanded={node.isDir ? isExpanded : undefined}
+                  aria-selected={isSelected}
+                  title={node.path}
+                  onClick={() => {
+                    setFocusedPath(node.path);
+                    if (node.isDir) toggleDir(node.path);
+                    else onSelectFile(node.path);
+                  }}
+                  onKeyDown={(e) => handleRowKeyDown(e, row, idx)}
+                  style={{ paddingLeft: `${indentPx}px` }}
+                  className={cn(
+                    "flex h-[28px] w-full cursor-pointer items-center gap-1.5 rounded-md pr-2.5 text-left text-[12.5px] outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/40",
+                    isSelected
+                      ? "bg-row-active font-medium text-foreground"
+                      : focusedPath === node.path
+                        ? "bg-row-hover text-foreground"
+                        : "text-foreground/85 hover:bg-row-hover",
+                  )}
+                >
+                  {node.isDir ? (
+                    <>
+                      <span className="inline-flex size-3.5 shrink-0 items-center justify-center text-muted-foreground-3">
+                        {isExpanded ? (
+                          <ChevronDown className="size-3" />
+                        ) : (
+                          <ChevronRight className="size-3" />
+                        )}
+                      </span>
+                      {isExpanded ? (
+                        <FolderOpen className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      ) : (
+                        <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">
+                        {node.name}
+                      </span>
+                      {node.hasChangedDescendants && (
+                        <span
+                          title="Contains modified files"
+                          className="size-1.5 shrink-0 rounded-full bg-warning-fg/75"
+                        />
+                      )}
+                      {!compact && node.fileCount !== undefined && (
+                        <span className="shrink-0 text-[11px] text-muted-foreground-3 tabular-nums">
+                          {node.fileCount}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="size-3.5 shrink-0" aria-hidden="true" />
+                      {fileIconForName(node.name)}
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 truncate",
+                          status?.textClass,
+                        )}
+                      >
+                        {node.name}
+                      </span>
+                      {status && (
+                        <span
+                          title={status.label}
+                          className={cn(
+                            "shrink-0 font-mono text-[10.5px] font-medium",
+                            status.textClass,
+                          )}
+                        >
+                          {status.letter}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export interface WorkspaceFilesBrowserProps {
+  targetId?: string;
+  cwd?: string;
+  onOpenFileTab: (path: string) => void;
+  focusFilterNonce?: number;
+}
+
+/**
+ * Full-pane `Files` tab showing the hierarchical workspace tree.
+ * Clicking any file opens (or activates) its dedicated full-canvas file tab.
+ */
+export function WorkspaceFilesBrowser({
+  targetId,
+  cwd,
+  onOpenFileTab,
+  focusFilterNonce,
+}: WorkspaceFilesBrowserProps): React.JSX.Element {
+  if (!targetId || !cwd) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-2">
+        <FolderTree className="size-7 opacity-40" />
+        <span>No working directory associated with this thread.</span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-slot="workspace-files-browser"
+      className="flex min-h-0 flex-1 flex-col bg-panel"
+    >
+      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col">
+        <WorkspaceTreeList
+          targetId={targetId}
+          cwd={cwd}
+          onSelectFile={onOpenFileTab}
+          focusFilterNonce={focusFilterNonce}
+        />
+      </div>
+    </div>
+  );
+}
+
+export interface WorkspaceFileTabViewProps {
+  targetId?: string;
+  cwd?: string;
+  filePath: string;
+  onOpenFileTab: (path: string) => void;
+  onReferenceInChat?: (reference: string) => void;
+}
+
+/**
+ * Full-canvas file viewer rendered inside an opened file tab (`docker-compose.yml ×`).
+ * Includes optional collapsible tree sidebar, Shiki syntax highlighting, line numbers,
+ * git change gutter highlights, clickable line/range selection, and in-file search.
+ */
+export function WorkspaceFileTabView({
+  targetId,
+  cwd,
+  filePath,
+  onOpenFileTab,
+  onReferenceInChat,
+}: WorkspaceFileTabViewProps): React.JSX.Element {
+  const platform = usePlatform();
+  const [treeRailOpen, setTreeRailOpen] = React.useState(false);
+  const [wrap, setWrap] = React.useState(false);
+  const [rawMarkdown, setRawMarkdown] = React.useState(false);
+  const [findOpen, setFindOpen] = React.useState(false);
+  const [findQuery, setFindQuery] = React.useState("");
+  const [activeMatchIndex, setActiveMatchIndex] = React.useState(0);
+  const [highlightRange, setHighlightRange] =
+    React.useState<LineHighlightRange | null>(null);
+  const [copiedPath, setCopiedPath] = React.useState(false);
+  const [copiedContent, setCopiedContent] = React.useState(false);
+  const findInputRef = React.useRef<HTMLInputElement>(null);
+
+  const fileQuery = useTargetFile(targetId, cwd, filePath, {
+    enabled: Boolean(targetId && cwd && filePath),
+  });
+  const gitQuery = useTargetGit(targetId, cwd, {
+    enabled: Boolean(targetId && cwd),
+  });
+
+  // Reset per-file viewer state when switching between open file tabs
+  React.useEffect(() => {
+    setHighlightRange(null);
+    setRawMarkdown(false);
+    setFindQuery("");
+    setActiveMatchIndex(0);
+  }, [filePath]);
+
+  // Cmd/Ctrl+F opens in-file search highlight bar
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        window.requestAnimationFrame(() => findInputRef.current?.focus());
+      } else if (e.key === "Escape" && findOpen) {
+        setFindOpen(false);
+        setFindQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [findOpen]);
+
+  const fileData = fileQuery.data;
+  const isMarkdown = /\.(md|mdx|markdown)$/i.test(filePath);
+  const language = detectCodeLanguage(filePath);
+
+  const fileDiff = React.useMemo(
+    () => gitQuery.data?.diffs?.find((d) => d.path === filePath),
+    [gitQuery.data?.diffs, filePath],
+  );
+  const lineChanges = React.useMemo(
+    () => extractFileLineChanges(fileDiff),
+    [fileDiff],
+  );
+  const gitStatus = React.useMemo(
+    () => gitQuery.data?.files?.find((f) => f.path === filePath)?.status,
+    [gitQuery.data?.files, filePath],
+  );
+  const statusMeta = gitStatusMeta(gitStatus);
+
+  const lines = React.useMemo(() => {
+    if (!fileData || fileData.binary) return [];
+    return fileData.content.length === 0 ? [""] : fileData.content.split("\n");
+  }, [fileData]);
+
+  // 1-indexed line numbers containing `findQuery`
+  const matchingLines = React.useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q || lines.length === 0) return [];
+    const hits: number[] = [];
+    for (let i = 0; i < lines.length; i += 1) {
+      if (lines[i]!.toLowerCase().includes(q)) hits.push(i + 1);
+    }
+    return hits;
+  }, [findQuery, lines]);
+
+  React.useEffect(() => {
+    setActiveMatchIndex(0);
+  }, [findQuery]);
+
+  const scrollToLine =
+    matchingLines.length > 0
+      ? (matchingLines[activeMatchIndex % matchingLines.length] ?? null)
+      : null;
+
+  const handleLineClick = React.useCallback(
+    (lineNumber: number, shiftKey: boolean) => {
+      setHighlightRange((prev) => {
+        if (shiftKey && prev) {
+          return {
+            start: Math.min(prev.start, lineNumber),
+            end: Math.max(prev.end, lineNumber),
+          };
+        }
+        if (prev && prev.start === lineNumber && prev.end === lineNumber) {
+          return null;
+        }
+        return { start: lineNumber, end: lineNumber };
+      });
+    },
+    [],
+  );
+
+  const rangeLabel = highlightRange
+    ? highlightRange.start === highlightRange.end
+      ? `L${highlightRange.start}`
+      : `L${highlightRange.start}–L${highlightRange.end}`
+    : null;
+
+  const handleCopyPath = async () => {
+    const ref = rangeLabel ? `${filePath}:${rangeLabel}` : filePath;
+    if (await copyText(ref)) {
+      setCopiedPath(true);
+      toast.success(`Copied ${ref}`);
+      window.setTimeout(() => setCopiedPath(false), 1400);
+    }
+  };
+
+  const handleCopySelectionOrFile = async () => {
+    if (!fileData?.content) return;
+    const text = highlightRange
+      ? lines.slice(highlightRange.start - 1, highlightRange.end).join("\n")
+      : fileData.content;
+    if (await copyText(text)) {
+      setCopiedContent(true);
+      toast.success(
+        highlightRange ? `Copied ${rangeLabel}` : "Copied file content",
+      );
+      window.setTimeout(() => setCopiedContent(false), 1400);
+    }
+  };
+
+  const is404 = Boolean(
+    fileQuery.error && /404|not found/i.test(fileQuery.error.message),
+  );
+
+  return (
+    <div
+      data-slot="workspace-file-view"
+      className="flex min-h-0 flex-1 overflow-hidden bg-panel"
+    >
+      {/* Optional collapsible left tree rail */}
+      {treeRailOpen && (
+        <div className="flex w-64 shrink-0 flex-col border-r border-border-1 bg-section/25">
+          <WorkspaceTreeList
+            targetId={targetId}
+            cwd={cwd}
+            selectedPath={filePath}
+            onSelectFile={onOpenFileTab}
+            compact
+          />
+        </div>
+      )}
+
+      {/* Main full-canvas file column */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Quiet file header bar */}
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-1 bg-section/35 px-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => setTreeRailOpen((v) => !v)}
+                    aria-pressed={treeRailOpen}
+                    aria-label="Toggle file tree sidebar"
+                    className={treeRailOpen ? "bg-secondary text-foreground" : undefined}
+                  />
+                }
+              >
+                <PanelLeft className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {treeRailOpen ? "Hide file tree" : "Show file tree"}
+              </TooltipContent>
+            </Tooltip>
+
+            {fileIconForName(filePath.split("/").pop() ?? filePath)}
+            <span
+              title={filePath}
+              className="truncate font-mono text-[12px] text-foreground"
+            >
+              {filePath}
+            </span>
+
+            {statusMeta && (
+              <span
+                title={statusMeta.label}
+                className={cn(
+                  "shrink-0 rounded border border-border-1 bg-card px-1 font-mono text-[10px] font-medium",
+                  statusMeta.textClass,
+                )}
+              >
+                {statusMeta.letter}
+              </span>
+            )}
+
+            {fileData && !fileData.binary && (
+              <span className="hidden shrink-0 text-[11px] text-muted-foreground-3 tabular-nums sm:inline">
+                · {lines.length} lines · {formatFileSize(fileData.size)}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Active highlighted line range actions */}
+            {highlightRange && (
+              <div className="mr-1 inline-flex h-6 items-center gap-1 rounded-md border border-border-2 bg-card px-1.5 text-[11px] text-foreground shadow-plate">
+                <span className="font-mono text-muted-foreground-1">
+                  {rangeLabel}
+                </span>
+                {onReferenceInChat && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onReferenceInChat(
+                        `@${filePath}:${rangeLabel?.replace("–", "-")}`,
+                      )
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary"
+                  >
+                    <MessageSquarePlus className="size-3" />
+                    <span>Ask</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHighlightRange(null)}
+                  aria-label="Clear line highlight"
+                  className="inline-flex size-4 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="size-2.5" />
+                </button>
+              </div>
+            )}
+
+            {/* In-file search toggle */}
+            {(!isMarkdown || rawMarkdown) && fileData && !fileData.binary && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => {
+                        setFindOpen((v) => {
+                          const next = !v;
+                          if (next) {
+                            window.requestAnimationFrame(() =>
+                              findInputRef.current?.focus(),
+                            );
+                          } else {
+                            setFindQuery("");
+                          }
+                          return next;
+                        });
+                      }}
+                      aria-pressed={findOpen}
+                      aria-label="Find in file"
+                      className={findOpen ? "bg-secondary text-foreground" : undefined}
+                    />
+                  }
+                >
+                  <Search className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Find in file (⌘F)</TooltipContent>
+              </Tooltip>
+            )}
+
+            {isMarkdown && fileData && !fileData.binary && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => setRawMarkdown((v) => !v)}
+              >
+                {rawMarkdown ? "Preview" : "Source"}
+              </Button>
+            )}
+
+            {(!isMarkdown || rawMarkdown) && fileData && !fileData.binary && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => setWrap((w) => !w)}
+                      aria-pressed={wrap}
+                      aria-label="Toggle word wrap"
+                      className={wrap ? "bg-secondary text-foreground" : undefined}
+                    />
+                  }
+                >
+                  <WrapText className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {wrap ? "Disable wrap" : "Wrap lines"}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={handleCopyPath}
+                    aria-label="Copy path"
+                  />
+                }
+              >
+                {copiedPath ? (
+                  <Check className="size-3.5 text-success" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {rangeLabel ? `Copy path (${rangeLabel})` : "Copy relative path"}
+              </TooltipContent>
+            </Tooltip>
+
+            {fileData && !fileData.binary && fileData.content && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={handleCopySelectionOrFile}
+              >
+                {copiedContent
+                  ? "Copied"
+                  : highlightRange
+                    ? "Copy lines"
+                    : "Copy"}
+              </Button>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={() => void fileQuery.refetch()}
+                    aria-label="Reload file"
+                  />
+                }
+              >
+                <RefreshCw
+                  className={cn(
+                    "size-3.5",
+                    fileQuery.isFetching && "animate-spin",
+                  )}
+                />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Reload file</TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* Inline find bar */}
+        {findOpen && (
+          <div className="flex items-center gap-2 border-b border-border-1 bg-section/50 px-3 py-1.5">
+            <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
+            <input
+              ref={findInputRef}
+              type="text"
+              value={findQuery}
+              onChange={(e) => setFindQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matchingLines.length > 0) {
+                  e.preventDefault();
+                  setActiveMatchIndex((idx) =>
+                    e.shiftKey
+                      ? (idx - 1 + matchingLines.length) % matchingLines.length
+                      : (idx + 1) % matchingLines.length,
+                  );
+                }
+              }}
+              placeholder="Find in file…"
+              className="h-6 min-w-0 flex-1 bg-transparent text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
+            />
+            {findQuery.trim() && (
+              <span className="shrink-0 text-micro text-muted-foreground-3 tabular-nums">
+                {matchingLines.length === 0
+                  ? "No matches"
+                  : `${(activeMatchIndex % matchingLines.length) + 1} / ${matchingLines.length} lines`}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen(false);
+                setFindQuery("");
+              }}
+              aria-label="Close find"
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        )}
+
+        {/* File canvas */}
+        <div className="min-h-0 flex-1 overflow-auto">
+          {fileQuery.isLoading ? (
+            <div className="flex flex-col gap-2 p-6">
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-4 w-5/6" />
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-4 w-4/5" />
+            </div>
+          ) : fileQuery.error ? (
+            <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+              <FileCode2 className="size-7 text-muted-foreground-3 opacity-60" />
+              <p className="text-caption font-medium text-destructive">
+                {fileQuery.error.message}
+              </p>
+              {is404 && (
+                <p className="text-micro text-muted-foreground-2">
+                  If you recently updated ton618, restart{" "}
+                  <code className="font-mono">ton618-server</code> so the new{" "}
+                  <code className="font-mono">/api/targets/:id/file</code>{" "}
+                  endpoint is active.
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => void fileQuery.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : fileData?.binary ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center text-caption text-muted-foreground-2">
+              <File className="size-6 opacity-40" />
+              <span>
+                Binary file ({formatFileSize(fileData.size)}) — text preview
+                unavailable.
+              </span>
+            </div>
+          ) : fileData ? (
+            <div className="flex min-h-full flex-col">
+              {fileData.truncated && (
+                <div className="border-b border-border-1 bg-section/50 px-4 py-1.5 text-micro text-muted-foreground-2">
+                  Showing first 256 KB of {formatFileSize(fileData.size)}.
+                </div>
+              )}
+              {isMarkdown && !rawMarkdown ? (
+                <div className="mx-auto w-full max-w-3xl px-6 py-5">
+                  <Markdown
+                    mode="full"
+                    onUrlClick={(url) => void platform.openExternal(url)}
+                  >
+                    {fileData.content}
+                  </Markdown>
+                </div>
+              ) : (
+                <CodeViewer
+                  code={fileData.content}
+                  language={language}
+                  wrap={wrap}
+                  lineChanges={lineChanges}
+                  highlightRange={highlightRange}
+                  searchQuery={findQuery}
+                  scrollToLine={scrollToLine}
+                  onLineClick={handleLineClick}
+                />
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -25,6 +25,7 @@ import type { QuotaStatus, QuotaWindow } from "../protocol/models";
 import type {
   ThreadDetail,
   ThreadStatus,
+  TurnAttachment,
   TurnRecord,
   TurnUsage,
 } from "../protocol/targets";
@@ -61,6 +62,8 @@ export interface ThreadStreamState {
   approvalBlockIdByApprovalId: Record<string, string>;
   questionBlockIdByQuestionId: Record<string, string>;
   taskBlockIdByTaskId: Record<string, string>;
+  /** Client-cached attachments for mid-turn steers (fallback when older servers omit them). */
+  steerAttachmentsByKey: Record<string, TurnAttachment[]>;
 }
 
 export interface ThreadStreamStore {
@@ -75,6 +78,11 @@ export interface ThreadStreamStore {
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
+  rememberSteerAttachments: (
+    threadId: string,
+    keys: readonly string[],
+    attachments: readonly TurnAttachment[],
+  ) => void;
   clearThread: (threadId: string) => void;
   reset: () => void;
 }
@@ -171,6 +179,7 @@ export function createEmptyThreadStreamState(
     approvalBlockIdByApprovalId: {},
     questionBlockIdByQuestionId: {},
     taskBlockIdByTaskId: {},
+    steerAttachmentsByKey: {},
   };
 }
 
@@ -297,8 +306,13 @@ function hydrateThreadState(
   threadId: string,
   detail: ThreadDetail,
   existingWsStatus: WSConnectionStatus,
+  existing?: ThreadStreamState,
 ): ThreadStreamState {
   const next = createEmptyThreadStreamState(threadId, existingWsStatus);
+  const steerAttachmentsByKey: Record<string, TurnAttachment[]> = existing
+    ? { ...existing.steerAttachmentsByKey }
+    : {};
+  next.steerAttachmentsByKey = steerAttachmentsByKey;
 
   const turnsById: Record<string, TurnRecord> = {};
   const turnOrder: string[] = [];
@@ -414,6 +428,75 @@ function hydrateThreadState(
       case "steer":
       case "error":
         break;
+    }
+  }
+
+  // Preserve chronological mid-turn steer blocks (and their attachments) from
+  // existing live state across tab switches / REST refetches when the server
+  // snapshot hasn't materialized them yet, while dropping blocks for rewound turns.
+  if (existing) {
+    const incomingSteerById = new Map<string, SteerBlock>();
+    const incomingSteerBySteerId = new Map<string, SteerBlock>();
+    for (const id of blockOrder) {
+      const blk = blocksById[id];
+      if (blk?.kind === "steer") {
+        incomingSteerById.set(blk.id, blk);
+        if (blk.steerId) incomingSteerBySteerId.set(blk.steerId, blk);
+      }
+    }
+
+    let needsResort = false;
+    for (const id of existing.blockOrder) {
+      const prevBlk = existing.blocksById[id];
+      if (!prevBlk || prevBlk.kind !== "steer") continue;
+      if (!(prevBlk.turnId in turnsById)) continue;
+
+      const matched =
+        incomingSteerById.get(prevBlk.id) ??
+        (prevBlk.steerId ? incomingSteerBySteerId.get(prevBlk.steerId) : undefined);
+
+      if (matched) {
+        if (
+          (!matched.attachments || matched.attachments.length === 0) &&
+          prevBlk.attachments &&
+          prevBlk.attachments.length > 0
+        ) {
+          blocksById[matched.id] = {
+            ...matched,
+            attachments: prevBlk.attachments,
+          };
+        }
+        continue;
+      }
+
+      blocksById[prevBlk.id] = prevBlk;
+      blockOrder.push(prevBlk.id);
+      if (prevBlk.seq > maxBlockSeq) {
+        maxBlockSeq = prevBlk.seq;
+      }
+      needsResort = true;
+    }
+
+    // Backfill attachments on any steer blocks from client cache
+    for (const id of blockOrder) {
+      const blk = blocksById[id];
+      if (blk?.kind !== "steer") continue;
+      if (blk.attachments && blk.attachments.length > 0) continue;
+      const textKey = `${blk.turnId}:${(blk.steerText || blk.text).trim()}`;
+      const cached =
+        (blk.steerId ? steerAttachmentsByKey[blk.steerId] : undefined) ??
+        steerAttachmentsByKey[textKey];
+      if (cached && cached.length > 0) {
+        blocksById[id] = { ...blk, attachments: cached };
+      }
+    }
+
+    if (needsResort) {
+      blockOrder.sort((a, b) => {
+        const ba = blocksById[a];
+        const bb = blocksById[b];
+        return (ba?.seq ?? 0) - (bb?.seq ?? 0);
+      });
     }
   }
 
@@ -1578,26 +1661,41 @@ export function reduceThreadEvent(
         };
       }
       const closed = closeOpenTurnStreams(prev, event.turnId, ts, true, true);
-      const steerText = event.text.trim();
+      const rawText = event.steerText || event.text || "";
+      const steerText = rawText.trim();
       const id = event.steerId
         ? `steer-${event.steerId}`
         : `steer-${event.turnId}-${seq}`;
-      const alreadyRecordedById = Boolean(event.steerId && id in closed.blocksById);
+      const existingSteer = closed.blocksById[id];
+      const alreadyRecordedById = Boolean(event.steerId && existingSteer);
+
+      const textKey = `${event.turnId}:${steerText}`;
+      const resolvedAttachments =
+        event.attachments && event.attachments.length > 0
+          ? event.attachments
+          : (event.steerId
+              ? prev.steerAttachmentsByKey[event.steerId]
+              : undefined) ??
+            prev.steerAttachmentsByKey[textKey] ??
+            (existingSteer?.kind === "steer"
+              ? existingSteer.attachments
+              : undefined);
 
       const prevSteers = existingTurn.steers ?? [];
       const nextSteers = alreadyRecordedById
         ? prevSteers
-        : [...prevSteers, event.text];
+        : [...prevSteers, rawText];
 
       const steerBlock: SteerBlock = {
         id,
         turnId: event.turnId,
-        seq: id in closed.blocksById ? closed.blocksById[id]!.seq : seq,
+        seq: existingSteer ? existingSteer.seq : seq,
         kind: "steer",
         steerId: event.steerId,
-        text: steerText || event.text,
-        steerText: steerText || event.text,
-        createdAt: closed.blocksById[id]?.createdAt ?? ts,
+        text: steerText || rawText,
+        steerText: steerText || rawText,
+        attachments: resolvedAttachments,
+        createdAt: existingSteer?.createdAt ?? ts,
         updatedAt: ts,
       };
       const blockOrder =
@@ -1851,11 +1949,17 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   hydrate: (threadId, detail) =>
     set((store) => {
-      const existingWsStatus = store.threads[threadId]?.wsStatus ?? "idle";
+      const existing = store.threads[threadId];
+      const existingWsStatus = existing?.wsStatus ?? "idle";
       return {
         threads: {
           ...store.threads,
-          [threadId]: hydrateThreadState(threadId, detail, existingWsStatus),
+          [threadId]: hydrateThreadState(
+            threadId,
+            detail,
+            existingWsStatus,
+            existing,
+          ),
         },
       };
     }),
@@ -1919,6 +2023,43 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
             turnOrder: exists ? prev.turnOrder : [...prev.turnOrder, turn.id],
             activeTurnId: turn.id,
             status: "running",
+          },
+        },
+      };
+    }),
+
+  rememberSteerAttachments: (threadId, keys, attachments) =>
+    set((store) => {
+      if (keys.length === 0 || attachments.length === 0) return store;
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      const nextMap = { ...prev.steerAttachmentsByKey };
+      const list = [...attachments];
+      for (const k of keys) {
+        if (k) nextMap[k] = list;
+      }
+      // Also backfill any already-arrived steer block matched by steerId
+      let nextBlocks = prev.blocksById;
+      for (const k of keys) {
+        const blkId = `steer-${k}`;
+        const blk = nextBlocks[blkId];
+        if (
+          blk?.kind === "steer" &&
+          (!blk.attachments || blk.attachments.length === 0)
+        ) {
+          if (nextBlocks === prev.blocksById) {
+            nextBlocks = { ...prev.blocksById };
+          }
+          nextBlocks[blkId] = { ...blk, attachments: list };
+        }
+      }
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: {
+            ...prev,
+            blocksById: nextBlocks,
+            steerAttachmentsByKey: nextMap,
           },
         },
       };

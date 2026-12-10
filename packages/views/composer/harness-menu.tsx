@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check } from "lucide-react";
 import {
   useInstallHarness,
   useJobs,
@@ -129,21 +129,17 @@ export function HarnessMenu({ harness, target, onSelect }: HarnessMenuProps): Re
   };
 
   const triggerClass =
-    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40 data-[popup-open]:bg-secondary @max-[384px]/composer:w-7 @max-[384px]/composer:justify-center @max-[384px]/composer:gap-0 @max-[384px]/composer:px-0";
+    "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-foreground transition-colors outline-none hover:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40 data-[popup-open]:bg-secondary";
 
   const triggerInner = (
     <>
-      <HarnessLogo harness={harness} size={14} />
-      <span className="whitespace-nowrap @max-[384px]/composer:hidden">
-        {HARNESS_META[harness].label}
-      </span>
+      <HarnessLogo harness={harness} size={15} />
       {activeProbe && !activeProbe.installed && (
         <span
           aria-label="Not installed on this devbox"
-          className="size-1.5 rounded-full bg-muted-foreground-3 @max-[384px]/composer:hidden"
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-muted-foreground-3"
         />
       )}
-      <ChevronDown className="size-3 text-muted-foreground-3 @max-[384px]/composer:hidden" />
     </>
   );
 

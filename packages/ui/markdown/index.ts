@@ -1,4 +1,16 @@
-export { CodeBlock, InlineCode, type CodeBlockProps } from "./CodeBlock"
+export {
+  CodeBlock,
+  InlineCode,
+  tokenizeCodeLines,
+  type CodeBlockProps,
+  type HighlightedToken,
+} from "./CodeBlock"
+export {
+  CodeViewer,
+  type CodeViewerProps,
+  type LineChangeKind,
+  type LineHighlightRange,
+} from "./CodeViewer"
 export {
   Markdown,
   MemoizedMarkdown,

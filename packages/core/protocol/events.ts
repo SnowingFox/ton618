@@ -24,6 +24,7 @@ import type {
   NodeStatus,
   TargetStatus,
   Thread,
+  TurnAttachment,
   TurnUsage,
 } from "./targets";
 
@@ -218,8 +219,10 @@ export interface TurnSteeredEvent {
   type: "turn_steered";
   turnId: string;
   text: string;
+  steerText?: string;
   /** Id returned by POST /steer; lets the client match its queued row. */
   steerId?: string;
+  attachments?: TurnAttachment[];
   ts?: string;
 }
 

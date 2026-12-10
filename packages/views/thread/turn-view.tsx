@@ -81,10 +81,7 @@ function AttachmentThumbnails({
       {images.length > 0 && (
         <div
           data-slot="user-message-images"
-          className={cn(
-            "mb-2 grid gap-1.5",
-            images.length === 1 ? "grid-cols-1" : "grid-cols-2 sm:grid-cols-3",
-          )}
+          className="mb-2 flex flex-wrap items-center gap-1.5"
         >
           {images.map((image) => (
             <button
@@ -92,7 +89,10 @@ function AttachmentThumbnails({
               type="button"
               onClick={() => setOpenId(image.id)}
               aria-label={`Open ${image.name}`}
-              className="block cursor-zoom-in overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-background/40 outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+              className={cn(
+                "block shrink-0 cursor-zoom-in overflow-hidden rounded-md border-[0.5px] border-border-1 bg-background/40 outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40",
+                images.length === 1 ? "h-20 max-w-[140px]" : "size-14 sm:size-16",
+              )}
             >
               <img
                 src={image.dataUrl}
@@ -100,7 +100,7 @@ function AttachmentThumbnails({
                 loading="lazy"
                 className={cn(
                   "block object-cover",
-                  images.length === 1 ? "max-h-40 max-w-[240px]" : "size-24 sm:size-28",
+                  images.length === 1 ? "h-full w-auto max-w-[140px]" : "size-full",
                 )}
               />
             </button>
@@ -693,9 +693,17 @@ export const TurnView = React.memo(function TurnView({
                     data-slot="turn-steer-message"
                     className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-4 py-3 text-[14px] leading-[1.6] text-foreground"
                   >
-                    <p className="whitespace-pre-wrap break-words">
-                      {seg.steerAfter.steerText || seg.steerAfter.text}
-                    </p>
+                    {seg.steerAfter.attachments &&
+                      seg.steerAfter.attachments.length > 0 && (
+                        <AttachmentThumbnails
+                          attachments={seg.steerAfter.attachments}
+                        />
+                      )}
+                    {(seg.steerAfter.steerText || seg.steerAfter.text) && (
+                      <p className="whitespace-pre-wrap break-words">
+                        {seg.steerAfter.steerText || seg.steerAfter.text}
+                      </p>
+                    )}
                   </div>
                   <span className="pr-1 text-[11px] text-muted-foreground-3">
                     Steered mid-turn

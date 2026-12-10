@@ -18,8 +18,10 @@ export const queryKeys = {
   },
   targets: {
     all: ["targets"] as const,
-    files: (id: string, cwd: string, query?: string) =>
-      ["targets", id, "files", cwd, query ?? ""] as const,
+    files: (id: string, cwd: string, query?: string, limit?: number) =>
+      ["targets", id, "files", cwd, query ?? "", limit ?? 0] as const,
+    file: (id: string, cwd: string, filePath: string) =>
+      ["targets", id, "file", cwd, filePath] as const,
     git: (id: string, cwd: string) => ["targets", id, "git", cwd] as const,
     dirs: (id: string, query?: string, limit?: number) =>
       ["targets", id, "dirs", query ?? "", limit ?? 0] as const,

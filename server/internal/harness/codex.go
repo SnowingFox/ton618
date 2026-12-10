@@ -506,12 +506,13 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 		return SteerReceipt{}, err
 	}
 	t.cb.emit(protocol.StreamEvent{
-		Type:      "turn_steered",
-		TurnID:    t.req.TurnID,
-		SteerID:   steerID,
-		Text:      input.Text,
-		SteerText: input.Text,
-		TS:        nowRFC3339(),
+		Type:        "turn_steered",
+		TurnID:      t.req.TurnID,
+		SteerID:     steerID,
+		Text:        input.Text,
+		SteerText:   input.Text,
+		Attachments: input.Attachments,
+		TS:          nowRFC3339(),
 	})
 	return SteerReceipt{
 		SteerID: steerID,

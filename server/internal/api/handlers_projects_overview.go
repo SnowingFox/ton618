@@ -335,6 +335,52 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.serveTargetFileContent(w, r, execTarget, proj.Cwd, relPath)
+}
+
+func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	relPath, ok := sanitizeProjectRelPath(r.URL.Query().Get("path"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_path", "valid relative file path is required")
+		return
+	}
+
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_offline", "host node is offline")
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return
+	}
+
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if cwd == "" {
+		cwd = tgtCfg.DefaultCwd
+	}
+	if cwd == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
+		return
+	}
+
+	s.serveTargetFileContent(w, r, execTarget, cwd, relPath)
+}
+
+func (s *Server) serveTargetFileContent(
+	w http.ResponseWriter,
+	r *http.Request,
+	execTarget target.ExecutionTarget,
+	cwd string,
+	relPath string,
+) {
 	script := fmt.Sprintf(`
 set -e
 dir=%s
@@ -350,7 +396,7 @@ echo "__TON_B64_BEGIN__"
 head -c %d "$full" | base64 | tr -d '\n'
 echo ""
 echo "__TON_B64_END__"
-`, shellExpandHomeExpr(proj.Cwd), target.ShellQuote(relPath), maxProjectFileBytes)
+`, shellExpandHomeExpr(cwd), target.ShellQuote(relPath), maxProjectFileBytes)
 
 	runCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()

@@ -209,7 +209,7 @@ export function TranscriptList({
         data-slot="transcript-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-5"
       >
-        <div className="mx-auto flex w-full max-w-[740px] flex-col pb-8">
+        <div className="mx-auto flex w-full max-w-[740px] flex-col pb-14">
           {turns.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
               No messages in this thread yet. Send a prompt below to get started.

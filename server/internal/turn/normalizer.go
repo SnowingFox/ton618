@@ -857,22 +857,23 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 		if txt == "" {
 			txt = strings.TrimSpace(ev.Text)
 		}
-		if txt != "" {
+		if txt != "" || len(ev.Attachments) > 0 {
 			id := fmt.Sprintf("steer-%s-%d", ev.TurnID, seq)
 			if strings.TrimSpace(ev.SteerID) != "" {
 				id = "steer-" + strings.TrimSpace(ev.SteerID)
 			}
 			blk := &protocol.ChatBlock{
-				ID:        id,
-				ThreadID:  n.threadID,
-				TurnID:    ev.TurnID,
-				Kind:      protocol.BlockKindSteer,
-				Seq:       seq,
-				SteerID:   strings.TrimSpace(ev.SteerID),
-				Text:      txt,
-				SteerText: txt,
-				CreatedAt: ts,
-				UpdatedAt: ts,
+				ID:          id,
+				ThreadID:    n.threadID,
+				TurnID:      ev.TurnID,
+				Kind:        protocol.BlockKindSteer,
+				Seq:         seq,
+				SteerID:     strings.TrimSpace(ev.SteerID),
+				Text:        txt,
+				SteerText:   txt,
+				Attachments: ev.Attachments,
+				CreatedAt:   ts,
+				UpdatedAt:   ts,
 			}
 			n.blocks[id] = blk
 			flush = append(flush, *blk)
