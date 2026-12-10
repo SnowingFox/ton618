@@ -148,14 +148,12 @@ export function ComposerCard({
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const chipRef = React.useRef<HTMLSpanElement>(null);
   const dragDepthRef = React.useRef(0);
 
   const [caretPos, setCaretPos] = React.useState(0);
   const [menuIndex, setMenuIndex] = React.useState(0);
   const [menuDismissed, setMenuDismissed] = React.useState(false);
   const [btwMode, setBtwMode] = React.useState(false);
-  const [chipIndent, setChipIndent] = React.useState(0);
   const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
 
@@ -208,7 +206,7 @@ export function ComposerCard({
     [attachments],
   );
 
-  // Active inline chip at the start of the input row: btw takes precedence while composing a side question.
+  // Active mode chip in the toolbar: btw takes precedence while composing a side question.
   const activeChip: "btw" | "plan" | null = btwMode ? "btw" : planMode ? "plan" : null;
 
   // ---- Model selection that always respects harness compatibility ----------
@@ -259,17 +257,7 @@ export function ComposerCard({
     el.style.height = "auto";
     const maxPx = 240;
     el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
-  }, [value, chipIndent]);
-
-  // Inline chip sits at the start of the first line: indent line 1 by chip width.
-  React.useLayoutEffect(() => {
-    if (!activeChip) {
-      setChipIndent(0);
-      return;
-    }
-    const width = chipRef.current?.offsetWidth ?? 0;
-    setChipIndent(width > 0 ? width + 8 : 0);
-  }, [activeChip]);
+  }, [value]);
 
   React.useEffect(() => {
     setMenuIndex(0);
@@ -803,60 +791,8 @@ export function ComposerCard({
         </div>
       )}
 
-      {/* Input row with inline Plan / btw chip at the start of line 1 */}
+      {/* Input row (the Plan / btw mode chip lives in the toolbar, never over the text) */}
       <div className="relative">
-        {activeChip === "plan" && (
-          <div className="pointer-events-none absolute top-3 left-3.5 z-10 flex h-[22px] items-center">
-            <span
-              ref={chipRef}
-              data-slot="composer-plan-chip"
-              className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-[6px] border border-border-2 bg-secondary/85 pr-1 pl-1.5 text-[11.5px] leading-none font-medium text-foreground shadow-[0_0.5px_1px_oklch(0%_0_0/0.04)]"
-            >
-              <ListTodo className="size-3 shrink-0 text-muted-foreground-1" />
-              <span>Plan</span>
-              <button
-                type="button"
-                aria-label="Exit plan mode"
-                title="Exit plan mode"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  onPlanModeChange(false);
-                  textareaRef.current?.focus();
-                }}
-                className="inline-flex size-4 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
-              >
-                <X className="size-2.5" />
-              </button>
-            </span>
-          </div>
-        )}
-
-        {activeChip === "btw" && (
-          <div className="pointer-events-none absolute top-3 left-3.5 z-10 flex h-[22px] items-center">
-            <span
-              ref={chipRef}
-              data-slot="composer-btw-chip"
-              className="pointer-events-auto inline-flex h-[22px] items-center gap-1 rounded-[6px] border border-border-2 bg-secondary/85 pr-1 pl-1.5 font-mono text-[11.5px] leading-none font-medium text-foreground shadow-[0_0.5px_1px_oklch(0%_0_0/0.04)]"
-            >
-              <MessageCircleQuestion className="size-3 shrink-0 text-muted-foreground-1" />
-              <span>/btw</span>
-              <button
-                type="button"
-                aria-label="Cancel side question"
-                title="Cancel side question"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setBtwMode(false);
-                  textareaRef.current?.focus();
-                }}
-                className="inline-flex size-4 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
-              >
-                <X className="size-2.5" />
-              </button>
-            </span>
-          </div>
-        )}
-
         <textarea
           ref={textareaRef}
           rows={1}
@@ -868,7 +804,6 @@ export function ComposerCard({
           }}
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}
-          style={chipIndent > 0 ? { textIndent: chipIndent } : undefined}
           className={cn(
             "block max-h-60 min-h-[48px] w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-body leading-[22px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
             !value && "overflow-hidden whitespace-nowrap text-ellipsis",
@@ -899,6 +834,17 @@ export function ComposerCard({
               </TooltipTrigger>
               <TooltipContent side="top">Attach images or files</TooltipContent>
             </Tooltip>
+          )}
+
+          {activeChip && (
+            <ComposerModeChip
+              mode={activeChip}
+              onExit={() => {
+                if (activeChip === "btw") setBtwMode(false);
+                else onPlanModeChange(false);
+                textareaRef.current?.focus();
+              }}
+            />
           )}
 
           <HarnessMenu harness={harness} target={target} onSelect={handleHarnessSelect} />
@@ -1042,5 +988,44 @@ export function ComposerCard({
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** Toolbar chip for the active composer mode (Plan or /btw). Backspace at the
+ * start of the input and the x both leave the mode. */
+function ComposerModeChip({
+  mode,
+  onExit,
+}: {
+  mode: "plan" | "btw";
+  onExit: () => void;
+}): React.JSX.Element {
+  const isBtw = mode === "btw";
+  const exitLabel = isBtw ? "Cancel side question" : "Exit plan mode";
+  return (
+    <span
+      data-slot={isBtw ? "composer-btw-chip" : "composer-plan-chip"}
+      className={cn(
+        "inline-flex h-6 shrink-0 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-secondary pr-0.5 pl-1.5 text-[11.5px] leading-none font-medium text-foreground",
+        isBtw && "font-mono",
+      )}
+    >
+      {isBtw ? (
+        <MessageCircleQuestion className="size-3 shrink-0 text-muted-foreground-1" />
+      ) : (
+        <ListTodo className="size-3 shrink-0 text-muted-foreground-1" />
+      )}
+      <span className="@max-[300px]/composer:hidden">{isBtw ? "/btw" : "Plan"}</span>
+      <button
+        type="button"
+        aria-label={exitLabel}
+        title={`${exitLabel} (Backspace at start)`}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onExit}
+        className="inline-flex size-5 cursor-pointer items-center justify-center rounded-[4px] text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
+      >
+        <X className="size-2.5" />
+      </button>
+    </span>
   );
 }
