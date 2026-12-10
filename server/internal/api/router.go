@@ -65,6 +65,8 @@ type Server struct {
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store
+	// W6: admin query API over the telemetry database.
+	telemetryQuery *telemetry.Query
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -91,6 +93,10 @@ type Dependencies struct {
 	Billing    billing.Service
 	Ledger     *billing.Ledger
 	GrantStore *grants.Store
+
+	// W6: admin query API over the telemetry database (nil = empty admin views). Main-database
+	// hooks left nil on TelemetryQuery are filled from DB.
+	TelemetryQuery *telemetry.Query
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -126,6 +132,9 @@ func NewServer(deps Dependencies) *Server {
 	if s.grants == nil {
 		s.grants = grants.NoopBroker{}
 	}
+	// W6: admin query API over the telemetry database.
+	s.telemetryQuery = deps.TelemetryQuery
+	s.wireAdminQuery(s.telemetryQuery)
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 	}
@@ -380,6 +389,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/grants", s.handleCreateGrant)
 		api.Post("/grants/check", s.handleCheckGrant)
 		api.Delete("/grants/{id}", s.handleDeleteGrant)
+		// W6: Admin observability (/api/admin/*)
+		s.mountAdminRoutes(api)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).

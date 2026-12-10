@@ -22,8 +22,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/machines"
-	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
+	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -120,10 +120,39 @@ func main() {
 	})
 	defer jobManager.Close()
 
+	// W6: telemetry store (separate database, auto-created) + async sink + tracer + admin
+	// queries. Falls back to a stderr-only sink when the telemetry database is unreachable.
+	telemetryRT := telemetry.Setup(bootCtx, telemetry.SetupOptions{
+		DSN:            cfg.TelemetryDSN(),
+		OTLPEndpoint:   cfg.TelemetryOTLPEndpoint,
+		RetentionDays:  cfg.TelemetryRetentionDays,
+		ServiceVersion: api.ServerVersion,
+		Logger:         logger,
+	})
+	telemetryRT.StartRetention(24 * time.Hour)
+	telemetryRT.Tracer.MachineForTarget = func(ctx context.Context, targetID string) string {
+		id, _ := store.MachineIDForTarget(ctx, targetID)
+		return id
+	}
+	telemetryRT.Tracer.TargetKind = func(ctx context.Context, targetID string) string {
+		kind, _ := store.TargetKind(ctx, targetID)
+		return kind
+	}
+	telemetryRT.Tracer.TurnCost = func(ctx context.Context, turnID string) (int64, bool) {
+		micros, ok, err := store.TurnCostMicros(ctx, turnID)
+		return micros, ok && err == nil
+	}
+	telemetryRT.Tracer.TurnErrorCode = func(ctx context.Context, turnID string) string {
+		t, err := store.GetTurn(ctx, turnID)
+		if err != nil {
+			return ""
+		}
+		return t.ErrorCode
+	}
 	// W5: billing ledger (metering, admission, /api/billing) and the credential broker
 	// (connector accounts, grants, GitHub via the host's gh login). Both audit to the
-	// telemetry sink; NoopSink until the W6 sink is wired here.
-	var w5Telemetry telemetry.Sink = telemetry.NoopSink{}
+	// telemetry sink (W6).
+	w5Telemetry := telemetryRT.Sink
 	billingSizes := make([]billing.Size, 0, len(machines.Sizes))
 	for _, sz := range machines.Sizes {
 		billingSizes = append(billingSizes, billing.Size{
@@ -193,6 +222,9 @@ func main() {
 		Ledger:      billingLedger,
 		Grants:      credentialBroker,
 		GrantStore:  grantStore,
+		// W6:
+		Telemetry:      telemetryRT.Sink,
+		TelemetryQuery: telemetryRT.Query,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
@@ -219,6 +251,20 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	gitWatcher.Start(watchCtx)
+
+	// W6: trace every turn (spans + runs row) and record the boot.
+	coordinator.SetTurnTracer(telemetryRT.Tracer)
+	telemetryRT.Sink.Event(telemetry.Event{
+		Type:     telemetry.EventServerStarted,
+		Source:   "server",
+		Severity: "info",
+		Data: map[string]any{
+			"version":           api.ServerVersion,
+			"addr":              cfg.Addr,
+			"authMode":          cfg.AuthMode,
+			"telemetryDatabase": telemetryRT.Store != nil,
+		},
+	})
 
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
@@ -257,6 +303,11 @@ func main() {
 	realtimeHub.Close()
 	if err := httpServer.Shutdown(shutCtx); err != nil {
 		logger.Printf("http server shutdown error: %v", err)
+	}
+	// W6: record the stop, flush queued telemetry and close the telemetry database.
+	telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
+	if err := telemetryRT.Close(shutCtx); err != nil {
+		logger.Printf("telemetry shutdown error: %v", err)
 	}
 	logger.Printf("ton618-server stopped cleanly")
 }
