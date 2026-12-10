@@ -56,6 +56,12 @@ func (t *claudeActiveTurn) lookupActiveTask(id string) (string, bool) {
 }
 
 func (t *claudeActiveTurn) ensureTaskFromTool(callID, toolName string, input map[string]any) {
+	t.ensureTaskFromToolWithParent(callID, toolName, input, "")
+}
+
+// ensureTaskFromToolWithParent creates or enriches the task for a task-launching tool call.
+// parentTaskID is set for a subagent launched by another subagent (a nested child task).
+func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string, input map[string]any, parentTaskID string) {
 	info := extractTaskToolInfo(toolName, input)
 	if !info.IsTask {
 		return
@@ -79,6 +85,7 @@ func (t *claudeActiveTurn) ensureTaskFromTool(callID, toolName string, input map
 			Status:       protocol.BackgroundTaskRunning,
 			LiveActivity: info.LiveActivity,
 			Command:      info.Command,
+			ParentTaskID: parentTaskID,
 			StartedAt:    now,
 		}
 		applyAgentLaunchLocked(task, toolName, input)
@@ -127,6 +134,10 @@ func (t *claudeActiveTurn) ensureTaskFromTool(callID, toolName string, input map
 		changed = true
 	}
 	if applyAgentLaunchLocked(existing, toolName, input) {
+		changed = true
+	}
+	if parentTaskID != "" && existing.ParentTaskID == "" && parentTaskID != callID {
+		existing.ParentTaskID = parentTaskID
 		changed = true
 	}
 	var snapshot *protocol.BackgroundTask

@@ -129,3 +129,38 @@ func TestResumeTaskStartsTurnWithSendMessagePrompt(t *testing.T) {
 		t.Fatalf("unexpected resume prompt: %q", prompts)
 	}
 }
+
+// A nested child subagent still running when the harness process exits is finalized like a
+// top-level one: stopped, interrupted, resumable (it has an agent id), still linked to its parent.
+func TestNestedChildTaskInterruptedOnExit(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-nc"] = protocol.Thread{ID: "thr-nc", WorkspaceID: "default", TargetID: "local-target",
+		Title: "T", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+			cb.OnEvent(protocol.StreamEvent{Type: "task_started", TurnID: req.TurnID, TaskID: "toolu_P", CallID: "toolu_P", BlockID: "task-toolu_P",
+				Task: &protocol.BackgroundTask{ID: "toolu_P", Kind: protocol.BackgroundTaskSubagent, Title: "Parent", AgentID: "aP", Status: protocol.BackgroundTaskRunning}})
+			cb.OnEvent(protocol.StreamEvent{Type: "task_started", TurnID: req.TurnID, TaskID: "toolu_C", CallID: "toolu_C", BlockID: "task-toolu_C",
+				Task: &protocol.BackgroundTask{ID: "toolu_C", Kind: protocol.BackgroundTaskSubagent, Title: "Child", AgentID: "aC",
+					ParentTaskID: "toolu_P", Status: protocol.BackgroundTaskRunning}})
+			return &harness.TurnOutcome{FinalText: "waiting"}, nil
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	if _, err := coord.StartTurn(context.Background(), "thr-nc", turn.StartTurnInput{Message: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-nc")
+	blocks, _ := store.ListBlocks(context.Background(), "thr-nc")
+	var child *protocol.BackgroundTask
+	for _, b := range blocks {
+		if b.Kind == protocol.BlockKindTask && b.Task != nil && b.Task.ID == "toolu_C" {
+			child = b.Task
+		}
+	}
+	if child == nil || child.Status != protocol.BackgroundTaskStopped || !child.Interrupted || !child.Resumable || child.ParentTaskID != "toolu_P" {
+		t.Fatalf("nested child not finalized like a top-level subagent: %+v", child)
+	}
+}
