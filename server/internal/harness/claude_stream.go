@@ -569,6 +569,11 @@ func (t *claudeActiveTurn) handleUserMessage(raw json.RawMessage, toolUseResultR
 		t.stateMu.Unlock()
 
 		taskID, isTask := t.lookupActiveTask(b.ToolUseID)
+		if isTask && meta != nil && isSendMessageTool(meta.toolName) {
+			// SendMessage returns its receipt ("Resuming agent …") at once; a subagent it resumed
+			// under this tool_use id keeps running until its own task notification.
+			isTask = false
+		}
 		if isTask {
 			t.handleTaskToolResult(taskID, b.ToolUseID, b.IsError, outputText, b.Content, bgMeta, toolUseResultRaw)
 		} else if meta != nil && !b.IsError {
@@ -622,4 +627,9 @@ func extractToolResultContent(raw json.RawMessage) string {
 		return sb.String()
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+// isSendMessageTool reports whether toolName is Claude Code's agent-to-agent SendMessage tool.
+func isSendMessageTool(toolName string) bool {
+	return strings.EqualFold(strings.TrimSpace(toolName), "SendMessage")
 }
