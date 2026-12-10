@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -138,6 +139,16 @@ func main() {
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 
+	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
+	gitWatcher := gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
+	coordinator.SetOnTurnFinished(func(threadID string) {
+		apiServer.InvalidateThreadContextCache(threadID)
+		gitWatcher.CheckThread(threadID)
+	})
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	defer cancelWatch()
+	gitWatcher.Start(watchCtx)
+
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           apiServer.Router(),
@@ -167,6 +178,8 @@ func main() {
 	shutCtx, cancelShut := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelShut()
 
+	cancelWatch()
+	gitWatcher.Stop(shutCtx)
 	coordinator.Shutdown(shutCtx)
 	jobManager.Close()
 	warmPool.CloseAll()
