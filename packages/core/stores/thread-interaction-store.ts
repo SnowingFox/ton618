@@ -33,6 +33,8 @@ export interface ThreadQueuedSteer {
   acknowledgedAt?: number;
   /** An action on this row is in flight. */
   busy?: boolean;
+  /** Held client-side while a finishing turn settles (auto-merged & sent once ready). */
+  localOnly?: boolean;
 }
 
 const MAX_BTW_PER_THREAD = 50;

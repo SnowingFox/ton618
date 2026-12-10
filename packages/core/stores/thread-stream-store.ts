@@ -78,6 +78,8 @@ export interface ThreadStreamStore {
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
+  removeOptimisticTurn: (threadId: string, tempId: string) => void;
+  replaceOptimisticTurn: (threadId: string, tempId: string, realTurn: TurnRecord) => void;
   rememberSteerAttachments: (
     threadId: string,
     keys: readonly string[],
@@ -333,6 +335,25 @@ function hydrateThreadState(
     activeTurnId = detail.activeTurnId;
   } else if (detail.liveActive === false) {
     activeTurnId = null;
+  }
+
+  // Keep any in-flight optimistic turn across background REST refetches until
+  // the server confirms a real running turn.
+  if (!activeTurnId && existing) {
+    for (const id of existing.turnOrder) {
+      if (!id.startsWith("optimistic-")) continue;
+      const opt = existing.turnsById[id];
+      if (!opt) continue;
+      const alreadyLanded = turnOrder.some((tid) => {
+        const t = turnsById[tid];
+        return t && t.userMessage === opt.userMessage && t.startedAt >= opt.startedAt;
+      });
+      if (!alreadyLanded) {
+        turnsById[id] = opt;
+        turnOrder.push(id);
+        activeTurnId = id;
+      }
+    }
   }
 
   const indexedBlocks = (detail.blocks ?? []).map((block, index) => ({
@@ -624,12 +645,29 @@ function reduceThreadEventInner(
 
     case "turn_started": {
       const existingTurn = prev.turnsById[event.turnId];
+      // Replace any pending optimistic placeholder turns once the real turn_started arrives.
+      let optimisticAttachments: TurnAttachment[] | undefined;
+      let nextTurnsById = prev.turnsById;
+      let nextTurnOrder = prev.turnOrder;
+      const hasOptimistic = prev.turnOrder.some((id) => id.startsWith("optimistic-"));
+      if (hasOptimistic) {
+        nextTurnsById = { ...prev.turnsById };
+        nextTurnOrder = prev.turnOrder.filter((id) => {
+          if (!id.startsWith("optimistic-")) return true;
+          const opt = nextTurnsById[id];
+          if (opt?.attachments && opt.attachments.length > 0 && !optimisticAttachments) {
+            optimisticAttachments = opt.attachments;
+          }
+          delete nextTurnsById[id];
+          return false;
+        });
+      }
       const turn: TurnRecord = {
         id: event.turnId,
         threadId: prev.threadId,
         turnIndex: existingTurn?.turnIndex,
         userMessage: event.userMessage ?? existingTurn?.userMessage ?? "",
-        attachments: existingTurn?.attachments,
+        attachments: existingTurn?.attachments ?? optimisticAttachments,
         harness: event.harness ?? existingTurn?.harness ?? "claude-code",
         modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",
         routeId: event.routeId ?? existingTurn?.routeId ?? "",
@@ -642,14 +680,14 @@ function reduceThreadEventInner(
         steers: existingTurn?.steers,
         startedAt: event.startedAt ?? existingTurn?.startedAt ?? ts,
       };
-      const turnOrder = prev.turnsById[event.turnId]
-        ? prev.turnOrder
-        : [...prev.turnOrder, event.turnId];
+      const turnOrder = nextTurnsById[event.turnId]
+        ? nextTurnOrder
+        : [...nextTurnOrder, event.turnId];
       return {
         ...prev,
         lastAppliedSeq: seq,
         turnsById: {
-          ...prev.turnsById,
+          ...nextTurnsById,
           [event.turnId]: turn,
         },
         turnOrder,
@@ -1738,16 +1776,25 @@ function reduceThreadEventInner(
       const alreadyRecordedById = Boolean(event.steerId && existingSteer);
 
       const textKey = `${event.turnId}:${steerText}`;
+      const mergedAtt: TurnAttachment[] = [];
+      if (event.mergedSteerIds && event.mergedSteerIds.length > 0) {
+        for (const mid of event.mergedSteerIds) {
+          const list = prev.steerAttachmentsByKey[mid];
+          if (list) mergedAtt.push(...list);
+        }
+      }
       const resolvedAttachments =
         event.attachments && event.attachments.length > 0
           ? event.attachments
-          : (event.steerId
-              ? prev.steerAttachmentsByKey[event.steerId]
-              : undefined) ??
-            prev.steerAttachmentsByKey[textKey] ??
-            (existingSteer?.kind === "steer"
-              ? existingSteer.attachments
-              : undefined);
+          : mergedAtt.length > 0
+            ? mergedAtt
+            : (event.steerId
+                ? prev.steerAttachmentsByKey[event.steerId]
+                : undefined) ??
+              prev.steerAttachmentsByKey[textKey] ??
+              (existingSteer?.kind === "steer"
+                ? existingSteer.attachments
+                : undefined);
 
       const prevSteers = existingTurn.steers ?? [];
       const nextSteers = alreadyRecordedById
@@ -1760,6 +1807,7 @@ function reduceThreadEventInner(
         seq: existingSteer ? existingSteer.seq : seq,
         kind: "steer",
         steerId: event.steerId,
+        mergedSteerIds: event.mergedSteerIds,
         text: steerText || rawText,
         steerText: steerText || rawText,
         attachments: resolvedAttachments,
@@ -2094,6 +2142,59 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
             },
             turnOrder: exists ? prev.turnOrder : [...prev.turnOrder, turn.id],
             activeTurnId: turn.id,
+            status: "running",
+          },
+        },
+      };
+    }),
+
+  removeOptimisticTurn: (threadId, tempId) =>
+    set((store) => {
+      const prev = store.threads[threadId];
+      if (!prev || !(tempId in prev.turnsById)) return store;
+      const nextTurns = { ...prev.turnsById };
+      delete nextTurns[tempId];
+      const nextOrder = prev.turnOrder.filter((id) => id !== tempId);
+      const wasActive = prev.activeTurnId === tempId;
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: {
+            ...prev,
+            turnsById: nextTurns,
+            turnOrder: nextOrder,
+            activeTurnId: wasActive ? null : prev.activeTurnId,
+            status: wasActive ? "idle" : prev.status,
+          },
+        },
+      };
+    }),
+
+  replaceOptimisticTurn: (threadId, tempId, realTurn) =>
+    set((store) => {
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      const opt = prev.turnsById[tempId];
+      const nextTurns = { ...prev.turnsById };
+      delete nextTurns[tempId];
+      const existingReal = nextTurns[realTurn.id];
+      nextTurns[realTurn.id] = {
+        ...realTurn,
+        attachments:
+          realTurn.attachments ?? existingReal?.attachments ?? opt?.attachments,
+      };
+      const baseOrder = prev.turnOrder.filter((id) => id !== tempId);
+      const nextOrder = baseOrder.includes(realTurn.id)
+        ? baseOrder
+        : [...baseOrder, realTurn.id];
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: {
+            ...prev,
+            turnsById: nextTurns,
+            turnOrder: nextOrder,
+            activeTurnId: realTurn.id,
             status: "running",
           },
         },

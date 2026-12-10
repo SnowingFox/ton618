@@ -27,6 +27,30 @@ export interface QueuedSteer {
   acknowledgedAt?: number;
   /** An action on this row is in flight. */
   busy?: boolean;
+  /** Held client-side while a finishing turn settles (auto-merged & sent once ready). */
+  localOnly?: boolean;
+}
+
+/**
+ * Combine multiple queued steers into one message (blank-line separated text +
+ * concatenated attachments) so they are delivered together instead of one by one.
+ */
+export function mergeQueuedSteers(
+  items: readonly Pick<QueuedSteer, "text" | "attachments">[],
+): { text: string; attachments?: TurnAttachment[] } {
+  const texts = items
+    .map((item) => item.text.trim())
+    .filter((t) => t.length > 0);
+  const attachments: TurnAttachment[] = [];
+  for (const item of items) {
+    if (item.attachments && item.attachments.length > 0) {
+      attachments.push(...item.attachments);
+    }
+  }
+  return {
+    text: texts.join("\n\n"),
+    attachments: attachments.length > 0 ? attachments : undefined,
+  };
 }
 
 /** Minimum time a queued row stays visible so it never just flashes. */
@@ -77,6 +101,7 @@ export function findUndeliveredSteers(
   return queue.filter(
     (item) =>
       item.acknowledgedAt === undefined &&
+      !item.localOnly &&
       item.status === "queued" &&
       item.turnId !== null &&
       item.turnId !== activeTurnId,
@@ -149,8 +174,8 @@ function QueueRow({
   }, []);
   const leaving = item.acknowledgedAt !== undefined;
   const open = entered && !leaving;
-  // Without a receipt id the server can't withdraw it; only "send now" applies.
-  const cancellable = Boolean(item.steerId) && item.status === "queued";
+  // Local-only items and server-queued items with a receipt id can be edited/removed.
+  const cancellable = (Boolean(item.localOnly) || Boolean(item.steerId)) && item.status === "queued";
   const imageCount = (item.attachments ?? []).filter((a) => a.kind === "image").length;
   const label =
     item.status === "sending"
@@ -163,7 +188,9 @@ function QueueRow({
       ? "Sending steer to the running agent…"
       : item.status === "delivered"
         ? "Picked up by the agent"
-        : "Will steer the running turn as soon as the current step finishes — click ↑ to interrupt & send immediately";
+        : item.localOnly
+          ? "Queued — will combine and send automatically as soon as the thread is ready"
+          : "Will steer the running turn at the next step (multiple queued messages merge together)";
 
   return (
     <div
@@ -218,7 +245,7 @@ function QueueRow({
             <QueueIconButton
               slot="steer-send-now"
               label="Send now"
-              hint="Send now — stop the agent and send this as a new message"
+              hint="Send queued messages together without stopping subagents"
               onClick={() => onSendNow(item)}
               disabled={interruptPending || item.busy || leaving || item.status === "sending"}
             >
