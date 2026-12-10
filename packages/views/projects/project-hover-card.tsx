@@ -39,7 +39,7 @@ export interface ProjectHoverCardProps {
 }
 
 /**
- * Ampcode-inspired floating hover card for sidebar project headers.
+ * Floating hover card for sidebar project headers.
  * Lazily fetches git summary + recent commits on first hover (cached 60s)
  * and provides direct actions: pin, new thread, settings, and "View all commits".
  */

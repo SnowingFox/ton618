@@ -2,8 +2,19 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 func TestParseProjectOverviewOutput(t *testing.T) {
@@ -63,5 +74,61 @@ func TestSanitizeProjectRelPath(t *testing.T) {
 		if got, ok := sanitizeProjectRelPath(p); ok {
 			t.Fatalf("expected invalid path for %q, got %q", p, got)
 		}
+	}
+}
+
+func TestHandleGetTargetFileEndpoint(t *testing.T) {
+	store := openAPITestDB(t)
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", ""))
+
+	srv := NewServer(Dependencies{
+		Config:  config.Load(),
+		DB:      store,
+		NodeHub: hub,
+	})
+	router := srv.Router()
+
+	dir := t.TempDir()
+	sample := "node_modules/\ndist/\n"
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(sample), 0o600); err != nil {
+		t.Fatalf("write temp file: %v", err)
+	}
+
+	// 1. Valid file fetch returns 200 with file content
+	q := url.Values{}
+	q.Set("cwd", dir)
+	q.Set("path", ".gitignore")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/targets/"+db.DefaultLocalTargetID+"/file?"+q.Encode(), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/targets/{id}/file: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var fc protocol.ProjectFileContent
+	if err := json.Unmarshal(rec.Body.Bytes(), &fc); err != nil {
+		t.Fatalf("unmarshal file content: %v", err)
+	}
+	if fc.Path != ".gitignore" || fc.Content != sample || fc.Binary || fc.Truncated {
+		t.Fatalf("unexpected file content: %+v", fc)
+	}
+
+	// 2. Traversal path rejected with 400
+	qBad := url.Values{}
+	qBad.Set("cwd", dir)
+	qBad.Set("path", "../../etc/passwd")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/targets/"+db.DefaultLocalTargetID+"/file?"+qBad.Encode(), nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on traversal path, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Missing file returns 404
+	qMissing := url.Values{}
+	qMissing.Set("cwd", dir)
+	qMissing.Set("path", "does-not-exist.ts")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/targets/"+db.DefaultLocalTargetID+"/file?"+qMissing.Encode(), nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 on missing file, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }

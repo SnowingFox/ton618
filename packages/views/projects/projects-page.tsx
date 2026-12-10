@@ -362,7 +362,7 @@ export function ProjectsPage(): React.JSX.Element {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          {/* Ampcode-style full-width search bar */}
+          {/* Full-width project search bar */}
           {projects.length > 0 && (
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground-3" />

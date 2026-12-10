@@ -796,7 +796,7 @@ export function ProjectDetailPage(): React.JSX.Element {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-7">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-          {/* Ampcode-style Hero Header */}
+          {/* Project Hero Header */}
           <header className="flex items-start gap-4">
             <ProjectMonogram
               name={project.name}
@@ -842,7 +842,7 @@ export function ProjectDetailPage(): React.JSX.Element {
             </div>
           </header>
 
-          {/* Underline Tabs matching Ampcode */}
+          {/* Underline section tabs */}
           <Tabs
             value={activeTab}
             onValueChange={(v) => setTab(normalizeTab(String(v)))}

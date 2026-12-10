@@ -326,8 +326,12 @@ func TestThreadAtomicAppendEventConcurrency(t *testing.T) {
 	if _, err := store.AppendEvent(ctx, thread.ID, turn2.ID, "turn_steered", protocol.StreamEvent{
 		Type:      "turn_steered",
 		TurnID:    turn2.ID,
+		SteerID:   "steer-db-1",
 		Text:      "steer turn 2",
 		SteerText: "steer turn 2",
+		Attachments: []protocol.TurnAttachment{
+			{ID: "att-1", Kind: "image", Name: "shot.png", DataURL: "data:image/png;base64,AA=="},
+		},
 	}); err != nil {
 		t.Fatalf("AppendEvent turn_steered: %v", err)
 	}
@@ -349,6 +353,16 @@ func TestThreadAtomicAppendEventConcurrency(t *testing.T) {
 	}
 	if len(detailBeforeDelete.Turns) != 2 || len(detailBeforeDelete.Turns[1].Steers) != 1 || detailBeforeDelete.Turns[1].Steers[0] != "steer turn 2" {
 		t.Fatalf("expected turn 2 steer hydrated, got %+v", detailBeforeDelete.Turns)
+	}
+	var sawSteerBlock bool
+	for _, b := range detailBeforeDelete.Blocks {
+		if b.Kind == protocol.BlockKindSteer && b.SteerID == "steer-db-1" && b.Text == "steer turn 2" && len(b.Attachments) == 1 {
+			sawSteerBlock = true
+			break
+		}
+	}
+	if !sawSteerBlock {
+		t.Fatalf("expected synthesized chronological BlockKindSteer with attachment, got %+v", detailBeforeDelete.Blocks)
 	}
 
 	if err := store.DeleteTurnsFrom(ctx, thread.ID, 2); err != nil {

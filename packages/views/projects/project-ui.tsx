@@ -113,7 +113,7 @@ export function authorInitials(name: string | undefined): string {
   return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
 }
 
-/** Compact age string matching Ampcode commit rows: `14h`, `55m`, `3d`, `now`. */
+/** Compact age string for commit rows: `14h`, `55m`, `3d`, `now`. */
 export function formatCompactAge(iso: string | undefined): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
@@ -234,7 +234,7 @@ const MONOGRAM_SIZES: Record<NonNullable<ProjectMonogramProps["size"]>, string> 
 };
 
 /**
- * Clean Ampcode-style rounded-square monogram tile for a project.
+ * Rounded-square monogram tile for a project.
  */
 export function ProjectMonogram({
   name,

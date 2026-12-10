@@ -13,8 +13,11 @@ import {
 
 export const NEW_THREAD_DRAFT_KEY = "__new__";
 
+export const EMPTY_ATTACHMENTS: TurnAttachment[] = [];
+
 export interface ComposerState {
   draftsByThread: Record<string, string>;
+  attachmentsByThread: Record<string, TurnAttachment[]>;
   harness: HarnessId;
   modelKey: string;
   routeId: string;
@@ -24,6 +27,7 @@ export interface ComposerState {
   permissionMode: PermissionMode;
   modelGrouping: ModelGroupingMode;
   favorites: FavoriteModelSlot[];
+  /** @deprecated Prefer `attachmentsByThread[threadKey]` so attachments stay scoped per thread. */
   attachments: TurnAttachment[];
   selectedProjectId: string | null;
   selectedTargetId: string | null;
@@ -46,10 +50,10 @@ export interface ComposerActions {
   setModelGrouping: (modelGrouping: ModelGroupingMode) => void;
   setFavorites: (favorites: FavoriteModelSlot[]) => void;
   toggleFavorite: (slot: FavoriteModelSlot) => void;
-  addAttachment: (attachment: TurnAttachment) => void;
-  removeAttachment: (attachmentId: string) => void;
-  setAttachments: (attachments: TurnAttachment[]) => void;
-  clearAttachments: () => void;
+  addAttachment: (attachment: TurnAttachment, threadId?: string) => void;
+  removeAttachment: (attachmentId: string, threadId?: string) => void;
+  setAttachments: (attachments: TurnAttachment[], threadId?: string) => void;
+  clearAttachments: (threadId?: string) => void;
   setSelectedProjectId: (projectId: string | null) => void;
   setSelectedTargetId: (targetId: string | null) => void;
   setSelectedBranch: (branch: string | null) => void;
@@ -76,6 +80,7 @@ export type ComposerStore = ComposerState & ComposerActions;
 
 export const DEFAULT_COMPOSER_STATE: ComposerState = {
   draftsByThread: {},
+  attachmentsByThread: {},
   harness: "claude-code",
   modelKey: "",
   routeId: "",
@@ -153,24 +158,66 @@ export const useComposerStore = create<ComposerStore>()(
           };
         }),
 
-      addAttachment: (attachment) =>
-        set((state) => ({
-          attachments: [
-            ...state.attachments.filter((item) => item.id !== attachment.id),
+      addAttachment: (attachment, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const prev = state.attachmentsByThread[key] ?? [];
+          const nextList = [
+            ...prev.filter((item) => item.id !== attachment.id),
             attachment,
-          ],
-        })),
+          ];
+          return {
+            attachmentsByThread: {
+              ...state.attachmentsByThread,
+              [key]: nextList,
+            },
+            attachments: key === NEW_THREAD_DRAFT_KEY ? nextList : state.attachments,
+          };
+        }),
 
-      removeAttachment: (attachmentId) =>
-        set((state) => ({
-          attachments: state.attachments.filter(
-            (item) => item.id !== attachmentId,
-          ),
-        })),
+      removeAttachment: (attachmentId, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const prev = state.attachmentsByThread[key];
+          if (!prev) return state;
+          const nextList = prev.filter((item) => item.id !== attachmentId);
+          const nextMap = { ...state.attachmentsByThread };
+          if (nextList.length === 0) delete nextMap[key];
+          else nextMap[key] = nextList;
+          return {
+            attachmentsByThread: nextMap,
+            attachments: key === NEW_THREAD_DRAFT_KEY ? nextList : state.attachments,
+          };
+        }),
 
-      setAttachments: (attachments) => set({ attachments }),
+      setAttachments: (attachments, threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          const nextMap = { ...state.attachmentsByThread };
+          if (attachments.length === 0) delete nextMap[key];
+          else nextMap[key] = attachments;
+          return {
+            attachmentsByThread: nextMap,
+            attachments: key === NEW_THREAD_DRAFT_KEY ? attachments : state.attachments,
+          };
+        }),
 
-      clearAttachments: () => set({ attachments: [] }),
+      clearAttachments: (threadId) =>
+        set((state) => {
+          const key = threadId || NEW_THREAD_DRAFT_KEY;
+          if (
+            !(key in state.attachmentsByThread) &&
+            (key !== NEW_THREAD_DRAFT_KEY || state.attachments.length === 0)
+          ) {
+            return state;
+          }
+          const nextMap = { ...state.attachmentsByThread };
+          delete nextMap[key];
+          return {
+            attachmentsByThread: nextMap,
+            attachments: key === NEW_THREAD_DRAFT_KEY ? [] : state.attachments,
+          };
+        }),
 
       setSelectedProjectId: (selectedProjectId) => set({ selectedProjectId }),
 
