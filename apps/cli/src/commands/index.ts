@@ -1,5 +1,6 @@
 import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
+import { registerBrowserCommand } from './browser';
 import { registerCaptainsCommand } from './captains';
 import { registerFleetCommand } from './fleet';
 import { registerHelpCommand } from './help';
@@ -32,4 +33,5 @@ export const registerCoreCommands = (
   registerProjectsCommand(cli, runtime);
   registerNodesCommands(cli, runtime);
   registerTelemetryCommands(cli, runtime);
+  registerBrowserCommand(cli, runtime);
 };
