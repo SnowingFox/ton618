@@ -195,16 +195,16 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## Portable checkpoint (W3)
 
-- Captured inside the machine by a script run through ExecStream: `/opt/ton618/bin/ton618-daemon checkpoint capture`.
-- It emits a tar stream of a manifest plus files. The server hashes them into `blobs/sha256/..` and writes `checkpoints/<machineId>/<checkpointId>.json`.
-- Contents, per git repo under `/workspace` (`find -maxdepth 3 -name .git`):
-  - HEAD, branch, and remote URL;
-  - a bundle of unpushed commits (`git bundle create - <upstream>..HEAD`, or the full branch if there is no upstream);
+- Captured inside the machine by a bash script embedded in the server (`internal/checkpoint/scripts/capture.sh`, `go:embed`) and run through ExecStream. No daemon subcommand: the image only needs bash, git, GNU tar and coreutils.
+- The script streams a tar of per-checkout metadata plus files to stdout. The server stores every file, bundle and patch as a content-addressed blob (`blobs/sha256/..`) while reading the stream and writes the manifest to `checkpoints/<machineId>/<checkpointId>.json`.
+- Contents, per git checkout under `/workspace` (`find -maxdepth 3 -name .git`, plus the linked worktrees under `/workspace/.ton618/worktrees`):
+  - HEAD, branch, remote URL, upstream and local branch heads;
+  - one git bundle of every commit not on a remote (`git bundle create … HEAD --branches --not --remotes`, which also covers unpushed branches and detached worktrees);
   - staged and unstaged binary diffs;
-  - untracked non-ignored files of 2 MB or less (larger ones are listed as skipped).
-- Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and non-repo files under `/workspace/scratch` (≤ 2 MB each).
-- Skipped when `content_hash` is unchanged.
-- Restore is the reverse, on a fresh instance after clone/prebuild. A failed restore leaves the workspace untouched and marks the checkpoint failed in telemetry.
+  - untracked non-ignored files of 2 MB or less (larger ones are listed as skipped). Ignored files such as `.env` and `node_modules` never leave the machine.
+- Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and non-repo files under `/workspace/scratch` (≤ 2 MB each). The whole checkpoint is capped at 512 MB; over a limit, capture fails with a clear error.
+- Skipped when `content_hash` (the manifest without timestamps, machine id or generation) equals the latest committed checkpoint's: the latest is returned and no row is written.
+- Restore streams the reverse tar into `restore.sh` on a fresh instance after clone/prebuild. It first prepares everything without touching existing checkouts (clone missing repos, fetch bundles into temporary refs, check both patches apply on a throwaway index). Only then does it stash stray local changes, check out the branch at the captured HEAD, apply the staged patch to index and worktree and the unstaged patch to the worktree, and write the files. A failed restore leaves the workspace untouched and records `checkpoint.restore_failed`.
 
 ## Testing rules (all workstreams)
 
