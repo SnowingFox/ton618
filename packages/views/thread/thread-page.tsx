@@ -141,9 +141,8 @@ export function ThreadPage(): React.JSX.Element {
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();
 
-  const draft = useComposerStore((s) =>
-    threadId ? (s.draftsByThread[threadId] ?? "") : "",
-  );
+  // The draft itself is read by ComposerCard (draftKey) so typing never
+  // re-renders the page; only the setters are needed here.
   const setDraft = useComposerStore((s) => s.setDraft);
   const clearDraft = useComposerStore((s) => s.clearDraft);
   const harness = useComposerStore((s) => s.harness);
@@ -1710,10 +1709,7 @@ export function ThreadPage(): React.JSX.Element {
                   <ComposerCard
                     threadId={threadId}
                     docked={threadLayout.isPhone}
-                    value={draft}
-                    onChange={(val) => {
-                      if (threadId) setDraft(threadId, val);
-                    }}
+                    draftKey={threadId ?? null}
                     onSubmit={handleSend}
                     onSteer={handleSteer}
                     onBtw={handleBtw}
