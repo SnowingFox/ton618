@@ -1418,10 +1418,61 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	if captured.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" || captured.ExtraEnv["TON618_CAPTAIN_ID"] != "cap-1" {
 		t.Fatalf("expected captain env vars injected, got %+v", captured.ExtraEnv)
 	}
+	if captured.ExtraEnv["TON618_THREAD_ID"] != "cap-1" || captured.ExtraEnv["TON618_TARGET_ID"] != "ssh-devbox" {
+		t.Fatalf("expected thread/target self-awareness env, got %+v", captured.ExtraEnv)
+	}
+	if _, ok := captured.ExtraEnv["TON618_WORKTREE_PATH"]; ok {
+		t.Fatalf("no worktree -> TON618_WORKTREE_PATH must be unset, got %+v", captured.ExtraEnv)
+	}
+
 	if !strings.Contains(captured.SystemInstructions, "ton fleet") || !strings.Contains(captured.SystemInstructions, "crew-99") {
 		t.Fatalf("expected captain coordinator brief (`ton` CLI) + live fleet snapshot in SystemInstructions, got %q", captured.SystemInstructions)
 	}
 	if captured.RouteMeta.BaseURL != "http://10.0.0.5:8618/gateway" {
 		t.Fatalf("expected remote SSH Magpie turn to use gateway relay URL, got %q", captured.RouteMeta.BaseURL)
+	}
+	// Crew thread (non-captain) in a worktree: same env, captain id points at its captain,
+	// and a short workspace brief instead of the captain brief.
+	store.threads["crew-7"] = protocol.Thread{
+		ID:           "crew-7",
+		WorkspaceID:  "default",
+		ProjectID:    "proj-1",
+		TargetID:     "ssh-devbox",
+		Cwd:          "/home/dev/repo",
+		Branch:       "feat/api",
+		WorktreePath: "/home/dev/.ton618/worktrees/repo/feat-api",
+		Title:        "Build API",
+		Harness:      protocol.HarnessClaudeCode,
+		ModelKey:     "auto/claude-opus-5-5",
+		RouteID:      "magpie",
+		Effort:       protocol.EffortHigh,
+		Status:       protocol.ThreadStatusIdle,
+		CaptainID:    "cap-1",
+	}
+	if _, err := coord.StartTurn(context.Background(), "crew-7", turn.StartTurnInput{Message: "Go"}); err != nil {
+		t.Fatalf("StartTurn crew failed: %v", err)
+	}
+	if err := coord.WaitThreadIdle(context.Background(), "crew-7"); err != nil {
+		t.Fatalf("WaitThreadIdle crew failed: %v", err)
+	}
+	want := map[string]string{
+		"TON618_API_URL":       "http://127.0.0.1:8618",
+		"TON618_THREAD_ID":     "crew-7",
+		"TON618_TARGET_ID":     "ssh-devbox",
+		"TON618_PROJECT_ID":    "proj-1",
+		"TON618_WORKTREE_PATH": "/home/dev/.ton618/worktrees/repo/feat-api",
+		"TON618_BRANCH":        "feat/api",
+		"TON618_CAPTAIN_ID":    "cap-1",
+	}
+	for k, v := range want {
+		if captured.ExtraEnv[k] != v {
+			t.Fatalf("crew env %s=%q, want %q (all: %+v)", k, captured.ExtraEnv[k], v, captured.ExtraEnv)
+		}
+	}
+	if !strings.Contains(captured.SystemInstructions, "ton worktree") || strings.Contains(captured.SystemInstructions, "ton fleet --attention") {
+		t.Fatalf("crew should get the short workspace brief, not the captain brief: %q", captured.SystemInstructions)
+	}
+	if n := strings.Count(captured.SystemInstructions, "\n") + 1; n > 10 {
+		t.Fatalf("workspace brief must stay <= 10 lines, got %d", n)
 	}
 }
