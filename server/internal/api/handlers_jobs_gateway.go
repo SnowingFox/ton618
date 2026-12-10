@@ -59,5 +59,12 @@ func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.gateway.Status(r.Context()))
+	st := s.gateway.Status(r.Context())
+	st.OfficialAvailable = s.officialAvailable()
+	writeJSON(w, http.StatusOK, st)
+}
+
+// officialAvailable reports whether the official model gateway (W4) can serve requests.
+func (s *Server) officialAvailable() bool {
+	return s.modelGateway != nil && s.modelGateway.OfficialAvailable()
 }

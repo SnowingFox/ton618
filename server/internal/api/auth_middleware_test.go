@@ -1,0 +1,349 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
+)
+
+func TestRequiredAccess(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		want         Access
+	}{
+		{"GET", "/api/admin/overview", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/billing/topup", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/billing/plan", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/grants", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"DELETE", "/api/grants/g1", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/permissions/connectors/github/discover", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/grants/check", Access{Scope: auth.ScopeRead}},
+		{"GET", "/api/grants", Access{Scope: auth.ScopeRead}},
+		{"GET", "/api/billing/account", Access{Scope: auth.ScopeRead}},
+		{"GET", "/api/threads", Access{Scope: auth.ScopeRead}},
+		{"GET", "/api/auth/whoami", Access{}},
+		{"POST", "/api/api-keys", Access{}},
+		{"DELETE", "/api/api-keys/k1", Access{}},
+		{"POST", "/api/threads", Access{Scope: auth.ScopeThreads}},
+		{"POST", "/api/threads/t1/turns", Access{Scope: auth.ScopeThreads}},
+		{"PATCH", "/api/captains/c1", Access{Scope: auth.ScopeThreads}},
+		{"POST", "/api/machines", Access{Scope: auth.ScopeMachines}},
+		{"POST", "/api/machines/m1/wake", Access{Scope: auth.ScopeMachines}},
+		{"PATCH", "/api/devices/d1", Access{Scope: auth.ScopeMachines}},
+		{"PUT", "/api/projects/p1/environment", Access{Scope: auth.ScopeMachines}},
+		{"POST", "/api/environments/e1/prebuilds", Access{Scope: auth.ScopeMachines}},
+		{"POST", "/api/projects", Access{Scope: auth.ScopeAll}},
+		{"POST", "/api/providers", Access{Scope: auth.ScopeAll}},
+		{"PATCH", "/api/preferences", Access{Scope: auth.ScopeAll}},
+		{"POST", "/api/targets/x/probe", Access{Scope: auth.ScopeAll}},
+		{"POST", "/api/threadsx", Access{Scope: auth.ScopeAll}},
+	} {
+		if got := RequiredAccess(tc.method, tc.path); got != tc.want {
+			t.Fatalf("%s %s: got %+v want %+v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestTurnTokenMayCall(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, own string
+		want              bool
+	}{
+		{"GET", "/api/threads", "", true},
+		{"GET", "/api/threads/t1", "", true},
+		{"POST", "/api/threads", "", true},
+		{"POST", "/api/threads/t1/turns", "", true},
+		{"PATCH", "/api/threads/t1", "", true},
+		{"POST", "/api/threads/t1/worktree", "", true},
+		{"DELETE", "/api/threads/t1/steers/s1", "", true},
+		{"DELETE", "/api/threads/t1", "", false},
+		{"GET", "/api/fleet/summary", "", true},
+		{"GET", "/api/nodes", "", true},
+		{"GET", "/api/machines", "", true},
+		{"POST", "/api/machines/m1/wake", "", false},
+		{"GET", "/api/auth/whoami", "", true},
+		{"GET", "/api/projects/p1", "", true},
+		{"GET", "/api/captains/c1/crew", "", true},
+		{"POST", "/api/captains/c1/crew", "", true},
+		{"GET", "/api/targets/tg1/worktrees", "tg1", true},
+		{"POST", "/api/targets/tg1/worktrees", "tg1", true},
+		{"GET", "/api/targets/tg1/head", "tg1", true},
+		{"GET", "/api/targets/tg2/worktrees", "tg1", false},
+		{"GET", "/api/targets/tg1/file", "", false},
+		{"POST", "/api/targets/tg1/probe", "tg1", false},
+		{"PATCH", "/api/targets/tg1", "tg1", false},
+		{"GET", "/api/targets", "", false},
+		{"GET", "/api/providers", "", false},
+		{"GET", "/api/mcp-servers", "", false},
+		{"GET", "/api/bootstrap", "", false},
+		{"GET", "/api/projects/p1/file", "", false},
+		{"GET", "/api/api-keys", "", false},
+		{"POST", "/api/api-keys", "", false},
+		{"GET", "/api/admin/overview", "", false},
+		{"POST", "/api/machines", "", false},
+		{"POST", "/api/projects", "", false},
+		{"GET", "/api/billing/account", "", false},
+	} {
+		if got := TurnTokenMayCall(tc.method, tc.path, tc.own); got != tc.want {
+			t.Fatalf("%s %s (own %q): got %v", tc.method, tc.path, tc.own, got)
+		}
+	}
+}
+
+// fakeResolver is an auth.Authenticator with fixed tokens; tokenless callers are the local
+// owner only from loopback (like auth.Service in local mode).
+type fakeResolver struct {
+	auth.NoopAuthenticator
+	tokens map[string]auth.Principal
+}
+
+func (f fakeResolver) Resolve(r *http.Request) (auth.Principal, error) {
+	if tok := auth.BearerToken(r); tok != "" {
+		return f.ResolveToken(r.Context(), tok)
+	}
+	if auth.IsLoopback(r) {
+		return auth.Principal{Kind: auth.PrincipalLocalOwner, WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID, Role: auth.RoleOwner}, nil
+	}
+	return auth.Principal{Kind: auth.PrincipalAnonymous}, nil
+}
+
+func (f fakeResolver) ResolveToken(_ context.Context, tok string) (auth.Principal, error) {
+	if p, ok := f.tokens[tok]; ok {
+		return p, nil
+	}
+	return auth.Principal{}, auth.ErrInvalidToken
+}
+
+type auditRecorder struct {
+	telemetry.NoopSink
+	mu     sync.Mutex
+	audits []telemetry.AuditEntry
+}
+
+func (a *auditRecorder) Audit(e telemetry.AuditEntry) {
+	a.mu.Lock()
+	a.audits = append(a.audits, e)
+	a.mu.Unlock()
+}
+func (a *auditRecorder) actions() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := []string{}
+	for _, e := range a.audits {
+		out = append(out, e.Action+":"+e.Outcome)
+	}
+	return out
+}
+
+func TestAuthMiddlewareEnforcement(t *testing.T) {
+	ws := db.DefaultWorkspaceID
+	tokens := map[string]auth.Principal{
+		"ton_sk_read":    {Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: "u1", Role: auth.RoleMember, APIKeyID: "k-read", Scopes: []auth.Scope{auth.ScopeRead}, RateLimitRPM: 100},
+		"ton_sk_threads": {Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: "u1", Role: auth.RoleMember, APIKeyID: "k-thr", Scopes: []auth.Scope{auth.ScopeThreads}, RateLimitRPM: 100},
+		"ton_sk_all_mem": {Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: "u1", Role: auth.RoleMember, APIKeyID: "k-all", Scopes: []auth.Scope{auth.ScopeAll}, RateLimitRPM: 100},
+		"ton_sk_admin":   {Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: "u2", Role: auth.RoleAdmin, APIKeyID: "k-adm", Scopes: []auth.Scope{auth.ScopeAll}, RateLimitRPM: 100},
+		"ton_sk_slow":    {Kind: auth.PrincipalUser, WorkspaceID: ws, UserID: "u1", Role: auth.RoleMember, APIKeyID: "k-slow", Scopes: []auth.Scope{auth.ScopeRead}, RateLimitRPM: 2},
+		"ton_tt_turn":    {Kind: auth.PrincipalTurn, WorkspaceID: ws, ThreadID: "th-x", TurnID: "tu-x", RouteID: "official"},
+		"ton_nt_node":    {Kind: auth.PrincipalNode, WorkspaceID: ws, NodeID: "machine-m1"},
+	}
+	sink := &auditRecorder{}
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, Auth: fakeResolver{tokens: tokens}, KV: kv.NewMemory(), Telemetry: sink})
+	h := srv.Router()
+
+	call := func(method, path, token, remote string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		req.RemoteAddr = remote
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const remote, local = "192.168.5.2:5000", "127.0.0.1:5000"
+
+	for _, tc := range []struct {
+		name, method, path, token, remote string
+		headers                           map[string]string
+		want                              int
+	}{
+		// Health and pairing are public; everything else needs a principal off loopback.
+		{"health public", "GET", "/api/health", "", remote, nil, 200},
+		{"anonymous remote", "GET", "/api/auth/whoami", "", remote, nil, 401},
+		{"xff cannot fake loopback", "GET", "/api/auth/whoami", "", remote, map[string]string{"X-Forwarded-For": "127.0.0.1", "X-Real-IP": "127.0.0.1"}, 401},
+		{"loopback local owner", "GET", "/api/auth/whoami", "", local, nil, 200},
+		{"bad token on loopback", "GET", "/api/auth/whoami", "ton_sk_nope", local, nil, 401},
+		// Scopes.
+		{"read key reads", "GET", "/api/auth/whoami", "ton_sk_read", remote, nil, 200},
+		{"read key cannot write threads", "POST", "/api/threads", "ton_sk_read", remote, nil, 403},
+		{"read key cannot write projects", "POST", "/api/projects", "ton_sk_read", remote, nil, 403},
+		{"threads key cannot read", "GET", "/api/fleet/summary", "ton_sk_threads", remote, nil, 403},
+		{"threads key cannot create machines", "POST", "/api/machines", "ton_sk_threads", remote, nil, 403},
+		// Roles.
+		{"member full key cannot admin", "GET", "/api/admin/overview", "ton_sk_all_mem", remote, nil, 403},
+		{"member full key cannot top up", "POST", "/api/billing/topup", "ton_sk_all_mem", remote, nil, 403},
+		{"member full key cannot grant", "POST", "/api/grants", "ton_sk_all_mem", remote, nil, 403},
+		{"turn token cannot admin", "GET", "/api/admin/overview", "ton_tt_turn", remote, nil, 403},
+		{"turn token cannot read providers", "GET", "/api/providers", "ton_tt_turn", remote, nil, 403},
+		{"turn token cannot mint keys", "POST", "/api/api-keys", "ton_tt_turn", remote, nil, 403},
+		{"turn token whoami", "GET", "/api/auth/whoami", "ton_tt_turn", remote, nil, 200},
+		{"node token refused", "GET", "/api/auth/whoami", "ton_nt_node", remote, nil, 403},
+	} {
+		if rec := call(tc.method, tc.path, tc.token, tc.remote, tc.headers); rec.Code != tc.want {
+			t.Fatalf("%s: %d want %d (%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+
+	// whoami reflects the principal.
+	var who WhoAmI
+	rec := call("GET", "/api/auth/whoami", "ton_tt_turn", remote, nil)
+	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Kind != auth.PrincipalTurn || who.ThreadID != "th-x" || who.TurnID != "tu-x" {
+		t.Fatalf("turn whoami %s", rec.Body)
+	}
+	rec = call("GET", "/api/auth/whoami", "", local, nil)
+	if json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Kind != auth.PrincipalLocalOwner || who.Role != auth.RoleOwner || who.WorkspaceID != ws {
+		t.Fatalf("local whoami %s", rec.Body)
+	}
+
+	// Rate limit per key.
+	for i := 0; i < 2; i++ {
+		if rec := call("GET", "/api/auth/whoami", "ton_sk_slow", remote, nil); rec.Code != 200 {
+			t.Fatalf("slow %d: %d", i, rec.Code)
+		}
+	}
+	rec = call("GET", "/api/auth/whoami", "ton_sk_slow", remote, nil)
+	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), `"_tag":"ton618/RateLimited"`) || !strings.Contains(rec.Body.String(), "retryAfterSeconds") {
+		t.Fatalf("rate limit: %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+
+	// Refusals are audited.
+	found := false
+	for _, a := range sink.actions() {
+		found = found || a == "auth.denied:denied"
+	}
+	if !found {
+		t.Fatalf("no auth.denied audit: %v", sink.actions())
+	}
+
+	// A principal already in the context (tests, outer middleware) is kept.
+	req := httptest.NewRequest("GET", "/api/auth/whoami", nil)
+	req.RemoteAddr = remote
+	req = req.WithContext(auth.WithPrincipal(req.Context(), tokens["ton_sk_admin"]))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"apiKeyId":"k-adm"`) {
+		t.Fatalf("context principal: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAPIKeysEndpoints(t *testing.T) {
+	store := openAPITestDB(t)
+	sink := &auditRecorder{}
+	svc := auth.NewService(store, kv.NewMemory(), config.Config{AuthMode: "local"}, auth.Options{})
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, Auth: svc, KV: kv.NewMemory(), Telemetry: sink})
+	h := srv.Router()
+	call := func(method, path, token, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1"
+		if token != "" {
+			req.RemoteAddr = "192.168.5.2:1"
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	name := "w4-test-" + uuid.NewString()[:6]
+	rec := call("POST", "/api/api-keys", "", `{"name":"`+name+`","scopes":["read","threads"]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var created auth.CreatedAPIKey
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Secret == "" || created.Key.Prefix != created.Secret[:13] {
+		t.Fatalf("created %s", rec.Body)
+	}
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM api_keys WHERE id = $1`, created.Key.ID)
+	})
+
+	// The secret never appears in the list.
+	rec = call("GET", "/api/api-keys", "", "")
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), created.Secret) || !strings.Contains(rec.Body.String(), created.Key.ID) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	// The key works off loopback, with its scopes and the owner's role.
+	rec = call("GET", "/api/auth/whoami", created.Secret, "")
+	var who WhoAmI
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &who) != nil || who.Kind != auth.PrincipalUser || who.APIKeyID != created.Key.ID || who.Role != auth.RoleOwner {
+		t.Fatalf("whoami with key: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("POST", "/api/projects", created.Secret, `{}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("scoped key wrote projects: %d", rec.Code)
+	}
+	// A key cannot mint broader keys.
+	if rec := call("POST", "/api/api-keys", created.Secret, `{"name":"x","scopes":["machines"]}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("escalation: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("POST", "/api/api-keys", "", `{"name":"x","scopes":["root"]}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad scope: %d", rec.Code)
+	}
+	// Revoke → 204, then the key is refused.
+	if rec := call("DELETE", "/api/api-keys/"+created.Key.ID, "", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("GET", "/api/auth/whoami", created.Secret, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked key: %d", rec.Code)
+	}
+	if rec := call("DELETE", "/api/api-keys/"+uuid.NewString(), "", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown key: %d", rec.Code)
+	}
+	acts := strings.Join(sink.actions(), ",")
+	for _, want := range []string{"api_key.create:allowed", "api_key.create:denied", "api_key.revoke:allowed", "auth.denied:denied"} {
+		if !strings.Contains(acts, want) {
+			t.Fatalf("missing audit %s in %s", want, acts)
+		}
+	}
+}
+
+func TestTurnTokenOwnTargetRoutes(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Title: "w4 own target", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+	tokens := map[string]auth.Principal{"ton_tt_t": {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: th.ID, TurnID: "tu"}}
+	srv := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, Auth: fakeResolver{tokens: tokens}})
+	h := srv.Router()
+	for path, want := range map[string]int{
+		"/api/targets/" + db.DefaultLocalTargetID + "/skills": 0, // allowed (any non-403 status)
+		"/api/targets/other-target/skills":                    http.StatusForbidden,
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.RemoteAddr = "192.168.5.2:1"
+		req.Header.Set("Authorization", "Bearer ton_tt_t")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if (want == 0 && rec.Code == http.StatusForbidden) || (want != 0 && rec.Code != want) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+}

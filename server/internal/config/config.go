@@ -42,6 +42,10 @@ type Config struct {
 	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
 	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
 	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
+	// AuthTrustedNetworks (TON618_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
+	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
+	// bridge network the host's browser arrives from). Empty = loopback only.
+	AuthTrustedNetworks string
 }
 
 // R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
@@ -150,7 +154,29 @@ func Load() Config {
 		defaultPlan = "lite"
 	}
 	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
+	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
 	return cfg
+}
+
+// DefaultOfficialUpstreamURL is the official gateway upstream when neither
+// TON618_OFFICIAL_UPSTREAM_URL nor TON618_MAGPIE_URL is set: the local Magpie gateway.
+const DefaultOfficialUpstreamURL = "http://127.0.0.1:3425"
+
+// OfficialUpstream returns the official model gateway's upstream base URL and bearer key:
+// OfficialGateway.UpstreamURL, else MagpieURL, else local Magpie; key UpstreamKey or "magpie".
+func (c Config) OfficialUpstream() (baseURL, key string) {
+	baseURL = c.OfficialGateway.UpstreamURL
+	if baseURL == "" {
+		baseURL = strings.TrimRight(strings.TrimSpace(c.MagpieURL), "/")
+	}
+	if baseURL == "" {
+		baseURL = DefaultOfficialUpstreamURL
+	}
+	key = c.OfficialGateway.UpstreamKey
+	if key == "" {
+		key = "magpie"
+	}
+	return baseURL, key
 }
 
 // DefaultSSHControlDir returns a short /tmp path suitable for macOS's 104-byte Unix sun_path limit.

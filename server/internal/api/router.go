@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -25,6 +26,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -70,6 +72,10 @@ type Server struct {
 	telemetryQuery *telemetry.Query
 	// W3: dev environments and prebuilds.
 	envs *envs.Service
+	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
+	authSvc      *auth.Service
+	rateLimiter  *auth.RateLimiter
+	modelGateway *gateway.ModelGateway
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -103,6 +109,11 @@ type Dependencies struct {
 
 	// W3: dev environments, versions, .ton618/setup.json sync and prebuilds (nil = 503).
 	Envs *envs.Service
+	// W4: KV backs per-API-key rate limits (nil = no limits). ModelGateway serves
+	// /gateway/official and /gateway/r/{routeId}. Pass the *auth.Service as Auth: it also backs
+	// /api/api-keys.
+	KV           kv.Store
+	ModelGateway *gateway.ModelGateway
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -131,7 +142,12 @@ func NewServer(deps Dependencies) *Server {
 		envs:        deps.Envs,
 	}
 	if s.auth == nil {
-		s.auth = auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}
+		if deps.Config.AuthMode == "jwt" {
+			// No authenticator outside local mode: nobody is trusted (tokenless → 401).
+			s.auth = auth.NewService(nil, nil, deps.Config, auth.Options{})
+		} else {
+			s.auth = auth.NoopAuthenticator{WorkspaceID: db.DefaultWorkspaceID, UserID: db.DefaultUserID}
+		}
 	}
 	if s.telemetry == nil {
 		s.telemetry = telemetry.NoopSink{}
@@ -142,6 +158,10 @@ func NewServer(deps Dependencies) *Server {
 	// W6: admin query API over the telemetry database.
 	s.telemetryQuery = deps.TelemetryQuery
 	s.wireAdminQuery(s.telemetryQuery)
+	// W4: API keys, rate limits and the model gateway.
+	s.authSvc, _ = deps.Auth.(*auth.Service)
+	s.rateLimiter = auth.NewRateLimiter(deps.KV)
+	s.modelGateway = deps.ModelGateway
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 	}
@@ -182,6 +202,12 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					meta.BaseURL = magpieBaseURL
 					return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: meta}
 				}
+				if m.RouteKind == protocol.RouteKindOfficial {
+					// The harness calls the server's official gateway; the coordinator issues a
+					// turn token as the credential (see turn.Coordinator.launchTurn).
+					meta.BaseURL = s.officialGatewayBaseURL()
+					return turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: meta}
+				}
 				if m.RouteKind == protocol.RouteKindBYOK {
 					if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil {
 						meta.BaseURL = cfg.BaseURL
@@ -204,6 +230,19 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					ProviderModelID: modelKey,
 				},
 			}
+		}
+	}
+
+	// Official route without a fresh catalog entry (discovery cache cold or upstream blip):
+	// the key is "official/<upstream id>".
+	if routeID == provider.OfficialRouteID {
+		return turn.RouteInfo{
+			RouteKind: protocol.RouteKindOfficial,
+			Meta: harness.RouteMeta{
+				RouteID:         provider.OfficialRouteID,
+				BaseURL:         s.officialGatewayBaseURL(),
+				ProviderModelID: strings.TrimPrefix(modelKey, provider.OfficialRouteID+"/"),
+			},
 		}
 	}
 
@@ -238,9 +277,33 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 	}
 }
 
+// officialGatewayBaseURL is the official gateway as reached from this server's host
+// (TON618_PUBLIC_URL, else the listen address); the coordinator rewrites it per target.
+func (s *Server) officialGatewayBaseURL() string {
+	return ServerBaseURL(s.cfg) + "/gateway/official"
+}
+
+// ServerBaseURL is the base URL clients on this host use to reach the server:
+// TON618_PUBLIC_URL, else the listen address with wildcard hosts as 127.0.0.1.
+func ServerBaseURL(cfg config.Config) string {
+	if pub := strings.TrimRight(strings.TrimSpace(cfg.PublicURL), "/"); pub != "" {
+		return pub
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(cfg.Addr))
+	if err != nil {
+		return "http://127.0.0.1:8618"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
 // Router builds the complete chi.Router for REST API, WebSockets, and optional SPA static serving.
 func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
+	// W4: remember the TCP peer before RealIP trusts forwarding headers (loopback checks).
+	r.Use(auth.CapturePeer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(config.CORSHandler())
@@ -251,6 +314,12 @@ func (s *Server) Router() http.Handler {
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.Mount(r)
+	}
+
+	// W4: metered model gateway (`/gateway/official/*`, `/gateway/r/{routeId}/*`), next to
+	// the relay (more specific routes win in chi).
+	if s.modelGateway != nil {
+		s.modelGateway.Mount(r)
 	}
 
 	// Gateway Relay endpoints (`/gateway/v1/*`)
@@ -267,6 +336,8 @@ func (s *Server) Router() http.Handler {
 
 	// REST API routes matching packages/core/api/client.ts 1:1
 	r.Route("/api", func(api chi.Router) {
+		// W4: resolve the caller of every request; scopes, roles, rate limits.
+		api.Use(s.authMiddleware)
 		api.Get("/health", s.handleHealth)
 		api.Get("/bootstrap", s.handleBootstrap)
 		api.Get("/updates", s.handleGetUpdates)
@@ -400,6 +471,12 @@ func (s *Server) Router() http.Handler {
 		s.mountAdminRoutes(api)
 		// W3: Environments & prebuilds
 		s.mountEnvironmentRoutes(api)
+
+		// Auth & API keys (W4)
+		api.Get("/auth/whoami", s.handleWhoAmI)
+		api.Get("/api-keys", s.handleListAPIKeys)
+		api.Post("/api-keys", s.handleCreateAPIKey)
+		api.Delete("/api-keys/{id}", s.handleRevokeAPIKey)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).
