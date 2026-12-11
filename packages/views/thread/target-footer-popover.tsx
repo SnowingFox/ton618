@@ -23,6 +23,7 @@ import {
   useWakeMachine,
   type ExecutionTarget,
   type Project,
+  type PullRequestInfo,
   type Thread,
 } from "@ton618/core";
 import {
@@ -36,6 +37,7 @@ import {
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
+import { PullRequestBadge } from "../git/pr-badge";
 import {
   isMachineAsleep,
   machineStatusMeta,
@@ -85,6 +87,8 @@ export interface TargetFooterPopoverProps {
   thread?: Thread;
   project?: Project;
   branch?: string;
+  /** PR matching this thread's active branch, if any. */
+  branchPr?: PullRequestInfo;
   diffStats: DiffChangeStats;
   onOpenDiff: () => void;
   /** Thread detail / targets still loading: render a same-size skeleton, never nothing. */
@@ -119,6 +123,7 @@ export function TargetFooterPopover({
   thread,
   project,
   branch,
+  branchPr,
   diffStats,
   onOpenDiff,
   loading = false,
@@ -345,6 +350,12 @@ export function TargetFooterPopover({
                   <GitBranch className="size-3" />
                   <span>{effectiveBranch}</span>
                 </span>
+              </>
+            )}
+            {branchPr && (
+              <>
+                <span aria-hidden="true">·</span>
+                <PullRequestBadge pr={branchPr} />
               </>
             )}
           </div>

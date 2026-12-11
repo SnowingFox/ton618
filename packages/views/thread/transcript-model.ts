@@ -930,11 +930,53 @@ export function partitionTurnBlocks(
         (candidate) =>
           candidate.id !== block.id && taskMatchesRef(candidate.task, block.task.parentTaskId),
       )?.id;
-    if (!parentId) continue;
+    if (!parentId) {
+      subagentTasks.push(block);
+      continue;
+    }
     (subagentChildren[parentId] ??= []).push(block);
   }
 
   return { blocks: out, subagentTasks, subagentToolCalls, subagentChildren };
+}
+
+/** Count all nested subagent descendants under `parentBlockId` across arbitrary depth. */
+export function countSubagentDescendants(
+  parentBlockId: string,
+  childrenByParent: Readonly<Record<string, readonly TaskBlock[]>> | undefined,
+  visited = new Set<string>(),
+): number {
+  if (!childrenByParent) return 0;
+  const kids = childrenByParent[parentBlockId];
+  if (!kids || kids.length === 0) return 0;
+  let total = 0;
+  for (const child of kids) {
+    if (visited.has(child.id)) continue;
+    visited.add(child.id);
+    total += 1 + countSubagentDescendants(child.id, childrenByParent, visited);
+  }
+  return total;
+}
+
+/** True if any descendant subagent under `parentBlockId` is still running or waiting. */
+export function hasActiveSubagentDescendant(
+  parentBlockId: string,
+  childrenByParent: Readonly<Record<string, readonly TaskBlock[]>> | undefined,
+  turnSettledAbnormally = false,
+  visited = new Set<string>(),
+): boolean {
+  if (!childrenByParent || turnSettledAbnormally) return false;
+  const kids = childrenByParent[parentBlockId];
+  if (!kids || kids.length === 0) return false;
+  for (const child of kids) {
+    if (visited.has(child.id)) continue;
+    visited.add(child.id);
+    if (isTaskActive(child.task)) return true;
+    if (hasActiveSubagentDescendant(child.id, childrenByParent, turnSettledAbnormally, visited)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export interface ThreadTaskEntry {

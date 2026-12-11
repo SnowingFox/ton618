@@ -59,6 +59,7 @@ import type {
   Project,
   ProjectFileContent,
   ProjectOverview,
+  ProjectPullRequestsResponse,
   SSHConfigHost,
   SSHTargetConfig,
   SkillEntry,
@@ -67,6 +68,7 @@ import type {
   Thread,
   ThreadDetail,
   ThreadGitInfo,
+  ThreadPullRequestsResponse,
   ThreadStatus,
   ThreadWorktreeMode,
   ThreadWorktreeResult,
@@ -1111,6 +1113,30 @@ export class Ton618ApiClient {
     return this.request<ThreadGitInfo>(`/api/threads/${enc(id)}/git`, {
       signal,
     });
+  }
+
+  getThreadPRs(
+    id: string,
+    refresh = false,
+    signal?: AbortSignal,
+  ): Promise<ThreadPullRequestsResponse> {
+    const qs = refresh ? "?refresh=1" : "";
+    return this.request<ThreadPullRequestsResponse>(
+      `/api/threads/${enc(id)}/prs${qs}`,
+      { signal },
+    );
+  }
+
+  listProjectPRs(
+    id: string,
+    refresh = false,
+    signal?: AbortSignal,
+  ): Promise<ProjectPullRequestsResponse> {
+    const qs = refresh ? "?refresh=1" : "";
+    return this.request<ProjectPullRequestsResponse>(
+      `/api/projects/${enc(id)}/prs${qs}`,
+      { signal },
+    );
   }
 
   setThreadWorktree(

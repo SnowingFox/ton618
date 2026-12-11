@@ -35,12 +35,14 @@ import {
   useTargetGit,
   useTargets,
   useThreadInteractionStore,
+  useThreadPRs,
   useThreadStream,
   useThreadStreamStore,
   useUpdateThread,
   type ApprovalBlock,
   type ModelCatalogEntry,
   type PermissionMode,
+  type PullRequestInfo,
   type QuestionBlock,
   type TurnAttachment,
   type TurnRecord,
@@ -57,6 +59,10 @@ import {
 import { getThreadStatusMeta } from "../common/format";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import {
+  extractPullRequestRefsFromBlocks,
+  resolvePullRequestRefs,
+} from "../git/pr-refs";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import {
@@ -294,6 +300,32 @@ function ThreadPageContent(): React.JSX.Element {
         : undefined,
     [projects, thread?.projectId],
   );
+  const threadPRsQuery = useThreadPRs(threadId, {
+    enabled: Boolean(threadId && thread?.targetId),
+  });
+  const threadPRs = React.useMemo<PullRequestInfo[]>(() => {
+    const repoPRs = threadPRsQuery.data?.pullRequests;
+    const branchPr = threadPRsQuery.data?.branchPr;
+    const seen = new Set<string>();
+    const out: PullRequestInfo[] = [];
+    if (branchPr) {
+      seen.add(branchPr.url.toLowerCase());
+      out.push(branchPr);
+    }
+    if (stream) {
+      const blocks = stream.blockOrder
+        .map((id) => stream.blocksById[id])
+        .filter((b): b is NonNullable<typeof b> => Boolean(b));
+      const refs = extractPullRequestRefsFromBlocks(blocks);
+      for (const pr of resolvePullRequestRefs(refs, repoPRs)) {
+        const key = pr.url.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(pr);
+      }
+    }
+    return out;
+  }, [threadPRsQuery.data, stream]);
 
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
@@ -1871,6 +1903,7 @@ function ThreadPageContent(): React.JSX.Element {
           <ThreadTopBarActions
             thread={thread}
             project={project}
+            pullRequests={threadPRs}
             usage={usageTotals}
             diffStats={diffStats}
             isStreaming={isStreaming}
@@ -2278,6 +2311,7 @@ function ThreadPageContent(): React.JSX.Element {
                       thread={thread}
                       project={project}
                       branch={gitData?.branch || thread?.branch}
+                      branchPr={threadPRsQuery.data?.branchPr}
                       diffStats={diffStats}
                       onOpenDiff={() => handleOpenDiff()}
                       loading={

@@ -3,7 +3,9 @@ import { ChevronRight, CornerDownRight, RotateCcw } from "lucide-react";
 import {
   useResumeTask,
   useShellStore,
+  useThreadPRs,
   type BackgroundTask,
+  type PullRequestInfo,
   type TaskBlock,
   type ToolCallBlock,
 } from "@ton618/core";
@@ -19,12 +21,19 @@ import {
   type SubagentTaskStats,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { PullRequestBadge } from "../git/pr-badge";
+import {
+  extractPullRequestRefsFromTask,
+  resolvePullRequestRefs,
+} from "../git/pr-refs";
 import {
   computeSubagentStats,
+  countSubagentDescendants,
   deriveSubagentLiveLine,
   getSubagentDisplayName,
   getTaskDurationMs,
   getTaskPrompt,
+  hasActiveSubagentDescendant,
   isTaskActive,
   parseTimeMs,
 } from "./transcript-model";
@@ -93,26 +102,44 @@ function statsTitle(name: string, stats: SubagentTaskStats, durationMs?: number)
   return parts.length > 0 ? `${name}: ${parts.join(" · ")}` : name;
 }
 
-/** Indented one-line row for a subagent launched by another subagent. */
+/**
+ * Indented one-line row for a subagent launched by another subagent — renders
+ * recursively to support subagent-of-subagent trees (`1.1`, `1.2`, `1.1.1`, …).
+ */
 export function SubagentChildRow({
   block,
   index,
   status,
   nowMs,
   selected,
+  selectedTaskId,
   onOpen,
+  childrenByParent,
+  turnSettledAbnormally = false,
+  depth = 0,
+  numberPath,
+  repoPRs,
 }: {
   block: TaskBlock;
   index: number;
   status: SubagentTaskStatus;
   nowMs: number;
   selected?: boolean;
+  selectedTaskId?: string | null;
   onOpen: (taskId: string) => void;
+  childrenByParent?: Readonly<Record<string, readonly TaskBlock[]>>;
+  turnSettledAbnormally?: boolean;
+  depth?: number;
+  /** Hierarchical index like `1.1` / `1.2` / `1.1.1`. */
+  numberPath?: string;
+  repoPRs?: readonly PullRequestInfo[];
 }): React.JSX.Element {
   const task = block.task;
   const running = status === "running" || status === "waiting";
   const name = getSubagentDisplayName(task, index);
-  const stats = computeSubagentStats(task);
+  const grandchildren = childrenByParent?.[block.id] ?? [];
+  const descendantCount = countSubagentDescendants(block.id, childrenByParent);
+  const stats = computeSubagentStats(task, descendantCount);
   const { text } = subagentActivityText(task, status, nowMs, parseTimeMs(block.updatedAt));
   const startedMs = parseTimeMs(task.startedAt);
   const durationMs = running
@@ -120,43 +147,87 @@ export function SubagentChildRow({
       ? Math.max(0, nowMs - startedMs)
       : undefined
     : getTaskDurationMs(task);
+  const prs = React.useMemo(
+    () => resolvePullRequestRefs(extractPullRequestRefsFromTask(task), repoPRs),
+    [task, repoPRs],
+  );
+  const isSelected = selected ?? (selectedTaskId != null && selectedTaskId === task.taskId);
 
   return (
-    <button
-      type="button"
-      data-slot="subagent-child-row"
-      data-status={status}
-      onClick={() => onOpen(task.taskId)}
-      title={statsTitle(name, stats, durationMs)}
-      className={cn(
-        "group/child flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1 text-left text-[12.5px] outline-none transition-colors hover:bg-secondary/70 focus-visible:bg-secondary/70",
-        selected && "bg-secondary/80",
-      )}
-    >
-      <CornerDownRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
-      <span className="flex size-3.5 shrink-0 items-center justify-center">
-        <SubagentStatusIndicator status={status} size={11} />
-      </span>
-      <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{name}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground-3">
-        {running && text ? (
-          <TextShimmer tone="tertiary" className="min-w-0 truncate">
-            {text}
-          </TextShimmer>
-        ) : (
-          (task.subagentType ?? task.role)
+    <div data-slot="subagent-child-node" data-depth={depth} className="flex flex-col">
+      <div
+        role="button"
+        tabIndex={0}
+        data-slot="subagent-child-row"
+        data-status={status}
+        onClick={() => onOpen(task.taskId)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onOpen(task.taskId);
+          }
+        }}
+        title={statsTitle(name, stats, durationMs)}
+        style={depth > 0 ? { paddingLeft: depth * 16 + 4 } : undefined}
+        className={cn(
+          "group/child flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-1 text-left text-[12.5px] outline-none transition-colors hover:bg-secondary/70 focus-visible:bg-secondary/70",
+          isSelected && "bg-secondary/80",
         )}
-      </span>
-      <SubagentStatsInline
-        stats={stats}
-        className="hidden text-[12px] text-muted-foreground-3 @[440px]/subagent-card:inline-flex"
-      />
-      {durationMs !== undefined && (
-        <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
-          {formatDuration(durationMs)}
+      >
+        <CornerDownRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-3" />
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          <SubagentStatusIndicator status={status} size={11} />
         </span>
-      )}
-    </button>
+        {numberPath && (
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground-3 tabular-nums">
+            {numberPath}
+          </span>
+        )}
+        <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{name}</span>
+        {prs.length > 0 && (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {prs.slice(0, 2).map((pr) => (
+              <PullRequestBadge key={pr.url} pr={pr} />
+            ))}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground-3">
+          {running && text ? (
+            <TextShimmer tone="tertiary" className="min-w-0 truncate">
+              {text}
+            </TextShimmer>
+          ) : (
+            (task.subagentType ?? task.role)
+          )}
+        </span>
+        <SubagentStatsInline
+          stats={stats}
+          className="hidden text-[12px] text-muted-foreground-3 @[440px]/subagent-card:inline-flex"
+        />
+        {durationMs !== undefined && (
+          <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">
+            {formatDuration(durationMs)}
+          </span>
+        )}
+      </div>
+      {grandchildren.length > 0 &&
+        grandchildren.map((grandchild, grandIdx) => (
+          <SubagentChildRow
+            key={grandchild.id}
+            block={grandchild}
+            index={grandIdx}
+            status={effectiveStatus(grandchild.task, turnSettledAbnormally)}
+            nowMs={nowMs}
+            selectedTaskId={selectedTaskId}
+            onOpen={onOpen}
+            childrenByParent={childrenByParent}
+            turnSettledAbnormally={turnSettledAbnormally}
+            depth={depth + 1}
+            numberPath={numberPath ? `${numberPath}.${grandIdx + 1}` : undefined}
+            repoPRs={repoPRs}
+          />
+        ))}
+    </div>
   );
 }
 
@@ -208,22 +279,28 @@ export function SubagentGroup({
 }: SubagentGroupProps): React.JSX.Element | null {
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
+  const prsQuery = useThreadPRs(threadId);
+  const repoPRs = prsQuery.data?.pullRequests;
 
   const entries = React.useMemo(
     () =>
       tasks.map((block, index) => ({
         block,
+        index,
         name: getSubagentDisplayName(block.task, index),
         status: effectiveStatus(block.task, turnSettledAbnormally),
         children: childrenByParent?.[block.id] ?? [],
+        descendantCount: countSubagentDescendants(block.id, childrenByParent),
       })),
     [tasks, turnSettledAbnormally, childrenByParent],
   );
+  const totalCount = entries.reduce((sum, e) => sum + 1 + e.descendantCount, 0);
+  const hasNested = totalCount > entries.length;
   const anyRunning = entries.some(
     (e) =>
       e.status === "running" ||
       e.status === "waiting" ||
-      e.children.some((c) => isTaskActive(c.task)),
+      hasActiveSubagentDescendant(e.block.id, childrenByParent, turnSettledAbnormally),
   );
   const nowMs = useLiveClock(anyRunning);
 
@@ -241,7 +318,7 @@ export function SubagentGroup({
 
   const headerTitle = entries
     .map((e) => {
-      const stats = computeSubagentStats(e.block.task, e.children.length);
+      const stats = computeSubagentStats(e.block.task, e.descendantCount);
       return statsTitle(e.name, stats, getTaskDurationMs(e.block.task));
     })
     .join("\n");
@@ -256,7 +333,9 @@ export function SubagentGroup({
         title={headerTitle}
         className="group/step flex min-h-6 w-fit max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[13px] leading-[18px] outline-none select-none"
       >
-        <span className="shrink-0 font-medium text-muted-foreground-1">Created</span>
+        <span className="shrink-0 font-medium text-muted-foreground-1">
+          Created{hasNested ? ` ${totalCount}` : ""}
+        </span>
         <span className="flex min-w-0 items-center gap-0 truncate text-muted-foreground-2">
           {entries.map((entry, index) => (
             <React.Fragment key={entry.block.id}>
@@ -286,7 +365,7 @@ export function SubagentGroup({
           <div className="flex flex-col gap-2 pt-2 pb-1">
             {entries.map((entry) => {
               const task = entry.block.task;
-              const stats = computeSubagentStats(task, entry.children.length);
+              const stats = computeSubagentStats(task, entry.descendantCount);
               const activity = subagentActivityText(
                 task,
                 entry.status,
@@ -304,6 +383,11 @@ export function SubagentGroup({
                 toolCallsByTaskId?.[task.taskId] ??
                 (task.callId ? toolCallsByTaskId?.[task.callId] : undefined);
               const prompt = getTaskPrompt(pairedCall, task);
+              const prs = resolvePullRequestRefs(
+                extractPullRequestRefsFromTask(task, pairedCall),
+                repoPRs,
+              );
+              const parentNum = String(entry.index + 1);
               return (
                 <SubagentTaskCard
                   key={entry.block.id}
@@ -319,6 +403,15 @@ export function SubagentGroup({
                   stats={stats}
                   selected={selectedTaskId === task.taskId}
                   onClick={() => openTask(task.taskId)}
+                  metaTrailing={
+                    prs.length > 0 ? (
+                      <>
+                        {prs.slice(0, 2).map((pr) => (
+                          <PullRequestBadge key={pr.url} pr={pr} />
+                        ))}
+                      </>
+                    ) : undefined
+                  }
                   action={
                     canResume ? (
                       <SubagentResumeAction threadId={threadId} task={task} status={entry.status} />
@@ -334,8 +427,13 @@ export function SubagentGroup({
                           index={childIndex}
                           status={effectiveStatus(child.task, turnSettledAbnormally)}
                           nowMs={nowMs}
-                          selected={selectedTaskId === child.task.taskId}
+                          selectedTaskId={selectedTaskId}
                           onOpen={openTask}
+                          childrenByParent={childrenByParent}
+                          turnSettledAbnormally={turnSettledAbnormally}
+                          depth={0}
+                          numberPath={`${parentNum}.${childIndex + 1}`}
+                          repoPRs={repoPRs}
                         />
                       ))
                     : undefined}

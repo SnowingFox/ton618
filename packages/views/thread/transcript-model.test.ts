@@ -30,11 +30,13 @@ import {
   tailLines,
   taskStepsToBlocks,
   computeSubagentStats,
+  countSubagentDescendants,
   deriveSubagentLiveLine,
   describePeerToolCall,
   describeSubagentPaneStatus,
   findTaskByRef,
   formatWaitingLabel,
+  hasActiveSubagentDescendant,
   isGenericLiveActivity,
   isMainAgentStreaming,
   resolveThreadTaskEntry,
@@ -1223,6 +1225,61 @@ describe("resolveTaskBlocks across resumed turns", () => {
       "turn-1:toolu_W14:stopped",
       "turn-11:afcdf174eb7193715:running",
     ]);
+  });
+
+  test("partitions multi-level nested subagents (parent -> child -> grandchild) and counts descendants", () => {
+    const l1: TaskBlock = {
+      kind: "task",
+      id: "task-l1",
+      turnId: "t1",
+      seq: 1,
+      task: {
+        taskId: "l1",
+        callId: "l1",
+        kind: "subagent",
+        title: "Reproduce race",
+        status: "completed",
+        startedAt: "2026-12-11T01:00:00Z",
+      },
+    };
+    const l2: TaskBlock = {
+      kind: "task",
+      id: "task-l2",
+      turnId: "t1",
+      seq: 2,
+      task: {
+        taskId: "l2",
+        callId: "l2",
+        kind: "subagent",
+        title: "Bisect order",
+        status: "completed",
+        parentTaskId: "l1",
+        startedAt: "2026-12-11T01:01:00Z",
+      },
+    };
+    const l3: TaskBlock = {
+      kind: "task",
+      id: "task-l3",
+      turnId: "t1",
+      seq: 3,
+      task: {
+        taskId: "l3",
+        callId: "l3",
+        kind: "subagent",
+        title: "Capture trace",
+        status: "running",
+        parentTaskId: "l2",
+        startedAt: "2026-12-11T01:02:00Z",
+      },
+    };
+    const part = partitionTurnBlocks([l1, l2, l3]);
+    expect(part.subagentTasks.map((b) => b.id)).toEqual(["task-l1"]);
+    expect(part.subagentChildren["task-l1"]?.map((b) => b.id)).toEqual(["task-l2"]);
+    expect(part.subagentChildren["task-l2"]?.map((b) => b.id)).toEqual(["task-l3"]);
+    expect(countSubagentDescendants("task-l1", part.subagentChildren)).toBe(2);
+    expect(countSubagentDescendants("task-l2", part.subagentChildren)).toBe(1);
+    expect(hasActiveSubagentDescendant("task-l1", part.subagentChildren)).toBe(true);
+    expect(hasActiveSubagentDescendant("task-l1", part.subagentChildren, true)).toBe(false);
   });
 });
 

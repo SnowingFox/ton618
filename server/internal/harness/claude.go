@@ -108,7 +108,8 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		"type":       "control_request",
 		"request_id": "init-" + uuid.NewString(),
 		"request": map[string]any{
-			"subtype": "initialize",
+			"subtype":                        "initialize",
+			"forwardNestedSubagentToolCalls": true,
 		},
 	}
 	initialFrame := map[string]any{
