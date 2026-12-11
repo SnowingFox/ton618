@@ -14,7 +14,7 @@ import {
   PinOff,
   Trash2,
 } from "lucide-react";
-import type { Project, Thread } from "@ton618/core";
+import type { Project, PullRequestInfo, Thread } from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,6 +29,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatTokens } from "../common/format";
+import { PullRequestBadge } from "../git/pr-badge";
 import { useNavigation } from "../navigation";
 import {
   formatCompactCost,
@@ -39,6 +40,8 @@ import {
 export interface ThreadTopBarActionsProps {
   thread?: Thread;
   project?: Project;
+  /** PRs opened for this thread's branch or created during the thread. */
+  pullRequests?: readonly PullRequestInfo[];
   usage: ThreadUsageTotals;
   diffStats: DiffChangeStats;
   isStreaming: boolean;
@@ -62,6 +65,7 @@ export interface ThreadTopBarActionsProps {
 export function ThreadTopBarActions({
   thread,
   project,
+  pullRequests,
   usage,
   diffStats,
   isStreaming,
@@ -102,6 +106,15 @@ export function ThreadTopBarActions({
 
   return (
     <div className="flex items-center gap-1">
+      {/* Pull Request pill(s) associated with this branch or opened in the thread */}
+      {pullRequests && pullRequests.length > 0 && (
+        <div className="flex items-center gap-1 pr-0.5">
+          {pullRequests.slice(0, 2).map((pr) => (
+            <PullRequestBadge key={pr.url} pr={pr} variant="pill" />
+          ))}
+        </div>
+      )}
+
       {/* Workspace File Tree toggle button */}
       {hasWorkspaceFiles && (
         <Tooltip>

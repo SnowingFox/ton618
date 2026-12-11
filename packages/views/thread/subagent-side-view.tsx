@@ -19,8 +19,11 @@ import {
   usePlatform,
   useResumeTask,
   useStopTask,
+  useThreadPRs,
+  type PullRequestInfo,
   type QuestionBlock,
   type SubagentMessage,
+  type TaskBlock,
   type ThreadStreamState,
 } from "@ton618/core";
 import {
@@ -54,6 +57,11 @@ import {
   type SubagentTaskStatus,
 } from "@ton618/ui";
 import { getHarnessLabel } from "../common/format";
+import { PullRequestBadge } from "../git/pr-badge";
+import {
+  extractPullRequestRefsFromTask,
+  resolvePullRequestRefs,
+} from "../git/pr-refs";
 import { QuestionTray } from "./question-tray";
 import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
 import {
@@ -187,23 +195,70 @@ const PANE_STATUS_SIZER = SUBAGENT_PANE_STATUS_LABELS.reduce((widest, label) =>
 const SECONDARY_BUTTON_CLASS =
   "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-2 bg-button px-2 text-[11.5px] font-medium text-foreground shadow-plate outline-none transition-colors hover:bg-button-hover focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-45";
 
-/** Overview tab listing every top-level subagent; children nest under their parent. */
+/** Build a parentBlockId → TaskBlock[] adjacency map for recursive child trees. */
+function buildChildrenByParentMap(
+  entries: readonly ThreadTaskEntry[],
+): Record<string, TaskBlock[]> {
+  const map: Record<string, TaskBlock[]> = {};
+  for (const item of entries) {
+    if (!item.parentBlockId) continue;
+    (map[item.parentBlockId] ??= []).push(entryToTaskBlock(item));
+  }
+  return map;
+}
+
+/** Flatten subagent entries in hierarchical tree order (parent followed by descendants). */
+function flattenSubagentTree(
+  entries: readonly ThreadTaskEntry[],
+): Array<{ entry: ThreadTaskEntry; depth: number; numberPath: string }> {
+  const byParent = new Map<string, ThreadTaskEntry[]>();
+  const roots: ThreadTaskEntry[] = [];
+  const blockIds = new Set(entries.map((e) => e.blockId));
+  for (const item of entries) {
+    if (item.parentBlockId && blockIds.has(item.parentBlockId)) {
+      const list = byParent.get(item.parentBlockId) ?? [];
+      list.push(item);
+      byParent.set(item.parentBlockId, list);
+    } else {
+      roots.push(item);
+    }
+  }
+  const out: Array<{ entry: ThreadTaskEntry; depth: number; numberPath: string }> = [];
+  const visited = new Set<string>();
+  const visit = (item: ThreadTaskEntry, depth: number, numberPath: string) => {
+    if (visited.has(item.blockId)) return;
+    visited.add(item.blockId);
+    out.push({ entry: item, depth, numberPath });
+    const kids = byParent.get(item.blockId) ?? [];
+    kids.forEach((child, idx) => visit(child, depth + 1, `${numberPath}.${idx + 1}`));
+  };
+  roots.forEach((root, idx) => visit(root, 0, String(idx + 1)));
+  return out;
+}
+
+/** Overview tab listing every top-level subagent; children & grandchildren nest recursively under their parent. */
 function SubagentOverview({
   threadId,
   harness,
   entries,
   stream,
+  repoPRs,
   onOpenTask,
 }: {
   threadId: string;
   harness?: string;
   entries: readonly ThreadTaskEntry[];
   stream: ThreadStreamState | undefined;
+  repoPRs?: readonly PullRequestInfo[];
   onOpenTask: (taskId: string) => void;
 }): React.JSX.Element {
   const { stop, pending } = useStopSubagent(threadId);
   const topLevel = React.useMemo(
     () => entries.filter((entry) => !entry.parentBlockId),
+    [entries],
+  );
+  const childrenByParent = React.useMemo(
+    () => buildChildrenByParentMap(entries),
     [entries],
   );
   const anyRunning = entries.some((entry) => isTaskActive(entry.task));
@@ -254,9 +309,16 @@ function SubagentOverview({
             className="group/ov flex flex-col rounded-[10px] border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2.5 transition-colors hover:border-border-2 hover:bg-secondary/65"
           >
             <div className="flex items-start gap-2.5">
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() => onOpenTask(entry.task.taskId)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onOpenTask(entry.task.taskId);
+                  }
+                }}
                 title={describePaneTab(name, entry.task)}
                 className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none"
               >
@@ -282,10 +344,24 @@ function SubagentOverview({
                       h ? getHarnessLabel(h) : undefined,
                       m,
                     ].filter(Boolean);
-                    if (parts.length === 0) return null;
+                    const prs = resolvePullRequestRefs(
+                      extractPullRequestRefsFromTask(entry.task, entry.toolCall),
+                      repoPRs,
+                    );
+                    if (parts.length === 0 && prs.length === 0) return null;
                     return (
-                      <span className="truncate text-[11.5px] text-muted-foreground-3">
-                        {parts.join(" · ")}
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground-3">
+                        {parts.length > 0 && (
+                          <span className="truncate">{parts.join(" · ")}</span>
+                        )}
+                        {prs.length > 0 && (
+                          <>
+                            {parts.length > 0 && <span aria-hidden="true">·</span>}
+                            {prs.slice(0, 2).map((pr) => (
+                              <PullRequestBadge key={pr.url} pr={pr} />
+                            ))}
+                          </>
+                        )}
                       </span>
                     );
                   })()}
@@ -300,7 +376,7 @@ function SubagentOverview({
                     </span>
                   )}
                 </span>
-              </button>
+              </div>
               {running && !isSynthesized && (
                 <button
                   type="button"
@@ -327,6 +403,10 @@ function SubagentOverview({
                     status={resolveTaskStatus(child, stream)}
                     nowMs={nowMs}
                     onOpen={onOpenTask}
+                    childrenByParent={childrenByParent}
+                    depth={0}
+                    numberPath={`${idx + 1}.${childIndex + 1}`}
+                    repoPRs={repoPRs}
                   />
                 ))}
               </div>
@@ -395,6 +475,7 @@ function SubagentConversation({
   index,
   stream,
   stale,
+  repoPRs,
   onOpenTask,
   onOpenDiff,
 }: {
@@ -407,6 +488,7 @@ function SubagentConversation({
   stream: ThreadStreamState | undefined;
   /** The stream no longer lists this task (shown from the last known copy). */
   stale: boolean;
+  repoPRs?: readonly PullRequestInfo[];
   onOpenTask: (taskId: string) => void;
   onOpenDiff?: (filePath?: string) => void;
 }): React.JSX.Element {
@@ -650,14 +732,30 @@ function SubagentConversation({
     </span>
   );
 
-  const renderChild = (child: ThreadTaskEntry, key: string) => (
+  const childrenByParent = React.useMemo(
+    () => buildChildrenByParentMap(allEntries),
+    [allEntries],
+  );
+  const subagentPRs = React.useMemo(
+    () =>
+      resolvePullRequestRefs(
+        extractPullRequestRefsFromTask(task, entry.toolCall),
+        repoPRs,
+      ),
+    [task, entry.toolCall, repoPRs],
+  );
+
+  const renderChild = (child: ThreadTaskEntry, key: string, childIndex = 0) => (
     <SubagentChildRow
       key={key}
       block={entryToTaskBlock(child)}
-      index={0}
+      index={childIndex}
       status={resolveTaskStatus(child, stream)}
       nowMs={nowMs}
       onOpen={onOpenTask}
+      childrenByParent={childrenByParent}
+      depth={0}
+      repoPRs={repoPRs}
     />
   );
 
@@ -754,6 +852,14 @@ function SubagentConversation({
           {harnessLabel && <span className="shrink-0">· {harnessLabel}</span>}
           {resolvedModel && (
             <span className="min-w-0 truncate font-mono text-[11px]">· {resolvedModel}</span>
+          )}
+          {subagentPRs.length > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              {subagentPRs.slice(0, 2).map((pr) => (
+                <PullRequestBadge key={pr.url} pr={pr} />
+              ))}
+            </>
           )}
           {stale && <span className="shrink-0 text-muted-foreground-3">· not in the live stream</span>}
         </div>
@@ -1008,12 +1114,18 @@ export function SubagentSideView({
   onOpenDiff,
   presentation = "docked",
 }: SubagentSideViewProps): React.JSX.Element {
+  const prsQuery = useThreadPRs(threadId);
+  const repoPRs = prsQuery.data?.pullRequests;
   const allSubagents = React.useMemo(
     () =>
       collapseSubagentLineages(
         collectThreadTasks(stream).filter((e) => e.task.kind === "subagent"),
       ),
     [stream],
+  );
+  const treeSubagents = React.useMemo(
+    () => flattenSubagentTree(allSubagents),
+    [allSubagents],
   );
 
   const [openTabIds, setOpenTabIds] = React.useState<string[]>(() =>
@@ -1247,26 +1359,28 @@ export function SubagentSideView({
                   <Plus className="size-3.5" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="bottom" align="start" className="w-60">
-                  {(closedSubagents.length > 0 ? closedSubagents : allSubagents).map(
-                    (entry) => {
-                      const label = getSubagentDisplayName(
-                        entry.task,
-                        indexByBlockId.get(entry.blockId) ?? 0,
-                      );
-                      const status = resolveTaskStatus(entry, stream);
-                      return (
-                        <DropdownMenuItem
-                          key={entry.blockId}
-                          onClick={() => openTaskTab(entry.task.taskId)}
-                        >
-                          <SubagentStatusIndicator status={status} />
-                          <span className="truncate" title={describePaneTab(label, entry.task)}>
-                            {entry.parentBlockId ? `↳ ${label}` : label}
-                          </span>
-                        </DropdownMenuItem>
-                      );
-                    },
-                  )}
+                  {(closedSubagents.length > 0
+                    ? treeSubagents.filter((node) => !openBlockIds.has(node.entry.blockId))
+                    : treeSubagents
+                  ).map(({ entry, depth, numberPath }) => {
+                    const label = getSubagentDisplayName(
+                      entry.task,
+                      indexByBlockId.get(entry.blockId) ?? 0,
+                    );
+                    const status = resolveTaskStatus(entry, stream);
+                    return (
+                      <DropdownMenuItem
+                        key={entry.blockId}
+                        onClick={() => openTaskTab(entry.task.taskId)}
+                        style={depth > 0 ? { paddingLeft: 8 + depth * 12 } : undefined}
+                      >
+                        <SubagentStatusIndicator status={status} />
+                        <span className="truncate" title={describePaneTab(label, entry.task)}>
+                          {depth > 0 ? `↳ ${numberPath} ${label}` : label}
+                        </span>
+                      </DropdownMenuItem>
+                    );
+                  })}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -1313,6 +1427,7 @@ export function SubagentSideView({
               harness={harness}
               entries={allSubagents}
               stream={stream}
+              repoPRs={repoPRs}
               onOpenTask={openTaskTab}
             />
           </SideSheetBody>
@@ -1329,6 +1444,7 @@ export function SubagentSideView({
             index={activeEntryInfo.index}
             stream={stream}
             stale={activeEntryInfo.stale}
+            repoPRs={repoPRs}
             onOpenTask={openTaskTab}
             onOpenDiff={onOpenDiff}
           />

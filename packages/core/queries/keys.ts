@@ -78,6 +78,7 @@ export const queryKeys = {
       ["projects", "overview", id, commitLimit, summaryOnly] as const,
     file: (id: string, filePath: string) =>
       ["projects", "file", id, filePath] as const,
+    prs: (id: string) => ["projects", "prs", id] as const,
   },
   threads: {
     all: ["threads"] as const,
@@ -86,6 +87,7 @@ export const queryKeys = {
     detail: (id: string) => ["threads", "detail", id] as const,
     context: (id: string) => ["threads", "context", id] as const,
     git: (id: string) => ["threads", "git", id] as const,
+    prs: (id: string) => ["threads", "prs", id] as const,
   },
   models: {
     all: ["models"] as const,

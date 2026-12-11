@@ -51,6 +51,8 @@ export interface SubagentTaskCardProps {
   selected?: boolean
   /** Small trailing control after the duration (e.g. Resume on a failed task). */
   action?: React.ReactNode
+  /** Optional inline badge after the role/meta (e.g. clickable PR pill `capy#137`). */
+  metaTrailing?: React.ReactNode
   /** Nested child rows (subagents this one launched). */
   children?: React.ReactNode
   onClick?: () => void
@@ -224,6 +226,7 @@ export function SubagentTaskCard({
   interrupted = false,
   selected = false,
   action,
+  metaTrailing,
   children,
   onClick,
   className,
@@ -257,6 +260,16 @@ export function SubagentTaskCard({
           {meta.length > 0 && (
             <span className="shrink-0 text-[12px] leading-[18px] text-muted-foreground-3">
               {meta.join(" · ")}
+            </span>
+          )}
+          {metaTrailing && (
+            <span className="inline-flex shrink-0 items-center gap-1 leading-[18px]">
+              {meta.length > 0 && (
+                <span aria-hidden="true" className="text-[12px] text-muted-foreground-3">
+                  ·
+                </span>
+              )}
+              {metaTrailing}
             </span>
           )}
         </span>

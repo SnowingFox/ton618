@@ -36,6 +36,7 @@ import {
   useFleetSummary,
   useNodes,
   usePlatform,
+  useProjectPRs,
   useProjects,
   useProviders,
   useQuotas,
@@ -54,6 +55,7 @@ import {
   isAdminPrincipal,
   type ExecutionTarget,
   type Project,
+  type PullRequestInfo,
   type Thread,
   type ThemeMode,
 } from "@ton618/core";
@@ -95,6 +97,8 @@ import { sanitizeBranchName } from "../git/branch-picker-model";
 import { DeleteWorktreeDialog } from "../git/delete-worktree-dialog";
 import { ProjectHoverCard } from "../projects/project-hover-card";
 import { usePinnedProjects } from "../projects/project-ui";
+import { PullRequestBadge } from "../git/pr-badge";
+import { findPRForBranch } from "../git/pr-refs";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import {
   computeProjectMove,
@@ -313,6 +317,8 @@ interface SidebarBranchSectionProps {
   onRemoveWorktree?: (worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
   /** The project's main checkout; a thread "worktree" equal to it is not removable. */
   projectCwd?: string | null;
+  /** Pull Request matching this branch, if any. */
+  branchPr?: PullRequestInfo;
 }
 
 /** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
@@ -327,6 +333,7 @@ function SidebarBranchSection({
   onNewThreadOnBranch,
   onRemoveWorktree,
   projectCwd,
+  branchPr,
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const name = branch.branch ?? "";
@@ -390,6 +397,14 @@ function SidebarBranchSection({
             />
           </span>
         </button>
+
+        {branchPr && (
+          <PullRequestBadge
+            pr={branchPr}
+            compact
+            className="text-[10.5px] transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0"
+          />
+        )}
 
         {/* Smooth hover actions: quick + new thread on branch, and Trash for linked worktrees */}
         <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:opacity-100">
@@ -491,6 +506,18 @@ function SidebarProjectGroupSection({
 }: SidebarProjectGroupSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const hasFeatureBranch = React.useMemo(
+    () =>
+      group.branches.some((b) => {
+        const name = (b.branch ?? "").trim().toLowerCase();
+        return Boolean(name) && name !== "main" && name !== "master" && name !== "head";
+      }),
+    [group.branches],
+  );
+  const projectPRsQuery = useProjectPRs(group.project?.id, {
+    enabled: Boolean(group.project?.id && !collapsed && hasFeatureBranch),
+  });
+  const projectPRs = projectPRsQuery.data?.pullRequests;
 
   let collapsedStatusGlyph: React.ReactNode = null;
   if (group.needsYouCount > 0) {
@@ -695,6 +722,7 @@ function SidebarProjectGroupSection({
                     : undefined
                 }
                 projectCwd={group.project?.cwd}
+                branchPr={findPRForBranch(projectPRs, branch.branch ?? undefined)}
               />
             ),
           )}

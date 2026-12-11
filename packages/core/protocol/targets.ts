@@ -257,6 +257,38 @@ export interface GitHubStatus {
   error?: string;
 }
 
+export type PullRequestState = "open" | "draft" | "merged" | "closed";
+
+export interface PullRequestInfo {
+  number: number;
+  repo?: string;
+  fullRepo?: string;
+  title?: string;
+  url: string;
+  state: PullRequestState;
+  isDraft?: boolean;
+  headBranch?: string;
+  baseBranch?: string;
+  reviewDecision?: string;
+  additions?: number;
+  deletions?: number;
+  updatedAt?: string;
+}
+
+export interface ProjectPullRequestsResponse {
+  projectId: string;
+  repo?: string;
+  pullRequests: PullRequestInfo[];
+}
+
+export interface ThreadPullRequestsResponse {
+  threadId: string;
+  branch?: string;
+  repo?: string;
+  branchPr?: PullRequestInfo;
+  pullRequests: PullRequestInfo[];
+}
+
 export type GitFileStatus =
   | "added"
   | "modified"

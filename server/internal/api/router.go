@@ -87,9 +87,12 @@ type Server struct {
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
 	// W14: platform GitHub App + GitHub sign-in; flow state lives in kv (or flowState).
-	github     *githubapp.Platform
-	kv         kv.Store
-	flowState  *kv.Memory
+	github    *githubapp.Platform
+	kv        kv.Store
+	flowState *kv.Memory
+
+	prCacheMu sync.RWMutex
+	prCache   map[string]prCacheEntry
 	connectors *connectors.Manager
 }
 
@@ -159,6 +162,7 @@ func NewServer(deps Dependencies) *Server {
 		workspaceID:  db.DefaultWorkspaceID,
 		userID:       db.DefaultUserID,
 		ctxCache:     make(map[string]contextCacheEntry),
+		prCache:      make(map[string]prCacheEntry),
 		connectors:   deps.Connectors,
 		auth:         deps.Auth,
 		telemetry:    deps.Telemetry,
@@ -450,6 +454,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects/{id}", s.handleGetProject)
 		api.Get("/projects/{id}/overview", s.handleGetProjectOverview)
 		api.Get("/projects/{id}/file", s.handleGetProjectFile)
+		api.Get("/projects/{id}/prs", s.handleListProjectPRs)
 		api.Patch("/projects/{id}", s.handleUpdateProject)
 		api.Delete("/projects/{id}", s.handleDeleteProject)
 
@@ -483,6 +488,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
 		api.Get("/threads/{id}/image", s.handleGetThreadImage)
 		api.Get("/threads/{id}/git", s.handleGetThreadGit)
+		api.Get("/threads/{id}/prs", s.handleGetThreadPRs)
 		api.Post("/threads/{id}/worktree", s.handleSetThreadWorktree)
 		api.Patch("/threads/{id}", s.handleUpdateThread)
 		api.Delete("/threads/{id}", s.handleDeleteThread)

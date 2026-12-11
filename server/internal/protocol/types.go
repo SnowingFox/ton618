@@ -882,6 +882,49 @@ type GitHubStatus struct {
 	Error         string `json:"error,omitempty"`
 }
 
+// PullRequestState is the normalized lifecycle state of a GitHub Pull Request.
+type PullRequestState string
+
+const (
+	PullRequestOpen   PullRequestState = "open"
+	PullRequestDraft  PullRequestState = "draft"
+	PullRequestMerged PullRequestState = "merged"
+	PullRequestClosed PullRequestState = "closed"
+)
+
+// PullRequestInfo describes a GitHub Pull Request associated with a repo or branch.
+type PullRequestInfo struct {
+	Number         int              `json:"number"`
+	Repo           string           `json:"repo,omitempty"`
+	FullRepo       string           `json:"fullRepo,omitempty"`
+	Title          string           `json:"title,omitempty"`
+	URL            string           `json:"url"`
+	State          PullRequestState `json:"state"`
+	IsDraft        bool             `json:"isDraft,omitempty"`
+	HeadBranch     string           `json:"headBranch,omitempty"`
+	BaseBranch     string           `json:"baseBranch,omitempty"`
+	ReviewDecision string           `json:"reviewDecision,omitempty"`
+	Additions      int              `json:"additions,omitempty"`
+	Deletions      int              `json:"deletions,omitempty"`
+	UpdatedAt      string           `json:"updatedAt,omitempty"`
+}
+
+// ProjectPullRequestsResponse lists recent GitHub Pull Requests for a project repository.
+type ProjectPullRequestsResponse struct {
+	ProjectID    string            `json:"projectId"`
+	Repo         string            `json:"repo,omitempty"`
+	PullRequests []PullRequestInfo `json:"pullRequests"`
+}
+
+// ThreadPullRequestsResponse returns the PR matching a thread's branch plus recent repo PRs.
+type ThreadPullRequestsResponse struct {
+	ThreadID     string            `json:"threadId"`
+	Branch       string            `json:"branch,omitempty"`
+	Repo         string            `json:"repo,omitempty"`
+	BranchPR     *PullRequestInfo  `json:"branchPr,omitempty"`
+	PullRequests []PullRequestInfo `json:"pullRequests"`
+}
+
 // GitFileStatus matches @ton618/core/protocol GitFileStatus.
 type GitFileStatus string
 

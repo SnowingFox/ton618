@@ -89,12 +89,14 @@ import type {
   Project,
   ProjectFileContent,
   ProjectOverview,
+  ProjectPullRequestsResponse,
   SSHConfigHost,
   SkillEntry,
   TargetFileEntry,
   Thread,
   ThreadDetail,
   ThreadGitInfo,
+  ThreadPullRequestsResponse,
   ThreadWorktreeResult,
   TurnAttachment,
   TurnRecord,
@@ -513,6 +515,44 @@ export function useThreadGit(
     queryKey: queryKeys.threads.git(threadId ?? ""),
     queryFn: ({ signal }) => api.getThreadGit(threadId!, signal),
     enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}
+
+export function useThreadPRs(
+  threadId: string | undefined,
+  options?: QueryOptionOverrides<
+    ThreadPullRequestsResponse,
+    ReturnType<typeof queryKeys.threads.prs>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    ...options,
+    queryKey: queryKeys.threads.prs(threadId ?? ""),
+    queryFn: ({ signal }) => api.getThreadPRs(threadId!, false, signal),
+    enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}
+
+export function useProjectPRs(
+  projectId: string | undefined,
+  options?: QueryOptionOverrides<
+    ProjectPullRequestsResponse,
+    ReturnType<typeof queryKeys.projects.prs>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 60_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    ...options,
+    queryKey: queryKeys.projects.prs(projectId ?? ""),
+    queryFn: ({ signal }) => api.listProjectPRs(projectId!, false, signal),
+    enabled: combineEnabled(Boolean(projectId), options?.enabled),
   });
 }
 

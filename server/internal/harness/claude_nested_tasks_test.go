@@ -169,6 +169,60 @@ func TestClaudeNestedSubagentCreatesChildTask(t *testing.T) {
 	}
 }
 
+// Three-level nesting: parent subagent -> child subagent -> grandchild subagent.
+// Each level links to its direct parent via ParentTaskID and receives its own steps cleanly.
+func TestClaudeMultiLevelNestedSubagents(t *testing.T) {
+	events := runClaudeFrames(t, harness.Callbacks{},
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_l1", "name": "Agent", "input": map[string]any{
+				"description": "Reproduce reconnect race", "prompt": "Reproduce it", "run_in_background": true}},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "toolu_l1", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_l2", "name": "Agent", "input": map[string]any{
+				"description": "Bisect listener order", "prompt": "Bisect", "run_in_background": true}},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "toolu_l2", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_l3", "name": "Agent", "input": map[string]any{
+				"description": "Capture failing trace", "prompt": "Trace", "run_in_background": true}},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "toolu_l3", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "toolu_bash_l3", "name": "Bash", "input": map[string]any{"command": "go test -race ./..."}},
+		}}},
+		map[string]any{"type": "user", "parent_tool_use_id": "toolu_l3", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_bash_l3", "content": "PASS"},
+		}}},
+	)
+
+	tasks := map[string]*protocol.BackgroundTask{}
+	l3SawBash := false
+	for _, ev := range events {
+		if ev.Type == "tool_call_started" && ev.CallID == "toolu_bash_l3" {
+			t.Fatalf("grandchild step leaked into main transcript: %+v", ev)
+		}
+		if ev.Type == "task_started" && ev.Task != nil {
+			tasks[ev.TaskID] = ev.Task
+		}
+		if ev.Type == "task_updated" && ev.TaskID == "toolu_l3" && ev.Step != nil && ev.Step.CallID == "toolu_bash_l3" {
+			l3SawBash = true
+		}
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 nested subagent tasks, got %v", keys(tasks))
+	}
+	if tasks["toolu_l1"].ParentTaskID != "" {
+		t.Fatalf("l1 should have no parent, got %q", tasks["toolu_l1"].ParentTaskID)
+	}
+	if tasks["toolu_l2"].ParentTaskID != "toolu_l1" {
+		t.Fatalf("l2 parent should be toolu_l1, got %q", tasks["toolu_l2"].ParentTaskID)
+	}
+	if tasks["toolu_l3"].ParentTaskID != "toolu_l2" {
+		t.Fatalf("l3 parent should be toolu_l2, got %q", tasks["toolu_l3"].ParentTaskID)
+	}
+	if !l3SawBash {
+		t.Fatal("grandchild's Bash step was not routed to toolu_l3")
+	}
+}
+
 func keys(m map[string]*protocol.BackgroundTask) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
