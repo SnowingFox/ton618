@@ -89,6 +89,20 @@ type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*proto
 // GatewayRelayURLResolver resolves a server gateway relay URL when running Magpie on remote SSH/Docker targets.
 type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.TargetKind) string
 
+// PeerProxy forwards turn inspection and control calls for threads that are still draining
+// in an older hot-reloaded server process so restarts never interrupt active turns.
+type PeerProxy interface {
+	ActiveTurnID(threadID string) string
+	SteerTurn(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error)
+	CancelSteer(ctx context.Context, threadID, steerID string) error
+	CancelTurn(ctx context.Context, threadID string) error
+	DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error
+	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
+	StopTask(ctx context.Context, threadID, taskID string) error
+	AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error)
+	GetContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error)
+}
+
 // StartTurnInput holds user-supplied parameters for launching a turn on an existing thread.
 type StartTurnInput struct {
 	Message        string
@@ -142,7 +156,9 @@ type Coordinator struct {
 	serverAPIURL   string
 	fleetProvider  FleetSnapshotProvider
 	relayResolver  GatewayRelayURLResolver
+	onTurnStarted  func(threadID, turnID string)
 	onTurnFinished func(threadID string)
+	peers          PeerProxy
 	tonProbe       tonCLIProbe
 	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 
@@ -186,11 +202,33 @@ func (c *Coordinator) SetGatewayRelay(resolver GatewayRelayURLResolver) {
 	c.cfgMu.Unlock()
 }
 
+// SetOnTurnStarted registers a callback invoked whenever a turn starts and registers its turnID.
+func (c *Coordinator) SetOnTurnStarted(fn func(threadID, turnID string)) {
+	c.cfgMu.Lock()
+	c.onTurnStarted = fn
+	c.cfgMu.Unlock()
+}
+
 // SetOnTurnFinished registers a callback invoked whenever a turn finishes (used to invalidate context caches).
 func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Lock()
 	c.onTurnFinished = fn
 	c.cfgMu.Unlock()
+}
+
+// SetPeerProxy installs a draining-peer proxy used after hot reload to keep routing controls
+// for threads still finishing in previous server generations.
+func (c *Coordinator) SetPeerProxy(p PeerProxy) {
+	c.cfgMu.Lock()
+	c.peers = p
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) peerProxy() PeerProxy {
+	c.cfgMu.RLock()
+	p := c.peers
+	c.cfgMu.RUnlock()
+	return p
 }
 
 // SetTitleGenerator overrides the async thread title generator (primarily for deterministic unit tests).
@@ -246,11 +284,71 @@ func (c *Coordinator) Registry() *harness.Registry {
 // ActiveTurnID implements realtime.ClientActions.
 func (c *Coordinator) ActiveTurnID(threadID string) string {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
 	if m, ok := c.active[threadID]; ok {
-		return m.turnID
+		turnID := m.turnID
+		c.mu.RUnlock()
+		return turnID
+	}
+	c.mu.RUnlock()
+	if p := c.peerProxy(); p != nil {
+		return p.ActiveTurnID(threadID)
 	}
 	return ""
+}
+
+// ActiveCount returns the number of turns currently running inside this coordinator process.
+func (c *Coordinator) ActiveCount() int {
+	c.mu.RLock()
+	n := len(c.active)
+	c.mu.RUnlock()
+	return n
+}
+
+// ActiveTurns returns a snapshot map of threadID -> turnID for all turns running in this process.
+func (c *Coordinator) ActiveTurns() map[string]string {
+	c.mu.RLock()
+	out := make(map[string]string, len(c.active))
+	for tid, m := range c.active {
+		if m != nil && m.turnID != "" {
+			out[tid] = m.turnID
+		} else {
+			out[tid] = "launching"
+		}
+	}
+	c.mu.RUnlock()
+	return out
+}
+
+// WaitAllIdle blocks until every turn running in this coordinator finishes naturally or ctx expires.
+func (c *Coordinator) WaitAllIdle(ctx context.Context) error {
+	for {
+		c.mu.RLock()
+		var doneCh chan struct{}
+		for _, m := range c.active {
+			if m != nil && m.done != nil {
+				doneCh = m.done
+				break
+			}
+		}
+		c.mu.RUnlock()
+		if doneCh == nil {
+			return nil
+		}
+		select {
+		case <-doneCh:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// GetPeerContextUsage queries live context usage from a draining peer if threadID is owned by one.
+func (c *Coordinator) GetPeerContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error) {
+	p := c.peerProxy()
+	if p == nil || p.ActiveTurnID(threadID) == "" {
+		return nil, ErrNoActiveTurn
+	}
+	return p.GetContextUsage(ctx, threadID)
 }
 
 // IsTurnActive reports whether threadID currently has an in-flight turn.
@@ -320,6 +418,10 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return protocol.TurnRecord{}, err
+	}
+
+	if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+		return protocol.TurnRecord{}, ErrTurnAlreadyActive
 	}
 
 	// Reserve the single active-turn slot atomically before touching external processes.
@@ -437,6 +539,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	placeholder.turnID = turnRecord.ID
 	placeholder.normalizer = norm
 	c.mu.Unlock()
+	c.cfgMu.RLock()
+	onStart := c.onTurnStarted
+	c.cfgMu.RUnlock()
+	if onStart != nil {
+		onStart(thread.ID, turnRecord.ID)
+	}
 
 	fastMode := thread.FastMode
 	planMode := thread.PlanMode
@@ -805,6 +913,9 @@ func (c *Coordinator) liveTurn(ctx context.Context, threadID string) (*managedTu
 func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
 	_, active := c.liveTurn(ctx, threadID)
 	if active == nil {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return true
+		}
 		return false
 	}
 	if _, ok := active.(harness.SteerableTurn); !ok {
@@ -1091,6 +1202,9 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 	}
 	c.mu.RUnlock()
 	if !ok {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return p.CancelTurn(ctx, threadID)
+		}
 		return c.reconcileStuckThread(ctx, threadID)
 	}
 	// If background subagents or shells are running, interrupt only the main turn so
@@ -1249,6 +1363,8 @@ func (c *Coordinator) StopTask(ctx context.Context, threadID, taskID string) err
 			})
 			return err
 		}
+	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+		return p.StopTask(ctx, threadID, taskID)
 	}
 
 	// No active turn: update any persisted running task block directly and emit task_completed.
@@ -1335,6 +1451,9 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	}
 	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return p.SteerTurn(ctx, threadID, trimmed, attachments)
+		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
 
@@ -1399,6 +1518,9 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 	}
 	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return p.CancelSteer(ctx, threadID, steerID)
+		}
 		return ErrNoActiveTurn
 	}
 	steerable, ok := active.(harness.SteerableTurn)
@@ -1423,6 +1545,9 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 // optionally restores files on disk via harness checkpoints, prepares the harness session to resume/fork at
 // the preceding turn, emits `thread_rewound`, and returns the rewound turn's userMessage for composer prefill.
 func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, restoreFiles bool) (protocol.RewindTurnResult, error) {
+	if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+		return protocol.RewindTurnResult{}, ErrTurnAlreadyActive
+	}
 	// Atomically reserve the per-thread active slot so concurrent StartTurn / RewindTurn calls
 	// cannot race with harness rewind RPCs or RewindTurnsFrom.
 	rewindCtx, cancelRewind := context.WithCancel(ctx)
@@ -1622,6 +1747,10 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
 				answer = strings.TrimSpace(ans)
 			}
+		}
+	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+		if ans, err := p.AskBtw(btwCtx, threadID, question); err == nil && strings.TrimSpace(ans.Answer) != "" {
+			return ans, nil
 		}
 	}
 
@@ -1840,7 +1969,7 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 
 // DecideApproval resolves a pending tool approval request, waking the blocked harness callback
 // which synchronously emits `approval_resolved` and restores thread status before resuming.
-func (c *Coordinator) DecideApproval(_ context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
+func (c *Coordinator) DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
 	switch decision {
 	case protocol.ApprovalDecisionApprove, protocol.ApprovalDecisionApproveForSession, protocol.ApprovalDecisionDeny:
 	default:
@@ -1848,18 +1977,28 @@ func (c *Coordinator) DecideApproval(_ context.Context, threadID, approvalID str
 	}
 
 	_, _, err := c.interactions.ResolveApproval(threadID, approvalID, decision)
+	if err != nil {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return p.DecideApproval(ctx, threadID, approvalID, decision)
+		}
+	}
 	return err
 }
 
 // AnswerQuestion resolves a pending multi-question prompt, waking the blocked harness callback
 // which synchronously emits `question_answered` and restores thread status before resuming.
 func (c *Coordinator) AnswerQuestion(
-	_ context.Context,
+	ctx context.Context,
 	threadID, questionID string,
 	answers protocol.QuestionAnswers,
 	skipped bool,
 ) error {
 	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)
+	if err != nil {
+		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			return p.AnswerQuestion(ctx, threadID, questionID, answers, skipped)
+		}
+	}
 	return err
 }
 

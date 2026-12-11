@@ -1,10 +1,11 @@
-.PHONY: help install db-up db-down server daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down
+.PHONY: help install db-up db-down server reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down
 
 help:
 	@echo "ton618 targets:"
 	@echo "  make install      Install JS/TS dependencies via Bun and tidy Go modules"
 	@echo "  make db-up        Start PostgreSQL 17 via Docker Compose"
-	@echo "  make server       Run Go ton618-server locally (:8618)"
+	@echo "  make server       Build and run Go ton618-server locally (:8618, supports hot reload)"
+	@echo "  make reload       Atomically rebuild ton618-server and hot-reload without interrupting turns"
 	@echo "  make daemon       Run Go ton618-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
 	@echo "  make dev-desktop  Run Electron Desktop app"
@@ -25,8 +26,18 @@ db-up:
 db-down:
 	docker compose down
 
-server:
-	cd server && go run ./cmd/ton618-server
+server: build-server
+	cd server && ./bin/ton618-server
+
+reload: build-server
+	@ADDR="$${TON618_ADDR:-127.0.0.1:8618}"; \
+	if curl -sf "http://$$ADDR/api/health" >/dev/null 2>&1; then \
+		echo "Hot-reloading ton618-server on http://$$ADDR (active turns will keep draining)..."; \
+		curl -sfS -X POST "http://$$ADDR/api/server/reload"; echo ""; \
+	else \
+		echo "No running ton618-server on http://$$ADDR; starting fresh..."; \
+		cd server && ./bin/ton618-server; \
+	fi
 
 daemon:
 	cd server && go run ./cmd/ton618-daemon --server ws://127.0.0.1:8618/ws/nodes
@@ -39,7 +50,7 @@ dev-desktop:
 
 build-server:
 	mkdir -p server/bin
-	cd server && go build -o bin/ton618-server ./cmd/ton618-server && go build -o bin/ton618-daemon ./cmd/ton618-daemon
+	cd server && go build -o bin/ton618-server.new ./cmd/ton618-server && mv bin/ton618-server.new bin/ton618-server && go build -o bin/ton618-daemon.new ./cmd/ton618-daemon && mv bin/ton618-daemon.new bin/ton618-daemon
 
 build-cli:
 	bun run build:cli
