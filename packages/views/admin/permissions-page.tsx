@@ -775,7 +775,7 @@ export function AdminPermissionsPage(): React.JSX.Element {
         loading={grantsQuery.isLoading}
         error={grantsQuery.error}
         skeletonRows={4}
-        empty="No grants. Without one, machines can't use connector credentials."
+        empty="No explicit grants. Connected GitHub accounts default to workspace read+write on repo:* until narrowed by a grant."
         minWidth={820}
       />
 
