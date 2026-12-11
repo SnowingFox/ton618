@@ -377,6 +377,7 @@ export function isSteeredTurnResponse(
 
 export interface EditTurnInput {
   message: string;
+  attachments?: TurnAttachment[];
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;

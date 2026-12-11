@@ -90,6 +90,9 @@ func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string,
 		}
 		applyAgentLaunchLocked(task, toolName, input)
 		t.activeTasks[callID] = task
+		if info.Kind == protocol.BackgroundTaskMonitor || boolField(input, "run_in_background", "runInBackground") {
+			t.bgTasks[callID] = true
+		}
 		t.taskAliasToCanon[callID] = callID
 		snapshot := cloneBackgroundTask(task)
 		t.stateMu.Unlock()
@@ -132,6 +135,9 @@ func (t *claudeActiveTurn) ensureTaskFromToolWithParent(callID, toolName string,
 	if info.Kind != "" && existing.Kind == "" {
 		existing.Kind = info.Kind
 		changed = true
+	}
+	if info.Kind == protocol.BackgroundTaskMonitor || boolField(input, "run_in_background", "runInBackground") {
+		t.bgTasks[callID] = true
 	}
 	if applyAgentLaunchLocked(existing, toolName, input) {
 		changed = true
@@ -208,6 +214,7 @@ func (t *claudeActiveTurn) handleTaskToolResult(
 
 	var orphanToClose string
 	if stillBG && !isError {
+		t.bgTasks[taskID] = true
 		if bgTaskID != "" {
 			orphanToClose = t.bindNativeTaskAliasLocked(bgTaskID, taskID)
 		}
@@ -242,9 +249,24 @@ func (t *claudeActiveTurn) handleTaskToolResult(
 
 	finalStatus := protocol.BackgroundTaskCompleted
 	errText := ""
+	summaryText := summarizeTaskOutput(outputText)
 	if isError {
-		finalStatus = protocol.BackgroundTaskError
-		errText = outputText
+		// When the user stopped/interrupted the turn, Claude aborts in-flight foreground
+		// Agent calls with a synthetic "The user doesn't want to proceed with this tool use"
+		// error. Treat that as a clean stop rather than turning the card red with an error.
+		interruptedAbort := t.cancelled.Load() || t.mainInterrupted.Load() || isUserInterruptedToolError(outputText)
+		if interruptedAbort {
+			alreadyStopped := task != nil && task.Status == protocol.BackgroundTaskStopped
+			finalStatus = protocol.BackgroundTaskStopped
+			summaryText = ""
+			if alreadyStopped {
+				t.stateMu.Unlock()
+				return
+			}
+		} else {
+			finalStatus = protocol.BackgroundTaskError
+			errText = outputText
+		}
 	}
 	completedAt := nowRFC3339()
 	if task != nil {
@@ -261,11 +283,21 @@ func (t *claudeActiveTurn) handleTaskToolResult(
 		TaskID:      taskID,
 		CallID:      callID,
 		Status:      string(finalStatus),
-		Summary:     summarizeTaskOutput(outputText),
-		Output:      outputText,
+		Summary:     summaryText,
+		Output:      func() string { if finalStatus == protocol.BackgroundTaskStopped && isError { return "" }; return outputText }(),
 		Error:       errText,
 		CompletedAt: completedAt,
 	})
+}
+
+func isUserInterruptedToolError(outputText string) bool {
+	low := strings.ToLower(strings.TrimSpace(outputText))
+	if low == "" {
+		return false
+	}
+	return strings.Contains(low, "the user doesn't want to proceed with this tool use") ||
+		strings.Contains(low, "request interrupted by user") ||
+		strings.Contains(low, "interrupted by the user")
 }
 
 func parseBackgroundTaskOutputHint(kind protocol.BackgroundTaskKind, outputText string) (bool, string) {
@@ -1150,6 +1182,9 @@ func (t *claudeActiveTurn) upsertSystemTaskStart(
 		StartedAt:    now,
 	}
 	t.activeTasks[canonID] = task
+	if callID == "" || kind == protocol.BackgroundTaskMonitor || kind == protocol.BackgroundTaskShell {
+		t.bgTasks[canonID] = true
+	}
 	t.taskAliasToCanon[canonID] = canonID
 	if rawTaskID != "" {
 		t.taskAliasToCanon[rawTaskID] = canonID

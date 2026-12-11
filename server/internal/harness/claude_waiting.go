@@ -21,6 +21,18 @@ func (t *claudeActiveTurn) countActiveBackgroundTasksLocked() int {
 	return n
 }
 
+// countActiveTrueBackgroundTasksLocked counts open tasks confirmed to run asynchronously
+// in the background (excluding foreground Agent calls that abort if the main turn stops).
+func (t *claudeActiveTurn) countActiveTrueBackgroundTasksLocked() int {
+	n := 0
+	for id, task := range t.activeTasks {
+		if t.bgTasks[id] && t.isWaitedOnTaskLocked(task) {
+			n++
+		}
+	}
+	return n
+}
+
 func (t *claudeActiveTurn) emitTurnWaiting(n int) {
 	t.cb.emit(protocol.StreamEvent{Type: "turn_waiting", TurnID: t.req.TurnID, WaitingOn: &n})
 }

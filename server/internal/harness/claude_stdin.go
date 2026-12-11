@@ -177,8 +177,13 @@ func (t *claudeActiveTurn) SteerWithOptions(ctx context.Context, input SteerInpu
 			_ = json.Unmarshal(raw, &resp)
 			if resp.Cancelled {
 				t.stateMu.Lock()
-				if cur, ok := t.pendingSteers[prev.steerID]; ok && !cur.consumed && !cur.cancelled {
+				// Note: Claude emits `command_lifecycle` state="cancelled" for our own
+				// cancel_async_message before (or racing with) control_response, which sets
+				// cur.cancelled=true. Merge whenever it wasn't consumed, user-cancelled, or
+				// already merged so earlier steers + images are never silently dropped.
+				if cur, ok := t.pendingSteers[prev.steerID]; ok && !cur.consumed && !cur.userCancelled && !cur.merged {
 					cur.cancelled = true
+					cur.merged = true
 					mergedText = joinSteerTexts(cur.text, input.Text)
 					combinedAtt := make([]protocol.TurnAttachment, 0, len(cur.attachments)+len(input.Attachments))
 					combinedAtt = append(combinedAtt, cur.attachments...)
@@ -248,6 +253,10 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 	if steerID == "" {
 		return ErrSteerNotFound
 	}
+	// Serialize with SteerWithOptions so user cancel and steer coalescing never race.
+	t.steerMu.Lock()
+	defer t.steerMu.Unlock()
+
 	t.stateMu.Lock()
 	if canonical, aliased := t.steerAlias[steerID]; aliased {
 		steerID = canonical
@@ -262,6 +271,7 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 		return ErrSteerAlreadyDelivered
 	}
 	if st.cancelled {
+		st.userCancelled = true
 		t.stateMu.Unlock()
 		return nil
 	}
@@ -295,6 +305,10 @@ func (t *claudeActiveTurn) CancelSteer(ctx context.Context, steerID string) erro
 	t.stateMu.Lock()
 	if st2, ok2 := t.pendingSteers[steerID]; ok2 {
 		st2.cancelled = true
+		st2.userCancelled = true
+	}
+	if t.lastPendingSteerID == steerID {
+		t.lastPendingSteerID = ""
 	}
 	shouldClose := t.sawResult && !t.hasPendingSteerLocked() && !t.hasActiveBackgroundTasksLocked()
 	t.stateMu.Unlock()

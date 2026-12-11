@@ -185,6 +185,10 @@ func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 					reqID, _ := frame["request_id"].(string)
 					reqMap, _ := frame["request"].(map[string]any)
 					if reqMap["subtype"] == "cancel_async_message" {
+						// Mirror real Claude Code: emit command_lifecycle(cancelled) BEFORE control_response.
+						if msgUUID, _ := reqMap["message_uuid"].(string); msgUUID != "" {
+							writeJSON(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": msgUUID, "state": "cancelled"})
+						}
 						writeJSON(stdout, map[string]any{
 							"type": "control_response",
 							"response": map[string]any{
@@ -199,7 +203,7 @@ func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 					userFrames = append(userFrames, frame)
 					count := len(userFrames)
 					stdinMu.Unlock()
-					if count == 2 {
+					if count == 3 {
 						uid, _ := frame["uuid"].(string)
 						writeJSON(stdout, map[string]any{"type": "command_lifecycle", "command_uuid": uid, "state": "started"})
 						writeJSON(stdout, map[string]any{"type": "result", "subtype": "success", "is_error": false})
@@ -233,11 +237,19 @@ func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 	<-readyForSteers
 
 	st := active.(harness.SteerableTurn)
+	png1 := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "s1", Text: "first point"}); err != nil {
 		t.Fatalf("steer 1: %v", err)
 	}
-	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "s2", Text: "second point"}); err != nil {
+	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{
+		SteerID:     "s2",
+		Text:        "second point",
+		Attachments: []protocol.TurnAttachment{{ID: "img-1", Kind: "image", Name: "shot.png", MimeType: "image/png", DataURL: png1}},
+	}); err != nil {
 		t.Fatalf("steer 2: %v", err)
+	}
+	if _, err := st.SteerWithOptions(context.Background(), harness.SteerInput{SteerID: "s3", Text: "third point"}); err != nil {
+		t.Fatalf("steer 3: %v", err)
 	}
 
 	select {
@@ -253,10 +265,102 @@ func TestClaudeSteerCoalescesPendingMessages(t *testing.T) {
 		t.Fatalf("expected 1 merged turn_steered event, got %d: %+v", len(steeredEvents), steeredEvents)
 	}
 	ev := steeredEvents[0]
-	if ev.SteerText != "first point\n\nsecond point" {
+	if ev.SteerText != "first point\n\nsecond point\n\nthird point" {
 		t.Fatalf("unexpected merged text: %q", ev.SteerText)
 	}
-	if len(ev.MergedSteerIDs) != 2 || ev.MergedSteerIDs[0] != "s1" || ev.MergedSteerIDs[1] != "s2" {
-		t.Fatalf("expected mergedSteerIds=[s1 s2], got %v", ev.MergedSteerIDs)
+	if len(ev.Attachments) != 1 || ev.Attachments[0].ID != "img-1" {
+		t.Fatalf("expected merged image attachment preserved across 3 steers, got %+v", ev.Attachments)
+	}
+	if len(ev.MergedSteerIDs) != 3 || ev.MergedSteerIDs[0] != "s1" || ev.MergedSteerIDs[1] != "s2" || ev.MergedSteerIDs[2] != "s3" {
+		t.Fatalf("expected mergedSteerIds=[s1 s2 s3], got %v", ev.MergedSteerIDs)
+	}
+}
+
+// Stopping a turn that only has FOREGROUND subagents (run_in_background: false) must not use
+// InterruptMain (which leaves the CLI to emit error_during_execution); InterruptMain returns
+// keptAlive=false so CancelTurn cancels cleanly. And any user-abort tool_result error from
+// Claude ("The user doesn't want to proceed with this tool use") maps to stopped, never error.
+func TestClaudeStopForegroundSubagentsCancelsCleanlyWithoutError(t *testing.T) {
+	subagentStarted := make(chan struct{}, 1)
+	releaseExit := make(chan struct{})
+
+	mock := &mockExecTarget{
+		handler: func(ctx context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			for i := 0; i < 2 && sc.Scan(); i++ {
+			}
+			// Foreground Agent call (run_in_background: false)
+			writeJSON(stdout, map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_use", "id": "call_fg", "name": "Agent", "input": map[string]any{
+					"description": "Explore server", "prompt": "Explore", "run_in_background": false}},
+			}}})
+			select {
+			case <-ctx.Done():
+			case <-releaseExit:
+			}
+			// Emit Claude's abort tool_result just before exiting
+			writeJSON(stdout, map[string]any{"type": "user", "message": map[string]any{"content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "call_fg", "is_error": true,
+					"content": "The user doesn't want to proceed with this tool use. The tool use was rejected."},
+			}}})
+			writeJSON(stdout, map[string]any{
+				"type": "result", "subtype": "error_during_execution", "is_error": true,
+				"errors": []string{"[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"},
+			})
+			return nil
+		},
+	}
+
+	var mu sync.Mutex
+	var events []protocol.StreamEvent
+	cb := harness.Callbacks{
+		OnEvent: func(ev protocol.StreamEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "task_started" && ev.TaskID == "call_fg" {
+				select {
+				case subagentStarted <- struct{}{}:
+				default:
+				}
+			}
+		},
+	}
+
+	active, err := harness.NewClaudeRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
+		ThreadID: "thr-fg-stop", TurnID: "turn-fg", Prompt: "explore",
+	}, cb)
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-subagentStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for foreground subagent start")
+	}
+
+	interruptible := active.(harness.InterruptibleTurn)
+	keptAlive, err := interruptible.InterruptMain(context.Background())
+	if err != nil {
+		t.Fatalf("InterruptMain error: %v", err)
+	}
+	if keptAlive {
+		t.Fatal("InterruptMain must return keptAlive=false when only foreground subagents are running")
+	}
+	_ = active.Cancel(context.Background())
+	close(releaseExit)
+
+	out, err := active.Wait()
+	if err != nil || out == nil || !out.Cancelled {
+		t.Fatalf("expected clean Cancelled outcome, got out=%+v err=%v", out, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, ev := range events {
+		if ev.Type == "task_completed" && ev.TaskID == "call_fg" && ev.Status == string(protocol.BackgroundTaskError) {
+			t.Fatalf("aborted foreground subagent must be stopped, not error: %+v", ev)
+		}
 	}
 }
