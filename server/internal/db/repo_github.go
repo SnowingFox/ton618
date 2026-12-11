@@ -286,6 +286,10 @@ type SessionRow struct {
 	LastSeenAt        time.Time
 	ExpiresAt         time.Time
 	RevokedAt         *time.Time
+	// IsMock marks a developer mock sign-in session (sessions.is_mock). UserIsMock is the
+	// session user's users.is_mock (read only).
+	IsMock     bool
+	UserIsMock bool
 }
 
 // CreateSession stores a session (TokenHash is sha256 of the cookie/token value).
@@ -307,9 +311,9 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 	}
 	now := time.Now().UTC()
 	_, err := d.pool.Exec(ctx, `
-		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
-	`, s.ID, s.SID, s.UserID, s.WorkspaceID, s.ActiveWorkspaceID, s.ClientKind, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC())
+		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at, is_mock)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11)
+	`, s.ID, s.SID, s.UserID, s.WorkspaceID, s.ActiveWorkspaceID, s.ClientKind, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC(), s.IsMock)
 	if err != nil {
 		return SessionRow{}, fmt.Errorf("create session: %w", err)
 	}
@@ -322,12 +326,15 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (SessionRow, error) {
 	var s SessionRow
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, COALESCE(NULLIF(sid, ''), id), user_id, workspace_id, COALESCE(active_workspace_id, workspace_id),
-			client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
-		FROM sessions WHERE token_hash = $1
+		SELECT s.id, COALESCE(NULLIF(s.sid, ''), s.id), s.user_id, s.workspace_id, COALESCE(s.active_workspace_id, s.workspace_id),
+			s.client_kind, s.token_hash, s.user_agent, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at,
+			s.is_mock, COALESCE(u.is_mock, FALSE)
+		FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1
 	`, tokenHash).Scan(
 		&s.ID, &s.SID, &s.UserID, &s.WorkspaceID, &s.ActiveWorkspaceID,
 		&s.ClientKind, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt,
+		&s.IsMock, &s.UserIsMock,
 	)
 	if err != nil {
 		return SessionRow{}, mapNotFound(err)

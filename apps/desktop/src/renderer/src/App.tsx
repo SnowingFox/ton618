@@ -7,6 +7,7 @@ import {
   AppearanceSync,
   AuthGate,
   CommandPalette,
+  DevTool,
   RouteErrorBoundary,
   SectionErrorBoundary,
   SilentErrorBoundary,
@@ -175,6 +176,15 @@ export function App(): React.JSX.Element {
               </Ton618Shell>
             </AuthGate>
           </AppErrorBoundary>
+          {/* Developer devtool: Vite dev builds and dev-auth servers only; outside AuthGate */}
+          <SilentErrorBoundary>
+            <DevTool
+              kind="desktop"
+              viteDev={window.ton618Desktop?.runtimeConfig?.isPackaged === false}
+              build={platform.appVersion}
+              apiBaseUrl={platform.apiBaseUrl}
+            />
+          </SilentErrorBoundary>
         </DesktopNavigationProvider>
       </MemoryRouter>
       <Toaster position="bottom-right" />

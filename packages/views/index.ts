@@ -37,6 +37,7 @@ export { ProjectMonogram } from "./projects/project-ui";
 export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
 export { AuthGate, isUnauthorized } from "./settings/auth-gate";
+export { DevTool, MockSessionMarker, MockSignInPanel, type DevToolProps } from "./devtool";
 export { SignInPage } from "./settings/signin-page";
 export { CliAuthPage } from "./settings/cli-auth-page";
 export { OnboardingPage } from "./onboarding/onboarding-page";

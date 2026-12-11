@@ -100,6 +100,9 @@ type Server struct {
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
 	larkRegOnce   sync.Once
+
+	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
+	devAuth bool
 }
 
 type cachedDiscoveryEntry struct {
@@ -185,6 +188,7 @@ func NewServer(deps Dependencies) *Server {
 		grantStore:   deps.GrantStore,
 		envs:         deps.Envs,
 		machines:     deps.Machines,
+		devAuth:      deps.Config.DevAuthEnabled(),
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -576,6 +580,10 @@ func (s *Server) Router() http.Handler {
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
+		if s.devAuth {
+			s.mountDevAuthRoutes(api)
+		}
 
 		// Auth & API keys (W4)
 		api.Get("/auth/whoami", s.handleWhoAmI)

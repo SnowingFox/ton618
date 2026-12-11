@@ -49,7 +49,12 @@ var publicAPIPaths = map[string]bool{
 // A principal already in the request context (tests, an outer middleware) is kept.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] {
+		// Developer mock sign-in does not exist unless enabled (and never on the machine listener).
+		if isDevAPIPath(r.URL.Path) && (!s.devAuth || auth.OnUntrustedListener(r)) {
+			writeError(w, http.StatusNotFound, "not_found", "endpoint not found")
+			return
+		}
+		if r.Method == http.MethodOptions || publicAPIPaths[r.URL.Path] || (s.devAuth && devAuthPublicPaths[r.URL.Path]) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -72,6 +77,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			s.auditDenied(r, p, "no credentials")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link ton618-server prints at startup (the ton CLI reads ~/.ton618/local-secret)")
 			return
+		}
+		if p.IsMock {
+			w.Header().Set(MockSessionHeader, "1")
 		}
 		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
@@ -146,6 +154,9 @@ func fromBrowser(r *http.Request) bool {
 		return true
 	}
 	if _, err := r.Cookie(auth.LocalSecretCookie); err == nil {
+		return true
+	}
+	if _, err := r.Cookie(auth.MockSessionCookie); err == nil {
 		return true
 	}
 	_, err := r.Cookie(auth.SessionCookie)
