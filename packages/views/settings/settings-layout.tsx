@@ -5,6 +5,7 @@ import {
   ArrowDownCircle,
   ArrowLeft,
   BarChart3,
+  Blocks,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -31,8 +32,10 @@ import { ConnectorsSettings } from "./connectors/connectors-settings";
 import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
-import { GitHubAppCallback, GitHubSettings } from "./github-settings";
+import { GitHubAppCallback } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
+import { GitHubIntegrationPage } from "./integrations/github-integration-page";
+import { IntegrationsPage } from "./integrations/integrations-page";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
@@ -50,6 +53,7 @@ import { WorkspaceSettings } from "./workspace-settings";
 const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   general: SlidersHorizontal,
   workspace: Users,
+  integrations: Blocks,
   appearance: Palette,
   shortcuts: Keyboard,
   models: Sparkles,
@@ -75,6 +79,17 @@ function matchesQuery(entry: SettingsPageEntry, q: string): boolean {
       r.title.toLowerCase().includes(q) ||
       r.keywords.some((kw) => kw.toLowerCase().includes(q)),
   );
+}
+
+/** The page whose path is the longest prefix of pathname (sub-pages light up their parent). */
+export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
+  let best: SettingsPageEntry | undefined;
+  for (const page of SETTINGS_PAGES) {
+    if (pathname === page.path || pathname.startsWith(`${page.path}/`)) {
+      if (!best || page.path.length > best.path.length) best = page;
+    }
+  }
+  return best;
 }
 
 export function SettingsLayout(): React.JSX.Element {
@@ -115,9 +130,7 @@ export function SettingsLayout(): React.JSX.Element {
     nav.pathname.startsWith("/settings/billing");
   const compact = useMediaQuery(COMPACT_QUERY);
   const atIndex = /^\/settings\/?$/.test(nav.pathname);
-  const activePage = SETTINGS_PAGES.find(
-    (page) => nav.pathname === page.path || nav.pathname.startsWith(`${page.path}/`),
-  );
+  const activePage = activeSettingsPage(nav.pathname);
 
   const searchField = (
     <div
@@ -144,7 +157,7 @@ export function SettingsLayout(): React.JSX.Element {
     <SettingsNavList
       groups={matchingGroups}
       rows={q ? matchingRows : []}
-      activePath={compact ? undefined : nav.pathname}
+      activePath={compact ? undefined : activePage?.path}
       touch={compact}
       onPickRow={() => setSearch("")}
     />
@@ -161,14 +174,18 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="models" element={<ModelsSettings />} />
       <Route path="harnesses" element={<HarnessesSettings />} />
       <Route path="mcp" element={<McpSettings />} />
-      <Route path="connectors" element={<ConnectorsSettings />} />
+      <Route path="integrations" element={<IntegrationsPage />} />
+      <Route path="integrations/github" element={<GitHubIntegrationPage />} />
+      {/* The Lark connector lives under Integrations; its page is being redesigned separately. */}
+      <Route path="integrations/lark" element={<ConnectorsSettings />} />
+      <Route path="connectors" element={<Navigate to="/settings/integrations/lark" replace />} />
       <Route path="machines" element={<MachinesSettings />} />
       <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
       <Route path="git" element={<GitSettings />} />
       <Route path="api-keys" element={<ApiKeysSettings />} />
-      <Route path="github" element={<GitHubSettings />} />
+      <Route path="github" element={<GitHubSettingsRedirect />} />
       <Route path="github-app/callback" element={<GitHubAppCallback />} />
-      <Route path="github-app" element={<Navigate to="/settings/github" replace />} />
+      <Route path="github-app" element={<Navigate to="/settings/integrations/github" replace />} />
       <Route path="usage" element={<UsageSettings />} />
       <Route path="billing" element={<BillingSettings />} />
       <Route path="diagnostics" element={<DiagnosticsSettings />} />
@@ -274,6 +291,16 @@ export function SettingsLayout(): React.JSX.Element {
       </div>
     </div>
   );
+}
+
+/**
+ * Old /settings/github links (and a self-hosted app's setup URL, ?installed=1) land on the
+ * GitHub integration page with their query.
+ */
+function GitHubSettingsRedirect(): React.JSX.Element {
+  const nav = useNavigation();
+  const qs = nav.searchParams.toString();
+  return <Navigate to={`/settings/integrations/github${qs ? `?${qs}` : ""}`} replace />;
 }
 
 function SettingsNavList({

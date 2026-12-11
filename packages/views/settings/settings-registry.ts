@@ -57,6 +57,19 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
+    slug: "integrations",
+    path: "/settings/integrations",
+    group: "personal",
+    groupLabel: "Personal",
+    title: "Integrations",
+    description: "Connected accounts and workspaces: GitHub, Lark / Feishu, and MCP servers.",
+    rows: [
+      { title: "GitHub", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
+      { title: "Lark / Feishu", keywords: ["lark", "feishu", "飞书", "chat", "bot", "slack"] },
+      { title: "MCP servers", keywords: ["mcp", "tools", "servers"] },
+    ],
+  },
+  {
     slug: "appearance",
     path: "/settings/appearance",
     group: "personal",
@@ -127,7 +140,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   },
   {
     slug: "connectors",
-    path: "/settings/connectors",
+    path: "/settings/integrations/lark",
     group: "harnesses",
     groupLabel: "Harnesses & Models",
     title: "Connectors",
@@ -173,19 +186,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     rows: [
       { title: "Your API keys", keywords: ["api key", "token", "ton_sk", "secret", "revoke", "scope"] },
       { title: "Official API", keywords: ["gateway", "anthropic", "openai", "base url", "curl", "messages"] },
-    ],
-  },
-  {
-    slug: "github",
-    path: "/settings/github",
-    group: "system",
-    groupLabel: "System",
-    title: "GitHub",
-    description: "The ton618 GitHub App, your GitHub sign-in and the repositories agents may use.",
-    rows: [
-      { title: "ton618 GitHub App", keywords: ["github", "app", "manifest", "create", "install", "permissions"] },
-      { title: "Your GitHub account", keywords: ["sign in", "login", "oauth", "avatar"] },
-      { title: "Installations", keywords: ["repositories", "repos", "organization", "install", "access"] },
     ],
   },
   {

@@ -1,0 +1,79 @@
+import type { GitHubIntegrationInstallation, IntegrationStatus } from "@ton618/core";
+
+/** Pill copy for an integration status. */
+export function integrationStatusLabel(status: IntegrationStatus | undefined): string {
+  switch (status) {
+    case "connected":
+      return "Connected";
+    case "needs_reconnect":
+      return "Reconnect needed";
+    case "unavailable":
+      return "Unavailable";
+    default:
+      return "Not connected";
+  }
+}
+
+/** `?connected=1`, `?installed=1`, `?requested=1` or `?error=<code>` after returning from GitHub. */
+export type GitHubReturn =
+  | { kind: "connected"; installed: boolean }
+  | { kind: "requested" }
+  | { kind: "installed" }
+  | { kind: "error"; message: string }
+  | null;
+
+export function parseGitHubReturn(search: string | URLSearchParams): GitHubReturn {
+  const q = typeof search === "string" ? new URLSearchParams(search) : search;
+  const error = q.get("error");
+  if (error) return { kind: "error", message: gitHubErrorMessage(error) };
+  if (q.get("requested") === "1") return { kind: "requested" };
+  if (q.get("connected") === "1") return { kind: "connected", installed: q.get("installed") === "1" };
+  if (q.get("installed") === "1") return { kind: "installed" };
+  return null;
+}
+
+/** Error codes from /api/integrations/github/callback as sentences. */
+export function gitHubErrorMessage(code: string): string {
+  switch (code) {
+    case "invalid_state":
+      return "The GitHub link expired or was already used. Try again.";
+    case "github_access_denied":
+      return "GitHub authorization was cancelled.";
+    case "exchange_failed":
+      return "GitHub didn't accept the authorization. Try again.";
+    case "installation_not_visible":
+      return "That installation isn't visible to your GitHub account, so it wasn't linked.";
+    case "github_signin_required":
+      return "Connect your GitHub account first, then install the app.";
+    case "not_a_member":
+      return "You're no longer a member of this workspace.";
+    case "installations_failed":
+      return "GitHub didn't list your installations. Try Refresh.";
+    default:
+      return `GitHub couldn't be connected (${code.replace(/_/g, " ")}).`;
+  }
+}
+
+/** "All repositories" or "3 repositories". */
+export function installationReach(inst: GitHubIntegrationInstallation): string {
+  if (inst.repositorySelection === "all") return "All repositories";
+  const n = inst.repositoryCount;
+  return `${n} ${n === 1 ? "repository" : "repositories"}`;
+}
+
+/** Stable order: account login, then id (never by activity). */
+export function sortIntegrationInstallations(
+  list: readonly GitHubIntegrationInstallation[],
+): GitHubIntegrationInstallation[] {
+  return [...list].sort(
+    (a, b) => a.account.toLowerCase().localeCompare(b.account.toLowerCase()) || a.id - b.id,
+  );
+}
+
+/** Removes the GitHub return params from a search string (keeps everything else). */
+export function stripGitHubReturn(search: string): string {
+  const q = new URLSearchParams(search);
+  for (const k of ["connected", "installed", "requested", "error"]) q.delete(k);
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}

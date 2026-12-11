@@ -40,7 +40,35 @@ type Options struct {
 	// InstallSyncInterval bounds how often a repo lookup that finds no installation re-lists
 	// the app's installations (no webhooks locally). Default 30 s.
 	InstallSyncInterval time.Duration
+	// App is the deployment's own GitHub App (TON618_GITHUB_APP_*). When set it wins over the
+	// manifest-registered app in the database, which stays the self-host fallback.
+	App *StaticApp
 }
+
+// StaticApp is a GitHub App configured by the deployment (environment variables) instead of
+// registered through the manifest flow. One app serves every workspace, so an installation is
+// only linked to a workspace through a user who can see it on GitHub.
+type StaticApp struct {
+	AppID         int64
+	Slug          string
+	ClientID      string
+	ClientSecret  string
+	PrivateKeyPEM string
+	WebhookSecret string
+	// BaseURL is the browser-facing ton618 URL (TON618_PUBLIC_URL) the app's callback URL
+	// points at; empty = the request's origin.
+	BaseURL string
+}
+
+// Where the platform app comes from (AppInfo.Source).
+const (
+	SourceEnv      = "env"      // TON618_GITHUB_APP_*
+	SourceManifest = "manifest" // registered from ton618 (self-host)
+)
+
+// ErrEnvManaged refuses manifest registration and deletion while the deployment configures
+// its own app.
+var ErrEnvManaged = errors.New("the GitHub App is configured by the server environment (TON618_GITHUB_APP_*)")
 
 // Platform is the server's GitHub App.
 type Platform struct {
@@ -51,18 +79,22 @@ type Platform struct {
 	sink     telemetry.Sink
 	now      func() time.Time
 	syncGap  time.Duration
+	static   *StaticApp
 
 	mu         sync.Mutex
 	app        *loadedApp
 	instTokens map[string]Token
 	lastSync   map[string]time.Time
 	userLocks  map[string]*sync.Mutex
+	repos      repoCache
 }
 
 type loadedApp struct {
-	row          db.GitHubAppRow
-	key          *rsa.PrivateKey
-	clientSecret string
+	row           db.GitHubAppRow
+	key           *rsa.PrivateKey
+	clientSecret  string
+	webhookSecret string
+	source        string
 }
 
 // Token is a short-lived GitHub token. Value is the secret; never log it.
@@ -76,7 +108,7 @@ func New(opts Options) *Platform {
 	p := &Platform{
 		db: opts.DB, box: opts.Secrets, http: opts.HTTPClient, sink: opts.Telemetry, now: opts.Now,
 		api: strings.TrimRight(opts.APIBaseURL, "/"), web: strings.TrimRight(opts.WebBaseURL, "/"),
-		syncGap:    opts.InstallSyncInterval,
+		syncGap: opts.InstallSyncInterval, static: opts.App,
 		instTokens: map[string]Token{}, lastSync: map[string]time.Time{}, userLocks: map[string]*sync.Mutex{},
 	}
 	if p.http == nil {
@@ -121,9 +153,23 @@ type AppInfo struct {
 	// redirect_uri = BaseURL + OAuthCallbackPath).
 	BaseURL   string    `json:"baseUrl,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Source is env (TON618_GITHUB_APP_*) or manifest (registered from ton618, self-host).
+	Source string `json:"source"`
 }
 
 func (p *Platform) infoFrom(row db.GitHubAppRow) AppInfo {
+	info := p.rowInfo(row)
+	info.Source = SourceManifest
+	return info
+}
+
+func (p *Platform) infoFor(a *loadedApp) AppInfo {
+	info := p.rowInfo(a.row)
+	info.Source = a.source
+	return info
+}
+
+func (p *Platform) rowInfo(row db.GitHubAppRow) AppInfo {
 	settings := p.web + "/settings/apps/" + row.Slug
 	if strings.EqualFold(row.OwnerType, "Organization") {
 		settings = p.web + "/organizations/" + row.OwnerLogin + "/settings/apps/" + row.Slug
@@ -150,7 +196,19 @@ func (p *Platform) App(ctx context.Context) (AppInfo, error) {
 	if err != nil {
 		return AppInfo{}, err
 	}
-	return p.infoFrom(a.row), nil
+	return p.infoFor(a), nil
+}
+
+// EnvManaged reports whether the deployment configures the app (TON618_GITHUB_APP_*).
+func (p *Platform) EnvManaged() bool { return p.static != nil }
+
+// WebhookSecret returns the app's webhook secret ("" when none is configured).
+func (p *Platform) WebhookSecret(ctx context.Context) (string, error) {
+	a, err := p.loadApp(ctx)
+	if err != nil {
+		return "", err
+	}
+	return a.webhookSecret, nil
 }
 
 // Configured reports whether an app is registered.
@@ -167,6 +225,9 @@ func (p *Platform) loadApp(ctx context.Context) (*loadedApp, error) {
 	p.mu.Unlock()
 	if cached != nil {
 		return cached, nil
+	}
+	if p.static != nil {
+		return p.loadStatic()
 	}
 	if p.db == nil {
 		return nil, ErrNotConfigured
@@ -193,16 +254,67 @@ func (p *Platform) loadApp(ctx context.Context) (*loadedApp, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open github app client secret: %w", err)
 	}
-	a := &loadedApp{row: row, key: key, clientSecret: string(secret)}
+	a := &loadedApp{row: row, key: key, clientSecret: string(secret), source: SourceManifest}
+	if len(row.WebhookSecretEnc) > 0 {
+		if hook, err := p.box.Open(row.WebhookSecretEnc, appAAD("webhook_secret")); err == nil {
+			a.webhookSecret = string(hook)
+		}
+	}
 	p.mu.Lock()
 	p.app = a
 	p.mu.Unlock()
 	return a, nil
 }
 
+// loadStatic builds the environment-configured app. Its permissions are read from GitHub on
+// first use (appPermissions).
+func (p *Platform) loadStatic() (*loadedApp, error) {
+	st := p.static
+	key, err := ParsePrivateKey([]byte(st.PrivateKeyPEM))
+	if err != nil {
+		return nil, fmt.Errorf("TON618_GITHUB_APP_PRIVATE_KEY: %w", err)
+	}
+	a := &loadedApp{
+		row: db.GitHubAppRow{AppID: st.AppID, Slug: st.Slug, Name: st.Slug, ClientID: st.ClientID,
+			HTMLURL: p.web + "/apps/" + url.PathEscape(st.Slug), BaseURL: strings.TrimRight(st.BaseURL, "/")},
+		key: key, clientSecret: st.ClientSecret, webhookSecret: st.WebhookSecret, source: SourceEnv,
+	}
+	p.mu.Lock()
+	p.app = a
+	p.mu.Unlock()
+	return a, nil
+}
+
+// appPermissions returns the app's permissions. The environment-configured app learns them
+// from GET /app once; when GitHub can't be asked, read access to contents is assumed.
+func (p *Platform) appPermissions(ctx context.Context, a *loadedApp) map[string]string {
+	p.mu.Lock()
+	perms := a.row.Permissions
+	p.mu.Unlock()
+	if len(perms) > 0 || a.source != SourceEnv {
+		return perms
+	}
+	var app struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	jwt, err := SignAppJWT(a.key, a.row.ClientID, p.now())
+	if err == nil {
+		err = p.call(ctx, http.MethodGet, p.api+"/app", bearer(jwt), nil, &app)
+	}
+	if err != nil || len(app.Permissions) == 0 {
+		return map[string]string{"contents": "read", "metadata": "read"}
+	}
+	p.mu.Lock()
+	a.row.Permissions = app.Permissions
+	p.mu.Unlock()
+	return app.Permissions
+}
+
 func (p *Platform) forgetApp() {
 	p.mu.Lock()
-	p.app = nil
+	if p.static == nil {
+		p.app = nil
+	}
 	p.instTokens = map[string]Token{}
 	p.lastSync = map[string]time.Time{}
 	p.mu.Unlock()
@@ -231,6 +343,9 @@ type Conversion struct {
 // baseURL is the browser-facing ton618 URL the manifest pointed at (kept for the OAuth
 // redirect_uri, which must match the registered callback URL exactly).
 func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy, baseURL string) (AppInfo, error) {
+	if p.static != nil {
+		return AppInfo{}, ErrEnvManaged
+	}
 	code = strings.TrimSpace(code)
 	if code == "" || strings.ContainsAny(code, "/?#% ") {
 		return AppInfo{}, errors.New("invalid manifest code")
@@ -276,6 +391,9 @@ func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy, baseUR
 
 // Delete forgets the app locally (it stays registered on GitHub until deleted there).
 func (p *Platform) Delete(ctx context.Context) (AppInfo, error) {
+	if p.static != nil {
+		return AppInfo{}, ErrEnvManaged
+	}
 	info, err := p.App(ctx)
 	if err != nil {
 		return AppInfo{}, err
@@ -390,6 +508,17 @@ func (p *Platform) AppInstallations(ctx context.Context) ([]Installation, error)
 // installations GitHub no longer reports. installedBy maps installation id → user id
 // (optional).
 func (p *Platform) SyncInstallations(ctx context.Context, workspaceID string) ([]Installation, error) {
+	if p.static != nil {
+		// One app serves every workspace: never link another tenant's installations here. Only
+		// the installations this workspace already linked (through a user) are refreshed.
+		list, err := p.RefreshLinkedInstallations(ctx, workspaceID)
+		if err == nil {
+			p.mu.Lock()
+			p.lastSync[workspaceID] = p.now()
+			p.mu.Unlock()
+		}
+		return list, err
+	}
 	list, err := p.AppInstallations(ctx)
 	if err != nil {
 		return nil, err
@@ -427,7 +556,7 @@ func (p *Platform) storeInstallations(ctx context.Context, workspaceID string, l
 	}
 	for _, r := range rows {
 		if !seen[r.InstallationID] {
-			if err := p.db.DeleteGitHubInstallation(ctx, r.InstallationID); err != nil {
+			if _, err := p.db.DeleteGitHubInstallationForWorkspace(ctx, workspaceID, r.InstallationID); err != nil {
 				return err
 			}
 			if err := p.markAppAccount(ctx, workspaceID, r.AccountLogin, "needs_reconnect"); err != nil {
@@ -563,7 +692,7 @@ func (p *Platform) RepoToken(ctx context.Context, workspaceID, ownerRepo string,
 		if err != nil {
 			return Token{}, 0, err
 		}
-		perms = ReadPermissions(a.row.Permissions)
+		perms = ReadPermissions(p.appPermissions(ctx, a))
 	}
 	t, err := p.InstallationToken(ctx, in.InstallationID, []string{name}, perms)
 	return t, in.InstallationID, err
@@ -589,7 +718,10 @@ func (p *Platform) upsertAppAccount(ctx context.Context, workspaceID string, in 
 	}
 	scopes := []string{}
 	if a, err := p.loadApp(ctx); err == nil {
-		for k, v := range a.row.Permissions {
+		p.mu.Lock()
+		perms := a.row.Permissions
+		p.mu.Unlock()
+		for k, v := range perms {
 			scopes = append(scopes, k+":"+v)
 		}
 		sort.Strings(scopes)
