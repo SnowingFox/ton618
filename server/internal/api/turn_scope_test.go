@@ -16,26 +16,17 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// TestTurnTokenStaysInItsThread: the turn token of a thread on a cloud machine (what an agent in
-// the container holds as TON618_TOKEN) may start crew threads only on its own target, in its own
-// permission mode, may keep only its own machine awake, and can never decide approvals or change
-// thread settings.
+// TestTurnTokenStaysInItsThread: the turn token of a thread on a cloud sandbox (what an agent in
+// the container holds as TON618_TOKEN) may start crew threads only on its own runtime (a crew
+// thread on cloud gets a sandbox of its own), in its own permission mode, never writes machines,
+// and can never decide approvals or change thread settings.
 func TestTurnTokenStaysInItsThread(t *testing.T) {
 	svc := auth.NewService(newMemAuthStore(), kv.NewMemory(), config.Config{AuthMode: "local"}, auth.Options{})
 	srv, _ := newMachinesAPITestServerWithAuth(t, svc)
 	h := srv.Router()
 	ctx := context.Background()
 
-	mk := func(name string) lifecycle.MachineDetail {
-		rec := machinesDoJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"name": name, "size": "small", "start": false})
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("create machine: %d %s", rec.Code, rec.Body)
-		}
-		var m lifecycle.MachineDetail
-		_ = json.Unmarshal(rec.Body.Bytes(), &m)
-		t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), m.ID) })
-		return m
-	}
+	mk := func(name string) lifecycle.MachineDetail { return testSandbox(t, srv, name, "") }
 	own, other := mk("w12-own"), mk("w12-other")
 
 	thread := func(target, captain, mode string) protocol.Thread {
@@ -48,8 +39,11 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		return th
 	}
 	me := thread(own.TargetID, "", "default")
-	crew := thread(own.TargetID, me.ID, "default")
+	crew := thread(db.DefaultLocalTargetID, me.ID, "default")
 	stranger := thread(db.DefaultLocalTargetID, "", "default")
+	if err := srv.db.SetMachineThread(ctx, own.ID, me.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	tok, err := svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, me.ID, "tu-w12", "", "", 0)
 	if err != nil {
@@ -74,10 +68,12 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		want               int
 	}{
 		{"crew thread on another target", "POST", "/api/threads", map[string]any{"targetId": db.DefaultLocalTargetID, "title": "x"}, 403},
-		{"crew thread on another machine", "POST", "/api/threads", map[string]any{"machineId": other.ID, "title": "x"}, 403},
-		{"crew thread escalating to bypass", "POST", "/api/threads", map[string]any{"machineId": own.ID, "permissionMode": "bypassPermissions"}, 403},
-		{"crew thread for another captain", "POST", "/api/threads", map[string]any{"machineId": own.ID, "captainId": stranger.ID}, 403},
-		{"captain thread", "POST", "/api/threads", map[string]any{"machineId": own.ID, "isCaptain": true}, 403},
+		{"crew thread on another machine by id", "POST", "/api/threads", map[string]any{"machineId": other.ID, "title": "x"}, 400},
+		{"crew thread on another sandbox's target", "POST", "/api/threads", map[string]any{"targetId": other.TargetID, "title": "x"}, 400},
+		{"crew thread escalating to bypass", "POST", "/api/threads", map[string]any{"runOn": "cloud", "permissionMode": "bypassPermissions"}, 403},
+		{"crew thread for another captain", "POST", "/api/threads", map[string]any{"runOn": "cloud", "captainId": stranger.ID}, 403},
+		{"captain thread", "POST", "/api/threads", map[string]any{"runOn": "cloud", "isCaptain": true}, 403},
+		{"keep own machine awake", "POST", "/api/machines/" + own.ID + "/keep-awake", map[string]any{"hours": 1}, 403},
 		{"keep another machine awake", "POST", "/api/machines/" + other.ID + "/keep-awake", map[string]any{"hours": 1}, 403},
 		{"wake own machine", "POST", "/api/machines/" + own.ID + "/wake", map[string]any{}, 403},
 		{"delete own machine", "DELETE", "/api/machines/" + own.ID, nil, 403},
@@ -97,28 +93,28 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		}
 	}
 
-	// Allowed: a crew thread on its own machine (mode and captain pinned), keeping its own
-	// machine awake, reading the fleet.
-	rec := call("POST", "/api/threads", map[string]any{"machineId": own.ID, "title": "subtask"})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("crew thread on own machine: %d %s", rec.Code, rec.Body)
-	}
-	var sub protocol.Thread
-	_ = json.Unmarshal(rec.Body.Bytes(), &sub)
-	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), sub.ID) })
-	if sub.TargetID != own.TargetID || sub.CaptainID != me.ID || sub.PermissionMode != "default" {
-		t.Fatalf("crew thread %+v: want target %s captain %s mode default", sub, own.TargetID, me.ID)
-	}
-	if rec := call("POST", "/api/threads", map[string]any{"targetId": own.TargetID, "permissionMode": "default"}); rec.Code != http.StatusCreated {
-		t.Fatalf("crew thread on own target: %d %s", rec.Code, rec.Body)
-	} else {
+	// Allowed: a crew thread on cloud (its own sandbox; mode and captain pinned), also when it
+	// asks for its own target, and reading the fleet.
+	crewSandbox := func(name string, rec *httptest.ResponseRecorder) protocol.Thread {
+		t.Helper()
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
 		var th protocol.Thread
 		_ = json.Unmarshal(rec.Body.Bytes(), &th)
 		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
+		m, err := srv.db.GetMachineByThread(ctx, th.ID)
+		if err != nil {
+			t.Fatalf("%s: crew thread has no sandbox: %v", name, err)
+		}
+		t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), m.ID) })
+		if th.TargetID != m.TargetID || th.TargetID == own.TargetID || th.CaptainID != me.ID {
+			t.Fatalf("%s: crew thread %+v: want its own sandbox %s (not %s), captain %s", name, th, m.TargetID, own.TargetID, me.ID)
+		}
+		return th
 	}
-	if rec := call("POST", "/api/machines/"+own.ID+"/keep-awake", map[string]any{"hours": 1}); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
-		t.Fatalf("keep own machine awake: %d %s", rec.Code, rec.Body)
-	}
+	crewSandbox("crew thread on cloud", call("POST", "/api/threads", map[string]any{"runOn": "cloud", "title": "subtask"}))
+	crewSandbox("crew thread on own target", call("POST", "/api/threads", map[string]any{"targetId": own.TargetID, "title": "on own target"}))
 	for _, path := range []string{"/api/fleet/summary", "/api/machines", "/api/machines/" + own.ID, "/api/targets", "/api/threads/" + stranger.ID} {
 		if rec := call("GET", path, nil); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
 			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
@@ -140,8 +136,8 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		t.Fatalf("DELETE /api/issues by turn token must be 403, got %d %s", rec.Code, rec.Body)
 	}
 
-	// Bot turn token may spawn crew on its owner-configured CrewMachineID / CrewTargetID,
-	// while still blocked from unconfigured machines.
+	// A bot whose crew runs on cloud (CrewMachineID) gives every crew thread its own sandbox; it
+	// is still refused another thread's sandbox.
 	third := mk("w12-third")
 	bot, err := srv.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:    db.DefaultWorkspaceID,
@@ -187,12 +183,18 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 	var botCrew protocol.Thread
 	_ = json.Unmarshal(botCrewRec.Body.Bytes(), &botCrew)
 	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), botCrew.ID) })
-	if botCrew.TargetID != other.TargetID || botCrew.CaptainID != bot.ID || botCrew.Harness != protocol.HarnessCodex || botCrew.Effort != protocol.EffortMedium {
+	crewBox, err := srv.db.GetMachineByThread(ctx, botCrew.ID)
+	if err != nil {
+		t.Fatalf("bot crew thread has no sandbox: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), crewBox.ID) })
+	if botCrew.TargetID != crewBox.TargetID || botCrew.TargetID == other.TargetID || botCrew.CaptainID != bot.ID ||
+		botCrew.Harness != protocol.HarnessCodex || botCrew.Effort != protocol.EffortMedium {
 		t.Fatalf("unexpected inherited bot crew thread: %+v", botCrew)
 	}
 
-	// Unconfigured third machine is still refused.
-	if rec := botCall("POST", "/api/threads", map[string]any{"machineId": third.ID, "title": "blocked"}); rec.Code != http.StatusForbidden {
-		t.Fatalf("bot spawning on unconfigured machine must be 403, got %d %s", rec.Code, rec.Body)
+	// Another thread's sandbox is still refused.
+	if rec := botCall("POST", "/api/threads", map[string]any{"targetId": third.TargetID, "title": "blocked"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bot spawning on another sandbox must be 400, got %d %s", rec.Code, rec.Body)
 	}
 }

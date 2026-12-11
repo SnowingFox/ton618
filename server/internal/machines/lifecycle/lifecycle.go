@@ -26,7 +26,7 @@ const (
 
 const defaultWorkspaceID = "default"
 
-// CreateInput is POST /api/machines.
+// CreateInput creates a machine (a thread's sandbox: handleCreateThread / runOn cloud).
 type CreateInput struct {
 	WorkspaceID   string
 	OwnerUserID   string
@@ -35,7 +35,9 @@ type CreateInput struct {
 	EnvironmentID string
 	Size          string
 	Provider      string
-	Start         bool
+	// ThreadID binds the sandbox to the one thread it runs (per-thread sandboxes).
+	ThreadID string
+	Start    bool
 }
 
 // Create validates the size and provider, inserts the machine with its daemon node and
@@ -84,6 +86,7 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	}
 	m := machines.Machine{
 		ID: id, WorkspaceID: ws, OwnerUserID: in.OwnerUserID, ProjectID: strings.TrimSpace(in.ProjectID),
+		ThreadID:      strings.TrimSpace(in.ThreadID),
 		EnvironmentID: strings.TrimSpace(in.EnvironmentID), NodeID: machines.NodeIDFor(id), Name: name,
 		Provider: provID, Size: size.ID, State: machines.StateProvisioning, DesiredState: machines.StateReady,
 		LastActiveAt: now, CreatedAt: now, UpdatedAt: now,

@@ -15,7 +15,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/node"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -96,6 +95,20 @@ func newMachinesAPITestServerWithAuth(t *testing.T, authn auth.Authenticator) (*
 	return srv, ctrl
 }
 
+// testSandbox creates a sleeping machine through the controller (there is no POST
+// /api/machines: sandboxes are created with their thread). threadID "" leaves it unbound.
+func testSandbox(t *testing.T, srv *Server, name, threadID string) lifecycle.MachineDetail {
+	t.Helper()
+	d, err := srv.machines.Create(context.Background(), lifecycle.CreateInput{
+		WorkspaceID: srv.workspaceID, OwnerUserID: srv.userID, Name: name, Size: "small", ThreadID: threadID,
+	})
+	if err != nil {
+		t.Fatalf("create sandbox %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), d.ID) })
+	return d
+}
+
 func machinesDoJSON(t *testing.T, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	var buf bytes.Buffer
@@ -127,17 +140,11 @@ func TestMachinesAPIRoutes(t *testing.T) {
 		}
 	}
 
-	// Create without starting: the machine is asleep until its first wake.
-	rec = doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"name": "api-test", "size": "small", "start": false})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
-	}
-	var created lifecycle.MachineDetail
-	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	// A sandbox is created asleep until its first wake.
+	created := testSandbox(t, srv, "api-test", "")
 	if created.ID == "" || created.TargetID == "" {
 		t.Fatalf("create returned %+v", created)
 	}
-	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), created.ID) })
 
 	if rec = doJSON(t, h, http.MethodGet, "/api/machines/"+created.ID, nil); rec.Code != http.StatusOK {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
@@ -148,8 +155,20 @@ func TestMachinesAPIRoutes(t *testing.T) {
 	if rec = doJSON(t, h, http.MethodPatch, "/api/machines/"+created.ID, map[string]any{"name": "renamed"}); rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("renamed")) {
 		t.Fatalf("patch: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec = doJSON(t, h, http.MethodPost, "/api/machines/"+created.ID+"/keep-awake", map[string]any{"hours": 9}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("keep-awake 9h should be 400, got %d", rec.Code)
+	// The overview is read-only: no standalone create, sleep, keep-awake, checkpoint, restore
+	// or delete (a sandbox is deleted by archiving its thread).
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodPost, "/api/machines"},
+		{http.MethodPost, "/api/machines/" + created.ID + "/sleep"},
+		{http.MethodPost, "/api/machines/" + created.ID + "/keep-awake"},
+		{http.MethodDelete, "/api/machines/" + created.ID + "/keep-awake"},
+		{http.MethodPost, "/api/machines/" + created.ID + "/checkpoint"},
+		{http.MethodPost, "/api/machines/" + created.ID + "/restore"},
+		{http.MethodDelete, "/api/machines/" + created.ID},
+	} {
+		if rec = doJSON(t, h, rt.method, rt.path, map[string]any{}); rec.Code != http.StatusMethodNotAllowed && rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s must be gone, got %d %s", rt.method, rt.path, rec.Code, rec.Body.String())
+		}
 	}
 	if rec = doJSON(t, h, http.MethodGet, "/api/machines/"+created.ID+"/events", nil); rec.Code != http.StatusOK {
 		t.Fatalf("events: %d %s", rec.Code, rec.Body.String())
@@ -160,7 +179,7 @@ func TestMachinesAPIRoutes(t *testing.T) {
 	if rec = doJSON(t, h, http.MethodGet, "/api/machines/does-not-exist", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown machine should be 404, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec = doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"size": "galactic"}); rec.Code != http.StatusBadRequest {
+	if rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"runOn": "cloud", "machineSize": "galactic"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad size should be 400, got %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -172,19 +191,13 @@ func TestMachinesAPIRoutes(t *testing.T) {
 		t.Fatalf("branches on asleep machine: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Threads can be created on a machine by id; they bind to its target.
-	rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"machineId": created.ID, "title": "on a machine"})
-	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
-		t.Fatalf("thread on machine: %d %s", rec.Code, rec.Body.String())
+	// A new thread never runs on an existing machine (by id or by its target).
+	if rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"machineId": created.ID, "title": "on a machine"}); rec.Code != http.StatusBadRequest ||
+		!bytes.Contains(rec.Body.Bytes(), []byte("machineId is no longer supported")) {
+		t.Fatalf("machineId on create must be 400 validation_error, got %d %s", rec.Code, rec.Body.String())
 	}
-	var th protocol.Thread
-	_ = json.Unmarshal(rec.Body.Bytes(), &th)
-	if th.TargetID != created.TargetID {
-		t.Fatalf("thread target %q, want %q", th.TargetID, created.TargetID)
-	}
-	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
-	if rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"machineId": created.ID, "targetId": "local-target"}); rec.Code != http.StatusBadRequest {
-		t.Fatalf("mismatched targetId should be 400, got %d", rec.Code)
+	if rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"targetId": created.TargetID, "title": "on its target"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a sandbox target on create must be 400, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -195,8 +208,8 @@ func TestMachinesAPIDisabled(t *testing.T) {
 	if rec := doJSON(t, h, http.MethodGet, "/api/machines", nil); rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
 		t.Fatalf("list when disabled: %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{}); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("create when disabled: %d", rec.Code)
+	if rec := doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"runOn": "cloud"}); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("cloud thread when disabled: %d %s", rec.Code, rec.Body.String())
 	}
 	rec := doJSON(t, h, http.MethodGet, "/api/machines/config", nil)
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"enabled":false`)) {
