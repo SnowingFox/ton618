@@ -969,6 +969,71 @@ func TestCoordinatorEditTurnAndSteer(t *testing.T) {
 	}
 }
 
+func TestCoordinatorEditTurnReusesStoredImagesWithoutReupload(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-img-edit"] = protocol.Thread{
+		ID:          "thr-img-edit",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Image edit",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+
+	var mu sync.Mutex
+	var seenReqs []harness.TurnRequest
+	runner := &fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			mu.Lock()
+			seenReqs = append(seenReqs, req)
+			mu.Unlock()
+			return &harness.TurnOutcome{SessionID: "sess-img-1"}, nil
+		},
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(runner)
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+	// Minimal valid 1x1 PNG data URL
+	png1 := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	sz68 := int64(68)
+	t1, err := coord.StartTurn(context.Background(), "thr-img-edit", turn.StartTurnInput{
+		Message: "original prompt",
+		Attachments: []protocol.TurnAttachment{
+			{ID: "img-a", Kind: "image", Name: "a.png", MimeType: "image/png", DataURL: png1, Size: &sz68},
+			{ID: "img-b", Kind: "image", Name: "b.png", MimeType: "image/png", DataURL: png1, Size: &sz68},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-img-edit")
+
+	// Edit turn sending ONLY a lightweight stub (no DataURL) for img-a, dropping img-b, and adding img-c.
+	t1Edited, err := coord.EditTurn(context.Background(), "thr-img-edit", t1.ID, "edited prompt", turn.StartTurnInput{
+		AttachmentsProvided: true,
+		Attachments: []protocol.TurnAttachment{
+			{ID: "img-a", Kind: "image", Name: "a.png", MimeType: "image/png"}, // DataURL omitted — hydrated from stored turn
+			{ID: "img-c", Kind: "image", Name: "c.png", MimeType: "image/png", DataURL: png1, Size: &sz68},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EditTurn with stubs: %v", err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-img-edit")
+
+	if len(t1Edited.Attachments) != 2 || t1Edited.Attachments[0].ID != "img-a" || t1Edited.Attachments[0].DataURL != png1 || t1Edited.Attachments[1].ID != "img-c" {
+		t.Fatalf("expected hydrated img-a + new img-c on edited turn, got %+v", t1Edited.Attachments)
+	}
+	mu.Lock()
+	editedReq := seenReqs[len(seenReqs)-1]
+	mu.Unlock()
+	if len(editedReq.Attachments) != 2 || editedReq.Attachments[0].DataURL != png1 {
+		t.Fatalf("expected harness TurnRequest to receive hydrated image DataURL, got %+v", editedReq.Attachments)
+	}
+}
+
 type steerCapturingRunner struct {
 	inner   harness.Runner
 	onSteer func(string)

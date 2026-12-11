@@ -83,6 +83,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		emittedToolCalls:  make(map[string]bool),
 		toolMeta:          make(map[string]*claudeToolMeta),
 		activeTasks:       make(map[string]*protocol.BackgroundTask),
+		bgTasks:           make(map[string]bool),
 		taskAliasToCanon:  make(map[string]string),
 		canonToNativeTask: make(map[string]string),
 		subBlocks:         make(map[string]map[int]*claudeBlockState),
@@ -238,13 +239,15 @@ type claudeToolMeta struct {
 }
 
 type claudePendingSteer struct {
-	steerID     string
-	mergedIDs   []string
-	text        string
-	attachments []protocol.TurnAttachment
-	consumed    bool
-	cancelled   bool
-	completed   bool
+	steerID       string
+	mergedIDs     []string
+	text          string
+	attachments   []protocol.TurnAttachment
+	consumed      bool
+	cancelled     bool
+	userCancelled bool
+	merged        bool
+	completed     bool
 }
 
 type claudeCtrlReply struct {
@@ -279,6 +282,10 @@ type claudeActiveTurn struct {
 	emittedToolCalls  map[string]bool
 	toolMeta          map[string]*claudeToolMeta
 	activeTasks       map[string]*protocol.BackgroundTask
+	// bgTasks marks canonical task IDs confirmed to run asynchronously in the background
+	// (run_in_background: true, Monitor, async tool_result, or system/resumed tasks).
+	// Foreground Agent calls are synchronous tool calls that abort when the main turn stops.
+	bgTasks           map[string]bool
 	taskAliasToCanon  map[string]string
 	canonToNativeTask map[string]string
 	subBlocks         map[string]map[int]*claudeBlockState
@@ -339,17 +346,19 @@ func (t *claudeActiveTurn) Cancel(_ context.Context) error {
 	return t.proc.Cancel()
 }
 
-// InterruptMain sends Claude Code's `interrupt` control_request when background subagents or
-// shells are still running so stopping the main turn does not kill them. Returns keptAlive=false
-// when no background tasks are active (caller falls back to full Cancel).
+// InterruptMain sends Claude Code's `interrupt` control_request when true background subagents or
+// shells are still running while the main turn is active, so stopping the main turn does not kill
+// them. Returns keptAlive=false when only foreground tasks are running or when the main agent is
+// already idle-waiting on background tasks (second Stop), so the caller falls back to full Cancel.
 func (t *claudeActiveTurn) InterruptMain(ctx context.Context) (bool, error) {
 	if t.cancelled.Load() || t.inputClosed.Load() {
 		return false, nil
 	}
 	t.stateMu.Lock()
-	activeCount := t.countActiveBackgroundTasksLocked()
+	activeCount := t.countActiveTrueBackgroundTasksLocked()
+	alreadyIdleWaiting := t.sawResult && t.waitingOn > 0
 	t.stateMu.Unlock()
-	if activeCount == 0 {
+	if activeCount == 0 || alreadyIdleWaiting {
 		return false, nil
 	}
 
@@ -357,9 +366,9 @@ func (t *claudeActiveTurn) InterruptMain(ctx context.Context) (bool, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := t.sendControlRequest(callCtx, map[string]any{"subtype": "interrupt"}); err != nil {
-		// Still keep background tasks alive if stdin remains open and tasks are running.
+		// Still keep background tasks alive if stdin remains open and true background tasks are running.
 		t.stateMu.Lock()
-		stillActive := t.countActiveBackgroundTasksLocked()
+		stillActive := t.countActiveTrueBackgroundTasksLocked()
 		t.stateMu.Unlock()
 		if stillActive == 0 || t.inputClosed.Load() {
 			t.mainInterrupted.Store(false)
@@ -368,7 +377,7 @@ func (t *claudeActiveTurn) InterruptMain(ctx context.Context) (bool, error) {
 		activeCount = stillActive
 	}
 	t.stateMu.Lock()
-	n := t.countActiveBackgroundTasksLocked()
+	n := t.countActiveTrueBackgroundTasksLocked()
 	if n > 0 {
 		t.waitingOn = n
 	}

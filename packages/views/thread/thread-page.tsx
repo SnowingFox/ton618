@@ -867,25 +867,33 @@ function ThreadPageContent(): React.JSX.Element {
     [updateQueued],
   );
 
-  const handleSteer = (text: string, meta?: ComposerSubmitMeta) => {
+  const handleSteer = (
+    text: string,
+    meta?: ComposerSubmitMeta,
+    options?: { fromComposer?: boolean; attachments?: TurnAttachment[] },
+  ) => {
     if (!threadId) return;
     const targetThreadId = threadId;
     const trimmed = text.trim();
+    const fromComposer = options?.fromComposer ?? true;
     const composer = useComposerStore.getState();
-    const threadAttachments = (
-      composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS
-    ).filter((a) => a.kind !== "skill");
+    const baseAttachments = fromComposer
+      ? (composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS).filter(
+          (a) => a.kind !== "skill",
+        )
+      : (options?.attachments ?? []);
     const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
       id: `skill:${sk.name}`,
       kind: "skill",
       name: sk.name,
       path: sk.path,
     }));
-    const combinedAttachments = [...threadAttachments, ...skillAttachments];
+    const combinedAttachments = [...baseAttachments, ...skillAttachments];
     const steerAttachments =
       combinedAttachments.length > 0 ? combinedAttachments : undefined;
     if (!trimmed && !steerAttachments) return;
     if (
+      fromComposer &&
       trimmed &&
       questionRouting.answerAsOther &&
       questionRouting.submitText(trimmed)
@@ -893,8 +901,10 @@ function ThreadPageContent(): React.JSX.Element {
       clearDraft(targetThreadId);
       return;
     }
-    clearDraft(targetThreadId);
-    if (steerAttachments) clearAttachments(targetThreadId);
+    if (fromComposer) {
+      clearDraft(targetThreadId);
+      if (steerAttachments) clearAttachments(targetThreadId);
+    }
 
     // If messages are already held locally waiting for a draining turn to settle,
     // append here so all pending messages merge into ONE combined turn.
@@ -1245,8 +1255,8 @@ function ThreadPageContent(): React.JSX.Element {
     });
 
   // Never cancel/kill the running turn or its subagents when clicking ↑:
-  // merge & flush locally-queued rows, or merge multiple server-queued steers into one.
-  const handleSendNowQueued = (item: QueuedSteer) => {
+  // merge & flush locally-queued rows, or cleanly cancel-then-remerge multiple server-queued steers.
+  const handleSendNowQueued = async (item: QueuedSteer) => {
     if (!threadId) return;
     if (item.localOnly) {
       flushLocalQueued(threadId, { manual: true });
@@ -1256,21 +1266,32 @@ function ThreadPageContent(): React.JSX.Element {
       (q) => !q.localOnly && q.acknowledgedAt === undefined && q.status === "queued" && q.steerId,
     );
     if (queuedOnServer.length > 1) {
+      for (const q of queuedOnServer) updateQueued(q.id, { busy: true });
+      const results = await Promise.allSettled(
+        queuedOnServer.map((q) =>
+          cancelSteer.mutateAsync({ threadId, steerId: q.steerId! }),
+        ),
+      );
+      const alreadyDelivered = results.some(
+        (r) =>
+          r.status === "rejected" &&
+          (errorCode(r.reason) === "already_delivered" ||
+            errorCode(r.reason) === "steer_delivered"),
+      );
+      if (alreadyDelivered) {
+        for (const q of queuedOnServer) updateQueued(q.id, { busy: false });
+        toast.message("Already delivered to the agent");
+        return;
+      }
       const merged = mergeQueuedSteers(queuedOnServer);
-      for (const q of queuedOnServer) {
-        if (q.steerId) {
-          cancelSteer.mutate({ threadId, steerId: q.steerId });
-        }
-        dismissQueued(q.id);
-      }
-      if (merged.attachments && merged.attachments.length > 0) {
-        const existing = useComposerStore.getState().attachmentsByThread[threadId] ?? [];
-        useComposerStore.getState().setAttachments([...merged.attachments, ...existing], threadId);
-      }
-      handleSteer(merged.text);
+      for (const q of queuedOnServer) dismissQueued(q.id);
+      handleSteer(merged.text, undefined, {
+        fromComposer: false,
+        attachments: merged.attachments,
+      });
       return;
     }
-    toast.message("Queued — will steer at the next step without stopping subagents");
+    toast.message("Queued — will steer as soon as the current tool/subagent finishes");
   };
 
   const handleCancel = () => {

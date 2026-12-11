@@ -533,40 +533,42 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
 	var in struct {
-		Message        string                    `json:"message"`
-		Attachments    []protocol.TurnAttachment `json:"attachments"`
-		Harness        protocol.HarnessID        `json:"harness"`
-		ModelKey       string                    `json:"modelKey"`
-		RouteID        string                    `json:"routeId"`
-		Effort         protocol.EffortLevel      `json:"effort"`
-		FastMode       *bool                     `json:"fastMode"`
-		PlanMode       *bool                     `json:"planMode"`
-		PermissionMode string                    `json:"permissionMode"`
+		Message        string                     `json:"message"`
+		Attachments    *[]protocol.TurnAttachment `json:"attachments"`
+		Harness        protocol.HarnessID         `json:"harness"`
+		ModelKey       string                     `json:"modelKey"`
+		RouteID        string                     `json:"routeId"`
+		Effort         protocol.EffortLevel       `json:"effort"`
+		FastMode       *bool                      `json:"fastMode"`
+		PlanMode       *bool                      `json:"planMode"`
+		PermissionMode string                     `json:"permissionMode"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Message) == "" && len(in.Attachments) == 0 {
-		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
-		return
+	var attachments []protocol.TurnAttachment
+	attachmentsProvided := in.Attachments != nil
+	if attachmentsProvided {
+		attachments = *in.Attachments
 	}
-	if err := harness.ValidateAttachments(in.Attachments); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+	if strings.TrimSpace(in.Message) == "" && attachmentsProvided && len(attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
 		return
 	}
 
 	_, callerUserID := s.machineWorkspace(r)
 	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
-		Attachments:    in.Attachments,
-		Harness:        in.Harness,
-		ModelKey:       strings.TrimSpace(in.ModelKey),
-		RouteID:        strings.TrimSpace(in.RouteID),
-		Effort:         in.Effort,
-		FastMode:       in.FastMode,
-		PlanMode:       in.PlanMode,
-		PermissionMode: strings.TrimSpace(in.PermissionMode),
-		UserID:         callerUserID,
+		Attachments:         attachments,
+		AttachmentsProvided: attachmentsProvided,
+		Harness:             in.Harness,
+		ModelKey:            strings.TrimSpace(in.ModelKey),
+		RouteID:             strings.TrimSpace(in.RouteID),
+		Effort:              in.Effort,
+		FastMode:            in.FastMode,
+		PlanMode:            in.PlanMode,
+		PermissionMode:      strings.TrimSpace(in.PermissionMode),
+		UserID:              callerUserID,
 	})
 	if err != nil {
 		switch {

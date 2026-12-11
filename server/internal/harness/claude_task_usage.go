@@ -175,6 +175,7 @@ func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) (strin
 		msgs, smCallIDs := t.takeSentMessagesLocked(rawTaskID, callID)
 		task.Messages = append(task.Messages, msgs...)
 		task.Status = protocol.BackgroundTaskRunning
+		t.bgTasks[canon] = true
 		task.CompletedAt = ""
 		task.Interrupted = false
 		task.Resumable = false
@@ -211,6 +212,7 @@ func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) (strin
 	canonID := t.upsertSystemTaskStart(rawTaskID, callID, protocol.BackgroundTaskSubagent, prior.Title, prior.Role, prior.Model, "", "Resuming…")
 	t.stateMu.Lock()
 	if task := t.activeTasks[canonID]; task != nil {
+		t.bgTasks[canonID] = true
 		task.ResumedFrom = prior.ID
 		task.AgentID = rawTaskID
 		task.SubagentType = prior.SubagentType
