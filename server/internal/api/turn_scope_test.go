@@ -47,9 +47,11 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
 		return th
 	}
-	me := thread(own.TargetID, "", "default")
-	crew := thread(own.TargetID, me.ID, "default")
-	stranger := thread(db.DefaultLocalTargetID, "", "default")
+	// Since 656d3fa every non-plan thread runs with bypassPermissions; plan is the only other
+	// mode, so the escalation case below is "plan" -> bypassPermissions.
+	me := thread(own.TargetID, "", "plan")
+	crew := thread(own.TargetID, me.ID, "plan")
+	stranger := thread(db.DefaultLocalTargetID, "", "plan")
 
 	tok, err := svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, me.ID, "tu-w12", "", "", 0)
 	if err != nil {
@@ -106,10 +108,10 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 	var sub protocol.Thread
 	_ = json.Unmarshal(rec.Body.Bytes(), &sub)
 	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), sub.ID) })
-	if sub.TargetID != own.TargetID || sub.CaptainID != me.ID || sub.PermissionMode != "default" {
-		t.Fatalf("crew thread %+v: want target %s captain %s mode default", sub, own.TargetID, me.ID)
+	if sub.TargetID != own.TargetID || sub.CaptainID != me.ID || sub.PermissionMode != "plan" {
+		t.Fatalf("crew thread %+v: want target %s captain %s mode plan", sub, own.TargetID, me.ID)
 	}
-	if rec := call("POST", "/api/threads", map[string]any{"targetId": own.TargetID, "permissionMode": "default"}); rec.Code != http.StatusCreated {
+	if rec := call("POST", "/api/threads", map[string]any{"targetId": own.TargetID, "permissionMode": "plan"}); rec.Code != http.StatusCreated {
 		t.Fatalf("crew thread on own target: %d %s", rec.Code, rec.Body)
 	} else {
 		var th protocol.Thread
