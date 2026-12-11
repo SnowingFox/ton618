@@ -78,6 +78,10 @@ func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request)
 	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
 		return
 	}
+	if s.github.EnvManaged() {
+		writeError(w, http.StatusConflict, "env_managed", githubapp.ErrEnvManaged.Error())
+		return
+	}
 	var in githubapp.ManifestInput
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &in); err != nil {
@@ -186,6 +190,10 @@ func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, err := s.github.Delete(r.Context())
+	if errors.Is(err, githubapp.ErrEnvManaged) {
+		writeError(w, http.StatusConflict, "env_managed", err.Error())
+		return
+	}
 	if errors.Is(err, githubapp.ErrNotConfigured) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 		return
@@ -399,7 +407,13 @@ func sanitizeErrorCode(raw string) string {
 }
 
 // GET /api/auth/github/callback?code&state: exchange, admit, link the user, start a session.
+// A connect round trip started from Settings → Integrations shares this callback URL (the one
+// registered on the app) and is handed over to the integration callback.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
+	if s.isIntegrationState(r.Context(), r.URL.Query().Get("state")) {
+		s.handleGitHubIntegrationCallback(w, r)
+		return
+	}
 	if s.authSvc == nil || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "sign-in needs the auth service")
 		return

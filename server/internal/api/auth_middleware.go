@@ -34,6 +34,10 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/logout":         true,
 	"/api/auth/providers":      true,
 	"/api/webhooks/stripe":     true,
+	// GitHub returns here from authorize/install pages; a single-use KV state binds the flow.
+	"/api/integrations/github/callback": true,
+	// Verified with X-Hub-Signature-256 inside the handler.
+	"/api/webhooks/github": true,
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:

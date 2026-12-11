@@ -150,6 +150,14 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
+import type {
+  ConnectGitHubIntegrationInput,
+  ConnectGitHubIntegrationResult,
+  GitHubIntegration,
+  GitHubIntegrationRepo,
+  IntegrationSummary,
+  SyncGitHubIntegrationResult,
+} from "../protocol/integrations";
 import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
 
 export interface HealthResponse {
@@ -1873,6 +1881,57 @@ export class Ton618ApiClient {
   async listMyGitHubInstallations(signal?: AbortSignal): Promise<GitHubInstallation[]> {
     const data = await this.request<unknown>("/api/github/installations", { signal });
     return asArray<GitHubInstallation>(data);
+  }
+
+  // Settings → Integrations
+  async listIntegrations(signal?: AbortSignal): Promise<IntegrationSummary[]> {
+    const data = await this.request<unknown>("/api/integrations", { signal });
+    return asArray<IntegrationSummary>(data);
+  }
+
+  getGitHubIntegration(signal?: AbortSignal): Promise<GitHubIntegration> {
+    return this.request<GitHubIntegration>("/api/integrations/github", { signal });
+  }
+
+  /** The GitHub page to open next: account authorization, or the app's install page. */
+  connectGitHubIntegration(
+    input: ConnectGitHubIntegrationInput = {},
+  ): Promise<ConnectGitHubIntegrationResult> {
+    return this.request<ConnectGitHubIntegrationResult>("/api/integrations/github/connect", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  async listGitHubIntegrationRepos(
+    params: { q?: string; installationId?: number; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<GitHubIntegrationRepo[]> {
+    const data = await this.request<unknown>("/api/integrations/github/repos", {
+      query: { q: params.q || undefined, installationId: params.installationId, limit: params.limit },
+      signal,
+    });
+    return asArray<GitHubIntegrationRepo>(data);
+  }
+
+  syncGitHubIntegration(): Promise<SyncGitHubIntegrationResult> {
+    return this.request<SyncGitHubIntegrationResult>("/api/integrations/github/sync", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  unlinkGitHubInstallation(id: number): Promise<{ unlinked: boolean; id: number }> {
+    return this.request<{ unlinked: boolean; id: number }>(
+      `/api/integrations/github/installations/${enc(String(id))}`,
+      { method: "DELETE" },
+    );
+  }
+
+  disconnectGitHubAccount(): Promise<{ disconnected: boolean }> {
+    return this.request<{ disconnected: boolean }>("/api/integrations/github/account", {
+      method: "DELETE",
+    });
   }
 
   async listWorkspaceUsers(signal?: AbortSignal): Promise<WorkspaceUser[]> {
