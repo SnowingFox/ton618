@@ -1,4 +1,4 @@
--- 020_issues_and_bot_workspace.sql:
+-- 021_issues_and_bot_workspace.sql:
 -- Native issues tracker (issues, issue_links, issue_comments), project issue prefixes,
 -- deterministic thread short codes (TH-<n>), and bot workspace configuration (bot_config).
 

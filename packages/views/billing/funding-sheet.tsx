@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   KeyRound,
   Laptop,
   ShieldAlert,
@@ -26,14 +27,15 @@ import {
   DialogHeader,
   DialogTitle,
   DotGridLoader,
+  IconTile,
   Input,
+  OptionCard,
   cn,
   toast,
 } from "@ton618/ui";
 import {
   MIN_TOPUP_MICROS,
   TOPUP_PRESETS_MICROS,
-  formatCount,
   formatMicros,
   formatMicrosShort,
   parseUsdToMicros,
@@ -52,6 +54,8 @@ import {
   applyCheckoutResult,
   canManageBilling,
   effectiveMonthlyPriceMicros,
+  formatCompactCount,
+  formatMemoryGb,
   type BillingInterval,
 } from "./billing-shared";
 
@@ -267,7 +271,7 @@ export function FundingSheet({
         <div className={cn("flex min-w-0 flex-col gap-4", PHONE_SHEET_BODY)}>
           {/* Non-admin member notice */}
           {showNonAdminNotice && (
-            <div className="flex items-start gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-secondary/70 px-3.5 py-2.5 text-caption">
+            <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption">
               <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="font-medium text-foreground">
@@ -289,7 +293,11 @@ export function FundingSheet({
               <BillingIntervalToggle value={interval} onChange={setInterval} />
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div
+              role="radiogroup"
+              aria-label="Quick plan"
+              className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
               {quickPlans.map((plan) => {
                 const isCurrent = account?.planId === plan.id;
                 const isPending =
@@ -299,51 +307,70 @@ export function FundingSheet({
                   interval,
                 );
                 return (
-                  <button
+                  <OptionCard
                     key={plan.id}
-                    type="button"
+                    selected={isCurrent}
                     disabled={
                       !canManage || isCurrent || checkoutPlan.isPending
                     }
                     onClick={() => handleChoosePlan(plan)}
-                    className={cn(
-                      "flex min-w-0 flex-col justify-between gap-3 rounded-lg border-[0.5px] bg-card p-3 text-left transition-colors",
-                      isCurrent
-                        ? "border-ring bg-secondary/40"
-                        : "border-border-2 hover:border-ring/60 hover:bg-secondary/50",
-                      (!canManage || isCurrent) &&
-                        "cursor-not-allowed opacity-70",
-                      canManage && !isCurrent && "cursor-pointer",
-                    )}
+                    className="group/plan flex min-w-0 flex-col gap-3 p-3 disabled:opacity-100"
                   >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-label font-semibold text-foreground">
-                          {plan.name}
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-label font-semibold text-foreground">
+                        {plan.name}
+                      </span>
+                      <span className="text-label font-semibold text-foreground tabular-nums">
+                        {formatMicrosShort(monthlyMicros)}
+                        <span className="text-caption font-normal text-muted-foreground-2">
+                          {" "}/ mo
                         </span>
-                        <span className="text-caption font-medium text-foreground tabular-nums">
-                          {formatMicrosShort(monthlyMicros)}/mo
-                        </span>
-                      </div>
-                      <span className="text-micro leading-snug text-muted-foreground-2 tabular-nums">
-                        {formatCount(plan.includedMachineMinutes)} machine min ·{" "}
-                        {formatMicrosShort(plan.includedModelMicros)} model
-                        credits · {formatCount(plan.memoryCapGb)} GB cap
                       </span>
                     </div>
-                    <span className="inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-secondary/70 text-caption font-medium text-foreground">
+                    <dl className="flex flex-col gap-1 text-caption">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="truncate text-muted-foreground-2">Machine min</dt>
+                        <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                          {formatCompactCount(plan.includedMachineMinutes)}
+                        </dd>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="truncate text-muted-foreground-2">Model credits</dt>
+                        <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                          {formatMicrosShort(plan.includedModelMicros)}
+                        </dd>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="truncate text-muted-foreground-2">Memory cap</dt>
+                        <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                          {formatMemoryGb(plan.memoryCapGb)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <span
+                      className={cn(
+                        "inline-flex h-[var(--button-height-sm)] w-full items-center justify-center gap-1.5 rounded-md text-caption font-medium transition-colors",
+                        isCurrent
+                          ? "text-muted-foreground-2"
+                          : "border-[0.5px] border-border-2 bg-button text-foreground shadow-plate group-hover/plan:bg-button-hover",
+                        !canManage && !isCurrent && "opacity-60",
+                      )}
+                    >
                       {isPending ? (
                         <>
                           <DotGridLoader size={9} />
                           <span>Switching…</span>
                         </>
                       ) : isCurrent ? (
-                        "Current plan"
+                        <>
+                          <Check className="size-3.5" />
+                          <span>Current plan</span>
+                        </>
                       ) : (
                         `Choose ${plan.name}`
                       )}
                     </span>
-                  </button>
+                  </OptionCard>
                 );
               })}
             </div>
@@ -352,52 +379,48 @@ export function FundingSheet({
           {/* Quick Credits Top-up row */}
           <form
             onSubmit={handleTopUp}
-            className="flex flex-col gap-2 rounded-lg border-[0.5px] border-card-hairline bg-section/50 p-3"
+            className="flex flex-col gap-2.5 rounded-[var(--radius-card)] bg-section p-3"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
               <span className="text-caption font-medium text-foreground">
                 Or add credits
               </span>
               <span className="text-micro text-muted-foreground-2">
-                Never expires · pay as you go
+                Never expire · pay as you go
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <div
                 role="radiogroup"
                 aria-label="Quick credit amount"
-                className="flex flex-1 flex-wrap items-center gap-1.5"
+                className="grid flex-1 grid-cols-4 gap-1.5"
               >
                 {[...TOPUP_PRESETS_MICROS, "other" as const].map((opt) => {
                   const active = creditChoice === opt;
                   return (
-                    <button
+                    <OptionCard
                       key={String(opt)}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
+                      selected={active}
                       disabled={!canManage}
                       onClick={() => setCreditChoice(opt)}
                       className={cn(
-                        "h-8 min-w-[60px] flex-1 rounded-md border-[0.5px] px-2.5 text-caption font-medium tabular-nums transition-colors",
+                        "h-[var(--button-height-default)] min-w-0 rounded-md bg-card px-2 text-center text-caption font-medium tabular-nums",
                         active
-                          ? "border-ring bg-card text-foreground shadow-plate"
-                          : "border-border-2 bg-card/50 text-muted-foreground-1 hover:bg-card hover:text-foreground",
-                        canManage ? "cursor-pointer" : "cursor-not-allowed opacity-60",
+                          ? "bg-card text-foreground shadow-plate"
+                          : "text-muted-foreground-1 hover:bg-card hover:text-foreground",
                       )}
                     >
                       {opt === "other" ? "Custom" : formatMicrosShort(opt)}
-                    </button>
+                    </OptionCard>
                   );
                 })}
               </div>
 
               <Button
                 type="submit"
-                size="sm"
                 disabled={!canTopUp}
-                className="shrink-0"
+                className="shrink-0 sm:min-w-[104px]"
               >
                 {checkoutCredits.isPending ? (
                   <>
@@ -413,7 +436,7 @@ export function FundingSheet({
             </div>
 
             {creditChoice === "other" && (
-              <div className="flex items-center gap-2 pt-0.5">
+              <div className="flex flex-col gap-1">
                 <Input
                   inputMode="decimal"
                   value={customUsd}
@@ -421,30 +444,37 @@ export function FundingSheet({
                   onChange={(e) => setCustomUsd(e.target.value)}
                   placeholder="Enter USD amount (min $5)"
                   aria-label="Custom USD amount"
-                  className="h-8 flex-1 tabular-nums"
+                  aria-invalid={Boolean(customError)}
+                  className="tabular-nums"
+                  autoFocus
                 />
-                {customError && (
-                  <span className="shrink-0 text-micro text-destructive">
-                    {customError}
-                  </span>
-                )}
+                <span
+                  className={cn(
+                    "h-4 text-micro",
+                    customError ? "text-destructive" : "text-muted-foreground-2",
+                  )}
+                >
+                  {customError ?? `Minimum ${formatMicrosShort(MIN_TOPUP_MICROS)}.`}
+                </span>
               </div>
             )}
           </form>
 
           {/* Escape hatches ($0 alternatives) */}
           {((needsMachine && onSwitchToLocal) || needsLlm) && (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
               {needsMachine && onSwitchToLocal && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-[0.5px] border-border-1 bg-card px-3.5 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <IconTile size="sm">
+                      <Laptop />
+                    </IconTile>
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="text-caption font-medium text-foreground">
                         Run locally instead
                       </span>
-                      <span className="text-micro text-muted-foreground-2">
-                        Use your Desktop machine or SSH devbox at $0 machine cost.
+                      <span className="truncate text-micro text-muted-foreground-2">
+                        Your Desktop or SSH devbox, at $0 machine cost.
                       </span>
                     </div>
                   </div>
@@ -463,15 +493,17 @@ export function FundingSheet({
               )}
 
               {needsLlm && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border-[0.5px] border-border-1 bg-card px-3.5 py-2.5">
-                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <KeyRound className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <IconTile size="sm">
+                      <KeyRound />
+                    </IconTile>
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="text-caption font-medium text-foreground">
                         Use your own API key or Desktop Magpie
                       </span>
-                      <span className="text-micro text-muted-foreground-2">
-                        Bring your own API key or Desktop Magpie at $0 markup.
+                      <span className="truncate text-micro text-muted-foreground-2">
+                        No markup on keys and subscriptions you bring.
                       </span>
                     </div>
                   </div>
@@ -493,17 +525,17 @@ export function FundingSheet({
           )}
 
           {/* Footer link to full billing page */}
-          <div className="flex items-center justify-between border-t-[0.5px] border-border-1 pt-2.5 text-micro text-muted-foreground-2">
-            <span>
+          <div className="-mx-4 -mb-4 flex items-center justify-between gap-3 border-t-[0.5px] border-border-1 px-4 py-3 text-micro text-muted-foreground-2">
+            <span className="min-w-0 truncate">
               {account?.stripeConfigured
                 ? "Payments processed securely by Stripe."
-                : "Instant workspace billing active."}
+                : "Instant workspace billing is active."}
             </span>
             {nav ? (
               <AppLink
                 to="/settings/billing"
                 onClick={() => onOpenChange(false)}
-                className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
               >
                 <span>Open billing</span>
                 <ArrowRight className="size-3" />

@@ -286,6 +286,10 @@ type SessionRow struct {
 	LastSeenAt        time.Time
 	ExpiresAt         time.Time
 	RevokedAt         *time.Time
+	// IsMock marks a developer mock sign-in session (sessions.is_mock). UserIsMock is the
+	// session user's users.is_mock (read only).
+	IsMock     bool
+	UserIsMock bool
 }
 
 // CreateSession stores a session (TokenHash is sha256 of the cookie/token value).
@@ -307,9 +311,9 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 	}
 	now := time.Now().UTC()
 	_, err := d.pool.Exec(ctx, `
-		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
-	`, s.ID, s.SID, s.UserID, s.WorkspaceID, s.ActiveWorkspaceID, s.ClientKind, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC())
+		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at, is_mock)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11)
+	`, s.ID, s.SID, s.UserID, s.WorkspaceID, s.ActiveWorkspaceID, s.ClientKind, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC(), s.IsMock)
 	if err != nil {
 		return SessionRow{}, fmt.Errorf("create session: %w", err)
 	}
@@ -322,12 +326,15 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (SessionRow, error) {
 	var s SessionRow
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, COALESCE(NULLIF(sid, ''), id), user_id, workspace_id, COALESCE(active_workspace_id, workspace_id),
-			client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
-		FROM sessions WHERE token_hash = $1
+		SELECT s.id, COALESCE(NULLIF(s.sid, ''), s.id), s.user_id, s.workspace_id, COALESCE(s.active_workspace_id, s.workspace_id),
+			s.client_kind, s.token_hash, s.user_agent, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at,
+			s.is_mock, COALESCE(u.is_mock, FALSE)
+		FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1
 	`, tokenHash).Scan(
 		&s.ID, &s.SID, &s.UserID, &s.WorkspaceID, &s.ActiveWorkspaceID,
 		&s.ClientKind, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt,
+		&s.IsMock, &s.UserIsMock,
 	)
 	if err != nil {
 		return SessionRow{}, mapNotFound(err)
@@ -431,9 +438,45 @@ func (d *DB) ListGitHubInstallations(ctx context.Context, workspaceID string) ([
 	return out, rows.Err()
 }
 
-// DeleteGitHubInstallation forgets an installation (uninstalled on GitHub).
+// DeleteGitHubInstallation forgets an installation (uninstalled on GitHub) in every workspace
+// that linked it.
 func (d *DB) DeleteGitHubInstallation(ctx context.Context, installationID int64) error {
 	_, err := d.pool.Exec(ctx, `DELETE FROM github_installations WHERE installation_id = $1`, installationID)
+	return err
+}
+
+// DeleteGitHubInstallationForWorkspace unlinks an installation from one workspace only
+// (false when the workspace hadn't linked it).
+func (d *DB) DeleteGitHubInstallationForWorkspace(ctx context.Context, workspaceID string, installationID int64) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `DELETE FROM github_installations WHERE workspace_id = $1 AND installation_id = $2`, workspaceID, installationID)
+	if err != nil {
+		return false, fmt.Errorf("unlink github installation: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// GitHubInstallationWorkspaces returns the workspaces that linked an installation.
+func (d *DB) GitHubInstallationWorkspaces(ctx context.Context, installationID int64) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT workspace_id FROM github_installations WHERE installation_id = $1 ORDER BY workspace_id`, installationID)
+	if err != nil {
+		return nil, fmt.Errorf("github installation workspaces: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var ws string
+		if err := rows.Scan(&ws); err != nil {
+			return nil, err
+		}
+		out = append(out, ws)
+	}
+	return out, rows.Err()
+}
+
+// SetGitHubInstallationSuspended records a suspension (at != nil) or its end in every
+// workspace that linked the installation.
+func (d *DB) SetGitHubInstallationSuspended(ctx context.Context, installationID int64, at *time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE github_installations SET suspended_at = $2, updated_at = NOW() WHERE installation_id = $1`, installationID, utcPtr(at))
 	return err
 }
 

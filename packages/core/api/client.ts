@@ -11,6 +11,8 @@ import type {
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
+  LarkRegistrationInput,
+  LarkRegistrationSession,
   ListExternalConversationsParams,
   UpdateConnectorInput,
 } from "../protocol/connectors";
@@ -138,6 +140,9 @@ import type {
   WhoAmI,
   AuthMe,
   AuthProviders,
+  DevAuthLoginInput,
+  DevAuthLoginResult,
+  DevPersonasResponse,
   DeletedGitHubApp,
   GitHubAppInfo,
   GitHubAppManifestForm,
@@ -165,7 +170,16 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
+import type {
+  ConnectGitHubIntegrationInput,
+  ConnectGitHubIntegrationResult,
+  GitHubIntegration,
+  GitHubIntegrationRepo,
+  IntegrationSummary,
+  SyncGitHubIntegrationResult,
+} from "../protocol/integrations";
 import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
+import { notifyApiRequestListeners } from "./request-listeners";
 
 export interface HealthResponse {
   ok: boolean;
@@ -804,11 +818,33 @@ export class Ton618ApiClient {
       bodyStr = JSON.stringify(options.body);
     }
 
-    const response = await this.fetchImpl(this.buildUrl(path, options.query), {
+    const startedAt = Date.now();
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.buildUrl(path, options.query), {
+        method,
+        headers,
+        body: bodyStr,
+        signal: options.signal,
+      });
+    } catch (error) {
+      notifyApiRequestListeners({
+        method,
+        path,
+        status: null,
+        failure: options.signal?.aborted ? "aborted" : "network",
+        startedAt,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
+    notifyApiRequestListeners({
       method,
-      headers,
-      body: bodyStr,
-      signal: options.signal,
+      path,
+      status: response.status,
+      startedAt,
+      durationMs: Date.now() - startedAt,
+      mockSession: response.headers?.get?.("X-Ton618-Mock-Session") === "1",
     });
 
     if (!response.ok) {
@@ -1776,6 +1812,39 @@ export class Ton618ApiClient {
     return this.request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
   }
 
+  // Developer mock sign-in (TON618_DEV_AUTH servers only; 404 elsewhere)
+  devAuthPersonas(signal?: AbortSignal): Promise<DevPersonasResponse> {
+    return this.request<DevPersonasResponse>("/api/dev/auth/personas", { signal });
+  }
+
+  devAuthLogin(input: DevAuthLoginInput): Promise<DevAuthLoginResult> {
+    return this.request<DevAuthLoginResult>("/api/dev/auth/login", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  devAuthResetOnboarding(): Promise<{ ok: boolean; user: User }> {
+    return this.request<{ ok: boolean; user: User }>("/api/dev/auth/reset-onboarding", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  devAuthLogoutAllMock(): Promise<{ ok: boolean; revoked: number }> {
+    return this.request<{ ok: boolean; revoked: number }>("/api/dev/auth/logout-all-mock", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  devAuthDeleteMockData(): Promise<{ ok: boolean; users: number; workspaces: number }> {
+    return this.request<{ ok: boolean; users: number; workspaces: number }>(
+      "/api/dev/auth/mock-data",
+      { method: "DELETE" },
+    );
+  }
+
   /** Where the browser goes to sign in with GitHub (server route, then github.com). */
   githubLoginUrl(returnTo = "/", desktopNonce?: string): string {
     return this.buildUrl("/api/auth/github/login", {
@@ -1964,6 +2033,57 @@ export class Ton618ApiClient {
   async listMyGitHubInstallations(signal?: AbortSignal): Promise<GitHubInstallation[]> {
     const data = await this.request<unknown>("/api/github/installations", { signal });
     return asArray<GitHubInstallation>(data);
+  }
+
+  // Settings → Integrations
+  async listIntegrations(signal?: AbortSignal): Promise<IntegrationSummary[]> {
+    const data = await this.request<unknown>("/api/integrations", { signal });
+    return asArray<IntegrationSummary>(data);
+  }
+
+  getGitHubIntegration(signal?: AbortSignal): Promise<GitHubIntegration> {
+    return this.request<GitHubIntegration>("/api/integrations/github", { signal });
+  }
+
+  /** The GitHub page to open next: account authorization, or the app's install page. */
+  connectGitHubIntegration(
+    input: ConnectGitHubIntegrationInput = {},
+  ): Promise<ConnectGitHubIntegrationResult> {
+    return this.request<ConnectGitHubIntegrationResult>("/api/integrations/github/connect", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  async listGitHubIntegrationRepos(
+    params: { q?: string; installationId?: number; limit?: number } = {},
+    signal?: AbortSignal,
+  ): Promise<GitHubIntegrationRepo[]> {
+    const data = await this.request<unknown>("/api/integrations/github/repos", {
+      query: { q: params.q || undefined, installationId: params.installationId, limit: params.limit },
+      signal,
+    });
+    return asArray<GitHubIntegrationRepo>(data);
+  }
+
+  syncGitHubIntegration(): Promise<SyncGitHubIntegrationResult> {
+    return this.request<SyncGitHubIntegrationResult>("/api/integrations/github/sync", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  unlinkGitHubInstallation(id: number): Promise<{ unlinked: boolean; id: number }> {
+    return this.request<{ unlinked: boolean; id: number }>(
+      `/api/integrations/github/installations/${enc(String(id))}`,
+      { method: "DELETE" },
+    );
+  }
+
+  disconnectGitHubAccount(): Promise<{ disconnected: boolean }> {
+    return this.request<{ disconnected: boolean }>("/api/integrations/github/account", {
+      method: "DELETE",
+    });
   }
 
   async listWorkspaceUsers(signal?: AbortSignal): Promise<WorkspaceUser[]> {
@@ -2691,6 +2811,35 @@ export class Ton618ApiClient {
     return this.request<ConnectorTestResult>(
       `/api/connectors/${enc(id)}/test`,
       { method: "POST" },
+    );
+  }
+
+  /** Start a QR (device-flow) setup of a new Feishu/Lark bot routed to `input.botId`. */
+  beginLarkRegistration(
+    input: LarkRegistrationInput,
+  ): Promise<LarkRegistrationSession> {
+    return this.request<LarkRegistrationSession>("/api/connectors/lark/register", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /** Poll a QR setup session (404 once it is unknown, cancelled or someone else's). */
+  getLarkRegistration(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<LarkRegistrationSession> {
+    return this.request<LarkRegistrationSession>(
+      `/api/connectors/lark/register/${enc(sessionId)}`,
+      { signal },
+    );
+  }
+
+  /** Stop polling a QR setup session. */
+  cancelLarkRegistration(sessionId: string): Promise<void> {
+    return this.request<void>(
+      `/api/connectors/lark/register/${enc(sessionId)}`,
+      { method: "DELETE" },
     );
   }
 

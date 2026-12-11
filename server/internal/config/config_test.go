@@ -174,3 +174,36 @@ func TestDockerComposeLocalTrust(t *testing.T) {
 		t.Fatalf("compose env: %q %q", cfg.LocalTrust, cfg.LocalSecretFile)
 	}
 }
+
+func TestLoadGitHubAppConfig(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	noFile := func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	full := map[string]string{
+		"TON618_GITHUB_APP_ID": "123", "TON618_GITHUB_APP_SLUG": "ton618", "TON618_GITHUB_APP_CLIENT_ID": "Iv1.x",
+		"TON618_GITHUB_APP_CLIENT_SECRET": "s", "TON618_GITHUB_APP_PRIVATE_KEY": `-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----`,
+	}
+	g := config.LoadGitHubAppConfig(env(full), noFile)
+	if !g.Configured() || g.AppID != 123 || g.Problem != "" || !strings.Contains(g.PrivateKey, "KEY-----\nabc\n-----END") {
+		t.Fatalf("full = %+v", g)
+	}
+	if g := config.LoadGitHubAppConfig(env(map[string]string{}), noFile); g.Configured() || g.Problem != "" {
+		t.Fatalf("empty = %+v", g)
+	}
+	partial := map[string]string{"TON618_GITHUB_APP_ID": "123", "TON618_GITHUB_APP_SLUG": "ton618"}
+	if g := config.LoadGitHubAppConfig(env(partial), noFile); g.Configured() || !strings.Contains(g.Problem, "TON618_GITHUB_APP_CLIENT_ID") {
+		t.Fatalf("partial = %+v", g)
+	}
+	keyFile := filepath.Join(t.TempDir(), "app.pem")
+	if err := os.WriteFile(keyFile, []byte("-----BEGIN RSA PRIVATE KEY-----\nfile\n-----END RSA PRIVATE KEY-----\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fromFile := map[string]string{}
+	for k, v := range full {
+		fromFile[k] = v
+	}
+	delete(fromFile, "TON618_GITHUB_APP_PRIVATE_KEY")
+	fromFile["TON618_GITHUB_APP_PRIVATE_KEY_FILE"] = keyFile
+	if g := config.LoadGitHubAppConfig(env(fromFile), os.ReadFile); !g.Configured() || !strings.Contains(g.PrivateKey, "\nfile\n") {
+		t.Fatalf("key file = %+v", g)
+	}
+}

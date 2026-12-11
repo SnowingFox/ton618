@@ -100,6 +100,12 @@ type Server struct {
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
 	connectors *connectors.Manager
+	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
+	larkRegistrar *connectors.LarkRegistrar
+	larkRegOnce   sync.Once
+
+	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
+	devAuth bool
 }
 
 type cachedDiscoveryEntry struct {
@@ -186,6 +192,7 @@ func NewServer(deps Dependencies) *Server {
 		grantStore:   deps.GrantStore,
 		envs:         deps.Envs,
 		machines:     deps.Machines,
+		devAuth:      deps.Config.DevAuthEnabled(),
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -649,12 +656,18 @@ func (s *Server) Router() http.Handler {
 		s.mountAdminRoutes(api)
 		// W14: GitHub App, GitHub sign-in, users
 		s.mountGitHubAppRoutes(api)
+		// Settings → Integrations: GitHub connect/install, repos, webhooks
+		s.mountIntegrationRoutes(api)
 		// Productization: Email OTP, Google OAuth, Desktop/CLI auth, workspaces, invitations, skills, Stripe
 		s.mountProductAuthRoutes(api)
 		// W3: Environments & prebuilds
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
+		if s.devAuth {
+			s.mountDevAuthRoutes(api)
+		}
 
 		// Auth & API keys (W4)
 		api.Get("/auth/whoami", s.handleWhoAmI)
@@ -666,6 +679,9 @@ func (s *Server) Router() http.Handler {
 		api.Post("/connectors", s.handleCreateConnector)
 		api.Get("/connectors/conversations", s.handleListExternalConversations)
 		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
+		api.Post("/connectors/lark/register", s.handleBeginLarkRegistration)
+		api.Get("/connectors/lark/register/{sessionId}", s.handleGetLarkRegistration)
+		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)
 		api.Get("/connectors/{id}", s.handleGetConnector)
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)

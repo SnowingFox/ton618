@@ -264,6 +264,9 @@ type ProvisionUserInput struct {
 	GitHubID        *int64
 	GitHubLogin     string
 	WorkspaceName   string
+	// IsMock provisions a developer mock sign-in user and personal workspace (is_mock; the
+	// email must be in the reserved @mock.ton618.test domain, Provider a mock_* provider).
+	IsMock bool
 }
 
 // ProvisionUserWithPersonalWorkspace atomically creates a user, their personal workspace
@@ -302,20 +305,20 @@ func (d *DB) ProvisionUserWithPersonalWorkspace(ctx context.Context, in Provisio
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	ws, err := scanWorkspace(tx.QueryRow(ctx, `
-		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at)
-		VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, 'ask_before_credits', $4, $4)
+		INSERT INTO workspaces (id, slug, name, kind, default_thread_visibility, allow_private_threads, credits_fallback, created_at, updated_at, is_mock)
+		VALUES ($1, $2, $3, 'personal', 'workspace', TRUE, 'ask_before_credits', $4, $4, $5)
 		RETURNING `+workspaceColumns,
-		wsID, wsSlug, wsName, now,
+		wsID, wsSlug, wsName, now, in.IsMock,
 	))
 	if err != nil {
 		return protocol.User{}, protocol.Workspace{}, fmt.Errorf("create personal workspace: %w", err)
 	}
 
 	u, err := scanUser(tx.QueryRow(ctx, `
-		INSERT INTO users (id, workspace_id, default_workspace_id, email, name, role, avatar_url, github_id, github_login, email_verified_at, created_at, updated_at)
-		VALUES ($1, $2, $2, $3, $4, 'owner', $5, $6, $7, $8, $9, $9)
+		INSERT INTO users (id, workspace_id, default_workspace_id, email, name, role, avatar_url, github_id, github_login, email_verified_at, created_at, updated_at, is_mock)
+		VALUES ($1, $2, $2, $3, $4, 'owner', $5, $6, $7, $8, $9, $9, $10)
 		RETURNING `+userColumns,
-		userID, wsID, email, name, in.AvatarURL, in.GitHubID, in.GitHubLogin, verifiedAt, now,
+		userID, wsID, email, name, in.AvatarURL, in.GitHubID, in.GitHubLogin, verifiedAt, now, in.IsMock,
 	))
 	if err != nil {
 		return protocol.User{}, protocol.Workspace{}, fmt.Errorf("create user: %w", err)

@@ -20,7 +20,10 @@ const DefaultBaseURL = "http://localhost:5178"
 const (
 	ManifestCallbackPath = "/settings/github-app/callback" // SPA page: completes the conversion
 	OAuthCallbackPath    = "/api/auth/github/callback"     // server: OAuth sign-in
-	SetupPath            = "/settings/github"              // SPA page after install/update
+	// SetupPath is the app's setup URL: GitHub returns here after an install or a repository
+	// change with installation_id, setup_action and our state. The server verifies the state
+	// and links only installations the user's own token can see (Settings → Integrations).
+	SetupPath = "/api/integrations/github/callback"
 )
 
 // DefaultPermissions are the repository and account permissions the platform app asks for:
@@ -135,7 +138,7 @@ func BuildManifest(in ManifestInput, webBase, suffix string) (ManifestForm, erro
 		HookAttributes:        HookAttributes{URL: base + "/api/github-app/webhook", Active: false},
 		RedirectURL:           base + ManifestCallbackPath,
 		CallbackURLs:          []string{base + OAuthCallbackPath},
-		SetupURL:              base + SetupPath + "?installed=1",
+		SetupURL:              base + SetupPath,
 		SetupOnUpdate:         true,
 		RequestOAuthOnInstall: false,
 		Public:                true,
