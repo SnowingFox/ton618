@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,15 +17,24 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// metricsCache keeps the latest node.metrics sample per machine (and per node for devices).
+const maxMetricsHistory = 120
+
+// metricsCache keeps the latest node.metrics sample per machine/node plus a bounded recent
+// history per machine so live sparklines populate immediately without waiting for telemetry
+// DB flushes (and still work when the telemetry DB is disabled).
 type metricsCache struct {
-	mu        sync.RWMutex
-	byMachine map[string]telemetry.MetricSample
-	byNode    map[string]telemetry.MetricSample
+	mu               sync.RWMutex
+	byMachine        map[string]telemetry.MetricSample
+	historyByMachine map[string][]telemetry.MetricSample
+	byNode           map[string]telemetry.MetricSample
 }
 
 func newMetricsCache() *metricsCache {
-	return &metricsCache{byMachine: map[string]telemetry.MetricSample{}, byNode: map[string]telemetry.MetricSample{}}
+	return &metricsCache{
+		byMachine:        map[string]telemetry.MetricSample{},
+		historyByMachine: map[string][]telemetry.MetricSample{},
+		byNode:           map[string]telemetry.MetricSample{},
+	}
 }
 
 func (c *metricsCache) put(m telemetry.MetricSample) {
@@ -32,10 +42,66 @@ func (c *metricsCache) put(m telemetry.MetricSample) {
 	defer c.mu.Unlock()
 	if m.MachineID != "" {
 		c.byMachine[m.MachineID] = m
+		hist := append(c.historyByMachine[m.MachineID], m)
+		if len(hist) > maxMetricsHistory {
+			hist = append([]telemetry.MetricSample(nil), hist[len(hist)-maxMetricsHistory:]...)
+		}
+		c.historyByMachine[m.MachineID] = hist
 	}
 	if m.NodeID != "" {
 		c.byNode[m.NodeID] = m
 	}
+}
+
+func (c *metricsCache) recentMachine(machineID string, since time.Time) []telemetry.MetricSample {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	hist := c.historyByMachine[machineID]
+	if len(hist) == 0 {
+		return nil
+	}
+	out := make([]telemetry.MetricSample, 0, len(hist))
+	for _, s := range hist {
+		if !since.IsZero() && s.Time.Before(since) {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// mergeMetricSamples combines persisted telemetry rows with recent in-memory samples so
+// live charts never wait on DB batch flushes or miss samples when telemetry storage is off.
+// When both contain a sample within the same second, the persisted row wins unless a cached
+// sample is strictly newer than the last persisted timestamp.
+func mergeMetricSamples(dbSamples, cached []telemetry.MetricSample) []telemetry.MetricSample {
+	if len(cached) == 0 {
+		if dbSamples == nil {
+			return []telemetry.MetricSample{}
+		}
+		return dbSamples
+	}
+	if len(dbSamples) == 0 {
+		out := append([]telemetry.MetricSample(nil), cached...)
+		sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+		return out
+	}
+	out := make([]telemetry.MetricSample, 0, len(dbSamples)+len(cached))
+	seenSec := make(map[int64]struct{}, len(dbSamples)+len(cached))
+	for _, s := range dbSamples {
+		out = append(out, s)
+		seenSec[s.Time.Unix()] = struct{}{}
+	}
+	for _, s := range cached {
+		sec := s.Time.Unix()
+		if _, exists := seenSec[sec]; exists {
+			continue
+		}
+		seenSec[sec] = struct{}{}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	return out
 }
 
 // LatestMetrics returns the most recent resource sample a machine's daemon reported (for
@@ -45,6 +111,11 @@ func (s *Server) LatestMetrics(machineID string) (telemetry.MetricSample, bool) 
 	defer s.metrics.mu.RUnlock()
 	m, ok := s.metrics.byMachine[machineID]
 	return m, ok
+}
+
+// RecentMetrics returns recent in-memory samples for a machine at or after since.
+func (s *Server) RecentMetrics(machineID string, since time.Time) []telemetry.MetricSample {
+	return s.metrics.recentMachine(machineID, since)
 }
 
 // LatestNodeMetrics returns the most recent sample from any node (machines, devices, pools).

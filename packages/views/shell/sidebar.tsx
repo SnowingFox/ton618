@@ -6,6 +6,7 @@ import {
   BarChart3,
   ChevronRight,
   ChevronsUpDown,
+  Cloud,
   Folder,
   FolderGit2,
   FolderKanban,
@@ -142,6 +143,7 @@ const NAV_ITEMS: readonly SidebarNavItem[] = [
 interface ThreadRowProps {
   thread: Thread;
   active: boolean;
+  isCloud?: boolean;
   onSelect?: () => void;
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
@@ -150,6 +152,7 @@ interface ThreadRowProps {
 function SidebarThreadRow({
   thread,
   active,
+  isCloud = false,
   onSelect,
   onPinToggle,
   onDelete,
@@ -210,6 +213,16 @@ function SidebarThreadRow({
             </span>
           )}
         </span>
+        {isCloud && (
+          <span
+            data-slot="sidebar-thread-cloud"
+            title="Cloud machine"
+            aria-label="Cloud machine"
+            className="flex shrink-0 items-center justify-center text-muted-foreground-2"
+          >
+            <Cloud className="size-3" />
+          </span>
+        )}
       </AppLink>
 
       <div className="relative flex h-full w-[52px] shrink-0 items-center justify-end">
@@ -310,6 +323,7 @@ interface SidebarBranchSectionProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   activePathname: string;
+  cloudTargetIds: ReadonlySet<string>;
   onSelectThread?: () => void;
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
@@ -327,6 +341,7 @@ function SidebarBranchSection({
   collapsed,
   onToggleCollapse,
   activePathname,
+  cloudTargetIds,
   onSelectThread,
   onPinToggle,
   onDelete,
@@ -452,6 +467,7 @@ function SidebarBranchSection({
               key={thread.id}
               thread={thread}
               active={activePathname === `/threads/${thread.id}`}
+              isCloud={cloudTargetIds.has(thread.targetId)}
               onSelect={onSelectThread}
               onPinToggle={onPinToggle}
               onDelete={onDelete}
@@ -466,6 +482,7 @@ function SidebarBranchSection({
 interface SidebarProjectGroupSectionProps {
   group: SidebarProjectGroup;
   target?: ExecutionTarget;
+  cloudTargetIds: ReadonlySet<string>;
   projectPinned: boolean;
   onToggleProjectPin?: () => void;
   activePathname: string;
@@ -487,6 +504,7 @@ interface SidebarProjectGroupSectionProps {
 function SidebarProjectGroupSection({
   group,
   target,
+  cloudTargetIds,
   projectPinned,
   onToggleProjectPin,
   activePathname,
@@ -695,6 +713,7 @@ function SidebarProjectGroupSection({
                   key={thread.id}
                   thread={thread}
                   active={activePathname === `/threads/${thread.id}`}
+                  isCloud={cloudTargetIds.has(thread.targetId)}
                   onSelect={onSelectThread}
                   onPinToggle={onPinToggle}
                   onDelete={onDelete}
@@ -707,6 +726,7 @@ function SidebarProjectGroupSection({
                 collapsed={isBranchCollapsed(branch)}
                 onToggleCollapse={() => onToggleBranch(branch)}
                 activePathname={activePathname}
+                cloudTargetIds={cloudTargetIds}
                 onSelectThread={onSelectThread}
                 onPinToggle={onPinToggle}
                 onDelete={onDelete}
@@ -1051,6 +1071,13 @@ export function MainSidebar({
     const list = targetsQuery.data ?? bootstrapQuery.data?.targets ?? [];
     return new Map(list.map((t) => [t.id, t]));
   }, [targetsQuery.data, bootstrapQuery.data?.targets]);
+  const cloudTargetIds = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const [id, t] of targetsById) {
+      if (t.machineId) set.add(id);
+    }
+    return set;
+  }, [targetsById]);
   const threads = React.useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
   const { pinned, groups } = React.useMemo(
     () => groupSidebarThreads(threads, projects, pinnedProjects),
@@ -1305,6 +1332,7 @@ export function MainSidebar({
                 key={thread.id}
                 thread={thread}
                 active={nav.pathname === `/threads/${thread.id}`}
+                isCloud={cloudTargetIds.has(thread.targetId)}
                 onSelect={onCloseMobile}
                 onPinToggle={handlePinToggle}
                 onDelete={handleDelete}
@@ -1329,6 +1357,7 @@ export function MainSidebar({
                   ? targetsById.get(group.project.targetId)
                   : undefined
               }
+              cloudTargetIds={cloudTargetIds}
               projectPinned={Boolean(
                 group.project && pinnedProjects.has(group.project.id),
               )}

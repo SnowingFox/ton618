@@ -112,8 +112,9 @@ func runMachineMode(args []string) int {
 		Generation:    env.Generation,
 		Version:       version,
 		Capabilities:  []string{"local", "worktrees", "machine"},
-		Metrics:       node.NewCgroupMetrics("", "", machineWorkspace),
-		ReadRoots:     []string{machineWorkspace},
+		Metrics:         node.NewCgroupMetrics("", "", machineWorkspace),
+		MetricsInterval: 5 * time.Second,
+		ReadRoots:       []string{machineWorkspace},
 		StreamGrace:   machineStreamGrace,
 	})
 
