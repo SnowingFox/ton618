@@ -585,15 +585,23 @@ func (q *Query) Trace(ctx context.Context, workspaceID, turnID string) (AdminTra
 	if tr.TraceID == "" && ValidTraceID(turnID) {
 		tr.TraceID, tr.TurnID = turnID, ""
 	}
-	if tr.TraceID != "" {
+	if tr.TraceID != "" || tr.TurnID != "" {
 		sw := &where{}
 		sw.ws("workspace_id", workspaceID)
-		sw.add("trace_id = ?", tr.TraceID)
+		switch {
+		case tr.TraceID != "" && tr.TurnID != "":
+			sw.add("(trace_id = ? OR turn_id = ?)", tr.TraceID, tr.TurnID)
+		case tr.TraceID != "":
+			sw.add("trace_id = ?", tr.TraceID)
+		default:
+			sw.add("turn_id = ?", tr.TurnID)
+		}
 		rows, err := pool.Query(ctx, `SELECT trace_id, span_id, parent_span_id, name, kind, start_time, end_time, status, status_message,
 			thread_id, turn_id, machine_id, attrs FROM spans WHERE `+sw.sql()+` ORDER BY start_time, (parent_span_id = '') DESC, span_id`, sw.args...)
 		if err != nil {
 			return tr, err
 		}
+		var rootSpanID string
 		for rows.Next() {
 			var sp TraceSpan
 			var start, end time.Time
@@ -606,11 +614,24 @@ func (q *Query) Trace(ctx context.Context, workspaceID, turnID string) (AdminTra
 			if tr.TurnID == "" && sp.TurnID != "" {
 				tr.TurnID = sp.TurnID
 			}
+			if rootSpanID == "" && sp.ParentSpanID == "" && sp.Name == "turn" {
+				rootSpanID = sp.SpanID
+			}
 			tr.Spans = append(tr.Spans, sp)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return tr, err
+		}
+		// Spans associated by turn_id whose caller did not forward W3C traceparent (e.g.
+		// gateway `model.call` spans from a CLI harness) start with an empty parent_span_id;
+		// nest them under the root `turn` span so waterfalls render one tree.
+		if rootSpanID != "" {
+			for i := range tr.Spans {
+				if tr.Spans[i].ParentSpanID == "" && tr.Spans[i].SpanID != rootSpanID {
+					tr.Spans[i].ParentSpanID = rootSpanID
+				}
+			}
 		}
 	}
 	ew := &where{}
