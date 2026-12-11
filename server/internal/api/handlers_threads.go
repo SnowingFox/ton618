@@ -226,6 +226,14 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			if detail.Thread.Status == protocol.ThreadStatusIdle {
 				detail.Thread.Status = protocol.ThreadStatusRunning
 			}
+			for i := range detail.Turns {
+				if detail.Turns[i].ID == activeTurnID &&
+					detail.Turns[i].Status != protocol.TurnStatusRunning &&
+					detail.Turns[i].Status != protocol.TurnStatusQueued {
+					detail.Turns[i].Status = protocol.TurnStatusRunning
+					detail.Turns[i].CompletedAt = ""
+				}
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, detail)
