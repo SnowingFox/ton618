@@ -28,6 +28,7 @@ import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
 import { BillingSettings } from "./billing-settings";
 import { ConnectorsSettings } from "./connectors/connectors-settings";
+import { LarkIntegrationPage } from "./connectors/lark-integration-page";
 import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
@@ -162,6 +163,7 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="harnesses" element={<HarnessesSettings />} />
       <Route path="mcp" element={<McpSettings />} />
       <Route path="connectors" element={<ConnectorsSettings />} />
+      <Route path="integrations/lark" element={<LarkIntegrationPage />} />
       <Route path="machines" element={<MachinesSettings />} />
       <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
       <Route path="git" element={<GitSettings />} />

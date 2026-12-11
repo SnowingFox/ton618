@@ -30,6 +30,11 @@ type LarkConnectorConfig struct {
 	AppSecretSet bool     `json:"appSecretSet,omitempty"`
 	Domain       string   `json:"domain"` // "feishu" | "lark"
 	AllowedUsers []string `json:"allowedUsers"`
+	// Set by QR setup: the open_id of the person who created the bot, the bot's name in Lark,
+	// and how the connector was made ("qr" | "manual").
+	InstallerOpenID string `json:"installerOpenId,omitempty"`
+	BotName         string `json:"botName,omitempty"`
+	CreatedVia      string `json:"createdVia,omitempty"`
 }
 
 // GitHubConnectorConfig matches @ton618/core/protocol GitHubConnectorConfig.
@@ -110,6 +115,38 @@ type ExternalConversation struct {
 type ConnectorTestResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	// Lark: the bot's name, and whether the long connection is up right now.
+	BotName        string `json:"botName,omitempty"`
+	LongConnection bool   `json:"longConnection,omitempty"`
+}
+
+// LarkRegistrationInput is the body of POST /api/connectors/lark/register.
+type LarkRegistrationInput struct {
+	Region string `json:"region"` // "feishu" (default) | "lark"
+	BotID  string `json:"botId"`
+	Name   string `json:"name,omitempty"`
+}
+
+// LarkRegistrationSession matches @ton618/core/protocol LarkRegistrationSession: a QR device-flow
+// setup of a new Feishu/Lark bot (POST and GET /api/connectors/lark/register[/{id}]).
+type LarkRegistrationSession struct {
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"` // "pending" | "success" | "error"
+	// Error reason: expired | access_denied | cancelled | protocol_error | bot_info_failed | create_failed.
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+	Region  string `json:"region"`
+	BotID   string `json:"botId"`
+	QRURL   string `json:"qrUrl"`
+	// ExpiresAt is RFC 3339; Interval is the polling interval in seconds.
+	ExpiresAt string `json:"expiresAt"`
+	Interval  int    `json:"interval"`
+	// Filled once Feishu has handed over the new app.
+	AppID           string     `json:"appId,omitempty"`
+	BotName         string     `json:"botName,omitempty"`
+	InstallerOpenID string     `json:"installerOpenId,omitempty"`
+	ConsoleURL      string     `json:"consoleUrl,omitempty"`
+	Connector       *Connector `json:"connector,omitempty"`
 }
 
 // ConnectorReplyResult matches @ton618/core/protocol ConnectorReplyResult
