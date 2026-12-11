@@ -73,7 +73,7 @@ any → error (reconciler retries / surfaces) ; any → deleting → deleted
 | `internal/protocol` | `RouteKindOfficial = "official"`, `ExecutionTarget.MachineID` (derived from `machines.target_id`). StreamEvent type `machine_status` uses `Status` (stage) and `Message`. |
 | `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`, `MachineAddr` + `MachineBaseURL()`/`MachineWSURL()` (W11, see "Machine listener"). |
 
-Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
+Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants`, `016_github_app` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
 
 ## Wiring owner (`cmd/ton618-server/main.go`)
 
@@ -179,6 +179,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
 - `ton api-keys [list] | create <name> [--scope ...] | revoke <id>`
 - `ton grants [list] | create ... | delete <id> | check ... | connectors | discover <id>` (`ton connectors` belongs to the bot connectors on feat/cli)
+- `ton github-app create [--org --name --base-url] | show [--refresh] | delete`, `ton auth login | logout | status`, `ton github installations` (W14)
 - `ton admin overview | runs | trace <turnId> | events | stability | gateway | audit`
 - Rules: `--json` prints the raw payload; text uses `renderTable`. ids resolve by prefix where the list is cheap.
 - Daemon CLI (W1, Go): `ton618-daemon pair --server http://… [--name --pool]` (interactive code, stores the token in `~/.ton618/daemon.json`), `ton618-daemon machine` (env-driven machine mode), `ton618-daemon credential get|store|erase` (git credential helper).
@@ -250,6 +251,78 @@ Cloud machines are untrusted: code on them runs whatever an agent decides. They 
 - the main listener off loopback inside the VM;
 - a per-boot local owner secret for the browser, desktop app and CLI;
 - or machines on a host other than the server.
+
+## GitHub App (W14)
+
+ton618 has one **platform GitHub App** per server. People use it to sign in with GitHub and to choose which repositories cloud agents may use, as in Capy. Code: `internal/githubapp`, `internal/grants/github_sources.go`, `internal/api/handlers_github_auth.go`, `internal/auth/session.go`, migration `016_github_app`.
+
+**One-time setup (the owner, on the server's computer):**
+
+1. Run `ton github-app create` (optional `--org <org>`, `--name`, `--base-url`; the default base URL is `http://localhost:5178`, the Vite dev UI, which proxies `/api` to the server). The CLI asks the server for a manifest, writes a self-submitting form to `/tmp/ton618-github-app-<state>.html` and opens it. Settings → GitHub → "Create GitHub App" does the same in the browser.
+2. On GitHub, click **Create GitHub App**. GitHub has no API or `gh` command for this; the [manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest) is the official way.
+3. GitHub redirects to `http://localhost:5178/settings/github-app/callback?code&state`. That page calls `POST /api/github-app/conversions`, which checks the state (kv, 1 h, single use) and exchanges the code (`POST /app-manifests/{code}/conversions`). The app id, slug, client id and permissions are stored in `github_apps`. The client secret, webhook secret and private key are sealed with `grants.SecretBox`; they are never logged and never returned. The CLI polls `GET /api/github-app` until the app appears.
+4. Install the app on the repositories agents may use (`https://github.com/apps/<slug>/installations/new`), then sign in at `http://localhost:5178` with **Continue with GitHub** (or run `ton auth login`).
+
+**Manifest choices**, checked against GitHub docs on 2026-12-11:
+
+| Setting | Value | Why |
+|---|---|---|
+| `public` | `true` | A private app can only be installed on the account that owns it. |
+| `request_oauth_on_install` | `false` | With it on, GitHub ignores `setup_url` and sends people to the callback without our state. Instead, `setup_url` = `<base>/settings/github?installed=1` (with `setup_on_update`) returns to ton618, which re-lists installations and offers sign-in. |
+| Expiring user tokens | default | On by default for new apps: 8 h access token, 6 month refresh token. |
+| Permissions | see list | contents, pull_requests, issues, statuses, workflows: write. metadata, actions, checks, members, email_addresses: read. |
+| Webhooks | off | `hook_attributes.active: false`; no public URL locally. |
+
+**Sign-in.**
+
+- `GET /api/auth/github/login?return=` starts the OAuth web flow with PKCE S256. The state and verifier live in kv for 10 min. `redirect_uri` is the app's stored base URL + `/api/auth/github/callback`.
+- `GET /api/auth/github/callback` exchanges the code, then reads `/user` and the primary verified email from `/user/emails`.
+- Who may sign in:
+  - The first GitHub user is linked to the local owner (`local-owner`, owner role).
+  - `TON618_GITHUB_ALLOWED` (logins and `org:<name>`) admits others as `member`.
+  - Everyone else gets `/signin?error=not_invited`.
+- Storage and the session:
+  - The user token pair goes into `user_github_tokens`, sealed with SecretBox, and is refreshed on demand.
+  - Each signed-in user gets a `github_user` connector account (`user:<login>`).
+  - The session cookie is `ton618_session`: HttpOnly, SameSite=Lax, Secure on https, 30 days. Only its sha256 is stored in `sessions`.
+  - `auth.Service.Resolve` checks the cookie after bearer tokens and before the local-owner fallback, never on the machine listener.
+- `POST /api/auth/logout` ends the session. `/api/admin/users` lists users, and `PATCH /api/admin/users/{id}` `{role}` changes a role; only owners manage owners, and the last owner stays.
+
+**Repo access for cloud agents.** The GitHub connector mints per request. It is set up in `PlanGitHubSources`, and grants still decide whether a request is allowed at all:
+
+| Request | Order of sources |
+|---|---|
+| Write (push, PRs, `gh` writes) | the thread creator's `github_user` token (pushes attributed to them) → a `github_app` installation token for that one repo → the host `gh_cli` login |
+| Read (clone, fetch, `gh` reads) | a `github_app` installation token for that one repo with read-only permissions → the creator's token → `gh_cli` |
+
+- Installation tokens are cached until 5 min before they expire.
+- Installations live in `github_installations`. They are synced from users' tokens at sign-in and on Settings → GitHub refresh, and re-listed with the app JWT (RS256, stdlib) when a repo has no installation (at most every 30 s, since there are no webhooks).
+- A grant bound to a specific account keeps that account.
+
+**On the machine.**
+
+- **git:** `ton618-daemon credential` sends the hint read/write (from the parent git command) with the request.
+- **gh:** `/usr/local/bin/gh` is a shim to `ton618-daemon gh`. It finds the repo from `-R`/`--repo`, a `repos/<o>/<n>` API path or `origin`, asks the daemon socket for a token (`node.credential`, purpose `gh-api`), and execs `/usr/bin/gh` with `GH_TOKEN` in that process only. `ton618-daemon gh-token --repo o/n` prints one for scripts.
+- No GitHub token is written to disk or to the machine's env. The daemon also removes `TON618_NODE_TOKEN` from its env, so agent processes never see it.
+
+**Commit identity.**
+
+- `Broker.Identity` returns the thread creator's linked GitHub account, else the host gh login, as `<login>` / `<id>+<login>@users.noreply.github.com`. The id is recorded at discovery.
+- The daemon sets `git config --global user.name/user.email` plus `ton618.identity-source` through `node.git_identity` on every registration, and the coordinator runs `ton618-daemon git-identity --thread <id>` at each machine turn start (best effort, 5 s).
+- With no account, or when grants deny, it removes only the values ton618 set before.
+
+**Verified** with `TON618_GITHUB_E2E=1 [TON618_GITHUB_E2E_PUSH=1] go test ./internal/api -run TestGitHubMachineE2E`. A real `ton618/machine` container, using the host gh login, did all of the following:
+
+- set its identity on register;
+- ran clone and ls-remote, `gh api user` and `gh pr list -R SnowingFox/ton618`;
+- showed no token in the agent env or files;
+- pushed `test/machines-identity-20261211-0607`, which GitHub reports as authored by SnowingFox.
+
+**Next:**
+
+- Switch the remaining `gh_cli` uses (host repo pickers) to the app.
+- Add a webhook endpoint (`installation`, `installation_repositories`, `push`) once ton618 has a public URL (`TON618_PUBLIC_URL`) and turn on `hook_attributes`.
+- Port PR, CI and review status from Orca.
 
 ## Testing rules (all workstreams)
 

@@ -28,6 +28,7 @@ type GitHubAppRow struct {
 	WebhookSecretEnc []byte
 	PrivateKeyEnc    []byte
 	Permissions      map[string]string
+	BaseURL          string // browser-facing ton618 URL the manifest's callbacks point at
 	CreatedBy        string
 	CreatedAt        time.Time
 }
@@ -47,16 +48,17 @@ func (d *DB) SaveGitHubApp(ctx context.Context, a GitHubAppRow) (GitHubAppRow, e
 	}
 	_, err = d.pool.Exec(ctx, `
 		INSERT INTO github_apps (id, app_id, slug, name, owner_login, owner_type, html_url, client_id,
-			client_secret_enc, webhook_secret_enc, private_key_enc, permissions, created_by, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			client_secret_enc, webhook_secret_enc, private_key_enc, permissions, created_by, created_at, base_url)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = EXCLUDED.app_id, slug = EXCLUDED.slug, name = EXCLUDED.name,
 			owner_login = EXCLUDED.owner_login, owner_type = EXCLUDED.owner_type, html_url = EXCLUDED.html_url,
 			client_id = EXCLUDED.client_id, client_secret_enc = EXCLUDED.client_secret_enc,
 			webhook_secret_enc = EXCLUDED.webhook_secret_enc, private_key_enc = EXCLUDED.private_key_enc,
-			permissions = EXCLUDED.permissions, created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at
+			permissions = EXCLUDED.permissions, created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at,
+			base_url = EXCLUDED.base_url
 	`, PlatformGitHubAppID, a.AppID, a.Slug, a.Name, a.OwnerLogin, a.OwnerType, a.HTMLURL, a.ClientID,
-		a.ClientSecretEnc, a.WebhookSecretEnc, a.PrivateKeyEnc, permsJSON, a.CreatedBy, a.CreatedAt.UTC())
+		a.ClientSecretEnc, a.WebhookSecretEnc, a.PrivateKeyEnc, permsJSON, a.CreatedBy, a.CreatedAt.UTC(), a.BaseURL)
 	if err != nil {
 		return GitHubAppRow{}, fmt.Errorf("save github app: %w", err)
 	}
@@ -69,10 +71,10 @@ func (d *DB) GetGitHubApp(ctx context.Context) (GitHubAppRow, error) {
 	var perms []byte
 	err := d.pool.QueryRow(ctx, `
 		SELECT app_id, slug, name, owner_login, owner_type, html_url, client_id, client_secret_enc,
-			webhook_secret_enc, private_key_enc, permissions, created_by, created_at
+			webhook_secret_enc, private_key_enc, permissions, created_by, created_at, base_url
 		FROM github_apps WHERE id = $1
 	`, PlatformGitHubAppID).Scan(&a.AppID, &a.Slug, &a.Name, &a.OwnerLogin, &a.OwnerType, &a.HTMLURL, &a.ClientID,
-		&a.ClientSecretEnc, &a.WebhookSecretEnc, &a.PrivateKeyEnc, &perms, &a.CreatedBy, &a.CreatedAt)
+		&a.ClientSecretEnc, &a.WebhookSecretEnc, &a.PrivateKeyEnc, &perms, &a.CreatedBy, &a.CreatedAt, &a.BaseURL)
 	if err != nil {
 		return GitHubAppRow{}, mapNotFound(err)
 	}
