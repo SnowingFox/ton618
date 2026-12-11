@@ -6,7 +6,8 @@ export type ThreadWorkspaceTab =
   | { kind: "thread" }
   | { kind: "files" }
   | { kind: "changes" }
-  | { kind: "file"; path: string };
+  | { kind: "file"; path: string }
+  | { kind: "browser"; tabId: string };
 
 export interface ThreadWorkspaceState {
   activeTab: ThreadWorkspaceTab;
@@ -31,7 +32,37 @@ export function isSameTab(
 ): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "file" && b.kind === "file") return a.path === b.path;
+  if (a.kind === "browser" && b.kind === "browser") return a.tabId === b.tabId;
   return true;
+}
+
+/** Show a browser tab (the strip itself lists the thread's tabs from the desktop host). */
+export function openBrowserTabState(
+  prev: ThreadWorkspaceState,
+  tabId: string,
+): ThreadWorkspaceState {
+  if (!tabId) return prev;
+  if (prev.activeTab.kind === "browser" && prev.activeTab.tabId === tabId) {
+    return prev;
+  }
+  return { ...prev, activeTab: { kind: "browser", tabId } };
+}
+
+/**
+ * The browser tab list changed (an agent or the user closed a tab): if the active tab is a
+ * browser tab that no longer exists, fall back to a neighbour or the thread.
+ */
+export function reconcileBrowserTabsState(
+  prev: ThreadWorkspaceState,
+  liveTabIds: string[],
+): ThreadWorkspaceState {
+  if (prev.activeTab.kind !== "browser") return prev;
+  if (liveTabIds.includes(prev.activeTab.tabId)) return prev;
+  const last = liveTabIds[liveTabIds.length - 1];
+  return {
+    ...prev,
+    activeTab: last ? { kind: "browser", tabId: last } : { kind: "thread" },
+  };
 }
 
 export function openFilesTabState(
@@ -87,6 +118,17 @@ export function closeWorkspaceTabState(
             : { kind: "thread" }
         : prev.activeTab;
     return { ...prev, filesTabOpen: false, activeTab: nextActive };
+  }
+
+  if (target.kind === "browser") {
+    // Closing the tab itself happens on the host; here only the selection moves.
+    if (
+      prev.activeTab.kind !== "browser" ||
+      prev.activeTab.tabId !== target.tabId
+    ) {
+      return prev;
+    }
+    return { ...prev, activeTab: { kind: "thread" } };
   }
 
   if (target.kind === "changes") {
@@ -176,6 +218,8 @@ export interface ThreadWorkspaceStore {
   openChangesTab: (threadId: string) => void;
   toggleChangesTab: (threadId: string) => void;
   openFileTab: (threadId: string, path: string) => void;
+  openBrowserTab: (threadId: string, tabId: string) => void;
+  reconcileBrowserTabs: (threadId: string, liveTabIds: string[]) => void;
   closeTab: (
     threadId: string,
     tab: Exclude<ThreadWorkspaceTab, { kind: "thread" }>,
@@ -215,6 +259,7 @@ const STORE_ACTIONS: Omit<ThreadWorkspaceStore, "byThread"> = {
   setActiveTab: (threadId, tab) =>
     updateThreadWorkspace(threadId, (cur) => {
       if (tab.kind === "file") return openFileTabState(cur, tab.path);
+      if (tab.kind === "browser") return openBrowserTabState(cur, tab.tabId);
       return {
         ...cur,
         activeTab: tab,
@@ -240,6 +285,12 @@ const STORE_ACTIONS: Omit<ThreadWorkspaceStore, "byThread"> = {
     ),
   openFileTab: (threadId, path) =>
     updateThreadWorkspace(threadId, (cur) => openFileTabState(cur, path)),
+  openBrowserTab: (threadId, tabId) =>
+    updateThreadWorkspace(threadId, (cur) => openBrowserTabState(cur, tabId)),
+  reconcileBrowserTabs: (threadId, liveTabIds) =>
+    updateThreadWorkspace(threadId, (cur) =>
+      reconcileBrowserTabsState(cur, liveTabIds),
+    ),
   closeTab: (threadId, tab) =>
     updateThreadWorkspace(threadId, (cur) => closeWorkspaceTabState(cur, tab)),
 };

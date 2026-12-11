@@ -44,6 +44,52 @@ const STEER_STATUS_RANK: Record<ThreadQueuedSteerStatus, number> = {
   delivered: 2,
 };
 
+/** Queued steers older than this are dropped on reload: their turn is long over. */
+export const STEER_QUEUE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Cleans a persisted steer queue for a fresh page load (pure; unit-tested):
+ * - rows already leaving (acknowledged) or delivered are dropped;
+ * - a "sending" row never got its server receipt, so the server may or may not
+ *   hold it: it becomes a local row (sent once the thread settles) rather than
+ *   being lost or sent twice into the live turn;
+ * - row-action flags (`busy`) from the previous page are cleared;
+ * - rows older than `STEER_QUEUE_MAX_AGE_MS` are dropped.
+ * "queued" rows (the server holds them) are kept as-is; the page's existing
+ * delivered / undelivered checks settle them once the stream loads.
+ */
+export function restorePersistedSteerQueue(
+  queue: readonly ThreadQueuedSteer[],
+  now: number,
+): ThreadQueuedSteer[] {
+  const out: ThreadQueuedSteer[] = [];
+  for (const item of queue) {
+    if (!item || typeof item.id !== "string") continue;
+    if (item.acknowledgedAt !== undefined || item.status === "delivered") continue;
+    if (now - item.createdAt > STEER_QUEUE_MAX_AGE_MS) continue;
+    const { busy: _busy, ...rest } = item;
+    if (rest.status === "sending") {
+      out.push({ ...rest, status: "queued", localOnly: true, steerId: undefined });
+    } else {
+      out.push(rest);
+    }
+  }
+  return out;
+}
+
+function restorePersistedSteerQueues(
+  queues: Record<string, ThreadQueuedSteer[]> | undefined,
+  now: number,
+): Record<string, ThreadQueuedSteer[]> {
+  const out: Record<string, ThreadQueuedSteer[]> = {};
+  for (const [threadId, queue] of Object.entries(queues ?? {})) {
+    if (!Array.isArray(queue)) continue;
+    const restored = restorePersistedSteerQueue(queue, now);
+    if (restored.length > 0) out[threadId] = restored;
+  }
+  return out;
+}
+
 /** Tracks currently in-flight /btw requests in this runtime (never persisted). */
 const inFlightBtwIds = new Set<string>();
 
@@ -402,7 +448,20 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
       partialize: (state) => ({
         btwByThread: state.btwByThread,
         btwSeenByThread: state.btwSeenByThread,
+        // Messages waiting as "Next step" must survive a page reload.
+        steerQueueByThread: state.steerQueueByThread,
       }),
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<ThreadInteractionState>;
+        return {
+          ...current,
+          ...saved,
+          steerQueueByThread: restorePersistedSteerQueues(
+            saved.steerQueueByThread,
+            Date.now(),
+          ),
+        };
+      },
     },
   ),
 );

@@ -89,7 +89,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		)
 		VALUES (
@@ -97,26 +97,26 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$6, $7, $8, $9, $10, $11, $12, $13,
 			$14, $15, $16, $17, $18, $19, $20, '',
 			0, NULL, 0, 0, $21, $22,
-			$23, $24, $25, $26,
+			$23, $24, $25, $26, $28,
 			$27, $27, $27
 		)
 		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, t.ID, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
 		t.Cwd, t.Branch, t.WorktreePath, t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID,
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now).Scan(
+		now, t.BotHome).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -137,7 +137,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		FROM threads WHERE id = $1
 	`, id).Scan(
@@ -145,7 +145,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -172,7 +172,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 		FROM threads
 		WHERE workspace_id = $1
@@ -203,7 +203,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 			&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 			&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 			&lastActivityAt, &createdAt, &updatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
@@ -282,7 +282,7 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, t.ID, nullableString(t.ProjectID), t.TargetID, t.Cwd, t.Branch, t.WorktreePath,
 		t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID, string(t.Effort),
@@ -294,7 +294,7 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -345,14 +345,14 @@ func (d *DB) UpdateThreadTitleAuto(ctx context.Context, threadID, title string) 
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, title, now).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -381,20 +381,33 @@ func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, nullableString(captainID), now).Scan(
 		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar,
+		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar, &t.BotHome,
 		&lastActivityAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return protocol.Thread{}, mapNotFound(err)
 	}
 	return hydrateThread(t, projectID, createdBy, cid, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+}
+
+// SetThreadBotHome records a bot's home folder (absolute path on its target) without touching
+// other columns, so it never races a concurrent UpdateThread.
+func (d *DB) SetThreadBotHome(ctx context.Context, threadID, home string) error {
+	ct, err := d.pool.Exec(ctx, `UPDATE threads SET bot_home = $2, updated_at = $3 WHERE id = $1`, threadID, home, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("set thread bot home: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ActiveTaskBlockRow pairs a persisted running/waiting task block with its last update timestamp.
@@ -524,19 +537,53 @@ type ReconcileStats struct {
 	ToolCallsStopped int64
 }
 
+type reconcileScope int
+
+const (
+	reconcileScopeAll reconcileScope = iota
+	reconcileScopeInclude
+	reconcileScopeExclude
+)
+
 // ReconcileOrphanedActiveState cleans up turns, threads, and blocks left in active states
 // after an unclean server shutdown/restart when no live harness processes exist in memory.
 func (d *DB) ReconcileOrphanedActiveState(ctx context.Context) (ReconcileStats, error) {
-	return d.ReconcileOrphanedActiveStateForThreads(ctx, nil)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
 }
 
 // ReconcileOrphanedActiveStateForThreads reconciles orphaned active state for the specified
 // thread IDs, or across all threads when threadIDs is empty (used at server boot).
 func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadIDs []string) (ReconcileStats, error) {
+	if len(threadIDs) == 0 {
+		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
+	}
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeInclude, threadIDs)
+}
+
+// ReconcileOrphanedActiveStateExcluding reconciles orphaned active state for all threads
+// EXCEPT those in excludeThreadIDs (used at boot during hot reload so turns still draining
+// in sibling server processes remain active untouched).
+func (d *DB) ReconcileOrphanedActiveStateExcluding(ctx context.Context, excludeThreadIDs []string) (ReconcileStats, error) {
+	if len(excludeThreadIDs) == 0 {
+		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
+	}
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeExclude, excludeThreadIDs)
+}
+
+func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileScope, threadIDs []string) (ReconcileStats, error) {
 	var stats ReconcileStats
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
-	scoped := len(threadIDs) > 0
+	scoped := scope != reconcileScopeAll && len(threadIDs) > 0
+	filterClause := func(col string, paramIndex int) string {
+		if !scoped {
+			return ""
+		}
+		if scope == reconcileScopeExclude {
+			return fmt.Sprintf(" AND NOT (%s = ANY($%d))", col, paramIndex)
+		}
+		return fmt.Sprintf(" AND %s = ANY($%d)", col, paramIndex)
+	}
 
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -554,19 +601,14 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 	var awaiting []awaitingThread
 	var rows pgx.Rows
 	var qErr error
+	awaitSQL := `
+		SELECT id, status, last_turn_id, last_seq
+		FROM threads
+		WHERE status IN ('awaiting_approval', 'awaiting_question')` + filterClause("id", 1)
 	if scoped {
-		rows, qErr = tx.Query(ctx, `
-			SELECT id, status, last_turn_id, last_seq
-			FROM threads
-			WHERE status IN ('awaiting_approval', 'awaiting_question')
-				AND id = ANY($1)
-		`, threadIDs)
+		rows, qErr = tx.Query(ctx, awaitSQL, threadIDs)
 	} else {
-		rows, qErr = tx.Query(ctx, `
-			SELECT id, status, last_turn_id, last_seq
-			FROM threads
-			WHERE status IN ('awaiting_approval', 'awaiting_question')
-		`)
+		rows, qErr = tx.Query(ctx, awaitSQL)
 	}
 	if qErr == nil {
 		for rows.Next() {
@@ -579,46 +621,32 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 	}
 
 	var ct pgconn.CommandTag
+	turnsSQL := `
+		UPDATE turns
+		SET status = 'cancelled',
+			error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
+			error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
+			completed_at = COALESCE(completed_at, $1)
+		WHERE status IN ('running', 'queued')` + filterClause("thread_id", 2)
 	if scoped {
-		ct, err = tx.Exec(ctx, `
-			UPDATE turns
-			SET status = 'cancelled',
-				error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
-				error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
-				completed_at = COALESCE(completed_at, $1)
-			WHERE status IN ('running', 'queued')
-				AND thread_id = ANY($2)
-		`, now, threadIDs)
+		ct, err = tx.Exec(ctx, turnsSQL, now, threadIDs)
 	} else {
-		ct, err = tx.Exec(ctx, `
-			UPDATE turns
-			SET status = 'cancelled',
-				error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
-				error_message = COALESCE(NULLIF(error_message, ''), 'Turn interrupted by server restart'),
-				completed_at = COALESCE(completed_at, $1)
-			WHERE status IN ('running', 'queued')
-		`, now)
+		ct, err = tx.Exec(ctx, turnsSQL, now)
 	}
 	if err != nil {
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
 	stats.TurnsCancelled = ct.RowsAffected()
 
+	threadsSQL := `
+		UPDATE threads
+		SET status = 'idle',
+			updated_at = $1
+		WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')` + filterClause("id", 2)
 	if scoped {
-		ct, err = tx.Exec(ctx, `
-			UPDATE threads
-			SET status = 'idle',
-				updated_at = $1
-			WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')
-				AND id = ANY($2)
-		`, now, threadIDs)
+		ct, err = tx.Exec(ctx, threadsSQL, now, threadIDs)
 	} else {
-		ct, err = tx.Exec(ctx, `
-			UPDATE threads
-			SET status = 'idle',
-				updated_at = $1
-			WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')
-		`, now)
+		ct, err = tx.Exec(ctx, threadsSQL, now)
 	}
 	if err != nil {
 		return stats, fmt.Errorf("reconcile active threads: %w", err)
@@ -679,9 +707,9 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 			),
 			updated_at = $1
 		WHERE kind = 'task'
-			AND COALESCE(payload->'task'->>'status', payload->>'status', '') IN ('running', 'waiting')`
+			AND COALESCE(payload->'task'->>'status', payload->>'status', '') IN ('running', 'waiting')` + filterClause("thread_id", 3)
 	if scoped {
-		ct, err = tx.Exec(ctx, taskSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+		ct, err = tx.Exec(ctx, taskSQL, now, nowStr, threadIDs)
 	} else {
 		ct, err = tx.Exec(ctx, taskSQL, now, nowStr)
 	}
@@ -701,9 +729,9 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 			),
 			updated_at = $1
 		WHERE kind = 'tool_call'
-			AND payload->>'status' = 'running'`
+			AND payload->>'status' = 'running'` + filterClause("thread_id", 3)
 	if scoped {
-		ct, err = tx.Exec(ctx, toolSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+		ct, err = tx.Exec(ctx, toolSQL, now, nowStr, threadIDs)
 	} else {
 		ct, err = tx.Exec(ctx, toolSQL, now, nowStr)
 	}
@@ -716,9 +744,9 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 		UPDATE thread_blocks
 		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"expired"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
 			updated_at = $1
-		WHERE kind = 'approval' AND payload->>'status' = 'pending'`
+		WHERE kind = 'approval' AND payload->>'status' = 'pending'` + filterClause("thread_id", 3)
 	if scoped {
-		_, err = tx.Exec(ctx, approvalSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+		_, err = tx.Exec(ctx, approvalSQL, now, nowStr, threadIDs)
 	} else {
 		_, err = tx.Exec(ctx, approvalSQL, now, nowStr)
 	}
@@ -730,9 +758,9 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 		UPDATE thread_blocks
 		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"skipped"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
 			updated_at = $1
-		WHERE kind = 'question' AND payload->>'status' = 'pending'`
+		WHERE kind = 'question' AND payload->>'status' = 'pending'` + filterClause("thread_id", 3)
 	if scoped {
-		_, err = tx.Exec(ctx, questionSQL+` AND thread_id = ANY($3)`, now, nowStr, threadIDs)
+		_, err = tx.Exec(ctx, questionSQL, now, nowStr, threadIDs)
 	} else {
 		_, err = tx.Exec(ctx, questionSQL, now, nowStr)
 	}

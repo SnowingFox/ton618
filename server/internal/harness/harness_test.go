@@ -138,9 +138,38 @@ func TestNormalizeToolCategoryAndRouteEnv(t *testing.T) {
 	if claudeEnv["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:3425" || claudeEnv["ANTHROPIC_AUTH_TOKEN"] != "magpie" || claudeEnv["FOO"] != "bar" {
 		t.Fatalf("unexpected claude magpie env: %+v", claudeEnv)
 	}
+	if claudeEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] != "1000000" || claudeEnv["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] != "95" {
+		t.Fatalf("expected default claude auto-compact fallback env, got: %+v", claudeEnv)
+	}
 	codexEnv := harness.BuildRouteEnv(protocol.HarnessCodex, req)
 	if codexEnv["OPENAI_BASE_URL"] != "http://127.0.0.1:3425/v1" || codexEnv["OPENAI_API_KEY"] != "magpie" {
 		t.Fatalf("unexpected codex magpie env: %+v", codexEnv)
+	}
+	if _, leaked := codexEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]; leaked {
+		t.Fatalf("codex env should not receive claude auto-compact env: %+v", codexEnv)
+	}
+
+	// Catalog-specified context window should be forwarded for Claude across subscription & Magpie routes,
+	// while explicit ExtraEnv overrides must be preserved.
+	sizedReq := harness.TurnRequest{
+		RouteKind: protocol.RouteKindSubscription,
+		RouteMeta: harness.RouteMeta{ContextWindow: 272000},
+	}
+	sizedEnv := harness.BuildRouteEnv(protocol.HarnessClaudeCode, sizedReq)
+	if sizedEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] != "272000" || sizedEnv["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] != "95" {
+		t.Fatalf("expected catalog context window 272000 for subscription claude route, got: %+v", sizedEnv)
+	}
+	overrideReq := harness.TurnRequest{
+		RouteKind: protocol.RouteKindMagpie,
+		RouteMeta: harness.RouteMeta{ContextWindow: 1000000},
+		ExtraEnv: map[string]string{
+			"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
+			"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
+		},
+	}
+	overrideEnv := harness.BuildRouteEnv(protocol.HarnessClaudeCode, overrideReq)
+	if overrideEnv["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] != "500000" || overrideEnv["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] != "80" {
+		t.Fatalf("expected explicit ExtraEnv auto-compact overrides to be preserved, got: %+v", overrideEnv)
 	}
 
 	byokReq := harness.TurnRequest{

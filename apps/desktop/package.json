@@ -3,7 +3,7 @@
   "productName": "TON 618",
   "version": "0.1.0",
   "private": true,
-  "description": "TON 618 Desktop — local-first AI coding workbench for Claude Code, Codex, and OpenCode.",
+  "description": "TON 618 Desktop: open-source, cloud-first agent platform for running and supervising fleets of Claude Code, Codex, and OpenCode agents.",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

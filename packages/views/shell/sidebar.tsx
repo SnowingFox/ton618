@@ -11,8 +11,6 @@ import {
   FolderKanban,
   FolderTree,
   GitBranch,
-  Home,
-  MessageSquare,
   Monitor,
   MoreHorizontal,
   Moon,
@@ -102,6 +100,7 @@ import {
   computeProjectMove,
   groupSidebarThreads,
   isLinkedWorktree,
+  isSidebarGroupCollapsed,
   type SidebarBranchGroup,
   type SidebarProjectGroup,
 } from "./sidebar-grouping";
@@ -113,30 +112,20 @@ interface SidebarNavItem {
   match: (pathname: string) => boolean;
 }
 
+// Home and the thread list are reached from New thread and the project groups below;
+// Captains have their own section under the nav.
 const NAV_ITEMS: readonly SidebarNavItem[] = [
   {
-    to: "/new",
-    label: "Home",
-    icon: Home,
-    match: (p) => p === "/" || p === "/new",
-  },
-  {
-    to: "/threads",
-    label: "Threads",
-    icon: MessageSquare,
-    match: (p) => p === "/threads",
+    to: "/machines",
+    label: "Machines",
+    icon: Server,
+    match: (p) => p.startsWith("/machines") || p.startsWith("/devboxes"),
   },
   {
     to: "/fleet",
     label: "Fleet",
     icon: Radar,
     match: (p) => p.startsWith("/fleet"),
-  },
-  {
-    to: "/machines",
-    label: "Machines",
-    icon: Server,
-    match: (p) => p.startsWith("/machines"),
   },
   {
     to: "/projects",
@@ -279,13 +268,25 @@ function readCollapsedProjectGroups(): Record<string, boolean> {
   }
 }
 
+/**
+ * Collapsed state of sidebar project and branch/worktree groups. Stored values are the
+ * user's explicit choice (true = collapsed, false = expanded); a key with no stored value
+ * falls back to `isSidebarGroupCollapsed` (idle for 48h → collapsed).
+ */
 function useCollapsedProjectGroups() {
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>(
     readCollapsedProjectGroups,
   );
-  const toggle = React.useCallback((key: string) => {
+  // Re-evaluate the idle rule every few minutes so groups collapse without a reload.
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  /** Set an explicit state for `key`; the caller passes what it currently shows. */
+  const toggle = React.useCallback((key: string, currentlyCollapsed: boolean) => {
     setCollapsed((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
+      const next = { ...prev, [key]: !currentlyCollapsed };
       try {
         window.localStorage.setItem(
           COLLAPSED_PROJECTS_STORAGE_KEY,
@@ -297,7 +298,7 @@ function useCollapsedProjectGroups() {
       return next;
     });
   }, []);
-  return { collapsed, toggle };
+  return { collapsed, toggle, now };
 }
 
 interface SidebarBranchSectionProps {
@@ -455,8 +456,8 @@ interface SidebarProjectGroupSectionProps {
   activePathname: string;
   collapsed: boolean;
   onToggleCollapse: () => void;
-  isCollapsed: (key: string) => boolean;
-  onToggleKey: (key: string) => void;
+  isBranchCollapsed: (branch: SidebarBranchGroup) => boolean;
+  onToggleBranch: (branch: SidebarBranchGroup) => void;
   onMoveProject?: (direction: -1 | 1) => void;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
@@ -476,8 +477,8 @@ function SidebarProjectGroupSection({
   activePathname,
   collapsed,
   onToggleCollapse,
-  isCollapsed,
-  onToggleKey,
+  isBranchCollapsed,
+  onToggleBranch,
   onMoveProject,
   canMoveUp,
   canMoveDown,
@@ -676,8 +677,8 @@ function SidebarProjectGroupSection({
               <SidebarBranchSection
                 key={branch.key}
                 branch={branch}
-                collapsed={isCollapsed(`${group.key}::${branch.key}`)}
-                onToggleCollapse={() => onToggleKey(`${group.key}::${branch.key}`)}
+                collapsed={isBranchCollapsed(branch)}
+                onToggleCollapse={() => onToggleBranch(branch)}
                 activePathname={activePathname}
                 onSelectThread={onSelectThread}
                 onPinToggle={onPinToggle}
@@ -990,10 +991,29 @@ export function MainSidebar({
   const updateThread = useUpdateThread();
   const updateProject = useUpdateProject();
   const deleteThread = useDeleteThread();
-  const { collapsed: collapsedProjects, toggle: toggleProjectCollapsed } =
+  const {
+    collapsed: collapsedProjects,
+    toggle: toggleProjectCollapsed,
+    now: collapseNow,
+  } =
     useCollapsedProjectGroups();
   const { pinnedSet: pinnedProjects, togglePin: toggleProjectPin } =
     usePinnedProjects();
+  const activeThreadId = nav.pathname.startsWith("/threads/")
+    ? nav.pathname.slice("/threads/".length).split("/")[0] ?? null
+    : null;
+  /** Explicit user choice first, else idle for 48h → collapsed (see isSidebarGroupCollapsed). */
+  const isGroupCollapsed = (
+    key: string,
+    g: { latestActivityMs: number; threads: readonly Thread[] },
+  ): boolean =>
+    isSidebarGroupCollapsed({
+      explicit: collapsedProjects[key],
+      latestActivityMs: g.latestActivityMs,
+      threads: g.threads,
+      activeThreadId,
+      now: collapseNow,
+    });
 
   const projects = React.useMemo(
     () => projectsQuery.data ?? bootstrapQuery.data?.projects ?? [],
@@ -1290,10 +1310,17 @@ export function MainSidebar({
                   : undefined
               }
               activePathname={nav.pathname}
-              collapsed={Boolean(collapsedProjects[group.key])}
-              onToggleCollapse={() => toggleProjectCollapsed(group.key)}
-              isCollapsed={(key) => Boolean(collapsedProjects[key])}
-              onToggleKey={toggleProjectCollapsed}
+              collapsed={isGroupCollapsed(group.key, group)}
+              onToggleCollapse={() =>
+                toggleProjectCollapsed(group.key, isGroupCollapsed(group.key, group))
+              }
+              isBranchCollapsed={(branch) =>
+                isGroupCollapsed(`${group.key}::${branch.key}`, branch)
+              }
+              onToggleBranch={(branch) => {
+                const key = `${group.key}::${branch.key}`;
+                toggleProjectCollapsed(key, isGroupCollapsed(key, branch));
+              }}
               onMoveProject={
                 group.project
                   ? (direction) => handleMoveProject(group.project!, direction)

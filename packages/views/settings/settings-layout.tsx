@@ -11,6 +11,7 @@ import {
   GitBranch,
   KeyRound,
   Keyboard,
+  MessagesSquare,
   Palette,
   Plug,
   Search,
@@ -23,6 +24,7 @@ import { cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
+import { ConnectorsSettings } from "./connectors/connectors-settings";
 import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
@@ -48,6 +50,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   models: Sparkles,
   harnesses: Cpu,
   mcp: Plug,
+  connectors: MessagesSquare,
   machines: Server,
   git: GitBranch,
   "api-keys": KeyRound,
@@ -149,6 +152,7 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="models" element={<ModelsSettings />} />
       <Route path="harnesses" element={<HarnessesSettings />} />
       <Route path="mcp" element={<McpSettings />} />
+      <Route path="connectors" element={<ConnectorsSettings />} />
       <Route path="machines" element={<MachinesSettings />} />
       <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
       <Route path="git" element={<GitSettings />} />

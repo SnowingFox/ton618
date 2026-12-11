@@ -181,7 +181,10 @@ export const createTonCommandRuntime = (
   const resolveCaptainId =
     overrides.resolveCaptainId ??
     ((options?: GlobalCliOptions): string | undefined => {
-      const raw = options?.captain?.trim() || env.TON618_CAPTAIN_ID?.trim();
+      const raw =
+        options?.captain?.trim() ||
+        env.TON618_CAPTAIN_ID?.trim() ||
+        env.TON618_BOT_ID?.trim();
       return raw || undefined;
     });
 
@@ -350,7 +353,7 @@ export const resolveCaptainRef = async (
     const capId = runtime.resolveCaptainId(options);
     if (!capId) {
       throw new SilentError(
-        'Captain ID is required (pass <captainId>, --captain <id>, or set $TON618_CAPTAIN_ID).'
+        'Bot ID is required (pass <botId>, --captain <id>, or set $TON618_BOT_ID / $TON618_CAPTAIN_ID).'
       );
     }
     return capId;
@@ -369,7 +372,7 @@ export const resolveCaptainRef = async (
   if (prefix.length === 1) return prefix[0]!.id;
   if (prefix.length > 1) {
     throw new SilentError(
-      `Ambiguous captain prefix "${raw}": ${prefix.map((c) => `${c.id.slice(0, 8)} (${c.title})`).join(', ')}`
+      `Ambiguous bot prefix "${raw}": ${prefix.map((c) => `${c.id.slice(0, 8)} (${c.title})`).join(', ')}`
     );
   }
 

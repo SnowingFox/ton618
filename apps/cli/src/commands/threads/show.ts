@@ -72,9 +72,9 @@ export const formatThreadDetailText = (
       (t.branch ? `  branch=${t.branch}` : '')
   );
   const roleInfo = t.isCaptain
-    ? `captain${t.captainDescription ? ` (${t.captainDescription})` : ''}`
+    ? `bot${t.captainDescription ? ` (${t.captainDescription})` : ''}`
     : t.captainId
-      ? `crew of captain ${shortId(t.captainId)}`
+      ? `crew of bot ${shortId(t.captainId)}`
       : 'standalone';
   lines.push(
     `${bold('Meta:')}     role=${roleInfo}  cost=${formatCost(t.totalCostUsd)}  turns=${detail.turns.length}  blocks=${detail.blocks.length}  active=${formatRelativeTime(t.lastActivityAt, now)}`

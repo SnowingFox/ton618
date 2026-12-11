@@ -1,0 +1,150 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+
+	// A local target whose $HOME is a temp dir, so the bot's home never lands in the real ~/.ton618.
+	home := t.TempDir()
+	tgt, err := store.CreateTarget(ctx, protocol.ExecutionTarget{
+		WorkspaceID: db.DefaultWorkspaceID, NodeID: db.DefaultLocalNodeID, Name: "bots-test " + filepath.Base(home),
+		Kind: protocol.TargetKindLocal, DefaultCwd: home, Env: map[string]string{"HOME": home},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteTarget(context.Background(), tgt.ID) })
+
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", t.TempDir()))
+	router := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: hub}).Router()
+
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr *bytes.Buffer
+		if body != "" {
+			rdr = bytes.NewBufferString(body)
+		} else {
+			rdr = &bytes.Buffer{}
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, rdr))
+		return rec
+	}
+
+	// POST /api/bots seeds SOUL.md from the soul field and starts the bot in its home.
+	rec := do(http.MethodPost, "/api/bots", `{"name":"Release Bot","description":"Ships releases","targetId":"`+tgt.ID+`","soul":"# Release Bot\n\nShips releases on Tuesdays.\n\n## Never\n\n- force-push main"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/bots: %d %s", rec.Code, rec.Body.String())
+	}
+	var card protocol.CaptainCard
+	if err := json.Unmarshal(rec.Body.Bytes(), &card); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), card.ID) })
+
+	wantHome := filepath.Join(home, ".ton618", "bots", "release-bot-"+strings.ReplaceAll(card.ID, "-", "")[:8])
+	if !card.IsCaptain || card.BotHome != wantHome || card.Cwd != wantHome {
+		t.Fatalf("new bot: isCaptain=%v botHome=%q cwd=%q, want home %q", card.IsCaptain, card.BotHome, card.Cwd, wantHome)
+	}
+	for _, f := range []string{"SOUL.md", "MEMORY.md", "AGENTS.md", "CLAUDE.md", "memory"} {
+		if _, err := os.Stat(filepath.Join(wantHome, f)); err != nil {
+			t.Fatalf("%s missing in bot home: %v", f, err)
+		}
+	}
+
+	// GET /api/bots lists it; GET /api/bots/{id} and the /api/captains/{id} alias return the card.
+	rec = do(http.MethodGet, "/api/bots", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), card.ID) {
+		t.Fatalf("GET /api/bots: %d", rec.Code)
+	}
+	for _, p := range []string{"/api/bots/" + card.ID, "/api/captains/" + card.ID} {
+		rec = do(http.MethodGet, p, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"botHome":"`+wantHome+`"`) {
+			t.Fatalf("GET %s: %d %s", p, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Soul.
+	rec = do(http.MethodGet, "/api/bots/"+card.ID+"/soul", "")
+	var soul protocol.BotSoul
+	_ = json.Unmarshal(rec.Body.Bytes(), &soul)
+	if rec.Code != http.StatusOK || soul.Soul != "# Release Bot\n\nShips releases on Tuesdays.\n\n## Never\n\n- force-push main" || soul.Starter || soul.Home != wantHome {
+		t.Fatalf("GET soul: %d %+v", rec.Code, soul)
+	}
+	rec = do(http.MethodPut, "/api/bots/"+card.ID+"/soul", `{"soul":"# Release Bot\n\nOwner's words, with 'quotes' and $(no) expansion."}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT soul: %d %s", rec.Code, rec.Body.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(wantHome, "SOUL.md")); string(b) != "# Release Bot\n\nOwner's words, with 'quotes' and $(no) expansion.\n" {
+		t.Fatalf("SOUL.md after PUT: %q", b)
+	}
+	if rec = do(http.MethodPut, "/api/bots/"+card.ID+"/soul", `{}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT soul without soul: %d", rec.Code)
+	}
+
+	// Memory: add a dated fact, dedupe, list memory/ notes.
+	rec = do(http.MethodPost, "/api/bots/"+card.ID+"/memory", `{"fact":"Owner releases on Tuesdays","date":"2026-12-10"}`)
+	var mem protocol.BotMemory
+	_ = json.Unmarshal(rec.Body.Bytes(), &mem)
+	if rec.Code != http.StatusCreated || mem.Added == nil || !*mem.Added || !strings.Contains(mem.Memory, "- 2026-12-10 Owner releases on Tuesdays\n") || mem.LineCap != 200 {
+		t.Fatalf("POST memory: %d %+v", rec.Code, mem)
+	}
+	rec = do(http.MethodPost, "/api/bots/"+card.ID+"/memory", `{"fact":"owner releases on tuesdays"}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &mem)
+	if rec.Code != http.StatusOK || mem.Added == nil || *mem.Added {
+		t.Fatalf("duplicate fact should not be added: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = do(http.MethodPost, "/api/bots/"+card.ID+"/memory", `{"fact":"two\nlines"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("multi-line fact: %d", rec.Code)
+	}
+	_ = os.WriteFile(filepath.Join(wantHome, "memory", "releases.md"), []byte("# Releases\n\n- v1 shipped\n"), 0o644)
+	rec = do(http.MethodGet, "/api/bots/"+card.ID+"/memory", "")
+	mem = protocol.BotMemory{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &mem)
+	if rec.Code != http.StatusOK || len(mem.Notes) != 1 || mem.Notes[0].Path != "memory/releases.md" || mem.Notes[0].Content != "# Releases\n\n- v1 shipped\n" || mem.Added != nil {
+		t.Fatalf("GET memory: %d %+v", rec.Code, mem)
+	}
+
+	// An existing captain with no home gets one lazily, keeping its cwd.
+	legacy, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: tgt.ID, Title: "Old Captain", Cwd: "/work/repo",
+		IsCaptain: true, CaptainDescription: "Legacy",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), legacy.ID) })
+	rec = do(http.MethodGet, "/api/bots/"+legacy.ID+"/soul", "")
+	_ = json.Unmarshal(rec.Body.Bytes(), &soul)
+	if rec.Code != http.StatusOK || soul.Soul != "# Old Captain\n\nLegacy\n" {
+		t.Fatalf("legacy soul: %d %s", rec.Code, rec.Body.String())
+	}
+	if got, _ := store.GetThread(ctx, legacy.ID); got.BotHome == "" || got.Cwd != "/work/repo" {
+		t.Fatalf("legacy captain: botHome=%q cwd=%q", got.BotHome, got.Cwd)
+	}
+
+	// Non-bots are 404.
+	plain, _ := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: tgt.ID, Title: "plain"})
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), plain.ID) })
+	if rec = do(http.MethodGet, "/api/bots/"+plain.ID+"/memory", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("plain thread memory: %d", rec.Code)
+	}
+}

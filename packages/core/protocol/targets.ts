@@ -418,6 +418,8 @@ export interface Thread {
   captainId?: string;
   captainDescription?: string;
   captainAvatar?: CaptainAvatar;
+  /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
+  botHome?: string;
   lastActivityAt: string;
   createdAt: string;
   updatedAt: string;

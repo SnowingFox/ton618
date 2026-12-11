@@ -229,8 +229,9 @@ describe('ton grants connectors / discover', () => {
     expect(output.stderr).toContain('Connector "gitlab" not found: unknown connector. Run `ton grants connectors`');
   });
 
-  test('top-level `ton connectors` is left to the bot connectors', () => {
+  test('top-level `ton connectors` belongs to bot connectors, not permission grants', () => {
     const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
-    expect(cli.commands.some((c) => c.name === 'connectors' || c.aliasNames.includes('connectors'))).toBe(false);
+    const conn = cli.commands.find((c) => c.name === 'connectors');
+    expect(conn?.description.toLowerCase()).toContain('external conversations');
   });
 });

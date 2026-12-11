@@ -294,6 +294,7 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 				if info := extractTaskToolInfo(toolName, parsed); info.IsTask {
 					t.ensureTaskFromTool(callID, toolName, parsed)
 				}
+				t.noteSendMessage(callID, toolName, parsed)
 				if emitToolDelta {
 					t.cb.emit(protocol.StreamEvent{
 						Type:    "tool_call_delta",
@@ -466,6 +467,7 @@ func (t *claudeActiveTurn) handleAssistantMessage(raw json.RawMessage) {
 			}
 			taskInfo := extractTaskToolInfo(block.Name, input)
 			isTaskTool := taskInfo.IsTask || isAlwaysTaskTool(block.Name)
+			t.noteSendMessage(callID, block.Name, input)
 
 			t.stateMu.Lock()
 			started := t.startedToolCalls[callID]
@@ -577,6 +579,9 @@ func (t *claudeActiveTurn) handleUserMessage(raw json.RawMessage, toolUseResultR
 		if isTask {
 			t.handleTaskToolResult(taskID, b.ToolUseID, b.IsError, outputText, b.Content, bgMeta, toolUseResultRaw)
 		} else if meta != nil && !b.IsError {
+			if isSendMessageTool(meta.toolName) {
+				t.noteSendMessageResult(b.ToolUseID, outputText, toolUseResultRaw)
+			}
 			t.handleAuxiliaryTaskToolResult(meta.toolName, meta.input, outputText)
 		}
 

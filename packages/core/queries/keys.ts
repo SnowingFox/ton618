@@ -9,6 +9,7 @@ import type {
   ListThreadsParams,
   MachineMetricsRange,
 } from "../api/client";
+import type { BrowserHostStatus } from "../protocol/browser";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type {
@@ -199,6 +200,18 @@ export const queryKeys = {
       ["admin", "gateway", q.apiKeyId ?? "", q.limit ?? 0] as const,
     audit: (q: AuditLogQuery) =>
       ["admin", "audit", q.action ?? "", q.limit ?? 0] as const,
+  },
+  bots: {
+    soul: (botId: string) => ["bots", botId, "soul"] as const,
+    memory: (botId: string) => ["bots", botId, "memory"] as const,
+  },
+  connectors: {
+    all: ["connectors"] as const,
+    conversations: (connectorId?: string, botId?: string) =>
+      ["connectors", "conversations", connectorId ?? "", botId ?? ""] as const,
+  },
+  browser: {
+    status: () => ["browser", "status"] as const,
   },
 } as const;
 
@@ -463,6 +476,31 @@ export function applyWorkspaceEventToQueryClient(
     case "projects.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      break;
+    }
+
+    case "connectors.updated": {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+      break;
+    }
+
+    case "browser.tabs": {
+      // The desktop host pushes its whole tab list; mirror it into the status query.
+      const online = event.status !== "offline";
+      const prev = queryClient.getQueryData<BrowserHostStatus>(
+        queryKeys.browser.status(),
+      );
+      queryClient.setQueryData<BrowserHostStatus>(queryKeys.browser.status(), {
+        connected: online,
+        host: online ? prev?.host : undefined,
+        tabs: event.tabs ?? [],
+      });
+      if (online && !prev?.host) {
+        // A host just came online: fetch its info.
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.browser.status(),
+        });
+      }
       break;
     }
 

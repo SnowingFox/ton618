@@ -17,6 +17,9 @@ import {
   IPC_CHANNELS,
   type DesktopShortcutAction,
 } from "../shared/ipc-types";
+import { BrowserHostBridge } from "./browser/host-bridge";
+import { broadcastTabsToRenderers, registerBrowserIpc } from "./browser/ipc";
+import { BrowserManager } from "./browser/manager";
 import { DaemonManager } from "./daemon-manager";
 import { openExternalSafely, registerIpcHandlers } from "./ipc-handlers";
 import { ServerManager } from "./server-manager";
@@ -102,6 +105,22 @@ function isLocalServerRequest(url: string): boolean {
   }
 }
 const daemonManager = new DaemonManager(serverManager.wsBaseUrl);
+
+// Built-in browser: tabs live in main and are driven by `ton browser ...` through the server.
+let browserHostBridge: BrowserHostBridge | null = null;
+const browserManager = new BrowserManager({
+  onTabsChanged: (tabs) => {
+    browserHostBridge?.pushTabs(tabs);
+    broadcastTabsToRenderers(tabs);
+  },
+});
+browserHostBridge = new BrowserHostBridge({
+  wsBaseUrl: serverManager.wsBaseUrl,
+  executor: browserManager,
+  appVersion: app.getVersion(),
+  log: (message) => console.log(`[ton618:browser-host] ${message}`),
+});
+let cleanupBrowserIpc: (() => void) | null = null;
 
 function getWindowStatePath(): string {
   return windowStateFilePath(app.getPath("userData"));
@@ -369,6 +388,10 @@ function createMainWindow(): BrowserWindow {
     if (mainWindow === win) {
       mainWindow = null;
     }
+    // The hidden browser host window does not count: quit once the last app window closes.
+    if (process.platform !== "darwin" && BrowserWindow.getAllWindows().length === 0) {
+      app.quit();
+    }
   });
 
   win.on("ready-to-show", () => {
@@ -442,6 +465,13 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+// Dev/test only: a separate profile so a second instance does not collide with the user's
+// running app (single-instance lock, window state, browser cookies).
+const userDataOverride = process.env.TON618_DESKTOP_USER_DATA?.trim();
+if (userDataOverride) {
+  app.setPath("userData", userDataOverride);
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -471,6 +501,7 @@ if (!gotSingleInstanceLock) {
       daemonManager,
       getMainWindow: () => mainWindow,
     });
+    cleanupBrowserIpc = registerBrowserIpc(browserManager, browserHostBridge!);
 
     let serverWasManagedBeforeInstall = false;
     updaterHandle = setupAutoUpdater({
@@ -495,6 +526,8 @@ if (!gotSingleInstanceLock) {
 
     // Ensure local server is healthy (or attach to existing one) before opening window.
     await serverManager.ensureStarted();
+    // Register as the server's browser host (reconnects with backoff until the app quits).
+    browserHostBridge?.start();
 
     createMainWindow();
 
@@ -527,6 +560,10 @@ if (!gotSingleInstanceLock) {
     event.preventDefault();
     cleanupIpc?.();
     cleanupIpc = null;
+    cleanupBrowserIpc?.();
+    cleanupBrowserIpc = null;
+    browserHostBridge?.stop();
+    browserManager.dispose();
     void Promise.allSettled([daemonManager.stop(), serverManager.stop()]).finally(
       () => {
         app.quit();

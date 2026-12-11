@@ -106,6 +106,45 @@ export interface ChromeReportPayload {
   isDark: boolean;
 }
 
+/** Where the renderer's browser placeholder sits, in CSS pixels of the window's content. */
+export interface BrowserViewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Renderer -> main: show `tabId` over the placeholder at `bounds`, or hide every view
+ * (`tabId: null`, or `visible: false` while a dialog/menu covers the placeholder).
+ */
+export interface BrowserViewPlacement {
+  tabId: string | null;
+  bounds?: BrowserViewBounds;
+  visible: boolean;
+}
+
+/** One desktop browser tab as main reports it to the renderer. */
+export interface DesktopBrowserTab {
+  tabId: string;
+  threadId?: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  createdAt: string;
+}
+
+export type DesktopBrowserNavAction = "back" | "forward" | "reload" | "stop";
+
+export interface DesktopBrowserHostStatus {
+  /** Main's WebSocket to `<server>/ws/browser-host` is open. */
+  connected: boolean;
+  serverWsUrl: string;
+  error?: string;
+}
+
 export interface Ton618DesktopAPI {
   runtimeConfig: DesktopRuntimeConfig;
   pickDirectory(defaultPath?: string): Promise<string | null>;
@@ -123,6 +162,18 @@ export interface Ton618DesktopAPI {
   server: {
     getStatus(): Promise<ServerStatus>;
     restart(): Promise<void>;
+  };
+  /** The built-in browser (tabs are WebContentsViews in main, driven by `ton browser`). */
+  browser: {
+    listTabs(): Promise<DesktopBrowserTab[]>;
+    openTab(input: { threadId?: string; url?: string }): Promise<DesktopBrowserTab>;
+    navigate(tabId: string, url: string): Promise<DesktopBrowserTab>;
+    nav(tabId: string, action: DesktopBrowserNavAction): Promise<DesktopBrowserTab>;
+    closeTab(tabId: string): Promise<void>;
+    /** Position (or hide) the native view over the renderer's placeholder. */
+    place(placement: BrowserViewPlacement): void;
+    onTabs(listener: (tabs: DesktopBrowserTab[]) => void): () => void;
+    getHostStatus(): Promise<DesktopBrowserHostStatus>;
   };
   updater: {
     getStatus(): Promise<DesktopUpdateStatus>;
@@ -156,6 +207,14 @@ export const IPC_CHANNELS = {
   UPDATER_INSTALL: "ton618:updater:install",
   UPDATER_GET_PREFERENCES: "ton618:updater:get-preferences",
   UPDATER_SET_AUTOMATIC_UPDATES: "ton618:updater:set-automatic-updates",
+  BROWSER_LIST_TABS: "ton618:browser:list-tabs",
+  BROWSER_OPEN_TAB: "ton618:browser:open-tab",
+  BROWSER_NAVIGATE: "ton618:browser:navigate",
+  BROWSER_NAV: "ton618:browser:nav",
+  BROWSER_CLOSE_TAB: "ton618:browser:close-tab",
+  BROWSER_PLACE: "ton618:browser:place",
+  BROWSER_TABS: "ton618:browser:tabs",
+  BROWSER_HOST_STATUS: "ton618:browser:host-status",
 } as const;
 
 export function normalizePlatformOS(platform: string): DesktopPlatformOS {

@@ -12,14 +12,20 @@ import { SettingsLayout } from "./settings/settings-layout";
 import { ThreadPage } from "./thread/thread-page";
 import { ThreadsListPage } from "./threads/threads-page";
 
-/** A Captain IS a thread; opening one through /threads/:id lands on its captain view. */
+/** A bot (captain) IS a thread; opening one through /threads/:id lands on its bot view. */
 function ThreadRoute(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const detail = useThread(threadId);
   if (threadId && detail.data?.thread.isCaptain) {
-    return <Navigate to={`/captains/${threadId}`} replace />;
+    return <Navigate to={`/bots/${threadId}`} replace />;
   }
   return <ThreadPage />;
+}
+
+/** Old `/captains/:id` links keep working. */
+function CaptainRedirect(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  return <Navigate to={threadId ? `/bots/${threadId}` : "/fleet"} replace />;
 }
 
 export function Ton618Routes(): React.JSX.Element {
@@ -29,7 +35,9 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/new" element={<HomePage />} />
       <Route path="/threads" element={<ThreadsListPage />} />
       <Route path="/threads/:threadId" element={<ThreadRoute />} />
-      <Route path="/captains/:threadId" element={<CaptainPage />} />
+      <Route path="/bots/:threadId" element={<CaptainPage />} />
+      <Route path="/bots" element={<Navigate to="/fleet" replace />} />
+      <Route path="/captains/:threadId" element={<CaptainRedirect />} />
       <Route path="/captains" element={<Navigate to="/fleet" replace />} />
       <Route path="/fleet" element={<FleetPage />} />
       <Route path="/projects" element={<ProjectsPage />} />

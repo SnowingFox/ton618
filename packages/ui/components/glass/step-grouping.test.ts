@@ -2,8 +2,12 @@ import { describe, expect, test } from "bun:test"
 import {
   buildStepGroupSummary,
   classifyExplorationTool,
+  findLiveStepGroupId,
   formatShortShellCommand,
   groupTranscriptSteps,
+  isBareStepRun,
+  resolveGroupHeader,
+  shouldShowGroupPreview,
   summarizeExplorationCounts,
   type TranscriptStep,
 } from "./step-grouping"
@@ -262,5 +266,132 @@ describe("groupTranscriptSteps", () => {
 
   test("handles empty transcript cleanly", () => {
     expect(groupTranscriptSteps([])).toEqual([])
+  })
+})
+
+describe("isBareStepRun", () => {
+  test("a lone shell command and a thinking-only run render as plain rows", () => {
+    const lone = groupTranscriptSteps([
+      { id: "b1", kind: "tool_call", toolName: "Bash", title: "git status", status: "running" },
+    ])[0]
+    if (lone?.kind !== "tool_group") throw new Error("expected a tool group")
+    expect(isBareStepRun(lone)).toBe(true)
+
+    const thinking = groupTranscriptSteps(
+      [{ id: "t1", kind: "thinking", content: "Hmm", status: "running" }],
+      { thinkingRuns: true }
+    )[0]
+    if (thinking?.kind !== "tool_group") throw new Error("expected a thinking run")
+    expect(isBareStepRun(thinking)).toBe(true)
+  })
+
+  test("a run with a non-shell tool or a second step gets a header", () => {
+    const runs: TranscriptStep[][] = [
+      [{ id: "f1", kind: "tool_call", toolName: "Read", status: "running" }],
+      [
+        { id: "b1", kind: "tool_call", toolName: "Bash", title: "ls", status: "completed" },
+        { id: "b2", kind: "tool_call", toolName: "Bash", title: "pwd", status: "running" },
+      ],
+      [
+        { id: "t1", kind: "thinking", content: "Hmm", status: "completed" },
+        { id: "b1", kind: "tool_call", toolName: "Bash", title: "ls", status: "running" },
+      ],
+    ]
+    for (const steps of runs) {
+      const group = groupTranscriptSteps(steps)[0]
+      if (group?.kind !== "tool_group") throw new Error("expected a tool group")
+      expect(isBareStepRun(group)).toBe(false)
+    }
+  })
+})
+
+describe("groupTranscriptSteps thinkingRuns", () => {
+  test("a thinking run keeps the id of the group it grows into", () => {
+    const thinking: TranscriptStep = { id: "t1", kind: "thinking", content: "Hmm", status: "completed" }
+    const before = groupTranscriptSteps([thinking], { thinkingRuns: true })
+    const after = groupTranscriptSteps(
+      [thinking, { id: "b1", kind: "tool_call", toolName: "Bash", title: "ls", status: "running" }],
+      { thinkingRuns: true }
+    )
+    expect(before[0]?.kind).toBe("tool_group")
+    expect(after).toHaveLength(1)
+    expect(before[0]?.kind === "tool_group" && before[0].id).toBe("group:t1")
+    expect(after[0]?.kind === "tool_group" && after[0].id).toBe("group:t1")
+  })
+
+  test("without the option thinking stays standalone", () => {
+    const thinking: TranscriptStep = { id: "t1", kind: "thinking", content: "Hmm", status: "completed" }
+    expect(groupTranscriptSteps([thinking])).toEqual([{ kind: "item", item: thinking }])
+  })
+})
+
+describe("resolveGroupHeader", () => {
+  const thinkingThenCommand: TranscriptStep[] = [
+    { id: "t1", kind: "thinking", content: "Checking config", status: "completed" },
+    { id: "b1", kind: "tool_call", toolName: "Bash", title: "git show HEAD:config.go", status: "running" },
+  ]
+
+  test("names the lone command when the step rows are hidden", () => {
+    const group = groupTranscriptSteps(thinkingThenCommand)[0]
+    if (group?.kind !== "tool_group") throw new Error("expected a tool group")
+    expect(resolveGroupHeader(group, { live: true, previewShowing: false }).label).toBe(
+      "Running git show HEAD:config.go"
+    )
+  })
+
+  test("counts instead of repeating the command row listed right below", () => {
+    const group = groupTranscriptSteps(thinkingThenCommand)[0]
+    if (group?.kind !== "tool_group") throw new Error("expected a tool group")
+    const header = resolveGroupHeader(group, { live: true, previewShowing: true })
+    expect(header.label).toBe("Running 1 command")
+    expect(header.detailParts[0]?.count).toBe(1)
+  })
+
+  test("stays in the present tense between steps while the group is the live one", () => {
+    const group = groupTranscriptSteps([
+      { id: "f1", kind: "tool_call", toolName: "Read", status: "completed" },
+      { id: "b1", kind: "tool_call", toolName: "Bash", title: "ls", status: "completed" },
+    ])[0]
+    if (group?.kind !== "tool_group") throw new Error("expected a tool group")
+    expect(group.isStreaming).toBe(false)
+    expect(resolveGroupHeader(group, { live: true, previewShowing: true }).label).toBe(
+      "Exploring 1 file, running 1 command"
+    )
+    expect(resolveGroupHeader(group, { live: false, previewShowing: false }).label).toBe(
+      "Explored 1 file, ran 1 command"
+    )
+  })
+})
+
+describe("shouldShowGroupPreview", () => {
+  const base = { isStreaming: false, live: false, expanded: false, itemCount: 3 }
+
+  test("the newest group of a live turn stays open between steps", () => {
+    expect(shouldShowGroupPreview({ ...base, live: true })).toBe(true)
+  })
+
+  test("an older group lists its steps only while one of them runs", () => {
+    expect(shouldShowGroupPreview(base)).toBe(false)
+    expect(shouldShowGroupPreview({ ...base, isStreaming: true })).toBe(true)
+  })
+
+  test("an expanded or empty group has no preview", () => {
+    expect(shouldShowGroupPreview({ ...base, live: true, expanded: true })).toBe(false)
+    expect(shouldShowGroupPreview({ ...base, live: true, itemCount: 0 })).toBe(false)
+  })
+})
+
+describe("findLiveStepGroupId", () => {
+  const read: TranscriptStep = { id: "f1", kind: "tool_call", toolName: "Read", status: "completed" }
+  const text: TranscriptStep = { id: "m1", kind: "text", content: "Next, the config.", status: "completed" }
+  const bash: TranscriptStep = { id: "b1", kind: "tool_call", toolName: "Bash", title: "ls", status: "running" }
+
+  test("the trailing group of a live turn is the live one", () => {
+    expect(findLiveStepGroupId(groupTranscriptSteps([read, text, bash]), true)).toBe("group:b1")
+  })
+
+  test("a group followed by text is settled, and nothing is live once the turn ends", () => {
+    expect(findLiveStepGroupId(groupTranscriptSteps([read, text]), true)).toBeUndefined()
+    expect(findLiveStepGroupId(groupTranscriptSteps([read, text, bash]), false)).toBeUndefined()
   })
 })

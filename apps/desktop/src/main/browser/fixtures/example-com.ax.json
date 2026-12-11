@@ -1,0 +1,454 @@
+{
+ "url": "https://example.com",
+ "nodes": [
+  {
+   "nodeId": "1",
+   "role": {
+    "type": "internalRole",
+    "value": "RootWebArea"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Example Domain"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "2"
+   ],
+   "backendDOMNodeId": 1
+  },
+  {
+   "nodeId": "2",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "childIds": [
+    "9"
+   ],
+   "parentId": "1",
+   "backendDOMNodeId": 2
+  },
+  {
+   "nodeId": "9",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "childIds": [
+    "16",
+    "17",
+    "18",
+    "19",
+    "20",
+    "21",
+    "22",
+    "23"
+   ],
+   "parentId": "2",
+   "backendDOMNodeId": 9
+  },
+  {
+   "nodeId": "16",
+   "ignored": true,
+   "role": {
+    "type": "role",
+    "value": "none"
+   },
+   "parentId": "9",
+   "backendDOMNodeId": 16
+  },
+  {
+   "nodeId": "17",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "25"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 17
+  },
+  {
+   "nodeId": "18",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "26"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 18
+  },
+  {
+   "nodeId": "19",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "27"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 19
+  },
+  {
+   "nodeId": "20",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "28"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 20
+  },
+  {
+   "nodeId": "21",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "29"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 21
+  },
+  {
+   "nodeId": "22",
+   "role": {
+    "type": "role",
+    "value": "paragraph"
+   },
+   "childIds": [
+    "30"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 22
+  },
+  {
+   "nodeId": "23",
+   "role": {
+    "type": "role",
+    "value": "link"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Learn more"
+   },
+   "properties": [
+    {
+     "name": "focusable",
+     "value": {
+      "type": "booleanOrUndefined",
+      "value": true
+     }
+    }
+   ],
+   "childIds": [
+    "31"
+   ],
+   "parentId": "9",
+   "backendDOMNodeId": 23
+  },
+  {
+   "nodeId": "25",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes."
+   },
+   "childIds": [
+    "-1000000002",
+    "-1000000003",
+    "-1000000004"
+   ],
+   "parentId": "17",
+   "backendDOMNodeId": 25
+  },
+  {
+   "nodeId": "26",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "هذا النطاق مُخصص للاستخدام في أمثلة التوثيق دون الحاجة إلى إذن. هذه ليست خدمة، يُرجى تجنب الاعتماد عليها لأغراض الاختبار والمراقبة."
+   },
+   "childIds": [
+    "-1000000005",
+    "-1000000006"
+   ],
+   "parentId": "18",
+   "backendDOMNodeId": 26
+  },
+  {
+   "nodeId": "27",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "该域名仅用于文档示例，无需获得许可。这并非一项服务，请勿将其用于测试和监控目的。"
+   },
+   "childIds": [
+    "-1000000007",
+    "-1000000008"
+   ],
+   "parentId": "19",
+   "backendDOMNodeId": 27
+  },
+  {
+   "nodeId": "28",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "L’usage de ce domaine est réservé à des exemples de documentation, sans autorisation préalable. Il ne s’agit pas d’un service ; son utilisation à des fins de test ou de surveillance est à éviter."
+   },
+   "childIds": [
+    "-1000000009",
+    "-1000000010",
+    "-1000000011",
+    "-1000000012"
+   ],
+   "parentId": "20",
+   "backendDOMNodeId": 28
+  },
+  {
+   "nodeId": "29",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Данный домен предназначен для использования в примерах документации без необходимости получения предварительного разрешения. Это не сервис; не рекомендуется его использование для тестирования и мониторинга."
+   },
+   "childIds": [
+    "-1000000013",
+    "-1000000014",
+    "-1000000015",
+    "-1000000016",
+    "-1000000017"
+   ],
+   "parentId": "21",
+   "backendDOMNodeId": 29
+  },
+  {
+   "nodeId": "30",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Este dominio está destinado al uso en ejemplos de documentación sin necesidad de permiso. Esto no es un servicio; evitar utilizarlo para realizar pruebas o monitoreos."
+   },
+   "childIds": [
+    "-1000000018",
+    "-1000000019",
+    "-1000000020"
+   ],
+   "parentId": "22",
+   "backendDOMNodeId": 30
+  },
+  {
+   "nodeId": "31",
+   "role": {
+    "type": "internalRole",
+    "value": "StaticText"
+   },
+   "name": {
+    "type": "computedString",
+    "value": "Learn more"
+   },
+   "childIds": [
+    "-1000000021"
+   ],
+   "parentId": "23",
+   "backendDOMNodeId": 31
+  },
+  {
+   "nodeId": "-1000000002",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "25"
+  },
+  {
+   "nodeId": "-1000000003",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "25"
+  },
+  {
+   "nodeId": "-1000000004",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "25"
+  },
+  {
+   "nodeId": "-1000000005",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "26"
+  },
+  {
+   "nodeId": "-1000000006",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "26"
+  },
+  {
+   "nodeId": "-1000000007",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "27"
+  },
+  {
+   "nodeId": "-1000000008",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "27"
+  },
+  {
+   "nodeId": "-1000000009",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "28"
+  },
+  {
+   "nodeId": "-1000000010",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "28"
+  },
+  {
+   "nodeId": "-1000000011",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "28"
+  },
+  {
+   "nodeId": "-1000000012",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "28"
+  },
+  {
+   "nodeId": "-1000000013",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "29"
+  },
+  {
+   "nodeId": "-1000000014",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "29"
+  },
+  {
+   "nodeId": "-1000000015",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "29"
+  },
+  {
+   "nodeId": "-1000000016",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "29"
+  },
+  {
+   "nodeId": "-1000000017",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "29"
+  },
+  {
+   "nodeId": "-1000000018",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "30"
+  },
+  {
+   "nodeId": "-1000000019",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "30"
+  },
+  {
+   "nodeId": "-1000000020",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "30"
+  },
+  {
+   "nodeId": "-1000000021",
+   "role": {
+    "type": "internalRole",
+    "value": "InlineTextBox"
+   },
+   "parentId": "31"
+  }
+ ]
+}

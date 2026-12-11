@@ -19,13 +19,16 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/browserhost"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
@@ -41,18 +44,21 @@ var ServerVersion = "0.1.0"
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	cfg         config.Config
-	db          *db.DB
-	nodeHub     *node.NodeHub
-	aggregator  *provider.Aggregator
-	realtimeHub *realtime.Hub
-	coordinator *turn.Coordinator
-	warmPool    *harness.WarmSessionPool
-	jobs        *jobs.Manager
-	gateway     *gateway.Relay
-	updates     *updateChecker
-	workspaceID string
-	userID      string
+	cfg          config.Config
+	db           *db.DB
+	nodeHub      *node.NodeHub
+	aggregator   *provider.Aggregator
+	realtimeHub  *realtime.Hub
+	coordinator  *turn.Coordinator
+	warmPool     *harness.WarmSessionPool
+	jobs         *jobs.Manager
+	gateway      *gateway.Relay
+	updates      *updateChecker
+	browserHost  *browserhost.Hub
+	reloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	healthMetaFn func() map[string]any
+	workspaceID  string
+	userID       string
 
 	discoveryMu   sync.RWMutex
 	lastDiscovery *provider.AggregatedDiscovery
@@ -81,9 +87,10 @@ type Server struct {
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
 	// W14: platform GitHub App + GitHub sign-in; flow state lives in kv (or flowState).
-	github    *githubapp.Platform
-	kv        kv.Store
-	flowState *kv.Memory
+	github     *githubapp.Platform
+	kv         kv.Store
+	flowState  *kv.Memory
+	connectors *connectors.Manager
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -125,34 +132,43 @@ type Dependencies struct {
 	KV           kv.Store
 	ModelGateway *gateway.ModelGateway
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
-	GitHub *githubapp.Platform
+	GitHub     *githubapp.Platform
+	Connectors *connectors.Manager
+	// BrowserHost bridges the desktop app's built-in browser (`/ws/browser-host`, `/api/browser/*`).
+	BrowserHost  *browserhost.Hub
+	ReloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	HealthMetaFn func() map[string]any
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
 func NewServer(deps Dependencies) *Server {
 	s := &Server{
-		cfg:         deps.Config,
-		db:          deps.DB,
-		nodeHub:     deps.NodeHub,
-		aggregator:  deps.Aggregator,
-		realtimeHub: deps.RealtimeHub,
-		coordinator: deps.Coordinator,
-		warmPool:    deps.WarmPool,
-		jobs:        deps.Jobs,
-		gateway:     deps.Gateway,
-		updates:     newUpdateChecker(),
-		workspaceID: db.DefaultWorkspaceID,
-		userID:      db.DefaultUserID,
-		ctxCache:    make(map[string]contextCacheEntry),
-		auth:        deps.Auth,
-		telemetry:   deps.Telemetry,
-		grants:      deps.Grants,
-		pairing:     newPairingState(),
-		metrics:     newMetricsCache(),
-		ledger:      deps.Ledger,
-		grantStore:  deps.GrantStore,
-		envs:        deps.Envs,
-		machines:    deps.Machines,
+		cfg:          deps.Config,
+		db:           deps.DB,
+		nodeHub:      deps.NodeHub,
+		aggregator:   deps.Aggregator,
+		realtimeHub:  deps.RealtimeHub,
+		coordinator:  deps.Coordinator,
+		warmPool:     deps.WarmPool,
+		jobs:         deps.Jobs,
+		gateway:      deps.Gateway,
+		updates:      newUpdateChecker(),
+		browserHost:  deps.BrowserHost,
+		reloadFn:     deps.ReloadFn,
+		healthMetaFn: deps.HealthMetaFn,
+		workspaceID:  db.DefaultWorkspaceID,
+		userID:       db.DefaultUserID,
+		ctxCache:     make(map[string]contextCacheEntry),
+		connectors:   deps.Connectors,
+		auth:         deps.Auth,
+		telemetry:    deps.Telemetry,
+		grants:       deps.Grants,
+		pairing:      newPairingState(),
+		metrics:      newMetricsCache(),
+		ledger:       deps.Ledger,
+		grantStore:   deps.GrantStore,
+		envs:         deps.Envs,
+		machines:     deps.Machines,
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -212,6 +228,7 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					RouteID:         m.RouteID,
 					Provider:        m.Provider,
 					ProviderModelID: m.ProviderModelID,
+					ContextWindow:   m.ContextWindow,
 				}
 				if meta.ProviderModelID == "" {
 					meta.ProviderModelID = m.Key
@@ -343,6 +360,9 @@ func (s *Server) Router() http.Handler {
 	if s.modelGateway != nil {
 		s.modelGateway.Mount(r)
 	}
+	if s.browserHost != nil {
+		s.browserHost.Mount(r)
+	}
 
 	// Gateway Relay endpoints (`/gateway/v1/*`)
 	if s.gateway != nil {
@@ -361,6 +381,7 @@ func (s *Server) Router() http.Handler {
 		// W4: resolve the caller of every request; scopes, roles, rate limits.
 		api.Use(s.authMiddleware)
 		api.Get("/health", s.handleHealth)
+		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
 		api.Get("/updates", s.handleGetUpdates)
 		api.Post("/updates/check", s.handleCheckUpdates)
@@ -441,6 +462,20 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/captains/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
 		api.Get("/fleet/summary", s.handleFleetSummary)
 
+		// Bots (Captains with a home folder; /api/captains stays as an alias)
+		api.Get("/bots", s.handleListCaptains)
+		api.Post("/bots", s.handleCreateCaptain)
+		api.Get("/bots/{id}", s.handleGetBot)
+		api.Get("/captains/{id}", s.handleGetBot)
+		api.Patch("/bots/{id}", s.handleUpdateCaptain)
+		api.Get("/bots/{id}/crew", s.handleListCaptainCrew)
+		api.Post("/bots/{id}/crew", s.handleRecruitCaptainCrew)
+		api.Delete("/bots/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
+		api.Get("/bots/{id}/soul", s.handleGetBotSoul)
+		api.Put("/bots/{id}/soul", s.handlePutBotSoul)
+		api.Get("/bots/{id}/memory", s.handleGetBotMemory)
+		api.Post("/bots/{id}/memory", s.handleAddBotMemory)
+
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)
 		api.Post("/threads", s.handleCreateThread)
@@ -503,6 +538,21 @@ func (s *Server) Router() http.Handler {
 		api.Get("/api-keys", s.handleListAPIKeys)
 		api.Post("/api-keys", s.handleCreateAPIKey)
 		api.Delete("/api-keys/{id}", s.handleRevokeAPIKey)
+		// Connectors (Lark, GitHub) routing external conversations into bots
+		api.Get("/connectors", s.handleListConnectors)
+		api.Post("/connectors", s.handleCreateConnector)
+		api.Get("/connectors/conversations", s.handleListExternalConversations)
+		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
+		api.Get("/connectors/{id}", s.handleGetConnector)
+		api.Patch("/connectors/{id}", s.handleUpdateConnector)
+		api.Delete("/connectors/{id}", s.handleDeleteConnector)
+		api.Post("/connectors/{id}/test", s.handleTestConnector)
+		// Desktop browser (runs in the ton618 desktop app; driven by `ton browser ...`)
+		api.Get("/browser/status", s.handleBrowserStatus)
+		api.Get("/browser/tabs", s.handleListBrowserTabs)
+		api.Post("/browser/tabs", s.handleOpenBrowserTab)
+		api.Post("/browser/tabs/{id}/exec", s.handleExecBrowserTab)
+		api.Delete("/browser/tabs/{id}", s.handleCloseBrowserTab)
 	})
 
 	// Optional static SPA bundle serving (single-port production/Docker mode).

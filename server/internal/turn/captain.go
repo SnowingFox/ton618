@@ -133,7 +133,7 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
 	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
 	sb.WriteString("- Resources & help: `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
-	sb.WriteString("- Cloud machines sleep when idle and your turn wakes yours: `ton machines list|show <id>`, `ton machines keep-awake <id>` (your own machine), `ton env show` (machine setup), `ton billing` (credits).\n")
+	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + "\n")
 	if strings.TrimSpace(thread.WorktreePath) != "" {

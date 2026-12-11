@@ -22,6 +22,13 @@ import {
   MACHINES_COMMANDS,
   MACHINES_GROUP_COMMAND,
 } from './help-data/machines';
+import { BROWSER_COMMANDS, BROWSER_GROUP_COMMAND } from './help-data/browser';
+import {
+  AGENT_CONTEXT_COMMANDS,
+  AGENT_CONTEXT_HELP_COMMAND,
+  CONNECTORS_COMMANDS,
+  CONNECTORS_GROUP_COMMAND,
+} from './help-data/connectors';
 import { MODELS_HELP_COMMAND, TELEMETRY_COMMANDS } from './help-data/models';
 import { DETAILED_HELP, getCliVersion, TAGLINE } from './help-data/root';
 import {
@@ -61,10 +68,10 @@ export const setupHelpOverride = (cli: CAC): void => {
   cli.option('--token <token>', 'Bearer auth token (default: $TON618_TOKEN)');
   cli.option(
     '--captain <id>',
-    'Active captain ID for crew operations (default: $TON618_CAPTAIN_ID)'
+    'Active bot ID for crew operations (default: $TON618_CAPTAIN_ID / $TON618_BOT_ID)'
   );
   cli.option('--json', 'Print machine-readable JSON output');
-  cli.option('--ai', 'Run in strict non-interactive mode for Captains/AI automation');
+  cli.option('--ai', 'Run in strict non-interactive mode for bots/AI automation');
   cli.option('--timeout <sec>', 'HTTP request timeout in seconds');
   cli.option('-h, --help', 'Display this message');
   cli.option('-v, --version', 'Display version number');
@@ -261,6 +268,8 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...THREADS_COMMANDS,
   ...WORKTREE_COMMANDS,
   ...CAPTAINS_COMMANDS,
+  ...CONNECTORS_COMMANDS,
+  ...AGENT_CONTEXT_COMMANDS,
   ...TASKS_COMMANDS,
   ...INFRA_COMMANDS,
   ...MACHINES_COMMANDS,
@@ -269,6 +278,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...GRANTS_COMMANDS,
   ...GITHUB_COMMANDS,
   ...ADMIN_COMMANDS,
+  ...BROWSER_COMMANDS,
   ...TELEMETRY_COMMANDS,
 ];
 
@@ -282,6 +292,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   worktree: WORKTREE_GROUP_COMMAND,
   worktrees: WORKTREE_GROUP_COMMAND,
   wt: WORKTREE_GROUP_COMMAND,
+  bots: CAPTAINS_GROUP_COMMAND,
+  bot: CAPTAINS_GROUP_COMMAND,
   captains: CAPTAINS_GROUP_COMMAND,
   captain: CAPTAINS_GROUP_COMMAND,
   cap: CAPTAINS_GROUP_COMMAND,
@@ -322,7 +334,17 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   auth: AUTH_GROUP_COMMAND,
   github: GITHUB_GROUP_COMMAND,
   admin: ADMIN_GROUP_COMMAND,
+  connectors: CONNECTORS_GROUP_COMMAND,
+  connector: CONNECTORS_GROUP_COMMAND,
+  conn: CONNECTORS_GROUP_COMMAND,
+  'agent-context': AGENT_CONTEXT_HELP_COMMAND,
+  browser: BROWSER_GROUP_COMMAND,
+  br: BROWSER_GROUP_COMMAND,
 };
+
+/** Detailed help-data for a command or alias name (used by `ton agent-context`). */
+export const findHelpGroup = (name: string): HelpCommand | undefined =>
+  GROUP_LOOKUP[name.toLowerCase()];
 
 const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {
   const normalized = name.toLowerCase();

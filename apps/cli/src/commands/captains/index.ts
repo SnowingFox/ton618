@@ -1,4 +1,6 @@
 import type { CaptainCard, Thread } from '@ton618/core/protocol';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, resolve as resolvePath } from 'node:path';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
@@ -31,7 +33,7 @@ export const formatCaptainListText = (
   const dim = (s: string) => (colorize ? pc.dim(s) : s);
 
   if (captains.length === 0) {
-    return `${bold('Captains (0):')}\n  (no captains configured)`;
+    return `${bold('Bots (0):')}\n  (no bots yet: ton bots create --name <name>)`;
   }
 
   const rows = captains.map((c) => {
@@ -49,7 +51,7 @@ export const formatCaptainListText = (
   });
 
   return [
-    bold(`Captains (${captains.length}):`),
+    bold(`Bots (${captains.length}):`),
     renderTable(
       ['ID', 'NAME', 'STATUS', 'HARNESS', 'CREW', 'ATTN', 'ACTIVE', 'ROLE'],
       rows,
@@ -67,7 +69,7 @@ export const formatCrewListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (crew.length === 0) {
-    return `${bold(`Crew for captain ${shortId(captainId)} (0):`)}\n  (no crew threads assigned)`;
+    return `${bold(`Crew for bot ${shortId(captainId)} (0):`)}\n  (no crew threads assigned)`;
   }
 
   const rows = crew.map((t) => [
@@ -80,13 +82,47 @@ export const formatCrewListText = (
   ]);
 
   return [
-    bold(`Crew for captain ${shortId(captainId)} (${crew.length}):`),
+    bold(`Crew for bot ${shortId(captainId)} (${crew.length}):`),
     renderTable(
       ['ID', 'STATUS', 'TITLE', 'HARNESS', 'WHERE', 'ACTIVE'],
       rows,
       colorize
     ),
   ].join('\n');
+};
+
+/** Text for `ton bots show`: who the bot is, where its home is, and its crew. */
+export const formatBotShowText = (
+  bot: CaptainCard,
+  colorize: boolean,
+  now: Date
+): string => {
+  const label = (name: string) => {
+    const padded = `${name}:`.padEnd(10);
+    return colorize ? pc.bold(padded) : padded;
+  };
+  return [
+    `${label('Bot')}${bot.title} (${bot.id})`,
+    `${label('Status')}${formatStatus(bot.status, colorize)}${bot.needsYou ? '  NEEDS_YOU' : ''}`,
+    `${label('Role')}${bot.captainDescription || '-'}`,
+    `${label('Runs on')}${bot.harness}${bot.modelKey ? ` (${bot.modelKey})` : ''}  target=${bot.targetId}${bot.projectId ? `  project=${bot.projectId}` : ''}`,
+    `${label('Home')}${bot.botHome || '(created on its first turn)'}`,
+    `${label('Cwd')}${bot.worktreePath || bot.cwd || '-'}`,
+    `${label('Crew')}${bot.openCrewCount}/${bot.crewCount} open`,
+    `${label('Active')}${formatRelativeTime(bot.lastActivityAt, now)}`,
+  ].join('\n');
+};
+
+/** Read a local text file for a flag like `--soul-file` (`-` reads stdin). */
+export const readTextFile = (path: string, runtime: TonCommandRuntime): string => {
+  const resolved = path === '-' ? 0 : isAbsolute(path) ? path : resolvePath(runtime.cwd, path);
+  try {
+    return readFileSync(resolved, 'utf-8');
+  } catch (error) {
+    throw new SilentError(
+      `Cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
 };
 
 export const runCaptainsCommand = async (
@@ -102,7 +138,7 @@ export const runCaptainsCommand = async (
     case undefined:
     case 'list':
     case 'ls': {
-      const captains = await client.listCaptains();
+      const captains = await client.listBots();
       if (isJsonMode(options)) {
         writeJson(runtime, captains);
         return 0;
@@ -119,12 +155,24 @@ export const runCaptainsCommand = async (
       return 0;
     }
 
+    case 'show':
+    case 'get': {
+      const botId = await resolveCaptainRef(client, rest[0], runtime, options);
+      const bot = await client.getBot(botId);
+      if (isJsonMode(options)) {
+        writeJson(runtime, bot);
+        return 0;
+      }
+      writeLine(runtime, formatBotShowText(bot, colorize, runtime.now()));
+      return 0;
+    }
+
     case 'create':
     case 'new': {
       const name = options.name?.trim() || rest[0]?.trim();
       if (!name) {
         throw new SilentError(
-          'Usage: ton captains create --name <name> [--description <text>] [--message <text>]'
+          'Usage: ton bots create --name <name> [--description <text>] [--soul-file <path>] [--message <text>]'
         );
       }
       const projectId = options.project
@@ -134,9 +182,14 @@ export const runCaptainsCommand = async (
         ? await resolveTargetId(client, options.target)
         : undefined;
 
-      const created = await client.createCaptain({
+      const soul = options.soulFile
+        ? readTextFile(options.soulFile, runtime)
+        : undefined;
+
+      const created = await client.createBot({
         name,
         description: options.description?.trim() || undefined,
+        soul,
         projectId,
         targetId,
         cwd: options.cwd?.trim() || undefined,
@@ -157,7 +210,7 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        `Created captain ${created.id} (${shortId(created.id)})  name=${JSON.stringify(created.title)}  status=${formatStatus(created.status, colorize)}`
+        `Created bot ${created.id} (${shortId(created.id)})  name=${JSON.stringify(created.title)}  status=${formatStatus(created.status, colorize)}${created.botHome ? `  home=${created.botHome}` : ''}`
       );
       return 0;
     }
@@ -169,7 +222,7 @@ export const runCaptainsCommand = async (
         runtime,
         options
       );
-      const updated = await client.updateCaptain(captainId, {
+      const updated = await client.updateBot(captainId, {
         name: options.name,
         description: options.description,
         harness: options.harness,
@@ -186,7 +239,7 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        `Updated captain ${shortId(updated.id)}  name=${JSON.stringify(updated.title)}`
+        `Updated bot ${shortId(updated.id)}  name=${JSON.stringify(updated.title)}`
       );
       return 0;
     }
@@ -223,7 +276,7 @@ export const runCaptainsCommand = async (
       const rawThreadId = rest[0];
       if (!rawThreadId) {
         throw new SilentError(
-          'Usage: ton captains recruit <threadId> [--captain <captainId>]'
+          'Usage: ton bots recruit <threadId> [botId]'
         );
       }
       const captainId = await resolveCaptainRef(
@@ -245,7 +298,7 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        `Recruited thread ${shortId(updated.id)} (${JSON.stringify(updated.title)}) into captain ${shortId(captainId)}.`
+        `Recruited thread ${shortId(updated.id)} (${JSON.stringify(updated.title)}) into bot ${shortId(captainId)}.`
       );
       return 0;
     }
@@ -254,7 +307,7 @@ export const runCaptainsCommand = async (
       const rawThreadId = rest[0];
       if (!rawThreadId) {
         throw new SilentError(
-          'Usage: ton captains release <threadId> [--captain <captainId>]'
+          'Usage: ton bots release <threadId> [botId]'
         );
       }
       const captainId = await resolveCaptainRef(
@@ -276,14 +329,14 @@ export const runCaptainsCommand = async (
       }
       writeLine(
         runtime,
-        `Released thread ${shortId(threadId)} from captain ${shortId(captainId)}.`
+        `Released thread ${shortId(threadId)} from bot ${shortId(captainId)}.`
       );
       return 0;
     }
 
     default:
       throw new SilentError(
-        `Unknown captains subcommand "${subcommand}". Usage: ton captains <list|create|update|crew|recruit|release>`
+        `Unknown bots subcommand "${subcommand}". Usage: ton bots <list|show|create|update|crew|recruit|release>`
       );
   }
 };
@@ -294,17 +347,19 @@ export const registerCaptainsCommand = (
 ) => {
   cli
     .command(
-      'captains [...args]',
-      'Manage Captain supervisor threads and recruited crew'
+      'bots [...args]',
+      'Manage bots: persistent coordinators with a home, soul and memory, and their crew'
     )
+    .alias('captains')
     .alias('captain')
     .alias('cap')
-    .usage('ton captains <list|create|update|crew|recruit|release> [...args]')
-    .option('--name <name>', 'Captain display name (create, update)')
-    .option('--description <text>', 'Captain role description (create, update)')
+    .usage('ton bots <list|show|create|update|crew|recruit|release> [...args]')
+    .option('--name <name>', 'Bot display name (create, update)')
+    .option('--description <text>', 'What the bot is for (create, update)')
+    .option('--soul-file <path>', 'Seed SOUL.md from a local file (create)')
     .option('--project <id>', 'Project ID or name (create)')
-    .option('--target <id>', 'Target ID or name (create)')
-    .option('--cwd <path>', 'Working directory (create)')
+    .option('--target <id>', 'Runtime: target ID or name the bot runs on (create)')
+    .option('--cwd <path>', 'Working directory (create; default: the bot\'s home)')
     .option('--branch <name>', 'Git branch (create)')
     .option('--harness <id>', 'Harness: claude-code | codex | opencode')
     .option('--model <key>', 'Model key')
@@ -313,8 +368,8 @@ export const registerCaptainsCommand = (
     .option('--fast', 'Enable fast mode')
     .option('--permission <mode>', 'Permission mode')
     .option('-m, --message <text>', 'Initial message (create)')
-    .option('--pin', 'Pin captain')
-    .option('--archive', 'Archive captain (update)')
+    .option('--pin', 'Pin bot')
+    .option('--archive', 'Archive bot (update)')
     .option('--archived', 'Include archived crew threads (crew)')
     .action((args: string[] | undefined, options: CaptainsCommandOptions) =>
       runCaptainsCommand(args ?? [], options, runtime)

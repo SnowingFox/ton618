@@ -469,7 +469,7 @@ type BackgroundJob struct {
 
 // WorkspaceEvent matches @ton618/core/protocol WorkspaceEvent.
 type WorkspaceEvent struct {
-	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated"
+	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
 	ThreadID   string           `json:"threadId,omitempty"`
 	TargetID   string           `json:"targetId,omitempty"`
@@ -491,7 +491,9 @@ type WorkspaceEvent struct {
 	EnvironmentID string `json:"environmentId,omitempty"`
 	Prebuild      any    `json:"prebuild,omitempty"`
 	Pairing       any    `json:"pairing,omitempty"`
-	TS            string `json:"ts,omitempty"`
+	// browser.tabs: the desktop browser host's full tab list (empty when it has none or went offline).
+	Tabs []BrowserTab `json:"tabs,omitempty"`
+	TS   string       `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -1058,6 +1060,7 @@ type Thread struct {
 	CaptainID          string         `json:"captainId,omitempty"`
 	CaptainDescription string         `json:"captainDescription,omitempty"`
 	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
+	BotHome            string         `json:"botHome,omitempty"` // bot (captain) home folder on its target
 	LastActivityAt     string         `json:"lastActivityAt"`
 	CreatedAt          string         `json:"createdAt"`
 	UpdatedAt          string         `json:"updatedAt"`

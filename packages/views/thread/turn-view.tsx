@@ -804,6 +804,8 @@ export const TurnView = React.memo(function TurnView({
                     threadId={threadId}
                     cwd={cwd}
                     turnActive={segIsActive}
+                    // Once the answer streams below, the last group is no longer live
+                    liveTail={segIsActive && !seg.finalTextBlock}
                     blocks={seg.workBlocks}
                     onOpenDiff={onOpenDiff}
                     onUrlClick={handleUrlClick}
@@ -829,6 +831,20 @@ export const TurnView = React.memo(function TurnView({
                   <StreamingMarkdown
                     content={block.content}
                     isStreaming={Boolean(block.streaming)}
+                    mode="full"
+                    onUrlClick={handleUrlClick}
+                    onFileClick={handleFileClick}
+                    className="text-[13.5px] leading-[1.65] text-foreground"
+                  />
+                </AgentTranscriptEnter>
+              ))}
+
+              {/* Earlier messages with images: shown in full, never inside the collapsed group */}
+              {seg.liftedTextBlocks.map((block) => (
+                <AgentTranscriptEnter key={block.id} animate={false}>
+                  <StreamingMarkdown
+                    content={block.content}
+                    isStreaming={false}
                     mode="full"
                     onUrlClick={handleUrlClick}
                     onFileClick={handleFileClick}

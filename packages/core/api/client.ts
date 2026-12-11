@@ -5,6 +5,15 @@ import type {
   PlanDecision,
   QuestionAnswers,
 } from "../protocol/blocks";
+import type {
+  Connector,
+  ConnectorReplyResult,
+  ConnectorTestResult,
+  CreateConnectorInput,
+  ExternalConversation,
+  ListExternalConversationsParams,
+  UpdateConnectorInput,
+} from "../protocol/connectors";
 import type { ModelCatalogEntry, ModelRouteKind, QuotaStatus } from "../protocol/models";
 import type {
   BackgroundJob,
@@ -22,6 +31,7 @@ import type {
   UsageAnalyticsResponse,
   UsageQuery,
 } from "../protocol/fleet";
+import type { BotMemory, BotSoul } from "../protocol/fleet";
 import type {
   BootstrapResponse,
   DiscoveredProvider,
@@ -116,6 +126,12 @@ import type {
   MachineMetricsSeries,
   TelemetryEvent,
 } from "../protocol/admin";
+import type {
+  BrowserCommand,
+  BrowserHostStatus,
+  BrowserTab,
+  OpenBrowserTabInput,
+} from "../protocol/browser";
 
 export interface HealthResponse {
   ok: boolean;
@@ -1657,6 +1673,111 @@ export class Ton618ApiClient {
     return this.request<FleetSummary>("/api/fleet/summary", { signal });
   }
 
+  // Bots (Captains with a home folder; /api/bots aliases /api/captains)
+  async listBots(signal?: AbortSignal): Promise<CaptainCard[]> {
+    const data = await this.request<unknown>("/api/bots", { signal });
+    return asArray<CaptainCard>(data);
+  }
+
+  getBot(id: string, signal?: AbortSignal): Promise<CaptainCard> {
+    return this.request<CaptainCard>(`/api/bots/${enc(id)}`, { signal });
+  }
+
+  createBot(input: CreateCaptainInput): Promise<CaptainCard> {
+    return this.request<CaptainCard>("/api/bots", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateBot(id: string, patch: UpdateCaptainInput): Promise<CaptainCard> {
+    return this.request<CaptainCard>(`/api/bots/${enc(id)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  getBotSoul(id: string, signal?: AbortSignal): Promise<BotSoul> {
+    return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, { signal });
+  }
+
+  /** Replace SOUL.md. `by` is the thread making the edit ($TON618_THREAD_ID), if any. */
+  setBotSoul(id: string, soul: string, by?: string): Promise<BotSoul> {
+    return this.request<BotSoul>(`/api/bots/${enc(id)}/soul`, {
+      method: "PUT",
+      body: { soul, by },
+    });
+  }
+
+  // Desktop browser (runs in the ton618 desktop app; 503 browser_host_unavailable without it)
+  getBrowserStatus(
+    threadId?: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserHostStatus> {
+    return this.request<BrowserHostStatus>("/api/browser/status", {
+      query: { threadId },
+      signal,
+    });
+  }
+
+  async listBrowserTabs(
+    threadId?: string,
+    signal?: AbortSignal,
+  ): Promise<BrowserTab[]> {
+    const data = await this.request<unknown>("/api/browser/tabs", {
+      query: { threadId },
+      signal,
+    });
+    return asArray<BrowserTab>(data);
+  }
+
+  openBrowserTab(input: OpenBrowserTabInput): Promise<BrowserTab> {
+    return this.request<BrowserTab>("/api/browser/tabs", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /** Run one command on a tab; the result shape depends on the command (see protocol/browser). */
+  execBrowserCommand<T = unknown>(
+    tabId: string,
+    command: BrowserCommand,
+    args?: Record<string, unknown>,
+    options?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<T> {
+    return this.request<T>(`/api/browser/tabs/${enc(tabId)}/exec`, {
+      method: "POST",
+      body: {
+        command,
+        ...(args ? { args } : {}),
+        ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+      },
+      signal: options?.signal,
+    });
+  }
+
+  closeBrowserTab(tabId: string): Promise<void> {
+    return this.request<void>(`/api/browser/tabs/${enc(tabId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getBotMemory(id: string, signal?: AbortSignal): Promise<BotMemory> {
+    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, { signal });
+  }
+
+  /** Add one dated fact to MEMORY.md (newest first; a fact already there is not repeated). */
+  addBotMemory(
+    id: string,
+    fact: string,
+    options: { date?: string; by?: string } = {},
+  ): Promise<BotMemory> {
+    return this.request<BotMemory>(`/api/bots/${enc(id)}/memory`, {
+      method: "POST",
+      body: { fact, date: options.date, by: options.by },
+    });
+  }
+
   // Preferences
   getPreferences(signal?: AbortSignal): Promise<UserPreferences> {
     return this.request<UserPreferences>("/api/preferences", { signal });
@@ -1871,5 +1992,68 @@ export class Ton618ApiClient {
       signal,
     });
     return asArray<AuditLogEntry>(data);
+  }
+
+  // Connectors (Lark, GitHub) routing external conversations into bots
+  async listConnectors(signal?: AbortSignal): Promise<Connector[]> {
+    const data = await this.request<unknown>("/api/connectors", { signal });
+    return asArray<Connector>(data);
+  }
+
+  getConnector(id: string, signal?: AbortSignal): Promise<Connector> {
+    return this.request<Connector>(`/api/connectors/${enc(id)}`, { signal });
+  }
+
+  createConnector(input: CreateConnectorInput): Promise<Connector> {
+    return this.request<Connector>("/api/connectors", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateConnector(id: string, patch: UpdateConnectorInput): Promise<Connector> {
+    return this.request<Connector>(`/api/connectors/${enc(id)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  deleteConnector(id: string): Promise<void> {
+    return this.request<void>(`/api/connectors/${enc(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  testConnector(id: string): Promise<ConnectorTestResult> {
+    return this.request<ConnectorTestResult>(
+      `/api/connectors/${enc(id)}/test`,
+      { method: "POST" },
+    );
+  }
+
+  async listExternalConversations(
+    params: ListExternalConversationsParams = {},
+    signal?: AbortSignal,
+  ): Promise<ExternalConversation[]> {
+    const data = await this.request<unknown>("/api/connectors/conversations", {
+      query: {
+        connectorId: params.connectorId,
+        botId: params.botId,
+        limit: params.limit,
+      },
+      signal,
+    });
+    return asArray<ExternalConversation>(data);
+  }
+
+  /** Send a reply into an external conversation (Lark chat, GitHub issue/PR) through its connector. */
+  replyExternalConversation(
+    conversationId: string,
+    text: string,
+  ): Promise<ConnectorReplyResult> {
+    return this.request<ConnectorReplyResult>(
+      `/api/connectors/conversations/${enc(conversationId)}/reply`,
+      { method: "POST", body: { text } },
+    );
   }
 }
