@@ -30,13 +30,20 @@ func (c *Controller) OnInstanceDown(machineID string, generation int64, reason s
 	if err != nil || !c.instanceDownApplies(m, generation) || c.busy(machineID) {
 		return
 	}
-	c.startFlight(c.runCtx, machineID, opRecover, func(ctx context.Context, f *flight) error {
+	// Confirm off the webhook goroutine, then recover through the crash-loop breaker like a
+	// lost daemon (recovery.go), so a sandbox that keeps dying stops being restarted.
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		ctx, cancel := context.WithTimeout(c.runCtx, time.Minute)
+		defer cancel()
 		m, err := c.get(ctx, machineID)
-		if err != nil || !c.instanceDownApplies(m, generation) {
-			return nil
+		if err != nil || !c.instanceDownApplies(m, generation) || c.busy(machineID) {
+			return
 		}
-		if !c.confirmInstanceDown(ctx, m) {
-			return nil
+		st, down := c.confirmInstanceDown(ctx, m)
+		if !down {
+			return
 		}
 		// Same repair event as the reconciler's lost-daemon recovery, tagged with its source.
 		c.event(evReconcilerRecover, m, "warn", map[string]any{
@@ -44,8 +51,11 @@ func (c *Controller) OnInstanceDown(machineID string, generation int64, reason s
 		})
 		// The daemon's socket may not have noticed yet; the wake path skips a connected node.
 		c.nodes.Disconnect(machines.NodeIDFor(m.ID))
-		return c.wakeOp(ctx, f, machineID)
-	})
+		if st.Detail == "" {
+			st.Detail = reason
+		}
+		c.recoverAuto(c.runCtx, m, st, "provider_event")
+	}()
 }
 
 // instanceDownApplies reports whether a down event of generation is about m as it is now.
@@ -57,22 +67,23 @@ func (c *Controller) instanceDownApplies(m machines.Machine, generation int64) b
 }
 
 // confirmInstanceDown asks the provider whether the machine's current instance is really not
-// running. When the provider cannot be asked, the (signed) event is trusted.
-func (c *Controller) confirmInstanceDown(ctx context.Context, m machines.Machine) bool {
+// running, returning what it reported. When the provider cannot be asked, the (signed) event is
+// trusted.
+func (c *Controller) confirmInstanceDown(ctx context.Context, m machines.Machine) (machines.InstanceStatus, bool) {
 	prov, err := c.reg.Get(m.Provider)
 	if err != nil {
-		return false
+		return machines.InstanceStatus{}, false
 	}
 	cur, ok := c.currentInstance(ctx, m.ID)
 	if !ok || instanceGone(cur) {
-		return true
+		return machines.InstanceStatus{State: machines.InstanceMissing}, true
 	}
 	ictx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	st, err := prov.Inspect(ictx, cur)
 	if err != nil {
 		c.log.Printf("machines: inspect %s after a provider down event: %v (trusting the event)", m.ID, err)
-		return true
+		return machines.InstanceStatus{State: machines.InstanceFailed}, true
 	}
-	return st.State != machines.InstanceRunning && st.State != machines.InstanceCreating
+	return st, st.State != machines.InstanceRunning && st.State != machines.InstanceCreating
 }

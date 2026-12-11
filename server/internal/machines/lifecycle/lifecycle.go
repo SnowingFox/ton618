@@ -503,6 +503,22 @@ func (c *Controller) restartInstance(ctx context.Context, f *flight, m machines.
 		if c.waitNode(ctx, m, grace) == nil {
 			return c.bootInstance(ctx, f, m, prov, cur, plan, false, nil)
 		}
+		// Prefer an in-place restart: a provider's Stop may keep processes (agent37 sleeps the
+		// instance and restores the same, wedged, processes on Start).
+		if r, ok := prov.(machines.Restarter); ok {
+			out, err := r.Restart(ctx, cur)
+			if err == nil {
+				cur.State, cur.StartedAt, cur.StoppedAt = machines.InstanceRunning, timePtr(c.now()), nil
+				if out.ProviderRef != "" {
+					cur.ProviderRef = out.ProviderRef
+				}
+				if cur, err = c.store.UpdateInstance(ctx, cur); err != nil {
+					return err
+				}
+				return c.bootInstance(ctx, f, m, prov, cur, plan, false, nil)
+			}
+			c.log.Printf("machines: restart %s in place: %v (stopping and starting it instead)", m.ID, err)
+		}
 		if err := prov.Stop(ctx, cur); err != nil {
 			return err
 		}
