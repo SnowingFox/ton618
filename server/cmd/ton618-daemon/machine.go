@@ -91,6 +91,9 @@ func runMachineMode(args []string) int {
 	if err != nil {
 		return fatalf("machine mode: %v", err)
 	}
+	// W14: agent processes the daemon starts inherit its environment; they must not see the
+	// node token (the daemon keeps it in memory for reconnects).
+	_ = os.Unsetenv("TON618_NODE_TOKEN")
 	logger := newLogger()
 	var client *node.DaemonClient
 	client = node.NewDaemonClient(node.DaemonConfig{
