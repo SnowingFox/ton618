@@ -82,10 +82,6 @@ the default node, and an unknown id is unavailable.
 
 ## Known gaps
 
-- `turn.Coordinator.resolveNode` (owned by the turn package) still falls back to the default
-  node when a target's `node_id` is unknown. It should switch to `node.ResolveTargetNode`.
-- `jobs.StartCloudDevboxProvision` provisions on the default node by design. It has no
-  target yet.
 - Targets created through `DB.CreateTarget` with no node get `local-node`. If the embedded
   node is disabled, those targets are unavailable (503) until they are reassigned to a daemon
   node.
