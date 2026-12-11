@@ -36,13 +36,20 @@ func (c *Coordinator) findTaskBlock(ctx context.Context, threadID, id, title str
 	id = strings.TrimSpace(id)
 	title = strings.TrimSpace(title)
 	if id != "" {
+		// The row that owns a native agent id wins over a row merely keyed by it (a bare row an
+		// older build created from a restart replay), newest first so a resumed run is found.
+		for i := len(blocks) - 1; i >= 0; i-- {
+			b := blocks[i]
+			if b.Kind == protocol.BlockKindTask && b.Task != nil && b.Task.AgentID == id {
+				return &blocks[i]
+			}
+		}
 		for i := len(blocks) - 1; i >= 0; i-- {
 			b := blocks[i]
 			if b.Kind != protocol.BlockKindTask || b.Task == nil {
 				continue
 			}
-			if b.ID == "task-"+id || b.ID == id || b.Task.ID == id || b.Task.TaskID == id ||
-				b.Task.AgentID == id || b.Task.CallID == id {
+			if b.ID == "task-"+id || b.ID == id || b.Task.ID == id || b.Task.TaskID == id || b.Task.CallID == id {
 				return &blocks[i]
 			}
 		}

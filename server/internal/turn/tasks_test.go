@@ -115,6 +115,12 @@ func TestResumeTaskStartsTurnWithSendMessagePrompt(t *testing.T) {
 		t.Fatalf("expected ErrTaskNotFound, got %v", err)
 	}
 
+	// A bare row an older build keyed by the agent id (restart replay) must not shadow the
+	// real task that owns the agent id.
+	_, _ = store.UpsertBlock(ctx, protocol.ChatBlock{ID: "task-a158", ThreadID: "thr-rs", TurnID: "turn-replay",
+		Kind: protocol.BlockKindTask, Task: &protocol.BackgroundTask{ID: "a158", TaskID: "a158",
+			Kind: protocol.BackgroundTaskSubagent, Title: "Subagent", Status: protocol.BackgroundTaskStopped}})
+
 	// Resolvable by the native agent id as well as the task id.
 	res, err := coord.ResumeTask(ctx, "thr-rs", "a158", "also check the tests")
 	if err != nil {

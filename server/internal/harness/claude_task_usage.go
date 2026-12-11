@@ -198,7 +198,7 @@ func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) bool {
 	t.stateMu.Unlock()
 
 	prior := t.cb.lookupTask(rawTaskID, "")
-	if prior == nil || prior.AgentID != rawTaskID {
+	if prior == nil || (prior.AgentID != rawTaskID && prior.ID != rawTaskID && prior.TaskID != rawTaskID) {
 		return false
 	}
 	canonID := t.upsertSystemTaskStart(rawTaskID, callID, protocol.BackgroundTaskSubagent, prior.Title, prior.Role, prior.Model, "", "Resuming…")
