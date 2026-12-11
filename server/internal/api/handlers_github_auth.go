@@ -129,7 +129,7 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	_ = s.kvValues().DeleteValue(ctx, key) // single use
 	var st manifestState
 	_ = json.Unmarshal(raw, &st)
-	info, err := s.github.CompleteManifest(ctx, in.Code, actor)
+	info, err := s.github.CompleteManifest(ctx, in.Code, actor, st.BaseURL)
 	if err != nil {
 		s.github.Audit(ws, kind, actor, "github_app.created", "error", map[string]any{"error": err.Error()})
 		writeError(w, http.StatusBadGateway, "github_error", err.Error())
@@ -311,7 +311,12 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	state, verifier := githubapp.NewState(), githubapp.NewPKCEVerifier()
+	// The redirect_uri must match the callback URL registered in the manifest exactly. The Vite
+	// dev proxy rewrites Host (changeOrigin), so the app's stored base URL wins.
 	redirectURI := requestOrigin(r) + githubapp.OAuthCallbackPath
+	if info, err := s.github.App(ctx); err == nil && info.BaseURL != "" {
+		redirectURI = info.BaseURL + githubapp.OAuthCallbackPath
+	}
 	authURL, err := s.github.AuthorizeURL(ctx, redirectURI, state, verifier)
 	if errors.Is(err, githubapp.ErrNotConfigured) {
 		writeError(w, http.StatusConflict, "not_configured", err.Error())

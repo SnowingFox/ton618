@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS github_apps (
     webhook_secret_enc BYTEA,
     private_key_enc    BYTEA,
     permissions        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    base_url           TEXT NOT NULL DEFAULT '',   -- browser-facing ton618 URL the app's callbacks point at
     created_by         TEXT NOT NULL DEFAULT '',
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -66,3 +67,5 @@ CREATE TABLE IF NOT EXISTS github_installations (
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_github_installations_account ON github_installations(workspace_id, lower(account_login));
+-- Databases that applied an earlier draft of this migration (W14 checkpoint) lack base_url.
+ALTER TABLE github_apps ADD COLUMN IF NOT EXISTS base_url TEXT NOT NULL DEFAULT '';

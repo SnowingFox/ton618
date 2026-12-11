@@ -277,6 +277,11 @@ func TestGitHubAppManifestAndConversion(t *testing.T) {
 	if rec := f.do("GET", "/api/auth/providers", "", ""); !strings.Contains(rec.Body.String(), `"github":true`) {
 		t.Fatalf("providers: %s", rec.Body)
 	}
+	// Sign-in uses the base URL the app was registered with (Vite's proxy rewrites Host).
+	login := f.remote("GET", "/api/auth/github/login", "")
+	if loc, _ := url.Parse(login.Header().Get("Location")); loc == nil || loc.Query().Get("redirect_uri") != "http://localhost:5189/api/auth/github/callback" {
+		t.Fatalf("redirect_uri must come from the app's base URL: %s", login.Header().Get("Location"))
+	}
 	// Remote callers can't register or delete the app.
 	if rec := f.remote("DELETE", "/api/github-app", ""); rec.Code != 401 {
 		t.Fatalf("anonymous delete: %d", rec.Code)

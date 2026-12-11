@@ -251,10 +251,10 @@ func newPlatform(t *testing.T) *platformFixture {
 func TestCompleteManifestStoresSealedSecrets(t *testing.T) {
 	f := newPlatform(t)
 	ctx := context.Background()
-	if _, err := f.p.CompleteManifest(ctx, "bad-code", "local-owner"); !githubapp.IsStatus(err, 404) {
+	if _, err := f.p.CompleteManifest(ctx, "bad-code", "local-owner", ""); !githubapp.IsStatus(err, 404) {
 		t.Fatalf("bad code: %v", err)
 	}
-	info, err := f.p.CompleteManifest(ctx, "good-code", "local-owner")
+	info, err := f.p.CompleteManifest(ctx, "good-code", "local-owner", "http://localhost:5178")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestInstallationTokensScopedAndCached(t *testing.T) {
 	if _, _, err := f.p.RepoToken(ctx, f.ws, "acme/api", false); !errors.Is(err, githubapp.ErrNotConfigured) {
 		t.Fatalf("no app: %v", err)
 	}
-	if _, err := f.p.CompleteManifest(ctx, "good-code", "u"); err != nil {
+	if _, err := f.p.CompleteManifest(ctx, "good-code", "u", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.gh.installs = []map[string]any{
@@ -370,7 +370,7 @@ func TestInstallationTokensScopedAndCached(t *testing.T) {
 func TestUserTokenRefresh(t *testing.T) {
 	f := newPlatform(t)
 	ctx := context.Background()
-	if _, err := f.p.CompleteManifest(ctx, "good-code", "u"); err != nil {
+	if _, err := f.p.CompleteManifest(ctx, "good-code", "u", ""); err != nil {
 		t.Fatal(err)
 	}
 	authURL, err := f.p.AuthorizeURL(ctx, "http://localhost:5178/api/auth/github/callback", "st", "verifier-verifier-verifier-verifier-verifier")

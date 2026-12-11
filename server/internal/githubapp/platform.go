@@ -117,7 +117,10 @@ type AppInfo struct {
 	InstallURL  string            `json:"installUrl"`
 	SettingsURL string            `json:"settingsUrl"`
 	Permissions map[string]string `json:"permissions"`
-	CreatedAt   time.Time         `json:"createdAt"`
+	// BaseURL is the browser-facing ton618 URL the app's callbacks point at (OAuth
+	// redirect_uri = BaseURL + OAuthCallbackPath).
+	BaseURL   string    `json:"baseUrl,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 func (p *Platform) infoFrom(row db.GitHubAppRow) AppInfo {
@@ -132,7 +135,7 @@ func (p *Platform) infoFrom(row db.GitHubAppRow) AppInfo {
 	return AppInfo{
 		AppID: row.AppID, Slug: row.Slug, Name: row.Name, Owner: row.OwnerLogin, OwnerType: row.OwnerType,
 		HTMLURL: row.HTMLURL, ClientID: row.ClientID, InstallURL: p.InstallURL(row.Slug), SettingsURL: settings,
-		Permissions: perms, CreatedAt: row.CreatedAt,
+		Permissions: perms, BaseURL: row.BaseURL, CreatedAt: row.CreatedAt,
 	}
 }
 
@@ -224,7 +227,10 @@ type Conversion struct {
 
 // CompleteManifest exchanges a manifest code for the new app's credentials and stores them
 // sealed. The code is single-use and valid for one hour.
-func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy string) (AppInfo, error) {
+//
+// baseURL is the browser-facing ton618 URL the manifest pointed at (kept for the OAuth
+// redirect_uri, which must match the registered callback URL exactly).
+func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy, baseURL string) (AppInfo, error) {
 	code = strings.TrimSpace(code)
 	if code == "" || strings.ContainsAny(code, "/?#% ") {
 		return AppInfo{}, errors.New("invalid manifest code")
@@ -259,7 +265,7 @@ func (p *Platform) CompleteManifest(ctx context.Context, code, createdBy string)
 	row, err := p.db.SaveGitHubApp(ctx, db.GitHubAppRow{
 		AppID: conv.ID, Slug: conv.Slug, Name: conv.Name, OwnerLogin: conv.Owner.Login, OwnerType: conv.Owner.Type,
 		HTMLURL: conv.HTMLURL, ClientID: conv.ClientID, ClientSecretEnc: cs, WebhookSecretEnc: ws, PrivateKeyEnc: pk,
-		Permissions: conv.Permissions, CreatedBy: createdBy, CreatedAt: p.now(),
+		Permissions: conv.Permissions, BaseURL: strings.TrimRight(baseURL, "/"), CreatedBy: createdBy, CreatedAt: p.now(),
 	})
 	if err != nil {
 		return AppInfo{}, err
