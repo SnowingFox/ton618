@@ -111,6 +111,7 @@ export function ComposerChangesPill({
   onClick,
   className,
 }: ComposerChangesPillProps): React.JSX.Element | null {
+  const presentAtMountRef = React.useRef(stats.hasChanges);
   if (!stats.hasChanges) return null;
 
   const tooltipSummary = [
@@ -132,7 +133,8 @@ export function ComposerChangesPill({
             aria-pressed={active}
             data-slot="composer-changes-pill"
             className={cn(
-              "glass-rise-in inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 font-mono text-[11.5px] tabular-nums shadow-[var(--sh-card)] outline-none transition-colors",
+              !presentAtMountRef.current && "glass-rise-in",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 font-mono text-[11.5px] tabular-nums shadow-[var(--sh-card)] outline-none transition-colors",
               active
                 ? "border-border-2 bg-secondary text-foreground"
                 : "border-[var(--card-hairline)] bg-card text-muted-foreground-1 hover:border-border-2 hover:text-foreground",

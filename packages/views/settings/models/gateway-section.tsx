@@ -1,11 +1,24 @@
 import * as React from "react";
-import { ArrowRight, Check, Copy, Laptop, Lock } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Laptop,
+  Lock,
+  RefreshCw,
+  SlidersHorizontal,
+  Unplug,
+} from "lucide-react";
 import {
   useBillingAccount,
   useGatewayStatus,
+  useModels,
   usePlatform,
+  useProviders,
+  useQuotas,
 } from "@ton618/core";
 import {
+  DotGridLoader,
   MagpieLogo,
   SettingsCard,
   SettingsSection,
@@ -13,10 +26,20 @@ import {
   Ton618Mark,
   cn,
   copyText,
+  toast,
 } from "@ton618/ui";
 import { formatMicros } from "../../admin/admin-format";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
+import {
+  AddConnectionSheet,
+  ConnectionStatusPill,
+} from "./add-connection-sheet";
+import {
+  extractDisconnectedProviderKeys,
+  mergeSubscriptions,
+} from "./model-catalog";
+import { useProviderActions } from "./use-provider-actions";
 
 function StatusLine({
   label,
@@ -50,14 +73,48 @@ export function GatewaySection(): React.JSX.Element {
   const platform = usePlatform();
   const gatewayQuery = useGatewayStatus();
   const billingQuery = useBillingAccount();
+  const providersQuery = useProviders();
+  const modelsQuery = useModels();
+  const quotasQuery = useQuotas();
+  const {
+    refreshProvider,
+    disconnectProvider,
+    reconnectProvider,
+    refreshingId,
+    disconnectingId,
+    reconnectingId,
+  } = useProviderActions();
+
   const status = gatewayQuery.data;
   const account = billingQuery.data;
   const [copied, setCopied] = React.useState(false);
+  const [magpieSheetOpen, setMagpieSheetOpen] = React.useState(false);
 
+  const disconnectedKeys = React.useMemo(
+    () => extractDisconnectedProviderKeys(providersQuery.data ?? []),
+    [providersQuery.data],
+  );
+  const subscriptions = React.useMemo(
+    () => mergeSubscriptions(quotasQuery.data ?? [], disconnectedKeys),
+    [quotasQuery.data, disconnectedKeys],
+  );
+  const magpieModelCount = React.useMemo(
+    () =>
+      (modelsQuery.data ?? []).filter(
+        (m) => m.routeKind === "magpie" || m.routeId === "magpie",
+      ).length,
+    [modelsQuery.data],
+  );
+
+  const magpieDisconnected = disconnectedKeys.has("magpie");
   const online = Boolean(status?.daemonOnline);
-  const available = online && Boolean(status?.magpieReachable);
+  const available = !magpieDisconnected && online && Boolean(status?.magpieReachable);
   const officialActive = Boolean(status?.officialAvailable);
   const isDesktop = platform.isDesktop;
+
+  const magpieRefreshing = refreshingId === "magpie";
+  const magpieDisconnecting = disconnectingId === "magpie";
+  const magpieReconnecting = reconnectingId === "magpie";
 
   const modelCreditsLeft = account
     ? Math.max(0, account.modelMicrosIncluded - account.modelMicrosUsed)
@@ -71,6 +128,50 @@ export function GatewaySection(): React.JSX.Element {
     }
   };
 
+  const handleRefreshMagpie = async () => {
+    try {
+      const res = await refreshProvider("magpie");
+      if (res.ok) {
+        toast.success(
+          `Refreshed Magpie · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
+        );
+      } else {
+        toast.error(res.error || "Unable to reach local Magpie gateway");
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to refresh Magpie models",
+      );
+    }
+  };
+
+  const handleDisconnectMagpie = async () => {
+    try {
+      await disconnectProvider("magpie");
+      toast.success("Disconnected Magpie");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to disconnect Magpie",
+      );
+    }
+  };
+
+  const handleReconnectMagpie = async () => {
+    try {
+      const res = await reconnectProvider("magpie");
+      const count = res.modelCount ?? 0;
+      toast.success(
+        count > 0
+          ? `Reconnected Magpie · ${count} ${count === 1 ? "model" : "models"}`
+          : "Reconnected Magpie",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to reconnect Magpie",
+      );
+    }
+  };
+
   return (
     <SettingsSection
       title="Gateways & relay"
@@ -79,8 +180,8 @@ export function GatewaySection(): React.JSX.Element {
       <div className="flex flex-col gap-3">
         {/* Card 1: TON 618 Official Gateway */}
         <SettingsCard>
-          <div className="flex items-center gap-3 px-4 py-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary">
+          <div className="flex items-center gap-3 px-4 py-3.5">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70">
               <Ton618Mark size={16} className="text-foreground" />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -91,26 +192,26 @@ export function GatewaySection(): React.JSX.Element {
                 {gatewayQuery.isLoading
                   ? "Checking official gateway…"
                   : officialActive
-                    ? "Active — managed access on Web & Desktop, billed to workspace credits."
+                    ? "Managed access on Web & Desktop, billed to workspace credits."
                     : "Unavailable on this server — connect a BYOK endpoint or Desktop Magpie."}
               </span>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-1">
-              <StatusDot
-                tone={
-                  gatewayQuery.isLoading
-                    ? "busy"
-                    : officialActive
-                      ? "ok"
-                      : "off"
-                }
-              />
-              {gatewayQuery.isLoading
-                ? "Checking"
-                : officialActive
-                  ? "Active"
-                  : "Unavailable"}
-            </span>
+            <ConnectionStatusPill
+              tone={
+                gatewayQuery.isLoading
+                  ? "busy"
+                  : officialActive
+                    ? "connected"
+                    : "muted"
+              }
+              label={
+                gatewayQuery.isLoading
+                  ? "Checking"
+                  : officialActive
+                    ? "Active"
+                    : "Unavailable"
+              }
+            />
           </div>
 
           {gatewayQuery.isLoading ? (
@@ -154,46 +255,72 @@ export function GatewaySection(): React.JSX.Element {
 
         {/* Card 2: Personal Desktop Magpie Relay */}
         <SettingsCard>
-          <div className="flex items-center gap-3 px-4 py-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary">
+          <div className="flex items-center gap-3 px-4 py-3.5">
+            <span
+              className={cn(
+                "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
+                magpieDisconnected && "opacity-50",
+              )}
+            >
               <MagpieLogo size={16} />
             </span>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-label font-medium text-foreground">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "text-label font-medium",
+                    magpieDisconnected
+                      ? "text-muted-foreground-1"
+                      : "text-foreground",
+                  )}
+                >
                   Personal Desktop Magpie Relay
                 </span>
-                {!isDesktop && (
-                  <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border-[0.5px] border-border-2 bg-secondary px-2 text-[10px] font-medium text-muted-foreground-1">
+                {!isDesktop && !available && !magpieDisconnected && (
+                  <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-secondary/75 px-2 text-[10.5px] font-medium text-muted-foreground-2">
                     <Laptop className="size-2.5" />
                     <span>Desktop only</span>
                   </span>
                 )}
               </div>
               <span className="text-caption text-muted-foreground-2">
-                Desktop only · $0 platform fee · Strictly private to your account — never shared with teammates.
+                {magpieDisconnected
+                  ? "Disconnected — local Magpie models are hidden until you reconnect."
+                  : available && !isDesktop
+                    ? "Relaying local Magpie through your TON 618 Desktop app · $0 fee · Owner-only."
+                    : "$0 platform fee · Strictly private to your account — never shared with teammates."}
               </span>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground-1">
-              <StatusDot
-                tone={gatewayQuery.isLoading ? "busy" : available ? "ok" : "off"}
-              />
-              {gatewayQuery.isLoading
-                ? "Checking"
-                : available
-                  ? "Active"
-                  : "Offline"}
-            </span>
+            <ConnectionStatusPill
+              tone={
+                magpieDisconnected
+                  ? "disconnected"
+                  : gatewayQuery.isLoading
+                    ? "busy"
+                    : available
+                      ? "connected"
+                      : "muted"
+              }
+              label={
+                magpieDisconnected
+                  ? "Disconnected"
+                  : gatewayQuery.isLoading
+                    ? "Checking"
+                    : available
+                      ? "Active"
+                      : "Offline"
+              }
+            />
           </div>
 
-          {!isDesktop && (
-            <div className="border-t-[0.5px] border-border-1 bg-section/45 px-4 py-2.5">
-              <div className="flex items-start gap-2 text-caption text-muted-foreground-1">
+          {/* Only show Desktop helper note when offline on web */}
+          {!isDesktop && !available && !magpieDisconnected && (
+            <div className="px-4 py-3">
+              <div className="flex items-start gap-2.5 rounded-xl bg-secondary/45 px-3.5 py-2.5 text-caption text-muted-foreground-1">
                 <Laptop className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
                 <span>
-                  {available
-                    ? "Your TON 618 Desktop app is relaying your local Magpie to this browser session. Credentials stay on your computer."
-                    : "Install or open TON 618 Desktop to relay your local Magpie. Subscriptions and tokens never leave your machine."}
+                  Install or open TON 618 Desktop to relay your local Magpie.
+                  Subscriptions and tokens never leave your machine.
                 </span>
               </div>
             </div>
@@ -206,30 +333,49 @@ export function GatewaySection(): React.JSX.Element {
             </div>
           ) : (
             <>
-              <StatusLine label="Privacy & fee">
+              <StatusLine label="Privacy & fee" muted={magpieDisconnected}>
                 <Lock className="size-3 shrink-0 text-muted-foreground-2" />
                 <span className="text-caption text-foreground">
                   Owner-only · $0 markup
                 </span>
               </StatusLine>
-              <StatusLine label="Desktop relay">
+              <StatusLine label="Desktop relay" muted={magpieDisconnected}>
                 <StatusDot tone={online ? "ok" : "off"} />
                 <span className="truncate text-foreground">
                   {online ? (status?.activeNodeName ?? "Online") : "Offline"}
                 </span>
               </StatusLine>
-              <StatusLine label="Local Magpie">
-                <StatusDot tone={status?.magpieReachable ? "ok" : "off"} />
+              <StatusLine label="Local Magpie" muted={magpieDisconnected}>
+                <StatusDot
+                  tone={
+                    !magpieDisconnected && status?.magpieReachable
+                      ? "ok"
+                      : "off"
+                  }
+                />
                 <span className="truncate text-foreground">
-                  {status?.magpieReachable ? "Reachable" : "Not reachable"}
+                  {magpieDisconnected
+                    ? "Disconnected"
+                    : status?.magpieReachable
+                      ? "Reachable"
+                      : "Not reachable"}
                 </span>
-                {status?.magpieUrl && (
+                {!magpieDisconnected && status?.magpieUrl && (
                   <code className="truncate font-mono text-micro text-muted-foreground-2">
                     {status.magpieUrl}
                   </code>
                 )}
               </StatusLine>
-              <StatusLine label="Relay base URL">
+              {!magpieDisconnected && (
+                <StatusLine label="Models">
+                  <span className="text-caption text-foreground tabular-nums">
+                    {modelsQuery.isLoading
+                      ? "…"
+                      : `${magpieModelCount} ${magpieModelCount === 1 ? "model" : "models"}`}
+                  </span>
+                </StatusLine>
+              )}
+              <StatusLine label="Relay base URL" muted={magpieDisconnected}>
                 <code className="min-w-0 truncate font-mono text-caption text-foreground">
                   {status?.relayBaseUrl || "—"}
                 </code>
@@ -241,17 +387,97 @@ export function GatewaySection(): React.JSX.Element {
                     className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
                   >
                     {copied ? (
-                      <Check className="size-3.5" />
+                      <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Copy className="size-3.5" />
                     )}
                   </button>
                 )}
               </StatusLine>
+
+              {/* Action bar: Refresh models, Manage, Disconnect / Reconnect */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                {magpieDisconnected ? (
+                  <>
+                    <span className="text-caption text-muted-foreground-2">
+                      Reconnect to resume syncing models from local Magpie.
+                    </span>
+                    <button
+                      type="button"
+                      disabled={magpieReconnecting}
+                      onClick={() => void handleReconnectMagpie()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-caption font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      {magpieReconnecting ? (
+                        <DotGridLoader size={11} />
+                      ) : (
+                        <RefreshCw className="size-3.5" />
+                      )}
+                      <span>
+                        {magpieReconnecting ? "Reconnecting…" : "Reconnect"}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={magpieRefreshing}
+                        onClick={() => void handleRefreshMagpie()}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3 text-caption font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={cn(
+                            "size-3.5 text-muted-foreground-1",
+                            magpieRefreshing && "animate-spin",
+                          )}
+                        />
+                        <span>
+                          {magpieRefreshing ? "Refreshing…" : "Refresh models"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMagpieSheetOpen(true)}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/60 hover:text-foreground"
+                      >
+                        <SlidersHorizontal className="size-3.5" />
+                        <span>Manage</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={magpieDisconnecting}
+                      onClick={() => void handleDisconnectMagpie()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-destructive-soft/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      {magpieDisconnecting ? (
+                        <DotGridLoader size={11} />
+                      ) : (
+                        <Unplug className="size-3.5" />
+                      )}
+                      <span>
+                        {magpieDisconnecting ? "Disconnecting…" : "Disconnect"}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
             </>
           )}
         </SettingsCard>
       </div>
+
+      <AddConnectionSheet
+        open={magpieSheetOpen}
+        onOpenChange={setMagpieSheetOpen}
+        initialPresetId="magpie"
+        subscriptions={subscriptions}
+        magpieReachable={available}
+        magpieUrl={status?.magpieUrl}
+        disconnectedProviders={disconnectedKeys}
+      />
     </SettingsSection>
   );
 }

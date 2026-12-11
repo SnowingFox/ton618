@@ -69,6 +69,27 @@ func (o *OpenCodeSource) Discover(ctx context.Context, rt node.NodeRuntime, targ
 		}
 	}
 
+	quotas := []protocol.QuotaStatus{}
+	if installed {
+		nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+		nodeID := ""
+		if rt != nil {
+			nodeID = rt.Info().ID
+		}
+		quotas = append(quotas, protocol.QuotaStatus{
+			ID:           "cli:opencode:" + targetID,
+			TargetID:     targetID,
+			NodeID:       nodeID,
+			Provider:     "opencode",
+			Source:       protocol.QuotaSourceCLI,
+			AuthState:    protocol.AuthStateSubscription,
+			AccountLabel: "opencode",
+			Windows:      []protocol.QuotaWindow{},
+			ProbedAt:     nowStr,
+			UpdatedAt:    nowStr,
+		})
+	}
+
 	return &DiscoveryResult{
 		Provider: protocol.DiscoveredProvider{
 			ID:         "opencode",
@@ -81,7 +102,7 @@ func (o *OpenCodeSource) Discover(ctx context.Context, rt node.NodeRuntime, targ
 			Details:    meta,
 		},
 		Models: []protocol.ModelCatalogEntry{},
-		Quotas: []protocol.QuotaStatus{},
+		Quotas: quotas,
 		Meta:   meta,
 	}, nil
 }

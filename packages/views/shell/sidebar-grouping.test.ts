@@ -93,6 +93,7 @@ describe("groupSidebarThreads", () => {
       "t-ton-older",
     ]);
     expect(result.groups[2]?.key).toBe(NO_PROJECT_GROUP_KEY);
+    expect(result.groups[2]?.label).toBe("Conversations");
     expect(result.groups[2]?.isNoProject).toBe(true);
     expect(result.groups[2]?.project).toBeNull();
   });

@@ -92,6 +92,21 @@ func (n *Normalizer) WaitingOnTasks() int {
 	return n.waitingOnTasks
 }
 
+// HasVisibleOutput reports whether this turn has already emitted substantive assistant output
+// (text, thinking, tool calls, tasks, or plans). Used to guard transparent fresh-session retries.
+func (n *Normalizer) HasVisibleOutput() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, blk := range n.blocks {
+		switch blk.Kind {
+		case protocol.BlockKindText, protocol.BlockKindThinking,
+			protocol.BlockKindToolCall, protocol.BlockKindTask, protocol.BlockKindPlan:
+			return true
+		}
+	}
+	return false
+}
+
 // Emit persists ev in thread_events (assigning monotonic seq), updates materialized blocks,
 // flushes block boundaries, and broadcasts the event to thread WS subscribers.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
@@ -1074,8 +1089,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			}
 		}
 		errID := fmt.Sprintf("error-%s-%d", ev.TurnID, seq)
-		errCode := ev.Code
-		if errCode == "" {
+		errCode := strings.TrimSpace(ev.Code)
+		if errCode == "" || strings.EqualFold(errCode, "success") {
 			errCode = "turn_failed"
 		}
 		errBlk := &protocol.ChatBlock{

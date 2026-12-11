@@ -621,6 +621,23 @@ export interface TurnBlockPartition {
   subagentChildren: Record<string, TaskBlock[]>;
 }
 
+export interface WorkChunk {
+  kind: "work";
+  id: string;
+  blocks: ChatBlock[];
+  startedAtMs?: number;
+  endedAtMs?: number;
+  durationMs?: number;
+}
+
+export interface SubagentsChunk {
+  kind: "subagents";
+  id: string;
+  tasks: TaskBlock[];
+}
+
+export type SegmentChunk = WorkChunk | SubagentsChunk;
+
 /**
  * One chronological slice of a turn bounded by mid-turn `steer` blocks.
  * When a user steers mid-turn, work prior to the steer settles above the steer
@@ -640,6 +657,8 @@ export interface TurnSegment {
   endDiffBlocks: DiffBlock[];
   errorBlocks: ErrorBlock[];
   subagentTasks: TaskBlock[];
+  /** Chronological timeline of work phases and subagent launch waves within this segment. */
+  chunks: SegmentChunk[];
   hasWork: boolean;
   /** The steer block that ended this segment (undefined on the trailing segment). */
   steerAfter?: SteerBlock;
@@ -655,6 +674,265 @@ const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]+\)/;
 function isReportText(block: TextBlock): boolean {
   const text = block.content.trim();
   return text.length >= REPORT_TEXT_MIN_CHARS || MARKDOWN_IMAGE_RE.test(text);
+}
+
+/**
+ * Non-substantive filler between consecutive subagent launches in the same
+ * parallel burst (thinking or brief narration). Anything substantive (tool
+ * calls, background shells, interactive blocks, long reports) splits waves.
+ */
+function isSubagentWaveFiller(block: ChatBlock): boolean {
+  if (block.kind === "thinking") return true;
+  if (block.kind === "text") return !isReportText(block);
+  return false;
+}
+
+function blockStartMs(block: ChatBlock): number | undefined {
+  if (block.kind === "tool_call") {
+    return (
+      parseTimeMs(block.startedAt) ??
+      parseTimeMs(block.createdAt) ??
+      parseTimeMs(block.updatedAt)
+    );
+  }
+  if (block.kind === "task") {
+    return (
+      parseTimeMs(block.task.startedAt) ??
+      parseTimeMs(block.createdAt) ??
+      parseTimeMs(block.updatedAt)
+    );
+  }
+  return parseTimeMs(block.createdAt) ?? parseTimeMs(block.updatedAt);
+}
+
+/** Main-agent end timestamp for a block (background shells use launch time, not exit). */
+function blockMainAgentEndMs(block: ChatBlock): number | undefined {
+  if (block.kind === "task") return blockStartMs(block);
+  if (block.kind === "tool_call") {
+    return (
+      parseTimeMs(block.completedAt) ??
+      parseTimeMs(block.updatedAt) ??
+      parseTimeMs(block.startedAt)
+    );
+  }
+  if (block.kind === "thinking") {
+    const updated = parseTimeMs(block.updatedAt);
+    if (updated !== undefined) return updated;
+    const created = parseTimeMs(block.createdAt);
+    if (created !== undefined && typeof block.durationMs === "number" && block.durationMs >= 0) {
+      return created + block.durationMs;
+    }
+    return created;
+  }
+  return parseTimeMs(block.updatedAt) ?? parseTimeMs(block.createdAt);
+}
+
+function minBlockStartMs(blocks: readonly ChatBlock[]): number | undefined {
+  let earliest: number | undefined;
+  for (const block of blocks) {
+    const ms = blockStartMs(block);
+    if (ms !== undefined && (earliest === undefined || ms < earliest)) {
+      earliest = ms;
+    }
+  }
+  return earliest;
+}
+
+function maxMainAgentEndMs(blocks: readonly ChatBlock[]): number | undefined {
+  let latest: number | undefined;
+  for (const block of blocks) {
+    const ms = blockMainAgentEndMs(block);
+    if (ms !== undefined && (latest === undefined || ms > latest)) {
+      latest = ms;
+    }
+  }
+  return latest;
+}
+
+function minDefined(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.min(a, b);
+}
+
+function maxDefined(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
+}
+
+function getSubagentWaveCompletedMs(tasks: readonly TaskBlock[]): number | undefined {
+  if (tasks.length === 0 || tasks.some((t) => isTaskActive(t.task))) return undefined;
+  let latest: number | undefined;
+  for (const t of tasks) {
+    const ms = parseTimeMs(t.task.completedAt);
+    if (ms !== undefined && (latest === undefined || ms > latest)) {
+      latest = ms;
+    }
+  }
+  return latest;
+}
+
+/**
+ * Timestamp when control returned after a subagent wave: the latest completion
+ * time once every task in the wave has settled, else the latest launch time.
+ */
+export function getSubagentWaveBoundaryMs(
+  tasks: readonly TaskBlock[],
+): number | undefined {
+  if (tasks.length === 0) return undefined;
+  const allSettled = tasks.every((t) => !isTaskActive(t.task));
+  let latest: number | undefined;
+  for (const t of tasks) {
+    const ms = allSettled
+      ? (parseTimeMs(t.task.completedAt) ??
+        parseTimeMs(t.updatedAt) ??
+        parseTimeMs(t.task.startedAt) ??
+        parseTimeMs(t.createdAt))
+      : (parseTimeMs(t.task.startedAt) ?? parseTimeMs(t.createdAt));
+    if (ms !== undefined && (latest === undefined || ms > latest)) {
+      latest = ms;
+    }
+  }
+  return latest;
+}
+
+/**
+ * Order a segment's work blocks and top-level subagents chronologically into
+ * alternating `work` and `subagents` chunks. Consecutive subagents separated
+ * only by brief thinking/narration stay grouped in one launch wave, while any
+ * substantive main-agent work after a wave starts a new `work` chunk below it.
+ */
+function buildSegmentChunks(
+  segmentId: string,
+  workBlocks: readonly ChatBlock[],
+  subagentTasks: readonly TaskBlock[],
+  segStartedAtMs: number | undefined,
+  segEndedAtMs: number | undefined,
+  finalTextBlock: TextBlock | null,
+): SegmentChunk[] {
+  if (workBlocks.length === 0 && subagentTasks.length === 0) return [];
+
+  type TimelineItem =
+    | { itemKind: "work"; block: ChatBlock; seq: number; order: number }
+    | { itemKind: "subagent"; task: TaskBlock; seq: number; order: number };
+
+  const items: TimelineItem[] = [];
+  workBlocks.forEach((block, order) => {
+    items.push({ itemKind: "work", block, seq: block.seq, order });
+  });
+  subagentTasks.forEach((task, order) => {
+    items.push({ itemKind: "subagent", task, seq: task.seq, order });
+  });
+  items.sort((a, b) => {
+    if (a.seq !== b.seq) return a.seq - b.seq;
+    if (a.itemKind !== b.itemKind) return a.itemKind === "work" ? -1 : 1;
+    return a.order - b.order;
+  });
+
+  type RawChunk =
+    | { kind: "work"; blocks: ChatBlock[] }
+    | { kind: "subagents"; tasks: TaskBlock[] };
+
+  const rawChunks: RawChunk[] = [];
+  let pendingFiller: ChatBlock[] = [];
+
+  for (const item of items) {
+    const last = rawChunks[rawChunks.length - 1];
+    if (item.itemKind === "subagent") {
+      if (last?.kind === "subagents") {
+        if (pendingFiller.length > 0) {
+          const prev = rawChunks[rawChunks.length - 2];
+          if (prev?.kind === "work") {
+            prev.blocks.push(...pendingFiller);
+          } else {
+            rawChunks.splice(rawChunks.length - 1, 0, {
+              kind: "work",
+              blocks: pendingFiller,
+            });
+          }
+          pendingFiller = [];
+        }
+        last.tasks.push(item.task);
+      } else {
+        rawChunks.push({ kind: "subagents", tasks: [item.task] });
+      }
+      continue;
+    }
+
+    if (last?.kind === "subagents") {
+      if (isSubagentWaveFiller(item.block)) {
+        pendingFiller.push(item.block);
+      } else {
+        rawChunks.push({ kind: "work", blocks: [...pendingFiller, item.block] });
+        pendingFiller = [];
+      }
+    } else if (last?.kind === "work") {
+      last.blocks.push(item.block);
+    } else {
+      rawChunks.push({ kind: "work", blocks: [item.block] });
+    }
+  }
+
+  if (pendingFiller.length > 0) {
+    rawChunks.push({ kind: "work", blocks: pendingFiller });
+  }
+
+  let workIdx = 0;
+  let subagentIdx = 0;
+
+  return rawChunks.map((raw, i): SegmentChunk => {
+    if (raw.kind === "subagents") {
+      return {
+        kind: "subagents",
+        id: `${segmentId}:subagents-${subagentIdx++}`,
+        tasks: raw.tasks,
+      };
+    }
+
+    const prev = i > 0 ? rawChunks[i - 1] : undefined;
+    const next = i < rawChunks.length - 1 ? rawChunks[i + 1] : undefined;
+
+    let chunkStartMs: number | undefined;
+    if (i === 0) {
+      chunkStartMs = segStartedAtMs ?? minBlockStartMs(raw.blocks);
+    } else if (prev?.kind === "subagents") {
+      const firstBlock = minBlockStartMs(raw.blocks);
+      const prevCompleted = getSubagentWaveCompletedMs(prev.tasks);
+      chunkStartMs =
+        firstBlock !== undefined
+          ? minDefined(firstBlock, prevCompleted)
+          : getSubagentWaveBoundaryMs(prev.tasks);
+    } else {
+      chunkStartMs = minBlockStartMs(raw.blocks);
+    }
+
+    let chunkEndMs: number | undefined;
+    if (next?.kind === "subagents") {
+      chunkEndMs = maxDefined(minBlockStartMs(next.tasks), maxMainAgentEndMs(raw.blocks));
+    } else if (segEndedAtMs !== undefined) {
+      chunkEndMs =
+        chunkStartMs !== undefined && segEndedAtMs < chunkStartMs
+          ? maxMainAgentEndMs(raw.blocks)
+          : segEndedAtMs;
+    } else if (finalTextBlock) {
+      chunkEndMs = parseTimeMs(finalTextBlock.createdAt) ?? maxMainAgentEndMs(raw.blocks);
+    }
+
+    const chunkDurationMs =
+      chunkStartMs !== undefined && chunkEndMs !== undefined && chunkEndMs >= chunkStartMs
+        ? chunkEndMs - chunkStartMs
+        : undefined;
+
+    return {
+      kind: "work",
+      id: `${segmentId}:work-${workIdx++}`,
+      blocks: raw.blocks,
+      startedAtMs: chunkStartMs,
+      endedAtMs: chunkEndMs,
+      durationMs: chunkDurationMs,
+    };
+  });
 }
 
 /** Indexes of text blocks with a markdown image, other than the final answer (pure). */
@@ -682,10 +960,18 @@ export function findFinalTextIndex(
   content: readonly ChatBlock[],
   /** Still producing output: only a trailing text block counts, so nothing jumps mid-turn. */
   live = false,
+  /** Highest seq of non-content work (e.g. subagent launches) in this segment. */
+  afterSeq?: number,
 ): number {
   const lastIdx = content.length - 1;
   const last = content[lastIdx];
-  if (last?.kind === "text" && last.content.trim()) return lastIdx;
+  if (
+    last?.kind === "text" &&
+    last.content.trim() &&
+    (afterSeq === undefined || last.seq >= afterSeq)
+  ) {
+    return lastIdx;
+  }
   if (live) return -1;
   for (let i = lastIdx; i >= 0; i -= 1) {
     const block = content[i];
@@ -747,6 +1033,7 @@ function finalizeTurnSegment(
       endDiffBlocks: diffs,
       errorBlocks: errors,
       subagentTasks,
+      chunks: [],
       hasWork: false,
       steerAfter,
       startedAtMs,
@@ -762,21 +1049,27 @@ function finalizeTurnSegment(
       ((b.kind === "text" || b.kind === "thinking") && b.streaming) ||
       (b.kind === "tool_call" && b.status === "running"),
   ) || endedAtMs === undefined;
-  const finalIdx = findFinalTextIndex(content, segmentLive);
+  const maxSubagentSeq =
+    subagentTasks.length > 0
+      ? subagentTasks.reduce((max, t) => (t.seq > max ? t.seq : max), -Infinity)
+      : undefined;
+  const finalIdx = findFinalTextIndex(content, segmentLive, maxSubagentSeq);
   const last = finalIdx >= 0 ? (content[finalIdx] as TextBlock) : undefined;
   if (last) {
     const liftedIdx = segmentLive ? [] : findImageTextIndexes(content, finalIdx);
     const lifted = new Set(liftedIdx);
+    const workBlocks = content.filter((_, i) => i !== finalIdx && !lifted.has(i));
     return {
       id,
       blocks: rawBlocks,
-      workBlocks: content.filter((_, i) => i !== finalIdx && !lifted.has(i)),
+      workBlocks,
       finalTextBlock: last,
       liftedTextBlocks: liftedIdx.map((i) => content[i] as TextBlock),
       pureTextBlocks: [],
       endDiffBlocks: diffs,
       errorBlocks: errors,
       subagentTasks,
+      chunks: buildSegmentChunks(id, workBlocks, subagentTasks, startedAtMs, endedAtMs, last),
       hasWork: true,
       steerAfter,
       startedAtMs,
@@ -795,6 +1088,7 @@ function finalizeTurnSegment(
     endDiffBlocks: diffs,
     errorBlocks: errors,
     subagentTasks,
+    chunks: buildSegmentChunks(id, content, subagentTasks, startedAtMs, endedAtMs, null),
     hasWork: true,
     steerAfter,
     startedAtMs,
@@ -814,6 +1108,7 @@ export function splitTurnIntoSegments(
   /** A later turn exists: proposed plans here were never reviewed and render inline. */
   stalePlans = false,
 ): TurnSegment[] {
+  const orderedSubagents = [...partition.subagentTasks].sort((a, b) => a.seq - b.seq);
   const segments: TurnSegment[] = [];
   let currentBlocks: ChatBlock[] = [];
   let segStartMs = turnStartedAtMs;
@@ -823,10 +1118,10 @@ export function splitTurnIntoSegments(
     if (block.kind === "steer") {
       const segSubagents: TaskBlock[] = [];
       while (
-        subagentCursor < partition.subagentTasks.length &&
-        partition.subagentTasks[subagentCursor]!.seq < block.seq
+        subagentCursor < orderedSubagents.length &&
+        orderedSubagents[subagentCursor]!.seq < block.seq
       ) {
-        segSubagents.push(partition.subagentTasks[subagentCursor]!);
+        segSubagents.push(orderedSubagents[subagentCursor]!);
         subagentCursor += 1;
       }
       const steerMs = parseTimeMs(block.createdAt) ?? parseTimeMs(block.updatedAt);
@@ -848,7 +1143,7 @@ export function splitTurnIntoSegments(
     currentBlocks.push(block);
   }
 
-  const trailingSubagents = partition.subagentTasks.slice(subagentCursor);
+  const trailingSubagents = orderedSubagents.slice(subagentCursor);
   segments.push(
     finalizeTurnSegment(
       `seg-${segments.length}`,

@@ -231,6 +231,32 @@ export interface ProbeProviderResult {
   error?: string;
 }
 
+export interface RefreshProviderResult {
+  ok: boolean;
+  providerId: string;
+  models: ModelCatalogEntry[];
+  modelCount: number;
+  provider?: DiscoveredProvider;
+  latencyMs?: number;
+  disconnected?: boolean;
+  error?: string;
+}
+
+export interface DisconnectProviderResult {
+  ok: boolean;
+  providerId: string;
+  disconnected: boolean;
+}
+
+export interface ReconnectProviderResult {
+  ok: boolean;
+  providerId: string;
+  disconnected: boolean;
+  providers?: DiscoveredProvider[];
+  models?: ModelCatalogEntry[];
+  modelCount?: number;
+}
+
 export interface CreateTargetInput {
   nodeId?: string;
   name: string;
@@ -897,6 +923,39 @@ export class Ton618ApiClient {
       body: nodeId ? { nodeId } : {},
     });
     return asArray<DiscoveredProvider>(data);
+  }
+
+  refreshProvider(
+    id: string,
+    opts?: { nodeId?: string; targetId?: string },
+  ): Promise<RefreshProviderResult> {
+    return this.request<RefreshProviderResult>(
+      `/api/providers/${enc(id)}/refresh`,
+      {
+        method: "POST",
+        body: opts ?? {},
+      },
+    );
+  }
+
+  disconnectProvider(id: string): Promise<DisconnectProviderResult> {
+    return this.request<DisconnectProviderResult>(
+      `/api/providers/${enc(id)}/disconnect`,
+      {
+        method: "POST",
+        body: {},
+      },
+    );
+  }
+
+  reconnectProvider(id: string): Promise<ReconnectProviderResult> {
+    return this.request<ReconnectProviderResult>(
+      `/api/providers/${enc(id)}/reconnect`,
+      {
+        method: "POST",
+        body: {},
+      },
+    );
   }
 
   // Execution Targets

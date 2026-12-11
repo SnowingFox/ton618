@@ -173,8 +173,10 @@ export function ActivityPills({
       : "dot";
 
   // Hide the collapsed pill while the expanded drawer is open (it fades out
-  // when work ends, keeping its last label for the exit)
+  // when work ends, keeping its last label for the exit). Never bounce in on
+  // initial mount (e.g. switching into a thread that already has running work).
   const shown = hasAnything && tab === null ? { label, icon, defaultTab } : null;
+  const shownAtMountRef = React.useRef(Boolean(shown));
   const presence = usePresence(shown, tab === null ? undefined : 0);
   if (!presence.value) return null;
   const view = presence.value;
@@ -190,7 +192,9 @@ export function ActivityPills({
       className={cn(
         DOCK_PILL_CLASS,
         "gap-2",
-        presence.leaving ? "glass-sink-out" : "glass-rise-in",
+        presence.leaving
+          ? "glass-sink-out"
+          : !shownAtMountRef.current && "glass-rise-in",
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">

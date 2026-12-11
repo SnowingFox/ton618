@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -139,9 +140,11 @@ type managedTurn struct {
 	res *turnResources
 	// gatewayErr stores structured admission errors captured from the model gateway mid-turn
 	// (e.g. 402 out_of_credits) so opaque CLI stderr still surfaces a friendly FundingNotice.
-	gwErrMu      sync.Mutex
-	gwErrCode    string
-	gwErrMessage string
+	gwErrMu           sync.Mutex
+	gwErrCode         string
+	gwErrMessage      string
+	isCloudMachine    bool
+	usedPlatformRelay bool
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID
@@ -840,7 +843,9 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	defer func() {
 		if r := recover(); r != nil {
-			c.failLaunch(l, "start_turn_failed", fmt.Errorf("start turn panicked: %v", r))
+			panicErr := fmt.Errorf("start turn panicked: %v", r)
+			code := classifyLaunchFailure(l.tgtCfg.MachineID != "", "start_turn_failed", panicErr)
+			c.failLaunch(l, code, panicErr)
 		}
 	}()
 	ctx := turnCtx
@@ -856,6 +861,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	c.mu.Lock()
 	l.m.res = res
+	l.m.isCloudMachine = tgtCfg.MachineID != ""
 	c.mu.Unlock()
 
 	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
@@ -895,7 +901,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 		built, err := rt.Target(tgtCfg)
 		if err != nil {
-			c.failLaunch(l, "start_turn_failed", fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err))
+			buildErr := fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+			c.failLaunch(l, classifyLaunchFailure(true, ErrorCodeMachineError, buildErr), buildErr)
 			return
 		}
 		execTarget = built
@@ -985,6 +992,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
+	usedPlatformRelay := false
 	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
@@ -1000,8 +1008,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			routeInfo.Meta.BaseURL = MachineGatewayURL(serverBase, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 			routeInfo.Meta.APIKey = tok
 			routeInfo.Meta.Headers = nil
+			usedPlatformRelay = true
 		}
 	}
+	c.mu.Lock()
+	l.m.usedPlatformRelay = usedPlatformRelay
+	c.mu.Unlock()
 	if routeInfo.Meta.Provider != "" {
 		l.norm.setProvider(routeInfo.Meta.Provider)
 	}
@@ -1125,33 +1137,45 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.failLaunch(l, "", nil)
 		return
 	}
+	makeCallbacks := func(suppressMissingSessionErr bool) harness.Callbacks {
+		return harness.Callbacks{
+			OnEvent: func(ev protocol.StreamEvent) {
+				if ev.Type == "error" && (ev.Message != "" || ev.Code != "") {
+					if suppressMissingSessionErr && isMissingProviderSessionError(ev.Message) && !norm.HasVisibleOutput() {
+						return
+					}
+					classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, l.m, ev.Code, ev.Message)
+					ev.Code = classified.Code
+					ev.Message = classified.Message
+				}
+				_, _ = norm.Emit(context.Background(), ev)
+			},
+			OnSessionID: func(sessionID string) {
+				c.persistSessionID(context.Background(), thread.ID, sessionID)
+			},
+			OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
+				return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
+				return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			LookupTask: func(id, title string) *protocol.BackgroundTask {
+				return c.lookupThreadTask(context.Background(), thread.ID, id, title)
+			},
+			UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
+				c.updatePriorTask(context.Background(), thread.ID, task, ev)
+			},
+		}
+	}
 	harnessStart := time.Now()
-	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, harness.Callbacks{
-		OnEvent: func(ev protocol.StreamEvent) {
-			_, _ = norm.Emit(context.Background(), ev)
-		},
-		OnSessionID: func(sessionID string) {
-			c.persistSessionID(context.Background(), thread.ID, sessionID)
-		},
-		OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
-			return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
-		},
-		OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
-			return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
-		},
-		LookupTask: func(id, title string) *protocol.BackgroundTask {
-			return c.lookupThreadTask(context.Background(), thread.ID, id, title)
-		},
-		UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
-			c.updatePriorTask(context.Background(), thread.ID, task, ev)
-		},
-	})
+	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
 	if err != nil {
 		if ctx.Err() != nil {
 			c.failLaunch(l, "", nil)
 			return
 		}
-		c.failLaunch(l, "start_turn_failed", fmt.Errorf("start harness turn: %w", err))
+		startErr := fmt.Errorf("start harness turn: %w", err)
+		c.failLaunch(l, classifyLaunchFailure(tgtCfg.MachineID != "", "start_turn_failed", startErr), startErr)
 		return
 	}
 
@@ -1169,7 +1193,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
 	}
 
-	c.finishTurn(l.m, thread, turnRecord, execTarget, effectiveCwd, turnReq)
+	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
 
 // SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
@@ -1279,7 +1303,10 @@ func (c *Coordinator) waitTurnSettled(ctx context.Context, threadID string, max 
 }
 
 func (c *Coordinator) finishTurn(
+	turnCtx context.Context,
 	m *managedTurn,
+	runner harness.Runner,
+	makeCallbacks func(suppressMissingSessionErr bool) harness.Callbacks,
 	thread protocol.Thread,
 	turnRecord protocol.TurnRecord,
 	execTarget target.ExecutionTarget,
@@ -1305,9 +1332,6 @@ func (c *Coordinator) finishTurn(
 	}()
 
 	outcome, waitErr := c.harnessTurn(m).Wait()
-	if thread.IsCaptain {
-		c.absorbBotFiles(thread, execTarget)
-	}
 	if outcome == nil {
 		outcome = &harness.TurnOutcome{}
 		if waitErr != nil {
@@ -1317,6 +1341,56 @@ func (c *Coordinator) finishTurn(
 	}
 
 	ctx := context.Background()
+
+	// Self-heal stale native provider sessions (e.g. after a cloud container recreate, snapshot
+	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
+	// retry once in a fresh session with a concise prior-conversation summary.
+	if strings.TrimSpace(turnReq.ProviderSessionID) != "" &&
+		!outcome.Cancelled &&
+		isMissingProviderSessionError(outcome.ErrorMessage) {
+		log.Printf("turn %s (thread %s): provider session %q not found on runtime; clearing stale session ID",
+			turnRecord.ID, thread.ID, turnReq.ProviderSessionID)
+		_ = c.store.UpdateThreadSessionID(ctx, thread.ID, "", true)
+		thread.HarnessSessionID = ""
+		thread.ResumeSessionAt = ""
+
+		if runner != nil && makeCallbacks != nil && turnCtx.Err() == nil && !m.normalizer.HasVisibleOutput() {
+			retryReq := turnReq
+			retryReq.ProviderSessionID = ""
+			retryReq.ResumeSessionAt = ""
+			retryReq.ForkSession = false
+			if !strings.Contains(retryReq.SystemInstructions, "## Prior Conversation") {
+				if hist := strings.TrimSpace(c.buildHistorySummary(ctx, thread.ID)); hist != "" {
+					retryReq.SystemInstructions = strings.TrimSpace(
+						retryReq.SystemInstructions + "\n\n## Prior Conversation (continued in a new session)\n" + hist,
+					)
+				}
+			}
+			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
+				c.mu.Lock()
+				m.active = retryActive
+				c.mu.Unlock()
+				if turnCtx.Err() != nil {
+					_ = retryActive.Cancel(context.Background())
+				}
+				turnReq = retryReq
+				outcome, waitErr = retryActive.Wait()
+				if outcome == nil {
+					outcome = &harness.TurnOutcome{}
+					if waitErr != nil {
+						outcome.ErrorCode = "wait_error"
+						outcome.ErrorMessage = waitErr.Error()
+					}
+				}
+			} else {
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+			}
+		}
+	}
+
+	if thread.IsCaptain {
+		c.absorbBotFiles(thread, execTarget)
+	}
 	if outcome.SessionID != "" {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
 	}
@@ -1361,16 +1435,13 @@ func (c *Coordinator) finishTurn(
 	case outcome.ErrorMessage != "":
 		finalStatus, finalErr = "failed", outcome.ErrorMessage
 		m.normalizer.InterruptOpenTasks(ctx)
-		errCode := outcome.ErrorCode
-		if errCode == "" {
-			errCode = "turn_failed"
-		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, errCode, outcome.ErrorMessage, &durMS)
+		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, classified.Code, classified.Message, &durMS)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
 			TurnID:      turnRecord.ID,
-			Code:        errCode,
-			Message:     outcome.ErrorMessage,
+			Code:        classified.Code,
+			Message:     classified.Message,
 			CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
@@ -2508,6 +2579,7 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 						RouteKind: rk,
 						Meta: harness.RouteMeta{
 							RouteID:         cfg.ID,
+							RouteLabel:      cfg.Name,
 							BaseURL:         cfg.BaseURL,
 							APIKey:          cfg.APIKey,
 							Provider:        cfg.Kind,
