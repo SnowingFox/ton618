@@ -1,0 +1,416 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// PlatformGitHubAppID is the github_apps row id: one platform app per server.
+const PlatformGitHubAppID = "platform"
+
+// GitHubAppRow mirrors github_apps. The *Enc fields are SecretBox-sealed.
+type GitHubAppRow struct {
+	AppID            int64
+	Slug             string
+	Name             string
+	OwnerLogin       string
+	OwnerType        string
+	HTMLURL          string
+	ClientID         string
+	ClientSecretEnc  []byte
+	WebhookSecretEnc []byte
+	PrivateKeyEnc    []byte
+	Permissions      map[string]string
+	CreatedBy        string
+	CreatedAt        time.Time
+}
+
+// SaveGitHubApp stores the platform app, replacing an earlier one.
+func (d *DB) SaveGitHubApp(ctx context.Context, a GitHubAppRow) (GitHubAppRow, error) {
+	perms := a.Permissions
+	if perms == nil {
+		perms = map[string]string{}
+	}
+	permsJSON, err := json.Marshal(perms)
+	if err != nil {
+		return GitHubAppRow{}, fmt.Errorf("marshal app permissions: %w", err)
+	}
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = time.Now().UTC()
+	}
+	_, err = d.pool.Exec(ctx, `
+		INSERT INTO github_apps (id, app_id, slug, name, owner_login, owner_type, html_url, client_id,
+			client_secret_enc, webhook_secret_enc, private_key_enc, permissions, created_by, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		ON CONFLICT (id) DO UPDATE SET
+			app_id = EXCLUDED.app_id, slug = EXCLUDED.slug, name = EXCLUDED.name,
+			owner_login = EXCLUDED.owner_login, owner_type = EXCLUDED.owner_type, html_url = EXCLUDED.html_url,
+			client_id = EXCLUDED.client_id, client_secret_enc = EXCLUDED.client_secret_enc,
+			webhook_secret_enc = EXCLUDED.webhook_secret_enc, private_key_enc = EXCLUDED.private_key_enc,
+			permissions = EXCLUDED.permissions, created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at
+	`, PlatformGitHubAppID, a.AppID, a.Slug, a.Name, a.OwnerLogin, a.OwnerType, a.HTMLURL, a.ClientID,
+		a.ClientSecretEnc, a.WebhookSecretEnc, a.PrivateKeyEnc, permsJSON, a.CreatedBy, a.CreatedAt.UTC())
+	if err != nil {
+		return GitHubAppRow{}, fmt.Errorf("save github app: %w", err)
+	}
+	return d.GetGitHubApp(ctx)
+}
+
+// GetGitHubApp returns the platform app (ErrNotFound when none is registered).
+func (d *DB) GetGitHubApp(ctx context.Context) (GitHubAppRow, error) {
+	var a GitHubAppRow
+	var perms []byte
+	err := d.pool.QueryRow(ctx, `
+		SELECT app_id, slug, name, owner_login, owner_type, html_url, client_id, client_secret_enc,
+			webhook_secret_enc, private_key_enc, permissions, created_by, created_at
+		FROM github_apps WHERE id = $1
+	`, PlatformGitHubAppID).Scan(&a.AppID, &a.Slug, &a.Name, &a.OwnerLogin, &a.OwnerType, &a.HTMLURL, &a.ClientID,
+		&a.ClientSecretEnc, &a.WebhookSecretEnc, &a.PrivateKeyEnc, &perms, &a.CreatedBy, &a.CreatedAt)
+	if err != nil {
+		return GitHubAppRow{}, mapNotFound(err)
+	}
+	a.Permissions = map[string]string{}
+	_ = json.Unmarshal(perms, &a.Permissions)
+	a.CreatedAt = a.CreatedAt.UTC()
+	return a, nil
+}
+
+// DeleteGitHubApp removes the platform app and every installation synced for it.
+func (d *DB) DeleteGitHubApp(ctx context.Context) error {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `DELETE FROM github_apps WHERE id = $1`, PlatformGitHubAppID)
+	if err != nil {
+		return fmt.Errorf("delete github app: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM github_installations`); err != nil {
+		return fmt.Errorf("delete github installations: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// --- GitHub users and their tokens ---
+
+// GitHubUserRow is a ton618 user linked to a GitHub account.
+type GitHubUserRow struct {
+	UserID      string
+	WorkspaceID string
+	Role        string
+	Name        string
+	Email       string
+	AvatarURL   string
+	GitHubID    int64
+	GitHubLogin string
+	CreatedAt   time.Time
+}
+
+const githubUserColumns = `id, workspace_id, role, name, email, avatar_url, COALESCE(github_id, 0), github_login, created_at`
+
+func scanGitHubUser(row pgx.Row) (GitHubUserRow, error) {
+	var u GitHubUserRow
+	if err := row.Scan(&u.UserID, &u.WorkspaceID, &u.Role, &u.Name, &u.Email, &u.AvatarURL, &u.GitHubID, &u.GitHubLogin, &u.CreatedAt); err != nil {
+		return GitHubUserRow{}, mapNotFound(err)
+	}
+	u.CreatedAt = u.CreatedAt.UTC()
+	return u, nil
+}
+
+// GetUserByGitHubID returns the user linked to a GitHub account id.
+func (d *DB) GetUserByGitHubID(ctx context.Context, githubID int64) (GitHubUserRow, error) {
+	return scanGitHubUser(d.pool.QueryRow(ctx, `SELECT `+githubUserColumns+` FROM users WHERE github_id = $1`, githubID))
+}
+
+// GetGitHubUser returns a user with its GitHub link (GitHubID 0 when unlinked).
+func (d *DB) GetGitHubUser(ctx context.Context, userID string) (GitHubUserRow, error) {
+	return scanGitHubUser(d.pool.QueryRow(ctx, `SELECT `+githubUserColumns+` FROM users WHERE id = $1`, userID))
+}
+
+// CountGitHubUsers counts users of the workspace linked to GitHub.
+func (d *DB) CountGitHubUsers(ctx context.Context, workspaceID string) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE workspace_id = $1 AND github_id IS NOT NULL`, workspaceID).Scan(&n)
+	return n, err
+}
+
+// LinkUserGitHub links an existing user to a GitHub account and refreshes its profile. Empty
+// name/email/avatar keep the current values.
+func (d *DB) LinkUserGitHub(ctx context.Context, userID string, githubID int64, login, name, email, avatarURL string) (GitHubUserRow, error) {
+	return scanGitHubUser(d.pool.QueryRow(ctx, `
+		UPDATE users SET github_id = $2, github_login = $3,
+			name = COALESCE(NULLIF($4, ''), name),
+			email = COALESCE(NULLIF($5, ''), email),
+			avatar_url = COALESCE(NULLIF($6, ''), avatar_url),
+			updated_at = NOW()
+		WHERE id = $1
+		RETURNING `+githubUserColumns,
+		userID, githubID, login, name, email, avatarURL))
+}
+
+// CreateGitHubUser adds a workspace user linked to a GitHub account. A user without a public
+// email gets <id>+<login>@users.noreply.github.com, which keeps (workspace, email) unique.
+func (d *DB) CreateGitHubUser(ctx context.Context, workspaceID, role string, githubID int64, login, name, email, avatarURL string) (GitHubUserRow, error) {
+	if email == "" {
+		email = fmt.Sprintf("%d+%s@users.noreply.github.com", githubID, login)
+	}
+	if name == "" {
+		name = login
+	}
+	return scanGitHubUser(d.pool.QueryRow(ctx, `
+		INSERT INTO users (id, workspace_id, email, name, role, avatar_url, github_id, github_login, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
+		RETURNING `+githubUserColumns,
+		uuid.NewString(), workspaceID, email, name, role, avatarURL, githubID, login))
+}
+
+// ListWorkspaceUsers returns the workspace's users with their GitHub links, oldest first.
+func (d *DB) ListWorkspaceUsers(ctx context.Context, workspaceID string) ([]GitHubUserRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+githubUserColumns+` FROM users WHERE workspace_id = $1 ORDER BY created_at ASC, id ASC`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer rows.Close()
+	out := []GitHubUserRow{}
+	for rows.Next() {
+		u, err := scanGitHubUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// SetUserRole changes a workspace user's role.
+func (d *DB) SetUserRole(ctx context.Context, workspaceID, userID, role string) (GitHubUserRow, error) {
+	return scanGitHubUser(d.pool.QueryRow(ctx, `
+		UPDATE users SET role = $3, updated_at = NOW() WHERE workspace_id = $1 AND id = $2
+		RETURNING `+githubUserColumns, workspaceID, userID, role))
+}
+
+// UserGitHubTokenRow mirrors user_github_tokens (sealed tokens).
+type UserGitHubTokenRow struct {
+	UserID           string
+	GitHubID         int64
+	GitHubLogin      string
+	AccessTokenEnc   []byte
+	RefreshTokenEnc  []byte
+	ExpiresAt        *time.Time
+	RefreshExpiresAt *time.Time
+	UpdatedAt        time.Time
+}
+
+// SaveUserGitHubToken stores (replaces) a user's sealed GitHub token.
+func (d *DB) SaveUserGitHubToken(ctx context.Context, t UserGitHubTokenRow) error {
+	_, err := d.pool.Exec(ctx, `
+		INSERT INTO user_github_tokens (user_id, github_id, github_login, access_token_enc, refresh_token_enc,
+			expires_at, refresh_expires_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+		ON CONFLICT (user_id) DO UPDATE SET
+			github_id = EXCLUDED.github_id, github_login = EXCLUDED.github_login,
+			access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc,
+			expires_at = EXCLUDED.expires_at, refresh_expires_at = EXCLUDED.refresh_expires_at, updated_at = NOW()
+	`, t.UserID, t.GitHubID, t.GitHubLogin, t.AccessTokenEnc, t.RefreshTokenEnc, utcPtr(t.ExpiresAt), utcPtr(t.RefreshExpiresAt))
+	if err != nil {
+		return fmt.Errorf("save user github token: %w", err)
+	}
+	return nil
+}
+
+// GetUserGitHubToken returns a user's sealed GitHub token.
+func (d *DB) GetUserGitHubToken(ctx context.Context, userID string) (UserGitHubTokenRow, error) {
+	var t UserGitHubTokenRow
+	err := d.pool.QueryRow(ctx, `
+		SELECT user_id, github_id, github_login, access_token_enc, refresh_token_enc, expires_at, refresh_expires_at, updated_at
+		FROM user_github_tokens WHERE user_id = $1
+	`, userID).Scan(&t.UserID, &t.GitHubID, &t.GitHubLogin, &t.AccessTokenEnc, &t.RefreshTokenEnc, &t.ExpiresAt, &t.RefreshExpiresAt, &t.UpdatedAt)
+	if err != nil {
+		return UserGitHubTokenRow{}, mapNotFound(err)
+	}
+	t.ExpiresAt, t.RefreshExpiresAt = utcPtr(t.ExpiresAt), utcPtr(t.RefreshExpiresAt)
+	return t, nil
+}
+
+// DeleteUserGitHubToken forgets a user's GitHub token (sign-out everywhere, bad refresh).
+func (d *DB) DeleteUserGitHubToken(ctx context.Context, userID string) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM user_github_tokens WHERE user_id = $1`, userID)
+	return err
+}
+
+// --- sessions ---
+
+// SessionRow mirrors sessions.
+type SessionRow struct {
+	ID          string
+	UserID      string
+	WorkspaceID string
+	TokenHash   string
+	UserAgent   string
+	CreatedAt   time.Time
+	LastSeenAt  time.Time
+	ExpiresAt   time.Time
+	RevokedAt   *time.Time
+}
+
+// CreateSession stores a session (TokenHash is sha256 of the cookie value).
+func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error) {
+	if s.ID == "" {
+		s.ID = uuid.NewString()
+	}
+	if s.TokenHash == "" || s.UserID == "" || s.WorkspaceID == "" {
+		return SessionRow{}, errors.New("session needs a token hash, user and workspace")
+	}
+	now := time.Now().UTC()
+	_, err := d.pool.Exec(ctx, `
+		INSERT INTO sessions (id, user_id, workspace_id, token_hash, user_agent, created_at, last_seen_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
+	`, s.ID, s.UserID, s.WorkspaceID, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC())
+	if err != nil {
+		return SessionRow{}, fmt.Errorf("create session: %w", err)
+	}
+	s.CreatedAt, s.LastSeenAt = now, now
+	return s, nil
+}
+
+// GetSessionByTokenHash returns a session by its token hash (revoked and expired included;
+// callers check).
+func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (SessionRow, error) {
+	var s SessionRow
+	err := d.pool.QueryRow(ctx, `
+		SELECT id, user_id, workspace_id, token_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
+		FROM sessions WHERE token_hash = $1
+	`, tokenHash).Scan(&s.ID, &s.UserID, &s.WorkspaceID, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt)
+	if err != nil {
+		return SessionRow{}, mapNotFound(err)
+	}
+	return s, nil
+}
+
+// TouchSession records activity on a session.
+func (d *DB) TouchSession(ctx context.Context, id string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2 WHERE id = $1`, id, at.UTC())
+	return err
+}
+
+// RevokeSession ends a session by its token hash.
+func (d *DB) RevokeSession(ctx context.Context, tokenHash string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL`, tokenHash, at.UTC())
+	return err
+}
+
+// --- installations ---
+
+// GitHubInstallationRow mirrors github_installations.
+type GitHubInstallationRow struct {
+	InstallationID      int64
+	WorkspaceID         string
+	AccountLogin        string
+	AccountID           int64
+	AccountType         string
+	RepositorySelection string
+	Repositories        []string
+	InstalledByUserID   string
+	SuspendedAt         *time.Time
+	UpdatedAt           time.Time
+}
+
+// UpsertGitHubInstallation stores an installation seen through a user's token. An empty
+// InstalledByUserID keeps the earlier one.
+func (d *DB) UpsertGitHubInstallation(ctx context.Context, in GitHubInstallationRow) error {
+	repos := in.Repositories
+	if repos == nil {
+		repos = []string{}
+	}
+	reposJSON, err := json.Marshal(repos)
+	if err != nil {
+		return err
+	}
+	_, err = d.pool.Exec(ctx, `
+		INSERT INTO github_installations (installation_id, workspace_id, account_login, account_id, account_type,
+			repository_selection, repositories, installed_by_user_id, suspended_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+		ON CONFLICT (installation_id) DO UPDATE SET
+			workspace_id = EXCLUDED.workspace_id, account_login = EXCLUDED.account_login,
+			account_id = EXCLUDED.account_id, account_type = EXCLUDED.account_type,
+			repository_selection = EXCLUDED.repository_selection, repositories = EXCLUDED.repositories,
+			installed_by_user_id = COALESCE(NULLIF(EXCLUDED.installed_by_user_id, ''), github_installations.installed_by_user_id),
+			suspended_at = EXCLUDED.suspended_at, updated_at = NOW()
+	`, in.InstallationID, in.WorkspaceID, in.AccountLogin, in.AccountID, in.AccountType, in.RepositorySelection,
+		reposJSON, in.InstalledByUserID, utcPtr(in.SuspendedAt))
+	if err != nil {
+		return fmt.Errorf("upsert github installation: %w", err)
+	}
+	return nil
+}
+
+// ListGitHubInstallations returns the workspace's installations by account login.
+func (d *DB) ListGitHubInstallations(ctx context.Context, workspaceID string) ([]GitHubInstallationRow, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT installation_id, workspace_id, account_login, account_id, account_type, repository_selection,
+			repositories, installed_by_user_id, suspended_at, updated_at
+		FROM github_installations WHERE workspace_id = $1 ORDER BY lower(account_login), installation_id
+	`, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list github installations: %w", err)
+	}
+	defer rows.Close()
+	out := []GitHubInstallationRow{}
+	for rows.Next() {
+		var in GitHubInstallationRow
+		var repos []byte
+		if err := rows.Scan(&in.InstallationID, &in.WorkspaceID, &in.AccountLogin, &in.AccountID, &in.AccountType,
+			&in.RepositorySelection, &repos, &in.InstalledByUserID, &in.SuspendedAt, &in.UpdatedAt); err != nil {
+			return nil, err
+		}
+		in.Repositories = []string{}
+		_ = json.Unmarshal(repos, &in.Repositories)
+		in.SuspendedAt = utcPtr(in.SuspendedAt)
+		out = append(out, in)
+	}
+	return out, rows.Err()
+}
+
+// DeleteGitHubInstallation forgets an installation (uninstalled on GitHub).
+func (d *DB) DeleteGitHubInstallation(ctx context.Context, installationID int64) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM github_installations WHERE installation_id = $1`, installationID)
+	return err
+}
+
+// FindGitHubInstallationForRepo returns the live installation whose account owns ownerRepo
+// ("owner/name") and covers it (all repositories, or the repo is selected).
+func (d *DB) FindGitHubInstallationForRepo(ctx context.Context, workspaceID, ownerRepo string) (GitHubInstallationRow, error) {
+	owner, _, ok := strings.Cut(ownerRepo, "/")
+	if !ok || owner == "" {
+		return GitHubInstallationRow{}, ErrNotFound
+	}
+	list, err := d.ListGitHubInstallations(ctx, workspaceID)
+	if err != nil {
+		return GitHubInstallationRow{}, err
+	}
+	for _, in := range list {
+		if in.SuspendedAt != nil || !strings.EqualFold(in.AccountLogin, owner) {
+			continue
+		}
+		if in.RepositorySelection != "selected" {
+			return in, nil
+		}
+		for _, r := range in.Repositories {
+			if strings.EqualFold(r, ownerRepo) {
+				return in, nil
+			}
+		}
+	}
+	return GitHubInstallationRow{}, ErrNotFound
+}
