@@ -123,6 +123,8 @@ const KIND_BY_TYPE: Record<string, TimelineKind> = {
   "checkpoint.restored": "restore",
   "machine.restored": "restore",
   "machine.crashed": "error",
+  "machine.recover": "error",
+  "machine.volume_lost": "error",
   "machine.error": "error",
   "machine.oom": "error",
   "checkpoint.failed": "error",
@@ -139,6 +141,39 @@ export function eventDurationMs(data?: Record<string, unknown>): number | undefi
   const raw = data?.durationMs;
   const ms = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
   return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/**
+ * Lifecycle events worth a timeline row. Lease and run bookkeeping (every turn acquires and
+ * releases a lease) would bury boots, sleeps, crashes and checkpoints, so they are left out.
+ */
+export function isTimelineEvent(event: { type: string }): boolean {
+  return !(
+    event.type.startsWith("lease.") ||
+    event.type.startsWith("run.") ||
+    event.type === "daemon.boot.ready"
+  );
+}
+
+const RECOVER_CAUSE: Record<string, string> = {
+  oom: "out of memory",
+  exited: "the sandbox stopped",
+  missing: "the sandbox disappeared",
+  daemon_lost: "lost connection",
+};
+
+/** Timeline label for events the generic description reads poorly. */
+export function timelineLabel(event: { type: string; data?: Record<string, unknown> }): string | undefined {
+  const data = event.data ?? {};
+  if (event.type === "machine.recover") {
+    const cause = typeof data.cause === "string" ? RECOVER_CAUSE[data.cause] ?? data.cause : "";
+    const attempt = typeof data.attempt === "number" && data.attempt > 1 ? ` (attempt ${data.attempt})` : "";
+    if (data.crashLoop === true) return `Crashed repeatedly${cause ? ` · ${cause}` : ""}, stopped restarting`;
+    return `Restarted after a crash${cause ? ` · ${cause}` : ""}${attempt}`;
+  }
+  if (event.type === "machine.volume_lost") return "Disk lost · restored from the checkpoint";
+  if (event.type === "node.disconnected") return "Connection to the sandbox dropped";
+  return undefined;
 }
 
 /** Kind, tone and duration of one lifecycle event for the vertical timeline. */

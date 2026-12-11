@@ -15,7 +15,9 @@ import {
   shortSha,
   sortByCreation,
   summarizeSandboxSizes,
+  isTimelineEvent,
   timelineEntryMeta,
+  timelineLabel,
 } from "./sandbox-model";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 
@@ -220,5 +222,29 @@ describe("ordering and crew placement", () => {
     expect(isMachineTarget({ machineId: "m1", nodeId: "machine-m1" })).toBe(true);
     expect(isMachineTarget({ machineId: undefined, nodeId: "machine-m1" })).toBe(true);
     expect(isMachineTarget({ machineId: undefined, nodeId: "node-local" })).toBe(false);
+  });
+});
+
+describe("timeline filtering and labels", () => {
+  test("lease and run bookkeeping is left out", () => {
+    expect(isTimelineEvent({ type: "lease.acquired" })).toBe(false);
+    expect(isTimelineEvent({ type: "run.started" })).toBe(false);
+    expect(isTimelineEvent({ type: "daemon.boot.ready" })).toBe(false);
+    expect(isTimelineEvent({ type: "machine.recover" })).toBe(true);
+    expect(isTimelineEvent({ type: "checkpoint.committed" })).toBe(true);
+  });
+
+  test("crash recovery reads as a restart with its cause", () => {
+    expect(timelineLabel({ type: "machine.recover", data: { cause: "oom", attempt: 1 } })).toBe(
+      "Restarted after a crash · out of memory",
+    );
+    expect(timelineLabel({ type: "machine.recover", data: { cause: "exited", attempt: 2 } })).toBe(
+      "Restarted after a crash · the sandbox stopped (attempt 2)",
+    );
+    expect(timelineLabel({ type: "machine.recover", data: { cause: "exited", crashLoop: true } })).toBe(
+      "Crashed repeatedly · the sandbox stopped, stopped restarting",
+    );
+    expect(timelineEntryMeta({ type: "machine.recover" }).kind).toBe("error");
+    expect(timelineLabel({ type: "machine.ready" })).toBeUndefined();
   });
 });
