@@ -159,6 +159,9 @@ func (d *DB) CreateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 	if p.RouteKind == "" {
 		p.RouteKind = protocol.RouteKindBYOK
 	}
+	if p.Scope != "personal" {
+		p.Scope = "workspace"
+	}
 	if p.APIKey != "" && p.APIKeyHint == "" {
 		p.APIKeyHint = computeAPIKeyHint(p.APIKey)
 	}
@@ -186,17 +189,17 @@ func (d *DB) CreateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 
 	err = d.pool.QueryRow(ctx, `
 		INSERT INTO provider_configs (
-			id, workspace_id, name, kind, route_kind, base_url, wire_api,
+			id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
 			created_at, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
-		RETURNING id, workspace_id, name, kind, route_kind, base_url, wire_api,
+		VALUES ($1, $2, $15, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
+		RETURNING id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
 			created_at, updated_at
 	`, p.ID, p.WorkspaceID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
-		p.APIKey, p.APIKeyHint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now).Scan(
-		&p.ID, &p.WorkspaceID, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
+		p.APIKey, p.APIKeyHint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.OwnerUserID, p.Scope).Scan(
+		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
 		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
 		&createdAt, &updatedAt,
 	)
@@ -213,12 +216,12 @@ func (d *DB) GetProviderConfig(ctx context.Context, id string) (protocol.Provide
 	var createdAt, updatedAt time.Time
 
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, name, kind, route_kind, base_url, wire_api,
+		SELECT id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
 			created_at, updated_at
 		FROM provider_configs WHERE id = $1
 	`, id).Scan(
-		&p.ID, &p.WorkspaceID, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
+		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
 		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
 		&createdAt, &updatedAt,
 	)
@@ -229,17 +232,25 @@ func (d *DB) GetProviderConfig(ctx context.Context, id string) (protocol.Provide
 }
 
 func (d *DB) ListProviderConfigs(ctx context.Context, workspaceID string) ([]protocol.ProviderConfig, error) {
+	return d.ListProviderConfigsForUser(ctx, workspaceID, "")
+}
+
+// ListProviderConfigsForUser returns workspace-scoped providers plus personal providers owned
+// by userID. When userID is empty, only workspace-scoped providers are returned (except in
+// legacy single-user callers that have no personal providers).
+func (d *DB) ListProviderConfigsForUser(ctx context.Context, workspaceID, userID string) ([]protocol.ProviderConfig, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, name, kind, route_kind, base_url, wire_api,
+		SELECT id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
 			created_at, updated_at
 		FROM provider_configs
 		WHERE workspace_id = $1
+			AND (scope = 'workspace' OR ($2 <> '' AND scope = 'personal' AND owner_user_id = $2))
 		ORDER BY created_at ASC
-	`, workspaceID)
+	`, workspaceID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list provider configs: %w", err)
 	}
@@ -252,7 +263,7 @@ func (d *DB) ListProviderConfigs(ctx context.Context, workspaceID string) ([]pro
 		var rawModels, rawHeaders []byte
 		var createdAt, updatedAt time.Time
 		if err := rows.Scan(
-			&p.ID, &p.WorkspaceID, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
+			&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
 			&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
 			&createdAt, &updatedAt,
 		); err != nil {
@@ -268,6 +279,9 @@ func (d *DB) ListProviderConfigs(ctx context.Context, workspaceID string) ([]pro
 func (d *DB) UpdateProviderConfig(ctx context.Context, p protocol.ProviderConfig, clearAPIKey bool) (protocol.ProviderConfig, error) {
 	if p.RouteKind == "" {
 		p.RouteKind = protocol.RouteKindBYOK
+	}
+	if p.Scope != "personal" {
+		p.Scope = "workspace"
 	}
 	hint := ""
 	if p.APIKey != "" {
@@ -300,14 +314,14 @@ func (d *DB) UpdateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 		SET name = $2, kind = $3, route_kind = $4, base_url = $5, wire_api = $6,
 			api_key = CASE WHEN $7 THEN '' WHEN $8 <> '' THEN $8 ELSE api_key END,
 			api_key_hint = CASE WHEN $7 THEN '' WHEN $8 <> '' THEN $9 ELSE api_key_hint END,
-			headers = $10, models = $11, enabled = $12, discovered = $13, updated_at = $14
+			headers = $10, models = $11, enabled = $12, discovered = $13, scope = $15, updated_at = $14
 		WHERE id = $1
-		RETURNING id, workspace_id, name, kind, route_kind, base_url, wire_api,
+		RETURNING id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
 			created_at, updated_at
 	`, p.ID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
-		clearAPIKey, p.APIKey, hint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now).Scan(
-		&p.ID, &p.WorkspaceID, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
+		clearAPIKey, p.APIKey, hint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.Scope).Scan(
+		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
 		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
 		&createdAt, &updatedAt,
 	)
@@ -514,6 +528,18 @@ func (d *DB) QueryUsageAnalytics(
 	harnessFilter string,
 	limit int,
 ) (protocol.UsageAnalyticsResponse, error) {
+	return d.QueryUsageAnalyticsForUser(ctx, workspaceID, "", fromTime, toTime, harnessFilter, limit)
+}
+
+// QueryUsageAnalyticsForUser scopes per-turn rows (and thread titles) so other users' private
+// threads are never exposed to viewerUserID (even workspace admins).
+func (d *DB) QueryUsageAnalyticsForUser(
+	ctx context.Context,
+	workspaceID, viewerUserID string,
+	fromTime, toTime *time.Time,
+	harnessFilter string,
+	limit int,
+) (protocol.UsageAnalyticsResponse, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
@@ -558,10 +584,11 @@ func (d *DB) QueryUsageAnalytics(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
-	`, workspaceID, fromTime, toTime, harnessFilter).Scan(
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID).Scan(
 		&res.Totals.TotalTokens,
 		&res.Totals.InputTokens,
 		&res.Totals.OutputTokens,
@@ -590,12 +617,13 @@ func (d *DB) QueryUsageAnalytics(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
 		GROUP BY harness_key
 		ORDER BY tokens DESC, cost_usd DESC, harness_key ASC
-	`, workspaceID, fromTime, toTime, harnessFilter)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage by harness: %w", err)
 	}
@@ -632,12 +660,13 @@ func (d *DB) QueryUsageAnalytics(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
 		GROUP BY resolved_model_key
 		ORDER BY tokens DESC, cost_usd DESC, resolved_model_key ASC
-	`, workspaceID, fromTime, toTime, harnessFilter)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage by model: %w", err)
 	}
@@ -673,12 +702,13 @@ func (d *DB) QueryUsageAnalytics(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
+			AND ($5 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $5)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
 		GROUP BY day
 		ORDER BY day ASC
-	`, workspaceID, fromTime, toTime, harnessFilter)
+	`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query daily usage: %w", err)
 	}
@@ -755,12 +785,13 @@ func (d *DB) QueryUsageAnalytics(
 		INNER JOIN turns tr ON tr.id = u.turn_id
 		INNER JOIN threads th ON th.id = u.thread_id
 		WHERE th.workspace_id = $1
+			AND ($6 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $6)
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
 			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
 			AND ($4 = '' OR tr.harness = $4)
 		ORDER BY u.created_at DESC
 		LIMIT $5
-	`, workspaceID, fromTime, toTime, harnessFilter, limit)
+	`, workspaceID, fromTime, toTime, harnessFilter, limit, viewerUserID)
 	if err != nil {
 		return protocol.UsageAnalyticsResponse{}, fmt.Errorf("query usage turns: %w", err)
 	}

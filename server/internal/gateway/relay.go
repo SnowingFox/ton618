@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -21,12 +23,24 @@ const (
 	nodeProbeCacheTTL        = 5 * time.Second
 )
 
+// NodeOwnerInfo describes ownership and access metadata for a node, used to enforce strict
+// owner-only isolation for personal Magpie relays.
+type NodeOwnerInfo struct {
+	WorkspaceID string
+	OwnerUserID string
+	Access      string
+	Embedded    bool
+}
+
 // Config configures the local/daemon Magpie Gateway Relay.
 type Config struct {
-	NodeHub      *node.NodeHub
-	Aggregator   *provider.Aggregator
-	MagpieURL    string
-	RelayBaseURL string
+	NodeHub         *node.NodeHub
+	Aggregator      *provider.Aggregator
+	MagpieURL       string
+	RelayBaseURL    string
+	NodeOwnerLookup func(nodeID string) (NodeOwnerInfo, bool)
+	Auth            TokenResolver
+	LocalMode       bool
 }
 
 type cachedNodeMagpie struct {
@@ -43,6 +57,9 @@ type Relay struct {
 	aggregator        *provider.Aggregator
 	magpieURLOverride string
 	relayBaseURL      string
+	nodeOwners        func(nodeID string) (NodeOwnerInfo, bool)
+	auth              TokenResolver
+	localMode         bool
 
 	mu    sync.RWMutex
 	cache map[string]cachedNodeMagpie
@@ -59,6 +76,9 @@ func NewRelay(cfg Config) *Relay {
 		aggregator:        cfg.Aggregator,
 		magpieURLOverride: strings.TrimRight(strings.TrimSpace(cfg.MagpieURL), "/"),
 		relayBaseURL:      base,
+		nodeOwners:        cfg.NodeOwnerLookup,
+		auth:              cfg.Auth,
+		localMode:         cfg.LocalMode,
 		cache:             make(map[string]cachedNodeMagpie),
 	}
 }
@@ -102,15 +122,22 @@ func rewriteLoopbackForDocker(raw string) string {
 	return raw
 }
 
-// Status reports live daemon connectivity and local Magpie reachability.
+// Status reports live daemon connectivity and local Magpie reachability (backward-compatible
+// unscoped helper for local mode).
 func (r *Relay) Status(ctx context.Context) protocol.GatewayRelayStatus {
+	return r.StatusFor(ctx, "", "")
+}
+
+// StatusFor reports live daemon connectivity and Magpie reachability strictly scoped to the
+// given (workspaceID, userID) owner.
+func (r *Relay) StatusFor(ctx context.Context, workspaceID, userID string) protocol.GatewayRelayStatus {
 	status := protocol.GatewayRelayStatus{
 		Mode:              "relay",
 		RelayBaseURL:      r.relayBaseURL,
 		OfficialAvailable: false,
 	}
 
-	rt, magpieURL, reachable := r.resolveActiveNode(ctx, false)
+	rt, magpieURL, reachable := r.resolveNodeFor(ctx, workspaceID, userID, false)
 	if rt == nil {
 		return status
 	}
@@ -123,8 +150,47 @@ func (r *Relay) Status(ctx context.Context) protocol.GatewayRelayStatus {
 	return status
 }
 
-// ServeHTTP handles `/gateway/v1/*` relay requests.
+// ServeHTTP handles `/gateway/v1/*` relay requests, authenticating callers and enforcing
+// strict per-(workspace, user) isolation when not in local mode.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	p := auth.FromContext(req.Context())
+	if p.Kind == auth.PrincipalAnonymous && r.auth != nil {
+		if tok := auth.BearerToken(req); tok != "" {
+			resolved, err := r.auth.ResolveToken(req.Context(), tok)
+			if err == nil {
+				p = resolved
+			} else if !r.localMode {
+				if errors.Is(err, auth.ErrUnauthorized) {
+					writeRelayJSON(w, http.StatusUnauthorized, map[string]any{
+						"code":    "unauthorized",
+						"error":   "unauthorized",
+						"message": err.Error(),
+					})
+					return
+				}
+				writeRelayJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"code":    "auth_unavailable",
+					"error":   "auth_unavailable",
+					"message": "could not verify the token",
+				})
+				return
+			}
+		}
+	}
+	if !r.localMode && (p.Kind == auth.PrincipalAnonymous || strings.TrimSpace(p.WorkspaceID) == "") {
+		writeRelayJSON(w, http.StatusUnauthorized, map[string]any{
+			"code":    "unauthorized",
+			"error":   "unauthorized",
+			"message": "authentication required for gateway relay",
+		})
+		return
+	}
+	r.ServeHTTPFor(w, req, p.WorkspaceID, p.UserID)
+}
+
+// ServeHTTPFor handles `/gateway/v1/*` relay requests strictly scoped to the given
+// (workspaceID, userID) owner.
+func (r *Relay) ServeHTTPFor(w http.ResponseWriter, req *http.Request, workspaceID, userID string) {
 	subpath := req.URL.Path
 	if strings.HasPrefix(subpath, "/gateway/") {
 		subpath = strings.TrimPrefix(subpath, "/gateway")
@@ -148,7 +214,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	rt, magpieURL, reachable := r.resolveActiveNode(req.Context(), false)
+	rt, magpieURL, reachable := r.resolveNodeFor(req.Context(), workspaceID, userID, false)
 	if rt == nil || !reachable || magpieURL == "" {
 		writeDaemonOffline(w)
 		return
@@ -246,14 +312,60 @@ func allowedGatewayRoute(subpath string) (string, bool) {
 	switch subpath {
 	case "/v1/models":
 		return http.MethodGet, true
-	case "/v1/messages", "/v1/chat/completions", "/v1/responses":
+	case "/v1/messages", "/v1/messages/count_tokens", "/v1/chat/completions", "/v1/responses":
 		return http.MethodPost, true
 	default:
 		return "", false
 	}
 }
 
-func (r *Relay) resolveActiveNode(ctx context.Context, forceProbe bool) (node.NodeRuntime, string, bool) {
+func (r *Relay) nodeEligibleFor(info protocol.NodeInfo, workspaceID, userID string) bool {
+	workspaceID = strings.TrimSpace(workspaceID)
+	userID = strings.TrimSpace(userID)
+
+	// Unscoped calls are only allowed in local mode (backward compat for Status(ctx) / local dev).
+	if workspaceID == "" && userID == "" {
+		return r.localMode
+	}
+
+	nodeWorkspaceID := strings.TrimSpace(info.WorkspaceID)
+	nodeOwnerUserID := strings.TrimSpace(info.OwnerUserID)
+	nodeEmbedded := info.Embedded
+	if r.nodeOwners != nil {
+		if owner, ok := r.nodeOwners(info.ID); ok {
+			if ws := strings.TrimSpace(owner.WorkspaceID); ws != "" {
+				nodeWorkspaceID = ws
+			}
+			nodeOwnerUserID = strings.TrimSpace(owner.OwnerUserID)
+			if owner.Embedded {
+				nodeEmbedded = true
+			}
+		}
+	}
+
+	// Rule 1: workspace must match when specified.
+	if workspaceID != "" && nodeWorkspaceID != workspaceID {
+		return false
+	}
+
+	// Rule 2: personal Magpie subscriptions belong strictly to their owner, never shared across users.
+	// In local mode only, the embedded local node may serve the local owner.
+	if userID != "" {
+		if nodeOwnerUserID == userID {
+			return true
+		}
+		return r.localMode && nodeEmbedded
+	}
+
+	// userID == "" (only workspaceID provided): in remote multi-tenant mode never relay through
+	// any node without a verified user owner (and never through another user's personal node).
+	if !r.localMode {
+		return false
+	}
+	return nodeEmbedded || nodeOwnerUserID == ""
+}
+
+func (r *Relay) resolveNodeFor(ctx context.Context, workspaceID, userID string, forceProbe bool) (node.NodeRuntime, string, bool) {
 	if r.nodeHub == nil {
 		return nil, "", false
 	}
@@ -269,6 +381,9 @@ func (r *Relay) resolveActiveNode(ctx context.Context, forceProbe bool) (node.No
 	var firstURL string
 
 	for _, info := range infos {
+		if !r.nodeEligibleFor(info, workspaceID, userID) {
+			continue
+		}
 		rt, ok := r.nodeHub.GetNode(info.ID)
 		if !ok || rt == nil {
 			continue
@@ -349,7 +464,7 @@ func (r *Relay) invalidateNode(nodeID string) {
 func writeDaemonOffline(w http.ResponseWriter) {
 	writeRelayJSON(w, http.StatusServiceUnavailable, map[string]any{
 		"error":   "daemon_offline",
-		"message": "Local daemon is disconnected; relay unavailable",
+		"message": "Your Desktop Magpie relay is offline",
 	})
 }
 

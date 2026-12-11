@@ -18,6 +18,13 @@ function isExecutable(candidate: string): boolean {
   }
 }
 
+export interface DaemonStartOptions {
+  wsUrl?: string;
+  nodeToken?: string;
+  nodeId?: string;
+  workspaceId?: string;
+}
+
 export class DaemonManager {
   private readonly defaultServerWsUrl: string;
   private readonly listeners = new Set<(status: DaemonStatus) => void>();
@@ -25,6 +32,7 @@ export class DaemonManager {
   private child: ChildProcess | null = null;
   private status: DaemonStatus;
   private stopping = false;
+  private activeNodeToken: string | undefined = undefined;
 
   constructor(wsBaseUrl: string) {
     const clean = wsBaseUrl.replace(/\/+$/, "");
@@ -109,14 +117,35 @@ export class DaemonManager {
       : `${normalized}/ws/nodes`;
   }
 
-  async start(serverWsUrl?: string): Promise<DaemonStatus> {
-    const targetUrl = this.resolveTargetWsUrl(serverWsUrl);
+  async connectRemote(
+    wsUrl: string,
+    nodeToken: string,
+    options?: { nodeId?: string; workspaceId?: string },
+  ): Promise<DaemonStatus> {
+    return this.start({
+      wsUrl,
+      nodeToken,
+      ...(options?.nodeId ? { nodeId: options.nodeId } : {}),
+      ...(options?.workspaceId ? { workspaceId: options.workspaceId } : {}),
+    });
+  }
+
+  async start(
+    serverWsUrlOrOptions?: string | DaemonStartOptions,
+  ): Promise<DaemonStatus> {
+    const opts: DaemonStartOptions =
+      typeof serverWsUrlOrOptions === "string"
+        ? { wsUrl: serverWsUrlOrOptions }
+        : (serverWsUrlOrOptions ?? {});
+    const targetUrl = this.resolveTargetWsUrl(opts.wsUrl);
+    const nodeToken = opts.nodeToken?.trim() || undefined;
 
     if (
       this.child &&
       this.child.exitCode === null &&
       !this.child.killed &&
-      this.status.serverWsUrl === targetUrl
+      this.status.serverWsUrl === targetUrl &&
+      this.activeNodeToken === nodeToken
     ) {
       return this.getStatus();
     }
@@ -140,22 +169,37 @@ export class DaemonManager {
 
     this.stopping = false;
     const hostName = hostname() || "desktop";
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    // Never pass node tokens on the command line (visible in process listings).
+    if (nodeToken) {
+      env.TON618_NODE_TOKEN = nodeToken;
+    } else {
+      delete env.TON618_NODE_TOKEN;
+    }
+    if (opts.nodeId?.trim()) {
+      env.TON618_NODE_ID = opts.nodeId.trim();
+    } else {
+      delete env.TON618_NODE_ID;
+    }
+
+    const args = ["--server", targetUrl, "--name", hostName];
+    if (opts.workspaceId?.trim()) {
+      args.push("--workspace", opts.workspaceId.trim());
+    }
 
     try {
-      const child = spawn(
-        binaryPath,
-        ["--server", targetUrl, "--name", hostName],
-        {
-          env: { ...process.env },
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
-        },
-      );
+      const child = spawn(binaryPath, args, {
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
 
       this.child = child;
+      this.activeNodeToken = nodeToken;
       this.emit({
         running: true,
         connected: false,
+        ...(opts.nodeId?.trim() ? { nodeId: opts.nodeId.trim() } : {}),
         pid: child.pid,
         serverWsUrl: targetUrl,
         binaryFound: true,
@@ -200,6 +244,7 @@ export class DaemonManager {
       child.on("exit", (code, signal) => {
         if (this.child === child) {
           this.child = null;
+          this.activeNodeToken = undefined;
         }
         const error = this.stopping
           ? undefined
@@ -219,6 +264,7 @@ export class DaemonManager {
       return this.getStatus();
     } catch (err) {
       this.child = null;
+      this.activeNodeToken = undefined;
       return this.emit({
         running: false,
         connected: false,
@@ -231,6 +277,7 @@ export class DaemonManager {
 
   async stop(): Promise<DaemonStatus> {
     const child = this.child;
+    this.activeNodeToken = undefined;
     if (!child) {
       return this.emit({
         running: false,

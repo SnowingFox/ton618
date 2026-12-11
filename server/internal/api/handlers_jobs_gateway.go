@@ -59,7 +59,7 @@ func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	st := s.gateway.Status(r.Context())
+	st := s.gateway.StatusFor(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
 	st.OfficialAvailable = s.officialAvailable()
 	writeJSON(w, http.StatusOK, st)
 }

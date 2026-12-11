@@ -56,7 +56,20 @@ services:
       # Optional: uncomment to mount host SSH config & keys into container for SSH Devboxes
       # - ~/.ssh:/root/.ssh:ro
 
+  # Optional platform-managed Magpie gateway (import platform Codex/Grok/OpenCode quotas;
+  # metered and billed to workspace credits via /gateway/official/v1/*).
+  # Start with: docker compose --profile platform-magpie up -d
+  platform-magpie:
+    profiles: ["platform-magpie"]
+    image: ${MAGPIE_IMAGE:-ghcr.io/yetone/magpie:latest}
+    restart: unless-stopped
+    environment:
+      MAGPIE_ADDR: 0.0.0.0:3425
+    volumes:
+      - ton618_platform_magpie:/config
+
 volumes:
   ton618_pgdata:
   ton618_worktrees:
   ton618_state:
+  ton618_platform_magpie:

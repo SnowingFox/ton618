@@ -15,6 +15,7 @@ import { registerGitHubCommands } from './github';
 import { registerGrantsCommands } from './grants';
 import { registerHelpCommand } from './help';
 import { registerJobsCommand } from './jobs';
+import { registerLoginCommands } from './login';
 import { registerMachinesCommand } from './machines';
 import { registerTelemetryCommands } from './models';
 import { registerNodesCommands } from './nodes';
@@ -32,6 +33,7 @@ export const registerCoreCommands = (
   runtime: TonCommandRuntime
 ): void => {
   registerHelpCommand(cli, runtime);
+  registerLoginCommands(cli, runtime);
   registerStatusCommands(cli, runtime);
   registerUpdateCommand(cli, runtime);
   registerFleetCommand(cli, runtime);

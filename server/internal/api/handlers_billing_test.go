@@ -107,7 +107,7 @@ func TestBillingAndGrantsAPI(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("account: %d %s", rec.Code, rec.Body)
 	}
-	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
+	if got := strings.Join(jsonKeys(t, rec.Body.Bytes()), ","); got != "awakeMemoryGb,balanceMicros,billingInterval,machineMinutesIncluded,machineMinutesUsed,modelMicrosIncluded,modelMicrosUsed,outOfCredits,outOfCreditsPolicy,periodEnd,periodStart,plan,planId,updatedAt,workspaceId" {
 		t.Fatalf("BillingAccount keys: %s", got)
 	}
 	var acct billing.AccountView

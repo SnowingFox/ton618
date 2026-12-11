@@ -6,16 +6,26 @@ import {
   Notification,
   shell,
 } from "electron";
+import type {
+  LocalAuthProbeResult,
+  LocalDiscoveryResult,
+  PlatformDesktopConnection,
+} from "@ton618/core";
 import {
   IPC_CHANNELS,
   normalizePlatformOS,
   type ChromeReportPayload,
   type DaemonStatus,
+  type DesktopAuthChangedPayload,
+  type DesktopEnrollRelayResult,
   type DesktopRuntimeConfig,
+  type DesktopSetConnectionInput,
   type NotificationPayload,
   type ServerStatus,
 } from "../shared/ipc-types";
+import type { AuthManager } from "./auth-manager";
 import type { DaemonManager } from "./daemon-manager";
+import { probeLocalAuth, scanLocalSkillsAndMCP } from "./local-probe";
 import type { ServerManager } from "./server-manager";
 
 const FALLBACK_DARK_BG = "#121214";
@@ -72,12 +82,14 @@ export async function openExternalSafely(rawUrl: string): Promise<void> {
 export interface RegisterIpcHandlersDeps {
   serverManager: ServerManager;
   daemonManager: DaemonManager;
+  authManager: AuthManager;
   getMainWindow: () => BrowserWindow | null;
 }
 
 export function registerIpcHandlers({
   serverManager,
   daemonManager,
+  authManager,
   getMainWindow,
 }: RegisterIpcHandlersDeps): () => void {
   const unsubDaemonStatus = daemonManager.onStatus((status) => {
@@ -88,11 +100,25 @@ export function registerIpcHandlers({
     }
   });
 
+  const handleAuthChanged = () => {
+    const payload: DesktopAuthChangedPayload = {
+      connection: authManager.getConnection(),
+      apiBaseUrl: authManager.activeApiBaseUrl(serverManager.apiBaseUrl),
+      wsBaseUrl: authManager.activeWsBaseUrl(serverManager.wsBaseUrl),
+    };
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.AUTH_CHANGED, payload);
+      }
+    }
+  };
+  authManager.on("auth-changed", handleAuthChanged);
+
   // Synchronous runtime config lookup so sandboxed preload initializes with zero flash.
   ipcMain.on(IPC_CHANNELS.RUNTIME_CONFIG_GET, (event) => {
     const config: DesktopRuntimeConfig = {
-      apiBaseUrl: serverManager.apiBaseUrl,
-      wsBaseUrl: serverManager.wsBaseUrl,
+      apiBaseUrl: authManager.activeApiBaseUrl(serverManager.apiBaseUrl),
+      wsBaseUrl: authManager.activeWsBaseUrl(serverManager.wsBaseUrl),
       platform: normalizePlatformOS(process.platform),
       appVersion: app.getVersion(),
       isPackaged: app.isPackaged,
@@ -221,8 +247,56 @@ export function registerIpcHandlers({
     async (): Promise<void> => serverManager.restart(),
   );
 
+  ipcMain.handle(
+    IPC_CHANNELS.LOCAL_PROBE_AUTH,
+    async (): Promise<LocalAuthProbeResult> => probeLocalAuth(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.LOCAL_SCAN_SKILLS_MCP,
+    async (): Promise<LocalDiscoveryResult> => scanLocalSkillsAndMCP(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AUTH_GET_CONNECTION,
+    async (): Promise<PlatformDesktopConnection> => authManager.getConnection(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AUTH_SET_CONNECTION,
+    async (_event, input: unknown): Promise<void> => {
+      if (!input || typeof input !== "object") {
+        throw new Error("Connection settings object is required");
+      }
+      const { mode, remoteUrl } = input as Partial<DesktopSetConnectionInput>;
+      if (mode !== "local" && mode !== "remote") {
+        throw new Error('mode must be "local" or "remote"');
+      }
+      if (remoteUrl !== undefined && typeof remoteUrl !== "string") {
+        throw new Error("remoteUrl must be a string");
+      }
+      await authManager.setConnection({ mode, remoteUrl });
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN,
+    async (): Promise<void> => authManager.startBrowserSignIn(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AUTH_SIGN_OUT,
+    async (): Promise<void> => authManager.signOut(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.AUTH_ENROLL_RELAY,
+    async (): Promise<DesktopEnrollRelayResult> => authManager.enrollRelay(),
+  );
+
   return () => {
     unsubDaemonStatus();
+    authManager.off("auth-changed", handleAuthChanged);
     ipcMain.removeAllListeners(IPC_CHANNELS.RUNTIME_CONFIG_GET);
     ipcMain.removeAllListeners(IPC_CHANNELS.REPORT_CHROME);
     ipcMain.removeAllListeners(IPC_CHANNELS.WINDOW_CLOSE);
@@ -234,5 +308,12 @@ export function registerIpcHandlers({
     ipcMain.removeHandler(IPC_CHANNELS.DAEMON_STOP);
     ipcMain.removeHandler(IPC_CHANNELS.SERVER_GET_STATUS);
     ipcMain.removeHandler(IPC_CHANNELS.SERVER_RESTART);
+    ipcMain.removeHandler(IPC_CHANNELS.LOCAL_PROBE_AUTH);
+    ipcMain.removeHandler(IPC_CHANNELS.LOCAL_SCAN_SKILLS_MCP);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_GET_CONNECTION);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_SET_CONNECTION);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_SIGN_OUT);
+    ipcMain.removeHandler(IPC_CHANNELS.AUTH_ENROLL_RELAY);
   };
 }

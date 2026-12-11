@@ -17,14 +17,23 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// publicAPIPaths need no principal: health checks and the unauthenticated half of device
-// pairing (a daemon that has no token yet).
+// publicAPIPaths need no principal: health checks, unauthenticated pairing, sign-in endpoints,
+// and Stripe webhook (verified via HMAC signature inside handler).
 var publicAPIPaths = map[string]bool{
-	"/api/health":             true,
-	"/api/devices/pair/start": true,
-	"/api/devices/pair/poll":  true,
-	// W14: GitHub sign-in (the handlers check state/PKCE; logout checks CSRF itself).
-	"/api/auth/github/login": true, "/api/auth/github/callback": true, "/api/auth/logout": true, "/api/auth/providers": true,
+	"/api/health":              true,
+	"/api/devices/pair/start":  true,
+	"/api/devices/pair/poll":   true,
+	"/api/auth/github/login":   true,
+	"/api/auth/github/callback": true,
+	"/api/auth/google/login":   true,
+	"/api/auth/google/callback": true,
+	"/api/auth/email/start":    true,
+	"/api/auth/email/verify":   true,
+	"/api/auth/desktop/exchange": true,
+	"/api/auth/cli/exchange":   true,
+	"/api/auth/logout":         true,
+	"/api/auth/providers":      true,
+	"/api/webhooks/stripe":     true,
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
@@ -62,6 +71,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p.Kind == auth.PrincipalAnonymous {
 			s.auditDenied(r, p, "no credentials")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link ton618-server prints at startup (the ton CLI reads ~/.ton618/local-secret)")
+			return
+		}
+		if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
 			return
 		}
 		if p, ok = s.authorizeAPI(w, r, p); !ok {
@@ -103,7 +115,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	switch {
 	case strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site"):
 		reason = "cross-site request"
-	case r.Header.Get("Origin") != "" && !config.AllowedAppOrigin(r.Header.Get("Origin"), s.cfg.PublicURL):
+	case r.Header.Get("Origin") != "" && !config.AllowedAppOrigin(r.Header.Get("Origin"), s.cfg.PublicURL, s.cfg.AllowedOrigins):
 		reason = "origin " + r.Header.Get("Origin") + " is not an app origin"
 	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
 		// text/plain, forms and multipart are what cross-site pages can send without a
@@ -112,6 +124,8 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Princi
 	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
 		// A typeless Blob body is a "simple" request too.
 		reason = "mutating requests must send Content-Type: application/json"
+	case isCookieSession && p.SessionSID != "" && s.authSvc != nil && r.Header.Get(auth.CSRFHeader) != "" && !s.authSvc.ValidCSRFToken(p.SessionSID, r.Header.Get(auth.CSRFHeader)):
+		reason = "invalid CSRF token"
 	}
 	if reason == "" {
 		return true
@@ -248,7 +262,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || p == "/server/reload":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/billing/topup" || p == "/billing/plan":
+	case p == "/billing/topup" || p == "/billing/plan" || p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case strings.HasPrefix(p, "/grants") && p != "/grants/check" && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
@@ -256,8 +270,10 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case (p == "/github-app" || strings.HasPrefix(p, "/github-app/")) && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/auth/whoami" || p == "/auth/me" || p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
-		return Access{} // every key; the handlers limit what it may see and mint
+	case p == "/auth/whoami" || p == "/auth/me" || p == "/auth/onboarding/complete" || p == "/auth/cli/approve" ||
+		p == "/workspaces" || strings.HasPrefix(p, "/workspaces/") || strings.HasPrefix(p, "/invitations/") ||
+		p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
+		return Access{} // every human/key caller; handlers enforce membership, role and key scope
 	}
 	if read || p == "/grants/check" {
 		return Access{Scope: auth.ScopeRead}

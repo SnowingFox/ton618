@@ -8,6 +8,7 @@ import {
   FolderTree,
   Globe,
   HelpCircle,
+  Lock,
   Pencil,
   Plus,
   ShieldAlert,
@@ -112,6 +113,7 @@ import {
 import { SubagentSideView } from "./subagent-side-view";
 import { TargetFooterPopover } from "./target-footer-popover";
 import { ThreadTopBarActions } from "./thread-actions-menu";
+import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import {
   computeGitChangeStats,
   computeThreadUsageTotals,
@@ -181,6 +183,9 @@ function ThreadPageContent(): React.JSX.Element {
   const steerTurn = useSteerTurn();
   const cancelSteer = useCancelSteer();
   const compactThread = useCompactThread();
+  const fundingGate = useFundingGate();
+  const [fundingOpen, setFundingOpen] = React.useState(false);
+  const [fundingNeeds, setFundingNeeds] = React.useState<FundingNeed[]>([]);
 
   const diffDrawerOpen = useShellStore((s) => s.diffDrawerOpen);
   const setDiffDrawerOpen = useShellStore((s) => s.setDiffDrawerOpen);
@@ -686,6 +691,20 @@ function ThreadPageContent(): React.JSX.Element {
       if (!threadId) return;
       const targetThreadId = threadId;
       const composer = useComposerStore.getState();
+
+      // Pre-send funding check for cloud machine / official model turns.
+      const currentTarget = (targetsQuery.data ?? []).find((t) => t.id === detail?.thread.targetId);
+      const runsOnCloud = Boolean(currentTarget?.machineId);
+      const usesOfficialModel =
+        composer.routeId === "official" || composer.modelKey.startsWith("official/");
+      if (runsOnCloud || usesOfficialModel) {
+        const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
+        if (missing.length > 0) {
+          setFundingNeeds(missing);
+          setFundingOpen(true);
+          return;
+        }
+      }
       const baseAttachments = options.fromComposer
         ? (composer.attachmentsByThread[targetThreadId] ?? EMPTY_ATTACHMENTS).filter(
             (a) => a.kind !== "skill",
@@ -1658,6 +1677,12 @@ function ThreadPageContent(): React.JSX.Element {
                     statusMeta.pulse && "animate-pulse",
                   )}
                 />
+                {thread?.visibility === "private" && (
+                  <Lock
+                    aria-label="Private thread (only visible to you)"
+                    className="size-3 shrink-0 text-muted-foreground-2"
+                  />
+                )}
                 <span
                   key={thread?.title ?? "loading"}
                   className={cn(
@@ -2465,6 +2490,13 @@ function ThreadPageContent(): React.JSX.Element {
           </>
         )}
       </div>
+
+      <FundingSheet
+        open={fundingOpen}
+        onOpenChange={setFundingOpen}
+        needs={fundingNeeds}
+        onFunded={() => setFundingOpen(false)}
+      />
     </div>
   );
 }

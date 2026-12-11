@@ -4,6 +4,7 @@ import type {
   WSServerMessage,
   WorkspaceEvent,
 } from "../protocol/events";
+import { getActiveWorkspaceId } from "../stores/workspace-store";
 
 export type WSConnectionStatus =
   | "idle"
@@ -85,6 +86,20 @@ export function withWsToken(
   return `${url}${sep}token=${encodeURIComponent(token)}`;
 }
 
+/**
+ * Append the active workspace ID as `?workspaceId=` / `&workspaceId=` so multi-workspace
+ * sessions bind WebSocket connections to the selected workspace.
+ */
+export function withWsWorkspace(
+  url: string,
+  getWorkspaceId: () => string | null | undefined = getActiveWorkspaceId,
+): string {
+  const workspaceId = getWorkspaceId?.()?.trim();
+  if (!workspaceId) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}workspaceId=${encodeURIComponent(workspaceId)}`;
+}
+
 export function computeBackoffDelayMs(
   attempt: number,
   initialMs = DEFAULT_INITIAL_RECONNECT_MS,
@@ -110,6 +125,8 @@ export interface ThreadWSClientOptions {
   WebSocketImpl?: typeof WebSocket;
   /** Auth token sent as `?token=` (API key or turn token); none for the local owner. */
   getAuthToken?: () => string | null | undefined;
+  /** Active workspace ID sent as `?workspaceId=`; defaults to `getActiveWorkspaceId`. */
+  getWorkspaceId?: () => string | null | undefined;
 }
 
 export class ThreadWSClient {
@@ -118,6 +135,7 @@ export class ThreadWSClient {
 
   private readonly getAfterSeq?: () => number;
   private readonly getAuthToken?: () => string | null | undefined;
+  private readonly getWorkspaceId: () => string | null | undefined;
   private readonly pingIntervalMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -143,6 +161,7 @@ export class ThreadWSClient {
     this.lastSeq = Math.max(0, options.initialAfterSeq ?? 0);
     this.getAfterSeq = options.getAfterSeq;
     this.getAuthToken = options.getAuthToken;
+    this.getWorkspaceId = options.getWorkspaceId ?? getActiveWorkspaceId;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
@@ -186,9 +205,12 @@ export class ThreadWSClient {
     this.teardownSocket();
 
     const afterSeq = this.getLastSeq();
-    const url = withWsToken(
-      `${this.wsBaseUrl}/ws/threads/${encodeURIComponent(this.threadId)}?after_seq=${afterSeq}`,
-      this.getAuthToken,
+    const url = withWsWorkspace(
+      withWsToken(
+        `${this.wsBaseUrl}/ws/threads/${encodeURIComponent(this.threadId)}?after_seq=${afterSeq}`,
+        this.getAuthToken,
+      ),
+      this.getWorkspaceId,
     );
 
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
@@ -325,12 +347,15 @@ export interface WorkspaceWSClientOptions {
   WebSocketImpl?: typeof WebSocket;
   /** Auth token sent as `?token=` (API key or turn token); none for the local owner. */
   getAuthToken?: () => string | null | undefined;
+  /** Active workspace ID sent as `?workspaceId=`; defaults to `getActiveWorkspaceId`. */
+  getWorkspaceId?: () => string | null | undefined;
 }
 
 export class WorkspaceWSClient {
   readonly wsBaseUrl: string;
 
   private readonly getAuthToken?: () => string | null | undefined;
+  private readonly getWorkspaceId: () => string | null | undefined;
   private readonly pingIntervalMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -339,6 +364,7 @@ export class WorkspaceWSClient {
 
   private socket: WebSocket | null = null;
   private status: WSConnectionStatus = "idle";
+  private connectedWorkspaceId: string | null = null;
   private reconnectAttempt = 0;
   private manuallyClosed = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -352,6 +378,7 @@ export class WorkspaceWSClient {
   constructor(options: WorkspaceWSClientOptions) {
     this.wsBaseUrl = normalizeWsBaseUrl(options.wsBaseUrl);
     this.getAuthToken = options.getAuthToken;
+    this.getWorkspaceId = options.getWorkspaceId ?? getActiveWorkspaceId;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
@@ -363,6 +390,10 @@ export class WorkspaceWSClient {
 
   getStatus(): WSConnectionStatus {
     return this.status;
+  }
+
+  getConnectedWorkspaceId(): string | null {
+    return this.connectedWorkspaceId;
   }
 
   onEvent(listener: (event: WorkspaceEvent) => void): () => void {
@@ -384,7 +415,12 @@ export class WorkspaceWSClient {
     this.clearReconnectTimer();
     this.teardownSocket();
 
-    const url = withWsToken(`${this.wsBaseUrl}/ws/events`, this.getAuthToken);
+    const workspaceId = this.getWorkspaceId?.()?.trim() || null;
+    this.connectedWorkspaceId = workspaceId;
+    const url = withWsWorkspace(
+      withWsToken(`${this.wsBaseUrl}/ws/events`, this.getAuthToken),
+      () => workspaceId,
+    );
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
     const ws = new this.WebSocketCtor(url);
@@ -430,6 +466,12 @@ export class WorkspaceWSClient {
       }
       this.scheduleReconnect();
     };
+  }
+
+  /** Force an immediate reconnect (e.g. after switching active workspace). */
+  reconnect(): void {
+    this.reconnectAttempt = 0;
+    this.connect();
   }
 
   close(): void {

@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { electronAPI } from "@electron-toolkit/preload";
+import type {
+  LocalAuthProbeResult,
+  LocalDiscoveryResult,
+  PlatformDesktopConnection,
+} from "@ton618/core";
 import {
   IPC_CHANNELS,
   isDesktopShortcutAction,
@@ -7,10 +12,13 @@ import {
   type BrowserViewPlacement,
   type ChromeReportPayload,
   type DaemonStatus,
+  type DesktopAuthChangedPayload,
   type DesktopBrowserHostStatus,
   type DesktopBrowserNavAction,
   type DesktopBrowserTab,
+  type DesktopEnrollRelayResult,
   type DesktopRuntimeConfig,
+  type DesktopSetConnectionInput,
   type DesktopShortcutAction,
   type DesktopUpdateStatus,
   type ManualUpdateCheckResult,
@@ -175,6 +183,44 @@ const ton618Desktop: Ton618DesktopAPI = {
 
     setAutomaticUpdates: (enabled: boolean): Promise<UpdaterPreferences> =>
       ipcRenderer.invoke(IPC_CHANNELS.UPDATER_SET_AUTOMATIC_UPDATES, enabled),
+  },
+
+  probeLocalAuth: (): Promise<LocalAuthProbeResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_PROBE_AUTH),
+
+  scanLocalSkillsAndMCP: (): Promise<LocalDiscoveryResult> =>
+    ipcRenderer.invoke(IPC_CHANNELS.LOCAL_SCAN_SKILLS_MCP),
+
+  desktopAuth: {
+    getConnection: (): Promise<PlatformDesktopConnection> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_GET_CONNECTION),
+
+    setConnection: (input: DesktopSetConnectionInput): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_SET_CONNECTION, input),
+
+    startBrowserSignIn: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN),
+
+    signOut: (): Promise<void> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_SIGN_OUT),
+
+    enrollRelay: (): Promise<DesktopEnrollRelayResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AUTH_ENROLL_RELAY),
+
+    onAuthChanged: (
+      listener: (payload: DesktopAuthChangedPayload) => void,
+    ): (() => void) => {
+      const handler = (
+        _event: IpcRendererEvent,
+        payload: DesktopAuthChangedPayload,
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.AUTH_CHANGED, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.AUTH_CHANGED, handler);
+      };
+    },
   },
 };
 

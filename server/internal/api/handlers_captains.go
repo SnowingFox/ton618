@@ -53,6 +53,12 @@ func truncatePreview(s string, maxLen int) string {
 // BuildFleetSummary computes a live FleetSummary across all non-archived workspace threads,
 // active background tasks, and Captain cards.
 func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error) {
+	return s.BuildFleetSummaryForViewer(ctx, workspaceID, "")
+}
+
+// BuildFleetSummaryForViewer computes a live FleetSummary filtered so private threads owned
+// by other users are excluded for viewerUserID.
+func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error) {
 	if s.db == nil {
 		return &protocol.FleetSummary{
 			ActiveTasks: []protocol.BackgroundTask{},
@@ -66,6 +72,7 @@ func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID string) (*pr
 
 	allThreads, err := s.db.ListThreads(ctx, db.ThreadFilter{
 		WorkspaceID:     workspaceID,
+		ViewerUserID:    viewerUserID,
 		IncludeArchived: false,
 		Limit:           500,
 	})
@@ -79,7 +86,7 @@ func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID string) (*pr
 		targetNames[tgt.ID] = tgt.Name
 	}
 
-	taskRows, err := s.db.ListActiveTaskBlocksForWorkspace(ctx, workspaceID)
+	taskRows, err := s.db.ListActiveTaskBlocksForViewer(ctx, workspaceID, viewerUserID)
 	activeTasks := make([]protocol.BackgroundTask, 0, len(taskRows))
 	if err == nil {
 		threadByID := make(map[string]protocol.Thread, len(allThreads))
@@ -269,7 +276,7 @@ func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread) 
 }
 
 func (s *Server) handleListCaptains(w http.ResponseWriter, r *http.Request) {
-	summary, err := s.BuildFleetSummary(r.Context(), s.workspaceID)
+	summary, err := s.BuildFleetSummaryForViewer(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
 	if err != nil {
 		handleDBError(w, err, "list captains failed")
 		return
@@ -373,12 +380,14 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		cwd = botHome
 	}
 
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		ID:                 botID,
-		WorkspaceID:        s.workspaceID,
+		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
-		CreatedByUserID:    s.userID,
+		CreatedByUserID:    uid,
 		Cwd:                cwd,
 		Branch:             branch,
 		Title:              title,
@@ -525,9 +534,8 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	captain, err := s.db.GetThread(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "captain not found")
+	captain, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
 		return
 	}
 	if !captain.IsCaptain {
@@ -536,7 +544,8 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	crew, err := s.db.ListThreads(r.Context(), db.ThreadFilter{
-		WorkspaceID:     s.workspaceID,
+		WorkspaceID:     s.callerWorkspaceID(r),
+		ViewerUserID:    s.callerUserID(r),
 		CaptainID:       id,
 		IncludeArchived: strings.EqualFold(r.URL.Query().Get("archived"), "true"),
 		Limit:           200,
@@ -550,9 +559,8 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request) {
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
-	captain, err := s.db.GetThread(r.Context(), captainID)
-	if err != nil {
-		handleDBError(w, err, "captain not found")
+	captain, ok := s.loadAccessibleThread(w, r, captainID)
+	if !ok {
 		return
 	}
 	if !captain.IsCaptain {
@@ -576,6 +584,9 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "captain cannot recruit itself")
 		return
 	}
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 
 	updated, err := s.db.SetThreadCaptain(r.Context(), threadID, captainID)
 	if err != nil {
@@ -585,9 +596,10 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	if s.realtimeHub != nil {
 		cp := updated
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.updated",
-			ThreadID: updated.ID,
-			Thread:   &cp,
+			WorkspaceID: updated.WorkspaceID,
+			Type:        "thread.updated",
+			ThreadID:    updated.ID,
+			Thread:      &cp,
 		})
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -597,9 +609,8 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 	captainID := strings.TrimSpace(chi.URLParam(r, "id"))
 	threadID := strings.TrimSpace(chi.URLParam(r, "threadId"))
 
-	existing, err := s.db.GetThread(r.Context(), threadID)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
+	existing, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	if existing.CaptainID != captainID {
@@ -615,16 +626,17 @@ func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request
 	if s.realtimeHub != nil {
 		cp := updated
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.updated",
-			ThreadID: updated.ID,
-			Thread:   &cp,
+			WorkspaceID: updated.WorkspaceID,
+			Type:        "thread.updated",
+			ThreadID:    updated.ID,
+			Thread:      &cp,
 		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
-	summary, err := s.BuildFleetSummary(r.Context(), s.workspaceID)
+	summary, err := s.BuildFleetSummaryForViewer(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
 	if err != nil {
 		handleDBError(w, err, "fleet summary failed")
 		return

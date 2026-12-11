@@ -31,6 +31,10 @@ const (
 
 	FrameHTTPProxy       = "node.http_proxy"
 	FrameHTTPProxyResult = "node.http_proxy.result"
+	FrameHTTPProxyHead   = "node.http_proxy.head"
+	FrameHTTPProxyChunk  = "node.http_proxy.chunk"
+	FrameHTTPProxyEnd    = "node.http_proxy.end"
+	FrameHTTPProxyCancel = "node.http_proxy.cancel"
 
 	FrameDiscoverSSH       = "node.discover_ssh"
 	FrameDiscoverSSHResult = "node.discover_ssh.result"
@@ -170,6 +174,22 @@ type HTTPGetLocalPayload struct {
 type HTTPGetLocalResultPayload struct {
 	StatusCode int    `json:"statusCode"`
 	Body       []byte `json:"body"`
+}
+
+// HTTPProxyHeadPayload carries the HTTP status code and response headers starting a streamed proxy response.
+type HTTPProxyHeadPayload struct {
+	StatusCode int               `json:"statusCode"`
+	Headers    map[string]string `json:"headers,omitempty"`
+}
+
+// HTTPProxyChunkPayload carries a streamed chunk of response body bytes (base64 in JSON).
+type HTTPProxyChunkPayload struct {
+	Data []byte `json:"data,omitempty"`
+}
+
+// HTTPProxyEndPayload signals the end of a streamed proxy response, optionally with an error.
+type HTTPProxyEndPayload struct {
+	Error string `json:"error,omitempty"`
 }
 
 // DiscoverSSHResultPayload carries discovered SSH hosts from ~/.ssh/config on the daemon host.

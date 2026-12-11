@@ -1,3 +1,8 @@
+import type {
+  LocalAuthProbeResult,
+  LocalDiscoveryResult,
+} from "../protocol/auth";
+
 export interface StorageAdapter {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -163,6 +168,26 @@ export interface PlatformBrowserBridge {
   onTabs(listener: (tabs: PlatformBrowserTab[]) => void): () => void;
 }
 
+export interface PlatformDesktopConnection {
+  mode: "local" | "remote";
+  remoteUrl: string;
+  signedIn: boolean;
+  userId?: string;
+  nodeId?: string;
+  relayOnline?: boolean;
+}
+
+export interface PlatformDesktopAuthBridge {
+  getConnection: () => Promise<PlatformDesktopConnection>;
+  setConnection: (input: {
+    mode: "local" | "remote";
+    remoteUrl?: string;
+  }) => Promise<void>;
+  startBrowserSignIn: () => Promise<void>;
+  signOut: () => Promise<void>;
+  enrollRelay: () => Promise<{ ok: boolean; nodeId?: string; error?: string }>;
+}
+
 export interface PlatformAdapter {
   isDesktop: boolean;
   os: PlatformOS;
@@ -185,4 +210,10 @@ export interface PlatformAdapter {
   updater?: PlatformUpdaterBridge;
   /** Desktop only: the built-in browser. Absent on the web build. */
   browser?: PlatformBrowserBridge;
+  /** Desktop only: probe local Magpie, Claude Code & Codex logins over IPC. */
+  probeLocalAuth?: () => Promise<LocalAuthProbeResult | null>;
+  /** Desktop only: scan ~/.claude, ~/.codex, ~/.agents skills & MCP servers over IPC. */
+  scanLocalSkillsAndMCP?: () => Promise<LocalDiscoveryResult | null>;
+  /** Desktop only: manage local/remote server connection, browser sign-in & relay enrollment. */
+  desktopAuth?: PlatformDesktopAuthBridge;
 }

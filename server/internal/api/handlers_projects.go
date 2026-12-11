@@ -15,7 +15,7 @@ import (
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	includeArchived := strings.EqualFold(r.URL.Query().Get("archived"), "true")
-	items, err := s.db.ListProjects(r.Context(), s.workspaceID, includeArchived)
+	items, err := s.db.ListProjects(r.Context(), s.callerWorkspaceID(r), includeArchived)
 	if err != nil {
 		handleDBError(w, err, "list projects failed")
 		return
@@ -120,8 +120,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 
+	wsID := s.callerWorkspaceID(r)
 	created, err := s.db.CreateProject(ctx, protocol.Project{
-		WorkspaceID:     s.workspaceID,
+		WorkspaceID:     wsID,
 		TargetID:        targetID,
 		Name:            name,
 		Slug:            strings.TrimSpace(in.Slug),
@@ -139,7 +140,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "create project failed")
 		return
 	}
-	s.broadcastProjectsUpdated()
+	s.broadcastProjectsUpdated(wsID)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -161,8 +162,8 @@ func shellExpandHomeExpr(p string) string {
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, err := s.db.GetProject(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "project not found")
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
 
@@ -230,7 +231,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.SortOrder != nil {
-		if err := s.moveProjectTo(r.Context(), updated.ID, *in.SortOrder); err != nil {
+		if err := s.moveProjectTo(r.Context(), updated.WorkspaceID, updated.ID, *in.SortOrder); err != nil {
 			handleDBError(w, err, "project not found")
 			return
 		}
@@ -238,14 +239,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			updated = refreshed
 		}
 	}
-	s.broadcastProjectsUpdated()
+	s.broadcastProjectsUpdated(updated.WorkspaceID)
 	writeJSON(w, http.StatusOK, updated)
 }
 
 // moveProjectTo places projectID at 1-based position (clamped) among the workspace's active
 // projects in stable order (what the sidebar shows); archived projects keep their order after them.
-func (s *Server) moveProjectTo(ctx context.Context, projectID string, position int) error {
-	all, err := s.db.ListProjects(ctx, s.workspaceID, false)
+func (s *Server) moveProjectTo(ctx context.Context, workspaceID, projectID string, position int) error {
+	all, err := s.db.ListProjects(ctx, workspaceID, false)
 	if err != nil {
 		return err
 	}
@@ -263,22 +264,30 @@ func (s *Server) moveProjectTo(ctx context.Context, projectID string, position i
 		idx = len(ids)
 	}
 	ids = append(ids[:idx], append([]string{projectID}, ids[idx:]...)...)
-	return s.db.ReorderProjects(ctx, s.workspaceID, ids)
+	return s.db.ReorderProjects(ctx, workspaceID, ids)
 }
 
-func (s *Server) broadcastProjectsUpdated() {
+func (s *Server) broadcastProjectsUpdated(workspaceID string) {
 	if s.realtimeHub == nil {
 		return
 	}
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: "projects.updated"})
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		WorkspaceID: workspaceID,
+		Type:        "projects.updated",
+	})
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetProject(r.Context(), id)
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
 	if err := s.db.DeleteProject(r.Context(), id); err != nil {
 		handleDBError(w, err, "project not found")
 		return
 	}
-	s.broadcastProjectsUpdated()
+	s.broadcastProjectsUpdated(existing.WorkspaceID)
 	w.WriteHeader(http.StatusNoContent)
 }

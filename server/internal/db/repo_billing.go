@@ -25,15 +25,19 @@ type BillingPlan struct {
 
 // BillingAccount mirrors a billing_accounts row (one per workspace).
 type BillingAccount struct {
-	WorkspaceID        string
-	PlanID             string
-	PeriodStart        time.Time
-	PeriodEnd          time.Time
-	MachineMinutesUsed int64
-	ModelMicrosUsed    int64
-	BalanceMicros      int64
-	OutOfCreditsPolicy string
-	UpdatedAt          time.Time
+	WorkspaceID          string
+	PlanID               string
+	PeriodStart          time.Time
+	PeriodEnd            time.Time
+	MachineMinutesUsed   int64
+	ModelMicrosUsed      int64
+	BalanceMicros        int64
+	OutOfCreditsPolicy   string
+	StripeCustomerID     string
+	StripeSubscriptionID string
+	StripePriceID        string
+	BillingInterval      string
+	UpdatedAt            time.Time
 }
 
 // BillingLedgerEntry mirrors a billing_ledger row. JSON matches @ton618/core/protocol
@@ -63,6 +67,7 @@ type BillingLedgerEntry struct {
 type BillingUsageRow struct {
 	Key            string
 	MachineMinutes int64
+	AwakeSeconds   int64
 	MachineMicros  int64
 	ModelMicros    int64
 	InputTokens    int64
@@ -71,18 +76,23 @@ type BillingUsageRow struct {
 }
 
 const billingAccountColumns = `workspace_id, plan_id, period_start, period_end, machine_minutes_used,
-	model_micros_used, balance_micros, out_of_credits_policy, updated_at`
+	model_micros_used, balance_micros, out_of_credits_policy,
+	stripe_customer_id, stripe_subscription_id, stripe_price_id, billing_interval, updated_at`
 
 func scanBillingAccount(row pgx.Row) (BillingAccount, error) {
 	var a BillingAccount
 	err := row.Scan(&a.WorkspaceID, &a.PlanID, &a.PeriodStart, &a.PeriodEnd, &a.MachineMinutesUsed,
-		&a.ModelMicrosUsed, &a.BalanceMicros, &a.OutOfCreditsPolicy, &a.UpdatedAt)
+		&a.ModelMicrosUsed, &a.BalanceMicros, &a.OutOfCreditsPolicy,
+		&a.StripeCustomerID, &a.StripeSubscriptionID, &a.StripePriceID, &a.BillingInterval, &a.UpdatedAt)
 	if err != nil {
 		return BillingAccount{}, err
 	}
 	a.PeriodStart = a.PeriodStart.UTC()
 	a.PeriodEnd = a.PeriodEnd.UTC()
 	a.UpdatedAt = a.UpdatedAt.UTC()
+	if a.BillingInterval == "" {
+		a.BillingInterval = "monthly"
+	}
 	return a, nil
 }
 
@@ -188,16 +198,32 @@ func (b *BillingTx) Plan(ctx context.Context, id string) (BillingPlan, error) {
 
 // SaveAccount writes the locked account's mutable columns.
 func (b *BillingTx) SaveAccount(ctx context.Context, a BillingAccount) error {
+	if a.BillingInterval == "" {
+		a.BillingInterval = "monthly"
+	}
 	if _, err := b.tx.Exec(ctx, `
 		UPDATE billing_accounts SET
 			plan_id = $2, period_start = $3, period_end = $4, machine_minutes_used = $5,
-			model_micros_used = $6, balance_micros = $7, out_of_credits_policy = $8, updated_at = $9
+			model_micros_used = $6, balance_micros = $7, out_of_credits_policy = $8,
+			stripe_customer_id = $9, stripe_subscription_id = $10, stripe_price_id = $11,
+			billing_interval = $12, updated_at = $13
 		WHERE workspace_id = $1
 	`, b.workspaceID, a.PlanID, a.PeriodStart.UTC(), a.PeriodEnd.UTC(), a.MachineMinutesUsed,
-		a.ModelMicrosUsed, a.BalanceMicros, a.OutOfCreditsPolicy, a.UpdatedAt.UTC()); err != nil {
+		a.ModelMicrosUsed, a.BalanceMicros, a.OutOfCreditsPolicy,
+		a.StripeCustomerID, a.StripeSubscriptionID, a.StripePriceID, a.BillingInterval, a.UpdatedAt.UTC()); err != nil {
 		return fmt.Errorf("save billing account: %w", err)
 	}
 	return nil
+}
+
+// GetBillingAccountByStripeCustomer looks up a workspace billing account by Stripe customer id.
+func (d *DB) GetBillingAccountByStripeCustomer(ctx context.Context, customerID string) (BillingAccount, error) {
+	a, err := scanBillingAccount(d.pool.QueryRow(ctx,
+		`SELECT `+billingAccountColumns+` FROM billing_accounts WHERE stripe_customer_id = $1`, customerID))
+	if err != nil {
+		return BillingAccount{}, mapNotFound(err)
+	}
+	return a, nil
 }
 
 // LedgerKeyExists reports whether an entry with this idempotency key was already written.
@@ -350,6 +376,7 @@ func (d *DB) BillingUsageRows(ctx context.Context, workspaceID string, from, to 
 	rows, err := d.pool.Query(ctx, `
 		SELECT `+keyExpr+` AS key,
 			COALESCE(SUM(machine_minutes) FILTER (WHERE entry_type = 'machine_time'), 0)::bigint,
+			COALESCE(SUM(COALESCE((quantity->>'awakeSeconds')::bigint, 0)) FILTER (WHERE entry_type = 'machine_time'), 0)::bigint,
 			COALESCE(SUM(-amount_micros) FILTER (WHERE entry_type = 'machine_time'), 0)::bigint,
 			COALESCE(SUM(-amount_micros) FILTER (WHERE entry_type = 'model_usage'), 0)::bigint,
 			COALESCE(SUM(COALESCE((quantity->>'inputTokens')::bigint, 0)) FILTER (WHERE entry_type = 'model_usage'), 0)::bigint,
@@ -369,7 +396,7 @@ func (d *DB) BillingUsageRows(ctx context.Context, workspaceID string, from, to 
 	out := make([]BillingUsageRow, 0)
 	for rows.Next() {
 		var r BillingUsageRow
-		if err := rows.Scan(&r.Key, &r.MachineMinutes, &r.MachineMicros, &r.ModelMicros,
+		if err := rows.Scan(&r.Key, &r.MachineMinutes, &r.AwakeSeconds, &r.MachineMicros, &r.ModelMicros,
 			&r.InputTokens, &r.OutputTokens, &r.BYOKTokens); err != nil {
 			return nil, fmt.Errorf("scan billing usage: %w", err)
 		}

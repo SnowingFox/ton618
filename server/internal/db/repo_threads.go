@@ -18,6 +18,7 @@ import (
 // ThreadFilter configures ListThreads filtering.
 type ThreadFilter struct {
 	WorkspaceID     string
+	ViewerUserID    string // when set, private threads are returned only if created_by_user_id == ViewerUserID
 	ProjectID       string
 	TargetID        string
 	Status          protocol.ThreadStatus
@@ -67,6 +68,9 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 	if t.Status == "" {
 		t.Status = protocol.ThreadStatusIdle
 	}
+	if t.Visibility != "private" {
+		t.Visibility = "workspace"
+	}
 
 	var avatarJSON []byte
 	if t.CaptainAvatar != nil {
@@ -85,7 +89,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 
 	err := d.pool.QueryRow(ctx, `
 		INSERT INTO threads (
-			id, workspace_id, project_id, target_id, created_by_user_id,
+			id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
@@ -93,14 +97,14 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			last_activity_at, created_at, updated_at
 		)
 		VALUES (
-			$1, $2, $3, $4, $5,
+			$1, $2, $3, $4, $5, $29,
 			$6, $7, $8, $9, $10, $11, $12, $13,
 			$14, $15, $16, $17, $18, $19, $20, '',
 			0, NULL, 0, 0, $21, $22,
 			$23, $24, $25, $26, $28,
 			$27, $27, $27
 		)
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
@@ -111,8 +115,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now, t.BotHome).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		now, t.BotHome, t.Visibility).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -133,7 +137,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 	var lastActivityAt, createdAt, updatedAt time.Time
 
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, target_id, created_by_user_id,
+		SELECT id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
@@ -141,7 +145,7 @@ func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) 
 			last_activity_at, created_at, updated_at
 		FROM threads WHERE id = $1
 	`, id).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -168,7 +172,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 	}
 
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, project_id, target_id, created_by_user_id,
+		SELECT id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
@@ -176,6 +180,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			last_activity_at, created_at, updated_at
 		FROM threads
 		WHERE workspace_id = $1
+			AND ($11 = '' OR visibility = 'workspace' OR created_by_user_id = $11)
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
@@ -185,7 +190,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND ($8 = '' OR captain_id = $8)
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
-	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset)
+	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}
@@ -199,7 +204,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		var rawLastUsage, rawAvatar []byte
 		var lastActivityAt, createdAt, updatedAt time.Time
 		if err := rows.Scan(
-			&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+			&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 			&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 			&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 			&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -255,6 +260,9 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 	if t.TitleSource == "" {
 		t.TitleSource = "default"
 	}
+	if t.Visibility != "private" {
+		t.Visibility = "workspace"
+	}
 	var avatarJSON []byte
 	if t.CaptainAvatar != nil {
 		var err error
@@ -276,9 +284,9 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			fast_mode = $13, plan_mode = $14, permission_mode = $15, status = $16, harness_session_id = $17,
 			resume_session_at = $18, pinned = $19, archived = $20,
 			is_captain = $21, captain_id = $22, captain_description = $23, captain_avatar = $24,
-			updated_at = $25
+			visibility = $26, updated_at = $25
 		WHERE id = $1
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
@@ -289,8 +297,8 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID,
 		t.ResumeSessionAt, t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		now, t.Visibility).Scan(
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -341,14 +349,14 @@ func (d *DB) UpdateThreadTitleAuto(ctx context.Context, threadID, title string) 
 		UPDATE threads
 		SET title = $2, title_source = 'auto', updated_at = $3
 		WHERE id = $1 AND title_source = 'default'
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, title, now).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -377,14 +385,14 @@ func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (
 		UPDATE threads
 		SET captain_id = $2, updated_at = $3
 		WHERE id = $1
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id,
+		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home,
 			last_activity_at, created_at, updated_at
 	`, threadID, nullableString(captainID), now).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy,
+		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
 		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
 		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
@@ -418,6 +426,12 @@ type ActiveTaskBlockRow struct {
 
 // ListActiveTaskBlocksForWorkspace returns running/waiting task blocks and their updated_at timestamps.
 func (d *DB) ListActiveTaskBlocksForWorkspace(ctx context.Context, workspaceID string) ([]ActiveTaskBlockRow, error) {
+	return d.ListActiveTaskBlocksForViewer(ctx, workspaceID, "")
+}
+
+// ListActiveTaskBlocksForViewer returns running/waiting task blocks visible to viewerUserID
+// (hiding tasks inside other users' private threads when viewerUserID != "").
+func (d *DB) ListActiveTaskBlocksForViewer(ctx context.Context, workspaceID, viewerUserID string) ([]ActiveTaskBlockRow, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
@@ -426,12 +440,13 @@ func (d *DB) ListActiveTaskBlocksForWorkspace(ctx context.Context, workspaceID s
 		FROM thread_blocks tb
 		INNER JOIN threads t ON t.id = tb.thread_id
 		WHERE t.workspace_id = $1
+			AND ($2 = '' OR t.visibility = 'workspace' OR t.created_by_user_id = $2)
 			AND t.archived = FALSE
 			AND tb.kind = 'task'
 			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
 		ORDER BY tb.updated_at DESC
 		LIMIT 200
-	`, workspaceID)
+	`, workspaceID, viewerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("list active task blocks for workspace: %w", err)
 	}
@@ -817,6 +832,9 @@ func hydrateThread(
 	}
 	if t.TitleSource == "" {
 		t.TitleSource = "default"
+	}
+	if t.Visibility == "" {
+		t.Visibility = "workspace"
 	}
 	if len(rawLastUsage) > 0 && string(rawLastUsage) != "null" {
 		var u protocol.TurnUsage

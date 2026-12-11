@@ -61,8 +61,7 @@ type Server struct {
 	userID       string
 
 	discoveryMu   sync.RWMutex
-	lastDiscovery *provider.AggregatedDiscovery
-	lastDiscovAt  time.Time
+	discoveryCache map[string]cachedDiscoveryEntry
 
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
@@ -76,6 +75,7 @@ type Server struct {
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store
+	stripe     *billing.StripeClient
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
 	// W3: dev environments and prebuilds.
@@ -86,14 +86,22 @@ type Server struct {
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
-	// W14: platform GitHub App + GitHub sign-in; flow state lives in kv (or flowState).
-	github    *githubapp.Platform
-	kv        kv.Store
-	flowState *kv.Memory
+	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
+	github      *githubapp.Platform
+	googleOAuth *auth.GoogleOAuth
+	mailer      auth.Mailer
+	otpSvc      *auth.OTPService
+	kv          kv.Store
+	flowState   *kv.Memory
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
 	connectors *connectors.Manager
+}
+
+type cachedDiscoveryEntry struct {
+	disc *provider.AggregatedDiscovery
+	at   time.Time
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -159,9 +167,10 @@ func NewServer(deps Dependencies) *Server {
 		browserHost:  deps.BrowserHost,
 		reloadFn:     deps.ReloadFn,
 		healthMetaFn: deps.HealthMetaFn,
-		workspaceID:  db.DefaultWorkspaceID,
-		userID:       db.DefaultUserID,
-		ctxCache:     make(map[string]contextCacheEntry),
+		workspaceID:    db.DefaultWorkspaceID,
+		userID:         db.DefaultUserID,
+		discoveryCache: make(map[string]cachedDiscoveryEntry),
+		ctxCache:       make(map[string]contextCacheEntry),
 		prCache:      make(map[string]prCacheEntry),
 		connectors:   deps.Connectors,
 		auth:         deps.Auth,
@@ -195,13 +204,33 @@ func NewServer(deps Dependencies) *Server {
 	s.authSvc, _ = deps.Auth.(*auth.Service)
 	s.rateLimiter = auth.NewRateLimiter(deps.KV)
 	s.modelGateway = deps.ModelGateway
-	// W14: GitHub App + sign-in sessions.
+	// W14 & Productization: GitHub App, Google OAuth, Email OTP, Mailer, Stripe & WS thread isolation.
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
+	s.mailer = auth.NewMailer(deps.Config.Email)
+	if deps.DB != nil && s.authSvc != nil {
+		s.otpSvc = auth.NewOTPService(deps.DB, s.authSvc, s.mailer, s.kvValues())
+	}
+	if deps.Config.GoogleClientID != "" && deps.Config.GoogleClientSecret != "" {
+		s.googleOAuth = &auth.GoogleOAuth{
+			ClientID:     deps.Config.GoogleClientID,
+			ClientSecret: deps.Config.GoogleClientSecret,
+		}
+	}
+	if deps.Config.Stripe.Enabled() {
+		s.stripe = billing.NewStripeClient(deps.Config.Stripe, deps.DB)
+	}
+	if s.realtimeHub != nil {
+		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
+	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
+		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
+		if deps.DB != nil {
+			s.coordinator.SetSkillsStore(deps.DB)
+		}
 	}
 	return s
 }
@@ -209,14 +238,19 @@ func NewServer(deps Dependencies) *Server {
 // ResolveModelRoute inspects cached/live provider discovery and DB provider_configs
 // so the turn Coordinator receives clean per-turn Magpie/BYOK routing metadata.
 func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
+	return s.ResolveModelRouteForUser(ctx, workspaceID, "", routeID, modelKey)
+}
+
+// ResolveModelRouteForUser resolves a model route strictly scoped to (workspaceID, userID)
+// so personal BYOK keys and personal Desktop Magpie are never exposed across users.
+func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, userID, routeID, modelKey string) turn.RouteInfo {
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
 
-	// 1. Check cached or fresh discovery for Magpie / subscription routes.
-	disc := s.getOrDiscover(ctx, "", "", false)
+	// 1. Check cached or fresh discovery for Magpie / official / BYOK routes.
+	disc := s.getOrDiscoverForCaller(ctx, workspaceID, userID, "", "", false)
 	if disc != nil {
-		// Look up Magpie base URL if present.
 		var magpieBaseURL string
 		for _, p := range disc.Providers {
 			if p.ID == "magpie" && p.BaseURL != "" {
@@ -242,13 +276,12 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: meta}
 				}
 				if m.RouteKind == protocol.RouteKindOfficial {
-					// The harness calls the server's official gateway; the coordinator issues a
-					// turn token as the credential (see turn.Coordinator.launchTurn).
 					meta.BaseURL = s.officialGatewayBaseURL()
 					return turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: meta}
 				}
 				if m.RouteKind == protocol.RouteKindBYOK {
-					if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil {
+					if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.WorkspaceID == workspaceID &&
+						(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
 						meta.BaseURL = cfg.BaseURL
 						meta.APIKey = cfg.APIKey
 						meta.WireAPI = cfg.WireAPI
@@ -272,8 +305,6 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 		}
 	}
 
-	// Official route without a fresh catalog entry (discovery cache cold or upstream blip):
-	// the key is "official/<upstream id>".
 	if routeID == provider.OfficialRouteID {
 		return turn.RouteInfo{
 			RouteKind: protocol.RouteKindOfficial,
@@ -285,9 +316,10 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 		}
 	}
 
-	// 2. Check persisted BYOK provider_configs directly.
+	// 2. Check persisted BYOK provider_configs directly (strictly scoped to workspace & owner).
 	if routeID != "" {
-		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled {
+		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled && cfg.WorkspaceID == workspaceID &&
+			(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
 			rk := cfg.RouteKind
 			if rk == "" {
 				rk = protocol.RouteKindBYOK
@@ -345,7 +377,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(auth.CapturePeer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
-	r.Use(config.CORSHandler(s.cfg.PublicURL))
+	r.Use(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins))
 
 	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame
 	// (NodeAuthenticator); the client sockets need a principal like /api (W11).
@@ -535,6 +567,8 @@ func (s *Server) Router() http.Handler {
 		s.mountAdminRoutes(api)
 		// W14: GitHub App, GitHub sign-in, users
 		s.mountGitHubAppRoutes(api)
+		// Productization: Email OTP, Google OAuth, Desktop/CLI auth, workspaces, invitations, skills, Stripe
+		s.mountProductAuthRoutes(api)
 		// W3: Environments & prebuilds
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
@@ -658,13 +692,20 @@ func (s *Server) nodeLookup() node.NodeLookup {
 }
 
 func (s *Server) getOrDiscover(ctx context.Context, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
+	return s.getOrDiscoverForCaller(ctx, s.workspaceID, "", nodeID, targetID, force)
+}
+
+func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
 	const cacheTTL = 30 * time.Second
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	cacheKey := workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
 	if !force {
 		s.discoveryMu.RLock()
-		if s.lastDiscovery != nil && time.Since(s.lastDiscovAt) < cacheTTL {
-			cached := s.lastDiscovery
+		if entry, ok := s.discoveryCache[cacheKey]; ok && entry.disc != nil && time.Since(entry.at) < cacheTTL {
 			s.discoveryMu.RUnlock()
-			return cached
+			return entry.disc
 		}
 		s.discoveryMu.RUnlock()
 	}
@@ -672,25 +713,98 @@ func (s *Server) getOrDiscover(ctx context.Context, nodeID, targetID string, for
 	if s.aggregator == nil {
 		return nil
 	}
-	rt, ok := s.resolveNodeRuntime(nodeID)
-	if !ok {
-		return nil
+	// Resolve an eligible node for (workspaceID, userID):
+	//   - In jwt multi-tenant mode, only probe the caller's own online personal desktop node
+	//     (never another user's node or an unrelated embedded node).
+	var rt node.NodeRuntime
+	var ok bool
+	if nodeID != "" {
+		rt, ok = s.resolveNodeRuntime(nodeID)
+	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
+		if dbNodes, err := s.db.ListNodes(ctx, workspaceID); err == nil {
+			for _, n := range dbNodes {
+				if n.Kind == "device" && n.OwnerUserID == userID {
+					if candidate, online := s.nodeHub.GetNode(n.ID); online {
+						rt, ok = candidate, true
+						break
+					}
+				}
+			}
+		}
+	} else {
+		rt, ok = s.resolveNodeRuntime("")
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
 	}
 
-	disc := s.aggregator.DiscoverAll(ctx, rt, targetID)
+	// Discover from the eligible node (if any), plus workspace/personal BYOK & Official sources.
+	var disc *provider.AggregatedDiscovery
+	if ok && rt != nil {
+		disc = s.aggregator.DiscoverAll(ctx, rt, targetID)
+	} else {
+		disc = &provider.AggregatedDiscovery{
+			Providers: []protocol.DiscoveredProvider{},
+			Models:    []protocol.ModelCatalogEntry{},
+			Quotas:    []protocol.QuotaStatus{},
+		}
+	}
+	// Filter any BYOK models/providers to only those belonging to (workspaceID, userID) so
+	// Aggregator's workspace-default BYOK source never leaks across tenants or users.
+	if s.db != nil && disc != nil {
+		allowed := make(map[string]protocol.ProviderConfig)
+		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID); err == nil {
+			for _, cfg := range cfgs {
+				allowed[cfg.ID] = cfg
+			}
+		}
+		filteredModels := make([]protocol.ModelCatalogEntry, 0, len(disc.Models))
+		seenBYOK := make(map[string]bool)
+		for _, m := range disc.Models {
+			if m.RouteKind == protocol.RouteKindBYOK {
+				if _, ok := allowed[m.RouteID]; !ok {
+					continue
+				}
+				seenBYOK[m.RouteID] = true
+			}
+			filteredModels = append(filteredModels, m)
+		}
+		// Append enabled workspace/personal BYOK models that Aggregator didn't include (multi-tenant workspace).
+		for _, cfg := range allowed {
+			if !cfg.Enabled || seenBYOK[cfg.ID] {
+				continue
+			}
+			for _, mid := range cfg.Models {
+				if strings.TrimSpace(mid) == "" {
+					continue
+				}
+				filteredModels = append(filteredModels, protocol.ModelCatalogEntry{
+					ID:              cfg.ID + ":" + mid,
+					Key:             mid,
+					Name:            mid,
+					Provider:        cfg.Kind,
+					RouteID:         cfg.ID,
+					RouteKind:       protocol.RouteKindBYOK,
+					RouteLabel:      cfg.Name,
+					Harnesses:       protocol.AllHarnesses(),
+					ProviderModelID: mid,
+				})
+			}
+		}
+		disc.Models = filteredModels
+	}
+
 	s.discoveryMu.Lock()
-	s.lastDiscovery = disc
-	s.lastDiscovAt = time.Now()
+	if s.discoveryCache == nil {
+		s.discoveryCache = make(map[string]cachedDiscoveryEntry)
+	}
+	s.discoveryCache[cacheKey] = cachedDiscoveryEntry{disc: disc, at: time.Now()}
 	s.discoveryMu.Unlock()
 	return disc
 }
 
 func (s *Server) invalidateDiscoveryCache() {
 	s.discoveryMu.Lock()
-	s.lastDiscovery = nil
-	s.lastDiscovAt = time.Time{}
+	s.discoveryCache = make(map[string]cachedDiscoveryEntry)
 	s.discoveryMu.Unlock()
 }

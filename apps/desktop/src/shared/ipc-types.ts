@@ -1,4 +1,27 @@
+import type {
+  LocalAuthProbeResult,
+  LocalDiscoveryResult,
+  PlatformDesktopConnection,
+} from "@ton618/core";
+
 export type DesktopPlatformOS = "macos" | "windows" | "linux" | "unknown";
+
+export interface DesktopSetConnectionInput {
+  mode: "local" | "remote";
+  remoteUrl?: string;
+}
+
+export interface DesktopEnrollRelayResult {
+  ok: boolean;
+  nodeId?: string;
+  error?: string;
+}
+
+export interface DesktopAuthChangedPayload {
+  connection: PlatformDesktopConnection;
+  apiBaseUrl: string;
+  wsBaseUrl: string;
+}
 
 export interface DaemonStatus {
   running: boolean;
@@ -184,6 +207,18 @@ export interface Ton618DesktopAPI {
     getPreferences(): Promise<UpdaterPreferences>;
     setAutomaticUpdates(enabled: boolean): Promise<UpdaterPreferences>;
   };
+  probeLocalAuth(): Promise<LocalAuthProbeResult>;
+  scanLocalSkillsAndMCP(): Promise<LocalDiscoveryResult>;
+  desktopAuth: {
+    getConnection(): Promise<PlatformDesktopConnection>;
+    setConnection(input: DesktopSetConnectionInput): Promise<void>;
+    startBrowserSignIn(): Promise<void>;
+    signOut(): Promise<void>;
+    enrollRelay(): Promise<DesktopEnrollRelayResult>;
+    onAuthChanged(
+      listener: (payload: DesktopAuthChangedPayload) => void,
+    ): () => void;
+  };
 }
 
 export const IPC_CHANNELS = {
@@ -215,6 +250,14 @@ export const IPC_CHANNELS = {
   BROWSER_PLACE: "ton618:browser:place",
   BROWSER_TABS: "ton618:browser:tabs",
   BROWSER_HOST_STATUS: "ton618:browser:host-status",
+  LOCAL_PROBE_AUTH: "ton618:local:probe-auth",
+  LOCAL_SCAN_SKILLS_MCP: "ton618:local:scan-skills-mcp",
+  AUTH_GET_CONNECTION: "ton618:auth:get-connection",
+  AUTH_SET_CONNECTION: "ton618:auth:set-connection",
+  AUTH_START_BROWSER_SIGNIN: "ton618:auth:start-browser-signin",
+  AUTH_SIGN_OUT: "ton618:auth:sign-out",
+  AUTH_ENROLL_RELAY: "ton618:auth:enroll-relay",
+  AUTH_CHANGED: "ton618:auth-changed",
 } as const;
 
 export function normalizePlatformOS(platform: string): DesktopPlatformOS {

@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  CreditCard,
   GitBranch,
   KeyRound,
   Keyboard,
@@ -18,12 +19,14 @@ import {
   Server,
   SlidersHorizontal,
   Sparkles,
+  Users,
 } from "lucide-react";
 import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
+import { BillingSettings } from "./billing-settings";
 import { ConnectorsSettings } from "./connectors/connectors-settings";
 import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
@@ -42,9 +45,11 @@ import {
 import { ShortcutsSettings } from "./shortcuts-settings";
 import { UpdatesSettings } from "./updates-settings";
 import { UsageSettings } from "./usage-settings";
+import { WorkspaceSettings } from "./workspace-settings";
 
 const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   general: SlidersHorizontal,
+  workspace: Users,
   appearance: Palette,
   shortcuts: Keyboard,
   models: Sparkles,
@@ -55,6 +60,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   git: GitBranch,
   "api-keys": KeyRound,
   usage: BarChart3,
+  billing: CreditCard,
   diagnostics: Activity,
   updates: ArrowDownCircle,
 };
@@ -104,7 +110,9 @@ export function SettingsLayout(): React.JSX.Element {
   }, [q]);
 
   const isMacDesktop = platform.isDesktop && platform.os === "macos";
-  const wideContent = nav.pathname.startsWith("/settings/usage");
+  const wideContent =
+    nav.pathname.startsWith("/settings/usage") ||
+    nav.pathname.startsWith("/settings/billing");
   const compact = useMediaQuery(COMPACT_QUERY);
   const atIndex = /^\/settings\/?$/.test(nav.pathname);
   const activePage = SETTINGS_PAGES.find(
@@ -147,6 +155,7 @@ export function SettingsLayout(): React.JSX.Element {
     <Routes>
       <Route index element={<Navigate to="general" replace />} />
       <Route path="general" element={<GeneralSettings />} />
+      <Route path="workspace" element={<WorkspaceSettings />} />
       <Route path="appearance" element={<AppearanceSettings />} />
       <Route path="shortcuts" element={<ShortcutsSettings />} />
       <Route path="models" element={<ModelsSettings />} />
@@ -161,6 +170,7 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="github-app/callback" element={<GitHubAppCallback />} />
       <Route path="github-app" element={<Navigate to="/settings/github" replace />} />
       <Route path="usage" element={<UsageSettings />} />
+      <Route path="billing" element={<BillingSettings />} />
       <Route path="diagnostics" element={<DiagnosticsSettings />} />
       <Route path="updates" element={<UpdatesSettings />} />
       <Route path="*" element={<Navigate to="general" replace />} />

@@ -61,6 +61,11 @@ type DaemonConfig struct {
 // MaxDetachedStreamBuffer caps the output kept per stream while it is detached from the server.
 const MaxDetachedStreamBuffer = 16 << 20
 
+const (
+	proxyStreamChunkSize = 32 * 1024 // 32 KiB per streamed HTTP proxy read
+	MaxProxySSEBodyBytes = 256 << 20 // 256 MiB safety cap for streamed text/event-stream responses
+)
+
 // DefaultCapabilities are advertised by daemons that don't set DaemonConfig.Capabilities.
 var DefaultCapabilities = []string{"local", "ssh", "docker", "magpie", "worktrees"}
 
@@ -120,7 +125,8 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 			Timeout: 8 * time.Second,
 		},
 		proxyClient: &http.Client{
-			Timeout: 5 * time.Minute,
+			// No total Client.Timeout so long SSE model generations never get killed mid-stream;
+			// dial + response header timeouts bound connection setup, and reqCtx handles cancellation.
 			Transport: &http.Transport{
 				DialContext: (&net.Dialer{
 					Timeout:   8 * time.Second,
@@ -229,12 +235,13 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	defer sessionCancel()
 
 	sess := &daemonSession{
-		client:  c,
-		conn:    conn,
-		ctx:     sessionCtx,
-		parent:  ctx,
-		streams: make(map[string]*daemonStream),
-		pending: make(map[string]chan Frame),
+		client:       c,
+		conn:         conn,
+		ctx:          sessionCtx,
+		parent:       ctx,
+		streams:      make(map[string]*daemonStream),
+		proxyCancels: make(map[string]context.CancelFunc),
+		pending:      make(map[string]chan Frame),
 	}
 
 	go func() {
@@ -248,6 +255,7 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	}
 	defer c.clearSession(sess)
 	defer sess.failPending()
+	defer sess.cancelProxies()
 	defer sess.releaseStreams()
 
 	c.sessMu.Lock()
@@ -381,6 +389,9 @@ type daemonSession struct {
 
 	streamMu sync.Mutex
 	streams  map[string]*daemonStream
+
+	proxyMu      sync.Mutex
+	proxyCancels map[string]context.CancelFunc
 
 	pendingMu sync.Mutex
 	pending   map[string]chan Frame
@@ -633,7 +644,12 @@ func (s *daemonSession) dispatch(f Frame) {
 		go s.handleHTTPGetLocal(f)
 
 	case FrameHTTPProxy:
-		go s.handleHTTPProxy(f)
+		reqCtx, reqCancel := context.WithCancel(s.ctx)
+		s.registerProxyCancel(f.ID, reqCancel)
+		go s.handleHTTPProxy(f, reqCtx, reqCancel)
+
+	case FrameHTTPProxyCancel:
+		s.handleHTTPProxyCancel(f)
 
 	case FrameDiscoverSSH:
 		go s.handleDiscoverSSH(f)
@@ -895,7 +911,50 @@ func (s *daemonSession) handleHTTPGetLocal(f Frame) {
 	_ = s.writeFrame(out)
 }
 
-func (s *daemonSession) handleHTTPProxy(f Frame) {
+func (s *daemonSession) registerProxyCancel(id string, cancel context.CancelFunc) {
+	if id == "" {
+		return
+	}
+	s.proxyMu.Lock()
+	s.proxyCancels[id] = cancel
+	s.proxyMu.Unlock()
+}
+
+func (s *daemonSession) unregisterProxyCancel(id string) {
+	if id == "" {
+		return
+	}
+	s.proxyMu.Lock()
+	delete(s.proxyCancels, id)
+	s.proxyMu.Unlock()
+}
+
+func (s *daemonSession) cancelProxies() {
+	s.proxyMu.Lock()
+	cancels := s.proxyCancels
+	s.proxyCancels = make(map[string]context.CancelFunc)
+	s.proxyMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+func (s *daemonSession) handleHTTPProxyCancel(f Frame) {
+	s.proxyMu.Lock()
+	cancel, ok := s.proxyCancels[f.ID]
+	delete(s.proxyCancels, f.ID)
+	s.proxyMu.Unlock()
+	if ok && cancel != nil {
+		cancel()
+	}
+}
+
+func (s *daemonSession) handleHTTPProxy(f Frame, reqCtx context.Context, reqCancel context.CancelFunc) {
+	defer func() {
+		s.unregisterProxyCancel(f.ID)
+		reqCancel()
+	}()
+
 	var req ProxyHTTPRequest
 	if err := json.Unmarshal(f.Payload, &req); err != nil {
 		s.sendError(f.ID, "invalid http_proxy payload: "+err.Error())
@@ -914,7 +973,7 @@ func (s *daemonSession) handleHTTPProxy(f Frame) {
 	if len(req.Body) > 0 {
 		bodyReader = bytes.NewReader(req.Body)
 	}
-	httpReq, err := http.NewRequestWithContext(s.ctx, method, req.URL, bodyReader)
+	httpReq, err := http.NewRequestWithContext(reqCtx, method, req.URL, bodyReader)
 	if err != nil {
 		s.sendError(f.ID, err.Error())
 		return
@@ -928,18 +987,20 @@ func (s *daemonSession) handleHTTPProxy(f Frame) {
 
 	resp, err := s.client.proxyClient.Do(httpReq)
 	if err != nil {
-		s.sendError(f.ID, err.Error())
+		if reqCtx.Err() == nil {
+			s.sendError(f.ID, err.Error())
+		}
 		return
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxProxyBodyBytes+1))
-	if err != nil {
-		s.sendError(f.ID, err.Error())
-		return
+	isSSE := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
+	maxBytes := int64(MaxProxyBodyBytes)
+	if isSSE {
+		maxBytes = MaxProxySSEBodyBytes
 	}
-	if len(body) > MaxProxyBodyBytes {
-		s.sendError(f.ID, errors.New("proxy response body exceeds limit").Error())
+	if resp.ContentLength > maxBytes {
+		s.sendError(f.ID, "proxy response body exceeds limit")
 		return
 	}
 
@@ -951,12 +1012,59 @@ func (s *daemonSession) handleHTTPProxy(f Frame) {
 		outHeaders[k] = strings.Join(vals, ", ")
 	}
 
-	out, _ := marshalFrame(f.ID, FrameHTTPProxyResult, ProxyHTTPResponse{
+	headFrame, err := marshalFrame(f.ID, FrameHTTPProxyHead, HTTPProxyHeadPayload{
 		StatusCode: resp.StatusCode,
 		Headers:    outHeaders,
-		Body:       body,
 	}, "")
-	_ = s.writeFrame(out)
+	if err != nil {
+		s.sendError(f.ID, err.Error())
+		return
+	}
+	if err := s.writeFrame(headFrame); err != nil {
+		return
+	}
+
+	buf := make([]byte, proxyStreamChunkSize)
+	var total int64
+	var streamErr string
+
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if total+int64(n) > maxBytes {
+				streamErr = "proxy response body exceeds limit"
+				break
+			}
+			total += int64(n)
+			chunk := append([]byte(nil), buf[:n]...)
+			chunkFrame, mErr := marshalFrame(f.ID, FrameHTTPProxyChunk, HTTPProxyChunkPayload{
+				Data: chunk,
+			}, "")
+			if mErr != nil {
+				streamErr = mErr.Error()
+				break
+			}
+			if wErr := s.writeFrame(chunkFrame); wErr != nil {
+				return
+			}
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				streamErr = readErr.Error()
+			}
+			break
+		}
+	}
+
+	if reqCtx.Err() != nil {
+		return
+	}
+	endFrame, err := marshalFrame(f.ID, FrameHTTPProxyEnd, HTTPProxyEndPayload{
+		Error: streamErr,
+	}, "")
+	if err == nil {
+		_ = s.writeFrame(endFrame)
+	}
 }
 
 func (s *daemonSession) handleDiscoverSSH(f Frame) {

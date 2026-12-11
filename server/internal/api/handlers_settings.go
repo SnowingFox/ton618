@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) handleGetPreferences(w http.ResponseWriter, r *http.Request) {
-	prefs, err := s.db.GetUserPreferences(r.Context(), s.userID)
+	prefs, err := s.db.GetUserPreferences(r.Context(), s.callerUserID(r))
 	if err != nil {
 		handleDBError(w, err, "preferences not found")
 		return
@@ -27,7 +27,7 @@ func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	updated, err := s.db.PatchUserPreferences(r.Context(), s.userID, patch)
+	updated, err := s.db.PatchUserPreferences(r.Context(), s.callerUserID(r), patch)
 	if err != nil {
 		handleDBError(w, err, "preferences not found")
 		return
@@ -37,7 +37,7 @@ func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleListMCPServers(w http.ResponseWriter, r *http.Request) {
 	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
-	items, err := s.db.ListMCPServers(r.Context(), s.workspaceID, projectID)
+	items, err := s.db.ListMCPServersForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), projectID)
 	if err != nil {
 		handleDBError(w, err, "list mcp servers failed")
 		return
@@ -70,13 +70,19 @@ func (s *Server) handleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 	if in.Enabled != nil {
 		enabled = *in.Enabled
 	}
+	scope := strings.TrimSpace(in.Scope)
+	owner := ""
+	if scope == "personal" || scope == "user" {
+		owner = s.callerUserID(r)
+	}
 
 	created, err := s.db.CreateMCPServer(r.Context(), protocol.MCPServer{
-		WorkspaceID: s.workspaceID,
+		WorkspaceID: s.callerWorkspaceID(r),
+		OwnerUserID: owner,
 		ProjectID:   strings.TrimSpace(in.ProjectID),
 		Name:        strings.TrimSpace(in.Name),
 		Transport:   strings.TrimSpace(in.Transport),
-		Scope:       strings.TrimSpace(in.Scope),
+		Scope:       scope,
 		Command:     strings.TrimSpace(in.Command),
 		Args:        in.Args,
 		Env:         in.Env,
@@ -93,6 +99,15 @@ func (s *Server) handleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetMCPServer(r.Context(), id)
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
+		return
+	}
+	if (existing.Scope == "personal" || existing.Scope == "user") && existing.OwnerUserID != "" && existing.OwnerUserID != s.callerUserID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
+		return
+	}
 	if err := s.db.DeleteMCPServer(r.Context(), id); err != nil {
 		handleDBError(w, err, "mcp server not found")
 		return
@@ -168,7 +183,7 @@ func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
 		rangeParam = "custom"
 	}
 
-	analytics, err := s.db.QueryUsageAnalytics(r.Context(), s.workspaceID, fromTime, toTime, harnessFilter, limit)
+	analytics, err := s.db.QueryUsageAnalyticsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter, limit)
 	if err != nil {
 		handleDBError(w, err, "query usage analytics failed")
 		return

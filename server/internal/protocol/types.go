@@ -469,6 +469,11 @@ type BackgroundJob struct {
 
 // WorkspaceEvent matches @ton618/core/protocol WorkspaceEvent.
 type WorkspaceEvent struct {
+	// Routing metadata (never serialized to clients): restricts delivery to one workspace
+	// (and optionally one user, e.g. for private thread updates).
+	WorkspaceID string `json:"-"`
+	OnlyUserID  string `json:"-"`
+
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
 	ThreadID   string           `json:"threadId,omitempty"`
@@ -614,6 +619,9 @@ type NodeInfo struct {
 	OS           string     `json:"os"`
 	Arch         string     `json:"arch"`
 	Embedded     bool       `json:"embedded"`
+	Kind         string     `json:"kind,omitempty"`
+	OwnerUserID  string     `json:"ownerUserId,omitempty"`
+	Access       string     `json:"access,omitempty"`
 	Status       NodeStatus `json:"status"`
 	Version      string     `json:"version,omitempty"`
 	Capabilities []string   `json:"capabilities,omitempty"`
@@ -1086,7 +1094,8 @@ type Thread struct {
 	WorkspaceID        string         `json:"workspaceId,omitempty"`
 	ProjectID          string         `json:"projectId,omitempty"`
 	TargetID           string         `json:"targetId"`
-	CreatedByUserID    string         `json:"-"`
+	CreatedByUserID    string         `json:"createdByUserId,omitempty"`
+	Visibility         string         `json:"visibility,omitempty"` // "workspace" | "private"
 	Cwd                string         `json:"cwd"`
 	Branch             string         `json:"branch,omitempty"`
 	WorktreePath       string         `json:"worktreePath,omitempty"`
@@ -1217,6 +1226,8 @@ type ThreadDetail struct {
 type ProviderConfig struct {
 	ID          string            `json:"id"`
 	WorkspaceID string            `json:"workspaceId,omitempty"`
+	OwnerUserID string            `json:"ownerUserId,omitempty"`
+	Scope       string            `json:"scope,omitempty"` // "workspace" | "personal"
 	Name        string            `json:"name"`
 	Kind        string            `json:"kind"`
 	RouteKind   ModelRouteKind    `json:"routeKind"`
@@ -1254,10 +1265,11 @@ type DiscoveredProvider struct {
 type MCPServer struct {
 	ID          string            `json:"id"`
 	WorkspaceID string            `json:"workspaceId,omitempty"`
+	OwnerUserID string            `json:"ownerUserId,omitempty"`
 	ProjectID   string            `json:"projectId,omitempty"`
 	Name        string            `json:"name"`
 	Transport   string            `json:"transport"` // "stdio" | "http" | "sse" | "streamable_http"
-	Scope       string            `json:"scope"`     // "workspace" | "project" | "user"
+	Scope       string            `json:"scope"`     // "workspace" | "project" | "user" | "personal"
 	Command     string            `json:"command,omitempty"`
 	Args        []string          `json:"args,omitempty"`
 	Env         map[string]string `json:"env,omitempty"`
@@ -1266,6 +1278,23 @@ type MCPServer struct {
 	Enabled     bool              `json:"enabled"`
 	Status      string            `json:"status,omitempty"`
 	LastError   string            `json:"lastError,omitempty"`
+	CreatedAt   string            `json:"createdAt"`
+	UpdatedAt   string            `json:"updatedAt"`
+}
+
+// WorkspaceSkill is a reusable SKILL.md imported from local CLIs (~/.claude, ~/.codex, ~/.agents)
+// or created manually, shared at workspace or personal scope and automatically synced to cloud machines.
+type WorkspaceSkill struct {
+	ID          string            `json:"id"`
+	WorkspaceID string            `json:"workspaceId,omitempty"`
+	OwnerUserID string            `json:"ownerUserId,omitempty"`
+	Scope       string            `json:"scope"` // "workspace" | "personal"
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Source      string            `json:"source,omitempty"` // "claude-code" | "codex" | "agents" | "manual"
+	Content     string            `json:"content"`
+	Files       map[string]string `json:"files,omitempty"`
+	Enabled     bool              `json:"enabled"`
 	CreatedAt   string            `json:"createdAt"`
 	UpdatedAt   string            `json:"updatedAt"`
 }
@@ -1293,22 +1322,30 @@ type UserPreferences struct {
 
 // Workspace matches @ton618/core/protocol Workspace.
 type Workspace struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Slug      string `json:"slug"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	ID                      string `json:"id"`
+	Name                    string `json:"name"`
+	Slug                    string `json:"slug"`
+	Kind                    string `json:"kind,omitempty"`                    // "personal" | "team"
+	DefaultThreadVisibility string `json:"defaultThreadVisibility,omitempty"` // "workspace" | "private"
+	AllowPrivateThreads     bool   `json:"allowPrivateThreads"`
+	CreditsFallback         string `json:"creditsFallback,omitempty"` // "ask_before_credits" | "auto_credits" | "block"
+	Role                    string `json:"role,omitempty"`            // caller's role when returned per-user
+	CreatedAt               string `json:"createdAt"`
+	UpdatedAt               string `json:"updatedAt"`
 }
 
 // User matches @ton618/core/protocol User.
 type User struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"-"`
-	Name        string `json:"name"`
-	Email       string `json:"email,omitempty"`
-	AvatarURL   string `json:"avatarUrl,omitempty"`
-	Role        string `json:"role,omitempty"`
-	CreatedAt   string `json:"createdAt,omitempty"`
+	ID                 string `json:"id"`
+	WorkspaceID        string `json:"-"`
+	DefaultWorkspaceID string `json:"defaultWorkspaceId,omitempty"`
+	Name               string `json:"name"`
+	Email              string `json:"email,omitempty"`
+	AvatarURL          string `json:"avatarUrl,omitempty"`
+	Role               string `json:"role,omitempty"`
+	OnboardedAt        string `json:"onboardedAt,omitempty"`
+	EmailVerifiedAt    string `json:"emailVerifiedAt,omitempty"`
+	CreatedAt          string `json:"createdAt,omitempty"`
 }
 
 // GatewayRelayStatus reports the live status of the Magpie local/daemon gateway relay.

@@ -17,6 +17,7 @@ import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
 import { useThemeStore } from "../stores/theme-store";
 import { bindUpdaterBridge } from "../stores/updater-store";
+import { useWorkspaceStore } from "../stores/workspace-store";
 import {
   createBrowserStorage,
   getCoreStorageAdapter,
@@ -89,6 +90,7 @@ export function CoreProvider({
 
   const [workspaceWsStatus, setWorkspaceWsStatus] =
     useState<WSConnectionStatus>("idle");
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
 
   useEffect(() => {
     if (getCoreStorageAdapter() !== resolvedStorage) {
@@ -96,6 +98,7 @@ export function CoreProvider({
       void useThemeStore.persist.rehydrate();
       void useShellStore.persist.rehydrate();
       void useComposerStore.persist.rehydrate();
+      void useWorkspaceStore.persist.rehydrate();
     }
   }, [resolvedStorage]);
 
@@ -122,6 +125,19 @@ export function CoreProvider({
       workspaceWs.close();
     };
   }, [autoConnectWorkspaceEvents, queryClient, workspaceWs]);
+
+  useEffect(() => {
+    if (!autoConnectWorkspaceEvents) {
+      return;
+    }
+    const status = workspaceWs.getStatus();
+    if (status === "idle" || status === "closed") {
+      return;
+    }
+    if (workspaceWs.getConnectedWorkspaceId() !== activeWorkspaceId) {
+      workspaceWs.reconnect();
+    }
+  }, [activeWorkspaceId, autoConnectWorkspaceEvents, workspaceWs]);
 
   const value = useMemo<CoreContextValue>(
     () => ({

@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   Cloud,
@@ -9,18 +10,22 @@ import {
   GitBranch,
   GitFork,
   Laptop,
+  Lock,
   Plus,
   Server,
   Sliders,
   Sparkles,
+  Users,
   X,
 } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
   NEW_THREAD_DRAFT_KEY,
+  useBootstrap,
   useComposerStore,
   useCreateThread,
   useMachines,
+  useMachinesConfig,
   useModels,
   useProjects,
   useShellStore,
@@ -41,10 +46,19 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Skeleton,
   Ton618Mark,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   cn,
   toast,
 } from "@ton618/ui";
+import {
+  FundingSheet,
+  useFundingGate,
+  type FundingNeed,
+} from "../billing/funding-sheet";
 import { HARNESS_META, compactPath } from "../common/format";
 import {
   findModelEntry,
@@ -60,11 +74,18 @@ import {
 } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
-import { isMachineAwake, resolveDisplayStatus } from "../machines/machine-model";
+import {
+  availableProviders,
+  isMachineAwake,
+  resolveDisplayStatus,
+  resolveSizeOptions,
+} from "../machines/machine-model";
 import { MachineStatusDot, MachineStatusLabel } from "../machines/machine-status";
 import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
+
+const CLOUD_AUTO_TARGET_ID = "__cloud_auto__";
 
 function TargetKindIcon({
   kind,
@@ -101,11 +122,14 @@ function targetStatusDotClass(status: ExecutionTarget["status"]): string {
 
 export function HomePage(): React.JSX.Element {
   const nav = useNavigation();
+  const bootstrapQuery = useBootstrap();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
   const machinesQuery = useMachines();
+  const machinesConfigQuery = useMachinesConfig();
   const modelsQuery = useModels();
   const createThread = useCreateThread();
+  const fundingGate = useFundingGate();
 
   const draft = useComposerStore(
     (s) => s.draftsByThread[NEW_THREAD_DRAFT_KEY] ?? "",
@@ -146,27 +170,109 @@ export function HomePage(): React.JSX.Element {
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  const [targetMenuOpen, setTargetMenuOpen] = React.useState(false);
   // A machine picked before its execution target exists (just created) is tracked by id.
   const [machineChoice, setMachineChoice] = React.useState<string | null>(null);
+  const [cloudSizeChoice, setCloudSizeChoice] = React.useState<string | null>(
+    null,
+  );
+  const [visibilityChoice, setVisibilityChoice] = React.useState<
+    "workspace" | "private" | null
+  >(null);
+  const [fundingOpen, setFundingOpen] = React.useState(false);
+  const [fundingNeeds, setFundingNeeds] = React.useState<FundingNeed[]>([
+    "machine",
+  ]);
+  const pendingSubmitRef = React.useRef<{
+    text: string;
+    meta?: ComposerSubmitMeta;
+  } | null>(null);
+
+  const workspace = bootstrapQuery.data?.workspace;
+  const allowPrivateThreads = workspace?.allowPrivateThreads !== false;
+  const defaultVisibility: "workspace" | "private" =
+    workspace?.defaultThreadVisibility === "private" ? "private" : "workspace";
+  const threadVisibility: "workspace" | "private" = allowPrivateThreads
+    ? (visibilityChoice ?? defaultVisibility)
+    : "workspace";
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const allTargets = targetsQuery.data ?? [];
   // Cloud machines are listed from /machines (with their lifecycle); devboxes are Local + SSH only.
   const targets = allTargets.filter((t) => !t.machineId && t.kind !== "docker");
+  const defaultLocalTarget = targets.find((t) => t.isDefault) ?? targets[0];
   const machines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
   const models = modelsQuery.data ?? [];
+
+  const machinesConfig = machinesConfigQuery.data;
+  const machinesEnabled = Boolean(machinesConfig?.enabled);
+
+  const defaultCloudProvider = React.useMemo(() => {
+    const avail = availableProviders(machinesConfig?.providers ?? []);
+    return (
+      avail.find((p) => p.id === machinesConfig?.defaultProvider) ??
+      avail.find((p) => p.isDefault) ??
+      avail[0]
+    );
+  }, [machinesConfig?.providers, machinesConfig?.defaultProvider]);
+
+  const cloudSizeOptions = React.useMemo(
+    () => resolveSizeOptions(machinesConfig?.sizes ?? [], defaultCloudProvider),
+    [machinesConfig?.sizes, defaultCloudProvider],
+  );
+
+  const hasUnlockedCloudSize = React.useMemo(
+    () => cloudSizeOptions.some((o) => !o.disabled),
+    [cloudSizeOptions],
+  );
+
+  const defaultCloudSize = React.useMemo(() => {
+    const open = cloudSizeOptions.filter((o) => !o.disabled);
+    if (open.some((o) => o.size.id === "large")) return "large";
+    if (open.length > 0) return open[open.length - 1]!.size.id;
+    return (
+      cloudSizeOptions.find((o) => o.size.id === "small")?.size.id ??
+      cloudSizeOptions[0]?.size.id ??
+      "small"
+    );
+  }, [cloudSizeOptions]);
+
+  const selectedCloudSize =
+    cloudSizeChoice &&
+    cloudSizeOptions.some((o) => o.size.id === cloudSizeChoice)
+      ? cloudSizeChoice
+      : defaultCloudSize;
+  const selectedCloudSizeOption = cloudSizeOptions.find(
+    (o) => o.size.id === selectedCloudSize,
+  );
 
   const selectedMachine = React.useMemo<MachineView | undefined>(() => {
     if (machineChoice) {
       const chosen = machines.find((m) => m.id === machineChoice);
       if (chosen) return chosen;
     }
-    if (!selectedTargetId) return undefined;
+    if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
+      return undefined;
+    }
     const target = allTargets.find((t) => t.id === selectedTargetId);
     return target?.machineId
       ? machines.find((m) => m.id === target.machineId)
       : machines.find((m) => m.targetId === selectedTargetId);
   }, [allTargets, machineChoice, machines, selectedTargetId]);
+
+  const explicitLocalTarget = React.useMemo(() => {
+    if (selectedMachine) return undefined;
+    if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
+      return undefined;
+    }
+    return targets.find((t) => t.id === selectedTargetId);
+  }, [selectedMachine, selectedTargetId, targets]);
+
+  // Default straight to Cloud auto-provision when cloud machines are enabled and no
+  // local/SSH target or specific machine was explicitly chosen.
+  const isCloudAuto =
+    machinesEnabled && !selectedMachine && !explicitLocalTarget;
+
   const machineTarget = selectedMachine?.targetId
     ? allTargets.find((t) => t.id === selectedMachine.targetId)
     : undefined;
@@ -180,38 +286,45 @@ export function HomePage(): React.JSX.Element {
     [projects, selectedProjectId],
   );
 
-  // Auto-resolve target: machine -> selected -> project's target -> default target -> first target
+  // Auto-resolve target: cloud-auto -> undefined, machine -> machineTarget, explicit local -> project's target -> default local
   const activeTarget = React.useMemo(() => {
+    if (isCloudAuto) return undefined;
     if (selectedMachine) return machineTarget;
-    if (selectedTargetId) {
-      const exact = targets.find((t) => t.id === selectedTargetId);
-      if (exact) return exact;
-    }
+    if (explicitLocalTarget) return explicitLocalTarget;
     if (selectedProject) {
       const projTarget = targets.find((t) => t.id === selectedProject.targetId);
       if (projTarget) return projTarget;
     }
-    return targets.find((t) => t.isDefault) ?? targets[0];
-  }, [targets, selectedTargetId, selectedProject, selectedMachine, machineTarget]);
-
-  // Initial / harness-compatible model selection is handled inside ComposerCard
-  // (pickCompatibleModel), so a model the harness can't run is never submitted.
+    return defaultLocalTarget;
+  }, [
+    isCloudAuto,
+    selectedMachine,
+    machineTarget,
+    explicitLocalTarget,
+    selectedProject,
+    targets,
+    defaultLocalTarget,
+  ]);
 
   // A project's cwd is a path on the project's own target. On any other target (e.g. a
   // Cloud Devbox picked for a local project) it doesn't exist, so use that target's default.
   const projectOnActiveTarget = Boolean(
     selectedProject && activeTarget && selectedProject.targetId === activeTarget.id,
   );
-  const effectiveCwd =
-    (projectOnActiveTarget ? selectedProject?.cwd : "") ||
-    activeTarget?.defaultCwd ||
-    "";
+  const effectiveCwd = isCloudAuto
+    ? ""
+    : (projectOnActiveTarget ? selectedProject?.cwd : "") ||
+      activeTarget?.defaultCwd ||
+      "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
-    enabled: Boolean(activeTarget?.id && effectiveCwd) && (!selectedMachine || machineAwake),
+    enabled:
+      !isCloudAuto &&
+      Boolean(activeTarget?.id && effectiveCwd) &&
+      (!selectedMachine || machineAwake),
   });
 
   // Plain folders (no git) get no branch and no worktree option at all.
-  const isFolder = gitQuery.data?.isRepo === false;
+  const isFolder = !isCloudAuto && gitQuery.data?.isRepo === false;
   const folderName = effectiveCwd
     ? effectiveCwd.replace(/\/+$/, "").split("/").pop() || effectiveCwd
     : "";
@@ -222,6 +335,16 @@ export function HomePage(): React.JSX.Element {
       selectedProject?.defaultBranch ||
       "main";
 
+  const runsOnCloudSelected = isCloudAuto || Boolean(selectedMachine);
+  const billingAccount = fundingGate.account;
+  const showCloudCreditsHint = Boolean(
+    runsOnCloudSelected &&
+      billingAccount &&
+      billingAccount.outOfCreditsPolicy !== "allow_overdraft" &&
+      (billingAccount.outOfCredits ||
+        (billingAccount.planId === "free" && billingAccount.balanceMicros <= 0)),
+  );
+
   const handleSelectProject = (project: Project | null) => {
     if (!project) {
       setSelectedProjectId(null);
@@ -229,7 +352,9 @@ export function HomePage(): React.JSX.Element {
       return;
     }
     setSelectedProjectId(project.id);
-    if (!selectedMachine) setSelectedTargetId(project.targetId);
+    if (!selectedMachine && !isCloudAuto) {
+      setSelectedTargetId(project.targetId);
+    }
     setSelectedBranch(project.defaultBranch ?? null);
     if (project.defaultHarness) {
       setHarness(project.defaultHarness);
@@ -243,6 +368,12 @@ export function HomePage(): React.JSX.Element {
     setModel(entry.key, entry.routeId);
   };
 
+  const selectCloudAuto = (sizeId?: string) => {
+    setMachineChoice(null);
+    setSelectedTargetId(CLOUD_AUTO_TARGET_ID);
+    if (sizeId) setCloudSizeChoice(sizeId);
+  };
+
   const selectTarget = (target: ExecutionTarget) => {
     setMachineChoice(null);
     setSelectedTargetId(target.id);
@@ -253,77 +384,151 @@ export function HomePage(): React.JSX.Element {
     setSelectedTargetId(machine.targetId ?? null);
   };
 
+  const submitThread = React.useCallback(
+    async (
+      text: string,
+      meta?: ComposerSubmitMeta,
+      opts?: { skipFundingCheck?: boolean },
+    ) => {
+      if (!isCloudAuto && !activeTarget && !selectedMachine) {
+        toast.error("No machine available. Add one on the Machines page first.");
+        return;
+      }
+
+      // Strict harness compatibility: never send e.g. a DeepSeek route to Codex.
+      const current = findModelEntry(models, modelKey, routeId);
+      const resolvedModel =
+        current && isModelCompatible(current, harness)
+          ? current
+          : pickCompatibleModel(models, harness, { modelKey, routeId }, favorites);
+      if (models.length > 0 && !resolvedModel) {
+        toast.error(
+          `No model available for ${HARNESS_META[harness].label}. Add one in Settings → Models.`,
+        );
+        return;
+      }
+      if (
+        resolvedModel &&
+        (resolvedModel.key !== modelKey || resolvedModel.routeId !== routeId)
+      ) {
+        setModel(resolvedModel.key, resolvedModel.routeId);
+      }
+
+      const runsOnCloud = isCloudAuto || Boolean(selectedMachine);
+      const usesOfficialModel =
+        resolvedModel?.routeKind === "official" || routeId === "official";
+
+      if (!opts?.skipFundingCheck) {
+        const needs = fundingGate.checkFunding({
+          runsOnCloud,
+          usesOfficialModel,
+        });
+        if (
+          needs.length === 0 &&
+          isCloudAuto &&
+          selectedCloudSizeOption?.disabled
+        ) {
+          needs.push("machine");
+        }
+        if (needs.length > 0) {
+          pendingSubmitRef.current = { text, meta };
+          setFundingNeeds(needs);
+          setFundingOpen(true);
+          return;
+        }
+      }
+
+      const skillAttachments = (meta?.skills ?? []).map((sk) => ({
+        id: `skill:${sk.name}`,
+        kind: "skill" as const,
+        name: sk.name,
+        path: sk.path,
+      }));
+      const outgoingAttachments = [
+        ...attachments.filter((a) => a.kind !== "skill"),
+        ...skillAttachments,
+      ];
+
+      const initialMessage =
+        text.trim() ||
+        (attachments.some((a) => a.kind === "image")
+          ? "See attached image."
+          : attachments.length > 0
+            ? "See attached file."
+            : "");
+
+      const effectivePlanMode = meta?.planMode ?? false;
+
+      try {
+        const thread = await createThread.mutateAsync({
+          projectId: selectedProject?.id,
+          runOn: isCloudAuto ? "cloud" : "target",
+          machineSize: isCloudAuto ? selectedCloudSize : undefined,
+          targetId: isCloudAuto ? undefined : activeTarget?.id,
+          // A sleeping machine is fine: it wakes when the first turn starts.
+          machineId: isCloudAuto ? undefined : selectedMachine?.id,
+          visibility: threadVisibility,
+          cwd: isCloudAuto ? undefined : effectiveCwd || undefined,
+          branch: isCloudAuto
+            ? selectedProject?.defaultBranch || undefined
+            : currentBranch || undefined,
+          createWorktree: !isCloudAuto && createWorktree && !isFolder,
+          harness,
+          modelKey: resolvedModel?.key || modelKey || "claude-sonnet-4-5",
+          routeId: resolvedModel?.routeId || routeId || "default",
+          effort,
+          fastMode,
+          planMode: effectivePlanMode,
+          permissionMode,
+          initialMessage,
+          attachments:
+            outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+        });
+        pendingSubmitRef.current = null;
+        clearDraft(NEW_THREAD_DRAFT_KEY);
+        clearAttachments(NEW_THREAD_DRAFT_KEY);
+        setPlanMode(false);
+        nav.push(`/threads/${thread.id}`);
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Couldn't create thread",
+        );
+      }
+    },
+    [
+      activeTarget,
+      attachments,
+      clearAttachments,
+      clearDraft,
+      createThread,
+      createWorktree,
+      currentBranch,
+      effectiveCwd,
+      effort,
+      fastMode,
+      favorites,
+      fundingGate,
+      harness,
+      isCloudAuto,
+      isFolder,
+      modelKey,
+      models,
+      nav,
+      permissionMode,
+      routeId,
+      selectedCloudSize,
+      selectedCloudSizeOption?.disabled,
+      selectedMachine,
+      selectedProject?.defaultBranch,
+      selectedProject?.id,
+      setModel,
+      setPlanMode,
+      threadVisibility,
+    ],
+  );
+
   const handleSubmit = (text: string, meta?: ComposerSubmitMeta) => {
-    if (!activeTarget && !selectedMachine) {
-      toast.error("No machine available. Add one on the Machines page first.");
-      return;
-    }
-
-    // Strict harness compatibility: never send e.g. a DeepSeek route to Codex.
-    const current = findModelEntry(models, modelKey, routeId);
-    const resolvedModel =
-      current && isModelCompatible(current, harness)
-        ? current
-        : pickCompatibleModel(models, harness, { modelKey, routeId }, favorites);
-    if (models.length > 0 && !resolvedModel) {
-      toast.error(`No model available for ${HARNESS_META[harness].label}. Add one in Settings → Models.`);
-      return;
-    }
-    if (resolvedModel && (resolvedModel.key !== modelKey || resolvedModel.routeId !== routeId)) {
-      setModel(resolvedModel.key, resolvedModel.routeId);
-    }
-
-    const skillAttachments = (meta?.skills ?? []).map((sk) => ({
-      id: `skill:${sk.name}`,
-      kind: "skill" as const,
-      name: sk.name,
-      path: sk.path,
-    }));
-    const outgoingAttachments = [
-      ...attachments.filter((a) => a.kind !== "skill"),
-      ...skillAttachments,
-    ];
-
-    const initialMessage =
-      text.trim() ||
-      (attachments.some((a) => a.kind === "image")
-        ? "See attached image."
-        : attachments.length > 0
-          ? "See attached file."
-          : "");
-
-    const effectivePlanMode = meta?.planMode ?? false;
-
-    createThread.mutate(
-      {
-        projectId: selectedProject?.id,
-        targetId: activeTarget?.id,
-        // A sleeping machine is fine: it wakes when the first turn starts.
-        machineId: selectedMachine?.id,
-        cwd: effectiveCwd || undefined,
-        branch: currentBranch || undefined,
-        createWorktree: createWorktree && !isFolder,
-        harness,
-        modelKey: resolvedModel?.key || modelKey || "claude-sonnet-4-5",
-        routeId: resolvedModel?.routeId || routeId || "default",
-        effort,
-        fastMode,
-        planMode: effectivePlanMode,
-        permissionMode,
-        initialMessage,
-        attachments:
-          outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
-      },
-      {
-        onSuccess: (thread) => {
-          clearDraft(NEW_THREAD_DRAFT_KEY);
-          clearAttachments(NEW_THREAD_DRAFT_KEY);
-          setPlanMode(false);
-          nav.push(`/threads/${thread.id}`);
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
+    void submitThread(text, meta);
   };
 
   return (
@@ -411,17 +616,32 @@ export function HomePage(): React.JSX.Element {
             </DropdownMenu>
 
             {/* TargetSelect */}
-            <DropdownMenu>
+            <DropdownMenu open={targetMenuOpen} onOpenChange={setTargetMenuOpen}>
               <DropdownMenuTrigger
                 render={
                   <button
                     type="button"
                     data-slot="target-select"
-                    className="inline-flex h-7 max-w-[165px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground sm:max-w-[220px]"
+                    className="inline-flex h-7 max-w-[205px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground sm:max-w-[250px]"
                   />
                 }
               >
-                {selectedMachine ? (
+                {machinesConfigQuery.isLoading && !explicitLocalTarget && !selectedMachine ? (
+                  <>
+                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                    <Skeleton className="h-3.5 w-20" />
+                  </>
+                ) : isCloudAuto ? (
+                  <>
+                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
+                    <span className="truncate">
+                      Cloud
+                      {selectedCloudSizeOption
+                        ? ` · ${selectedCloudSizeOption.size.label}`
+                        : " · Starts on first run"}
+                    </span>
+                  </>
+                ) : selectedMachine ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
                     <span className="truncate">{selectedMachine.name}</span>
@@ -454,8 +674,91 @@ export function HomePage(): React.JSX.Element {
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent align="start" className="w-72">
-                <DropdownMenuLabel>Cloud machines</DropdownMenuLabel>
+              <DropdownMenuContent align="start" className="w-80">
+                {machinesEnabled && (
+                  <>
+                    <DropdownMenuLabel>Cloud</DropdownMenuLabel>
+                    <DropdownMenuItem
+                      onClick={() => selectCloudAuto()}
+                      className="flex items-start gap-2"
+                    >
+                      <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium text-foreground">
+                          Cloud · Starts on first run
+                        </span>
+                        <span className="truncate text-[10px] text-muted-foreground-2">
+                          Starts on first run · sleeps when idle
+                        </span>
+                      </div>
+                      {isCloudAuto && (
+                        <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                      )}
+                    </DropdownMenuItem>
+
+                    {cloudSizeOptions.length > 0 && (
+                      <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
+                        <div className="flex items-center justify-between text-[10px] text-muted-foreground-2">
+                          <span>Size</span>
+                          {selectedCloudSizeOption && (
+                            <span className="tabular-nums">
+                              {selectedCloudSizeOption.size.vcpu} vCPU ·{" "}
+                              {selectedCloudSizeOption.size.memoryGb} GB RAM
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {cloudSizeOptions.map((opt) => {
+                            const active =
+                              isCloudAuto && selectedCloudSize === opt.size.id;
+                            const lockedOnPaidPlan =
+                              opt.disabled && hasUnlockedCloudSize;
+                            return (
+                              <button
+                                key={opt.size.id}
+                                type="button"
+                                title={
+                                  opt.disabled
+                                    ? (opt.reason ?? "Upgrade plan to unlock")
+                                    : `${opt.size.label}: ${opt.size.vcpu} vCPU, ${opt.size.memoryGb} GB RAM`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (lockedOnPaidPlan) {
+                                    setTargetMenuOpen(false);
+                                    setFundingNeeds(["machine"]);
+                                    setFundingOpen(true);
+                                    return;
+                                  }
+                                  selectCloudAuto(opt.size.id);
+                                }}
+                                className={cn(
+                                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-[0.5px] px-1.5 text-[11px] tabular-nums transition-colors",
+                                  active
+                                    ? "border-ring bg-secondary font-medium text-foreground"
+                                    : opt.disabled
+                                      ? "border-border-1 bg-section/60 text-muted-foreground-2 hover:border-border-2 hover:text-foreground"
+                                      : "border-border-2 bg-card text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
+                                )}
+                              >
+                                {opt.disabled && (
+                                  <Lock className="size-2.5 shrink-0 opacity-75" />
+                                )}
+                                <span>{opt.size.label}</span>
+                                <span className="text-[10px] text-muted-foreground-2">
+                                  {opt.size.vcpu}c/{opt.size.memoryGb}G
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+
+                <DropdownMenuLabel>Existing cloud machines</DropdownMenuLabel>
                 {machines.map((machine) => (
                   <DropdownMenuItem
                     key={machine.id}
@@ -464,8 +767,9 @@ export function HomePage(): React.JSX.Element {
                   >
                     <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium text-foreground">
-                        {machine.name}
+                      <span className="flex items-center gap-1.5 font-medium text-foreground">
+                        <span className="truncate">{machine.name}</span>
+                        <MachineStatusDot machine={machine} />
                       </span>
                       <MachineStatusLabel
                         machine={machine}
@@ -482,7 +786,7 @@ export function HomePage(): React.JSX.Element {
                   <span className="text-foreground">New cloud machine…</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel>Local &amp; SSH</DropdownMenuLabel>
+                <DropdownMenuLabel>Local &amp; SSH Devboxes</DropdownMenuLabel>
                 {targets.map((target) => (
                   <DropdownMenuItem
                     key={target.id}
@@ -513,7 +817,7 @@ export function HomePage(): React.JSX.Element {
                             : compactPath(target.defaultCwd) || "Local machine"}
                       </span>
                     </div>
-                    {!selectedMachine && activeTarget?.id === target.id && (
+                    {!isCloudAuto && !selectedMachine && activeTarget?.id === target.id && (
                       <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
                     )}
                   </DropdownMenuItem>
@@ -528,61 +832,128 @@ export function HomePage(): React.JSX.Element {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* Right-aligned RepoBranchSelect + Worktree Toggle */}
+            {/* Right-aligned Visibility toggle + RepoBranchSelect */}
             <div className="ml-auto flex items-center gap-1">
-              {isFolder ? (
-                <span
-                  data-slot="branch-select"
-                  title={`${effectiveCwd} is not a git repository`}
-                  className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-micro font-medium text-muted-foreground-1"
-                >
-                  <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
-                  <span className="truncate">Folder · {folderName}</span>
-                </span>
-              ) : (
-              <Popover open={branchPickerOpen} onOpenChange={setBranchPickerOpen}>
-                <PopoverTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-slot="branch-select"
-                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-micro font-medium text-muted-foreground-1 transition-colors outline-none hover:bg-secondary hover:text-foreground"
-                    />
-                  }
-                >
-                  {createWorktree ? (
-                    <GitFork className="size-3.5 text-primary-ink" />
-                  ) : (
-                    <GitBranch className="size-3.5 text-muted-foreground-2" />
-                  )}
-                  <span className="max-w-[110px] truncate sm:max-w-[140px]">
-                    {currentBranch}
-                  </span>
-                  {createWorktree && (
-                    <span className="rounded-sm bg-primary-soft px-1 py-px text-[10px] text-primary-ink">
-                      worktree
-                    </span>
-                  )}
-                  <ChevronDown className="size-3 text-muted-foreground-2" />
-                </PopoverTrigger>
+              {allowPrivateThreads && (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-slot="thread-visibility-toggle"
+                        aria-pressed={threadVisibility === "private"}
+                        onClick={() =>
+                          setVisibilityChoice(
+                            threadVisibility === "private"
+                              ? "workspace"
+                              : "private",
+                          )
+                        }
+                        className={cn(
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-micro font-medium transition-colors outline-none",
+                          threadVisibility === "private"
+                            ? "bg-secondary text-foreground"
+                            : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+                        )}
+                      />
+                    }
+                  >
+                    {threadVisibility === "private" ? (
+                      <>
+                        <Lock className="size-3 shrink-0" />
+                        <span>Private</span>
+                      </>
+                    ) : (
+                      <>
+                        <Users className="size-3 shrink-0 text-muted-foreground-2" />
+                        <span>Team</span>
+                      </>
+                    )}
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {threadVisibility === "private"
+                      ? "Private thread — only visible to you"
+                      : "Team thread — visible to workspace members"}
+                  </TooltipContent>
+                </Tooltip>
+              )}
 
-                <PopoverContent align="end" sideOffset={6} className="w-80 gap-0 overflow-hidden p-0">
-                  <BranchPicker
-                    targetId={activeTarget?.id}
-                    cwd={effectiveCwd}
-                    currentBranch={currentBranch}
-                    context="new-thread"
-                    onSelect={(sel: BranchPickerSelection) => {
-                      setSelectedBranch(sel.branch);
-                      setCreateWorktree(sel.mode === "worktree");
-                      setBranchPickerOpen(false);
-                    }}
-                  />
-                </PopoverContent>
-              </Popover>
+              {!isCloudAuto && (
+                isFolder ? (
+                  <span
+                    data-slot="branch-select"
+                    title={`${effectiveCwd} is not a git repository`}
+                    className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-micro font-medium text-muted-foreground-1"
+                  >
+                    <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
+                    <span className="truncate">Folder · {folderName}</span>
+                  </span>
+                ) : (
+                  <Popover open={branchPickerOpen} onOpenChange={setBranchPickerOpen}>
+                    <PopoverTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-slot="branch-select"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-micro font-medium text-muted-foreground-1 transition-colors outline-none hover:bg-secondary hover:text-foreground"
+                        />
+                      }
+                    >
+                      {createWorktree ? (
+                        <GitFork className="size-3.5 text-primary-ink" />
+                      ) : (
+                        <GitBranch className="size-3.5 text-muted-foreground-2" />
+                      )}
+                      <span className="max-w-[110px] truncate sm:max-w-[140px]">
+                        {currentBranch}
+                      </span>
+                      {createWorktree && (
+                        <span className="rounded-sm bg-primary-soft px-1 py-px text-[10px] text-primary-ink">
+                          worktree
+                        </span>
+                      )}
+                      <ChevronDown className="size-3 text-muted-foreground-2" />
+                    </PopoverTrigger>
+
+                    <PopoverContent align="end" sideOffset={6} className="w-80 gap-0 overflow-hidden p-0">
+                      <BranchPicker
+                        targetId={activeTarget?.id}
+                        cwd={effectiveCwd}
+                        currentBranch={currentBranch}
+                        context="new-thread"
+                        onSelect={(sel: BranchPickerSelection) => {
+                          setSelectedBranch(sel.branch);
+                          setCreateWorktree(sel.mode === "worktree");
+                          setBranchPickerOpen(false);
+                        }}
+                      />
+                    </PopoverContent>
+                  </Popover>
+                )
               )}
             </div>
           </div>
+
+          {showCloudCreditsHint && (
+            <div className="flex items-center px-1 pb-2 sm:px-3">
+              <button
+                type="button"
+                data-slot="cloud-credits-pill"
+                onClick={() => {
+                  setFundingNeeds(["machine"]);
+                  setFundingOpen(true);
+                }}
+                className="inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-secondary/75 px-2.5 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <AlertTriangle className="size-3 shrink-0" />
+                <span>
+                  {billingAccount?.planId === "free"
+                    ? "Free plan · Add credits to start cloud machines"
+                    : "Out of credits · Add credits to start cloud machines"}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Shared Composer Card */}
           <ComposerCard
@@ -722,8 +1093,37 @@ export function HomePage(): React.JSX.Element {
       <AddProjectDialog
         open={addProjectOpen}
         onOpenChange={setAddProjectOpen}
-        defaultTargetId={activeTarget?.id}
+        defaultTargetId={activeTarget?.id ?? defaultLocalTarget?.id}
         onCreated={(project) => handleSelectProject(project)}
+      />
+
+      <FundingSheet
+        open={fundingOpen}
+        onOpenChange={(open) => {
+          setFundingOpen(open);
+          if (!open) pendingSubmitRef.current = null;
+        }}
+        needs={fundingNeeds}
+        returnUrl="/new"
+        onFunded={() => {
+          void machinesConfigQuery.refetch();
+          const pending = pendingSubmitRef.current;
+          pendingSubmitRef.current = null;
+          if (pending) {
+            void submitThread(pending.text, pending.meta, {
+              skipFundingCheck: true,
+            });
+          }
+        }}
+        onSwitchToLocal={
+          defaultLocalTarget
+            ? () => {
+                selectTarget(defaultLocalTarget);
+                pendingSubmitRef.current = null;
+                toast.success(`Switched to ${defaultLocalTarget.name}`);
+              }
+            : undefined
+        }
       />
     </div>
   );

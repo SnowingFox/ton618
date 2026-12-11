@@ -38,12 +38,14 @@ type TokenResolver interface {
 
 // RouteTarget is where a model route sends calls, with the credentials the server holds.
 type RouteTarget struct {
-	Kind     protocol.ModelRouteKind
-	BaseURL  string
-	APIKey   string
-	Headers  map[string]string
-	Provider string // anthropic | openai | openrouter | custom | ...
-	WireAPI  string // anthropic_messages | responses | chat_completions
+	Kind        protocol.ModelRouteKind
+	BaseURL     string
+	APIKey      string
+	Headers     map[string]string
+	Provider    string // anthropic | openai | openrouter | custom | ...
+	WireAPI     string // anthropic_messages | responses | chat_completions
+	OwnerUserID string
+	Scope       string // "personal" | "workspace"
 }
 
 // RouteResolver resolves a workspace's model route (wired from api.Server.ResolveModelRoute).
@@ -52,16 +54,20 @@ type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey stri
 // ModelGatewayConfig configures NewModelGateway.
 type ModelGatewayConfig struct {
 	// UpstreamURL / UpstreamKey: the official gateway's upstream (config.Config.OfficialUpstream).
-	UpstreamURL string
-	UpstreamKey string
-	Auth        TokenResolver
-	Limiter     *auth.RateLimiter
-	Billing     billing.Service
-	Telemetry   telemetry.Sink
-	Routes      RouteResolver
+	UpstreamURL          string
+	UpstreamKey          string
+	Auth                 TokenResolver
+	Limiter              *auth.RateLimiter
+	Billing              billing.Service
+	Telemetry            telemetry.Sink
+	Routes               RouteResolver
+	RouteResolverForUser func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (RouteTarget, error)
 	// Relay forwards magpie-route calls through a node when the server cannot reach the
 	// route's Magpie directly (optional).
-	Relay *Relay
+	Relay     *Relay
+	LocalMode bool
+	// OnTurnAdmissionDenied fires when a mid-turn model call is refused admission (e.g. 402 out_of_credits).
+	OnTurnAdmissionDenied func(threadID, turnID, code, message string)
 	// Client is the upstream HTTP client (default: no overall timeout; the request context
 	// bounds every call).
 	Client   *http.Client
@@ -74,17 +80,20 @@ type ModelGatewayConfig struct {
 // /gateway/r/{routeId}/v1/* (turn tokens only; the route's Magpie or BYOK upstream with the
 // key held server-side; recorded at $0).
 type ModelGateway struct {
-	upstreamURL string
-	upstreamKey string
-	auth        TokenResolver
-	limiter     *auth.RateLimiter
-	billing     billing.Service
-	sink        telemetry.Sink
-	routes      RouteResolver
-	relay       *Relay
-	client      *http.Client
-	prices      *priceCatalog
-	now         func() time.Time
+	upstreamURL           string
+	upstreamKey           string
+	auth                  TokenResolver
+	limiter               *auth.RateLimiter
+	billing               billing.Service
+	sink                  telemetry.Sink
+	routes                RouteResolver
+	routesForUser         func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (RouteTarget, error)
+	relay                 *Relay
+	localMode             bool
+	onTurnAdmissionDenied func(threadID, turnID, code, message string)
+	client                *http.Client
+	prices                *priceCatalog
+	now                   func() time.Time
 
 	routeMu    sync.Mutex
 	routeCache map[string]cachedRoute
@@ -100,17 +109,20 @@ const routeCacheTTL = time.Minute
 // NewModelGateway builds the gateway.
 func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 	g := &ModelGateway{
-		upstreamURL: strings.TrimRight(strings.TrimSpace(cfg.UpstreamURL), "/"),
-		upstreamKey: strings.TrimSpace(cfg.UpstreamKey),
-		auth:        cfg.Auth,
-		limiter:     cfg.Limiter,
-		billing:     cfg.Billing,
-		sink:        cfg.Telemetry,
-		routes:      cfg.Routes,
-		relay:       cfg.Relay,
-		client:      cfg.Client,
-		now:         cfg.Now,
-		routeCache:  map[string]cachedRoute{},
+		upstreamURL:           strings.TrimRight(strings.TrimSpace(cfg.UpstreamURL), "/"),
+		upstreamKey:           strings.TrimSpace(cfg.UpstreamKey),
+		auth:                  cfg.Auth,
+		limiter:               cfg.Limiter,
+		billing:               cfg.Billing,
+		sink:                  cfg.Telemetry,
+		routes:                cfg.Routes,
+		routesForUser:         cfg.RouteResolverForUser,
+		relay:                 cfg.Relay,
+		localMode:             cfg.LocalMode,
+		onTurnAdmissionDenied: cfg.OnTurnAdmissionDenied,
+		client:                cfg.Client,
+		now:                   cfg.Now,
+		routeCache:            map[string]cachedRoute{},
 	}
 	if g.billing == nil {
 		g.billing = billing.NoopService{}
@@ -339,6 +351,9 @@ func (g *ModelGateway) refuseAdmission(w http.ResponseWriter, c call, adm billin
 	}
 	writeGatewayError(w, status, code, msg)
 	g.recordRequest(c, status, false, 0, 0, Usage{}, 0, code)
+	if c.p.Kind == auth.PrincipalTurn && c.p.ThreadID != "" && g.onTurnAdmissionDenied != nil {
+		g.onTurnAdmissionDenied(c.p.ThreadID, c.p.TurnID, code, msg)
+	}
 }
 
 // --- shared request plumbing ---
@@ -456,11 +471,13 @@ type call struct {
 	price    ModelPrice
 	hasPrice bool
 
-	baseURL       string
-	setAuth       func(h http.Header)
-	headers       map[string]string
-	body          []byte
-	relayFallback bool // magpie: retry through a node when the server can't dial it
+	baseURL        string
+	setAuth        func(h http.Header)
+	headers        map[string]string
+	body           []byte
+	relayFallback  bool // magpie: retry through a node when the server can't dial it
+	forceRelayOnly bool // magpie in multi-tenant remote mode: never dial server host loopback
+	ownerUserID    string
 }
 
 func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
@@ -472,47 +489,50 @@ func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
 	sc := telemetry.SpanContextFromContext(ctx)
 
 	mw := newMeteredWriter(w, WireFormatFor("/v1"+c.endpoint), g.now)
-	target := upstreamURL(c.baseURL, "/v1"+c.endpoint)
-	if r.URL.RawQuery != "" {
-		target += "?" + r.URL.RawQuery
-	}
-	upReq, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(c.body))
 	var status int
 	var errMsg string
-	if c.baseURL == "" && c.relayFallback && g.relay != nil {
-		// The route's Magpie is only known to a node: relay through it.
+	if (c.baseURL == "" || c.forceRelayOnly) && c.relayFallback && g.relay != nil {
+		// The route's Magpie is only known to a node (or remote mode forbids dialing host
+		// loopback directly): relay strictly through the caller's own node.
 		g.viaRelay(mw, r, c)
 		status = mw.status
-	} else if err != nil {
-		status, errMsg = http.StatusBadGateway, err.Error()
-		writeGatewayError(w, status, "upstream_error", "invalid upstream URL")
 	} else {
-		copyRequestHeaders(upReq.Header, r.Header)
-		if c.setAuth != nil {
-			c.setAuth(upReq.Header)
+		target := upstreamURL(c.baseURL, "/v1"+c.endpoint)
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
 		}
-		for k, v := range c.headers {
-			if k = strings.TrimSpace(k); k != "" {
-				upReq.Header.Set(k, v)
+		upReq, err := http.NewRequestWithContext(ctx, r.Method, target, bytes.NewReader(c.body))
+		if err != nil {
+			status, errMsg = http.StatusBadGateway, err.Error()
+			writeGatewayError(w, status, "upstream_error", "invalid upstream URL")
+		} else {
+			copyRequestHeaders(upReq.Header, r.Header)
+			if c.setAuth != nil {
+				c.setAuth(upReq.Header)
 			}
-		}
-		upReq.Header.Set(RequestIDHeader, c.reqID)
-		upReq.Header.Set("Traceparent", telemetry.Traceparent(sc.TraceID, sc.SpanID))
-		if len(c.body) > 0 && upReq.Header.Get("Content-Type") == "" {
-			upReq.Header.Set("Content-Type", "application/json")
-		}
-		resp, doErr := g.client.Do(upReq)
-		switch {
-		case doErr == nil:
-			status, errMsg = g.copyResponse(mw, resp, c.reqID)
-		case c.relayFallback && g.relay != nil && isDialError(doErr) && ctx.Err() == nil:
-			g.viaRelay(mw, r, c)
-			status = mw.status
-		case r.Context().Err() != nil:
-			status, errMsg = 499, "client closed request"
-		default:
-			status, errMsg = http.StatusBadGateway, doErr.Error()
-			writeGatewayError(w, status, "upstream_unavailable", "the model upstream is unreachable")
+			for k, v := range c.headers {
+				if k = strings.TrimSpace(k); k != "" {
+					upReq.Header.Set(k, v)
+				}
+			}
+			upReq.Header.Set(RequestIDHeader, c.reqID)
+			upReq.Header.Set("Traceparent", telemetry.Traceparent(sc.TraceID, sc.SpanID))
+			if len(c.body) > 0 && upReq.Header.Get("Content-Type") == "" {
+				upReq.Header.Set("Content-Type", "application/json")
+			}
+			resp, doErr := g.client.Do(upReq)
+			switch {
+			case doErr == nil:
+				status, errMsg = g.copyResponse(mw, resp, c.reqID)
+			case c.relayFallback && g.relay != nil && isDialError(doErr) && ctx.Err() == nil:
+				g.viaRelay(mw, r, c)
+				status = mw.status
+			case r.Context().Err() != nil:
+				status, errMsg = 499, "client closed request"
+			default:
+				status, errMsg = http.StatusBadGateway, doErr.Error()
+				writeGatewayError(w, status, "upstream_unavailable", "the model upstream is unreachable")
+			}
 		}
 	}
 	if r.Context().Err() != nil && errMsg == "" {
@@ -622,7 +642,11 @@ func (g *ModelGateway) viaRelay(mw *meteredWriter, r *http.Request, c call) {
 	}
 	req.Header.Set(RequestIDHeader, c.reqID)
 	mw.Header().Set(RequestIDHeader, c.reqID)
-	g.relay.ServeHTTP(mw, req)
+	userID := c.ownerUserID
+	if userID == "" {
+		userID = c.p.UserID
+	}
+	g.relay.ServeHTTPFor(mw, req, c.p.WorkspaceID, userID)
 	if !mw.wroteHeader {
 		mw.WriteHeader(http.StatusOK)
 	}

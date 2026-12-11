@@ -41,7 +41,9 @@ import type {
   ProviderConfig,
   ProviderKind,
   ProviderWireApi,
+  User,
   UserPreferences,
+  Workspace,
 } from "../protocol/providers";
 import type {
   BranchList,
@@ -92,7 +94,9 @@ import type {
 } from "../protocol/machines";
 import type {
   BillingAccount,
+  BillingCheckoutResult,
   BillingPlan,
+  BillingPolicyInput,
   BillingUsageReport,
   ChangePlanInput,
   LedgerEntry,
@@ -106,7 +110,15 @@ import type {
   CreateApiKeyInput,
   CreatedApiKey,
   CreateGrantInput,
+  DesktopEnrollInput,
+  DesktopEnrollResult,
+  EmailOtpStartResult,
+  EmailOtpVerifyResult,
   GrantAction,
+  LocalDiscoveryResult,
+  LocalMCPCandidate,
+  LocalSkillCandidate,
+  OnboardingCompleteInput,
   PermissionGrant,
   WhoAmI,
   AuthMe,
@@ -117,6 +129,9 @@ import type {
   GitHubAppManifestInput,
   GitHubAppStatus,
   GitHubInstallation,
+  WorkspaceInvitation,
+  WorkspaceMember,
+  WorkspaceSkill,
   WorkspaceUser,
 } from "../protocol/auth";
 import type {
@@ -135,6 +150,7 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
+import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
 
 export interface HealthResponse {
   ok: boolean;
@@ -159,6 +175,7 @@ export interface CreateProviderInput {
   name: string;
   kind: ProviderKind | string;
   routeKind?: ModelRouteKind;
+  scope?: "workspace" | "personal";
   baseUrl?: string;
   wireApi?: ProviderWireApi;
   apiKey?: string;
@@ -171,6 +188,7 @@ export interface UpdateProviderInput {
   name?: string;
   kind?: ProviderKind | string;
   routeKind?: ModelRouteKind;
+  scope?: "workspace" | "personal";
   baseUrl?: string;
   wireApi?: ProviderWireApi;
   apiKey?: string;
@@ -305,6 +323,10 @@ export interface CreateThreadInput {
   targetId?: string;
   /** Run on this cloud machine (woken on send when asleep). */
   machineId?: string;
+  runOn?: "cloud" | "target";
+  machineSize?: string;
+  machineProvider?: string;
+  visibility?: "workspace" | "private";
   cwd?: string;
   branch?: string;
   createWorktree?: boolean;
@@ -325,6 +347,7 @@ export interface CreateThreadInput {
 
 export interface UpdateThreadInput {
   title?: string;
+  visibility?: "workspace" | "private";
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;
@@ -541,6 +564,66 @@ export interface CheckGrantResult {
   reason: string;
 }
 
+export interface VerifyEmailOtpInput {
+  email: string;
+  code: string;
+  desktopNonce?: string;
+  return?: string;
+}
+
+export interface ApproveCliAuthInput {
+  state: string;
+  callbackUrl: string;
+}
+
+export interface CreateWorkspaceInput {
+  name: string;
+  kind?: "personal" | "team";
+  defaultThreadVisibility?: "workspace" | "private";
+  allowPrivateThreads?: boolean;
+}
+
+export type UpdateWorkspaceInput = Partial<{
+  name: string;
+  kind: "personal" | "team";
+  defaultThreadVisibility: "workspace" | "private";
+  allowPrivateThreads: boolean;
+  creditsFallback: "ask_before_credits" | "auto_credits" | "block";
+}>;
+
+export interface CreateWorkspaceInvitationInput {
+  email: string;
+  role?: "admin" | "member";
+}
+
+export interface ImportWorkspaceSkillsInput {
+  scope: "workspace" | "personal";
+  skills: LocalSkillCandidate[];
+}
+
+export type UpdateWorkspaceSkillInput = Partial<{
+  enabled: boolean;
+  scope: "workspace" | "personal";
+  description: string;
+  content: string;
+}>;
+
+export interface ImportMCPServersInput {
+  scope: "workspace" | "personal";
+  servers: LocalMCPCandidate[];
+}
+
+export interface CheckoutCreditsInput {
+  amountMicros: number;
+  returnUrl?: string;
+}
+
+export interface CheckoutPlanInput {
+  planId: BillingPlan["id"];
+  interval?: "monthly" | "annual";
+  returnUrl?: string;
+}
+
 export interface Ton618ApiClientOptions {
   baseUrl: string;
   fetch?: typeof globalThis.fetch;
@@ -566,7 +649,7 @@ export class Ton618ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
@@ -643,6 +726,18 @@ export class Ton618ApiClient {
     const token = this.getAuthToken?.();
     if (token) {
       headers.Authorization = `Bearer ${token}`;
+    }
+
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) {
+      headers["X-Workspace-ID"] = activeWorkspaceId;
+    }
+
+    if (method !== "GET" && method !== "HEAD") {
+      const csrfToken = getCsrfToken();
+      if (csrfToken) {
+        headers["X-Ton618-CSRF"] = csrfToken;
+      }
     }
 
     let bodyStr: string | undefined;
@@ -1488,6 +1583,14 @@ export class Ton618ApiClient {
     });
   }
 
+  /** Auto-enroll the signed-in user's Desktop app as a personal device node. */
+  enrollDesktopDevice(input: DesktopEnrollInput): Promise<DesktopEnrollResult> {
+    return this.request<DesktopEnrollResult>("/api/devices/enroll", {
+      method: "POST",
+      body: input,
+    });
+  }
+
   // Environments & prebuilds
   getProjectEnvironment(
     projectId: string,
@@ -1583,8 +1686,164 @@ export class Ton618ApiClient {
   }
 
   /** Where the browser goes to sign in with GitHub (server route, then github.com). */
-  githubLoginUrl(returnTo = "/"): string {
-    return this.buildUrl("/api/auth/github/login", { return: returnTo });
+  githubLoginUrl(returnTo = "/", desktopNonce?: string): string {
+    return this.buildUrl("/api/auth/github/login", {
+      return: returnTo,
+      desktop_nonce: desktopNonce,
+    });
+  }
+
+  /** Where the browser goes to sign in with Google (server route, then accounts.google.com). */
+  googleLoginUrl(returnTo = "/", desktopNonce?: string): string {
+    return this.buildUrl("/api/auth/google/login", {
+      return: returnTo,
+      desktop_nonce: desktopNonce,
+    });
+  }
+
+  startEmailOtp(email: string): Promise<EmailOtpStartResult> {
+    return this.request<EmailOtpStartResult>("/api/auth/email/start", {
+      method: "POST",
+      body: { email },
+    });
+  }
+
+  verifyEmailOtp(input: VerifyEmailOtpInput): Promise<EmailOtpVerifyResult> {
+    return this.request<EmailOtpVerifyResult>("/api/auth/email/verify", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  approveCliAuth(input: ApproveCliAuthInput): Promise<{ redirectUrl: string }> {
+    return this.request<{ redirectUrl: string }>("/api/auth/cli/approve", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  completeOnboarding(
+    input: OnboardingCompleteInput,
+  ): Promise<{ ok: boolean; user: User; workspace: Workspace }> {
+    return this.request<{ ok: boolean; user: User; workspace: Workspace }>(
+      "/api/auth/onboarding/complete",
+      {
+        method: "POST",
+        body: input,
+      },
+    );
+  }
+
+  // Workspaces, Members & Invitations
+  async listWorkspaces(signal?: AbortSignal): Promise<Workspace[]> {
+    const data = await this.request<unknown>("/api/workspaces", { signal });
+    return asArray<Workspace>(data);
+  }
+
+  createWorkspace(input: CreateWorkspaceInput): Promise<Workspace> {
+    return this.request<Workspace>("/api/workspaces", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateWorkspace(id: string, input: UpdateWorkspaceInput): Promise<Workspace> {
+    return this.request<Workspace>(`/api/workspaces/${enc(id)}`, {
+      method: "PATCH",
+      body: input,
+    });
+  }
+
+  switchWorkspace(workspaceId: string): Promise<Workspace> {
+    return this.request<Workspace>("/api/workspaces/switch", {
+      method: "POST",
+      body: { workspaceId },
+    });
+  }
+
+  async listWorkspaceMembers(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceMember[]> {
+    const data = await this.request<unknown>(
+      `/api/workspaces/${enc(workspaceId)}/members`,
+      { signal },
+    );
+    return asArray<WorkspaceMember>(data);
+  }
+
+  updateWorkspaceMember(
+    workspaceId: string,
+    userId: string,
+    role: "owner" | "admin" | "member",
+  ): Promise<{ userId: string; role: string }> {
+    return this.request<{ userId: string; role: string }>(
+      `/api/workspaces/${enc(workspaceId)}/members/${enc(userId)}`,
+      {
+        method: "PATCH",
+        body: { role },
+      },
+    );
+  }
+
+  removeWorkspaceMember(workspaceId: string, userId: string): Promise<void> {
+    return this.request<void>(
+      `/api/workspaces/${enc(workspaceId)}/members/${enc(userId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  async listWorkspaceInvitations(
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceInvitation[]> {
+    const data = await this.request<unknown>(
+      `/api/workspaces/${enc(workspaceId)}/invitations`,
+      { signal },
+    );
+    return asArray<WorkspaceInvitation>(data);
+  }
+
+  createWorkspaceInvitation(
+    workspaceId: string,
+    input: CreateWorkspaceInvitationInput,
+  ): Promise<WorkspaceInvitation> {
+    return this.request<WorkspaceInvitation>(
+      `/api/workspaces/${enc(workspaceId)}/invitations`,
+      {
+        method: "POST",
+        body: input,
+      },
+    );
+  }
+
+  revokeWorkspaceInvitation(workspaceId: string, invId: string): Promise<void> {
+    return this.request<void>(
+      `/api/workspaces/${enc(workspaceId)}/invitations/${enc(invId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  async listPendingInvitations(
+    signal?: AbortSignal,
+  ): Promise<WorkspaceInvitation[]> {
+    const data = await this.request<unknown>("/api/invitations/pending", {
+      signal,
+    });
+    return asArray<WorkspaceInvitation>(data);
+  }
+
+  acceptInvitation(id: string): Promise<WorkspaceInvitation> {
+    return this.request<WorkspaceInvitation>(
+      `/api/invitations/${enc(id)}/accept`,
+      { method: "POST" },
+    );
+  }
+
+  declineInvitation(id: string): Promise<void> {
+    return this.request<void>(`/api/invitations/${enc(id)}/decline`, {
+      method: "POST",
+    });
   }
 
   getGitHubApp(options: { refresh?: boolean } = {}, signal?: AbortSignal): Promise<GitHubAppStatus> {
@@ -1855,6 +2114,58 @@ export class Ton618ApiClient {
     });
   }
 
+  importMCPServers(
+    input: ImportMCPServersInput,
+  ): Promise<{ imported: number; servers: MCPServer[] }> {
+    return this.request<{ imported: number; servers: MCPServer[] }>(
+      "/api/mcp-servers/import",
+      {
+        method: "POST",
+        body: input,
+      },
+    );
+  }
+
+  // Workspace & Personal Skills
+  async listWorkspaceSkills(signal?: AbortSignal): Promise<WorkspaceSkill[]> {
+    const data = await this.request<unknown>("/api/skills", { signal });
+    return asArray<WorkspaceSkill>(data);
+  }
+
+  discoverLocalSkillsAndMCP(): Promise<LocalDiscoveryResult> {
+    return this.request<LocalDiscoveryResult>("/api/skills/discover-local", {
+      method: "POST",
+    });
+  }
+
+  importWorkspaceSkills(
+    input: ImportWorkspaceSkillsInput,
+  ): Promise<{ imported: number; skills: WorkspaceSkill[] }> {
+    return this.request<{ imported: number; skills: WorkspaceSkill[] }>(
+      "/api/skills/import",
+      {
+        method: "POST",
+        body: input,
+      },
+    );
+  }
+
+  updateWorkspaceSkill(
+    id: string,
+    input: UpdateWorkspaceSkillInput,
+  ): Promise<WorkspaceSkill> {
+    return this.request<WorkspaceSkill>(`/api/skills/${enc(id)}`, {
+      method: "PATCH",
+      body: input,
+    });
+  }
+
+  deleteWorkspaceSkill(id: string): Promise<void> {
+    return this.request<void>(`/api/skills/${enc(id)}`, {
+      method: "DELETE",
+    });
+  }
+
   // Billing
   async listBillingPlans(signal?: AbortSignal): Promise<BillingPlan[]> {
     const data = await this.request<unknown>("/api/billing/plans", { signal });
@@ -1897,6 +2208,34 @@ export class Ton618ApiClient {
     return this.request<BillingAccount>("/api/billing/plan", {
       method: "POST",
       body: input,
+    });
+  }
+
+  updateBillingPolicy(input: BillingPolicyInput): Promise<BillingAccount> {
+    return this.request<BillingAccount>("/api/billing/policy", {
+      method: "PATCH",
+      body: input,
+    });
+  }
+
+  checkoutCredits(input: CheckoutCreditsInput): Promise<BillingCheckoutResult> {
+    return this.request<BillingCheckoutResult>("/api/billing/checkout/credits", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  checkoutPlan(input: CheckoutPlanInput): Promise<BillingCheckoutResult> {
+    return this.request<BillingCheckoutResult>("/api/billing/checkout/plan", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  createBillingPortal(returnUrl?: string): Promise<{ portalUrl: string }> {
+    return this.request<{ portalUrl: string }>("/api/billing/portal", {
+      method: "POST",
+      body: returnUrl ? { returnUrl } : {},
     });
   }
 

@@ -7,12 +7,25 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 func (s *Server) mergedNodes(ctx context.Context) []protocol.NodeInfo {
+	return s.mergedNodesForScope(ctx, auth.FromContext(ctx))
+}
+
+func (s *Server) mergedNodesForRequest(r *http.Request) []protocol.NodeInfo {
+	return s.mergedNodesForScope(r.Context(), auth.FromContext(r.Context()))
+}
+
+func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []protocol.NodeInfo {
+	wsID := p.WorkspaceID
+	if wsID == "" && s.cfg.AuthMode != "jwt" {
+		wsID = s.workspaceID
+	}
 	liveByID := make(map[string]protocol.NodeInfo)
 	if s.nodeHub != nil {
 		for _, n := range s.nodeHub.ListNodes() {
@@ -20,19 +33,24 @@ func (s *Server) mergedNodes(ctx context.Context) []protocol.NodeInfo {
 		}
 	}
 
-	dbNodes, err := s.db.ListNodes(ctx, s.workspaceID)
+	dbNodes, err := s.db.ListNodes(ctx, wsID)
 	if err != nil {
 		out := make([]protocol.NodeInfo, 0, len(liveByID))
 		for _, n := range liveByID {
-			out = append(out, n)
+			if s.canAccessNode(p, n) {
+				out = append(out, n)
+			}
 		}
 		return out
 	}
 
 	seen := make(map[string]bool, len(dbNodes))
-	out := make([]protocol.NodeInfo, 0, len(dbNodes)+len(liveByID))
+	out := make([]protocol.NodeInfo, 0, len(dbNodes))
 	for _, n := range dbNodes {
 		seen[n.ID] = true
+		if !s.canAccessNode(p, n) {
+			continue
+		}
 		if live, ok := liveByID[n.ID]; ok {
 			n.Status = protocol.NodeStatusOnline
 			n.LastSeenAt = live.LastSeenAt
@@ -45,7 +63,7 @@ func (s *Server) mergedNodes(ctx context.Context) []protocol.NodeInfo {
 		out = append(out, n)
 	}
 	for id, live := range liveByID {
-		if !seen[id] {
+		if !seen[id] && live.WorkspaceID == wsID && s.canAccessNode(p, live) {
 			out = append(out, live)
 		}
 	}
@@ -53,11 +71,11 @@ func (s *Server) mergedNodes(ctx context.Context) []protocol.NodeInfo {
 }
 
 func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.mergedNodes(r.Context()))
+	writeJSON(w, http.StatusOK, s.mergedNodesForRequest(r))
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
-	items, err := s.db.ListProviderConfigs(r.Context(), s.workspaceID)
+	items, err := s.db.ListProviderConfigsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
 	if err != nil {
 		handleDBError(w, err, "providers not found")
 		return
@@ -70,6 +88,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		Name      string                  `json:"name"`
 		Kind      string                  `json:"kind"`
 		RouteKind protocol.ModelRouteKind `json:"routeKind"`
+		Scope     string                  `json:"scope"` // "personal" | "workspace"
 		BaseURL   string                  `json:"baseUrl"`
 		WireAPI   string                  `json:"wireApi"`
 		APIKey    string                  `json:"apiKey"`
@@ -96,9 +115,23 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if rk == "" {
 		rk = protocol.RouteKindBYOK
 	}
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	p := auth.FromContext(r.Context())
+	scope := "workspace"
+	ownerID := ""
+	if strings.EqualFold(strings.TrimSpace(in.Scope), "personal") {
+		scope = "personal"
+		ownerID = uid
+	} else if p.Kind == auth.PrincipalUser && !p.Role.AtLeast(auth.RoleAdmin) {
+		scope = "personal"
+		ownerID = uid
+	}
 
 	created, err := s.db.CreateProviderConfig(r.Context(), protocol.ProviderConfig{
-		WorkspaceID: s.workspaceID,
+		WorkspaceID: wsID,
+		OwnerUserID: ownerID,
+		Scope:       scope,
 		Name:        strings.TrimSpace(in.Name),
 		Kind:        strings.TrimSpace(in.Kind),
 		RouteKind:   rk,
@@ -115,11 +148,19 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.invalidateDiscoveryCache()
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:       "providers.updated",
-			ProviderID: created.ID,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: wsID,
+			Type:        "providers.updated",
+			ProviderID:  created.ID,
+		}
+		if scope == "personal" {
+			ev.OnlyUserID = ownerID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	writeJSON(w, http.StatusCreated, created)
 }
@@ -127,8 +168,12 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, err := s.db.GetProviderConfig(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "provider not found")
+	if err != nil || !s.canAccessProvider(auth.FromContext(r.Context()), existing) {
+		writeError(w, http.StatusNotFound, "not_found", "provider not found")
+		return
+	}
+	if !s.canModifyProvider(auth.FromContext(r.Context()), existing) {
+		writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can edit shared providers")
 		return
 	}
 
@@ -136,6 +181,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		Name        *string                  `json:"name"`
 		Kind        *string                  `json:"kind"`
 		RouteKind   *protocol.ModelRouteKind `json:"routeKind"`
+		Scope       *string                  `json:"scope"`
 		BaseURL     *string                  `json:"baseUrl"`
 		WireAPI     *string                  `json:"wireApi"`
 		APIKey      *string                  `json:"apiKey"`
@@ -150,7 +196,6 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	updated := existing
-	// Clear in-memory key unless a new key is explicitly supplied, so DB preserves existing secret.
 	updated.APIKey = ""
 
 	if in.Name != nil {
@@ -169,6 +214,9 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.RouteKind != nil && *in.RouteKind != "" {
 		updated.RouteKind = *in.RouteKind
+	}
+	if in.Scope != nil && (*in.Scope == "personal" || *in.Scope == "workspace") {
+		updated.Scope = *in.Scope
 	}
 	if in.BaseURL != nil {
 		updated.BaseURL = strings.TrimSpace(*in.BaseURL)
@@ -196,11 +244,19 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.invalidateDiscoveryCache()
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:       "providers.updated",
-			ProviderID: saved.ID,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: saved.WorkspaceID,
+			Type:        "providers.updated",
+			ProviderID:  saved.ID,
+		}
+		if saved.Scope == "personal" {
+			ev.OnlyUserID = saved.OwnerUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	writeJSON(w, http.StatusOK, saved)
 }
@@ -214,8 +270,8 @@ func (s *Server) handleProbeProvider(w http.ResponseWriter, r *http.Request) {
 
 	if pid := strings.TrimSpace(in.ProviderID); pid != "" && s.db != nil {
 		existing, err := s.db.GetProviderConfig(r.Context(), pid)
-		if err != nil {
-			handleDBError(w, err, "provider not found")
+		if err != nil || !s.canAccessProvider(auth.FromContext(r.Context()), existing) {
+			writeError(w, http.StatusNotFound, "not_found", "provider not found")
 			return
 		}
 		if strings.TrimSpace(in.APIKey) == "" {
@@ -241,16 +297,33 @@ func (s *Server) handleProbeProvider(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetProviderConfig(r.Context(), id)
+	if err != nil || !s.canAccessProvider(auth.FromContext(r.Context()), existing) {
+		writeError(w, http.StatusNotFound, "not_found", "provider not found")
+		return
+	}
+	if !s.canModifyProvider(auth.FromContext(r.Context()), existing) {
+		writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can delete shared providers")
+		return
+	}
 	if err := s.db.DeleteProviderConfig(r.Context(), id); err != nil {
 		handleDBError(w, err, "provider not found")
 		return
 	}
 	s.invalidateDiscoveryCache()
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:       "providers.updated",
-			ProviderID: id,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: existing.WorkspaceID,
+			Type:        "providers.updated",
+			ProviderID:  id,
+		}
+		if existing.Scope == "personal" {
+			ev.OnlyUserID = existing.OwnerUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -261,23 +334,27 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 		TargetID string `json:"targetId"`
 	}
 	_ = decodeJSON(r, &in)
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
 
-	disc := s.getOrDiscover(r.Context(), in.NodeID, in.TargetID, true)
+	disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, in.NodeID, in.TargetID, true)
 	if disc == nil {
 		writeJSON(w, http.StatusOK, []protocol.DiscoveredProvider{})
 		return
 	}
 	if s.realtimeHub != nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type: "providers.updated",
+			WorkspaceID: wsID,
+			Type:        "providers.updated",
 		})
 		for i := range disc.Quotas {
 			q := disc.Quotas[i]
 			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				Type:     "quota.updated",
-				TargetID: q.TargetID,
-				Provider: q.Provider,
-				Quota:    &q,
+				WorkspaceID: wsID,
+				Type:        "quota.updated",
+				TargetID:    q.TargetID,
+				Provider:    q.Provider,
+				Quota:       &q,
 			})
 		}
 	}
@@ -285,7 +362,7 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
-	disc := s.getOrDiscover(r.Context(), "", "", false)
+	disc := s.getOrDiscoverForCaller(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), "", "", false)
 	if disc == nil || disc.Models == nil {
 		writeJSON(w, http.StatusOK, []protocol.ModelCatalogEntry{})
 		return
@@ -294,13 +371,15 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListQuotas(w http.ResponseWriter, r *http.Request) {
-	quotas, err := s.db.ListQuotas(r.Context(), s.workspaceID)
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	quotas, err := s.db.ListQuotas(r.Context(), wsID)
 	if err != nil {
 		handleDBError(w, err, "failed to list quotas")
 		return
 	}
 	if len(quotas) == 0 {
-		if disc := s.getOrDiscover(r.Context(), "", "", false); disc != nil && len(disc.Quotas) > 0 {
+		if disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, "", "", false); disc != nil && len(disc.Quotas) > 0 {
 			quotas = disc.Quotas
 		}
 	}
@@ -312,31 +391,34 @@ func (s *Server) handleProbeQuotas(w http.ResponseWriter, r *http.Request) {
 		TargetID string `json:"targetId"`
 	}
 	_ = decodeJSON(r, &in)
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
 
 	nodeID := ""
 	targetID := strings.TrimSpace(in.TargetID)
 	if targetID != "" {
-		if tgt, err := s.db.GetTarget(r.Context(), targetID); err == nil {
+		if tgt, err := s.db.GetTarget(r.Context(), targetID); err == nil && tgt.WorkspaceID == wsID {
 			nodeID = tgt.NodeID
 		}
 	} else {
 		targetID = db.DefaultLocalTargetID
 	}
 
-	disc := s.getOrDiscover(r.Context(), nodeID, targetID, true)
+	disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, nodeID, targetID, true)
 	if disc != nil && s.realtimeHub != nil {
 		for i := range disc.Quotas {
 			q := disc.Quotas[i]
 			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				Type:     "quota.updated",
-				TargetID: q.TargetID,
-				Provider: q.Provider,
-				Quota:    &q,
+				WorkspaceID: wsID,
+				Type:        "quota.updated",
+				TargetID:    q.TargetID,
+				Provider:    q.Provider,
+				Quota:       &q,
 			})
 		}
 	}
 
-	quotas, err := s.db.ListQuotas(r.Context(), s.workspaceID)
+	quotas, err := s.db.ListQuotas(r.Context(), wsID)
 	if err != nil {
 		if disc != nil {
 			writeJSON(w, http.StatusOK, disc.Quotas)

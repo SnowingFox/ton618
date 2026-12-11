@@ -207,15 +207,15 @@ func (d *DB) CreateMCPServer(ctx context.Context, m protocol.MCPServer) (protoco
 
 	err = d.pool.QueryRow(ctx, `
 		INSERT INTO mcp_servers (
-			id, workspace_id, project_id, name, transport, scope, command,
+			id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
 			args, env, url, headers, enabled, status, last_error, created_at, updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
-		RETURNING id, workspace_id, project_id, name, transport, scope, command,
+		VALUES ($1, $2, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
+		RETURNING id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
 			args, env, url, headers, enabled, status, last_error, created_at, updated_at
 	`, m.ID, m.WorkspaceID, nullableString(m.ProjectID), m.Name, m.Transport, m.Scope, m.Command,
-		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now).Scan(
-		&m.ID, &m.WorkspaceID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
+		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now, m.OwnerUserID).Scan(
+		&m.ID, &m.WorkspaceID, &m.OwnerUserID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
 		&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -231,11 +231,11 @@ func (d *DB) GetMCPServer(ctx context.Context, id string) (protocol.MCPServer, e
 	var createdAt, updatedAt time.Time
 
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, name, transport, scope, command,
+		SELECT id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
 			args, env, url, headers, enabled, status, last_error, created_at, updated_at
 		FROM mcp_servers WHERE id = $1
 	`, id).Scan(
-		&m.ID, &m.WorkspaceID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
+		&m.ID, &m.WorkspaceID, &m.OwnerUserID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
 		&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
 	)
 	if err != nil {
@@ -245,16 +245,22 @@ func (d *DB) GetMCPServer(ctx context.Context, id string) (protocol.MCPServer, e
 }
 
 func (d *DB) ListMCPServers(ctx context.Context, workspaceID, projectID string) ([]protocol.MCPServer, error) {
+	return d.ListMCPServersForUser(ctx, workspaceID, "", projectID)
+}
+
+func (d *DB) ListMCPServersForUser(ctx context.Context, workspaceID, userID, projectID string) ([]protocol.MCPServer, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, project_id, name, transport, scope, command,
+		SELECT id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
 			args, env, url, headers, enabled, status, last_error, created_at, updated_at
 		FROM mcp_servers
-		WHERE workspace_id = $1 AND ($2 = '' OR project_id = $2 OR project_id IS NULL)
+		WHERE workspace_id = $1
+			AND ($2 = '' OR project_id = $2 OR project_id IS NULL)
+			AND (scope NOT IN ('user', 'personal') OR owner_user_id = '' OR ($3 <> '' AND owner_user_id = $3))
 		ORDER BY created_at ASC
-	`, workspaceID, projectID)
+	`, workspaceID, projectID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list mcp servers: %w", err)
 	}
@@ -267,7 +273,7 @@ func (d *DB) ListMCPServers(ctx context.Context, workspaceID, projectID string) 
 		var rawArgs, rawEnv, rawHeaders []byte
 		var createdAt, updatedAt time.Time
 		if err := rows.Scan(
-			&m.ID, &m.WorkspaceID, &pid, &m.Name, &m.Transport, &m.Scope, &m.Command,
+			&m.ID, &m.WorkspaceID, &m.OwnerUserID, &pid, &m.Name, &m.Transport, &m.Scope, &m.Command,
 			&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan mcp server: %w", err)

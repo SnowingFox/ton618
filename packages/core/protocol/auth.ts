@@ -1,4 +1,5 @@
 /** Auth, API keys, connectors & grants — mirrors server/internal/{auth,grants}. */
+import type { Workspace } from "./providers";
 
 export type ApiKeyScope =
   | "*"
@@ -155,12 +156,18 @@ export interface DeletedGitHubApp {
 /** GET /api/auth/providers (public). */
 export interface AuthProviders {
   github: boolean;
+  google?: boolean;
+  email?: boolean;
+  emailProvider?: string;
+  stripeEnabled?: boolean;
   appSlug?: string;
   installUrl?: string;
   localMode: boolean;
 }
 
-/** GET /api/auth/me: the caller with their GitHub link. */
+export type WorkspaceSummary = Workspace;
+
+/** GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations. */
 export interface AuthMe extends WhoAmI {
   name?: string;
   email?: string;
@@ -168,6 +175,12 @@ export interface AuthMe extends WhoAmI {
   githubLogin?: string;
   githubId?: number;
   signedIn: boolean;
+  onboardedAt?: string;
+  csrfToken?: string;
+  activeWorkspaceId?: string;
+  workspaces?: Workspace[];
+  pendingInvitationsCount?: number;
+  identities?: string[];
 }
 
 export interface WorkspaceUser {
@@ -179,4 +192,125 @@ export interface WorkspaceUser {
   githubLogin?: string;
   githubId?: number;
   createdAt: string;
+}
+
+export interface WorkspaceMember {
+  userId: string;
+  name: string;
+  email: string;
+  role: "owner" | "admin" | "member";
+  avatarUrl?: string;
+  githubLogin?: string;
+  joinedAt: string;
+}
+
+export interface WorkspaceInvitation {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  workspaceSlug: string;
+  email: string;
+  role: "admin" | "member";
+  invitedByName?: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface OnboardingCompleteInput {
+  workspaceKind?: "personal" | "team";
+  workspaceName?: string;
+  defaultThreadVisibility?: "workspace" | "private";
+  allowPrivateThreads?: boolean;
+  displayName?: string;
+  avatarUrl?: string;
+  themeMode?: string;
+  bgEffect?: string;
+  inviteEmails?: string[];
+}
+
+export interface EmailOtpStartResult {
+  ok: boolean;
+  cooldownSeconds: number;
+  provider?: string;
+}
+
+export interface EmailOtpVerifyResult {
+  ok: boolean;
+  desktopUrl?: string;
+  user?: unknown;
+  workspaceId?: string;
+  csrfToken?: string;
+  return?: string;
+}
+
+export interface WorkspaceSkill {
+  id: string;
+  workspaceId?: string;
+  ownerUserId?: string;
+  scope: "workspace" | "personal";
+  name: string;
+  description?: string;
+  source?: string;
+  content: string;
+  files?: Record<string, string>;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalSkillCandidate {
+  name: string;
+  description?: string;
+  source: "claude-code" | "codex" | "agents" | (string & {});
+  path?: string;
+  content: string;
+  files?: Record<string, string>;
+}
+
+export interface LocalMCPCandidate {
+  name: string;
+  source: string;
+  transport: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+}
+
+export interface LocalDiscoveryResult {
+  desktopRequired: boolean;
+  skills: LocalSkillCandidate[];
+  mcpServers: LocalMCPCandidate[];
+}
+
+export interface DesktopEnrollInput {
+  name?: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  fingerprint: string;
+}
+
+export interface DesktopEnrollResult {
+  nodeId: string;
+  nodeToken: string;
+  wsUrl: string;
+  workspaceId: string;
+}
+
+export interface LocalAuthProbeResult {
+  magpie: {
+    reachable: boolean;
+    url?: string;
+    modelCount?: number;
+  };
+  claudeCode: {
+    login: "subscription" | "api-key" | "signed-out" | "missing" | "unknown";
+    plan?: string | null;
+  };
+  codex: {
+    login: "subscription" | "api-key" | "signed-out" | "missing" | "unknown";
+    plan?: string | null;
+  };
 }

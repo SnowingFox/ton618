@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // W14: the platform GitHub App (manifest registration, installations) and GitHub sign-in.
@@ -259,25 +260,42 @@ func (s *Server) handleMyGitHubInstallations(w http.ResponseWriter, r *http.Requ
 // --- sign-in ---
 
 type oauthState struct {
-	Verifier    string `json:"verifier"`
-	Return      string `json:"return"`
-	RedirectURI string `json:"redirectUri"`
+	Verifier     string `json:"verifier"`
+	Return       string `json:"return"`
+	RedirectURI  string `json:"redirectUri"`
+	DesktopNonce string `json:"desktopNonce,omitempty"`
+	Standalone   bool   `json:"standalone,omitempty"`
 }
 
 // AuthProviders is GET /api/auth/providers (public): what the sign-in page can offer.
 type AuthProviders struct {
-	GitHub     bool   `json:"github"`
-	AppSlug    string `json:"appSlug,omitempty"`
-	InstallURL string `json:"installUrl,omitempty"`
-	LocalMode  bool   `json:"localMode"`
+	GitHub        bool   `json:"github"`
+	Google        bool   `json:"google"`
+	Email         bool   `json:"email"`
+	EmailProvider string `json:"emailProvider,omitempty"`
+	StripeEnabled bool   `json:"stripeEnabled"`
+	AppSlug       string `json:"appSlug,omitempty"`
+	InstallURL    string `json:"installUrl,omitempty"`
+	LocalMode     bool   `json:"localMode"`
 }
 
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
-	out := AuthProviders{LocalMode: s.cfg.AuthMode != "jwt"}
+	out := AuthProviders{
+		LocalMode:     s.cfg.AuthMode != "jwt",
+		Google:        s.googleOAuth != nil && s.googleOAuth.Enabled(),
+		Email:         s.otpSvc != nil,
+		StripeEnabled: s.stripe != nil && s.stripe.Enabled(),
+	}
+	if s.mailer != nil {
+		out.EmailProvider = s.mailer.ProviderName()
+	}
 	if s.github != nil {
 		if info, err := s.github.App(r.Context()); err == nil {
 			out.GitHub, out.AppSlug, out.InstallURL = true, info.Slug, info.InstallURL
 		}
+	}
+	if !out.GitHub && s.standaloneGitHubEnabled() {
+		out.GitHub = true
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -304,29 +322,48 @@ func (s *Server) requestOrigin(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// GET /api/auth/github/login?return=/path → 302 to GitHub's authorize page.
+// GET /api/auth/github/login?return=/path[&desktop_nonce=...] → 302 to GitHub's authorize page.
 func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) {
-		return
-	}
 	ctx := r.Context()
 	state, verifier := githubapp.NewState(), githubapp.NewPKCEVerifier()
+	desktopNonce := strings.TrimSpace(r.URL.Query().Get("desktop_nonce"))
 	// The redirect_uri must match the callback URL registered in the manifest exactly. The Vite
-	// dev proxy rewrites Host (changeOrigin), so the app's stored base URL wins.
+	// dev proxy rewrites Host (changeOrigin), so the app's stored base URL wins when using the platform app.
 	redirectURI := s.requestOrigin(r) + githubapp.OAuthCallbackPath
-	if info, err := s.github.App(ctx); err == nil && info.BaseURL != "" {
-		redirectURI = info.BaseURL + githubapp.OAuthCallbackPath
-	}
-	authURL, err := s.github.AuthorizeURL(ctx, redirectURI, state, verifier)
-	if errors.Is(err, githubapp.ErrNotConfigured) {
-		writeError(w, http.StatusConflict, "not_configured", err.Error())
+	var authURL string
+	standalone := false
+	if s.github != nil {
+		if info, err := s.github.App(ctx); err == nil && info.BaseURL != "" {
+			redirectURI = info.BaseURL + githubapp.OAuthCallbackPath
+		}
+		var err error
+		authURL, err = s.github.AuthorizeURL(ctx, redirectURI, state, verifier)
+		if errors.Is(err, githubapp.ErrNotConfigured) {
+			if s.standaloneGitHubEnabled() {
+				standalone = true
+				authURL = s.standaloneGitHubAuthorizeURL(redirectURI, state, verifier)
+			} else {
+				writeError(w, http.StatusConflict, "not_configured", err.Error())
+				return
+			}
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+	} else if s.standaloneGitHubEnabled() {
+		standalone = true
+		authURL = s.standaloneGitHubAuthorizeURL(redirectURI, state, verifier)
+	} else {
+		writeError(w, http.StatusServiceUnavailable, "github_unavailable", "GitHub sign-in is not configured on this server")
 		return
 	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
-	}
-	raw, _ := json.Marshal(oauthState{Verifier: verifier, Return: safeReturn(r.URL.Query().Get("return")), RedirectURI: redirectURI})
+	raw, _ := json.Marshal(oauthState{
+		Verifier:     verifier,
+		Return:       safeReturn(r.URL.Query().Get("return")),
+		RedirectURI:  redirectURI,
+		DesktopNonce: desktopNonce,
+		Standalone:   standalone,
+	})
 	if err := s.kvValues().SetValue(ctx, kvOAuthPrefix+state, raw, oauthStateTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -363,7 +400,7 @@ func sanitizeErrorCode(raw string) string {
 
 // GET /api/auth/github/callback?code&state: exchange, admit, link the user, start a session.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || s.authSvc == nil {
+	if s.authSvc == nil || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "sign-in needs the auth service")
 		return
 	}
@@ -382,23 +419,39 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	_ = s.kvValues().DeleteValue(ctx, kvOAuthPrefix+state)
 	var st oauthState
 	_ = json.Unmarshal(raw, &st)
-	tok, err := s.github.ExchangeCode(ctx, code, st.RedirectURI, st.Verifier)
+	var tok githubapp.UserToken
+	if st.Standalone {
+		tok, err = s.standaloneGitHubExchange(ctx, code, st.RedirectURI, st.Verifier)
+	} else if s.github != nil {
+		tok, err = s.github.ExchangeCode(ctx, code, st.RedirectURI, st.Verifier)
+	} else {
+		err = errors.New("github oauth unavailable")
+	}
 	if err != nil {
-		s.github.Audit(s.workspaceID, "anonymous", "", "auth.github_login", "error", map[string]any{"error": err.Error()})
+		if s.github != nil {
+			s.github.Audit(s.workspaceID, "anonymous", "", "auth.github_login", "error", map[string]any{"error": err.Error()})
+		}
 		loginFailed(w, r, "exchange_failed")
 		return
 	}
-	gu, err := s.github.FetchUser(ctx, tok.AccessToken)
+	var gu githubapp.GitHubUser
+	if s.github != nil {
+		gu, err = s.github.FetchUser(ctx, tok.AccessToken)
+		if err == nil && gu.Email == "" {
+			gu.Email = s.github.PrimaryEmail(ctx, tok.AccessToken)
+		}
+	} else {
+		gu, err = fetchGitHubUserDirect(ctx, tok.AccessToken)
+	}
 	if err != nil {
 		loginFailed(w, r, "github_user_failed")
 		return
 	}
-	if gu.Email == "" {
-		gu.Email = s.github.PrimaryEmail(ctx, tok.AccessToken)
-	}
 	user, err := s.admitGitHubUser(ctx, gu, tok.AccessToken)
 	if errors.Is(err, errNotInvited) {
-		s.github.Audit(s.workspaceID, "github", gu.Login, "auth.github_login", "denied", map[string]any{"login": gu.Login, "reason": "not invited"})
+		if s.github != nil {
+			s.github.Audit(s.workspaceID, "github", gu.Login, "auth.github_login", "denied", map[string]any{"login": gu.Login, "reason": "not invited"})
+		}
 		loginFailed(w, r, "not_invited")
 		return
 	}
@@ -406,53 +459,129 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		loginFailed(w, r, "link_failed")
 		return
 	}
-	if err := s.github.SaveUserToken(ctx, user.WorkspaceID, user.UserID, gu, tok); err != nil {
-		loginFailed(w, r, "token_store_failed")
+	if s.github != nil && !st.Standalone {
+		if err := s.github.SaveUserToken(ctx, user.WorkspaceID, user.UserID, gu, tok); err != nil {
+			loginFailed(w, r, "token_store_failed")
+			return
+		}
+	}
+	if st.DesktopNonce != "" {
+		deepLink, err := s.mintDesktopAuthRedirect(ctx, user.UserID, user.WorkspaceID, st.DesktopNonce)
+		if err != nil {
+			loginFailed(w, r, "session_failed")
+			return
+		}
+		http.Redirect(w, r, deepLink, http.StatusFound)
 		return
 	}
-	cookie, exp, err := s.authSvc.CreateSession(ctx, user.WorkspaceID, user.UserID, r.UserAgent())
+	cookie, _, exp, err := s.authSvc.CreateSessionWithKind(ctx, user.WorkspaceID, user.UserID, r.UserAgent(), "web")
 	if err != nil {
 		loginFailed(w, r, "session_failed")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: cookie, Path: "/", Expires: exp, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(st.RedirectURI, "https://")})
-	s.github.Audit(user.WorkspaceID, "user", user.UserID, "auth.github_login", "allowed", map[string]any{"login": gu.Login, "role": user.Role})
-	// Installations are polled (no webhooks locally): refresh what this user can see.
-	go func(ws, uid string) {
-		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_, _ = s.github.UserInstallations(c, ws, uid)
-	}(user.WorkspaceID, user.UserID)
+	if s.github != nil {
+		s.github.Audit(user.WorkspaceID, "user", user.UserID, "auth.github_login", "allowed", map[string]any{"login": gu.Login, "role": user.Role})
+		if !st.Standalone {
+			// Installations are polled (no webhooks locally): refresh what this user can see.
+			go func(ws, uid string) {
+				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_, _ = s.github.UserInstallations(c, ws, uid)
+			}(user.WorkspaceID, user.UserID)
+		}
+	}
 	http.Redirect(w, r, st.Return, http.StatusFound)
+}
+
+func fetchGitHubUserDirect(ctx context.Context, accessToken string) (githubapp.GitHubUser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user", nil)
+	if err != nil {
+		return githubapp.GitHubUser{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return githubapp.GitHubUser{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return githubapp.GitHubUser{}, errors.New("github user fetch failed")
+	}
+	var gu githubapp.GitHubUser
+	if err := json.NewDecoder(resp.Body).Decode(&gu); err != nil {
+		return githubapp.GitHubUser{}, err
+	}
+	return gu, nil
 }
 
 var errNotInvited = errors.New("not invited")
 
-// admitGitHubUser applies the access policy and links or creates the ton618 user:
-//   - an already linked GitHub account signs in as its user;
-//   - TON618_GITHUB_ALLOWED (logins and org:<name>) admits others as members;
-//   - with no allowlist, only the first GitHub user is admitted: they become the workspace
-//     owner, linked to the local owner (local-owner).
+// admitGitHubUser applies the access policy and links or provisions the ton618 user:
+//   - an already linked GitHub account signs in as its user (active/default workspace);
+//   - when TON618_GITHUB_ALLOWED is set, only listed logins/orgs are admitted;
+//   - in multi-tenant jwt mode with no allowlist, new GitHub users self-signup into their own
+//     personal workspace (or unify with an existing verified email account);
+//   - in local mode with no allowlist, the first GitHub sign-in claims local-owner.
 func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string) (db.GitHubUserRow, error) {
-	ws := s.workspaceID
 	if u, err := s.db.GetUserByGitHubID(ctx, gu.ID); err == nil {
-		return s.db.LinkUserGitHub(ctx, u.UserID, gu.ID, gu.Login, gu.Name, "", gu.AvatarURL)
+		linked, err := s.db.LinkUserGitHub(ctx, u.UserID, gu.ID, gu.Login, gu.Name, "", gu.AvatarURL)
+		if err != nil {
+			return db.GitHubUserRow{}, err
+		}
+		if full, err := s.db.GetUser(ctx, linked.UserID); err == nil {
+			linked.WorkspaceID = s.resolveActiveWorkspaceForUser(ctx, full)
+		}
+		return linked, nil
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return db.GitHubUserRow{}, err
 	}
-	n, err := s.db.CountGitHubUsers(ctx, ws)
+
+	// Respect explicit TON618_GITHUB_ALLOWED allowlist whenever configured.
+	hasAllowlist := strings.TrimSpace(s.cfg.GitHubAllowed) != ""
+	if hasAllowlist && !s.githubAllowed(ctx, gu.Login, token, false) {
+		return db.GitHubUserRow{}, errNotInvited
+	}
+
+	// Local mode without allowlist: first GitHub sign-in claims local-owner.
+	if s.cfg.AuthMode != "jwt" {
+		ws := s.workspaceID
+		n, err := s.db.CountGitHubUsers(ctx, ws)
+		if err != nil {
+			return db.GitHubUserRow{}, err
+		}
+		if n == 0 {
+			return s.db.LinkUserGitHub(ctx, s.userID, gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
+		}
+		if !hasAllowlist {
+			return db.GitHubUserRow{}, errNotInvited
+		}
+		created, err := s.db.CreateGitHubUser(ctx, ws, string(auth.RoleMember), gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
+		if err == nil {
+			_ = s.db.AddWorkspaceMember(ctx, ws, created.UserID, string(auth.RoleMember))
+		}
+		return created, err
+	}
+
+	// Multi-tenant jwt mode: provision a dedicated personal workspace (or unify by verified email).
+	ghID := gu.ID
+	u, activeWS, err := s.findOrProvisionUserByIdentity(ctx, "github", strconv.FormatInt(gu.ID, 10), gu.Email, gu.Name, gu.AvatarURL, gu.Email != "", &ghID, gu.Login)
 	if err != nil {
 		return db.GitHubUserRow{}, err
 	}
-	if n == 0 && s.githubAllowed(ctx, gu.Login, token, true) {
-		// The first sign-in claims the local owner.
-		return s.db.LinkUserGitHub(ctx, s.userID, gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
-	}
-	if !s.githubAllowed(ctx, gu.Login, token, false) {
-		return db.GitHubUserRow{}, errNotInvited
-	}
-	return s.db.CreateGitHubUser(ctx, ws, string(auth.RoleMember), gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
+	return db.GitHubUserRow{
+		UserID:      u.ID,
+		WorkspaceID: activeWS,
+		Role:        string(auth.RoleOwner),
+		Name:        u.Name,
+		Email:       u.Email,
+		AvatarURL:   u.AvatarURL,
+		GitHubID:    gu.ID,
+		GitHubLogin: gu.Login,
+	}, nil
 }
 
 // githubAllowed checks TON618_GITHUB_ALLOWED. An empty list allows only the first user.
@@ -492,24 +621,51 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// AuthMe is GET /api/auth/me: the caller with their GitHub link.
+// AuthMe is GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations.
 type AuthMe struct {
 	WhoAmI
-	Name        string `json:"name,omitempty"`
-	Email       string `json:"email,omitempty"`
-	AvatarURL   string `json:"avatarUrl,omitempty"`
-	GitHubLogin string `json:"githubLogin,omitempty"`
-	GitHubID    int64  `json:"githubId,omitempty"`
-	SignedIn    bool   `json:"signedIn"` // a GitHub session (not the local owner fallback)
+	Name                    string               `json:"name,omitempty"`
+	Email                   string               `json:"email,omitempty"`
+	AvatarURL               string               `json:"avatarUrl,omitempty"`
+	GitHubLogin             string               `json:"githubLogin,omitempty"`
+	GitHubID                int64                `json:"githubId,omitempty"`
+	SignedIn                bool                 `json:"signedIn"` // an authenticated user session (not local owner fallback)
+	OnboardedAt             string               `json:"onboardedAt,omitempty"`
+	CSRFToken               string               `json:"csrfToken,omitempty"`
+	ActiveWorkspaceID       string               `json:"activeWorkspaceId,omitempty"`
+	Workspaces              []protocol.Workspace `json:"workspaces,omitempty"`
+	PendingInvitationsCount int                  `json:"pendingInvitationsCount"`
+	Identities              []string             `json:"identities,omitempty"`
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	out := AuthMe{WhoAmI: WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
-		SignedIn: p.Kind == auth.PrincipalUser && p.APIKeyID == "" && auth.SessionToken(r) != ""}
+	out := AuthMe{
+		WhoAmI:            WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
+		SignedIn:          p.Kind == auth.PrincipalUser && p.APIKeyID == "",
+		ActiveWorkspaceID: p.WorkspaceID,
+	}
+	if p.SessionSID != "" && s.authSvc != nil {
+		out.CSRFToken = s.authSvc.CSRFTokenForSession(p.SessionSID)
+	}
 	if p.UserID != "" && s.db != nil {
-		if u, err := s.db.GetGitHubUser(r.Context(), p.UserID); err == nil {
-			out.Name, out.Email, out.AvatarURL, out.GitHubLogin, out.GitHubID = u.Name, u.Email, u.AvatarURL, u.GitHubLogin, u.GitHubID
+		ctx := r.Context()
+		if u, err := s.db.GetUser(ctx, p.UserID); err == nil {
+			out.Name, out.Email, out.AvatarURL, out.OnboardedAt = u.Name, u.Email, u.AvatarURL, u.OnboardedAt
+			if invs, err := s.db.ListPendingInvitationsForEmail(ctx, u.Email); err == nil {
+				out.PendingInvitationsCount = len(invs)
+			}
+		}
+		if gu, err := s.db.GetGitHubUser(ctx, p.UserID); err == nil {
+			out.GitHubLogin, out.GitHubID = gu.GitHubLogin, gu.GitHubID
+		}
+		if wsList, err := s.db.ListUserWorkspaces(ctx, p.UserID); err == nil {
+			out.Workspaces = wsList
+		}
+		if idents, err := s.db.ListUserIdentities(ctx, p.UserID); err == nil {
+			for _, id := range idents {
+				out.Identities = append(out.Identities, id.Provider)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -202,13 +202,6 @@ func main() {
 
 	serverBaseURL := resolveServerBaseURL(cfg.Addr)
 
-	gatewayRelay := gateway.NewRelay(gateway.Config{
-		NodeHub:      nodeHub,
-		Aggregator:   aggregator,
-		MagpieURL:    cfg.MagpieURL,
-		RelayBaseURL: serverBaseURL + "/gateway",
-	})
-
 	jobManager := jobs.NewManager(jobs.Dependencies{
 		Store:       store,
 		Nodes:       nodeHub,
@@ -262,10 +255,11 @@ func main() {
 	awakeStates := []string{string(machines.StateProvisioning), string(machines.StateBooting), string(machines.StateReady),
 		string(machines.StateCheckpointing), string(machines.StateStopping), string(machines.StateWaking)}
 	billingLedger := billing.NewLedger(store, billing.Options{
-		Sizes:       billingSizes,
-		AwakeMemory: billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
-		Broadcast:   realtimeHub.BroadcastWorkspaceEvent,
-		Telemetry:   w5Telemetry,
+		Sizes:            billingSizes,
+		AwakeMemory:      billing.AwakeMemoryFromDB(store, billingSizes, awakeStates),
+		Broadcast:        realtimeHub.BroadcastWorkspaceEvent,
+		Telemetry:        w5Telemetry,
+		StripeConfigured: cfg.Stripe.Enabled(),
 	})
 	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
 		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
@@ -298,6 +292,31 @@ func main() {
 	defer kvStore.Close()
 	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
+
+	gatewayRelay := gateway.NewRelay(gateway.Config{
+		NodeHub:      nodeHub,
+		Aggregator:   aggregator,
+		MagpieURL:    cfg.MagpieURL,
+		RelayBaseURL: serverBaseURL + "/gateway",
+		Auth:         authSvc,
+		LocalMode:    cfg.AuthMode != "jwt",
+		NodeOwnerLookup: func(nodeID string) (gateway.NodeOwnerInfo, bool) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			n, err := store.GetNode(ctx, nodeID)
+			if err != nil {
+				return gateway.NodeOwnerInfo{}, false
+			}
+			return gateway.NodeOwnerInfo{
+				WorkspaceID: n.WorkspaceID,
+				OwnerUserID: n.OwnerUserID,
+				Access:      n.Access,
+				Embedded:    n.Embedded,
+			}, true
+		},
+	})
+
+	var coordinatorRef *turn.Coordinator
 	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
 	modelGateway := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		UpstreamURL: officialUpstreamURL,
@@ -307,6 +326,29 @@ func main() {
 		Billing:     billingLedger,
 		Telemetry:   telemetryRT.Sink,
 		Relay:       gatewayRelay,
+		LocalMode:   cfg.AuthMode != "jwt",
+		OnTurnAdmissionDenied: func(threadID, turnID, code, message string) {
+			if coordinatorRef != nil {
+				coordinatorRef.RecordGatewayError(threadID, turnID, code, message)
+			}
+		},
+		RouteResolverForUser: func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (gateway.RouteTarget, error) {
+			if apiServer == nil {
+				return gateway.RouteTarget{}, errors.New("server is starting")
+			}
+			info := apiServer.ResolveModelRouteForUser(ctx, workspaceID, userID, routeID, modelKey)
+			tgt := gateway.RouteTarget{
+				Kind: info.RouteKind, BaseURL: info.Meta.BaseURL, APIKey: info.Meta.APIKey,
+				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI,
+			}
+			if info.RouteKind == protocol.RouteKindBYOK && info.Meta.RouteID != "" {
+				if pcfg, err := store.GetProviderConfig(ctx, info.Meta.RouteID); err == nil {
+					tgt.OwnerUserID = pcfg.OwnerUserID
+					tgt.Scope = pcfg.Scope
+				}
+			}
+			return tgt, nil
+		},
 		Routes: func(ctx context.Context, workspaceID, routeID, modelKey string) (gateway.RouteTarget, error) {
 			if apiServer == nil {
 				return gateway.RouteTarget{}, errors.New("server is starting")
@@ -408,6 +450,7 @@ func main() {
 	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
+	coordinatorRef = coordinator
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4

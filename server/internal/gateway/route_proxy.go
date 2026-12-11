@@ -37,7 +37,7 @@ func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusForbidden, "forbidden", "this turn token is for another route")
 		return
 	}
-	if g.routes == nil {
+	if g.routesForUser == nil && g.routes == nil {
 		writeGatewayError(w, http.StatusServiceUnavailable, "route_unavailable", "model routes are not configured")
 		return
 	}
@@ -49,9 +49,13 @@ func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tgt, err := g.resolveRoute(r.Context(), p.WorkspaceID, routeID, info.Model)
+	tgt, err := g.resolveRoute(r.Context(), p.WorkspaceID, p.UserID, routeID, info.Model)
 	if err != nil {
 		writeGatewayError(w, http.StatusBadGateway, "route_unavailable", err.Error())
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(tgt.Scope), "personal") && strings.TrimSpace(tgt.OwnerUserID) != "" && strings.TrimSpace(p.UserID) != strings.TrimSpace(tgt.OwnerUserID) {
+		writeGatewayError(w, http.StatusForbidden, "forbidden", "personal model route belongs to another user")
 		return
 	}
 	c := call{
@@ -66,7 +70,9 @@ func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 			key = "magpie"
 		}
 		c.setAuth = func(h http.Header) { h.Set("Authorization", "Bearer "+key) }
+		c.ownerUserID = p.UserID
 		c.relayFallback = true
+		c.forceRelayOnly = !g.localMode
 		if c.baseURL == "" && g.relay == nil {
 			writeGatewayError(w, http.StatusBadGateway, "route_unavailable", "the Magpie route has no reachable gateway")
 			return
@@ -117,16 +123,24 @@ func anthropicStyle(t RouteTarget) bool {
 	return strings.EqualFold(t.Provider, "anthropic") || strings.EqualFold(t.WireAPI, "anthropic_messages")
 }
 
-// resolveRoute resolves (and briefly caches) a workspace's route.
-func (g *ModelGateway) resolveRoute(ctx context.Context, workspaceID, routeID, model string) (RouteTarget, error) {
-	key := workspaceID + "|" + routeID
+// resolveRoute resolves (and briefly caches) a workspace/user's route.
+func (g *ModelGateway) resolveRoute(ctx context.Context, workspaceID, userID, routeID, model string) (RouteTarget, error) {
+	key := workspaceID + "|" + userID + "|" + routeID
 	g.routeMu.Lock()
 	if c, ok := g.routeCache[key]; ok && g.now().Sub(c.at) < routeCacheTTL {
 		g.routeMu.Unlock()
 		return c.target, nil
 	}
 	g.routeMu.Unlock()
-	tgt, err := g.routes(ctx, workspaceID, routeID, model)
+	var (
+		tgt RouteTarget
+		err error
+	)
+	if g.routesForUser != nil {
+		tgt, err = g.routesForUser(ctx, workspaceID, userID, routeID, model)
+	} else {
+		tgt, err = g.routes(ctx, workspaceID, routeID, model)
+	}
 	if err != nil {
 		return RouteTarget{}, err
 	}

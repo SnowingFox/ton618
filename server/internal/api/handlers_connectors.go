@@ -189,7 +189,7 @@ func (s *Server) reloadConnector(id string) {
 }
 
 func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
-	list, err := s.db.ListConnectors(r.Context(), s.workspaceID)
+	list, err := s.db.ListConnectors(r.Context(), s.callerWorkspaceID(r))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -203,8 +203,8 @@ func (s *Server) handleListConnectors(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetConnector(w http.ResponseWriter, r *http.Request) {
 	c, err := s.db.GetConnector(r.Context(), chi.URLParam(r, "id"))
-	if err != nil {
-		handleDBError(w, err, "connector not found")
+	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, c.Masked())
@@ -216,7 +216,7 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	c := protocol.Connector{Kind: in.Kind, WorkspaceID: s.workspaceID, Enabled: true}
+	c := protocol.Connector{Kind: in.Kind, WorkspaceID: s.callerWorkspaceID(r), Enabled: true}
 	// GitHub: default allowed logins to the server's own `gh` account.
 	if c.Kind == protocol.ConnectorKindGitHub && s.connectors != nil &&
 		(in.GitHub == nil || in.GitHub.AllowedLogins == nil || len(trimList(*in.GitHub.AllowedLogins)) == 0) {
@@ -247,8 +247,8 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	cur, err := s.db.GetConnector(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "connector not found")
+	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
 	var in connectorInput
@@ -282,6 +282,11 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteConnector(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	cur, err := s.db.GetConnector(r.Context(), id)
+	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+		return
+	}
 	if err := s.db.DeleteConnector(r.Context(), id); err != nil {
 		handleDBError(w, err, "connector not found")
 		return
@@ -295,9 +300,15 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
 		return
 	}
+	id := chi.URLParam(r, "id")
+	cur, err := s.db.GetConnector(r.Context(), id)
+	if err != nil || cur.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "connector not found")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	res, err := s.connectors.Test(ctx, chi.URLParam(r, "id"))
+	res, err := s.connectors.Test(ctx, id)
 	if err != nil {
 		handleDBError(w, err, "connector not found")
 		return
@@ -309,7 +320,7 @@ func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
 	list, err := s.db.ListExternalConversations(r.Context(), db.ExternalConversationFilter{
-		WorkspaceID: s.workspaceID,
+		WorkspaceID: s.callerWorkspaceID(r),
 		ConnectorID: strings.TrimSpace(q.Get("connectorId")),
 		BotID:       strings.TrimSpace(q.Get("botId")),
 		Limit:       limit,

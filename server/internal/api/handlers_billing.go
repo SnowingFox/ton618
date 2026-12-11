@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,7 +10,15 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
+	"github.com/SnowingFox/ton618/server/internal/db"
 )
+
+func readLimitedBody(r *http.Request, limit int64) ([]byte, error) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(r.Body, limit))
+}
 
 // requestWorkspaceID is the workspace a billing/grants request acts on: the principal's, or
 // the server's default workspace when the caller carries none (local mode).
@@ -215,4 +224,206 @@ func (s *Server) handleChangeBillingPlan(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, acct)
+}
+
+// PATCH /api/billing/policy { outOfCreditsPolicy?, creditsFallback? } (workspace admin)
+func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Request) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+		return
+	}
+	var in struct {
+		OutOfCreditsPolicy string `json:"outOfCreditsPolicy"`
+		CreditsFallback    string `json:"creditsFallback"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
+		return
+	}
+	wsID := s.requestWorkspaceID(r)
+	kind, id := s.requestActor(r)
+	if p := strings.TrimSpace(in.OutOfCreditsPolicy); p != "" {
+		if _, err := s.ledger.SetOutOfCreditsPolicy(r.Context(), wsID, p, billing.Actor{Kind: kind, ID: id}); err != nil {
+			writeBillingError(w, err)
+			return
+		}
+	}
+	if fb := strings.TrimSpace(in.CreditsFallback); fb != "" && s.db != nil {
+		if fb != "ask_before_credits" && fb != "auto_credits" && fb != "block" {
+			writeError(w, http.StatusBadRequest, "validation_error", "creditsFallback must be ask_before_credits, auto_credits, or block")
+			return
+		}
+		_, _ = s.db.UpdateWorkspace(r.Context(), wsID, db.WorkspacePatch{CreditsFallback: &fb})
+	}
+	acct, err := s.ledger.GetAccount(r.Context(), wsID)
+	if err != nil {
+		writeBillingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, acct)
+}
+
+// POST /api/billing/checkout/credits { amountMicros, returnUrl? }
+// Uses Stripe Checkout when STRIPE_SECRET_KEY is configured; otherwise falls back to instant dev top-up.
+func (s *Server) handleBillingCheckoutCredits(w http.ResponseWriter, r *http.Request) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+		return
+	}
+	var in struct {
+		AmountMicros int64  `json:"amountMicros"`
+		ReturnURL    string `json:"returnUrl"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
+		return
+	}
+	if in.AmountMicros < 5*billing.MicrosPerUSD {
+		writeError(w, http.StatusBadRequest, "validation_error", "minimum credit purchase is $5")
+		return
+	}
+	wsID := s.requestWorkspaceID(r)
+	if s.stripe != nil && s.stripe.Enabled() {
+		origin := s.requestOrigin(r)
+		ret := safeReturn(in.ReturnURL)
+		if ret == "/" {
+			ret = "/settings/billing"
+		}
+		var custID, custEmail string
+		if s.db != nil {
+			if rawAcct, err := s.db.GetBillingAccount(r.Context(), wsID); err == nil {
+				custID = rawAcct.StripeCustomerID
+			}
+			if uid := s.callerUserID(r); uid != "" {
+				if u, err := s.db.GetUser(r.Context(), uid); err == nil {
+					custEmail = u.Email
+				}
+			}
+		}
+		checkoutURL, err := s.stripe.CreateCreditsCheckout(
+			r.Context(), wsID, custID, custEmail, in.AmountMicros,
+			origin+ret+"?billing=success", origin+ret+"?billing=cancelled",
+		)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mode": "stripe", "checkoutUrl": checkoutURL})
+		return
+	}
+	kind, id := s.requestActor(r)
+	acct, err := s.ledger.TopUp(r.Context(), wsID, in.AmountMicros, "Credits top-up", billing.Actor{Kind: kind, ID: id}, strings.TrimSpace(r.Header.Get("Idempotency-Key")))
+	if err != nil {
+		writeBillingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": "instant", "account": acct})
+}
+
+// POST /api/billing/checkout/plan { planId, interval?, returnUrl? }
+func (s *Server) handleBillingCheckoutPlan(w http.ResponseWriter, r *http.Request) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+		return
+	}
+	var in struct {
+		PlanID    string `json:"planId"`
+		Interval  string `json:"interval"`
+		ReturnURL string `json:"returnUrl"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
+		return
+	}
+	planID := strings.TrimSpace(in.PlanID)
+	if planID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "planId is required")
+		return
+	}
+	interval := "monthly"
+	if strings.EqualFold(strings.TrimSpace(in.Interval), "annual") {
+		interval = "annual"
+	}
+	wsID := s.requestWorkspaceID(r)
+	if s.stripe != nil && s.stripe.Enabled() && planID != billing.PlanFree {
+		origin := s.requestOrigin(r)
+		ret := safeReturn(in.ReturnURL)
+		if ret == "/" {
+			ret = "/settings/billing"
+		}
+		var custID, custEmail string
+		if s.db != nil {
+			if rawAcct, err := s.db.GetBillingAccount(r.Context(), wsID); err == nil {
+				custID = rawAcct.StripeCustomerID
+			}
+			if uid := s.callerUserID(r); uid != "" {
+				if u, err := s.db.GetUser(r.Context(), uid); err == nil {
+					custEmail = u.Email
+				}
+			}
+		}
+		checkoutURL, err := s.stripe.CreatePlanCheckout(
+			r.Context(), wsID, custID, custEmail, planID, interval,
+			origin+ret+"?billing=success", origin+ret+"?billing=cancelled",
+		)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mode": "stripe", "checkoutUrl": checkoutURL})
+		return
+	}
+	kind, id := s.requestActor(r)
+	acct, err := s.ledger.ChangePlan(r.Context(), wsID, planID, billing.Actor{Kind: kind, ID: id})
+	if err != nil {
+		writeBillingError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mode": "instant", "account": acct})
+}
+
+// POST /api/billing/portal { returnUrl? }
+func (s *Server) handleBillingPortal(w http.ResponseWriter, r *http.Request) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+		return
+	}
+	if s.stripe == nil || !s.stripe.Enabled() || s.db == nil {
+		writeError(w, http.StatusConflict, "stripe_not_configured", "Stripe billing portal is not configured on this server")
+		return
+	}
+	var in struct {
+		ReturnURL string `json:"returnUrl"`
+	}
+	_ = decodeJSON(r, &in)
+	wsID := s.requestWorkspaceID(r)
+	rawAcct, err := s.db.GetBillingAccount(r.Context(), wsID)
+	if err != nil || rawAcct.StripeCustomerID == "" {
+		writeError(w, http.StatusConflict, "no_stripe_customer", "no Stripe billing profile exists for this workspace yet")
+		return
+	}
+	ret := safeReturn(in.ReturnURL)
+	if ret == "/" {
+		ret = "/settings/billing"
+	}
+	portalURL, err := s.stripe.CreatePortalSession(r.Context(), rawAcct.StripeCustomerID, s.requestOrigin(r)+ret)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"portalUrl": portalURL})
+}
+
+// POST /api/webhooks/stripe (public; verified with Stripe-Signature HMAC-SHA256)
+func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.stripe == nil || !s.stripe.Enabled() || s.ledger == nil {
+		writeError(w, http.StatusServiceUnavailable, "stripe_unavailable", "Stripe webhooks are not configured")
+		return
+	}
+	payload, err := readLimitedBody(r, 1<<20)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", err.Error())
+		return
+	}
+	if err := s.stripe.HandleWebhook(r.Context(), s.ledger, payload, r.Header.Get("Stripe-Signature")); err != nil {
+		writeError(w, http.StatusBadRequest, "webhook_rejected", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"received": true})
 }

@@ -234,7 +234,12 @@ func (s *Server) broadcastPairing(p db.DevicePairing) {
 		return
 	}
 	cp := p
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: "device.pairing", Pairing: &cp, Status: p.Status})
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		WorkspaceID: p.WorkspaceID,
+		Type:        "device.pairing",
+		Pairing:     &cp,
+		Status:      p.Status,
+	})
 }
 
 func (s *Server) approveURL(r *http.Request, code string) string {
@@ -269,6 +274,10 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	kind, ok := normalizePairKind(in.Kind)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "validation_error", "kind must be device or pool")
+		return
+	}
+	if s.db == nil {
+		writeError(w, http.StatusServiceUnavailable, "db_unavailable", "database unavailable")
 		return
 	}
 	ctx := r.Context()
@@ -393,13 +402,13 @@ func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, er
 	return s.auth.IssueNodeToken(ctx, p.WorkspaceID, p.NodeID, p.Kind, "", 0, 0)
 }
 
-// findPairing resolves a pairing by id or by code.
-func (s *Server) findPairing(ctx context.Context, idOrCode string) (db.DevicePairing, error) {
+// findPairing resolves a pairing by id or by code within workspaceID.
+func (s *Server) findPairing(ctx context.Context, workspaceID, idOrCode string) (db.DevicePairing, error) {
 	idOrCode = strings.TrimSpace(idOrCode)
 	if _, err := uuid.Parse(idOrCode); err == nil {
 		return s.db.GetDevicePairing(ctx, idOrCode)
 	}
-	return s.db.GetDevicePairingByCode(ctx, s.workspaceID, idOrCode)
+	return s.db.GetDevicePairingByCode(ctx, workspaceID, idOrCode)
 }
 
 // GET /api/devices/pairings → pending pairings
@@ -412,7 +421,7 @@ func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 	for _, p := range expired {
 		s.broadcastPairing(p)
 	}
-	list, err := s.db.ListPendingDevicePairings(r.Context(), s.workspaceID, now)
+	list, err := s.db.ListPendingDevicePairings(r.Context(), s.callerWorkspaceID(r), now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -451,10 +460,16 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	p, err := s.findPairing(ctx, chi.URLParam(r, "id"))
+	wsID := s.callerWorkspaceID(r)
+	p, err := s.findPairing(ctx, wsID, chi.URLParam(r, "id"))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
+	}
+	// Approve into the approving user's workspace (pair/start is unauthenticated so it starts in default workspace).
+	targetWS := wsID
+	if targetWS == "" {
+		targetWS = p.WorkspaceID
 	}
 	if p.Kind == "pool" && access != deviceAccessShared {
 		// Pool hosts run everyone's machines.
@@ -475,7 +490,7 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	token, err := s.auth.IssueNodeToken(ctx, p.WorkspaceID, nodeID, p.Kind, "", 0, 0)
+	token, err := s.auth.IssueNodeToken(ctx, targetWS, nodeID, p.Kind, "", 0, 0)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "token_issue_failed", err.Error())
 		return
@@ -500,7 +515,7 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	device, err := s.db.CreatePairedDevice(ctx, db.PairedDeviceRow{
 		NodeID:      nodeID,
-		WorkspaceID: decided.WorkspaceID,
+		WorkspaceID: targetWS,
 		Name:        name,
 		Hostname:    decided.Hostname,
 		OS:          decided.OS,
@@ -529,7 +544,7 @@ func (s *Server) handleRejectPairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	p, err := s.findPairing(ctx, chi.URLParam(r, "id"))
+	p, err := s.findPairing(ctx, s.callerWorkspaceID(r), chi.URLParam(r, "id"))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
@@ -601,7 +616,8 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	includeRevoked := r.URL.Query().Get("includeRevoked") == "true"
-	rows, err := s.db.ListPairedDevices(r.Context(), s.workspaceID, includeRevoked)
+	wsID := s.callerWorkspaceID(r)
+	rows, err := s.db.ListPairedDevices(r.Context(), wsID, includeRevoked)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -615,10 +631,74 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// POST /api/devices/enroll { name?, hostname, os, arch, fingerprint }
+// Authenticated Desktop auto-enrollment: idempotently registers a personal desktop node for the
+// signed-in user and mints a fresh ton_nt_ token so Desktop can immediately start its relay daemon.
+func (s *Server) handleEnrollDesktopDevice(w http.ResponseWriter, r *http.Request) {
+	caller, ok := s.requireUser(w, r)
+	if !ok || s.db == nil {
+		return
+	}
+	var in struct {
+		Name        string `json:"name"`
+		Hostname    string `json:"hostname"`
+		OS          string `json:"os"`
+		Arch        string `json:"arch"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	fp := clip(in.Fingerprint, 128)
+	if fp == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "fingerprint is required")
+		return
+	}
+	hostname := clip(in.Hostname, 255)
+	name := clip(in.Name, 255)
+	if name == "" {
+		name = hostname
+	}
+	if name == "" {
+		name = "Desktop"
+	}
+	wsID := s.callerWorkspaceID(r)
+	candidateID, err := newDeviceNodeID("device")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+	ctx := r.Context()
+	dev, err := s.db.EnrollDesktopDevice(ctx, wsID, caller.UserID, fp, candidateID, name, hostname, clip(in.OS, 64), clip(in.Arch, 64))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "enroll_failed", err.Error())
+		return
+	}
+	_ = s.auth.RevokeNodeTokens(ctx, dev.NodeID)
+	token, err := s.auth.IssueNodeToken(ctx, dev.WorkspaceID, dev.NodeID, "device", "", 0, 0)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "token_failed", err.Error())
+		return
+	}
+	wsURL := strings.Replace(strings.Replace(s.requestOrigin(r), "https://", "wss://", 1), "http://", "ws://", 1) + "/ws/nodes"
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nodeId":      dev.NodeID,
+		"nodeToken":   token,
+		"wsUrl":       wsURL,
+		"workspaceId": dev.WorkspaceID,
+		"device":      s.pairedDeviceJSON(dev),
+	})
+}
+
 func (s *Server) loadManagedDevice(w http.ResponseWriter, r *http.Request, caller auth.Principal) (db.PairedDeviceRow, bool) {
 	n, err := s.db.GetPairedDevice(r.Context(), strings.TrimSpace(chi.URLParam(r, "nodeId")))
 	if err != nil {
 		handleDBError(w, err, "device not found")
+		return db.PairedDeviceRow{}, false
+	}
+	if ws := s.callerWorkspaceID(r); ws != "" && n.WorkspaceID != ws {
+		writeError(w, http.StatusNotFound, "not_found", "device not found")
 		return db.PairedDeviceRow{}, false
 	}
 	if !canSeeDevice(caller, n) {

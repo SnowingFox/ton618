@@ -32,6 +32,8 @@ export type ProviderWireApi =
 export interface ProviderConfig {
   id: string;
   workspaceId?: string;
+  ownerUserId?: string;
+  scope?: "workspace" | "personal";
   name: string;
   kind: ProviderKind | string;
   routeKind: ModelRouteKind;
@@ -65,11 +67,12 @@ export interface DiscoveredProvider {
 
 export type MCPTransport = "stdio" | "http" | "sse" | "streamable_http";
 
-export type MCPServerScope = "workspace" | "project" | "user";
+export type MCPServerScope = "workspace" | "project" | "user" | "personal";
 
 export interface MCPServer {
   id: string;
   workspaceId?: string;
+  ownerUserId?: string;
   projectId?: string;
   name: string;
   transport: MCPTransport;
@@ -118,16 +121,24 @@ export interface Workspace {
   id: string;
   name: string;
   slug: string;
+  kind?: "personal" | "team";
+  defaultThreadVisibility?: "workspace" | "private";
+  allowPrivateThreads?: boolean;
+  creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
+  role?: "owner" | "admin" | "member";
   createdAt: string;
   updatedAt: string;
 }
 
 export interface User {
   id: string;
+  defaultWorkspaceId?: string;
   name: string;
   email?: string;
   avatarUrl?: string;
   role?: string;
+  onboardedAt?: string;
+  emailVerifiedAt?: string;
   createdAt?: string;
 }
 

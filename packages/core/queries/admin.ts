@@ -20,6 +20,8 @@ import type {
   BillingUsageQuery,
   CheckGrantInput,
   CheckGrantResult,
+  CheckoutCreditsInput,
+  CheckoutPlanInput,
   GatewayRequestsQuery,
   MachineMetricsRange,
 } from "../api/client";
@@ -43,7 +45,9 @@ import type {
 } from "../protocol/auth";
 import type {
   BillingAccount,
+  BillingCheckoutResult,
   BillingPlan,
+  BillingPolicyInput,
   BillingUsageReport,
   ChangePlanInput,
   LedgerEntry,
@@ -195,6 +199,55 @@ export function useChangePlan() {
   return useMutation<BillingAccount, Error, ChangePlanInput>({
     mutationFn: (input) => api.changePlan(input),
     onSuccess: setAccount,
+  });
+}
+
+export function useUpdateBillingPolicy() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const setAccount = useSetAccount();
+  return useMutation<BillingAccount, Error, BillingPolicyInput>({
+    mutationFn: (input) => api.updateBillingPolicy(input),
+    onSuccess: (account) => {
+      setAccount(account);
+      void queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+  });
+}
+
+export function useCheckoutCredits() {
+  const api = useApi();
+  const setAccount = useSetAccount();
+  return useMutation<BillingCheckoutResult, Error, CheckoutCreditsInput>({
+    mutationFn: (input) => api.checkoutCredits(input),
+    onSuccess: (result) => {
+      if (result.account) {
+        setAccount(result.account);
+      }
+    },
+  });
+}
+
+export function useCheckoutPlan() {
+  const api = useApi();
+  const setAccount = useSetAccount();
+  return useMutation<BillingCheckoutResult, Error, CheckoutPlanInput>({
+    mutationFn: (input) => api.checkoutPlan(input),
+    onSuccess: (result) => {
+      if (result.account) {
+        setAccount(result.account);
+      }
+    },
+  });
+}
+
+export function useCreateBillingPortal() {
+  const api = useApi();
+  return useMutation<{ portalUrl: string }, Error, string | void>({
+    mutationFn: (returnUrl) =>
+      api.createBillingPortal(typeof returnUrl === "string" ? returnUrl : undefined),
   });
 }
 

@@ -1,6 +1,13 @@
 import * as React from "react";
-import { useAuthMe } from "@ton618/core";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useAuthMe, useAuthProviders } from "@ton618/core";
+import { DotGridLoader, Ton618Mark } from "@ton618/ui";
+import {
+  DISMISSED_INVITES_STORAGE_KEY,
+  InvitationsPage,
+} from "../onboarding/invitations-page";
+import { OnboardingPage } from "../onboarding/onboarding-page";
+import { CliAuthPage } from "./cli-auth-page";
 import { SignInPage } from "./signin-page";
 
 /** True when an error is the server's 401 (no session on a remote server). */
@@ -10,24 +17,105 @@ export function isUnauthorized(error: unknown): boolean {
   return e.status === 401 || e.code === "unauthorized";
 }
 
+function hasDismissedInvitations(): boolean {
+  try {
+    return sessionStorage.getItem(DISMISSED_INVITES_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function AuthCheckSplash(): React.JSX.Element {
+  return (
+    <div className="flex min-h-dvh w-full flex-col items-center justify-center gap-4 bg-bg text-foreground">
+      <Ton618Mark size={32} className="text-foreground" />
+      <DotGridLoader size={14} label="Checking session" />
+    </div>
+  );
+}
+
 /**
- * Renders /signin bare (outside the app shell) and sends a signed-out browser there. Local
- * mode never 401s (the loopback caller is the local owner), so nothing changes locally.
+ * Renders bare full-screen auth/onboarding routes (/signin, /cli-auth, /invitations,
+ * /onboarding) outside the app shell and routes remote users through sign-in,
+ * pending invitations, and onboarding. Local mode never interrupts normal app usage.
  */
-export function AuthGate({ children }: { children: React.ReactNode }): React.JSX.Element {
+export function AuthGate({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
   const location = useLocation();
-  const onSignIn = location.pathname === "/signin";
-  const me = useAuthMe({ enabled: !onSignIn });
-  const signedOut = !onSignIn && isUnauthorized(me.error);
+  const navigate = useNavigate();
+
+  const pathname = location.pathname;
+  const onSignIn = pathname === "/signin";
+  const onCliAuth = pathname === "/cli-auth";
+  const onInvitations = pathname === "/invitations";
+  const onOnboarding = pathname === "/onboarding";
+  const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding;
+
+  const providers = useAuthProviders({
+    enabled: !onSignIn,
+    retry: false,
+  });
+  const me = useAuthMe({
+    enabled: !onSignIn,
+  });
+
+  const signedOut = !onSignIn && !me.isFetching && isUnauthorized(me.error);
+  const isRemoteMode = Boolean(providers.data && !providers.data.localMode);
+
+  const shouldRedirectToInvitations =
+    !onSignIn &&
+    !onProtectedBareRoute &&
+    isRemoteMode &&
+    Boolean(me.data) &&
+    (me.data?.pendingInvitationsCount ?? 0) > 0 &&
+    !hasDismissedInvitations();
+
+  const shouldRedirectToOnboarding =
+    !onSignIn &&
+    !onProtectedBareRoute &&
+    isRemoteMode &&
+    Boolean(me.data) &&
+    !shouldRedirectToInvitations &&
+    !me.data?.onboardedAt;
 
   React.useEffect(() => {
     if (signedOut) {
       const back = `${location.pathname}${location.search}`;
-      window.location.replace(`/signin?return=${encodeURIComponent(back)}`);
+      navigate(`/signin?return=${encodeURIComponent(back)}`, { replace: true });
+      return;
     }
-  }, [signedOut, location.pathname, location.search]);
+    if (shouldRedirectToInvitations) {
+      navigate("/invitations", { replace: true });
+      return;
+    }
+    if (shouldRedirectToOnboarding) {
+      navigate("/onboarding", { replace: true });
+    }
+  }, [
+    signedOut,
+    shouldRedirectToInvitations,
+    shouldRedirectToOnboarding,
+    location.pathname,
+    location.search,
+    navigate,
+  ]);
 
   if (onSignIn) return <SignInPage />;
   if (signedOut) return <SignInPage />;
+
+  if (onProtectedBareRoute) {
+    if (me.isLoading) return <AuthCheckSplash />;
+    if (onCliAuth) return <CliAuthPage />;
+    if (onInvitations) return <InvitationsPage />;
+    return <OnboardingPage />;
+  }
+
+  if (shouldRedirectToInvitations || shouldRedirectToOnboarding) {
+    return <AuthCheckSplash />;
+  }
+
   return <>{children}</>;
 }

@@ -48,13 +48,27 @@ func (d *DB) SeedLocalDefaults(ctx context.Context) error {
 		return fmt.Errorf("seed workspace: %w", err)
 	}
 
-	// 2. Local owner user
+	// 2. Local owner user + workspace membership + billing account
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO users (id, workspace_id, email, name, role, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, 'owner', $5, $5)
+		INSERT INTO users (id, workspace_id, default_workspace_id, email, name, role, onboarded_at, created_at, updated_at)
+		VALUES ($1, $2, $2, $3, $4, 'owner', $5, $5, $5)
 		ON CONFLICT (id) DO NOTHING
 	`, DefaultUserID, DefaultWorkspaceID, DefaultUserEmail, "Local Owner", now); err != nil {
 		return fmt.Errorf("seed local owner user: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO workspace_members (workspace_id, user_id, role, joined_at)
+		VALUES ($1, $2, 'owner', $3)
+		ON CONFLICT (workspace_id, user_id) DO NOTHING
+	`, DefaultWorkspaceID, DefaultUserID, now); err != nil {
+		return fmt.Errorf("seed local owner membership: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO billing_accounts (workspace_id, updated_at)
+		VALUES ($1, $2)
+		ON CONFLICT (workspace_id) DO NOTHING
+	`, DefaultWorkspaceID, now); err != nil {
+		return fmt.Errorf("seed default billing account: %w", err)
 	}
 
 	// 3. Default user preferences
@@ -75,18 +89,21 @@ func (d *DB) SeedLocalDefaults(ctx context.Context) error {
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO nodes (
 			id, workspace_id, name, hostname, os, arch, embedded,
+			kind, owner_user_id, access,
 			status, capabilities, last_seen_at, created_at, updated_at
 		)
-		VALUES ($1, $2, 'Local Machine', $3, $4, $5, TRUE, 'online', $6, $7, $7, $7)
+		VALUES ($1, $2, 'Local Machine', $3, $4, $5, TRUE, 'embedded', $8, 'personal', 'online', $6, $7, $7, $7)
 		ON CONFLICT (id) DO UPDATE SET
 			hostname = EXCLUDED.hostname,
 			os = EXCLUDED.os,
 			arch = EXCLUDED.arch,
 			embedded = TRUE,
+			kind = 'embedded',
+			owner_user_id = CASE WHEN nodes.owner_user_id = '' THEN EXCLUDED.owner_user_id ELSE nodes.owner_user_id END,
 			status = 'online',
 			last_seen_at = EXCLUDED.last_seen_at,
 			updated_at = EXCLUDED.updated_at
-	`, DefaultLocalNodeID, DefaultWorkspaceID, hostname, runtime.GOOS, runtime.GOARCH, capsJSON, now); err != nil {
+	`, DefaultLocalNodeID, DefaultWorkspaceID, hostname, runtime.GOOS, runtime.GOARCH, capsJSON, now, DefaultUserID); err != nil {
 		return fmt.Errorf("seed local node: %w", err)
 	}
 
