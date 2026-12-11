@@ -1,5 +1,12 @@
-import type { BackgroundTask, ChatBlock, SubagentMessage, TaskBlock } from "@ton618/core";
+import type {
+  BackgroundTask,
+  ChatBlock,
+  SubagentMessage,
+  TaskBlock,
+  ThreadStreamState,
+} from "@ton618/core";
 import {
+  describePeerToolCall,
   entryMatchesRef,
   getTaskFamily,
   isSubagentToolCall,
@@ -26,6 +33,94 @@ function blockTimeMs(block: ChatBlock): number | undefined {
     return parseTimeMs(block.startedAt) ?? parseTimeMs(block.createdAt);
   }
   return parseTimeMs(block.createdAt);
+}
+
+function extractResumedAgentId(output: unknown): string | undefined {
+  if (typeof output === "string") {
+    const trimmed = output.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as { resumedAgentId?: unknown };
+        if (typeof parsed.resumedAgentId === "string" && parsed.resumedAgentId.trim()) {
+          return parsed.resumedAgentId.trim();
+        }
+      } catch {
+        // fall through to regex
+      }
+    }
+    const match = /"resumedAgentId"\s*:\s*"([^"]+)"/.exec(trimmed);
+    return match?.[1]?.trim() || undefined;
+  }
+  if (output && typeof output === "object" && "resumedAgentId" in output) {
+    const val = (output as { resumedAgentId?: unknown }).resumedAgentId;
+    return typeof val === "string" && val.trim() ? val.trim() : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * All messages exchanged with a subagent: the harness's recorded `task.messages`
+ * plus every `SendMessage` tool call in the thread addressed to this subagent
+ * (by task id, call id, native agent id, or alias). Merging from the stream
+ * covers older turns written before the server recorded SendMessage on tasks,
+ * as well as follow-up prompts sent from later turns while viewing the original
+ * subagent tab.
+ */
+export function collectSubagentMessages(
+  entry: ThreadTaskEntry,
+  stream: ThreadStreamState | undefined,
+): SubagentMessage[] {
+  const base = entry.task.messages ?? [];
+  if (!stream) return [...base];
+
+  const out: SubagentMessage[] = [...base];
+  const seenIds = new Set(base.map((m) => m.id).filter(Boolean));
+  const baseIncomingTexts = new Set(
+    base
+      .filter((m) => m.direction === "to_subagent")
+      .map((m) => normalizeText(m.text))
+      .filter(Boolean),
+  );
+
+  const matchesEntry = (ref: string | undefined): boolean => {
+    if (!ref) return false;
+    const trimmed = ref.trim();
+    if (!trimmed) return false;
+    if (entryMatchesRef(entry, trimmed)) return true;
+    if (trimmed.length >= 6) {
+      if (entry.task.agentId?.startsWith(trimmed)) return true;
+      if (entry.task.taskId.startsWith(trimmed)) return true;
+    }
+    return false;
+  };
+
+  for (const id of stream.blockOrder) {
+    const block = stream.blocksById[id];
+    if (!block || block.kind !== "tool_call") continue;
+    const peer = describePeerToolCall(block);
+    if (!peer || peer.kind !== "send_message") continue;
+    const text = peer.message?.trim();
+    if (!text) continue;
+
+    const resumedId = extractResumedAgentId(block.output);
+    if (!matchesEntry(peer.targetRef) && !matchesEntry(resumedId)) continue;
+
+    const msgId = `send-${block.callId}`;
+    if (seenIds.has(msgId)) continue;
+    const norm = normalizeText(text);
+    // Avoid duplicating a message the server already stored under another id
+    if (norm && baseIncomingTexts.has(norm)) continue;
+
+    seenIds.add(msgId);
+    out.push({
+      id: msgId,
+      direction: "to_subagent",
+      kind: "send_message",
+      text,
+      ts: block.startedAt ?? block.createdAt,
+    });
+  }
+  return out;
 }
 
 /**
@@ -152,10 +247,13 @@ export function getSubagentPaneActions(
 ): SubagentPaneActions {
   if (opts.synthesized) return { canStop: false, canResume: false };
   if (opts.running) return { canStop: true, canResume: false };
-  // A failed subagent with a native agent id can be retried the same way
+  // A stopped, interrupted or failed Claude Code subagent with a native agent id can continue via SendMessage
+  const canContinueViaClaude =
+    Boolean(task.agentId) && (!task.harness || task.harness === "claude-code");
   const resumable =
     Boolean(task.resumable) ||
-    ((Boolean(task.interrupted) || task.status === "error") && Boolean(task.agentId));
+    ((Boolean(task.interrupted) || task.status === "stopped" || task.status === "error") &&
+      canContinueViaClaude);
   return { canStop: false, canResume: resumable && task.status !== "completed" };
 }
 
