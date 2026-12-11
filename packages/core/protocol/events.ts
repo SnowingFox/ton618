@@ -1,5 +1,6 @@
 import type { BackgroundJob } from "./fleet";
 import type { BrowserTab } from "./browser";
+import type { Issue } from "./issues";
 import type {
   ApprovalDecision,
   ApprovalStatus,
@@ -532,6 +533,13 @@ export type WorkspaceEvent =
       type: "browser.tabs";
       status?: "online" | "offline";
       tabs?: BrowserTab[];
+      ts?: string;
+    }
+  | {
+      /** An issue was created, updated, or deleted. */
+      type: "issue.created" | "issue.updated" | "issue.deleted";
+      issueId?: string;
+      issue?: Issue;
       ts?: string;
     };
 

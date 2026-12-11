@@ -12,7 +12,7 @@ describe("pr-refs", () => {
   test("extracts and deduplicates GitHub PR URLs from text", () => {
     const text = [
       "Opened https://github.com/SnowingFox/ton618/pull/137/files for review.",
-      "Follow-up: https://github.com/SnowingFox/ton618/pull/137 and https://github.com/capy-ai/capy/pull/42)",
+      "Follow-up: https://github.com/SnowingFox/ton618/pull/137 and https://github.com/example-org/demo/pull/42)",
     ].join("\n");
     expect(extractPullRequestRefsFromText(text)).toEqual([
       {
@@ -23,11 +23,11 @@ describe("pr-refs", () => {
         url: "https://github.com/SnowingFox/ton618/pull/137",
       },
       {
-        owner: "capy-ai",
-        repo: "capy",
-        fullRepo: "capy-ai/capy",
+        owner: "example-org",
+        repo: "demo",
+        fullRepo: "example-org/demo",
         number: 42,
-        url: "https://github.com/capy-ai/capy/pull/42",
+        url: "https://github.com/example-org/demo/pull/42",
       },
     ]);
   });

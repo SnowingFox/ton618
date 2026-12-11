@@ -1,0 +1,806 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+// nullableStringField distinguishes an omitted JSON field from an explicit null or string value.
+type nullableStringField struct {
+	Set   bool
+	Value string
+}
+
+func (f *nullableStringField) UnmarshalJSON(data []byte) error {
+	f.Set = true
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "null" {
+		f.Value = ""
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	f.Value = strings.TrimSpace(s)
+	return nil
+}
+
+func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue) {
+	if s.realtimeHub == nil {
+		return
+	}
+	var cp *protocol.Issue
+	if iss != nil {
+		v := *iss
+		cp = &v
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		Type:    evType,
+		IssueID: issueID,
+		Issue:   cp,
+	})
+}
+
+func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
+	wsID := s.callerWorkspaceID(r)
+	q := r.URL.Query()
+
+	statusRaw := strings.TrimSpace(q.Get("status"))
+	if statusRaw != "" && !strings.EqualFold(statusRaw, "open") {
+		norm := protocol.NormalizeIssueStatus(statusRaw)
+		if !protocol.IsValidIssueStatus(norm) {
+			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue status %q", statusRaw))
+			return
+		}
+		statusRaw = string(norm)
+	}
+
+	filter := db.IssueFilter{
+		WorkspaceID: wsID,
+		ProjectID:   strings.TrimSpace(q.Get("projectId")),
+		CaptainID:   strings.TrimSpace(q.Get("captainId")),
+		Status:      statusRaw,
+		RootOnly:    strings.EqualFold(q.Get("rootOnly"), "true") || q.Get("rootOnly") == "1",
+		Query:       strings.TrimSpace(q.Get("q")),
+	}
+
+	if parentRef := strings.TrimSpace(q.Get("parentIssueId")); parentRef != "" {
+		if parent, err := s.db.GetIssue(r.Context(), wsID, parentRef); err == nil {
+			filter.ParentIssueID = parent.ID
+		} else {
+			filter.ParentIssueID = parentRef
+		}
+	}
+	if threadRef := strings.TrimSpace(q.Get("threadId")); threadRef != "" {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, threadRef); err == nil {
+			filter.LinkedThreadID = th.ID
+		} else {
+			filter.LinkedThreadID = threadRef
+		}
+	}
+	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
+		if n, err := strconv.Atoi(rawLim); err == nil {
+			filter.Limit = n
+		}
+	}
+	if rawOff := strings.TrimSpace(q.Get("offset")); rawOff != "" {
+		if n, err := strconv.Atoi(rawOff); err == nil {
+			filter.Offset = n
+		}
+	}
+
+	items, err := s.db.ListIssues(r.Context(), filter)
+	if err != nil {
+		handleDBError(w, err, "list issues failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProjectID         string   `json:"projectId"`
+		CaptainID         string   `json:"captainId"`
+		Title             string   `json:"title"`
+		Description       string   `json:"description"`
+		Status            string   `json:"status"`
+		Priority          string   `json:"priority"`
+		ParentIssueID     string   `json:"parentIssueId"`
+		AssignedThreadID  string   `json:"assignedThreadId"`
+		Labels            []string `json:"labels"`
+		GitHubIssueURL    string   `json:"githubIssueUrl"`
+		GitHubIssueNumber int      `json:"githubIssueNumber"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "title is required")
+		return
+	}
+	status := protocol.NormalizeIssueStatus(in.Status)
+	if !protocol.IsValidIssueStatus(status) {
+		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue status %q", in.Status))
+		return
+	}
+	priority := protocol.NormalizeIssuePriority(in.Priority)
+	if !protocol.IsValidIssuePriority(priority) {
+		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue priority %q", in.Priority))
+		return
+	}
+
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	projectID := strings.TrimSpace(in.ProjectID)
+	captainID := strings.TrimSpace(in.CaptainID)
+	parentIssueID := strings.TrimSpace(in.ParentIssueID)
+	assignedThreadID := strings.TrimSpace(in.AssignedThreadID)
+
+	if parentIssueID != "" {
+		parent, err := s.db.GetIssue(ctx, wsID, parentIssueID)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "validation_error", "parent issue not found")
+				return
+			}
+			handleDBError(w, err, "parent issue not found")
+			return
+		}
+		parentIssueID = parent.ID
+		if projectID == "" && parent.ProjectID != "" {
+			projectID = parent.ProjectID
+		}
+	}
+	if assignedThreadID != "" {
+		th, err := s.db.GetThreadByIDOrCode(ctx, wsID, assignedThreadID)
+		if err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "validation_error", "assigned thread not found")
+				return
+			}
+			handleDBError(w, err, "assigned thread not found")
+			return
+		}
+		assignedThreadID = th.ID
+	}
+
+	created, err := s.db.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID:       wsID,
+		ProjectID:         projectID,
+		CaptainID:         captainID,
+		Title:             title,
+		Description:       in.Description,
+		Status:            status,
+		Priority:          priority,
+		ParentIssueID:     parentIssueID,
+		AssignedThreadID:  assignedThreadID,
+		Labels:            in.Labels,
+		GitHubIssueURL:    strings.TrimSpace(in.GitHubIssueURL),
+		GitHubIssueNumber: in.GitHubIssueNumber,
+	})
+	if err != nil {
+		handleDBError(w, err, "create issue failed")
+		return
+	}
+
+	s.broadcastIssueEvent("issue.created", created.ID, &created)
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	wsID := s.callerWorkspaceID(r)
+	detail, err := s.db.GetIssueDetail(r.Context(), wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+
+	existing, err := s.db.GetIssue(ctx, wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+
+	var in struct {
+		Title            *string             `json:"title"`
+		Description      *string             `json:"description"`
+		Status           *string             `json:"status"`
+		Priority         *string             `json:"priority"`
+		ParentIssueID    nullableStringField `json:"parentIssueId"`
+		AssignedThreadID nullableStringField `json:"assignedThreadId"`
+		CaptainID        nullableStringField `json:"captainId"`
+		Labels           *[]string           `json:"labels"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	if in.Title != nil {
+		trimmed := strings.TrimSpace(*in.Title)
+		if trimmed == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "title cannot be empty")
+			return
+		}
+		existing.Title = trimmed
+	}
+	if in.Description != nil {
+		existing.Description = *in.Description
+	}
+	if in.Status != nil {
+		norm := protocol.NormalizeIssueStatus(*in.Status)
+		if !protocol.IsValidIssueStatus(norm) {
+			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue status %q", *in.Status))
+			return
+		}
+		existing.Status = norm
+	}
+	if in.Priority != nil {
+		norm := protocol.NormalizeIssuePriority(*in.Priority)
+		if !protocol.IsValidIssuePriority(norm) {
+			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue priority %q", *in.Priority))
+			return
+		}
+		existing.Priority = norm
+	}
+	if in.ParentIssueID.Set {
+		if in.ParentIssueID.Value == "" {
+			existing.ParentIssueID = ""
+		} else {
+			parent, pErr := s.db.GetIssue(ctx, wsID, in.ParentIssueID.Value)
+			if pErr != nil {
+				if errors.Is(pErr, db.ErrNotFound) {
+					writeError(w, http.StatusBadRequest, "validation_error", "parent issue not found")
+					return
+				}
+				handleDBError(w, pErr, "parent issue not found")
+				return
+			}
+			if parent.ID == existing.ID {
+				writeError(w, http.StatusBadRequest, "validation_error", "issue cannot be its own parent")
+				return
+			}
+			existing.ParentIssueID = parent.ID
+		}
+	}
+	if in.AssignedThreadID.Set {
+		if in.AssignedThreadID.Value == "" {
+			existing.AssignedThreadID = ""
+		} else {
+			th, tErr := s.db.GetThreadByIDOrCode(ctx, wsID, in.AssignedThreadID.Value)
+			if tErr != nil {
+				if errors.Is(tErr, db.ErrNotFound) {
+					writeError(w, http.StatusBadRequest, "validation_error", "assigned thread not found")
+					return
+				}
+				handleDBError(w, tErr, "assigned thread not found")
+				return
+			}
+			existing.AssignedThreadID = th.ID
+		}
+	}
+	if in.CaptainID.Set {
+		if in.CaptainID.Value == "" {
+			existing.CaptainID = ""
+		} else if capTh, cErr := s.db.GetThreadByIDOrCode(ctx, wsID, in.CaptainID.Value); cErr == nil {
+			existing.CaptainID = capTh.ID
+		} else {
+			existing.CaptainID = in.CaptainID.Value
+		}
+	}
+	if in.Labels != nil {
+		existing.Labels = *in.Labels
+	}
+
+	updated, err := s.db.UpdateIssue(ctx, existing)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+
+	s.broadcastIssueEvent("issue.updated", updated.ID, &updated)
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteIssue(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+
+	existing, err := s.db.GetIssue(ctx, wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+	if err := s.db.DeleteIssue(ctx, wsID, existing.ID); err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+
+	s.broadcastIssueEvent("issue.deleted", existing.ID, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+
+	iss, err := s.db.GetIssue(ctx, wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+
+	var in struct {
+		Kind     protocol.IssueLinkKind `json:"kind"`
+		ThreadID string                 `json:"threadId"`
+		Repo     string                 `json:"repo"`
+		PRNumber int                    `json:"prNumber"`
+		PRURL    string                 `json:"prUrl"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	kind := protocol.IssueLinkKind(strings.ToLower(strings.TrimSpace(string(in.Kind))))
+	link := protocol.IssueLink{
+		IssueID: iss.ID,
+		Kind:    kind,
+	}
+
+	switch kind {
+	case protocol.IssueLinkThread:
+		threadRef := strings.TrimSpace(in.ThreadID)
+		if threadRef == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "threadId is required for thread link")
+			return
+		}
+		th, tErr := s.db.GetThreadByIDOrCode(ctx, wsID, threadRef)
+		if tErr != nil {
+			handleDBError(w, tErr, "thread not found")
+			return
+		}
+		link.ThreadID = th.ID
+	case protocol.IssueLinkPR:
+		prURL := strings.TrimSpace(in.PRURL)
+		if prURL == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "prUrl is required for pr link")
+			return
+		}
+		repo := strings.TrimSpace(in.Repo)
+		prNum := in.PRNumber
+		if m := ghPRURLRe.FindStringSubmatch(prURL); len(m) >= 4 {
+			if repo == "" {
+				repo = m[1] + "/" + m[2]
+			}
+			if prNum <= 0 {
+				if n, nErr := strconv.Atoi(m[3]); nErr == nil {
+					prNum = n
+				}
+			}
+		}
+		link.Repo = repo
+		link.PRNumber = prNum
+		link.PRURL = prURL
+	default:
+		writeError(w, http.StatusBadRequest, "validation_error", "kind must be 'thread' or 'pr'")
+		return
+	}
+
+	saved, err := s.db.AddIssueLink(ctx, link)
+	if err != nil {
+		handleDBError(w, err, "add issue link failed")
+		return
+	}
+
+	if refreshed, rErr := s.db.GetIssue(ctx, wsID, iss.ID); rErr == nil {
+		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
+	}
+	writeJSON(w, http.StatusCreated, saved)
+}
+
+func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	linkID := strings.TrimSpace(chi.URLParam(r, "linkId"))
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+
+	iss, err := s.db.GetIssue(ctx, wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+	if err := s.db.RemoveIssueLink(ctx, iss.ID, linkID); err != nil {
+		handleDBError(w, err, "issue link not found")
+		return
+	}
+
+	if refreshed, rErr := s.db.GetIssue(ctx, wsID, iss.ID); rErr == nil {
+		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	ctx := r.Context()
+	wsID, callerUserID := s.callerWorkspaceID(r), s.callerUserID(r)
+
+	iss, err := s.db.GetIssue(ctx, wsID, id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+
+	var in struct {
+		Body       string `json:"body"`
+		AuthorKind string `json:"authorKind"`
+		AuthorID   string `json:"authorId"`
+		AuthorName string `json:"authorName"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	body := strings.TrimSpace(in.Body)
+	if body == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "comment body is required")
+		return
+	}
+
+	p := auth.FromContext(ctx)
+	authorKind := strings.ToLower(strings.TrimSpace(in.AuthorKind))
+	authorID := strings.TrimSpace(in.AuthorID)
+	authorName := strings.TrimSpace(in.AuthorName)
+
+	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
+		th, thErr := s.db.GetThread(ctx, p.ThreadID)
+		if authorKind == "" {
+			if thErr == nil && th.IsCaptain {
+				authorKind = "bot"
+			} else {
+				authorKind = "thread"
+			}
+		}
+		if authorID == "" {
+			authorID = p.ThreadID
+		}
+		if authorName == "" && thErr == nil {
+			authorName = strings.TrimSpace(th.Title)
+			if authorName == "" {
+				authorName = strings.TrimSpace(th.Code)
+			}
+		}
+	} else {
+		if authorKind == "" {
+			authorKind = "user"
+		}
+		if authorID == "" && authorKind == "user" {
+			authorID = callerUserID
+		}
+		if authorName == "" && authorKind == "user" && authorID != "" {
+			if u, uErr := s.db.GetUser(ctx, authorID); uErr == nil {
+				authorName = strings.TrimSpace(u.Name)
+			}
+		}
+	}
+
+	switch authorKind {
+	case "user", "thread", "bot":
+	default:
+		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid authorKind %q", authorKind))
+		return
+	}
+
+	comment, err := s.db.AddIssueComment(ctx, protocol.IssueComment{
+		IssueID:    iss.ID,
+		AuthorKind: authorKind,
+		AuthorID:   authorID,
+		AuthorName: authorName,
+		Body:       body,
+	})
+	if err != nil {
+		handleDBError(w, err, "add issue comment failed")
+		return
+	}
+
+	if refreshed, rErr := s.db.GetIssue(ctx, wsID, iss.ID); rErr == nil {
+		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
+	}
+	writeJSON(w, http.StatusCreated, comment)
+}
+
+type rawGHIssue struct {
+	Number    int               `json:"number"`
+	Title     string            `json:"title"`
+	URL       string            `json:"url"`
+	State     string            `json:"state"`
+	Labels    []json.RawMessage `json:"labels"`
+	Body      string            `json:"body"`
+	UpdatedAt string            `json:"updatedAt"`
+}
+
+func parseGHIssueListJSON(raw []byte) ([]protocol.GitHubIssueSummary, error) {
+	var items []rawGHIssue
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return nil, err
+	}
+	out := make([]protocol.GitHubIssueSummary, 0, len(items))
+	for _, it := range items {
+		if it.Number <= 0 || strings.TrimSpace(it.URL) == "" {
+			continue
+		}
+		var labels []string
+		for _, rawLbl := range it.Labels {
+			var s string
+			if json.Unmarshal(rawLbl, &s) == nil {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					labels = append(labels, trimmed)
+				}
+				continue
+			}
+			var obj struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(rawLbl, &obj) == nil {
+				if trimmed := strings.TrimSpace(obj.Name); trimmed != "" {
+					labels = append(labels, trimmed)
+				}
+			}
+		}
+		out = append(out, protocol.GitHubIssueSummary{
+			Number:    it.Number,
+			Title:     strings.TrimSpace(it.Title),
+			URL:       strings.TrimSpace(it.URL),
+			State:     strings.ToLower(strings.TrimSpace(it.State)),
+			Labels:    labels,
+			Body:      it.Body,
+			UpdatedAt: strings.TrimSpace(it.UpdatedAt),
+		})
+	}
+	return out, nil
+}
+
+func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
+	st := strings.ToLower(strings.TrimSpace(raw))
+	if st == "" {
+		return defaultState, true
+	}
+	switch st {
+	case "open", "closed", "all":
+		return st, true
+	default:
+		return "", false
+	}
+}
+
+func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
+	cwd := strings.TrimSpace(proj.Cwd)
+	if cwd == "" {
+		return []protocol.GitHubIssueSummary{}, nil
+	}
+
+	_, execTarget, err := s.execTargetFor(ctx, proj.TargetID)
+	if err != nil {
+		return nil, err
+	}
+
+	queryCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+
+	fullRepo := ""
+	if remRes, rerr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
+		Command: "git",
+		Args:    []string{"remote", "get-url", "origin"},
+		Cwd:     cwd,
+		Timeout: 3 * time.Second,
+	}); rerr == nil && remRes != nil && remRes.ExitCode == 0 {
+		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
+	}
+
+	ghArgs := []string{
+		"issue", "list",
+		"--state", state,
+		"--limit", "40",
+		"--json", "number,title,url,state,labels,body,updatedAt",
+	}
+
+	var stdout string
+	res, execErr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
+		Command: "gh",
+		Args:    ghArgs,
+		Cwd:     cwd,
+		Timeout: 10 * time.Second,
+	})
+	if execErr == nil && res != nil && res.ExitCode == 0 {
+		stdout = res.Stdout
+	} else if fullRepo != "" {
+		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
+		if hostTarget, herr := s.resolveHostLocalTarget(""); herr == nil {
+			hostArgs := append([]string{"issue", "list", "-R", fullRepo}, ghArgs[2:]...)
+			if hres, herr2 := hostTarget.ExecOnce(queryCtx, target.ExecRequest{
+				Command: "gh",
+				Args:    hostArgs,
+				Timeout: 10 * time.Second,
+			}); herr2 == nil && hres != nil && hres.ExitCode == 0 {
+				stdout = hres.Stdout
+			} else if herr2 != nil {
+				execErr = herr2
+			} else if hres != nil && strings.TrimSpace(hres.Stderr) != "" {
+				execErr = errors.New(strings.TrimSpace(hres.Stderr))
+			}
+		}
+	}
+
+	if strings.TrimSpace(stdout) == "" {
+		if execErr != nil {
+			return nil, execErr
+		}
+		if res != nil && res.ExitCode != 0 && strings.TrimSpace(res.Stderr) != "" {
+			return nil, errors.New(strings.TrimSpace(res.Stderr))
+		}
+		return []protocol.GitHubIssueSummary{}, nil
+	}
+
+	issues, err := parseGHIssueListJSON([]byte(stdout))
+	if err != nil {
+		return nil, fmt.Errorf("parse github issues: %w", err)
+	}
+	return issues, nil
+}
+
+func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	proj, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	state, ok := normalizeGitHubIssueState(r.URL.Query().Get("state"), "open")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "validation_error", "state must be 'open', 'closed', or 'all'")
+		return
+	}
+
+	issues, err := s.fetchProjectGitHubIssues(r.Context(), proj, state)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		return
+	}
+	if issues == nil {
+		issues = []protocol.GitHubIssueSummary{}
+	}
+	writeJSON(w, http.StatusOK, issues)
+}
+
+func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProjectID string `json:"projectId"`
+		CaptainID string `json:"captainId"`
+		Numbers   []int  `json:"numbers"`
+		State     string `json:"state"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "projectId is required")
+		return
+	}
+
+	defaultState := "open"
+	if len(in.Numbers) > 0 {
+		defaultState = "all"
+	}
+	state, ok := normalizeGitHubIssueState(in.State, defaultState)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "validation_error", "state must be 'open', 'closed', or 'all'")
+		return
+	}
+
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	proj, err := s.db.GetProject(ctx, projectID)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+
+	ghIssues, err := s.fetchProjectGitHubIssues(ctx, proj, state)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		return
+	}
+
+	var wantNums map[int]bool
+	if len(in.Numbers) > 0 {
+		wantNums = make(map[int]bool, len(in.Numbers))
+		for _, n := range in.Numbers {
+			if n > 0 {
+				wantNums[n] = true
+			}
+		}
+	}
+
+	existingByURL := make(map[string]bool)
+	if existing, lErr := s.db.ListIssues(ctx, db.IssueFilter{WorkspaceID: wsID, ProjectID: proj.ID, Limit: 500}); lErr == nil {
+		for _, iss := range existing {
+			if iss.GitHubIssueURL != "" {
+				existingByURL[iss.GitHubIssueURL] = true
+			}
+		}
+	}
+
+	captainID := strings.TrimSpace(in.CaptainID)
+	imported := make([]protocol.Issue, 0, len(ghIssues))
+	for _, ghIss := range ghIssues {
+		if wantNums != nil && !wantNums[ghIss.Number] {
+			continue
+		}
+		wasExisting := existingByURL[ghIss.URL]
+		var status protocol.IssueStatus
+		if !wasExisting {
+			if strings.EqualFold(ghIss.State, "closed") {
+				status = protocol.IssueStatusDone
+			} else {
+				status = protocol.IssueStatusTodo
+			}
+		}
+
+		saved, uErr := s.db.UpsertGitHubIssue(ctx, protocol.Issue{
+			WorkspaceID:       wsID,
+			ProjectID:         proj.ID,
+			CaptainID:         captainID,
+			Title:             ghIss.Title,
+			Description:       ghIss.Body,
+			Status:            status,
+			Labels:            ghIss.Labels,
+			GitHubIssueURL:    ghIss.URL,
+			GitHubIssueNumber: ghIss.Number,
+		})
+		if uErr != nil {
+			handleDBError(w, uErr, "import github issue failed")
+			return
+		}
+		if !wasExisting {
+			s.broadcastIssueEvent("issue.created", saved.ID, &saved)
+			existingByURL[saved.GitHubIssueURL] = true
+		} else {
+			s.broadcastIssueEvent("issue.updated", saved.ID, &saved)
+		}
+		imported = append(imported, saved)
+	}
+
+	writeJSON(w, http.StatusOK, imported)
+}

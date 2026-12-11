@@ -1,4 +1,4 @@
-import type { BotMemory } from '@ton618/core/protocol';
+import type { BotFilesResponse, BotMemory } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
@@ -9,6 +9,7 @@ import {
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
+import { formatBytes, renderTable } from '../ui/format';
 import { readTextFile } from './captains';
 
 export type BotCommandOptions = GlobalCliOptions & {
@@ -55,6 +56,72 @@ export const formatBotMemoryText = (
     }
   }
   return lines.join('\n');
+};
+
+/** Text for `ton bot files`: table of workspace files inside the bot's home folder. */
+export const formatBotFilesText = (
+  res: BotFilesResponse,
+  colorize: boolean
+): string => {
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const dim = (s: string) => (colorize ? pc.dim(s) : s);
+  const header =
+    bold(`Bot workspace files (${res.files.length}):`) +
+    (res.home ? dim(`  ${res.home}`) : '');
+  if (res.files.length === 0) {
+    return `${header}\n  (no files)`;
+  }
+  const rows = res.files.map((f) => [
+    f.path,
+    f.category,
+    formatBytes(f.size),
+    f.editable ? 'yes' : 'no',
+  ]);
+  return [
+    header,
+    renderTable(['PATH', 'CATEGORY', 'SIZE', 'EDITABLE'], rows, colorize),
+  ].join('\n');
+};
+
+const runBotMarkdownFileSubcommand = async (
+  subcommand: string,
+  filePath: string,
+  rest: string[],
+  options: BotCommandOptions,
+  runtime: TonCommandRuntime
+): Promise<number> => {
+  const client = runtime.createClient(options);
+  const by = runtime.env.TON618_THREAD_ID?.trim() || undefined;
+  const botId = await resolveBotId(options, runtime);
+
+  if (options.setFile) {
+    const text = readTextFile(options.setFile, runtime);
+    const saved = await client.saveBotFile(botId, filePath, text, by);
+    if (isJsonMode(options)) {
+      writeJson(runtime, saved);
+      return 0;
+    }
+    const bytes = saved.size ?? saved.content.length;
+    writeLine(
+      runtime,
+      `Saved ${filePath} (${bytes} bytes) to ${saved.home}/${filePath}`
+    );
+    return 0;
+  }
+
+  if (rest.length > 0) {
+    throw new SilentError(
+      `Usage: ton bot ${subcommand} [--set-file <path>]  (pass the new ${filePath} as a file, not inline text)`
+    );
+  }
+
+  const file = await client.getBotFile(botId, filePath);
+  if (isJsonMode(options)) {
+    writeJson(runtime, file);
+    return 0;
+  }
+  writeLine(runtime, file.content || '(empty)');
+  return 0;
 };
 
 export const runBotCommand = async (
@@ -134,26 +201,58 @@ export const runBotCommand = async (
       return 0;
     }
 
+    case 'crew-rules':
+      return runBotMarkdownFileSubcommand(
+        'crew-rules',
+        'CREW.md',
+        rest,
+        options,
+        runtime
+      );
+
+    case 'notes':
+      return runBotMarkdownFileSubcommand(
+        'notes',
+        'NOTES.md',
+        rest,
+        options,
+        runtime
+      );
+
+    case 'files': {
+      const botId = await resolveBotId(options, runtime);
+      const res = await client.listBotFiles(botId);
+      if (isJsonMode(options)) {
+        writeJson(runtime, res);
+        return 0;
+      }
+      writeLine(
+        runtime,
+        formatBotFilesText(res, shouldColorize(options, runtime))
+      );
+      return 0;
+    }
+
     case undefined:
       throw new SilentError(
-        'Usage: ton bot <soul|memory> [...]  (bot id: --bot <id>, $TON618_BOT_ID or $TON618_CAPTAIN_ID)'
+        'Usage: ton bot <soul|memory|crew-rules|notes|files> [...]  (bot id: --bot <id>, $TON618_BOT_ID or $TON618_CAPTAIN_ID)'
       );
 
     default:
       throw new SilentError(
-        `Unknown bot subcommand "${subcommand}". Usage: ton bot <soul|memory>; for the list of bots use ton bots.`
+        `Unknown bot subcommand "${subcommand}". Usage: ton bot <soul|memory|crew-rules|notes|files>; for the list of bots use ton bots.`
       );
   }
 };
 
-/** `ton bot soul|memory`: the calling bot's (or `--bot <id>`'s) SOUL.md and MEMORY.md. */
+/** `ton bot soul|memory|crew-rules|notes|files`: the calling bot's (or `--bot <id>`'s) workspace files. */
 export const registerBotCommand = (cli: CAC, runtime: TonCommandRuntime) => {
   cli
-    .command('bot [...args]', "Read or update a bot's SOUL.md and MEMORY.md")
-    .usage('ton bot <soul [--set-file <path>]|memory [add "<fact>"]> [--bot <id>]')
+    .command('bot [...args]', "Read or update a bot's workspace files (SOUL.md, MEMORY.md, CREW.md, NOTES.md)")
+    .usage('ton bot <soul|memory|crew-rules|notes|files> [...args] [--bot <id>]')
     .option('--bot <id>', 'Bot ID, prefix or name (default: $TON618_BOT_ID / $TON618_CAPTAIN_ID)')
-    .option('--set-file <path>', 'Replace SOUL.md with this file (soul; "-" reads stdin)')
+    .option('--set-file <path>', 'Replace SOUL.md, CREW.md, or NOTES.md with this file ("-" reads stdin)')
     .action((args: string[] | undefined, options: BotCommandOptions) =>
-      runBotCommand(args ?? [], options, runtime)
+      runBotCommand((args ?? []).map(String), options, runtime)
     );
 };

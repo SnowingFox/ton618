@@ -67,7 +67,7 @@ const (
 )
 
 // BalanceOnlyMemoryCapGB is the awake-memory cap of a workspace with purchased balance and no
-// plan; it may start the sizes Lite can (Capy: "Purchased balance, no plan: 128 GB").
+// plan; it may start the sizes Lite can ("Purchased balance, no plan: 128 GB").
 const BalanceOnlyMemoryCapGB = 128
 
 // MaxTopUpMicros bounds one top-up ($1,000,000).
@@ -181,7 +181,7 @@ type Options struct {
 	StripeConfigured bool
 }
 
-// Ledger implements Service on the billing tables: lazy monthly periods, Capy's drawdown
+// Ledger implements Service on the billing tables: lazy monthly periods, drawdown
 // order (included machine minutes → included model credits → purchased balance), admission,
 // and the admin operations behind /api/billing. Every balance or allowance change runs in one
 // transaction holding the workspace account row lock, so ticks and top-ups serialize and the

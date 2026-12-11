@@ -83,6 +83,7 @@ export interface TranscriptListProps {
    */
   activeTurnId?: string | null;
   onOpenDiff?: (filePath?: string) => void;
+  onOpenFile?: (path: string, opts?: { isDir?: boolean }) => void;
   /** Called whenever scroll-pin state changes so parent can dock Jump-to-latest cleanly. */
   onPinnedChange?: (pinned: boolean) => void;
   /** Exposes `scrollToBottom` imperatively to the parent bottom dock. */
@@ -102,6 +103,7 @@ export function TranscriptList({
   stream,
   activeTurnId: activeTurnIdProp,
   onOpenDiff,
+  onOpenFile,
   onPinnedChange,
   scrollToBottomRef,
   tasks: tasksProp,
@@ -518,6 +520,7 @@ export function TranscriptList({
                       isActiveTurn={turn.id === activeTurnId}
                       threadBusy={activeTurnId !== null}
                       onOpenDiff={onOpenDiff}
+                      onOpenFile={onOpenFile}
                       isLatestTurn={isLatest}
                       waitingHint={isLatest ? waitingHint : null}
                     />

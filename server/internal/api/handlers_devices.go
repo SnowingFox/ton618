@@ -24,7 +24,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
-// Device pairing (Capy-style approval codes) for `ton618-daemon pair`:
+// Device pairing (approval codes) for `ton618-daemon pair`:
 //
 //  1. The daemon calls POST /devices/pair/start (unauthenticated, rate-limited per IP) and
 //     shows the code; it keeps the pollSecret (only its sha256 is stored).

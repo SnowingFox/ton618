@@ -29,7 +29,7 @@ import (
 // ManifestVersion is the manifest format version.
 const ManifestVersion = 1
 
-// Limits bound what a checkpoint may carry (Capy: untracked files ≤ 2 MB each).
+// Limits bound what a checkpoint may carry (untracked files ≤ 2 MB each).
 type Limits struct {
 	MaxFileBytes   int64 // untracked / scratch file (larger ones are listed as skipped)
 	MaxClaudeBytes int64 // whole Claude session directory

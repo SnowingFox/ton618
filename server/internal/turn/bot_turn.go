@@ -17,27 +17,42 @@ type BotHomeStore interface {
 	SetThreadBotHome(ctx context.Context, threadID, home string) error
 }
 
-// botFileHashes are the SOUL.md / MEMORY.md hashes a bot's live session last saw.
+// botFileHashes are the SOUL.md / MEMORY.md / CREW.md / NOTES.md hashes a bot's live session last saw.
 type botFileHashes struct {
-	soul   string
-	memory string
+	soul      string
+	memory    string
+	crewRules string
+	notes     string
 	// ownerEdit is set when someone other than the bot wrote the files during its turn, so the
 	// turn-end snapshot must not swallow the edit.
 	ownerEdit bool
 }
 
-// botFileTracker remembers, per bot thread and for this server process only, what SOUL.md and
-// MEMORY.md held when the bot's session last saw them.
+// botFileChanges reports which of a bot's core workspace files changed since its previous turn.
+type botFileChanges struct {
+	soul      bool
+	memory    bool
+	crewRules bool
+	notes     bool
+}
+
+// botFileTracker remembers, per bot thread and for this server process only, what SOUL.md,
+// MEMORY.md, CREW.md and NOTES.md held when the bot's session last saw them.
 type botFileTracker struct {
 	mu   sync.Mutex
 	seen map[string]botFileHashes
 }
 
-// observe is called at turn start: it records the files' hashes and reports which changed since
-// the session last saw them. A thread's first turn in this process, or a fresh session (which
-// gets the full preamble), reports none.
-func (t *botFileTracker) observe(threadID, soul, memory string, freshSession bool) (soulChanged, memoryChanged bool) {
-	next := botFileHashes{soul: bothome.Hash(soul), memory: bothome.Hash(memory)}
+// observeAll records all four file hashes at turn start and reports which changed since the
+// session last saw them. A thread's first turn in this process, or a fresh session (which gets
+// the full preamble), reports no changes.
+func (t *botFileTracker) observeAll(threadID, soul, memory, crewRules, notes string, freshSession bool) botFileChanges {
+	next := botFileHashes{
+		soul:      bothome.Hash(soul),
+		memory:    bothome.Hash(memory),
+		crewRules: bothome.Hash(crewRules),
+		notes:     bothome.Hash(notes),
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seen == nil {
@@ -46,21 +61,42 @@ func (t *botFileTracker) observe(threadID, soul, memory string, freshSession boo
 	prev, ok := t.seen[threadID]
 	t.seen[threadID] = next
 	if !ok || freshSession {
-		return false, false
+		return botFileChanges{}
 	}
-	return prev.soul != next.soul, prev.memory != next.memory
+	return botFileChanges{
+		soul:      prev.soul != next.soul,
+		memory:    prev.memory != next.memory,
+		crewRules: prev.crewRules != next.crewRules,
+		notes:     prev.notes != next.notes,
+	}
 }
 
-// absorb is called at turn end with the files as the bot left them: its own edits are not news
-// to it. Skipped when an owner edit landed during the turn.
-func (t *botFileTracker) absorb(threadID, soul, memory string) {
+// observe is called at turn start (2-file helper retained for existing callers/tests).
+func (t *botFileTracker) observe(threadID, soul, memory string, freshSession bool) (soulChanged, memoryChanged bool) {
+	ch := t.observeAll(threadID, soul, memory, "", "", freshSession)
+	return ch.soul, ch.memory
+}
+
+// absorbAll is called at turn end with all four files as the bot left them: its own edits are
+// not news to it. Skipped when an owner edit landed during the turn.
+func (t *botFileTracker) absorbAll(threadID, soul, memory, crewRules, notes string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	prev, ok := t.seen[threadID]
 	if !ok || prev.ownerEdit {
 		return
 	}
-	t.seen[threadID] = botFileHashes{soul: bothome.Hash(soul), memory: bothome.Hash(memory)}
+	t.seen[threadID] = botFileHashes{
+		soul:      bothome.Hash(soul),
+		memory:    bothome.Hash(memory),
+		crewRules: bothome.Hash(crewRules),
+		notes:     bothome.Hash(notes),
+	}
+}
+
+// absorb is the 2-file helper retained for existing callers/tests.
+func (t *botFileTracker) absorb(threadID, soul, memory string) {
+	t.absorbAll(threadID, soul, memory, "", "")
 }
 
 func (t *botFileTracker) markOwnerEdit(threadID string) {
@@ -73,13 +109,13 @@ func (t *botFileTracker) markOwnerEdit(threadID string) {
 }
 
 // NoteBotFilesEdited tells the coordinator that someone other than the bot itself (the owner in
-// the UI, another thread) changed the bot's SOUL.md or MEMORY.md, so its next turn carries the
-// new text even when the edit lands while the bot is mid-turn.
+// the UI, another thread) changed the bot's workspace files (SOUL.md, MEMORY.md, CREW.md, NOTES.md),
+// so its next turn carries the new text even when the edit lands while the bot is mid-turn.
 func (c *Coordinator) NoteBotFilesEdited(threadID string) {
 	c.botFiles.markOwnerEdit(threadID)
 }
 
-// absorbBotFiles re-reads a bot's SOUL.md and MEMORY.md after its turn so the bot's own edits
+// absorbBotFiles re-reads a bot's workspace files after its turn so the bot's own edits
 // aren't repeated back to it on the next turn.
 func (c *Coordinator) absorbBotFiles(thread protocol.Thread, execTarget target.ExecutionTarget) {
 	home := strings.TrimSpace(thread.BotHome)
@@ -99,7 +135,7 @@ func (c *Coordinator) absorbBotFiles(thread protocol.Thread, execTarget target.E
 	if err != nil {
 		return
 	}
-	c.botFiles.absorb(thread.ID, files.Soul, files.Memory)
+	c.botFiles.absorbAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes)
 }
 
 // botTurn is what a bot (captain) turn gets on top of a regular turn.
@@ -114,10 +150,11 @@ const (
 )
 
 // prepareBotTurn makes sure the bot's home exists on its target (existing captains get theirs
-// lazily here), reads SOUL.md and MEMORY.md, and builds the bot preamble. When the bot resumes a
-// session and the files changed since its last turn, it also returns a prompt prefix with the
-// new text, since a resumed session may not see refreshed system instructions. It never fails
-// the turn: an unreachable home just leaves the files out of the preamble.
+// lazily here), reads SOUL.md, MEMORY.md, CREW.md and NOTES.md, and builds the bot preamble.
+// When the bot resumes a session and any of those files changed since its last turn, it also
+// returns a prompt prefix with the new text, since a resumed session may not see refreshed
+// system instructions. It never fails the turn: an unreachable home just leaves the files out
+// of the preamble.
 func (c *Coordinator) prepareBotTurn(
 	ctx context.Context,
 	thread protocol.Thread,
@@ -130,6 +167,17 @@ func (c *Coordinator) prepareBotTurn(
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
 	in := BotPreambleInput{Bot: thread, Cwd: cwd, Fleet: fleet, APIURL: apiURL}
+
+	c.cfgMu.RLock()
+	issuesFn := c.openIssuesProvider
+	c.cfgMu.RUnlock()
+	if issuesFn != nil {
+		issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
+		if openIssues, err := issuesFn(issCtx, thread.WorkspaceID, thread.ProjectID, thread.ID); err == nil && len(openIssues) > 0 {
+			in.OpenIssues = openIssues
+		}
+		cancelIss()
+	}
 
 	homeCtx, cancel := context.WithTimeout(ctx, botHomeTimeout)
 	files, err := bothome.Ensure(homeCtx, execTarget, bothome.Spec{
@@ -154,11 +202,13 @@ func (c *Coordinator) prepareBotTurn(
 	in.Home = files.Dir
 	in.Soul = files.Soul
 	in.Memory = files.Memory
+	in.CrewRules = files.CrewRules
+	in.Notes = files.Notes
 	in.FirstRun = freshSession && turnIndex <= 1
 	out.brief = BuildBotPreamble(in)
 
-	soulChanged, memoryChanged := c.botFiles.observe(thread.ID, files.Soul, files.Memory, freshSession)
-	out.promptPrefix = BotFilesChangedPrefix(soulChanged, memoryChanged, files.Soul, files.Memory)
+	ch := c.botFiles.observeAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes, freshSession)
+	out.promptPrefix = botFilesChangedPrefixAll(ch, files.Soul, files.Memory, files.CrewRules, files.Notes)
 	return out
 }
 

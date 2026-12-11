@@ -21,8 +21,13 @@ describe('help & banner rendering', () => {
     expect(plain.match(/Usage:/g)?.length).toBe(1);
     expect(plain).toContain('fleet');
     expect(plain).toContain('threads list');
+    expect(plain).toContain('issues list');
+    expect(plain).toContain('prs restack');
     expect(plain).toContain('bots crew');
     expect(plain).toContain('bot memory');
+    expect(plain).toContain('bot crew-rules');
+    expect(plain).toContain('ton help issues');
+    expect(plain).toContain('ton help prs');
     expect(plain).toContain('Control plane CLI for Ton618 fleets, bots, and sessions.');
   });
 
@@ -55,6 +60,20 @@ describe('help & banner rendering', () => {
     expect(stripAnsi(output.stdout)).toContain('bots recruit');
     expect(stripAnsi(output.stdout)).toContain('Aliases: "captains", "captain", "cap"');
     expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot soul [--set-file <path>]');
+    expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot crew-rules [--set-file <path>]');
+    expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot notes [--set-file <path>]');
+    expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot files');
+
+    const issuesHelp = stripAnsi(renderHelp(cli, 'iss'));
+    expect(issuesHelp).toContain('ton issues');
+    expect(issuesHelp).toContain('issues import-github');
+    expect(issuesHelp).toContain('Aliases: "issue", "iss"');
+
+    const prsHelp = stripAnsi(renderHelp(cli, 'pr'));
+    expect(prsHelp).toContain('ton prs');
+    expect(prsHelp).toContain('prs restack');
+    expect(prsHelp).toContain('--stack-on <prNumber|branch>');
+    expect(prsHelp).toContain('Alias: "pr"');
   });
 
   test('handles CJK display widths in visibleLength, padVisible, and truncate', () => {

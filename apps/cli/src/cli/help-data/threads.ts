@@ -47,7 +47,10 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain)'],
         ['--cwd <path>', 'Working directory (create)'],
         ['--branch <name>', 'Git branch (create)'],
+        ['--base <branch>', 'Base git branch for new branch/worktree (create)'],
         ['--worktree', 'Create an isolated git worktree for --branch (create)'],
+        ['--issue <code|id>', 'Link and assign created thread to an issue code or ID (create)'],
+        ['--machine <id>', 'Run created thread on a cloud machine ID, prefix, or name (create)'],
         ['--harness <id>', 'Harness: claude-code | codex | opencode'],
         ['--model <key>', 'Model key (e.g. claude-opus-5-5)'],
         ['--route <id>', 'Model route ID (e.g. magpie)'],
@@ -85,6 +88,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       title: 'Spawning & controlling crew threads',
       examples: [
         ['ton threads create --crew --title "Fix tests" --message "Run go test and fix failures"', 'Spawn a crew thread assigned to $TON618_CAPTAIN_ID and launch turn 1.'],
+        ['ton threads create --crew --project ton618 --branch feat/auth --base main --worktree --issue TON-12', 'Spawn a worktree crew thread linked to issue TON-12.'],
         ['ton threads send abe88bb5 "Summarize your changes"', 'Send a follow-up turn.'],
         ['ton threads steer abe88bb5 "Skip UI tests for now"', 'Steer an in-flight turn.'],
         ['ton threads watch abe88bb5 --wait-timeout 180', 'Wait until the thread finishes or needs attention.'],

@@ -53,7 +53,7 @@ function formatGbNumber(gb: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-/** Capy-style resource usage pair ("0.5 of 15.6 GB", "8 of 64 GB"). */
+/** Compact resource usage pair ("0.5 of 15.6 GB", "8 of 64 GB"). */
 export function formatGiBOf(usedBytes: number, totalBytes: number): string {
   const safeUsed = Number.isFinite(usedBytes) && usedBytes > 0 ? usedBytes : 0;
   if (!Number.isFinite(totalBytes) || totalBytes <= 0) {

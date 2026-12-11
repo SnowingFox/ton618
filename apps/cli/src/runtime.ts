@@ -39,11 +39,14 @@ export type TonConfigFile = {
   user?: TonConfigUser;
 };
 
-/** Result of one local `git` invocation. */
+/** Result of one local `git` or `gh` invocation. */
 export type GitRunResult = { stdout: string; stderr: string; exitCode: number };
 
 /** Run `git <args>` in `cwd` on this machine (never throws; failures surface as a non-zero exitCode). */
 export type RunGit = (args: string[], cwd: string) => Promise<GitRunResult>;
+
+/** Run `gh <args>` in `cwd` on this machine (never throws; failures surface as a non-zero exitCode). */
+export type RunGh = (args: string[], cwd: string) => Promise<GitRunResult>;
 
 /** Default {@link RunGit}: spawns the local `git` binary without a shell or terminal prompts. */
 export const defaultRunGit: RunGit = async (args, cwd) => {
@@ -51,6 +54,24 @@ export const defaultRunGit: RunGit = async (args, cwd) => {
     cwd,
     encoding: 'utf8',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    windowsHide: true,
+  });
+  if (result.error) {
+    return { stdout: '', stderr: result.error.message, exitCode: 127 };
+  }
+  return {
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+    exitCode: result.status ?? 1,
+  };
+};
+
+/** Default {@link RunGh}: spawns the local `gh` binary without interactive prompts. */
+export const defaultRunGh: RunGh = async (args, cwd) => {
+  const result = spawnSync('gh', args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GH_PROMPT_DISABLED: '1' },
     windowsHide: true,
   });
   if (result.error) {
@@ -76,8 +97,10 @@ export type TonCommandRuntime = {
   createClient: (options?: GlobalCliOptions) => Ton618ApiClient;
   resolveApiUrl: (options?: GlobalCliOptions) => string;
   resolveCaptainId: (options?: GlobalCliOptions) => string | undefined;
-  /** Local git runner (`ton worktree current` outside a thread). Stubbed in tests. */
+  /** Local git runner (`ton worktree current` outside a thread, `ton prs`). Stubbed in tests. */
   runGit: RunGit;
+  /** Local GitHub CLI runner (`ton prs create`). Stubbed in tests. */
+  runGh: RunGh;
   /** Yes/no TTY prompt for destructive actions (only called when prompting is allowed). Stubbed in tests. */
   confirm: (message: string) => Promise<boolean>;
   /** Open a URL or file in the browser (`open` / `xdg-open`). Stubbed in tests. */
@@ -248,8 +271,9 @@ export const createTonCommandRuntime = (
   const resolveCaptainId =
     overrides.resolveCaptainId ??
     ((options?: GlobalCliOptions): string | undefined => {
+      const flag = options?.captain?.trim();
       const raw =
-        options?.captain?.trim() ||
+        (flag && flag.toLowerCase() !== 'me' ? flag : undefined) ||
         env.TON618_CAPTAIN_ID?.trim() ||
         env.TON618_BOT_ID?.trim();
       return raw || undefined;
@@ -304,6 +328,7 @@ export const createTonCommandRuntime = (
     resolveApiUrl,
     resolveCaptainId,
     runGit: overrides.runGit ?? defaultRunGit,
+    runGh: overrides.runGh ?? defaultRunGh,
     confirm: overrides.confirm ?? defaultConfirm,
     openUrl: overrides.openUrl ?? defaultOpenUrl,
     writeFile: overrides.writeFile ?? defaultWriteFile,

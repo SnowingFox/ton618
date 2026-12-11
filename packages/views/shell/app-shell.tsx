@@ -25,6 +25,7 @@ export function Ton618Shell({
   const nav = useNavigation();
   const sidebarOpen = useShellStore((s) => s.sidebarOpen);
   const toggleSidebar = useShellStore((s) => s.toggleSidebar);
+  const toggleWorkspacePanel = useShellStore((s) => s.toggleWorkspacePanel);
   const sidebarWidth = useShellStore((s) => s.sidebarWidth);
   const setSidebarWidth = useShellStore((s) => s.setSidebarWidth);
   const toggleCommandMenu = useShellStore((s) => s.toggleCommandMenu);
@@ -57,6 +58,17 @@ export function Ton618Shell({
       } else if (key === ",") {
         event.preventDefault();
         nav.push("/settings/general");
+      } else if (key === "b" && event.shiftKey) {
+        if (
+          nav.pathname.startsWith("/bots/") ||
+          nav.pathname.startsWith("/captains/")
+        ) {
+          event.preventDefault();
+          toggleWorkspacePanel("bot");
+        } else if (nav.pathname.startsWith("/threads/")) {
+          event.preventDefault();
+          toggleWorkspacePanel("thread");
+        }
       } else if (key === "b") {
         event.preventDefault();
         toggleSidebar();
@@ -65,7 +77,7 @@ export function Ton618Shell({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [nav, toggleCommandMenu, toggleSidebar]);
+  }, [nav, toggleCommandMenu, toggleSidebar, toggleWorkspacePanel]);
 
   // Pointer-captured resize handle
   const handleResizePointerDown = (

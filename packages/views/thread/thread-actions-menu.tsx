@@ -9,6 +9,8 @@ import {
   Link2,
   Minimize2,
   MoreHorizontal,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Pin,
   PinOff,
@@ -48,6 +50,9 @@ export interface ThreadTopBarActionsProps {
   fileTreeOpen: boolean;
   hasWorkspaceFiles: boolean;
   onToggleFileTree: () => void;
+  workspacePanelOpen?: boolean;
+  workspacePanelAttention?: boolean;
+  onToggleWorkspacePanel?: () => void;
   onRename: () => void;
   onPinToggle: () => void;
   onPromoteToCaptain: () => void;
@@ -72,6 +77,9 @@ export function ThreadTopBarActions({
   fileTreeOpen,
   hasWorkspaceFiles,
   onToggleFileTree,
+  workspacePanelOpen = false,
+  workspacePanelAttention = false,
+  onToggleWorkspacePanel,
   onRename,
   onPinToggle,
   onPromoteToCaptain,
@@ -291,6 +299,50 @@ export function ThreadTopBarActions({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+      )}
+
+      {/* Persistent right workspace panel toggle (`Overview | Issues | Files | Setup`) */}
+      {onToggleWorkspacePanel && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={onToggleWorkspacePanel}
+                aria-pressed={workspacePanelOpen}
+                aria-label={
+                  workspacePanelOpen
+                    ? "Hide workspace panel"
+                    : "Show workspace panel"
+                }
+                data-slot="workspace-panel-toggle"
+                className={cn(
+                  "relative inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none transition-colors",
+                  workspacePanelOpen
+                    ? "bg-secondary text-foreground"
+                    : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+                )}
+              />
+            }
+          >
+            {workspacePanelOpen ? (
+              <PanelRightClose className="size-4" />
+            ) : (
+              <PanelRightOpen className="size-4" />
+            )}
+            {workspacePanelAttention && !workspacePanelOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-foreground ring-2 ring-panel"
+              />
+            )}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {workspacePanelOpen
+              ? "Hide workspace panel (⌘⇧B)"
+              : "Show workspace panel (⌘⇧B)"}
+          </TooltipContent>
+        </Tooltip>
       )}
     </div>
   );

@@ -422,6 +422,7 @@ export interface TurnViewProps {
   /** Some turn in the thread is running (rewind is unavailable). */
   threadBusy?: boolean;
   onOpenDiff?: (filePath?: string) => void;
+  onOpenFile?: (path: string, opts?: { isDir?: boolean }) => void;
   /** Background work still running (only for the newest turn). */
   waitingHint?: WaitingHint | null;
   /** A later turn exists (proposed plans here were never reviewed). */
@@ -438,6 +439,7 @@ export const TurnView = React.memo(function TurnView({
   isActiveTurn = false,
   threadBusy = false,
   onOpenDiff,
+  onOpenFile,
   waitingHint,
   isLatestTurn = true,
 }: TurnViewProps): React.JSX.Element {
@@ -592,10 +594,14 @@ export const TurnView = React.memo(function TurnView({
   );
 
   const handleFileClick = React.useCallback(
-    (path: string) => {
-      onOpenDiff?.(path);
+    (path: string, opts?: { isDir?: boolean }) => {
+      if (onOpenFile) {
+        onOpenFile(path, opts);
+      } else {
+        onOpenDiff?.(path);
+      }
     },
-    [onOpenDiff],
+    [onOpenFile, onOpenDiff],
   );
 
   // 1. De-duplicate background work (task blocks win over their tool calls) and

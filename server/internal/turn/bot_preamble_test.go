@@ -182,12 +182,129 @@ func TestBotFileTracker(t *testing.T) {
 }
 
 func TestAgentEnvExportsBotID(t *testing.T) {
-	env := AgentEnv(protocol.Thread{ID: "cap-1", TargetID: "t", IsCaptain: true}, "http://x")
-	if env["TON618_BOT_ID"] != "cap-1" || env["TON618_CAPTAIN_ID"] != "cap-1" {
+	env := AgentEnv(protocol.Thread{ID: "cap-1", Code: "TH-1", TargetID: "t", IsCaptain: true}, "http://x")
+	if env["TON618_BOT_ID"] != "cap-1" || env["TON618_CAPTAIN_ID"] != "cap-1" || env["TON618_THREAD_CODE"] != "TH-1" {
 		t.Fatalf("bot env: %+v", env)
 	}
 	crew := AgentEnv(protocol.Thread{ID: "crew-1", TargetID: "t", CaptainID: "cap-1"}, "http://x")
 	if _, ok := crew["TON618_BOT_ID"]; ok {
 		t.Fatalf("crew threads are not bots: %+v", crew)
+	}
+	if _, ok := crew["TON618_THREAD_CODE"]; ok {
+		t.Fatalf("empty thread code must not set TON618_THREAD_CODE: %+v", crew)
+	}
+}
+
+func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
+	got := BuildBotPreamble(BotPreambleInput{
+		Bot:       testBot(),
+		Home:      "/home/dev/.ton618/bots/ops-cap1",
+		Cwd:       "/home/dev/.ton618/bots/ops-cap1",
+		Soul:      "# Ops\n\nShips reliably.\n",
+		Memory:    "# Memory\n\n- 2026-12-10 Keep diffs small\n",
+		CrewRules: "# Crew Rules\n\nAlways add unit tests.\n",
+		Notes:     "# Notes\n\nWave 1 in progress.\n",
+		OpenIssues: []protocol.Issue{
+			{
+				ID:                "iss-1",
+				Code:              "TON-4",
+				Title:             "Implement stacked PRs",
+				Status:            protocol.IssueStatusInProgress,
+				Priority:          protocol.IssuePriorityHigh,
+				AssignedThreadID:  "crew-9",
+				SubIssueCount:     3,
+				SubIssueDoneCount: 1,
+			},
+		},
+		APIURL: "http://127.0.0.1:8618",
+		Fleet: &protocol.FleetSummary{
+			TotalThreads: 1,
+			WorkingCount: 1,
+			Threads: []protocol.FleetThreadStatus{
+				{ThreadID: "crew-9", Code: "TH-12", Title: "Fix flake", Status: protocol.ThreadStatusRunning, Harness: protocol.HarnessCodex, CaptainID: "cap-1", LiveActive: true},
+			},
+		},
+	})
+
+	// Order: Rules -> CREW.md -> NOTES.md -> Open issues -> Live fleet snapshot.
+	order := []string{
+		"## Rules",
+		"## CREW.md\n\n# Crew Rules\n\nAlways add unit tests.",
+		"## NOTES.md\n\n# Notes\n\nWave 1 in progress.",
+		"## Open issues\n\n- `TON-4` [in_progress, high, thread:crew-9, sub:1/3] Implement stacked PRs",
+		"## Live fleet snapshot",
+	}
+	last := -1
+	for _, part := range order {
+		i := strings.Index(got, part)
+		if i < 0 {
+			t.Fatalf("missing %q in preamble:\n%s", part, got)
+		}
+		if i <= last {
+			t.Fatalf("%q is out of order", part)
+		}
+		last = i
+	}
+
+	for _, want := range []string{
+		"`ton issues list",
+		"`ton prs list",
+		"`ton prs create --base <branch> [--stack-on <branch>]",
+		"`ton prs restack`",
+		"`ton bot crew-rules|notes|files`",
+		"ton threads create --crew --issue <code> --base <branch>",
+		"ton issues create --parent <code>",
+		"maxConcurrentCrew",
+		"```svg```",
+		"```chart```",
+		"```mermaid```",
+		"```files```",
+		"`TON-4`",
+		"`TH-12`",
+		"code:TH-12",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("preamble missing %s", want)
+		}
+	}
+}
+
+func TestBotFileTrackerFourFilesAndPrefix(t *testing.T) {
+	var tr botFileTracker
+	if ch := tr.observeAll("b", "s1", "m1", "c1", "n1", false); ch.soul || ch.memory || ch.crewRules || ch.notes {
+		t.Fatalf("first observation must report no changes: %+v", ch)
+	}
+	tr.absorbAll("b", "s1", "m1", "c2", "n2")
+	if ch := tr.observeAll("b", "s1", "m1", "c2", "n2", false); ch.soul || ch.memory || ch.crewRules || ch.notes {
+		t.Fatalf("bot's own CREW.md/NOTES.md edits must be absorbed: %+v", ch)
+	}
+	ch := tr.observeAll("b", "s1", "m1", "c3", "n3", false)
+	if ch.soul || ch.memory || !ch.crewRules || !ch.notes {
+		t.Fatalf("expected only crewRules and notes changed, got %+v", ch)
+	}
+	prefix := botFilesChangedPrefixAll(ch, "s1", "m1", "# Crew Rules\n\nUpdated", "# Notes\n\nPlan")
+	if !strings.Contains(prefix, "Your CREW.md and NOTES.md changed") ||
+		!strings.Contains(prefix, "## CREW.md\n\n# Crew Rules\n\nUpdated") ||
+		!strings.Contains(prefix, "## NOTES.md\n\n# Notes\n\nPlan") ||
+		strings.Contains(prefix, "## SOUL.md") {
+		t.Fatalf("unexpected 4-file prefix: %q", prefix)
+	}
+}
+
+func TestBuildWorkspaceCLIBriefIncludesIssuesPRsCodeAndVisuals(t *testing.T) {
+	brief := BuildWorkspaceCLIBrief(protocol.Thread{
+		ID:           "thr-1",
+		Code:         "TH-42",
+		Branch:       "feat/stack",
+		WorktreePath: "/tmp/wt/feat-stack",
+	}, "http://127.0.0.1:8618")
+
+	if lines := strings.Count(brief, "\n") + 1; lines > 10 {
+		t.Fatalf("BuildWorkspaceCLIBrief must stay <= 10 lines, got %d:\n%s", lines, brief)
+	}
+	for _, want := range []string{"TH-42", "$TON618_THREAD_CODE", "ton issues", "ton prs", "```svg```", "```chart```", "```files```"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("BuildWorkspaceCLIBrief missing %q:\n%s", want, brief)
+		}
 	}
 }

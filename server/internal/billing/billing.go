@@ -1,4 +1,4 @@
-// Package billing implements Capy-aligned plans, an append-only ledger in integer
+// Package billing implements ton618 billing plans, an append-only ledger in integer
 // micro-dollars, machine-time and model-usage metering, and admission checks.
 package billing
 

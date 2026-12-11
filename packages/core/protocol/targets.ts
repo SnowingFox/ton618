@@ -1,4 +1,4 @@
-import type { BtwAnswer, CaptainAvatar } from "./fleet";
+import type { BotConfig, BtwAnswer, CaptainAvatar } from "./fleet";
 import type {
   BackgroundTask,
   ChatBlock,
@@ -284,6 +284,12 @@ export interface PullRequestInfo {
   additions?: number;
   deletions?: number;
   updatedAt?: string;
+  stackId?: string;
+  stackPosition?: number;
+  stackSize?: number;
+  stackParentNumber?: number;
+  checksState?: "passing" | "failing" | "pending" | "none" | string;
+  matchedThreadIds?: string[];
 }
 
 export interface ProjectPullRequestsResponse {
@@ -348,6 +354,7 @@ export interface Project {
   setupScript?: string;
   instructions?: string;
   color?: string;
+  issuePrefix?: string;
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -433,6 +440,7 @@ export interface TurnAttachment {
 
 export interface Thread {
   id: string;
+  code?: string;
   workspaceId?: string;
   projectId?: string;
   targetId: string;
@@ -465,6 +473,7 @@ export interface Thread {
   captainAvatar?: CaptainAvatar;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
   botHome?: string;
+  botConfig?: BotConfig;
   lastActivityAt: string;
   createdAt: string;
   updatedAt: string;

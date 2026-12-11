@@ -235,8 +235,53 @@ func NewServer(deps Dependencies) *Server {
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
+		if s.db != nil {
+			s.coordinator.SetOpenIssuesProvider(s.listOpenIssuesForBot)
+		}
 	}
 	return s
+}
+
+func (s *Server) listOpenIssuesForBot(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error) {
+	if s.db == nil {
+		return nil, nil
+	}
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	const maxBotOpenIssues = 25
+	seen := make(map[string]bool)
+	out := make([]protocol.Issue, 0, maxBotOpenIssues)
+	appendUnique := func(items []protocol.Issue) {
+		for _, iss := range items {
+			if seen[iss.ID] || len(out) >= maxBotOpenIssues {
+				continue
+			}
+			seen[iss.ID] = true
+			out = append(out, iss)
+		}
+	}
+	if strings.TrimSpace(captainID) != "" {
+		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
+			WorkspaceID: workspaceID,
+			CaptainID:   captainID,
+			Status:      "open",
+			Limit:       maxBotOpenIssues,
+		}); err == nil {
+			appendUnique(items)
+		}
+	}
+	if strings.TrimSpace(projectID) != "" && len(out) < maxBotOpenIssues {
+		if items, err := s.db.ListIssues(ctx, db.IssueFilter{
+			WorkspaceID: workspaceID,
+			ProjectID:   projectID,
+			Status:      "open",
+			Limit:       maxBotOpenIssues,
+		}); err == nil {
+			appendUnique(items)
+		}
+	}
+	return out, nil
 }
 
 // ResolveModelRoute inspects cached/live provider discovery and DB provider_configs
@@ -507,8 +552,20 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects/{id}/overview", s.handleGetProjectOverview)
 		api.Get("/projects/{id}/file", s.handleGetProjectFile)
 		api.Get("/projects/{id}/prs", s.handleListProjectPRs)
+		api.Get("/projects/{id}/github-issues", s.handleListProjectGitHubIssues)
 		api.Patch("/projects/{id}", s.handleUpdateProject)
 		api.Delete("/projects/{id}", s.handleDeleteProject)
+
+		// Issues (native issue tracker, sub-issues, links, comments & GitHub import)
+		api.Get("/issues", s.handleListIssues)
+		api.Post("/issues", s.handleCreateIssue)
+		api.Post("/issues/import-github", s.handleImportGitHubIssues)
+		api.Get("/issues/{id}", s.handleGetIssue)
+		api.Patch("/issues/{id}", s.handleUpdateIssue)
+		api.Delete("/issues/{id}", s.handleDeleteIssue)
+		api.Post("/issues/{id}/links", s.handleAddIssueLink)
+		api.Delete("/issues/{id}/links/{linkId}", s.handleRemoveIssueLink)
+		api.Post("/issues/{id}/comments", s.handleAddIssueComment)
 
 		// Captains & Fleet Supervision
 		api.Get("/captains", s.handleListCaptains)
@@ -517,6 +574,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/captains/{id}/crew", s.handleListCaptainCrew)
 		api.Post("/captains/{id}/crew", s.handleRecruitCaptainCrew)
 		api.Delete("/captains/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
+		api.Get("/captains/{id}/prs", s.handleGetBotPRs)
 		api.Get("/fleet/summary", s.handleFleetSummary)
 
 		// Bots (Captains with a home folder; /api/captains stays as an alias)
@@ -525,6 +583,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/bots/{id}", s.handleGetBot)
 		api.Get("/captains/{id}", s.handleGetBot)
 		api.Patch("/bots/{id}", s.handleUpdateCaptain)
+		api.Delete("/bots/{id}", s.handleDeleteBot)
 		api.Get("/bots/{id}/crew", s.handleListCaptainCrew)
 		api.Post("/bots/{id}/crew", s.handleRecruitCaptainCrew)
 		api.Delete("/bots/{id}/crew/{threadId}", s.handleReleaseCaptainCrew)
@@ -532,6 +591,10 @@ func (s *Server) Router() http.Handler {
 		api.Put("/bots/{id}/soul", s.handlePutBotSoul)
 		api.Get("/bots/{id}/memory", s.handleGetBotMemory)
 		api.Post("/bots/{id}/memory", s.handleAddBotMemory)
+		api.Get("/bots/{id}/files", s.handleListBotFiles)
+		api.Get("/bots/{id}/file", s.handleGetBotFile)
+		api.Put("/bots/{id}/file", s.handlePutBotFile)
+		api.Get("/bots/{id}/prs", s.handleGetBotPRs)
 
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)
@@ -685,6 +748,10 @@ func decodeJSON(r *http.Request, dst any) error {
 func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", notFoundMsg)
+		return
+	}
+	if errors.Is(err, db.ErrConflict) {
+		writeError(w, http.StatusConflict, "conflict", err.Error())
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())

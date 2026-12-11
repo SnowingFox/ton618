@@ -215,7 +215,7 @@ describe("copy", () => {
     expect(formatMicrosUsd(0)).toBe("$0.00");
   });
 
-  test("lifecycle policy reads like Capy", () => {
+  test("lifecycle policy formats sleep, hibernate, and reclaim timers", () => {
     expect(
       describeLifecyclePolicy({
         idleSleepAfterSeconds: 120,

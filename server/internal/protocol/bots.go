@@ -31,3 +31,65 @@ type BotMemory struct {
 	// Added is set by POST /api/bots/{id}/memory: false when the fact was already there.
 	Added *bool `json:"added,omitempty"`
 }
+
+// BotConfig stores per-bot defaults for spawning crew threads and PR workflows.
+type BotConfig struct {
+	CrewTargetID       string            `json:"crewTargetId,omitempty"`
+	CrewMachineID      string            `json:"crewMachineId,omitempty"`
+	CrewHarness        HarnessID         `json:"crewHarness,omitempty"`
+	CrewModelKey       string            `json:"crewModelKey,omitempty"`
+	CrewRouteID        string            `json:"crewRouteId,omitempty"`
+	CrewEffort         EffortLevel       `json:"crewEffort,omitempty"`
+	MaxConcurrentCrew  int               `json:"maxConcurrentCrew,omitempty"`
+	BranchPrefix       string            `json:"branchPrefix,omitempty"`
+	PRDefaultDraft     *bool             `json:"prDefaultDraft,omitempty"`
+	AutoWakeOnCrewDone *bool             `json:"autoWakeOnCrewDone,omitempty"`
+	EnvVars            map[string]string `json:"envVars,omitempty"`
+}
+
+// BotFileCategory classifies a workspace file in a bot's home folder.
+type BotFileCategory string
+
+const (
+	BotFileCategoryRule   BotFileCategory = "rule"
+	BotFileCategoryMemory BotFileCategory = "memory"
+	BotFileCategoryNote   BotFileCategory = "note"
+	BotFileCategoryReport BotFileCategory = "report"
+	BotFileCategoryRender BotFileCategory = "render"
+	BotFileCategoryOther  BotFileCategory = "other"
+)
+
+// BotFileEntry describes one file inside a bot's workspace home folder.
+type BotFileEntry struct {
+	Path       string          `json:"path"`
+	Name       string          `json:"name"`
+	Category   BotFileCategory `json:"category"`
+	Size       int             `json:"size"`
+	ModifiedAt string          `json:"modifiedAt,omitempty"`
+	Excerpt    string          `json:"excerpt,omitempty"`
+	Editable   bool            `json:"editable"`
+}
+
+// BotFilesResponse is returned by GET /api/bots/{id}/files.
+type BotFilesResponse struct {
+	BotID string         `json:"botId"`
+	Home  string         `json:"home"`
+	Files []BotFileEntry `json:"files"`
+}
+
+// BotFileContent holds the text of a single file in a bot's workspace home folder.
+type BotFileContent struct {
+	BotID     string `json:"botId"`
+	Home      string `json:"home"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+	Size      int    `json:"size"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Editable  bool   `json:"editable"`
+}
+
+// BotPullRequestsResponse lists GitHub Pull Requests associated with a bot's crew threads.
+type BotPullRequestsResponse struct {
+	BotID        string            `json:"botId"`
+	PullRequests []PullRequestInfo `json:"pullRequests"`
+}

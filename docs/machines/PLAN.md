@@ -1,6 +1,6 @@
 # Machines round — shared contract
 
-Read this before touching code. Branch `feat/machines`; the plan is in `~/.claude/plans/cloud-machine-snug-bentley.md`. Capy references: docs.capy.ai/machines, /environment, /async-work, /models-and-pricing, /admin/billing, /desktop, /dock, capy.ai/blog/capy-desktop. Cloudflare references: developers.cloudflare.com/sandbox (lifetime, save-a-sandbox-automatically), /containers (durable-object-container API, snapshots, limits, local-dev).
+Read this before touching code. Branch `feat/machines`; the plan is in `~/.claude/plans/cloud-machine-snug-bentley.md`. Cloudflare references: developers.cloudflare.com/sandbox (lifetime, save-a-sandbox-automatically), /containers (durable-object-container API, snapshots, limits, local-dev).
 
 ## Principles
 
@@ -278,7 +278,7 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
 
 ## GitHub App (W14)
 
-ton618 has one **platform GitHub App** per server. People use it to sign in with GitHub and to choose which repositories cloud agents may use, as in Capy. Code: `internal/githubapp`, `internal/grants/github_sources.go`, `internal/api/handlers_github_auth.go`, `internal/auth/session.go`, migration `016_github_app`.
+ton618 has one **platform GitHub App** per server. People use it to sign in with GitHub and to choose which repositories cloud agents may use. Code: `internal/githubapp`, `internal/grants/github_sources.go`, `internal/api/handlers_github_auth.go`, `internal/auth/session.go`, migration `016_github_app`.
 
 **One-time setup (the owner, on the server's computer):**
 

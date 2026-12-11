@@ -16,6 +16,9 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
     ['bot soul [--set-file <path>]', 'Print the bot\'s SOUL.md, or replace it from a file'],
     ['bot memory', 'Print MEMORY.md and list memory/*.md notes'],
     ['bot memory add "<fact>"', 'Add one dated fact to MEMORY.md (newest first)'],
+    ['bot crew-rules [--set-file <path>]', 'Print the bot\'s CREW.md crew rules, or replace from a file'],
+    ['bot notes [--set-file <path>]', 'Print the bot\'s NOTES.md scratchpad, or replace from a file'],
+    ['bot files', 'List files in the bot\'s workspace home folder'],
   ],
   options: [
     ['--name <name>', 'Bot display name (create, update)'],
@@ -30,8 +33,8 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
     ['-m, --message <text>', 'Initial message to kick the bot off immediately (create)'],
     ['--archived', 'Include archived crew threads (crew)'],
     ['--pin / --no-pin', 'Pin or unpin the bot'],
-    ['--bot <id>', 'Which bot `ton bot soul|memory` is about (default: $TON618_BOT_ID)'],
-    ['--set-file <path>', 'New SOUL.md for `ton bot soul` ("-" reads stdin)'],
+    ['--bot <id>', 'Which bot `ton bot soul|memory|crew-rules|notes|files` is about (default: $TON618_BOT_ID)'],
+    ['--set-file <path>', 'Replace SOUL.md, CREW.md, or NOTES.md from this file ("-" reads stdin)'],
   ],
   exampleGroups: [
     {
@@ -45,18 +48,21 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
       ],
     },
     {
-      title: 'Soul & memory (inside a bot, the id comes from $TON618_BOT_ID)',
+      title: 'Workspace files (inside a bot, the id comes from $TON618_BOT_ID)',
       examples: [
         ['ton bot soul', 'Print SOUL.md.'],
         ['ton bot soul --set-file /tmp/soul.md', 'Replace SOUL.md.'],
         ['ton bot memory', 'Print MEMORY.md and list memory/ notes.'],
         ['ton bot memory add "Owner wants one-line status updates"', 'Add a dated fact.'],
+        ['ton bot crew-rules --set-file ./CREW.md', 'Replace CREW.md crew guidelines.'],
+        ['ton bot notes', 'Print NOTES.md.'],
+        ['ton bot files', 'List all workspace files in the bot\'s home.'],
       ],
     },
   ],
   notes: [
     'Aliases: "captains", "captain", "cap" (bots used to be called Captains).',
-    'A bot coordinates rather than codes: its home holds notes (SOUL.md, MEMORY.md, memory/), and code work goes to crew threads in worktrees (`ton threads create --crew --project <id> --branch <b> --worktree`).',
+    'A bot coordinates rather than codes: its home holds notes (SOUL.md, MEMORY.md, CREW.md, NOTES.md, memory/), and code work goes to crew threads in worktrees (`ton threads create --crew --project <id> --branch <b> --worktree`).',
     'When the bot id is omitted, `--captain`, $TON618_CAPTAIN_ID or $TON618_BOT_ID is used.',
   ],
 };
@@ -69,4 +75,7 @@ export const CAPTAINS_COMMANDS: HelpCommand[] = [
   { name: 'bots release', description: 'Release a thread from a bot\'s crew', options: [] },
   { name: 'bot soul', description: 'Print or replace a bot\'s SOUL.md', options: [] },
   { name: 'bot memory', description: 'Print a bot\'s MEMORY.md or add a fact', options: [] },
+  { name: 'bot crew-rules', description: 'Print or replace a bot\'s CREW.md', options: [] },
+  { name: 'bot notes', description: 'Print or replace a bot\'s NOTES.md', options: [] },
+  { name: 'bot files', description: 'List files in a bot\'s workspace', options: [] },
 ];

@@ -115,6 +115,7 @@ export * from "./machines";
 export * from "./admin";
 export * from "./github";
 export * from "./auth";
+export * from "./issues";
 
 type QueryOptionOverrides<
   TData,

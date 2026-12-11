@@ -1,12 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { Check, Copy } from "lucide-react"
+import { Check, Copy, Maximize2 } from "lucide-react"
 
 import { cn } from "../lib/utils"
 import { copyText } from "../lib/clipboard"
 import { CodeBlock } from "./CodeBlock"
 import { getDiagramLabel } from "./diagram-utils"
+import { ZoomPanLightbox } from "./ZoomPanLightbox"
 
 type MermaidApi = (typeof import("mermaid"))["default"]
 type DiagramTheme = "light" | "dark"
@@ -159,9 +160,9 @@ function useDocumentTheme(): DiagramTheme {
 /* ── Component ───────────────────────────────────────────────────────────── */
 
 type RenderState =
-  | { status: "loading"; svg?: undefined }
-  | { status: "ready"; svg: string }
-  | { status: "error"; message: string; svg?: undefined }
+  | { status: "loading"; svg?: undefined; diagram?: undefined }
+  | { status: "ready"; svg: string; diagram: RenderedDiagram }
+  | { status: "error"; message: string; svg?: undefined; diagram?: undefined }
 
 const toolbarButtonClass =
   "inline-flex h-5 cursor-pointer items-center justify-center rounded-[5px] px-1.5 text-micro font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -181,6 +182,7 @@ export function DiagramBlock({
   const hostRef = React.useRef<HTMLDivElement>(null)
   const [view, setView] = React.useState<DiagramView>("diagram")
   const [copied, setCopied] = React.useState(false)
+  const [zoomOpen, setZoomOpen] = React.useState(false)
   // Cache key of the result currently on screen (diagram or error), if any.
   const shownKeyRef = React.useRef<string | null>(null)
   const [state, setState] = React.useState<RenderState>(() => {
@@ -191,7 +193,7 @@ export function DiagramBlock({
     const hit = svgCache.get(key)
     if (hit) {
       shownKeyRef.current = key
-      return { status: "ready", svg: withFreshIds(hit) }
+      return { status: "ready", svg: withFreshIds(hit), diagram: hit }
     }
     const failed = errorCache.get(key)
     if (failed !== undefined) {
@@ -218,7 +220,7 @@ export function DiagramBlock({
     }
     const run = () => {
       renderDiagram(code, theme, fontFamily).then(
-        (diagram) => settle({ status: "ready", svg: withFreshIds(diagram) }),
+        (diagram) => settle({ status: "ready", svg: withFreshIds(diagram), diagram }),
         (error: unknown) => settle({ status: "error", message: errorMessage(error) })
       )
     }
@@ -245,6 +247,12 @@ export function DiagramBlock({
       window.setTimeout(() => setCopied(false), 1800)
     }
   }, [code])
+
+  // Fresh IDs for the open lightbox so inline + zoomed Mermaid SVGs never collide.
+  const zoomedSvg = React.useMemo(() => {
+    if (!zoomOpen || state.status !== "ready") return null
+    return withFreshIds(state.diagram)
+  }, [zoomOpen, state])
 
   // Still streaming (or empty): show the source exactly like any other fence.
   if (!complete || !code.trim()) {
@@ -284,7 +292,7 @@ export function DiagramBlock({
         <div
           className={cn(
             "flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
-            view === "code" && "opacity-100"
+            (view === "code" || copied || zoomOpen) && "opacity-100"
           )}
         >
           <div
@@ -318,6 +326,17 @@ export function DiagramBlock({
           >
             {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
           </button>
+          {state.status === "ready" && (
+            <button
+              type="button"
+              onClick={() => setZoomOpen(true)}
+              aria-label="Expand diagram"
+              title="Expand"
+              className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-[background-color,color] hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+            >
+              <Maximize2 className="size-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -337,6 +356,32 @@ export function DiagramBlock({
           <div className="mx-auto h-28 max-w-md animate-pulse rounded-md bg-secondary/50 motion-reduce:animate-none" />
         </div>
       )}
+
+      <ZoomPanLightbox
+        open={zoomOpen}
+        onOpenChange={setZoomOpen}
+        title={label}
+        actions={
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label="Copy source"
+            title="Copy source"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-[background-color,color] hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+          >
+            {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+          </button>
+        }
+      >
+        {zoomedSvg && (
+          <div
+            role="img"
+            aria-label={label}
+            className="flex items-center justify-center [&>svg]:h-auto [&>svg]:max-h-[75dvh] [&>svg]:max-w-[82vw]"
+            dangerouslySetInnerHTML={{ __html: zoomedSvg }}
+          />
+        )}
+      </ZoomPanLightbox>
     </div>
   )
 }

@@ -26,11 +26,14 @@ export type ThreadsCreateOptions = GlobalCliOptions & {
   title?: string;
   message?: string;
   crew?: boolean;
-  project?: string;
-  target?: string;
+  project?: string | number;
+  target?: string | number;
+  machine?: string | number;
   cwd?: string;
-  branch?: string;
+  branch?: string | number;
+  base?: string | number;
   worktree?: boolean;
+  issue?: string | number;
   harness?: HarnessId;
   model?: string;
   route?: string;

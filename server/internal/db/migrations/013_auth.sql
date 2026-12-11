@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS device_pairings (
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Node registry gains ownership/sharing for paired devices (Capy: personal vs shared).
+-- Node registry gains ownership/sharing for paired devices (personal vs shared).
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'daemon'; -- embedded|daemon|device|pool|machine
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS owner_user_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN IF NOT EXISTS access TEXT NOT NULL DEFAULT 'personal'; -- personal|shared

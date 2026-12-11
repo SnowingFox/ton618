@@ -39,10 +39,21 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		SetupScript     string             `json:"setupScript"`
 		Instructions    string             `json:"instructions"`
 		Color           string             `json:"color"`
+		IssuePrefix     string             `json:"issuePrefix"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+
+	var issuePrefix string
+	if strings.TrimSpace(in.IssuePrefix) != "" {
+		var err error
+		issuePrefix, err = db.ValidateIssuePrefix(in.IssuePrefix)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
 	}
 
 	name := strings.TrimSpace(in.Name)
@@ -135,6 +146,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		SetupScript:     in.SetupScript,
 		Instructions:    in.Instructions,
 		Color:           strings.TrimSpace(in.Color),
+		IssuePrefix:     issuePrefix,
 	})
 	if err != nil {
 		handleDBError(w, err, "create project failed")
@@ -179,6 +191,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		SetupScript     *string             `json:"setupScript"`
 		Instructions    *string             `json:"instructions"`
 		Color           *string             `json:"color"`
+		IssuePrefix     *string             `json:"issuePrefix"`
 		Archived        *bool               `json:"archived"`
 		// SortOrder moves the project to this 1-based sidebar position; the others are renumbered.
 		SortOrder *int `json:"sortOrder"`
@@ -220,6 +233,17 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Color != nil {
 		existing.Color = strings.TrimSpace(*in.Color)
+	}
+	if in.IssuePrefix != nil {
+		raw := strings.TrimSpace(*in.IssuePrefix)
+		if raw != "" {
+			norm, vErr := db.ValidateIssuePrefix(raw)
+			if vErr != nil {
+				writeError(w, http.StatusBadRequest, "validation_error", vErr.Error())
+				return
+			}
+			existing.IssuePrefix = norm
+		}
 	}
 	if in.Archived != nil {
 		existing.Archived = *in.Archived

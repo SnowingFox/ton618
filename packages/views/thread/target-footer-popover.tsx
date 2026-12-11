@@ -415,7 +415,7 @@ export function TargetFooterSkeleton(): React.JSX.Element {
 /**
  * Runtime & branch strip anchored below the composer
  * (`💻 Local Machine · main ● ^` or `☁️ Cloud · Awake ● ^`) with an upward popover
- * for Capy-style cloud runtime specs, live status/metrics, switching, and workspace info.
+ * for cloud runtime specs, live status/metrics, switching, and workspace info.
  */
 export function TargetFooterPopover({
   target,

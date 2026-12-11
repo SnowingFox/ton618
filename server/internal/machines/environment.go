@@ -1,7 +1,7 @@
 package machines
 
-// EnvironmentSpec is a versioned dev-environment recipe (Capy "Dev environment" /
-// `.ton618/setup.json` format_version 1). Stored as JSON in environment_versions.spec.
+// EnvironmentSpec is a versioned dev-environment recipe (`.ton618/setup.json`
+// format_version 1). Stored as JSON in environment_versions.spec.
 type EnvironmentSpec struct {
 	FormatVersion int               `json:"format_version"`
 	Size          string            `json:"size,omitempty"`  // machine size id

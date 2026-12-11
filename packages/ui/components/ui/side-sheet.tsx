@@ -28,8 +28,14 @@ export type SideSheetPresentation = "docked" | "overlay" | "fullscreen"
 export interface SideSheetProps extends Omit<React.HTMLAttributes<HTMLElement>, "title"> {
   /** Called on Esc (when focus is not inside an editable field) and by `SideSheetClose`. */
   onClose: () => void
-  /** Initial width in px; the left edge can be dragged to resize. */
+  /** Initial width in px when uncontrolled; also used as double-click reset width. */
   defaultWidth?: number
+  /** Controlled width in px; persisted externally via `onWidthChange`. */
+  width?: number
+  /** Called while dragging the left resize handle or on double-click reset. */
+  onWidthChange?: (width: number) => void
+  /** Play subtle right-panel exit transition when unmounting via `usePresence`. */
+  exiting?: boolean
   /** Accessible name for the panel. */
   label?: string
   /** Close on Escape. Default: true. */
@@ -63,6 +69,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function SideSheet({
   onClose,
   defaultWidth = SIDE_SHEET_DEFAULT_WIDTH,
+  width: controlledWidth,
+  onWidthChange,
+  exiting = false,
   label = "Side panel",
   closeOnEscape = true,
   presentation = "docked",
@@ -71,16 +80,33 @@ export function SideSheet({
   children,
   ...props
 }: SideSheetProps): React.JSX.Element {
-  const [width, setWidth] = React.useState(() => clampSideSheetWidth(defaultWidth))
+  const isNested = React.useContext(SideSheetCloseContext) !== null
+  const [uncontrolledWidth, setUncontrolledWidth] = React.useState(() =>
+    clampSideSheetWidth(defaultWidth)
+  )
+  const isControlled = typeof controlledWidth === "number"
+  const width = isControlled ? clampSideSheetWidth(controlledWidth) : uncontrolledWidth
   const asideRef = React.useRef<HTMLElement>(null)
   const dragRef = React.useRef<{ startX: number; startWidth: number; maxWidth: number } | null>(
     null
   )
   const onCloseRef = React.useRef(onClose)
   onCloseRef.current = onClose
+  const onWidthChangeRef = React.useRef(onWidthChange)
+  onWidthChangeRef.current = onWidthChange
+
+  const commitWidth = React.useCallback(
+    (next: number) => {
+      if (!isControlled) {
+        setUncontrolledWidth(next)
+      }
+      onWidthChangeRef.current?.(next)
+    },
+    [isControlled]
+  )
 
   React.useEffect(() => {
-    if (!closeOnEscape) return
+    if (!closeOnEscape || exiting || isNested) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       if (isEditableTarget(event.target)) return
@@ -88,7 +114,25 @@ export function SideSheet({
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [closeOnEscape])
+  }, [closeOnEscape, exiting, isNested])
+
+  // When rendered inside another SideSheet (e.g. SubagentSideView inside WorkspacePanel),
+  // fill the enclosing sheet seamlessly without double borders, resize handles, or portals.
+  if (isNested) {
+    return (
+      <SideSheetCloseContext.Provider value={onClose}>
+        <SideSheetPresentationContext.Provider value="docked">
+          <div
+            data-slot="side-sheet-embedded"
+            aria-label={label}
+            className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
+          >
+            {children}
+          </div>
+        </SideSheetPresentationContext.Provider>
+      </SideSheetCloseContext.Provider>
+    )
+  }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -105,7 +149,7 @@ export function SideSheet({
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag) return
-    setWidth(
+    commitWidth(
       clampSideSheetWidth(drag.startWidth + (drag.startX - event.clientX), drag.maxWidth)
     )
   }
@@ -126,19 +170,22 @@ export function SideSheet({
       ref={asideRef}
       data-slot="side-sheet"
       data-presentation={presentation}
+      data-exiting={exiting ? "true" : undefined}
       aria-label={label}
       role={docked ? undefined : "dialog"}
       aria-modal={fullscreen ? true : undefined}
       style={docked ? { width, ...style } : style}
       className={cn(
-        "glass-side-sheet-enter flex flex-col bg-panel",
+        !exiting && "glass-side-sheet-enter",
+        "flex flex-col bg-panel",
         docked &&
           "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1",
         presentation === "overlay" &&
           "absolute inset-y-0 right-0 z-40 w-[min(420px,calc(100%-48px))] border-l-[0.5px] border-border-1 shadow-overlay",
         fullscreen &&
           "fixed inset-0 z-50 w-full pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]",
-        className
+        className,
+        exiting && "glass-workspace-panel-exit"
       )}
       {...props}
     >
@@ -152,7 +199,7 @@ export function SideSheet({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          onDoubleClick={() => setWidth(clampSideSheetWidth(defaultWidth))}
+          onDoubleClick={() => commitWidth(clampSideSheetWidth(defaultWidth))}
           className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1 after:w-px after:bg-transparent after:transition-colors hover:after:bg-border-2"
         />
       )}
@@ -169,7 +216,10 @@ export function SideSheet({
               aria-hidden="true"
               data-slot="side-sheet-backdrop"
               onClick={() => onCloseRef.current()}
-              className="animate-crossfade-in absolute inset-0 z-40 bg-[color-mix(in_oklch,var(--overlay)_45%,transparent)]"
+              className={cn(
+                "absolute inset-0 z-40 bg-[color-mix(in_oklch,var(--overlay)_45%,transparent)]",
+                exiting ? "animate-crossfade-out pointer-events-none" : "animate-crossfade-in"
+              )}
             />
             {aside}
           </>

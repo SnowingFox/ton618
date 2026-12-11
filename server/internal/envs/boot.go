@@ -60,7 +60,7 @@ type StartupBootResult struct {
 	DurationMS int64  `json:"durationMs"`
 }
 
-// Note is the workspace note an agent gets after boot (Capy: which startup entries came up,
+// Note is the workspace note an agent gets after boot (which startup entries came up,
 // which are listening, which never became ready, and failed setup phases).
 func (r BootReport) Note() string {
 	var b strings.Builder
@@ -92,7 +92,7 @@ func (s *Service) RunBoot(ctx context.Context, m machines.Machine, plan machines
 //
 //   - no checkout (fresh instance without a prebuild of it): `git clone` + branch, then
 //     `initialize` under its timeout;
-//   - a checkout whose initialize never succeeded: initialize again (Capy retries it);
+//   - a checkout whose initialize never succeeded: retry initialize;
 //   - an initialized checkout (prebuild snapshot, kept volume, restored machine): `git fetch`
 //   - `git merge --ff-only`, and `refresh` only when HEAD moved.
 //

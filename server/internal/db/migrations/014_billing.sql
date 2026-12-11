@@ -1,5 +1,5 @@
 -- 014_billing.sql: plans, per-workspace subscription, append-only ledger in integer
--- micro-dollars (1 USD = 1_000_000), and metering cursors. Prices align with Capy (2026-12).
+-- micro-dollars (1 USD = 1_000_000), and metering cursors.
 
 CREATE TABLE IF NOT EXISTS billing_plans (
     id                       TEXT PRIMARY KEY,  -- free|lite|pro|max|enterprise

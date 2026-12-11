@@ -1,4 +1,4 @@
-// Package envs implements per-project dev environments (Capy "Dev environment"): versioned
+// Package envs implements per-project dev environments: versioned
 // specs with rollback, `.ton618/setup.json` sync from the repository, boot plans (prebuild
 // snapshot or base image), boot hooks (clone/initialize, fetch/refresh, startup tasks) and the
 // prebuild builder with its hourly input check.
@@ -17,7 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// Limits (Capy): phase timeouts 60..3600 s, startup entries 1..3600 s.
+// Validation limits: phase timeouts 60..3600 s, startup entries 1..3600 s.
 const (
 	MinPhaseTimeout   = 60
 	MaxPhaseTimeout   = 3600
@@ -352,7 +352,7 @@ func DefaultSpec(repoURL, branch string) machines.EnvironmentSpec {
 	return spec
 }
 
-// SetupFile is `.ton618/setup.json` (Capy `.capy/setup.json`): one repository's entry, without
+// SetupFile is `.ton618/setup.json`: one repository's entry, without
 // the repository URL and branch. Machine size and env vars stay in the app.
 type SetupFile struct {
 	Schema        string                  `json:"$schema,omitempty"`
@@ -364,7 +364,7 @@ type SetupFile struct {
 }
 
 // ParseSetupFile decodes and validates a setup file. Unknown fields are rejected so typos
-// ("initialise") don't silently do nothing; `icon` on commands is accepted for Capy parity.
+// ("initialise") don't silently do nothing; optional `icon` on commands is accepted for compatibility.
 func ParseSetupFile(data []byte) (SetupFile, error) {
 	if len(data) > MaxSetupFileBytes {
 		return SetupFile{}, &ValidationError{Problems: []string{fmt.Sprintf("%s is larger than %d bytes", SetupFilePath, MaxSetupFileBytes)}}
@@ -495,7 +495,7 @@ func ReleaseSetupFile(spec machines.EnvironmentSpec, repoURL string) machines.En
 
 // EnforceRepoOwned rejects edits to repo-owned entries: for every repository whose source is
 // "repo" in prev, next must keep its scripts, timeouts and file-owned startup/commands
-// unchanged (Capy: "read-only there"). Repo-owned entries are carried over from prev.
+// unchanged (read-only in the app). Repo-owned entries are carried over from prev.
 func EnforceRepoOwned(prev, next machines.EnvironmentSpec) (machines.EnvironmentSpec, error) {
 	owned := map[string]machines.EnvironmentRepo{}
 	for _, r := range prev.Repositories {

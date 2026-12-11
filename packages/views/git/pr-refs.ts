@@ -201,7 +201,7 @@ export function findPRForBranch(
   return best;
 }
 
-/** Format a PR label in Capy style (`repo#137`, or `#137` in compact spaces). */
+/** Format a PR label (`repo#137`, or `#137` in compact spaces). */
 export function formatPRLabel(pr: PullRequestInfo, compact = false): string {
   if (compact || !pr.repo) return `#${pr.number}`;
   return `${pr.repo}#${pr.number}`;

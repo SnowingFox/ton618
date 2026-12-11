@@ -109,8 +109,16 @@ func TestEnsureSeedsOnceAndRegeneratesGeneratedFiles(t *testing.T) {
 	if files.Memory != MemorySeed {
 		t.Fatalf("MEMORY.md = %q", files.Memory)
 	}
-	if st, err := os.Stat(filepath.Join(wantDir, MemoryDir)); err != nil || !st.IsDir() {
-		t.Fatalf("memory/ missing: %v", err)
+	if files.CrewRules != CrewRulesSeed || readFile(t, filepath.Join(wantDir, CrewRulesFile)) != CrewRulesSeed {
+		t.Fatalf("CREW.md = %q, want %q", files.CrewRules, CrewRulesSeed)
+	}
+	if files.Notes != NotesSeed || readFile(t, filepath.Join(wantDir, NotesFile)) != NotesSeed {
+		t.Fatalf("NOTES.md = %q, want %q", files.Notes, NotesSeed)
+	}
+	for _, sub := range []string{MemoryDir, ReportsDir, RendersDir} {
+		if st, err := os.Stat(filepath.Join(wantDir, sub)); err != nil || !st.IsDir() {
+			t.Fatalf("%s/ missing: %v", sub, err)
+		}
 	}
 	if got := readFile(t, filepath.Join(wantDir, ClaudeFile)); got != ClaudeMD {
 		t.Fatalf("CLAUDE.md = %q", got)
@@ -119,20 +127,30 @@ func TestEnsureSeedsOnceAndRegeneratesGeneratedFiles(t *testing.T) {
 		t.Fatalf("AGENTS.md = %q", got)
 	}
 
-	// The bot edits its soul and memory; the owner's AGENTS.md edit is replaced.
+	// The bot edits its soul, memory, crew rules, and notes; the owner's AGENTS.md edit is replaced.
 	_ = os.WriteFile(filepath.Join(wantDir, SoulFile), []byte("# Ops\n\nMine now.\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(wantDir, MemoryFile), []byte("# Memory\n\n- 2026-12-10 likes tea\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wantDir, CrewRulesFile), []byte("# Crew Rules\n\nAlways run tests.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wantDir, NotesFile), []byte("# Notes\n\nInvestigating latency.\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(wantDir, AgentsFile), []byte("hand edited"), 0o644)
 
-	again, err := Ensure(ctx, tgt, Spec{ID: spec.ID, Name: "Ops Renamed", Dir: files.Dir, Description: "ignored"})
+	again, err := Ensure(ctx, tgt, Spec{
+		ID:          spec.ID,
+		Name:        "Ops Renamed",
+		Dir:         files.Dir,
+		Description: "ignored",
+		CrewRules:   "ignored crew",
+		Notes:       "ignored notes",
+	})
 	if err != nil {
 		t.Fatalf("Ensure again: %v", err)
 	}
 	if again.Created || again.Dir != wantDir {
 		t.Fatalf("second Ensure: dir=%q created=%v", again.Dir, again.Created)
 	}
-	if again.Soul != "# Ops\n\nMine now.\n" || again.Memory != "# Memory\n\n- 2026-12-10 likes tea\n" {
-		t.Fatalf("seeded files must never be overwritten: soul=%q memory=%q", again.Soul, again.Memory)
+	if again.Soul != "# Ops\n\nMine now.\n" || again.Memory != "# Memory\n\n- 2026-12-10 likes tea\n" ||
+		again.CrewRules != "# Crew Rules\n\nAlways run tests.\n" || again.Notes != "# Notes\n\nInvestigating latency.\n" {
+		t.Fatalf("seeded files must never be overwritten: %+v", again)
 	}
 	if got := readFile(t, filepath.Join(wantDir, AgentsFile)); got != AgentsMD("Ops Renamed") {
 		t.Fatalf("AGENTS.md not regenerated: %q", got)
@@ -306,5 +324,189 @@ func TestMemoryHelpers(t *testing.T) {
 	}
 	if got := FenceQuoted("tries >>>> to escape"); got != "<<<<<\ntries >>>> to escape\n>>>>>" {
 		t.Fatalf("FenceQuoted long run = %q", got)
+	}
+}
+
+func TestValidateRelPathSecurity(t *testing.T) {
+	validRead := []string{
+		"SOUL.md",
+		"CREW.md",
+		"NOTES.md",
+		"AGENTS.md",
+		"CLAUDE.md",
+		"memory/topic.md",
+		"memory/notes.markdown",
+		"reports/2026/audit.txt",
+		"renders/arch.svg",
+		"renders/view.html",
+		"renders/view.htm",
+		"reports/data.json",
+		"reports/spec.yaml",
+		"reports/spec.yml",
+		"renders/UPPER.SVG",
+	}
+	for _, p := range validRead {
+		got, err := ValidateRelPath(p, false)
+		if err != nil || got != p {
+			t.Errorf("ValidateRelPath(%q, false) = (%q, %v), want (%q, nil)", p, got, err, p)
+		}
+	}
+
+	// Generated files are readable but blocked for writes.
+	for _, ro := range []string{"AGENTS.md", "CLAUDE.md", "agents.md", "claude.md"} {
+		if _, err := ValidateRelPath(ro, true); !errors.Is(err, ErrReadOnlyFile) {
+			t.Errorf("ValidateRelPath(%q, true) = %v, want ErrReadOnlyFile", ro, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"   ",
+		"/etc/passwd",
+		"/SOUL.md",
+		"../SOUL.md",
+		"reports/../../etc/passwd.md",
+		"reports/./audit.md",
+		"reports//audit.md",
+		"reports/",
+		".env",
+		".secret.md",
+		".hidden/note.md",
+		"reports/.hidden.md",
+		"SOUL.md\x00.txt",
+		"SOUL.md\n.txt",
+		"reports\\audit.md",
+		"script.sh",
+		"archive.zip",
+		"README",
+	}
+	for _, p := range invalid {
+		if got, err := ValidateRelPath(p, false); err == nil {
+			t.Errorf("ValidateRelPath(%q, false) = %q, want error", p, got)
+		}
+		if got, err := ValidateRelPath(p, true); err == nil {
+			t.Errorf("ValidateRelPath(%q, true) = %q, want error", p, got)
+		}
+	}
+}
+
+func TestWorkspaceFilesListReadWriteAndSecurity(t *testing.T) {
+	ctx := context.Background()
+	tgt := newFakeTarget(t)
+	files, err := Ensure(ctx, tgt, Spec{
+		ID:        "w5files00",
+		Name:      "Workspace Bot",
+		CrewRules: "# Crew Rules\n\nCustom rules.\n",
+		Notes:     "# Notes\n\nCustom notes.\n",
+	})
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if files.CrewRules != "# Crew Rules\n\nCustom rules.\n" || files.Notes != "# Notes\n\nCustom notes.\n" {
+		t.Fatalf("custom seeds not applied: %+v", files)
+	}
+
+	// Write files into reports/ and renders/ via WriteWorkspaceFile.
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "reports/2026/q1.md", "# Q1 Audit\nAll green.\n"); err != nil {
+		t.Fatalf("WriteWorkspaceFile report: %v", err)
+	}
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "renders/arch.svg", "<svg><circle r=\"4\"/></svg>"); err != nil {
+		t.Fatalf("WriteWorkspaceFile render: %v", err)
+	}
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "memory/release.md", "# Releases\n- Tuesday\n"); err != nil {
+		t.Fatalf("WriteWorkspaceFile memory: %v", err)
+	}
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "reports/empty.txt", ""); err != nil {
+		t.Fatalf("WriteWorkspaceFile empty: %v", err)
+	}
+
+	// Plant files that must be skipped by ListWorkspaceFiles: hidden, non-allowlisted, depth > 3, symlink.
+	_ = os.WriteFile(filepath.Join(files.Dir, ".env"), []byte("SECRET=1\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(files.Dir, ".hidden"), 0o755)
+	_ = os.WriteFile(filepath.Join(files.Dir, ".hidden", "leak.md"), []byte("hidden"), 0o644)
+	_ = os.WriteFile(filepath.Join(files.Dir, "reports", "binary.exe"), []byte("nope"), 0o644)
+	_ = os.MkdirAll(filepath.Join(files.Dir, "reports", "a", "b", "c"), 0o755)
+	_ = os.WriteFile(filepath.Join(files.Dir, "reports", "a", "b", "c", "deep.md"), []byte("too deep"), 0o644)
+	_ = os.Symlink(filepath.Join(files.Dir, SoulFile), filepath.Join(files.Dir, "reports", "link.md"))
+
+	listed, err := ListWorkspaceFiles(ctx, tgt, files.Dir)
+	if err != nil {
+		t.Fatalf("ListWorkspaceFiles: %v", err)
+	}
+	byPath := make(map[string]WorkspaceFile, len(listed))
+	for _, f := range listed {
+		byPath[f.Path] = f
+	}
+	wantCats := map[string]struct {
+		cat      string
+		editable bool
+	}{
+		"SOUL.md":            {"rule", true},
+		"CREW.md":            {"rule", true},
+		"MEMORY.md":          {"memory", true},
+		"memory/release.md":  {"memory", true},
+		"NOTES.md":           {"note", true},
+		"reports/2026/q1.md": {"report", true},
+		"reports/empty.txt":  {"report", true},
+		"renders/arch.svg":   {"render", true},
+		"AGENTS.md":          {"other", false},
+		"CLAUDE.md":          {"other", false},
+	}
+	for p, want := range wantCats {
+		got, ok := byPath[p]
+		if !ok {
+			t.Errorf("ListWorkspaceFiles missing %q; got %+v", p, listed)
+			continue
+		}
+		if got.Category != want.cat || got.Editable != want.editable {
+			t.Errorf("%s: category=%q editable=%v, want %q %v", p, got.Category, got.Editable, want.cat, want.editable)
+		}
+		if got.ModifiedAt == "" {
+			t.Errorf("%s: expected non-empty ModifiedAt", p)
+		}
+	}
+	for _, forbidden := range []string{".env", ".hidden/leak.md", "reports/binary.exe", "reports/a/b/c/deep.md", "reports/link.md"} {
+		if _, ok := byPath[forbidden]; ok {
+			t.Errorf("ListWorkspaceFiles should have skipped %q", forbidden)
+		}
+	}
+
+	// ReadWorkspaceFile: regular, empty, missing, truncated (> 256 KB), symlink.
+	body, sz, trunc, found, err := ReadWorkspaceFile(ctx, tgt, files.Dir, "reports/2026/q1.md")
+	if err != nil || !found || trunc || sz != len("# Q1 Audit\nAll green.\n") || body != "# Q1 Audit\nAll green.\n" {
+		t.Fatalf("ReadWorkspaceFile report = (%q, %d, %v, %v, %v)", body, sz, trunc, found, err)
+	}
+	body, sz, trunc, found, err = ReadWorkspaceFile(ctx, tgt, files.Dir, "reports/empty.txt")
+	if err != nil || !found || trunc || sz != 0 || body != "" {
+		t.Fatalf("ReadWorkspaceFile empty = (%q, %d, %v, %v, %v)", body, sz, trunc, found, err)
+	}
+	if _, _, _, found, err := ReadWorkspaceFile(ctx, tgt, files.Dir, "reports/missing.md"); err != nil || found {
+		t.Fatalf("ReadWorkspaceFile missing: found=%v err=%v", found, err)
+	}
+
+	bigBytes := bytes.Repeat([]byte("a"), MaxWorkspaceFileBytes+128)
+	_ = os.WriteFile(filepath.Join(files.Dir, "reports", "big.md"), bigBytes, 0o644)
+	body, sz, trunc, found, err = ReadWorkspaceFile(ctx, tgt, files.Dir, "reports/big.md")
+	if err != nil || !found || !trunc || sz != len(bigBytes) || len(body) != MaxWorkspaceFileBytes {
+		t.Fatalf("ReadWorkspaceFile big: len=%d sz=%d trunc=%v found=%v err=%v", len(body), sz, trunc, found, err)
+	}
+
+	if _, _, _, _, err := ReadWorkspaceFile(ctx, tgt, files.Dir, "reports/link.md"); !errors.Is(err, ErrSymlinkRejected) {
+		t.Fatalf("ReadWorkspaceFile symlink = %v, want ErrSymlinkRejected", err)
+	}
+
+	// WriteWorkspaceFile security: reject generated files, > 256 KB, symlinks, symlinked parent dirs.
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, AgentsFile, "nope"); !errors.Is(err, ErrReadOnlyFile) {
+		t.Fatalf("WriteWorkspaceFile AGENTS.md = %v, want ErrReadOnlyFile", err)
+	}
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "reports/too-big.md", string(bigBytes)); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("WriteWorkspaceFile too-big = %v, want ErrFileTooLarge", err)
+	}
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "reports/link.md", "overwrite"); !errors.Is(err, ErrSymlinkRejected) {
+		t.Fatalf("WriteWorkspaceFile symlink = %v, want ErrSymlinkRejected", err)
+	}
+	_ = os.Symlink(filepath.Join(files.Dir, RendersDir), filepath.Join(files.Dir, "reports", "symdir"))
+	if err := WriteWorkspaceFile(ctx, tgt, files.Dir, "reports/symdir/escape.md", "nope"); !errors.Is(err, ErrSymlinkRejected) {
+		t.Fatalf("WriteWorkspaceFile symlink dir = %v, want ErrSymlinkRejected", err)
 	}
 }

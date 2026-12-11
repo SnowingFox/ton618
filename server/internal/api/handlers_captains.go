@@ -215,6 +215,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 		liveActive := s.coordinator != nil && s.coordinator.IsTurnActive(t.ID)
 		summary.Threads = append(summary.Threads, protocol.FleetThreadStatus{
 			ThreadID:         t.ID,
+			Code:             t.Code,
 			Title:            t.Title,
 			Status:           t.Status,
 			Harness:          t.Harness,
@@ -294,6 +295,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		Avatar             *protocol.CaptainAvatar   `json:"avatar"`
 		ProjectID          string                    `json:"projectId"`
 		TargetID           string                    `json:"targetId"`
+		MachineID          string                    `json:"machineId"`
 		Cwd                string                    `json:"cwd"`
 		Branch             string                    `json:"branch"`
 		Harness            protocol.HarnessID        `json:"harness"`
@@ -306,6 +308,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		InitialMessage     string                    `json:"initialMessage"`
 		Attachments        []protocol.TurnAttachment `json:"attachments"`
 		Soul               string                    `json:"soul"`
+		BotConfig          *protocol.BotConfig       `json:"botConfig"`
+		CrewRules          string                    `json:"crewRules"`
+		Notes              string                    `json:"notes"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -330,6 +335,18 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	targetID := strings.TrimSpace(in.TargetID)
+	machineID := strings.TrimSpace(in.MachineID)
+	if machineID != "" {
+		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
+		if !ok {
+			return
+		}
+		if targetID != "" && targetID != mt {
+			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+			return
+		}
+		targetID = mt
+	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
 	harnessID := in.Harness
@@ -341,7 +358,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 			if targetID == "" {
 				targetID = proj.TargetID
 			}
-			if cwd == "" {
+			if cwd == "" && targetID == proj.TargetID {
 				cwd = proj.Cwd
 			}
 			if harnessID == "" {
@@ -370,10 +387,11 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 
 	permMode := harness.NormalizePermissionMode(in.PermissionMode)
 
-	// A bot's home (SOUL.md, MEMORY.md, memory/) lives on its target; new bots run there unless a
-	// cwd was asked for. Best effort: when the target is unreachable the first turn creates it.
+	// A bot's home (SOUL.md, CREW.md, MEMORY.md, NOTES.md, memory/, reports/, renders/) lives on its
+	// target; new bots run there unless a cwd was asked for. Best effort: when the target is
+	// unreachable the first turn creates it.
 	botID := uuid.NewString()
-	botHome, homeErr := s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, targetID)
+	botHome, homeErr := s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, in.CrewRules, in.Notes, targetID)
 	if homeErr != nil {
 		log.Printf("bots: home for new bot %s not created yet (first turn retries): %v", botID, homeErr)
 	} else if strings.TrimSpace(in.Cwd) == "" {
@@ -403,10 +421,17 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		CaptainDescription: desc,
 		CaptainAvatar:      avatar,
 		BotHome:            botHome,
+		BotConfig:          in.BotConfig,
 	})
 	if err != nil {
 		handleDBError(w, err, "create captain failed")
 		return
+	}
+	if machineID != "" {
+		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
+			handleDBError(w, err, "bind bot to machine failed")
+			return
+		}
 	}
 
 	if s.realtimeHub != nil {
@@ -422,7 +447,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 			Message:     in.InitialMessage,
 			Attachments: in.Attachments,
-			UserID:      s.userID,
+			UserID:      uid,
 		}); err == nil {
 			if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
 				created = refreshed
@@ -435,7 +460,8 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetThread(r.Context(), id)
+	ctx := r.Context()
+	existing, err := s.db.GetThread(ctx, id)
 	if err != nil {
 		handleDBError(w, err, "captain not found")
 		return
@@ -452,6 +478,9 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		Description        *string                 `json:"description"`
 		CaptainAvatar      *protocol.CaptainAvatar `json:"captainAvatar"`
 		Avatar             *protocol.CaptainAvatar `json:"avatar"`
+		TargetID           *string                 `json:"targetId"`
+		MachineID          *string                 `json:"machineId"`
+		ProjectID          *string                 `json:"projectId"`
 		Harness            *protocol.HarnessID     `json:"harness"`
 		ModelKey           *string                 `json:"modelKey"`
 		RouteID            *string                 `json:"routeId"`
@@ -459,12 +488,62 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		PermissionMode     *string                 `json:"permissionMode"`
 		Pinned             *bool                   `json:"pinned"`
 		Archived           *bool                   `json:"archived"`
+		BotConfig          *protocol.BotConfig     `json:"botConfig"`
+		IsCaptain          *bool                   `json:"isCaptain"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 
+	var switchedRuntime bool
+	var nextMachineID string
+	if in.TargetID != nil || in.MachineID != nil {
+		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
+			return
+		}
+		var newTargetID string
+		if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
+			mid := strings.TrimSpace(*in.MachineID)
+			mt, ok := s.machineTargetForThread(ctx, w, r, mid)
+			if !ok {
+				return
+			}
+			if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && strings.TrimSpace(*in.TargetID) != mt {
+				writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+				return
+			}
+			newTargetID = mt
+			nextMachineID = mid
+		} else if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" {
+			tid := strings.TrimSpace(*in.TargetID)
+			tgt, tErr := s.db.GetTarget(ctx, tid)
+			if tErr != nil {
+				handleDBError(w, tErr, "target not found")
+				return
+			}
+			ws := s.callerWorkspaceID(r)
+			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
+				writeError(w, http.StatusNotFound, "not_found", "target not found")
+				return
+			}
+			newTargetID = tgt.ID
+			nextMachineID = tgt.MachineID
+		}
+		if newTargetID != "" && newTargetID != existing.TargetID {
+			switchedRuntime = true
+			existing.TargetID = newTargetID
+			existing.WorktreePath = ""
+			existing.HarnessSessionID = ""
+			existing.ResumeSessionAt = ""
+			existing.BotHome = ""
+		}
+	}
+
+	if in.ProjectID != nil {
+		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
+	}
 	if in.Title != nil {
 		trimmed := strings.TrimSpace(*in.Title)
 		if trimmed != "" {
@@ -507,6 +586,14 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
 	}
+	if in.BotConfig != nil {
+		existing.BotConfig = in.BotConfig
+	}
+	demoted := false
+	if in.IsCaptain != nil && !*in.IsCaptain {
+		existing.IsCaptain = false
+		demoted = true
+	}
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
 		if *in.Archived {
@@ -516,10 +603,21 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	updated, err := s.db.UpdateThread(r.Context(), existing)
+	updated, err := s.db.UpdateThread(ctx, existing)
 	if err != nil {
 		handleDBError(w, err, "captain not found")
 		return
+	}
+	if switchedRuntime {
+		if err := s.db.SetThreadMachineID(ctx, updated.ID, nextMachineID); err != nil {
+			handleDBError(w, err, "bind bot to runtime failed")
+			return
+		}
+		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
+		updated.BotHome = ""
+	}
+	if demoted {
+		s.releaseBotCrew(ctx, updated.WorkspaceID, updated.ID)
 	}
 	if s.realtimeHub != nil {
 		cp := updated
@@ -529,7 +627,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			Thread:   &cp,
 		})
 	}
-	writeJSON(w, http.StatusOK, s.buildCaptainCard(r.Context(), updated))
+	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated))
 }
 
 func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {

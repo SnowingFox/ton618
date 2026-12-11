@@ -158,7 +158,7 @@ describe('agent-context', () => {
     expect(schema.commandCount).toBe(schema.commands.length);
 
     const names = schema.commands.map((c) => c.command);
-    for (const expected of ['threads', 'bots', 'bot', 'connectors', 'agent-context', 'worktree', 'status']) {
+    for (const expected of ['threads', 'issues', 'prs', 'bots', 'bot', 'connectors', 'agent-context', 'worktree', 'status']) {
       expect(names).toContain(expected);
     }
     expect([...names].sort((a, b) => a.localeCompare(b))).toEqual(names);
@@ -191,7 +191,14 @@ describe('agent-context', () => {
     expect(captains?.subcommands.map((s) => s.name)).toContain('recruit');
     expect(captains?.subcommands.some((s) => s.usage.startsWith('ton bot '))).toBe(false);
     const bot = schema.commands.find((c) => c.command === 'bot');
-    expect(bot?.subcommands.map((s) => s.name)).toEqual(['soul', 'memory', 'memory add']);
+    expect(bot?.subcommands.map((s) => s.name)).toEqual([
+      'soul',
+      'memory',
+      'memory add',
+      'crew-rules',
+      'notes',
+      'files',
+    ]);
     const message = captains?.flags.find((f) => f.flag.includes('--message'));
     expect(message?.names).toEqual(['-m', '--message']);
     const fast = captains?.flags.find((f) => f.flag === '--fast');
@@ -199,6 +206,32 @@ describe('agent-context', () => {
 
     const threads = schema.commands.find((c) => c.command === 'threads');
     expect(threads?.subcommands.map((s) => s.command)).toContain('threads approve');
+    expect(threads?.flags.map((f) => f.flag)).toContain('--base <branch>');
+    expect(threads?.flags.map((f) => f.flag)).toContain('--issue <code|id>');
+    expect(threads?.flags.map((f) => f.flag)).toContain('--machine <id>');
     expect(threads?.examples.length).toBeGreaterThan(0);
+
+    const issues = schema.commands.find((c) => c.command === 'issues');
+    expect(issues?.aliases).toEqual(['issue', 'iss']);
+    expect(issues?.subcommands.map((s) => s.name)).toEqual([
+      'list',
+      'show',
+      'create',
+      'update',
+      'delete',
+      'link',
+      'unlink',
+      'comment',
+      'import-github',
+    ]);
+
+    const prs = schema.commands.find((c) => c.command === 'prs');
+    expect(prs?.aliases).toEqual(['pr']);
+    expect(prs?.subcommands.map((s) => s.name)).toEqual([
+      'list',
+      'stack',
+      'create',
+      'restack',
+    ]);
   });
 });

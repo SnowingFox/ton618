@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -32,8 +33,9 @@ func lockBotFiles(botID string) func() {
 }
 
 // prepareNewBotHome creates a new bot's home on its target before the bot's thread exists,
-// so the thread can start there. soul seeds SOUL.md (empty: the starter from the description).
-func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description, soul, targetID string) (string, error) {
+// so the thread can start there. soul/crewRules/notes seed SOUL.md, CREW.md and NOTES.md
+// (empty values fall back to default starters).
+func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description, soul, crewRules, notes, targetID string) (string, error) {
 	_, execTarget, err := s.execTargetFor(ctx, targetID)
 	if err != nil {
 		return "", err
@@ -45,6 +47,8 @@ func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description
 		Name:        name,
 		Soul:        soul,
 		Description: description,
+		CrewRules:   crewRules,
+		Notes:       notes,
 	})
 	if err != nil {
 		return "", err
@@ -266,4 +270,189 @@ func (s *Server) handleAddBotMemory(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, out)
+}
+
+func writeBotFileError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, bothome.ErrInvalidPath), errors.Is(err, bothome.ErrInvalidDir):
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+	case errors.Is(err, bothome.ErrReadOnlyFile):
+		writeError(w, http.StatusForbidden, "read_only_file", err.Error())
+	case errors.Is(err, bothome.ErrSymlinkRejected):
+		writeError(w, http.StatusForbidden, "symlink_rejected", err.Error())
+	case errors.Is(err, bothome.ErrFileTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "bot_home_timeout", "the bot's machine did not answer in time")
+	default:
+		writeError(w, http.StatusBadGateway, "bot_home_failed", err.Error())
+	}
+}
+
+func (s *Server) releaseBotCrew(ctx context.Context, workspaceID, botID string) {
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{
+		WorkspaceID:     workspaceID,
+		CaptainID:       botID,
+		IncludeArchived: true,
+		Limit:           500,
+	})
+	if err != nil {
+		return
+	}
+	for _, th := range crew {
+		if updated, err := s.db.SetThreadCaptain(ctx, th.ID, ""); err == nil {
+			s.broadcastThreadUpdated(updated)
+		}
+	}
+}
+
+func (s *Server) handleListBotFiles(w http.ResponseWriter, r *http.Request) {
+	bot, execTarget, files, ok := s.botHomeContext(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
+	defer cancel()
+	wsFiles, err := bothome.ListWorkspaceFiles(ctx, execTarget, files.Dir)
+	if err != nil {
+		writeBotFileError(w, err)
+		return
+	}
+	entries := make([]protocol.BotFileEntry, 0, len(wsFiles))
+	for _, f := range wsFiles {
+		entries = append(entries, protocol.BotFileEntry{
+			Path:       f.Path,
+			Name:       f.Name,
+			Category:   protocol.BotFileCategory(f.Category),
+			Size:       f.Size,
+			ModifiedAt: f.ModifiedAt,
+			Excerpt:    f.Excerpt,
+			Editable:   f.Editable,
+		})
+	}
+	writeJSON(w, http.StatusOK, protocol.BotFilesResponse{
+		BotID: bot.ID,
+		Home:  files.Dir,
+		Files: entries,
+	})
+}
+
+func (s *Server) handleGetBotFile(w http.ResponseWriter, r *http.Request) {
+	rel := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rel == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "path is required")
+		return
+	}
+	cleanRel, err := bothome.ValidateRelPath(rel, false)
+	if err != nil {
+		writeBotFileError(w, err)
+		return
+	}
+	bot, execTarget, files, ok := s.botHomeContext(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
+	defer cancel()
+	content, size, truncated, found, err := bothome.ReadWorkspaceFile(ctx, execTarget, files.Dir, cleanRel)
+	if err != nil {
+		writeBotFileError(w, err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	editable := !strings.EqualFold(cleanRel, bothome.AgentsFile) && !strings.EqualFold(cleanRel, bothome.ClaudeFile)
+	writeJSON(w, http.StatusOK, protocol.BotFileContent{
+		BotID:     bot.ID,
+		Home:      files.Dir,
+		Path:      cleanRel,
+		Content:   content,
+		Size:      size,
+		Truncated: truncated,
+		Editable:  editable,
+	})
+}
+
+func (s *Server) handlePutBotFile(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Path    string  `json:"path"`
+		Content *string `json:"content"`
+		By      string  `json:"by"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Path) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "path is required")
+		return
+	}
+	if in.Content == nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "content is required")
+		return
+	}
+	cleanRel, err := bothome.ValidateRelPath(in.Path, true)
+	if err != nil {
+		writeBotFileError(w, err)
+		return
+	}
+	if len(*in.Content) > bothome.MaxWorkspaceFileBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large", bothome.ErrFileTooLarge.Error())
+		return
+	}
+	bot, execTarget, files, ok := s.botHomeContext(w, r)
+	if !ok {
+		return
+	}
+	unlock := lockBotFiles(bot.ID)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), botHomeRequestTimeout)
+	defer cancel()
+	if err := bothome.WriteWorkspaceFile(ctx, execTarget, files.Dir, cleanRel, *in.Content); err != nil {
+		writeBotFileError(w, err)
+		return
+	}
+	s.noteOwnerEdit(bot.ID, in.By)
+	writeJSON(w, http.StatusOK, protocol.BotFileContent{
+		BotID:    bot.ID,
+		Home:     files.Dir,
+		Path:     cleanRel,
+		Content:  *in.Content,
+		Size:     len(*in.Content),
+		Editable: true,
+	})
+}
+
+func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	ctx := r.Context()
+	bot, err := s.db.GetThread(ctx, id)
+	if err != nil {
+		handleDBError(w, err, "bot not found")
+		return
+	}
+	if !bot.IsCaptain {
+		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+		return
+	}
+	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+		_ = s.coordinator.CancelTurn(ctx, id)
+	}
+	s.releaseBotCrew(ctx, bot.WorkspaceID, bot.ID)
+	if err := s.db.DeleteThread(ctx, bot.ID); err != nil {
+		handleDBError(w, err, "bot not found")
+		return
+	}
+	if s.realtimeHub != nil {
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "thread.deleted",
+			ThreadID: bot.ID,
+		})
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

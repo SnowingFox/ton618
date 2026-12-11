@@ -280,7 +280,7 @@ func RequiredAccess(method, path string) Access {
 	}
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
-		hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"):
+		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
 		hasSegmentPrefix(p, "/prebuilds"), strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/environment"):
@@ -337,7 +337,7 @@ var turnReadPaths = map[string]bool{
 	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
 	"/captains": true, "/bots": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true,
 	"/targets": true, "/machines": true, "/machines/config": true, "/billing/account": true,
-	"/billing/usage": true, "/billing/plans": true, "/threads": true,
+	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true,
 	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
 }
 
@@ -378,32 +378,39 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		switch {
 		case turnReadPaths[p]:
 			return true
+		case seg[0] == "issues":
+			return true // GET /issues, GET /issues/{id}
 		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
-			return true // thread detail, context, git, images
+			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
-		case seg[0] == "projects" && len(seg) == 3 && seg[2] == "environment":
-			return true // `ton env show`
+		case seg[0] == "projects" && len(seg) == 3 && (seg[2] == "environment" || seg[2] == "prs" || seg[2] == "github-issues"):
+			return true // `ton env show`, `ton prs list`, `ton issues import-github`
 		case seg[0] == "environments" && len(seg) == 3 && (seg[2] == "versions" || seg[2] == "prebuilds"):
 			return true
 		case seg[0] == "prebuilds" && len(seg) == 2:
 			return true
 		case seg[0] == "machines" && len(seg) >= 2 && seg[1] != "":
 			return true // machine detail, events, metrics
-		case seg[0] == "captains" && len(seg) == 3 && seg[2] == "crew":
+		case seg[0] == "captains" && len(seg) == 3 && (seg[2] == "crew" || seg[2] == "prs"):
 			return true
 		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
-			return true // bot detail, crew, soul, memory
+			return true // bot detail, crew, soul, memory, files, file, prs
 		}
 		return false
 	}
 	switch {
 	case method == http.MethodPost && p == "/threads":
-		return true // handler-enforced: own target, own permission mode (turnThreadCreate)
+		return true // handler-enforced: own target (or bot's CrewTarget/CrewMachine), own permission mode
 	case seg[0] == "threads" && len(seg) >= 3:
 		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
+	case seg[0] == "issues":
+		// Agents may create/update/comment/link/import issues, never delete issues.
+		return method == http.MethodPost || method == http.MethodPatch
 	case seg[0] == "bots" && len(seg) == 3 && (seg[2] == "soul" || seg[2] == "memory") && sc.controls(seg[1]):
 		return method == http.MethodPut || method == http.MethodPost
+	case seg[0] == "bots" && len(seg) == 3 && seg[2] == "file" && sc.controls(seg[1]):
+		return method == http.MethodPut
 	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":

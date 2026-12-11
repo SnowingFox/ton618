@@ -17,12 +17,17 @@ import type {
 import type { ModelCatalogEntry, ModelRouteKind, QuotaStatus } from "../protocol/models";
 import type {
   BackgroundJob,
+  BotFileContent,
+  BotFilesResponse,
+  BotMemory,
+  BotPullRequestsResponse,
+  BotSoul,
+  BtwAnswer,
+  BtwQuestionInput,
   CaptainCard,
   CreateCaptainInput,
   FleetSummary,
   GatewayRelayStatus,
-  BtwAnswer,
-  BtwQuestionInput,
   RewindTurnInput,
   RewindTurnResult,
   SteerReceipt,
@@ -31,7 +36,17 @@ import type {
   UsageAnalyticsResponse,
   UsageQuery,
 } from "../protocol/fleet";
-import type { BotMemory, BotSoul } from "../protocol/fleet";
+import type {
+  CreateIssueInput,
+  CreateIssueLinkInput,
+  GitHubIssueSummary,
+  Issue,
+  IssueComment,
+  IssueDetail,
+  IssueLink,
+  ListIssuesParams,
+  UpdateIssueInput,
+} from "../protocol/issues";
 import type {
   BootstrapResponse,
   DiscoveredProvider,
@@ -278,6 +293,7 @@ export interface CreateProjectInput {
   setupScript?: string;
   instructions?: string;
   color?: string;
+  issuePrefix?: string;
 }
 
 export interface UpdateProjectInput {
@@ -292,6 +308,7 @@ export interface UpdateProjectInput {
   setupScript?: string;
   instructions?: string;
   color?: string;
+  issuePrefix?: string;
   archived?: boolean;
   /** Sidebar position (lower first). Projects never reorder on activity. */
   sortOrder?: number;
@@ -355,7 +372,9 @@ export interface CreateThreadInput {
   visibility?: "workspace" | "private";
   cwd?: string;
   branch?: string;
+  baseBranch?: string;
   createWorktree?: boolean;
+  issueId?: string;
   title?: string;
   harness?: HarnessId;
   modelKey?: string;
@@ -648,6 +667,19 @@ export interface CheckoutPlanInput {
   planId: BillingPlan["id"];
   interval?: "monthly" | "annual";
   returnUrl?: string;
+}
+
+export interface IssueCommentAuthor {
+  kind?: string;
+  id?: string;
+  name?: string;
+}
+
+export interface ImportGitHubIssuesInput {
+  projectId: string;
+  captainId?: string;
+  numbers?: number[];
+  state?: string;
 }
 
 export interface Ton618ApiClientOptions {
@@ -2057,6 +2089,195 @@ export class Ton618ApiClient {
       method: "PATCH",
       body: patch,
     });
+  }
+
+  deleteBot(botId: string): Promise<void> {
+    return this.request<void>(`/api/bots/${enc(botId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  getBotPRs(
+    botId: string,
+    refresh = false,
+    signal?: AbortSignal,
+  ): Promise<BotPullRequestsResponse> {
+    return this.request<BotPullRequestsResponse>(
+      `/api/bots/${enc(botId)}/prs`,
+      {
+        query: { refresh: refresh ? "1" : undefined },
+        signal,
+      },
+    );
+  }
+
+  listBotFiles(
+    botId: string,
+    signal?: AbortSignal,
+  ): Promise<BotFilesResponse> {
+    return this.request<BotFilesResponse>(`/api/bots/${enc(botId)}/files`, {
+      signal,
+    });
+  }
+
+  getBotFile(
+    botId: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<BotFileContent> {
+    return this.request<BotFileContent>(`/api/bots/${enc(botId)}/file`, {
+      query: { path },
+      signal,
+    });
+  }
+
+  /** Create or replace a file inside the bot's home folder. `by` is the editing thread id, if any. */
+  saveBotFile(
+    botId: string,
+    path: string,
+    content: string,
+    by?: string,
+  ): Promise<BotFileContent> {
+    return this.request<BotFileContent>(`/api/bots/${enc(botId)}/file`, {
+      method: "PUT",
+      body: { path, content, by },
+    });
+  }
+
+  // Issues, sub-issues, links & comments
+  async listIssues(
+    params?: ListIssuesParams,
+    signal?: AbortSignal,
+  ): Promise<Issue[]> {
+    const data = await this.request<unknown>("/api/issues", {
+      query: params
+        ? {
+            projectId: params.projectId,
+            captainId: params.captainId,
+            status: params.status,
+            parentIssueId: params.parentIssueId,
+            rootOnly: params.rootOnly,
+            threadId: params.threadId,
+            q: params.q,
+            limit: params.limit,
+          }
+        : undefined,
+      signal,
+    });
+    return asArray<Issue>(data);
+  }
+
+  getIssue(idOrCode: string, signal?: AbortSignal): Promise<IssueDetail> {
+    return this.request<IssueDetail>(`/api/issues/${enc(idOrCode)}`, {
+      signal,
+    });
+  }
+
+  createIssue(input: CreateIssueInput): Promise<Issue> {
+    return this.request<Issue>("/api/issues", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  updateIssue(idOrCode: string, patch: UpdateIssueInput): Promise<Issue> {
+    return this.request<Issue>(`/api/issues/${enc(idOrCode)}`, {
+      method: "PATCH",
+      body: patch,
+    });
+  }
+
+  deleteIssue(idOrCode: string): Promise<void> {
+    return this.request<void>(`/api/issues/${enc(idOrCode)}`, {
+      method: "DELETE",
+    });
+  }
+
+  addIssueLink(
+    idOrCode: string,
+    input: CreateIssueLinkInput,
+  ): Promise<IssueLink> {
+    return this.request<IssueLink>(`/api/issues/${enc(idOrCode)}/links`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  removeIssueLink(idOrCode: string, linkId: string): Promise<void> {
+    return this.request<void>(
+      `/api/issues/${enc(idOrCode)}/links/${enc(linkId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  addIssueComment(
+    idOrCode: string,
+    body: string,
+    author?: IssueCommentAuthor,
+  ): Promise<IssueComment> {
+    return this.request<IssueComment>(
+      `/api/issues/${enc(idOrCode)}/comments`,
+      {
+        method: "POST",
+        body: {
+          body,
+          authorKind: author?.kind,
+          authorId: author?.id,
+          authorName: author?.name,
+        },
+      },
+    );
+  }
+
+  async listProjectGitHubIssues(
+    projectId: string,
+    state?: string,
+    signal?: AbortSignal,
+  ): Promise<GitHubIssueSummary[]> {
+    const data = await this.request<unknown>(
+      `/api/projects/${enc(projectId)}/github-issues`,
+      {
+        query: { state },
+        signal,
+      },
+    );
+    if (Array.isArray(data)) {
+      return data as GitHubIssueSummary[];
+    }
+    if (data !== null && typeof data === "object") {
+      if (
+        "issues" in data &&
+        Array.isArray((data as { issues: unknown }).issues)
+      ) {
+        return (data as { issues: GitHubIssueSummary[] }).issues;
+      }
+    }
+    return asArray<GitHubIssueSummary>(data);
+  }
+
+  async importGitHubIssues(input: ImportGitHubIssuesInput): Promise<Issue[]> {
+    const data = await this.request<unknown>("/api/issues/import-github", {
+      method: "POST",
+      body: input,
+    });
+    if (Array.isArray(data)) {
+      return data as Issue[];
+    }
+    if (data !== null && typeof data === "object") {
+      if (
+        "issues" in data &&
+        Array.isArray((data as { issues: unknown }).issues)
+      ) {
+        return (data as { issues: Issue[] }).issues;
+      }
+      if (
+        "imported" in data &&
+        Array.isArray((data as { imported: unknown }).imported)
+      ) {
+        return (data as { imported: Issue[] }).imported;
+      }
+    }
+    return asArray<Issue>(data);
   }
 
   getBotSoul(id: string, signal?: AbortSignal): Promise<BotSoul> {

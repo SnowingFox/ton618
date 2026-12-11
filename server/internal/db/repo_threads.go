@@ -30,6 +30,34 @@ type ThreadFilter struct {
 	Offset          int
 }
 
+const threadSelectCols = `id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
+	cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
+	effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
+	last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
+	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
+	last_activity_at, created_at, updated_at`
+
+func scanThread(row pgx.Row) (protocol.Thread, error) {
+	var t protocol.Thread
+	var projectID, createdBy, captainID *string
+	var harness, effort, status string
+	var rawLastUsage, rawAvatar, rawBotConfig []byte
+	var lastActivityAt, createdAt, updatedAt time.Time
+
+	err := row.Scan(
+		&t.ID, &t.Code, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
+		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
+		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
+		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
+		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
+		&lastActivityAt, &createdAt, &updatedAt,
+	)
+	if err != nil {
+		return protocol.Thread{}, err
+	}
+	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, rawBotConfig, lastActivityAt, createdAt, updatedAt), nil
+}
+
 func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thread, error) {
 	if t.ID == "" {
 		t.ID = uuid.NewString()
@@ -80,82 +108,100 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			return protocol.Thread{}, fmt.Errorf("marshal captain avatar: %w", err)
 		}
 	}
+	var botConfigJSON []byte
+	if t.BotConfig != nil {
+		var err error
+		botConfigJSON, err = json.Marshal(t.BotConfig)
+		if err != nil {
+			return protocol.Thread{}, fmt.Errorf("marshal bot config: %w", err)
+		}
+	}
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Thread{}, fmt.Errorf("begin create thread tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	t.Code = strings.TrimSpace(t.Code)
+	if t.Code == "" {
+		var threadNum int
+		if err := tx.QueryRow(ctx, `
+			UPDATE workspaces
+			SET next_thread_number = next_thread_number + 1
+			WHERE id = $1
+			RETURNING next_thread_number - 1
+		`, t.WorkspaceID).Scan(&threadNum); err != nil {
+			return protocol.Thread{}, fmt.Errorf("allocate thread code: %w", err)
+		}
+		t.Code = fmt.Sprintf("TH-%d", threadNum)
+	}
 
 	now := time.Now().UTC()
-	var projectID, createdBy, captainID *string
-	var harness, effort, status string
-	var rawLastUsage, rawAvatar []byte
-	var lastActivityAt, createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
+	created, err := scanThread(tx.QueryRow(ctx, `
 		INSERT INTO threads (
-			id, workspace_id, project_id, target_id, created_by_user_id, visibility,
+			id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
 			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
+			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 			last_activity_at, created_at, updated_at
 		)
 		VALUES (
-			$1, $2, $3, $4, $5, $29,
-			$6, $7, $8, $9, $10, $11, $12, $13,
-			$14, $15, $16, $17, $18, $19, $20, '',
-			0, NULL, 0, 0, $21, $22,
-			$23, $24, $25, $26, $28,
-			$27, $27, $27
+			$1, $2, $3, $4, $5, $6, $31,
+			$7, $8, $9, $10, $11, $12, $13, $14,
+			$15, $16, $17, $18, $19, $20, $21, '',
+			0, NULL, 0, 0, $22, $23,
+			$24, $25, $26, $27, $28, $29,
+			$30, $30, $30
 		)
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
-	`, t.ID, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
+		RETURNING `+threadSelectCols+`
+	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
 		t.Cwd, t.Branch, t.WorktreePath, t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID,
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
-		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now, t.BotHome, t.Visibility).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-		&lastActivityAt, &createdAt, &updatedAt,
-	)
+		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
+		now, t.Visibility))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
-	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.Thread{}, fmt.Errorf("commit create thread tx: %w", err)
+	}
+	return created, nil
 }
 
 func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) {
-	var t protocol.Thread
-	var projectID, createdBy, captainID *string
-	var harness, effort, status string
-	var rawLastUsage, rawAvatar []byte
-	var lastActivityAt, createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
+	t, err := scanThread(d.pool.QueryRow(ctx, `
+		SELECT `+threadSelectCols+`
 		FROM threads WHERE id = $1
-	`, id).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-		&lastActivityAt, &createdAt, &updatedAt,
-	)
+	`, id))
 	if err != nil {
 		return protocol.Thread{}, mapNotFound(err)
 	}
-	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+	return t, nil
+}
+
+// GetThreadByIDOrCode resolves a thread either by its UUID or by its workspace-scoped short code (e.g. TH-12).
+func (d *DB) GetThreadByIDOrCode(ctx context.Context, workspaceID, ref string) (protocol.Thread, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return protocol.Thread{}, ErrNotFound
+	}
+	t, err := scanThread(d.pool.QueryRow(ctx, `
+		SELECT `+threadSelectCols+`
+		FROM threads
+		WHERE id = $2 OR (workspace_id = $1 AND code <> '' AND UPPER(code) = UPPER($2))
+		ORDER BY (id = $2) DESC
+		LIMIT 1
+	`, workspaceID, ref))
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return t, nil
 }
 
 func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread, error) {
@@ -172,19 +218,14 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 	}
 
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
+		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
 			AND ($11 = '' OR visibility = 'workspace' OR created_by_user_id = $11)
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
-			AND ($5 = '' OR title ILIKE '%' || $5 || '%')
+			AND ($5 = '' OR title ILIKE '%' || $5 || '%' OR code ILIKE '%' || $5 || '%')
 			AND ($6 OR archived = FALSE)
 			AND ($7::boolean IS NULL OR is_captain = $7)
 			AND ($8 = '' OR captain_id = $8)
@@ -198,22 +239,11 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 
 	out := make([]protocol.Thread, 0)
 	for rows.Next() {
-		var t protocol.Thread
-		var projectID, createdBy, captainID *string
-		var harness, effort, status string
-		var rawLastUsage, rawAvatar []byte
-		var lastActivityAt, createdAt, updatedAt time.Time
-		if err := rows.Scan(
-			&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-			&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-			&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-			&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-			&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-			&lastActivityAt, &createdAt, &updatedAt,
-		); err != nil {
+		t, err := scanThread(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan thread: %w", err)
 		}
-		out = append(out, hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt))
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }
@@ -271,44 +301,38 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			return protocol.Thread{}, fmt.Errorf("marshal captain avatar: %w", err)
 		}
 	}
+	var botConfigJSON []byte
+	if t.BotConfig != nil {
+		var err error
+		botConfigJSON, err = json.Marshal(t.BotConfig)
+		if err != nil {
+			return protocol.Thread{}, fmt.Errorf("marshal bot config: %w", err)
+		}
+	}
 	now := time.Now().UTC()
-	var projectID, createdBy, captainID *string
-	var harness, effort, status string
-	var rawLastUsage, rawAvatar []byte
-	var lastActivityAt, createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
+	updated, err := scanThread(d.pool.QueryRow(ctx, `
 		UPDATE threads
 		SET project_id = $2, target_id = $3, cwd = $4, branch = $5, worktree_path = $6,
 			title = $7, title_source = $8, harness = $9, model_key = $10, route_id = $11, effort = $12,
 			fast_mode = $13, plan_mode = $14, permission_mode = $15, status = $16, harness_session_id = $17,
 			resume_session_at = $18, pinned = $19, archived = $20,
 			is_captain = $21, captain_id = $22, captain_description = $23, captain_avatar = $24,
-			visibility = $26, updated_at = $25
+			bot_config = $25,
+			code = CASE WHEN $26 <> '' THEN $26 ELSE code END,
+			visibility = $28,
+			updated_at = $27
 		WHERE id = $1
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
+		RETURNING `+threadSelectCols+`
 	`, t.ID, nullableString(t.ProjectID), t.TargetID, t.Cwd, t.Branch, t.WorktreePath,
 		t.Title, t.TitleSource, string(t.Harness), t.ModelKey, t.RouteID, string(t.Effort),
 		t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID,
 		t.ResumeSessionAt, t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON,
-		now, t.Visibility).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-		&lastActivityAt, &createdAt, &updatedAt,
-	)
+		botConfigJSON, strings.TrimSpace(t.Code), now, t.Visibility))
 	if err != nil {
 		return protocol.Thread{}, mapNotFound(err)
 	}
-	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+	return updated, nil
 }
 
 // UpdateThreadSessionID atomically updates only harness_session_id (and optionally clears resume_session_at)
@@ -339,70 +363,34 @@ func (d *DB) UpdateThreadSessionID(ctx context.Context, threadID, sessionID stri
 // Returns (thread, true, nil) if updated, or (zero, false, nil) if the user already renamed the thread.
 func (d *DB) UpdateThreadTitleAuto(ctx context.Context, threadID, title string) (protocol.Thread, bool, error) {
 	now := time.Now().UTC()
-	var t protocol.Thread
-	var projectID, createdBy, captainID *string
-	var harness, effort, status string
-	var rawLastUsage, rawAvatar []byte
-	var lastActivityAt, createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
+	t, err := scanThread(d.pool.QueryRow(ctx, `
 		UPDATE threads
 		SET title = $2, title_source = 'auto', updated_at = $3
 		WHERE id = $1 AND title_source = 'default'
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
-	`, threadID, title, now).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-		&lastActivityAt, &createdAt, &updatedAt,
-	)
+		RETURNING `+threadSelectCols+`
+	`, threadID, title, now))
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return protocol.Thread{}, false, nil
 		}
 		return protocol.Thread{}, false, fmt.Errorf("update thread auto title: %w", err)
 	}
-	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), true, nil
+	return t, true, nil
 }
 
 // SetThreadCaptain assigns or clears captain_id on a thread and returns the updated thread.
 func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (protocol.Thread, error) {
 	now := time.Now().UTC()
-	var t protocol.Thread
-	var projectID, createdBy, cid *string
-	var harness, effort, status string
-	var rawLastUsage, rawAvatar []byte
-	var lastActivityAt, createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
+	t, err := scanThread(d.pool.QueryRow(ctx, `
 		UPDATE threads
 		SET captain_id = $2, updated_at = $3
 		WHERE id = $1
-		RETURNING id, workspace_id, project_id, target_id, created_by_user_id, visibility,
-			cwd, branch, worktree_path, title, title_source, harness, model_key, route_id,
-			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
-			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
-			is_captain, captain_id, captain_description, captain_avatar, bot_home,
-			last_activity_at, created_at, updated_at
-	`, threadID, nullableString(captainID), now).Scan(
-		&t.ID, &t.WorkspaceID, &projectID, &t.TargetID, &createdBy, &t.Visibility,
-		&t.Cwd, &t.Branch, &t.WorktreePath, &t.Title, &t.TitleSource, &harness, &t.ModelKey, &t.RouteID,
-		&effort, &t.FastMode, &t.PlanMode, &t.PermissionMode, &status, &t.HarnessSessionID, &t.ResumeSessionAt, &t.LastTurnID,
-		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
-		&t.IsCaptain, &cid, &t.CaptainDescription, &rawAvatar, &t.BotHome,
-		&lastActivityAt, &createdAt, &updatedAt,
-	)
+		RETURNING `+threadSelectCols+`
+	`, threadID, nullableString(captainID), now))
 	if err != nil {
 		return protocol.Thread{}, mapNotFound(err)
 	}
-	return hydrateThread(t, projectID, createdBy, cid, harness, effort, status, rawLastUsage, rawAvatar, lastActivityAt, createdAt, updatedAt), nil
+	return t, nil
 }
 
 // SetThreadBotHome records a bot's home folder (absolute path on its target) without touching
@@ -818,7 +806,7 @@ func hydrateThread(
 	t protocol.Thread,
 	projectID, createdBy, captainID *string,
 	harness, effort, status string,
-	rawLastUsage, rawAvatar []byte,
+	rawLastUsage, rawAvatar, rawBotConfig []byte,
 	lastActivityAt, createdAt, updatedAt time.Time,
 ) protocol.Thread {
 	t.ProjectID = derefString(projectID)
@@ -846,6 +834,12 @@ func hydrateThread(
 		var av protocol.CaptainAvatar
 		if json.Unmarshal(rawAvatar, &av) == nil {
 			t.CaptainAvatar = &av
+		}
+	}
+	if len(rawBotConfig) > 0 && string(rawBotConfig) != "null" {
+		var bc protocol.BotConfig
+		if json.Unmarshal(rawBotConfig, &bc) == nil {
+			t.BotConfig = &bc
 		}
 	}
 	t.LastActivityAt = formatTS(lastActivityAt)

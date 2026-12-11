@@ -39,7 +39,7 @@ type GitHubSourcePlan struct {
 	UserID  string   // the creating user (github_user)
 }
 
-// PlanGitHubSources picks the source order (Capy model):
+// PlanGitHubSources picks the credential source order:
 //   - write: the thread creator's own token first, so pushes and PRs are attributed to them;
 //     then the app installation; then the host gh login.
 //   - read (clone, fetch, gh api reads): the app installation (narrowest: one repo, read-only

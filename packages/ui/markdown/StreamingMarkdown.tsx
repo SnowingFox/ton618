@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { cn } from "../lib/utils"
-import { Markdown, type RenderMode } from "./Markdown"
+import { Markdown, type MarkdownFileClickHandler, type RenderMode } from "./Markdown"
 
 export interface StreamingMarkdownProps {
   content: string
@@ -10,7 +10,7 @@ export interface StreamingMarkdownProps {
   mode?: RenderMode
   className?: string
   onUrlClick?: (url: string) => void
-  onFileClick?: (path: string) => void
+  onFileClick?: MarkdownFileClickHandler
 }
 
 interface MarkdownBlock {
@@ -148,7 +148,7 @@ const MemoizedBlock = React.memo(
     mode: RenderMode
     className?: string
     onUrlClick?: (url: string) => void
-    onFileClick?: (path: string) => void
+    onFileClick?: MarkdownFileClickHandler
   }) {
     return (
       <Markdown

@@ -19,6 +19,9 @@ func AgentEnv(thread protocol.Thread, apiURL string) map[string]string {
 		"TON618_THREAD_ID": thread.ID,
 		"TON618_TARGET_ID": thread.TargetID,
 	}
+	if v := strings.TrimSpace(thread.Code); v != "" {
+		env["TON618_THREAD_CODE"] = v
+	}
 	if v := strings.TrimSpace(thread.ProjectID); v != "" {
 		env["TON618_PROJECT_ID"] = v
 	}

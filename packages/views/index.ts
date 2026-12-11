@@ -112,3 +112,17 @@ export {
   type ContextUsageButtonProps,
 } from "./composer/context-usage-popover";
 export { useIsMobile } from "./composer/use-is-mobile";
+export {
+  WorkspacePanel,
+  useWorkspacePanelStore,
+  useThreadWorkspacePanelState,
+  type WorkspacePanelProps,
+  type WorkspacePanelTab,
+} from "./workspace-panel";
+export {
+  ThreadEntityResolverProvider,
+  IssueEntityChip,
+  ThreadEntityChip,
+  PREntityChip,
+  type ThreadEntityResolverProviderProps,
+} from "./entities";
