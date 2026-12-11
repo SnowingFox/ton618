@@ -8,7 +8,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 )
 
-// Per-thread sandboxes (migration 022): every cloud thread runs on its own machine
+// Per-thread sandboxes (migration 023): every cloud thread runs on its own machine
 // (machines.thread_id). These queries move threads onto their own sandbox and give the
 // machines overview the thread each sandbox runs.
 

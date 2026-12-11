@@ -93,7 +93,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## REST API (all under `/api`, JSON, errors `{code,error,message}` via `writeError`)
 
-**Machines (W2; per-thread sandboxes since migration 022)**
+**Machines (W2; per-thread sandboxes since migration 023)**
 
 Every cloud thread runs on its own sandbox (`machines.thread_id`). It is created with the thread
 (`POST /threads` `{runOn: "cloud", machineSize?}`) or when the thread moves to cloud

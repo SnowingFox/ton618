@@ -6,6 +6,10 @@ import "strings"
 type IssueStatus string
 
 const (
+	// IssueStatusNeedsYou marks an issue that is waiting on its owner (a decision, an
+	// approval or access). Issues also read as needing you while their assigned crew
+	// thread waits on the owner; see Issue.NeedsYou.
+	IssueStatusNeedsYou   IssueStatus = "needs_you"
 	IssueStatusTodo       IssueStatus = "todo"
 	IssueStatusInProgress IssueStatus = "in_progress"
 	IssueStatusInReview   IssueStatus = "in_review"
@@ -21,6 +25,8 @@ func NormalizeIssueStatus(raw string) IssueStatus {
 	s = strings.ReplaceAll(s, "-", "_")
 	s = strings.ReplaceAll(s, " ", "_")
 	switch s {
+	case "needs_you", "needsyou", "needs_user", "blocked":
+		return IssueStatusNeedsYou
 	case "", "todo":
 		return IssueStatusTodo
 	case "in_progress", "inprogress":
@@ -39,7 +45,7 @@ func NormalizeIssueStatus(raw string) IssueStatus {
 // IsValidIssueStatus reports whether s is one of the canonical IssueStatus values.
 func IsValidIssueStatus(s IssueStatus) bool {
 	switch s {
-	case IssueStatusTodo, IssueStatusInProgress, IssueStatusInReview, IssueStatusDone, IssueStatusCancelled:
+	case IssueStatusNeedsYou, IssueStatusTodo, IssueStatusInProgress, IssueStatusInReview, IssueStatusDone, IssueStatusCancelled:
 		return true
 	default:
 		return false
@@ -50,24 +56,22 @@ func IsValidIssueStatus(s IssueStatus) bool {
 type IssuePriority string
 
 const (
-	IssuePriorityNone   IssuePriority = "none"
-	IssuePriorityLow    IssuePriority = "low"
-	IssuePriorityMedium IssuePriority = "medium"
-	IssuePriorityHigh   IssuePriority = "high"
 	IssuePriorityUrgent IssuePriority = "urgent"
+	IssuePriorityHigh   IssuePriority = "high"
+	IssuePriorityNormal IssuePriority = "normal"
+	IssuePriorityLow    IssuePriority = "low"
 )
 
-// NormalizeIssuePriority canonicalizes raw priority strings. Empty input defaults to
-// IssuePriorityNone; unknown non-empty values are returned lowercased for validation.
+// NormalizeIssuePriority canonicalizes raw priority strings. Empty input and the legacy
+// "none"/"medium" values fold into IssuePriorityNormal; unknown non-empty values are
+// returned lowercased for validation.
 func NormalizeIssuePriority(raw string) IssuePriority {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch s {
-	case "", "none":
-		return IssuePriorityNone
+	case "", "none", "normal", "medium", "med":
+		return IssuePriorityNormal
 	case "low":
 		return IssuePriorityLow
-	case "medium", "med":
-		return IssuePriorityMedium
 	case "high":
 		return IssuePriorityHigh
 	case "urgent":
@@ -80,7 +84,7 @@ func NormalizeIssuePriority(raw string) IssuePriority {
 // IsValidIssuePriority reports whether p is one of the canonical IssuePriority values.
 func IsValidIssuePriority(p IssuePriority) bool {
 	switch p {
-	case IssuePriorityNone, IssuePriorityLow, IssuePriorityMedium, IssuePriorityHigh, IssuePriorityUrgent:
+	case IssuePriorityUrgent, IssuePriorityHigh, IssuePriorityNormal, IssuePriorityLow:
 		return true
 	default:
 		return false
@@ -112,11 +116,18 @@ type Issue struct {
 	Labels            []string      `json:"labels,omitempty"`
 	GitHubIssueURL    string        `json:"githubIssueUrl,omitempty"`
 	GitHubIssueNumber int           `json:"githubIssueNumber,omitempty"`
-	SubIssueCount     int           `json:"subIssueCount,omitempty"`
-	SubIssueDoneCount int           `json:"subIssueDoneCount,omitempty"`
-	Links             []IssueLink   `json:"links,omitempty"`
-	CreatedAt         string        `json:"createdAt"`
-	UpdatedAt         string        `json:"updatedAt"`
+	// DueAt is the RFC3339 due time ("" when unset).
+	DueAt             string `json:"dueAt,omitempty"`
+	SubIssueCount     int    `json:"subIssueCount,omitempty"`
+	SubIssueDoneCount int    `json:"subIssueDoneCount,omitempty"`
+	// NeedsYou is derived: the status is needs_you, or the issue is open and its assigned
+	// thread is waiting on the owner (awaiting approval, a question or a plan decision).
+	NeedsYou bool `json:"needsYou,omitempty"`
+	// PRCount is the number of pull request links on the issue.
+	PRCount   int         `json:"prCount,omitempty"`
+	Links     []IssueLink `json:"links,omitempty"`
+	CreatedAt string      `json:"createdAt"`
+	UpdatedAt string      `json:"updatedAt"`
 }
 
 // IssueLink connects an issue to a thread or pull request.
@@ -146,12 +157,61 @@ type IssueComment struct {
 	UpdatedAt  string `json:"updatedAt"`
 }
 
-// IssueDetail returns an issue alongside its links, comments, and direct sub-issues.
+// IssueDetail returns an issue alongside its links, comments, direct sub-issues and
+// activity timeline (newest 200 events, oldest first).
 type IssueDetail struct {
 	Issue     Issue          `json:"issue"`
 	Links     []IssueLink    `json:"links"`
 	Comments  []IssueComment `json:"comments"`
 	SubIssues []Issue        `json:"subIssues"`
+	Events    []IssueEvent   `json:"events"`
+}
+
+// IssueEventKind names one entry in an issue's activity timeline.
+type IssueEventKind string
+
+const (
+	IssueEventCreated           IssueEventKind = "created"
+	IssueEventStatusChanged     IssueEventKind = "status_changed"
+	IssueEventPriorityChanged   IssueEventKind = "priority_changed"
+	IssueEventAssigneeChanged   IssueEventKind = "assignee_changed"
+	IssueEventTitleChanged      IssueEventKind = "title_changed"
+	IssueEventDescriptionEdited IssueEventKind = "description_edited"
+	IssueEventDueChanged        IssueEventKind = "due_changed"
+	IssueEventLabelsChanged     IssueEventKind = "labels_changed"
+	IssueEventParentSet         IssueEventKind = "parent_set"
+	IssueEventSubIssueAdded     IssueEventKind = "sub_issue_added"
+	IssueEventSubIssueRemoved   IssueEventKind = "sub_issue_removed"
+	IssueEventLinked            IssueEventKind = "linked"
+	IssueEventUnlinked          IssueEventKind = "unlinked"
+	IssueEventCommented         IssueEventKind = "commented"
+)
+
+// IssueActorKind identifies who made an issue change.
+type IssueActorKind string
+
+const (
+	IssueActorUser   IssueActorKind = "user"
+	IssueActorThread IssueActorKind = "thread"
+	IssueActorBot    IssueActorKind = "bot"
+	IssueActorSystem IssueActorKind = "system"
+)
+
+// IssueEvent is one entry in an issue's activity timeline. From/To carry the old and new
+// value for field changes (status, priority, title, due date, assignee thread id, parent
+// issue code); Data carries display context such as thread code/title or the linked PR.
+type IssueEvent struct {
+	ID        string         `json:"id"`
+	IssueID   string         `json:"issueId"`
+	Kind      IssueEventKind `json:"kind"`
+	ActorKind IssueActorKind `json:"actorKind"`
+	ActorID   string         `json:"actorId,omitempty"`
+	ActorName string         `json:"actorName,omitempty"`
+	From      string         `json:"from,omitempty"`
+	To        string         `json:"to,omitempty"`
+	Data      map[string]any `json:"data,omitempty"`
+	CommentID string         `json:"commentId,omitempty"`
+	CreatedAt string         `json:"createdAt"`
 }
 
 // GitHubIssueSummary describes an upstream GitHub issue fetched for import/sync.

@@ -88,6 +88,8 @@ export const queryKeys = {
     list: (params?: ListIssuesParams) =>
       ["issues", "list", params ?? {}] as const,
     detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
+    events: (idOrCode: string, filter?: string) =>
+      ["issues", "events", idOrCode, filter ?? "all"] as const,
   },
   threads: {
     all: ["threads"] as const,

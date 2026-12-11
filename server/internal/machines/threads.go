@@ -15,7 +15,7 @@ type ThreadInfo struct {
 }
 
 // SharedMachineThread is a thread still pointing at a cloud machine another thread owns (left
-// over from shared machines; see migration 022). The startup pass gives each its own sandbox.
+// over from shared machines; see migration 023). The startup pass gives each its own sandbox.
 type SharedMachineThread struct {
 	ThreadID    string
 	WorkspaceID string

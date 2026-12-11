@@ -186,7 +186,7 @@ func TestArchiveAndDeleteThreadDeleteItsSandbox(t *testing.T) {
 }
 
 // TestEnsureThreadSandboxesMovesSharedThreads: a thread still on another thread's machine
-// (shared machines before migration 022) gets its own sleeping sandbox at startup.
+// (shared machines before migration 023) gets its own sleeping sandbox at startup.
 func TestEnsureThreadSandboxesMovesSharedThreads(t *testing.T) {
 	srv, ctrl := newMachinesAPITestServer(t)
 	ctx := context.Background()

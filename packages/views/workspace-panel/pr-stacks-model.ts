@@ -165,10 +165,14 @@ function entryLeadNumber(entry: PullRequestDisplayEntry): number {
 
 /**
  * Group PRs sharing a `stackId` into ordered stack entries alongside standalone PRs,
- * sorted open/draft first, then merged/closed, then most recently updated.
+ * sorted open/draft first, then merged/closed, then most recently updated
+ * (`sort: "recent"` skips the state ranking).
  */
+export type PullRequestSort = "status" | "recent";
+
 export function groupPullRequestsWithStacks(
   prs: readonly PullRequestInfo[],
+  sort: PullRequestSort = "status",
 ): PullRequestDisplayEntry[] {
   if (prs.length === 0) return [];
 
@@ -250,8 +254,10 @@ export function groupPullRequestsWithStacks(
   }
 
   entries.sort((a, b) => {
-    const rankDiff = entryRank(a) - entryRank(b);
-    if (rankDiff !== 0) return rankDiff;
+    if (sort === "status") {
+      const rankDiff = entryRank(a) - entryRank(b);
+      if (rankDiff !== 0) return rankDiff;
+    }
     const timeDiff = entryUpdatedMs(b) - entryUpdatedMs(a);
     if (timeDiff !== 0) return timeDiff;
     if (a.kind === "single" && b.kind === "single") {

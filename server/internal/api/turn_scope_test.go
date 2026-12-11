@@ -38,9 +38,11 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
 		return th
 	}
-	me := thread(own.TargetID, "", "default")
-	crew := thread(db.DefaultLocalTargetID, me.ID, "default")
-	stranger := thread(db.DefaultLocalTargetID, "", "default")
+	// Since 656d3fa every non-plan thread runs with bypassPermissions; plan is the only other
+	// mode, so the escalation case below is "plan" -> bypassPermissions.
+	me := thread(own.TargetID, "", "plan")
+	crew := thread(db.DefaultLocalTargetID, me.ID, "plan")
+	stranger := thread(db.DefaultLocalTargetID, "", "plan")
 	if err := srv.db.SetMachineThread(ctx, own.ID, me.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
--- 022_thread_sandboxes.sql: one cloud sandbox per thread (Capy: "Every cloud thread runs on its
+-- 023_thread_sandboxes.sql: one cloud sandbox per thread (Capy: "Every cloud thread runs on its
 -- own Linux VM"), one latest portable checkpoint per thread (stored as one object in R2 or the
 -- local blob store), and crash-loop bookkeeping.
 

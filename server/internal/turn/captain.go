@@ -139,7 +139,7 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	}
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
 	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
-	sb.WriteString("- Issues, PRs & resources: `ton issues list|show|create|update`, `ton prs list|create|restack`, `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
+	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|create|update|comment|events`, `ton prs list|create|restack` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to in_review); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- Cloud sandboxes & browser: `ton machines list|show <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + "\n")
@@ -149,6 +149,22 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	}
 
 	return strings.TrimSpace(sb.String())
+}
+
+// CrewIssueWorkflow tells a crew thread how to keep its assigned issue (exported as
+// $TON618_ISSUE_CODE) current with the `ton` CLI. Empty when there is no issue code.
+func CrewIssueWorkflow(code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("`" + code + "` (`$TON618_ISSUE_CODE`) is your issue in ton618's own tracker (not a GitHub issue). Keep it current:\n")
+	sb.WriteString("- When you start: `ton issues update $TON618_ISSUE_CODE --status in_progress`.\n")
+	sb.WriteString("- At each milestone: `ton issues comment $TON618_ISSUE_CODE \"...\"` with what is done and what is next.\n")
+	sb.WriteString("- Blocked on the owner (a decision, approval or access): `ton issues update $TON618_ISSUE_CODE --status needs_you`, then `ton issues comment $TON618_ISSUE_CODE \"...\"` saying exactly what you need.\n")
+	sb.WriteString("- Open pull requests with `ton prs create`: it links the PR to `$TON618_ISSUE_CODE` and moves the issue to in_review.")
+	return sb.String()
 }
 
 // ResolveWorkspaceAPIURL returns a reachable TON618_API_URL for the execution target kind.
