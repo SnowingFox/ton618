@@ -608,3 +608,18 @@ func attachUserGatewayPrefix(prefix, rawMsg string) string {
 	}
 	return prefix + ": " + rawMsg
 }
+
+// isMissingProviderSessionError reports whether a harness failed because the resumed
+// provider session file no longer exists on the runtime (e.g. after a cloud container
+// recreate/snapshot restore, cwd change, or local CLI cleanup).
+func isMissingProviderSessionError(msg string) bool {
+	low := strings.ToLower(strings.TrimSpace(msg))
+	if low == "" {
+		return false
+	}
+	return strings.Contains(low, "no conversation found with session id") ||
+		strings.Contains(low, "conversation not found") ||
+		strings.Contains(low, "session not found") ||
+		strings.Contains(low, "could not find session") ||
+		(strings.Contains(low, "session") && strings.Contains(low, "does not exist"))
+}

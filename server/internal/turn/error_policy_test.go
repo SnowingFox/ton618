@@ -583,3 +583,92 @@ func TestNormalizerNeverPersistsSuccessAsErrorBlockCode(t *testing.T) {
 		t.Fatalf("error block code = %q, want turn_failed", blocks[0].Code)
 	}
 }
+
+func TestCoordinatorAutoRecoversMissingProviderSession(t *testing.T) {
+	store := newMemStore()
+	store.threads["th-stale"] = protocol.Thread{
+		ID:               "th-stale",
+		WorkspaceID:      "default",
+		TargetID:         "local-target",
+		Harness:          protocol.HarnessClaudeCode,
+		ModelKey:         "claude-opus-5-5",
+		RouteID:          "default",
+		HarnessSessionID: "dead-session-0cf404e2",
+		MessageCount:     1,
+	}
+	// Seed a prior completed turn so buildHistorySummary carries forward context on retry.
+	store.turns["prev-turn"] = protocol.TurnRecord{
+		ID:          "prev-turn",
+		ThreadID:    "th-stale",
+		TurnIndex:   1,
+		UserMessage: "deploy the changes",
+		Status:      protocol.TurnStatusCompleted,
+	}
+	store.blocks["th-stale"] = map[string]protocol.ChatBlock{
+		"prev-blk": {
+			ID:      "prev-blk",
+			TurnID:  "prev-turn",
+			Seq:     1,
+			Kind:    protocol.BlockKindText,
+			Content: "All unit tests passed and build is ready.",
+		},
+	}
+
+	var calls []harness.TurnRequest
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+			calls = append(calls, req)
+			if len(calls) == 1 {
+				return &harness.TurnOutcome{
+					ErrorCode:    "llm_error",
+					ErrorMessage: "No conversation found with session ID: dead-session-0cf404e2",
+				}, nil
+			}
+			cb.OnEvent(protocol.StreamEvent{
+				Type:    "text_delta",
+				TurnID:  req.TurnID,
+				BlockID: "txt-recovered",
+				Delta:   "Recovered cleanly in a fresh session.",
+			})
+			return &harness.TurnOutcome{
+				SessionID: "fresh-session-9999",
+				FinalText: "Recovered cleanly in a fresh session.",
+			}, nil
+		},
+	})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+
+	rec, err := coord.StartTurn(context.Background(), "th-stale", turn.StartTurnInput{
+		Message: "is it live?",
+	})
+	if err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	if err := coord.WaitThreadIdle(context.Background(), "th-stale"); err != nil {
+		t.Fatalf("WaitThreadIdle: %v", err)
+	}
+
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 runner attempts (stale resume + fresh retry), got %d", len(calls))
+	}
+	if calls[0].ProviderSessionID != "dead-session-0cf404e2" {
+		t.Fatalf("attempt 1 ProviderSessionID = %q, want dead-session-0cf404e2", calls[0].ProviderSessionID)
+	}
+	if calls[1].ProviderSessionID != "" {
+		t.Fatalf("attempt 2 ProviderSessionID = %q, want empty fresh session", calls[1].ProviderSessionID)
+	}
+	if !strings.Contains(calls[1].SystemInstructions, "Prior Conversation") {
+		t.Fatalf("expected attempt 2 system instructions to include prior conversation summary, got %q", calls[1].SystemInstructions)
+	}
+	gotTurn := store.turns[rec.ID]
+	if gotTurn.Status != protocol.TurnStatusCompleted {
+		t.Fatalf("turn status = %q (err=%q), want completed", gotTurn.Status, gotTurn.ErrorMessage)
+	}
+	gotThread := store.threads["th-stale"]
+	if gotThread.HarnessSessionID != "fresh-session-9999" {
+		t.Fatalf("thread HarnessSessionID = %q, want fresh-session-9999", gotThread.HarnessSessionID)
+	}
+}
