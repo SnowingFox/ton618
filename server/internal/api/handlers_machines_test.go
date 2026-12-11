@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
 // apiFakeProvider is a minimal docker-like provider: instances "run" instantly; the daemon
@@ -200,5 +201,41 @@ func TestMachinesAPIDisabled(t *testing.T) {
 	rec := doJSON(t, h, http.MethodGet, "/api/machines/config", nil)
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"enabled":false`)) {
 		t.Fatalf("config when disabled: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMetricsCacheAndMerge(t *testing.T) {
+	c := newMetricsCache()
+	base := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < maxMetricsHistory+10; i++ {
+		c.put(telemetry.MetricSample{
+			Time:       base.Add(time.Duration(i) * time.Second),
+			MachineID:  "m1",
+			NodeID:     "machine-m1",
+			CPUPercent: float64(i),
+		})
+	}
+	recent := c.recentMachine("m1", base)
+	if len(recent) != maxMetricsHistory {
+		t.Fatalf("expected capped ring buffer of %d samples, got %d", maxMetricsHistory, len(recent))
+	}
+	if recent[0].CPUPercent != 10 || recent[len(recent)-1].CPUPercent != float64(maxMetricsHistory+9) {
+		t.Fatalf("unexpected ring bounds: first=%.0f last=%.0f", recent[0].CPUPercent, recent[len(recent)-1].CPUPercent)
+	}
+
+	db := []telemetry.MetricSample{
+		{Time: base.Add(10 * time.Second), MachineID: "m1", CPUPercent: 11},
+		{Time: base.Add(20 * time.Second), MachineID: "m1", CPUPercent: 22},
+	}
+	cached := []telemetry.MetricSample{
+		{Time: base.Add(20 * time.Second), MachineID: "m1", CPUPercent: 99}, // duplicate second -> DB wins
+		{Time: base.Add(25 * time.Second), MachineID: "m1", CPUPercent: 33},
+	}
+	merged := mergeMetricSamples(db, cached)
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 merged samples, got %d: %+v", len(merged), merged)
+	}
+	if merged[1].CPUPercent != 22 || merged[2].CPUPercent != 33 {
+		t.Fatalf("unexpected merge order/values: %+v", merged)
 	}
 }

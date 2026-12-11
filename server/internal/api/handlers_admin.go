@@ -185,6 +185,7 @@ func (s *Server) handleAdminMachineMetrics(w http.ResponseWriter, r *http.Reques
 		writeAdminError(w, err)
 		return
 	}
+	series.Samples = mergeMetricSamples(series.Samples, s.RecentMetrics(machineID, time.Now().Add(-d)))
 	writeJSON(w, http.StatusOK, series)
 }
 

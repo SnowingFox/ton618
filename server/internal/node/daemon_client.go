@@ -477,6 +477,36 @@ func (s *daemonSession) sendEvent(typ string, data map[string]any) {
 func (s *daemonSession) metricsLoop() {
 	collector := s.client.cfg.Metrics
 	collector.Sample() // prime CPU deltas
+
+	sendSample := func() bool {
+		sample, ok := collector.Sample()
+		if !ok {
+			return true
+		}
+		f, err := marshalFrame("", FrameNodeMetrics, sample, "")
+		if err != nil {
+			return true
+		}
+		return s.writeFrame(f) == nil
+	}
+
+	// Report an initial live sample quickly after connect (1s after priming CPU deltas)
+	// so newly woken machines populate UI charts right away instead of waiting a full tick.
+	firstDelay := s.client.cfg.MetricsInterval
+	if firstDelay > time.Second {
+		firstDelay = time.Second
+	}
+	first := time.NewTimer(firstDelay)
+	select {
+	case <-s.ctx.Done():
+		first.Stop()
+		return
+	case <-first.C:
+		if !sendSample() {
+			return
+		}
+	}
+
 	ticker := time.NewTicker(s.client.cfg.MetricsInterval)
 	defer ticker.Stop()
 	for {
@@ -484,15 +514,7 @@ func (s *daemonSession) metricsLoop() {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			sample, ok := collector.Sample()
-			if !ok {
-				continue
-			}
-			f, err := marshalFrame("", FrameNodeMetrics, sample, "")
-			if err != nil {
-				continue
-			}
-			if err := s.writeFrame(f); err != nil {
+			if !sendSample() {
 				return
 			}
 		}

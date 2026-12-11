@@ -2340,6 +2340,11 @@ function ThreadPageContent(): React.JSX.Element {
                         (Boolean(thread?.targetId) && targetsQuery.isLoading)
                       }
                       isStreaming={isStreaming}
+                      machineStatus={
+                        activeTurnId
+                          ? stream?.turnsById[activeTurnId]?.machineStatus
+                          : undefined
+                      }
                     />
 
                     {(wsStatus === "reconnecting" ||

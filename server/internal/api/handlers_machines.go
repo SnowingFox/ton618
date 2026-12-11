@@ -356,14 +356,13 @@ func (s *Server) handleMachineMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		window = parsed
 	}
-	samples, err := s.adminQuery().MachineMetrics(r.Context(), d.ID, time.Now().Add(-window))
+	since := time.Now().Add(-window)
+	samples, err := s.adminQuery().MachineMetrics(r.Context(), d.ID, since)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "telemetry_error", err.Error())
 		return
 	}
-	if samples == nil {
-		samples = []telemetry.MetricSample{}
-	}
+	samples = mergeMetricSamples(samples, s.RecentMetrics(d.ID, since))
 	writeJSON(w, http.StatusOK, map[string]any{"machineId": d.ID, "samples": samples})
 }
 
