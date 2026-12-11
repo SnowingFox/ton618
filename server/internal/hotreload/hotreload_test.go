@@ -1,0 +1,374 @@
+package hotreload
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+type fakeTurnController struct {
+	mu           sync.Mutex
+	activeTurns  map[string]string
+	steeredText  string
+	cancelledID  string
+	approvedID   string
+	approvedDec  protocol.ApprovalDecision
+	answeredID   string
+	stoppedTask  string
+	btwQuestion  string
+	ctxUsageResp *protocol.ThreadContextUsage
+}
+
+func (f *fakeTurnController) ActiveTurns() map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := make(map[string]string, len(f.activeTurns))
+	for k, v := range f.activeTurns {
+		cp[k] = v
+	}
+	return cp
+}
+
+func (f *fakeTurnController) ActiveHarnessTurn(threadID string) harness.ActiveTurn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctxUsageResp != nil && f.activeTurns[threadID] != "" {
+		return &fakeCtxActiveTurn{usage: f.ctxUsageResp}
+	}
+	return nil
+}
+
+func (f *fakeTurnController) SteerTurnWithAttachments(_ context.Context, threadID, text string, _ []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	turnID := f.activeTurns[threadID]
+	if turnID == "" {
+		return protocol.SteerReceipt{}, turn.ErrNoActiveTurn
+	}
+	f.steeredText = text
+	return protocol.SteerReceipt{SteerID: "steer-1", TurnID: turnID, Status: "queued"}, nil
+}
+
+func (f *fakeTurnController) CancelSteer(_ context.Context, threadID, steerID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return turn.ErrNoActiveTurn
+	}
+	if steerID == "missing" {
+		return harness.ErrSteerNotFound
+	}
+	return nil
+}
+
+func (f *fakeTurnController) CancelTurn(_ context.Context, threadID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return turn.ErrNoActiveTurn
+	}
+	f.cancelledID = threadID
+	return nil
+}
+
+func (f *fakeTurnController) DecideApproval(_ context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return turn.ErrNoActiveTurn
+	}
+	f.approvedID = approvalID
+	f.approvedDec = decision
+	return nil
+}
+
+func (f *fakeTurnController) AnswerQuestion(_ context.Context, threadID, questionID string, _ protocol.QuestionAnswers, _ bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return turn.ErrNoActiveTurn
+	}
+	f.answeredID = questionID
+	return nil
+}
+
+func (f *fakeTurnController) StopTask(_ context.Context, threadID, taskID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return turn.ErrNoActiveTurn
+	}
+	f.stoppedTask = taskID
+	return nil
+}
+
+func (f *fakeTurnController) AskBtw(_ context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.activeTurns[threadID] == "" {
+		return protocol.BtwAnswer{}, turn.ErrNoActiveTurn
+	}
+	f.btwQuestion = question
+	return protocol.BtwAnswer{Question: question, Answer: "peer-answer"}, nil
+}
+
+type fakeCtxActiveTurn struct {
+	usage *protocol.ThreadContextUsage
+}
+
+func (f *fakeCtxActiveTurn) Steer(context.Context, string) error   { return nil }
+func (f *fakeCtxActiveTurn) Cancel(context.Context) error          { return nil }
+func (f *fakeCtxActiveTurn) Wait() (*harness.TurnOutcome, error)   { return &harness.TurnOutcome{}, nil }
+func (f *fakeCtxActiveTurn) GetContextUsage(context.Context) (*protocol.ThreadContextUsage, error) {
+	return f.usage, nil
+}
+
+type recordingBroadcaster struct {
+	mu          sync.Mutex
+	threadEvs   []protocol.ThreadEventRecord
+	workspaceEv []protocol.WorkspaceEvent
+	threadCh    chan protocol.ThreadEventRecord
+	workspaceCh chan protocol.WorkspaceEvent
+}
+
+func newRecordingBroadcaster() *recordingBroadcaster {
+	return &recordingBroadcaster{
+		threadCh:    make(chan protocol.ThreadEventRecord, 16),
+		workspaceCh: make(chan protocol.WorkspaceEvent, 16),
+	}
+}
+
+func (b *recordingBroadcaster) BroadcastThreadEvent(rec protocol.ThreadEventRecord) {
+	b.mu.Lock()
+	b.threadEvs = append(b.threadEvs, rec)
+	b.mu.Unlock()
+	select {
+	case b.threadCh <- rec:
+	default:
+	}
+}
+
+func (b *recordingBroadcaster) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
+	b.mu.Lock()
+	b.workspaceEv = append(b.workspaceEv, ev)
+	b.mu.Unlock()
+	select {
+	case b.workspaceCh <- ev:
+	default:
+	}
+}
+
+func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
+	// Use /tmp short dir so Unix socket path stays below macOS 104-byte sun_path limit.
+	dir, err := os.MkdirTemp("", "t618hr-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	// Plant a stale socket to ensure PeerHub cleans it up cleanly.
+	staleSock := filepath.Join(dir, "p-999999.sock")
+	if err := os.WriteFile(staleSock, []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write stale sock: %v", err)
+	}
+
+	ctrl := &fakeTurnController{
+		activeTurns: map[string]string{
+			"thread-1": "turn-1",
+		},
+		ctxUsageResp: &protocol.ThreadContextUsage{
+			ThreadID:   "thread-1",
+			MaxTokens:  1000000,
+			UsedTokens: 12000,
+			Model:      "claude-opus-5-5",
+		},
+	}
+
+	sockPath := filepath.Join(dir, "p-4242.sock")
+	drainSrv, err := StartDrainServer(sockPath, ctrl)
+	if err != nil {
+		t.Fatalf("StartDrainServer: %v", err)
+	}
+	defer drainSrv.Close()
+
+	bc := newRecordingBroadcaster()
+	turnDoneCh := make(chan string, 4)
+	hub := NewPeerHub(PeerHubConfig{
+		Dir:         dir,
+		Broadcaster: bc,
+		OnTurnDone: func(threadID string) {
+			turnDoneCh <- threadID
+		},
+	})
+	defer hub.Close()
+
+	alive := hub.DiscoverAndAttach(context.Background())
+	if len(alive) != 1 || alive[0] != "thread-1" {
+		t.Fatalf("expected alive=[thread-1], got %v", alive)
+	}
+	if _, err := os.Stat(staleSock); !os.IsNotExist(err) {
+		t.Fatalf("expected stale socket %s to be removed", staleSock)
+	}
+	if hub.ActiveTurnID("thread-1") != "turn-1" {
+		t.Fatalf("expected ActiveTurnID=turn-1, got %q", hub.ActiveTurnID("thread-1"))
+	}
+
+	// Verify event streaming from draining peer -> new server broadcaster.
+	// Wait briefly for the /events stream to attach.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		drainSrv.mu.RLock()
+		n := len(drainSrv.subs)
+		drainSrv.mu.RUnlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	relay := NewRelayBroadcaster(nil)
+	relay.SetDrain(drainSrv)
+	relay.BroadcastThreadEvent(protocol.ThreadEventRecord{
+		ThreadID: "thread-1",
+		Seq:      7,
+		Event:    protocol.StreamEvent{Type: "text_delta", Text: "hello from draining peer"},
+	})
+	relay.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+		Type:     "thread.updated",
+		ThreadID: "thread-1",
+	})
+
+	select {
+	case ev := <-bc.threadCh:
+		if ev.ThreadID != "thread-1" || ev.Seq != 7 || ev.Event.Text != "hello from draining peer" {
+			t.Fatalf("unexpected relayed thread event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for relayed thread event")
+	}
+
+	select {
+	case ev := <-bc.workspaceCh:
+		if ev.Type != "thread.updated" || ev.ThreadID != "thread-1" {
+			t.Fatalf("unexpected relayed workspace event: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for relayed workspace event")
+	}
+
+	// Verify control proxying (steer, approval, question, stop task, btw, context, cancel).
+	ctx := context.Background()
+	receipt, err := hub.SteerTurn(ctx, "thread-1", "keep going", nil)
+	if err != nil || receipt.SteerID != "steer-1" || ctrl.steeredText != "keep going" {
+		t.Fatalf("SteerTurn failed: receipt=%+v err=%v steered=%q", receipt, err, ctrl.steeredText)
+	}
+	if err := hub.CancelSteer(ctx, "thread-1", "missing"); err != harness.ErrSteerNotFound {
+		t.Fatalf("expected ErrSteerNotFound, got %v", err)
+	}
+	if err := hub.DecideApproval(ctx, "thread-1", "apr-1", protocol.ApprovalDecisionApprove); err != nil || ctrl.approvedID != "apr-1" {
+		t.Fatalf("DecideApproval failed: err=%v approvedID=%q", err, ctrl.approvedID)
+	}
+	if err := hub.AnswerQuestion(ctx, "thread-1", "q-1", protocol.QuestionAnswers{"q": []string{"yes"}}, false); err != nil || ctrl.answeredID != "q-1" {
+		t.Fatalf("AnswerQuestion failed: err=%v answeredID=%q", err, ctrl.answeredID)
+	}
+	if err := hub.StopTask(ctx, "thread-1", "task-9"); err != nil || ctrl.stoppedTask != "task-9" {
+		t.Fatalf("StopTask failed: err=%v stoppedTask=%q", err, ctrl.stoppedTask)
+	}
+	btw, err := hub.AskBtw(ctx, "thread-1", "status?")
+	if err != nil || btw.Answer != "peer-answer" {
+		t.Fatalf("AskBtw failed: btw=%+v err=%v", btw, err)
+	}
+	cu, err := hub.GetContextUsage(ctx, "thread-1")
+	if err != nil || cu == nil || cu.MaxTokens != 1000000 {
+		t.Fatalf("GetContextUsage failed: cu=%+v err=%v", cu, err)
+	}
+	if err := hub.CancelTurn(ctx, "thread-1"); err != nil || ctrl.cancelledID != "thread-1" {
+		t.Fatalf("CancelTurn failed: err=%v cancelledID=%q", err, ctrl.cancelledID)
+	}
+
+	// Verify turn_finished clears ownership and fires OnTurnDone.
+	drainSrv.PublishTurnFinished("thread-1")
+	select {
+	case doneID := <-turnDoneCh:
+		if doneID != "thread-1" {
+			t.Fatalf("expected turnDone=thread-1, got %q", doneID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for turn_finished")
+	}
+	if hub.ActiveTurnID("thread-1") != "" {
+		t.Fatalf("expected ActiveTurnID to be cleared after turn_finished, got %q", hub.ActiveTurnID("thread-1"))
+	}
+}
+
+func TestListenerHandoffHelperChild(t *testing.T) {
+	if os.Getenv("TON618_TEST_HANDOFF_CHILD") != "1" {
+		return
+	}
+	ln, inherited, err := AcquireListener("127.0.0.1:0")
+	if err != nil || !inherited {
+		os.Exit(2)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("pong-from-child"))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	SignalReady()
+	time.Sleep(3 * time.Second)
+	_ = srv.Close()
+	os.Exit(0)
+}
+
+func TestSpawnAndHandoffTransfersListenerFD(t *testing.T) {
+	ln, inherited, err := AcquireListener("127.0.0.1:0")
+	if err != nil || inherited {
+		t.Fatalf("AcquireListener: err=%v inherited=%v", err, inherited)
+	}
+	addr := ln.Addr().String()
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	pid, err := SpawnAndHandoff(
+		exe,
+		[]string{"-test.run=^TestListenerHandoffHelperChild$"},
+		ln,
+		map[string]string{"TON618_TEST_HANDOFF_CHILD": "1"},
+		10*time.Second,
+	)
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("SpawnAndHandoff failed: %v", err)
+	}
+	if pid <= 0 {
+		t.Fatalf("expected valid child pid, got %d", pid)
+	}
+	// Close parent listener copy; child must continue serving on the same port.
+	_ = ln.Close()
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + addr + "/ping")
+	if err != nil {
+		t.Fatalf("GET handed-off listener failed: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	buf := make([]byte, 64)
+	n, _ := resp.Body.Read(buf)
+	if got := string(buf[:n]); got != "pong-from-child" {
+		t.Fatalf("expected pong-from-child, got %q", got)
+	}
+}

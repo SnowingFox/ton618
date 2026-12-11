@@ -22,6 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -34,19 +35,21 @@ var ServerVersion = "0.1.0"
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {
-	cfg         config.Config
-	db          *db.DB
-	nodeHub     *node.NodeHub
-	aggregator  *provider.Aggregator
-	realtimeHub *realtime.Hub
-	coordinator *turn.Coordinator
-	warmPool    *harness.WarmSessionPool
-	jobs        *jobs.Manager
-	gateway     *gateway.Relay
-	updates     *updateChecker
-	browserHost *browserhost.Hub
-	workspaceID string
-	userID      string
+	cfg          config.Config
+	db           *db.DB
+	nodeHub      *node.NodeHub
+	aggregator   *provider.Aggregator
+	realtimeHub  *realtime.Hub
+	coordinator  *turn.Coordinator
+	warmPool     *harness.WarmSessionPool
+	jobs         *jobs.Manager
+	gateway      *gateway.Relay
+	updates      *updateChecker
+	browserHost  *browserhost.Hub
+	reloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	healthMetaFn func() map[string]any
+	workspaceID  string
+	userID       string
 
 	discoveryMu   sync.RWMutex
 	lastDiscovery *provider.AggregatedDiscovery
@@ -71,27 +74,31 @@ type Dependencies struct {
 	Gateway     *gateway.Relay
 	Connectors  *connectors.Manager
 	// BrowserHost bridges the desktop app's built-in browser (`/ws/browser-host`, `/api/browser/*`).
-	BrowserHost *browserhost.Hub
+	BrowserHost  *browserhost.Hub
+	ReloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	HealthMetaFn func() map[string]any
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
 func NewServer(deps Dependencies) *Server {
 	s := &Server{
-		cfg:         deps.Config,
-		db:          deps.DB,
-		nodeHub:     deps.NodeHub,
-		aggregator:  deps.Aggregator,
-		realtimeHub: deps.RealtimeHub,
-		coordinator: deps.Coordinator,
-		warmPool:    deps.WarmPool,
-		jobs:        deps.Jobs,
-		gateway:     deps.Gateway,
-		updates:     newUpdateChecker(),
-		browserHost: deps.BrowserHost,
-		workspaceID: db.DefaultWorkspaceID,
-		userID:      db.DefaultUserID,
-		ctxCache:    make(map[string]contextCacheEntry),
-		connectors:  deps.Connectors,
+		cfg:          deps.Config,
+		db:           deps.DB,
+		nodeHub:      deps.NodeHub,
+		aggregator:   deps.Aggregator,
+		realtimeHub:  deps.RealtimeHub,
+		coordinator:  deps.Coordinator,
+		warmPool:     deps.WarmPool,
+		jobs:         deps.Jobs,
+		gateway:      deps.Gateway,
+		updates:      newUpdateChecker(),
+		browserHost:  deps.BrowserHost,
+		reloadFn:     deps.ReloadFn,
+		healthMetaFn: deps.HealthMetaFn,
+		workspaceID:  db.DefaultWorkspaceID,
+		userID:       db.DefaultUserID,
+		ctxCache:     make(map[string]contextCacheEntry),
+		connectors:   deps.Connectors,
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
@@ -125,6 +132,7 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					RouteID:         m.RouteID,
 					Provider:        m.Provider,
 					ProviderModelID: m.ProviderModelID,
+					ContextWindow:   m.ContextWindow,
 				}
 				if meta.ProviderModelID == "" {
 					meta.ProviderModelID = m.Key
@@ -222,6 +230,7 @@ func (s *Server) Router() http.Handler {
 	// REST API routes matching packages/core/api/client.ts 1:1
 	r.Route("/api", func(api chi.Router) {
 		api.Get("/health", s.handleHealth)
+		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
 		api.Get("/updates", s.handleGetUpdates)
 		api.Post("/updates/check", s.handleCheckUpdates)
