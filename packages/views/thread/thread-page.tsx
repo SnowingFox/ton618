@@ -1,0 +1,2100 @@
+import * as React from "react";
+import { useParams } from "react-router-dom";
+import {
+  ArrowDown,
+  Check,
+  FileDiff,
+  FileText,
+  FolderTree,
+  HelpCircle,
+  Pencil,
+  Plus,
+  ShieldAlert,
+  X,
+} from "lucide-react";
+import {
+  EMPTY_ATTACHMENTS,
+  EMPTY_BTW_ENTRIES,
+  EMPTY_BTW_SEEN,
+  EMPTY_STEER_QUEUE,
+  clearBtwInFlight,
+  isSteeredTurnResponse,
+  markBtwInFlight,
+  useApi,
+  useWorkspaceWsStatus,
+  useCancelSteer,
+  useCancelTurn,
+  useCompactThread,
+  useComposerStore,
+  useDeleteThread,
+  useProjects,
+  useSendTurn,
+  useShellStore,
+  useSteerTurn,
+  useTargetGit,
+  useTargets,
+  useThreadInteractionStore,
+  useThreadStream,
+  useThreadStreamStore,
+  useUpdateThread,
+  type ApprovalBlock,
+  type ModelCatalogEntry,
+  type PermissionMode,
+  type QuestionBlock,
+  type TurnAttachment,
+  type TurnRecord,
+} from "@ton618/core";
+import {
+  ErrorBoundary,
+  MarkdownImageResolverProvider,
+  Skeleton,
+  cn,
+  threadImageUrl,
+  usePresence,
+  toast,
+} from "@ton618/ui";
+import { getThreadStatusMeta } from "../common/format";
+import { ComposerCard } from "../composer/composer-card";
+import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { useNavigation } from "../navigation";
+import { TopBar } from "../shell/topbar";
+import {
+  ActivityPanel,
+  ActivityPills,
+  DOCK_PILL_CLASS,
+  summarizeActivity,
+  type ActivityTab,
+} from "./activity-tray";
+import { ApprovalTray } from "./approval-tray";
+import {
+  BTW_FRESH_ANSWER_MS,
+  getBtwPillState,
+  markBtwJustAsked,
+  type BtwEntry,
+} from "./btw-model";
+import { ComposerChangesPill } from "./changes-pill";
+import {
+  WorkspaceFileTabView,
+  WorkspaceFilesBrowser,
+  fileIconForName,
+} from "./file-workspace";
+import { GitDiffDrawer } from "./git-diff-drawer";
+import { isPlanStale, resolvePlanDockState } from "./dock-model";
+import { PlanTray } from "./plan-tray";
+import { QuestionTray, useQuestionComposerRouting } from "./question-tray";
+import {
+  STEER_ROW_EXIT_MS,
+  STEER_ROW_MIN_VISIBLE_MS,
+  SteerQueue,
+  acknowledgeSteers,
+  findUndeliveredSteers,
+  mergeQueuedSteers,
+  type QueuedSteer,
+} from "./steer-queue";
+import { SubagentSideView } from "./subagent-side-view";
+import { TargetFooterPopover } from "./target-footer-popover";
+import { ThreadTopBarActions } from "./thread-actions-menu";
+import {
+  computeGitChangeStats,
+  computeThreadUsageTotals,
+} from "./thread-metrics";
+import { TranscriptList } from "./transcript-list";
+import { collectThreadTasks } from "./transcript-model";
+import { useThreadLayout } from "./use-thread-layout";
+import {
+  DEFAULT_THREAD_WORKSPACE,
+  useThreadWorkspaceStore,
+} from "./workspace-tabs";
+
+function errorCode(err: unknown): string | undefined {
+  if (err && typeof err === "object" && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    return typeof code === "string" ? code : undefined;
+  }
+  return undefined;
+}
+
+function newQueueId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function ThreadPage(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  const api = useApi();
+  // Local image paths in agent Markdown (`![shot](/tmp/shot.png)`) load through the thread image endpoint
+  const resolveMarkdownImage = React.useCallback(
+    (src: string) => (threadId ? threadImageUrl(api.baseUrl, threadId, src) : null),
+    [api.baseUrl, threadId],
+  );
+  // Images that failed while the server was down reload once the workspace socket reconnects
+  const wsStatus = useWorkspaceWsStatus();
+  const [imageRetryKey, setImageRetryKey] = React.useState(0);
+  const lastWsStatusRef = React.useRef(wsStatus);
+  React.useEffect(() => {
+    const prev = lastWsStatusRef.current;
+    lastWsStatusRef.current = wsStatus;
+    if (wsStatus === "connected" && prev !== "connected" && prev !== "idle") {
+      setImageRetryKey((n) => n + 1);
+    }
+  }, [wsStatus]);
+  return (
+    <MarkdownImageResolverProvider resolve={resolveMarkdownImage} retryKey={imageRetryKey}>
+      <ThreadPageContent />
+    </MarkdownImageResolverProvider>
+  );
+}
+
+function ThreadPageContent(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  const nav = useNavigation();
+  const { detail, stream, wsStatus, isLoading, error } =
+    useThreadStream(threadId);
+  const targetsQuery = useTargets();
+  const projectsQuery = useProjects();
+
+  const api = useApi();
+  const updateThread = useUpdateThread();
+  const deleteThread = useDeleteThread();
+  const sendTurn = useSendTurn();
+  const cancelTurn = useCancelTurn();
+  const steerTurn = useSteerTurn();
+  const cancelSteer = useCancelSteer();
+  const compactThread = useCompactThread();
+
+  const diffDrawerOpen = useShellStore((s) => s.diffDrawerOpen);
+  const setDiffDrawerOpen = useShellStore((s) => s.setDiffDrawerOpen);
+  const rightPanel = useShellStore((s) => s.rightPanel);
+  const openRightPanel = useShellStore((s) => s.openRightPanel);
+  const closeRightPanel = useShellStore((s) => s.closeRightPanel);
+
+  // Side views dock beside the transcript, slide over it, or go full screen on phones
+  const threadLayout = useThreadLayout();
+
+  // The draft itself is read by ComposerCard (draftKey) so typing never
+  // re-renders the page; only the setters are needed here.
+  const setDraft = useComposerStore((s) => s.setDraft);
+  const clearDraft = useComposerStore((s) => s.clearDraft);
+  const harness = useComposerStore((s) => s.harness);
+  const setHarness = useComposerStore((s) => s.setHarness);
+  const modelKey = useComposerStore((s) => s.modelKey);
+  const routeId = useComposerStore((s) => s.routeId);
+  const setModel = useComposerStore((s) => s.setModel);
+  const effort = useComposerStore((s) => s.effort);
+  const setEffort = useComposerStore((s) => s.setEffort);
+  const fastMode = useComposerStore((s) => s.fastMode);
+  const setFastMode = useComposerStore((s) => s.setFastMode);
+  const planMode = useComposerStore((s) => s.planMode);
+  const setPlanMode = useComposerStore((s) => s.setPlanMode);
+  const permissionMode = useComposerStore((s) => s.permissionMode);
+  const setPermissionMode = useComposerStore((s) => s.setPermissionMode);
+  const attachments = useComposerStore((s) =>
+    threadId
+      ? (s.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS)
+      : EMPTY_ATTACHMENTS,
+  );
+  const addAttachment = useComposerStore((s) => s.addAttachment);
+  const removeAttachment = useComposerStore((s) => s.removeAttachment);
+  const clearAttachments = useComposerStore((s) => s.clearAttachments);
+
+  const [editingTitle, setEditingTitle] = React.useState(false);
+  const [titleInput, setTitleInput] = React.useState("");
+  const [focusedDiffFile, setFocusedDiffFile] = React.useState<string | null>(
+    null,
+  );
+  const [diffDocked, setDiffDocked] = React.useState(false);
+  const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
+
+  const workspace = useThreadWorkspaceStore((s) =>
+    threadId ? (s.byThread[threadId] ?? DEFAULT_THREAD_WORKSPACE) : DEFAULT_THREAD_WORKSPACE,
+  );
+  const setActiveWorkspaceTab = useThreadWorkspaceStore((s) => s.setActiveTab);
+  const openFilesTab = useThreadWorkspaceStore((s) => s.openFilesTab);
+  const toggleFilesTab = useThreadWorkspaceStore((s) => s.toggleFilesTab);
+  const openChangesTab = useThreadWorkspaceStore((s) => s.openChangesTab);
+  const toggleChangesTab = useThreadWorkspaceStore((s) => s.toggleChangesTab);
+  const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
+  const closeWorkspaceTab = useThreadWorkspaceStore((s) => s.closeTab);
+  const scrollToBottomRef = React.useRef<
+    ((behavior?: ScrollBehavior) => void) | null
+  >(null);
+
+  // Per-item minimized tracking so new plans/questions/approvals always pop open cleanly
+  const [minimizedPlanId, setMinimizedPlanId] = React.useState<string | null>(
+    null,
+  );
+  const [minimizedQuestionId, setMinimizedQuestionId] = React.useState<
+    string | null
+  >(null);
+  const [minimizedApprovalId, setMinimizedApprovalId] = React.useState<
+    string | null
+  >(null);
+  // A plan whose pill was dismissed stays out of the dock until a new plan arrives
+  const [dismissedPlanId, setDismissedPlanId] = React.useState<string | null>(null);
+
+  const thread = detail?.thread;
+  const targets = targetsQuery.data ?? [];
+  const target = React.useMemo(
+    () => targets.find((t) => t.id === thread?.targetId),
+    [targets, thread?.targetId],
+  );
+  const projects = projectsQuery.data ?? [];
+  const project = React.useMemo(
+    () =>
+      thread?.projectId
+        ? projects.find((p) => p.id === thread.projectId)
+        : undefined,
+    [projects, thread?.projectId],
+  );
+
+  const effectiveCwd =
+    thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
+
+  const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
+    enabled: Boolean(thread?.targetId && effectiveCwd),
+  });
+
+  // Sync composer state whenever switching to a different thread
+  const lastSyncedThreadRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!thread || lastSyncedThreadRef.current === thread.id) return;
+    lastSyncedThreadRef.current = thread.id;
+    useComposerStore.getState().applyFromThread(thread);
+  }, [thread]);
+
+  // Pending interactive trays from live stream
+  const pendingApprovals = React.useMemo<ApprovalBlock[]>(() => {
+    if (!stream) return [];
+    return Object.values(stream.pendingApprovals).sort((a, b) => a.seq - b.seq);
+  }, [stream]);
+
+  const pendingQuestions = React.useMemo<QuestionBlock[]>(() => {
+    if (!stream) return [];
+    return Object.values(stream.pendingQuestions).sort((a, b) => a.seq - b.seq);
+  }, [stream]);
+
+  const activeApproval = pendingApprovals[0] ?? null;
+  const activeQuestion = pendingQuestions[0] ?? null;
+  // A proposed plan from an earlier turn was never reviewed: no tray or pill
+  const activePlan =
+    stream?.pendingPlan &&
+    stream.pendingPlan.status === "proposed" &&
+    !isPlanStale(stream.pendingPlan.turnId, stream.turnOrder)
+      ? stream.pendingPlan
+      : null;
+
+  const approvalMinimized = Boolean(
+    activeApproval && minimizedApprovalId === activeApproval.approvalId,
+  );
+  const questionMinimized = Boolean(
+    activeQuestion && minimizedQuestionId === activeQuestion.questionId,
+  );
+
+  // Priority stack above composer: ApprovalTray > QuestionTray > PlanTray
+  const planDock = resolvePlanDockState(
+    activePlan?.planId,
+    minimizedPlanId,
+    dismissedPlanId,
+    Boolean(
+      (activeApproval && !approvalMinimized) || (activeQuestion && !questionMinimized),
+    ),
+  );
+  const activeTrayKind: "approval" | "question" | "plan" | null =
+    activeApproval && !approvalMinimized
+      ? "approval"
+      : activeQuestion && !questionMinimized
+        ? "question"
+        : planDock === "open"
+          ? "plan"
+          : null;
+
+  // A turn that still looks running while the server explicitly says no live turn
+  // exists AND the WS stream has gone quiet for 20s is stale: settle its UI.
+  // Never mark stale while `detail.liveActive` is true or events are arriving.
+  const rawActiveTurnId = stream?.activeTurnId ?? null;
+  const lastSeq = stream?.lastAppliedSeq ?? 0;
+  const serverConfirmsLive =
+    Boolean(detail?.liveActive) &&
+    (!detail?.activeTurnId || detail.activeTurnId === rawActiveTurnId);
+  const serverSaysIdle =
+    !serverConfirmsLive &&
+    (thread?.status === "idle" || thread?.status === "error");
+  const [staleTurnId, setStaleTurnId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!rawActiveTurnId || !serverSaysIdle) {
+      setStaleTurnId(null);
+      return;
+    }
+    setStaleTurnId(null);
+    const timer = window.setTimeout(() => setStaleTurnId(rawActiveTurnId), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [rawActiveTurnId, serverSaysIdle, lastSeq]);
+  const turnIsStale =
+    rawActiveTurnId !== null && staleTurnId === rawActiveTurnId && serverSaysIdle;
+  const activeTurnId = turnIsStale ? null : rawActiveTurnId;
+
+  const effectiveStatus = turnIsStale
+    ? (thread?.status ?? "idle")
+    : serverConfirmsLive
+      ? stream?.status && stream.status !== "idle"
+        ? stream.status
+        : "running"
+      : (stream?.status ?? thread?.status ?? "idle");
+  // Background work (subagents / shells / monitors) for the tray + side view
+  const threadTasks = React.useMemo(
+    () => collectThreadTasks(stream, Date.now(), turnIsStale ? rawActiveTurnId : null),
+    [stream, turnIsStale, rawActiveTurnId],
+  );
+  const activitySummary = React.useMemo(
+    () => summarizeActivity(threadTasks),
+    [threadTasks],
+  );
+  const hasActiveTasks =
+    !turnIsStale &&
+    (activitySummary.runningCount > 0 || activitySummary.waitingCount > 0);
+
+  // The server owning a live turn (or running background subagents) wins over status:
+  // a Claude turn waiting on background subagents after an intermediate `result` still
+  // defaults to steering instead of trying to start a conflicting turn.
+  const isStreaming =
+    Boolean(detail?.liveActive) ||
+    hasActiveTasks ||
+    (!turnIsStale &&
+      (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
+  const statusMeta = getThreadStatusMeta(effectiveStatus);
+  const subagentPanel =
+    rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
+      ? rightPanel
+      : null;
+  const activityTab: ActivityTab | null =
+    rightPanel?.kind === "tasks" && rightPanel.threadId === threadId
+      ? rightPanel.tab
+      : null;
+  const handleActivityTabChange = React.useCallback(
+    (tab: ActivityTab | null) => {
+      if (!threadId) return;
+      if (tab) openRightPanel({ kind: "tasks", threadId, tab });
+      else closeRightPanel();
+    },
+    [threadId, openRightPanel, closeRightPanel],
+  );
+
+  // Close a panel left open for another thread
+  React.useEffect(() => {
+    const panel = useShellStore.getState().rightPanel;
+    if (panel && panel.threadId !== threadId) {
+      useShellStore.getState().closeRightPanel();
+    }
+  }, [threadId]);
+
+  // Persisted /btw side questions & cross-navigation queued steers
+  const steerQueue = useThreadInteractionStore((s) =>
+    threadId ? (s.steerQueueByThread[threadId] ?? EMPTY_STEER_QUEUE) : EMPTY_STEER_QUEUE,
+  );
+  const btwEntries = useThreadInteractionStore((s) =>
+    threadId ? (s.btwByThread[threadId] ?? EMPTY_BTW_ENTRIES) : EMPTY_BTW_ENTRIES,
+  );
+
+  React.useEffect(() => {
+    if (threadId) {
+      useThreadInteractionStore.getState().reconcileStalePendingBtw(threadId);
+    }
+  }, [threadId]);
+
+  React.useEffect(() => {
+    if (!threadId || !detail?.btwEntries || detail.btwEntries.length === 0) return;
+    useThreadInteractionStore.getState().hydrateBtw(threadId, detail.btwEntries);
+  }, [threadId, detail?.btwEntries]);
+
+  const activityVisible =
+    activityTab !== null &&
+    (activitySummary.subagents.length > 0 ||
+      activitySummary.shells.length > 0 ||
+      btwEntries.length > 0);
+
+  // The /btw part of the pill: only while pending or a new answer is unseen
+  const btwSeenIds = useThreadInteractionStore((s) =>
+    threadId ? (s.btwSeenByThread[threadId] ?? EMPTY_BTW_SEEN) : EMPTY_BTW_SEEN,
+  );
+  const [btwClock, setBtwClock] = React.useState(() => Date.now());
+  const btwPill = React.useMemo(
+    () => getBtwPillState(btwEntries, new Set(btwSeenIds), btwClock),
+    [btwEntries, btwSeenIds, btwClock],
+  );
+  // Re-check when a fresh answer ages out
+  React.useEffect(() => {
+    if (btwPill.unseen === 0) return;
+    const timer = window.setTimeout(() => setBtwClock(Date.now()), BTW_FRESH_ANSWER_MS);
+    return () => window.clearTimeout(timer);
+  }, [btwPill.unseen, btwEntries]);
+  React.useEffect(() => setBtwClock(Date.now()), [btwEntries]);
+  // Opening the panel on /btw (or All) counts as seeing the answers
+  const btwPanelShowing =
+    activityVisible && (activityTab === "btw" || activityTab === "all");
+  React.useEffect(() => {
+    if (!threadId || !btwPanelShowing) return;
+    useThreadInteractionStore.getState().markBtwSeen(threadId);
+  }, [threadId, btwPanelShowing, btwEntries]);
+
+  const questionRouting = useQuestionComposerRouting(
+    threadId,
+    activeTrayKind === "question" ? activeQuestion : null,
+    thread?.harness,
+  );
+
+  const startTitleEdit = () => {
+    if (!thread) return;
+    setTitleInput(thread.title);
+    setEditingTitle(true);
+  };
+
+  const commitTitleEdit = () => {
+    if (!thread) {
+      setEditingTitle(false);
+      return;
+    }
+    const next = titleInput.trim();
+    setEditingTitle(false);
+    if (!next || next === thread.title) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { title: next } },
+      { onError: (err) => toast.error(err.message) },
+    );
+  };
+
+  const handleSelectModel = (entry: ModelCatalogEntry) => {
+    setModel(entry.key, entry.routeId);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { modelKey: entry.key, routeId: entry.routeId },
+      });
+    }
+  };
+
+  const handleHarnessChange = (nextHarness: typeof harness) => {
+    setHarness(nextHarness);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { harness: nextHarness },
+      });
+    }
+  };
+
+  const handleEffortChange = (nextEffort: typeof effort) => {
+    setEffort(nextEffort);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { effort: nextEffort },
+      });
+    }
+  };
+
+  const handlePlanModeChange = (nextPlanMode: boolean) => {
+    setPlanMode(nextPlanMode);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { planMode: nextPlanMode },
+      });
+    }
+  };
+
+  const handlePermissionModeChange = (nextMode: PermissionMode) => {
+    setPermissionMode(nextMode);
+    if (thread) {
+      updateThread.mutate({
+        id: thread.id,
+        patch: { permissionMode: nextMode },
+      });
+    }
+  };
+
+  /** Put text (and images) back into the composer without losing a current draft. */
+  const restoreToComposer = React.useCallback(
+    (text: string, restoredAttachments?: TurnAttachment[]) => {
+      if (!threadId) return;
+      const composer = useComposerStore.getState();
+      const current = (composer.draftsByThread[threadId] ?? "").trim();
+      setDraft(threadId, current ? `${text}\n\n${current}` : text);
+      if (restoredAttachments && restoredAttachments.length > 0) {
+        const currentAttachments = composer.attachmentsByThread[threadId] ?? [];
+        const existing = currentAttachments.filter(
+          (a) => !restoredAttachments.some((r) => r.id === a.id),
+        );
+        composer.setAttachments([...restoredAttachments, ...existing], threadId);
+      }
+    },
+    [threadId, setDraft],
+  );
+
+  const enqueueLocalPending = React.useCallback(
+    (targetThreadId: string, text: string, attachments?: TurnAttachment[]) => {
+      const trimmed = text.trim();
+      if (!trimmed && (!attachments || attachments.length === 0)) return;
+      useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+        id: newQueueId(),
+        text: trimmed,
+        attachments: attachments && attachments.length > 0 ? [...attachments] : undefined,
+        turnId: activeTurnId,
+        baseline: 0,
+        status: "queued",
+        localOnly: true,
+        createdAt: Date.now(),
+      });
+    },
+    [activeTurnId],
+  );
+
+  const sendMessage = React.useCallback(
+    (
+      text: string,
+      options: {
+        fromComposer: boolean;
+        /** For messages that left the composer earlier (queued steers / skills). */
+        attachments?: TurnAttachment[];
+        planMode?: boolean;
+        /** Skip optimistic turn bubble (e.g. flushing an already-visible queued row). */
+        skipOptimistic?: boolean;
+      } = {
+        fromComposer: true,
+      },
+    ) => {
+      if (!threadId) return;
+      const targetThreadId = threadId;
+      const composer = useComposerStore.getState();
+      const baseAttachments = options.fromComposer
+        ? (composer.attachmentsByThread[targetThreadId] ?? EMPTY_ATTACHMENTS).filter(
+            (a) => a.kind !== "skill",
+          )
+        : [];
+      const extraAttachments = options.attachments ?? [];
+      const outgoingAttachments = options.fromComposer
+        ? [...baseAttachments, ...extraAttachments]
+        : extraAttachments;
+      const effectivePlanMode = options.planMode ?? false;
+
+      // Clear composer and paint the user bubble IMMEDIATELY (zero wait on POST /turns).
+      if (options.fromComposer) {
+        clearDraft(targetThreadId);
+        clearAttachments(targetThreadId);
+      }
+
+      const tempTurnId = options.skipOptimistic ? null : `optimistic-${newQueueId()}`;
+      if (tempTurnId) {
+        useThreadStreamStore.getState().addOptimisticTurn(targetThreadId, {
+          id: tempTurnId,
+          threadId: targetThreadId,
+          userMessage: text,
+          attachments:
+            outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+          harness: composer.harness,
+          modelKey: composer.modelKey,
+          routeId: composer.routeId,
+          effort: composer.effort,
+          fastMode: composer.fastMode,
+          planMode: effectivePlanMode,
+          permissionMode: composer.permissionMode,
+          status: "running",
+          startedAt: new Date().toISOString(),
+        });
+      }
+
+      sendTurn.mutate(
+        {
+          threadId: targetThreadId,
+          input: {
+            message: text,
+            attachments:
+              outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+            harness: composer.harness,
+            modelKey: composer.modelKey,
+            routeId: composer.routeId,
+            effort: composer.effort,
+            fastMode: composer.fastMode,
+            planMode: effectivePlanMode,
+            permissionMode: composer.permissionMode,
+          },
+        },
+        {
+          onSuccess: (res) => {
+            if (isSteeredTurnResponse(res)) {
+              if (tempTurnId) {
+                useThreadStreamStore
+                  .getState()
+                  .removeOptimisticTurn(targetThreadId, tempTurnId);
+              }
+              // The server routed the message into the live turn: show it pending → delivered.
+              const trimmed = text.trim();
+              if (outgoingAttachments.length > 0) {
+                useThreadStreamStore
+                  .getState()
+                  .rememberSteerAttachments(
+                    targetThreadId,
+                    [res.steerId, `${res.turnId}:${trimmed}`],
+                    [...outgoingAttachments],
+                  );
+              }
+              const turnSteers =
+                useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
+                  ?.steers ?? [];
+              useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+                id: newQueueId(),
+                text: trimmed,
+                attachments:
+                  outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined,
+                turnId: res.turnId,
+                baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
+                steerId: res.steerId,
+                status: res.status === "delivered" ? "delivered" : "queued",
+                createdAt: Date.now(),
+              });
+            } else if (tempTurnId) {
+              useThreadStreamStore
+                .getState()
+                .replaceOptimisticTurn(targetThreadId, tempTurnId, res);
+            }
+          },
+          onError: (err) => {
+            if (tempTurnId) {
+              useThreadStreamStore
+                .getState()
+                .removeOptimisticTurn(targetThreadId, tempTurnId);
+            }
+            // A live turn already owns the thread (e.g. older server without SendOrSteer,
+            // or a turn finishing up): seamlessly steer into it, or queue locally to
+            // auto-merge & send as soon as the slot frees — never toast 409!
+            if (errorCode(err) === "turn_already_active") {
+              const trimmed = text.trim();
+              const queueId = newQueueId();
+              const turnId = activeTurnId;
+              const baseline = turnId
+                ? (
+                    useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[turnId]
+                      ?.steers ?? []
+                  ).filter((s) => s.trim() === trimmed).length
+                : 0;
+              const att =
+                outgoingAttachments.length > 0 ? [...outgoingAttachments] : undefined;
+              if (att && turnId) {
+                useThreadStreamStore
+                  .getState()
+                  .rememberSteerAttachments(targetThreadId, [`${turnId}:${trimmed}`], att);
+              }
+              useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+                id: queueId,
+                text: trimmed,
+                attachments: att,
+                turnId,
+                baseline,
+                status: "sending",
+                createdAt: Date.now(),
+              });
+              steerTurn.mutate(
+                { threadId: targetThreadId, text: trimmed, attachments: att },
+                {
+                  onSuccess: (receipt) => {
+                    if (att && receipt?.steerId) {
+                      useThreadStreamStore
+                        .getState()
+                        .rememberSteerAttachments(
+                          targetThreadId,
+                          [receipt.steerId, `${receipt.turnId ?? turnId ?? ""}:${trimmed}`],
+                          att,
+                        );
+                    }
+                    useThreadInteractionStore.getState().updateSteer(targetThreadId, queueId, {
+                      status: receipt?.status === "delivered" ? "delivered" : "queued",
+                      steerId: receipt?.steerId,
+                      turnId: receipt?.turnId ?? turnId,
+                    });
+                  },
+                  onError: (steerErr) => {
+                    // Turn is closing/draining its stdin: keep it queued locally so it
+                    // auto-merges with any other queued messages and sends once idle.
+                    if (
+                      errorCode(steerErr) === "no_active_turn" ||
+                      /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
+                        steerErr.message,
+                      )
+                    ) {
+                      useThreadInteractionStore.getState().updateSteer(targetThreadId, queueId, {
+                        status: "queued",
+                        localOnly: true,
+                      });
+                      return;
+                    }
+                    useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
+                    restoreToComposer(text, att);
+                    toast.error(steerErr.message);
+                  },
+                },
+              );
+              return;
+            }
+            restoreToComposer(
+              text,
+              outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+            );
+            toast.error(err.message);
+          },
+        },
+      );
+    },
+    [
+      threadId,
+      activeTurnId,
+      sendTurn,
+      steerTurn,
+      clearDraft,
+      clearAttachments,
+      restoreToComposer,
+    ],
+  );
+
+  const handleSend = (text: string, meta?: ComposerSubmitMeta) => {
+    if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+      if (threadId) clearDraft(threadId);
+      return;
+    }
+    const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      name: sk.name,
+      path: sk.path,
+    }));
+    sendMessage(text, {
+      fromComposer: true,
+      planMode: meta?.planMode ?? false,
+      attachments: skillAttachments,
+    });
+  };
+
+  const updateQueued = React.useCallback(
+    (id: string, patch: Partial<QueuedSteer>) => {
+      if (!threadId) return;
+      useThreadInteractionStore.getState().updateSteer(threadId, id, patch);
+    },
+    [threadId],
+  );
+  /** Start a row's exit animation; the cleanup effect below removes it. */
+  const dismissQueued = React.useCallback(
+    (id: string) => updateQueued(id, { acknowledgedAt: Date.now(), busy: false }),
+    [updateQueued],
+  );
+
+  const handleSteer = (text: string, meta?: ComposerSubmitMeta) => {
+    if (!threadId) return;
+    const targetThreadId = threadId;
+    const trimmed = text.trim();
+    const composer = useComposerStore.getState();
+    const threadAttachments = (
+      composer.attachmentsByThread[threadId] ?? EMPTY_ATTACHMENTS
+    ).filter((a) => a.kind !== "skill");
+    const skillAttachments: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
+      id: `skill:${sk.name}`,
+      kind: "skill",
+      name: sk.name,
+      path: sk.path,
+    }));
+    const combinedAttachments = [...threadAttachments, ...skillAttachments];
+    const steerAttachments =
+      combinedAttachments.length > 0 ? combinedAttachments : undefined;
+    if (!trimmed && !steerAttachments) return;
+    if (
+      trimmed &&
+      questionRouting.answerAsOther &&
+      questionRouting.submitText(trimmed)
+    ) {
+      clearDraft(targetThreadId);
+      return;
+    }
+    clearDraft(targetThreadId);
+    if (steerAttachments) clearAttachments(targetThreadId);
+
+    // If messages are already held locally waiting for a draining turn to settle,
+    // append here so all pending messages merge into ONE combined turn.
+    const existingLocal = (
+      useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? []
+    ).some((q) => q.localOnly && q.acknowledgedAt === undefined);
+    if (existingLocal) {
+      enqueueLocalPending(targetThreadId, trimmed, steerAttachments);
+      return;
+    }
+
+    const turnId = activeTurnId;
+    const baseline = turnId
+      ? (stream?.turnsById[turnId]?.steers ?? []).filter(
+          (s) => s.trim() === trimmed,
+        ).length
+      : 0;
+    const id = newQueueId();
+    if (steerAttachments && turnId) {
+      useThreadStreamStore
+        .getState()
+        .rememberSteerAttachments(
+          targetThreadId,
+          [`${turnId}:${trimmed}`],
+          steerAttachments,
+        );
+    }
+    useThreadInteractionStore.getState().enqueueSteer(targetThreadId, {
+      id,
+      text: trimmed,
+      attachments: steerAttachments,
+      turnId,
+      baseline,
+      status: "sending",
+      createdAt: Date.now(),
+    });
+    steerTurn.mutate(
+      { threadId: targetThreadId, text: trimmed, attachments: steerAttachments },
+      {
+        onSuccess: (receipt) => {
+          if (steerAttachments && receipt?.steerId) {
+            useThreadStreamStore
+              .getState()
+              .rememberSteerAttachments(
+                targetThreadId,
+                [receipt.steerId, `${receipt.turnId ?? turnId ?? ""}:${trimmed}`],
+                steerAttachments,
+              );
+          }
+          useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
+            status: receipt?.status === "delivered" ? "delivered" : "queued",
+            steerId: receipt?.steerId,
+            turnId: receipt?.turnId ?? turnId,
+          });
+        },
+        onError: (err) => {
+          if (
+            errorCode(err) === "no_active_turn" ||
+            /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
+              err.message,
+            )
+          ) {
+            // Turn finished or closed stdin meanwhile: send as a normal turn (which falls
+            // back to local queue + auto-merge if the turn is still tearing down).
+            useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
+            sendMessage(trimmed, {
+              fromComposer: false,
+              attachments: steerAttachments,
+              planMode: meta?.planMode ?? false,
+            });
+            return;
+          }
+          useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
+          restoreToComposer(trimmed, steerAttachments);
+          toast.error(err.message);
+        },
+      },
+    );
+  };
+
+  // Flush all locally-queued messages as ONE combined message once the thread settles
+  const localFlushInFlightRef = React.useRef(false);
+  const flushLocalQueued = React.useCallback(
+    (targetThreadId: string) => {
+      if (localFlushInFlightRef.current) return;
+      const queue =
+        useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? [];
+      const pending = queue.filter(
+        (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+      );
+      if (pending.length === 0) return;
+      localFlushInFlightRef.current = true;
+      const merged = mergeQueuedSteers(pending);
+      const pendingIds = new Set(pending.map((p) => p.id));
+      useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+        prev.filter((q) => !pendingIds.has(q.id)),
+      );
+      sendMessage(merged.text, {
+        fromComposer: false,
+        attachments: merged.attachments,
+      });
+      window.setTimeout(() => {
+        localFlushInFlightRef.current = false;
+      }, 600);
+    },
+    [sendMessage],
+  );
+
+  // Queued steers persist across reloads; until this thread's detail and stream have
+  // loaded, "no active turn" only means "not loaded yet", so hold the queue.
+  const steerStateReady = Boolean(detail && stream);
+
+  React.useEffect(() => {
+    if (!threadId || !steerStateReady) return;
+    const hasLocal = steerQueue.some(
+      (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+    );
+    if (!hasLocal) return;
+    const delayMs = isStreaming ? 1500 : 120;
+    const timer = window.setTimeout(() => flushLocalQueued(threadId), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [threadId, steerStateReady, steerQueue, isStreaming, flushLocalQueued]);
+
+  // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
+  React.useEffect(() => {
+    if (!threadId || steerQueue.length === 0) return;
+    const deliveredIds = new Set<string>();
+    if (stream) {
+      for (const id of stream.blockOrder) {
+        const blk = stream.blocksById[id];
+        if (blk?.kind === "steer") {
+          if (blk.steerId) deliveredIds.add(blk.steerId);
+          if (blk.mergedSteerIds) {
+            for (const mid of blk.mergedSteerIds) deliveredIds.add(mid);
+          }
+        }
+      }
+    }
+    const next = acknowledgeSteers(
+      steerQueue,
+      (turnId) => stream?.turnsById[turnId]?.steers,
+      Date.now(),
+      deliveredIds,
+    );
+    if (next) {
+      useThreadInteractionStore.getState().setSteerQueue(threadId, next);
+    }
+  }, [threadId, stream, steerQueue]);
+
+  // When a turn ends without consuming queued steers, combine them and send together
+  // (or restore to composer if the turn was explicitly cancelled).
+  React.useEffect(() => {
+    if (!threadId || !steerStateReady) return;
+    const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
+    if (undelivered.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const currentQueue =
+        useThreadInteractionStore.getState().steerQueueByThread[threadId] ?? [];
+      const still = findUndeliveredSteers(currentQueue, activeTurnId);
+      if (still.length === 0) return;
+      const stillIds = new Set(still.map((s) => s.id));
+      useThreadInteractionStore.getState().setSteerQueue(threadId, (queue) =>
+        queue.filter((q) => !stillIds.has(q.id)),
+      );
+      const merged = mergeQueuedSteers(still);
+      const lastTurnId = still[still.length - 1]?.turnId;
+      const lastTurnStatus = lastTurnId
+        ? useThreadStreamStore.getState().threads[threadId]?.turnsById[lastTurnId]?.status
+        : undefined;
+      if (lastTurnStatus === "cancelled") {
+        restoreToComposer(merged.text, merged.attachments);
+        toast.message("Turn stopped — queued messages moved back to composer");
+      } else {
+        sendMessage(merged.text, {
+          fromComposer: false,
+          attachments: merged.attachments,
+        });
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [threadId, steerStateReady, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
+
+  // Leaving rows: keep them visible briefly, then let them collapse out
+  React.useEffect(() => {
+    if (!threadId) return;
+    const leaving = steerQueue.filter((item) => item.acknowledgedAt !== undefined);
+    if (leaving.length === 0) return;
+    const timers = leaving.map((item) =>
+      window.setTimeout(
+        () => useThreadInteractionStore.getState().removeSteer(threadId, item.id),
+        Math.max(
+          STEER_ROW_EXIT_MS + 20,
+          STEER_ROW_MIN_VISIBLE_MS - (Date.now() - item.createdAt),
+        ),
+      ),
+    );
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [threadId, steerQueue]);
+
+  /** Withdraw a queued steer (locally or on the server); resolves false if already consumed. */
+  const withdrawSteer = React.useCallback(
+    (item: QueuedSteer, onDone: (ok: boolean) => void) => {
+      if (!threadId) {
+        onDone(false);
+        return;
+      }
+      if (item.localOnly || !item.steerId) {
+        onDone(true);
+        return;
+      }
+      updateQueued(item.id, { busy: true });
+      cancelSteer.mutate(
+        { threadId, steerId: item.steerId },
+        {
+          onSuccess: () => onDone(true),
+          onError: (err) => {
+            updateQueued(item.id, { busy: false });
+            toast.error(
+              errorCode(err) === "steer_not_found" ||
+                errorCode(err) === "steer_delivered" ||
+                errorCode(err) === "already_delivered"
+                ? "Already delivered to the agent"
+                : err.message,
+            );
+            onDone(false);
+          },
+        },
+      );
+    },
+    [threadId, cancelSteer, updateQueued],
+  );
+
+  const handleEditQueued = (item: QueuedSteer) =>
+    withdrawSteer(item, (ok) => {
+      if (!ok) return;
+      dismissQueued(item.id);
+      restoreToComposer(item.text, item.attachments);
+    });
+
+  const handleRemoveQueued = (item: QueuedSteer) =>
+    withdrawSteer(item, (ok) => {
+      if (ok) dismissQueued(item.id);
+    });
+
+  // Never cancel/kill the running turn or its subagents when clicking ↑:
+  // merge & flush locally-queued rows, or merge multiple server-queued steers into one.
+  const handleSendNowQueued = (item: QueuedSteer) => {
+    if (!threadId) return;
+    if (item.localOnly) {
+      flushLocalQueued(threadId);
+      return;
+    }
+    const queuedOnServer = steerQueue.filter(
+      (q) => !q.localOnly && q.acknowledgedAt === undefined && q.status === "queued" && q.steerId,
+    );
+    if (queuedOnServer.length > 1) {
+      const merged = mergeQueuedSteers(queuedOnServer);
+      for (const q of queuedOnServer) {
+        if (q.steerId) {
+          cancelSteer.mutate({ threadId, steerId: q.steerId });
+        }
+        dismissQueued(q.id);
+      }
+      if (merged.attachments && merged.attachments.length > 0) {
+        const existing = useComposerStore.getState().attachmentsByThread[threadId] ?? [];
+        useComposerStore.getState().setAttachments([...merged.attachments, ...existing], threadId);
+      }
+      handleSteer(merged.text);
+      return;
+    }
+    toast.message("Queued — will steer at the next step without stopping subagents");
+  };
+
+  const handleCancel = () => {
+    if (!threadId) return;
+    cancelTurn.mutate(threadId, {
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const handleCompact = () => {
+    if (!threadId) return;
+    compactThread.mutate(threadId, {
+      onSuccess: () => toast.success("Compacted thread context"),
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const runBtw = React.useCallback(
+    (targetThreadId: string, entryId: string, question: string) => {
+      markBtwInFlight(entryId);
+      void api
+        .askBtw(targetThreadId, { question })
+        .then((res) => {
+          clearBtwInFlight(entryId);
+          if (res.id) markBtwJustAsked(res.id);
+          useThreadInteractionStore
+            .getState()
+            .resolveBtw(targetThreadId, entryId, res);
+        })
+        .catch((err: unknown) => {
+          clearBtwInFlight(entryId);
+          const msg =
+            err instanceof Error ? err.message : "Couldn't answer side question";
+          useThreadInteractionStore
+            .getState()
+            .failBtw(targetThreadId, entryId, msg);
+        });
+    },
+    [api],
+  );
+
+  const handleBtw = React.useCallback(
+    (question: string) => {
+      if (!threadId) return;
+      const trimmed = question.trim();
+      if (!trimmed) return;
+      const entryId = newQueueId();
+      markBtwJustAsked(entryId);
+      useThreadInteractionStore.getState().addPendingBtw(threadId, {
+        id: entryId,
+        question: trimmed,
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      });
+      openRightPanel({ kind: "tasks", threadId, tab: "btw" });
+      clearDraft(threadId);
+      runBtw(threadId, entryId, trimmed);
+    },
+    [threadId, clearDraft, openRightPanel, runBtw],
+  );
+
+  const handleRetryBtw = React.useCallback(
+    (entry: BtwEntry) => {
+      if (!threadId) return;
+      useThreadInteractionStore.getState().markBtwPending(threadId, entry.id);
+      runBtw(threadId, entry.id, entry.question);
+    },
+    [threadId, runBtw],
+  );
+
+  const handleOpenDiff = React.useCallback(
+    (filePath?: string) => {
+      if (!threadId) return;
+      if (filePath) setFocusedDiffFile(filePath);
+      if (useShellStore.getState().rightPanel?.kind === "subagent") {
+        closeRightPanel();
+      }
+      setDiffDocked(false);
+      setDiffDrawerOpen(false);
+      openChangesTab(threadId);
+    },
+    [threadId, closeRightPanel, setDiffDrawerOpen, openChangesTab],
+  );
+
+  const handleToggleDiff = () => {
+    if (!threadId) return;
+    if (subagentPanel) {
+      closeRightPanel();
+      setDiffDocked(false);
+      setDiffDrawerOpen(false);
+      openChangesTab(threadId);
+      return;
+    }
+    if (diffDocked && diffDrawerOpen) {
+      setDiffDrawerOpen(false);
+      setDiffDocked(false);
+      return;
+    }
+    setDiffDocked(false);
+    setDiffDrawerOpen(false);
+    toggleChangesTab(threadId);
+  };
+
+  const handleToggleFileTree = () => {
+    if (!threadId) return;
+    if (subagentPanel) {
+      closeRightPanel();
+    }
+    toggleFilesTab(threadId);
+  };
+
+  const handleReferenceInChat = React.useCallback(
+    (reference: string) => {
+      if (!threadId) return;
+      const currentDraft = useComposerStore.getState().draftsByThread[threadId] ?? "";
+      const nextDraft = currentDraft.trim()
+        ? `${currentDraft.trimEnd()} ${reference} `
+        : `${reference} `;
+      setDraft(threadId, nextDraft);
+      setActiveWorkspaceTab(threadId, { kind: "thread" });
+      toast.success(`Added ${reference} to composer`);
+    },
+    [threadId, setDraft, setActiveWorkspaceTab],
+  );
+
+  const gitData = gitQuery.data;
+  const diffStats = React.useMemo(
+    () => computeGitChangeStats(gitData),
+    [gitData],
+  );
+
+  const threadTurns = React.useMemo<TurnRecord[]>(() => {
+    if (stream && stream.turnOrder.length > 0) {
+      return stream.turnOrder
+        .map((id) => stream.turnsById[id])
+        .filter((t): t is TurnRecord => Boolean(t));
+    }
+    return detail?.turns ?? [];
+  }, [stream, detail?.turns]);
+
+  const usageTotals = React.useMemo(
+    () =>
+      computeThreadUsageTotals(
+        threadTurns,
+        stream?.lastUsage ?? thread?.lastUsage,
+        thread?.totalCostUsd,
+      ),
+    [threadTurns, stream?.lastUsage, thread?.lastUsage, thread?.totalCostUsd],
+  );
+
+  const handlePinToggle = () => {
+    if (!thread) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { pinned: !thread.pinned } },
+      {
+        onSuccess: () =>
+          toast.success(thread.pinned ? "Unpinned thread" : "Pinned thread"),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handlePromoteToCaptain = () => {
+    if (!thread) return;
+    updateThread.mutate(
+      { id: thread.id, patch: { isCaptain: true } },
+      {
+        onSuccess: () => {
+          toast.success("Promoted thread to Captain");
+          nav.push(`/captains/${thread.id}`);
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleArchiveToggle = () => {
+    if (!thread) return;
+    const nextArchived = !thread.archived;
+    updateThread.mutate(
+      { id: thread.id, patch: { archived: nextArchived } },
+      {
+        onSuccess: () => {
+          toast.success(nextArchived ? "Thread archived" : "Thread unarchived");
+          if (nextArchived) nav.push("/new");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleDeleteThread = () => {
+    if (!thread) return;
+    deleteThread.mutate(thread.id, {
+      onSuccess: () => {
+        toast.success("Thread deleted");
+        nav.push("/new");
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const activeWorkspaceTab = workspace.activeTab;
+  const hasSecondaryTabs =
+    workspace.filesTabOpen ||
+    workspace.changesTabOpen ||
+    workspace.openFilePaths.length > 0;
+  const showingFilesTab = activeWorkspaceTab.kind === "files";
+  const showingFileTab = activeWorkspaceTab.kind === "file";
+  const showingChangesTab =
+    activeWorkspaceTab.kind === "changes" && !diffDocked;
+  const isThreadTabActive = activeWorkspaceTab.kind === "thread";
+
+  const hasMinimizedPill =
+    (activeApproval && approvalMinimized) ||
+    (activeQuestion && questionMinimized) ||
+    planDock === "pill" ||
+    (activeQuestion && activeTrayKind !== "question");
+  const showJumpToLatest =
+    !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
+  const hasActivityPill =
+    !activityVisible &&
+    (activitySummary.runningCount > 0 ||
+      activitySummary.waitingCount > 0 ||
+      btwPill.visible);
+  // Keep the strip (and the pills) mounted through their exit transition
+  const jumpPresence = usePresence(showJumpToLatest ? true : null);
+  const activityPillPresence = usePresence(hasActivityPill ? true : null);
+  const showOtherPills = Boolean(
+    hasMinimizedPill || jumpPresence.value || activityPillPresence.value,
+  );
+  const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
+
+  return (
+    <div data-slot="thread-page" className="flex min-h-0 flex-1 flex-col">
+      {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
+      <TopBar
+        title={
+          editingTitle ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                commitTitleEdit();
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="text"
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                onBlur={commitTitleEdit}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setEditingTitle(false);
+                }}
+                autoFocus
+                className="h-7 w-64 rounded-md border border-ring bg-field-bg px-2 text-label font-medium text-foreground outline-none"
+              />
+              <button
+                type="submit"
+                aria-label="Save title"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-success hover:bg-secondary"
+              >
+                <Check className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingTitle(false)}
+                aria-label="Cancel rename"
+                className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary"
+              >
+                <X className="size-3.5" />
+              </button>
+            </form>
+          ) : (
+            <div
+              role="tablist"
+              aria-label="Thread workspace tabs"
+              data-slot="thread-workspace-tabs"
+              className="no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto py-0.5"
+            >
+              {/* Permanent Thread tab */}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isThreadTabActive}
+                onClick={() => {
+                  if (!isThreadTabActive && threadId) {
+                    setActiveWorkspaceTab(threadId, { kind: "thread" });
+                  } else {
+                    startTitleEdit();
+                  }
+                }}
+                title={
+                  isThreadTabActive
+                    ? "Click to rename thread"
+                    : "Switch back to thread conversation"
+                }
+                className={cn(
+                  "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption transition-colors outline-none",
+                  hasSecondaryTabs
+                    ? isThreadTabActive
+                      ? "border-[0.5px] border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-[0.5px] border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
+                    : "hover:bg-secondary",
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    statusMeta.dotClass,
+                    statusMeta.pulse && "animate-pulse",
+                  )}
+                />
+                <span
+                  key={thread?.title ?? "loading"}
+                  className={cn(
+                    "animate-crossfade-in truncate font-medium",
+                    hasSecondaryTabs
+                      ? "max-w-[180px] sm:max-w-[220px]"
+                      : "max-w-[240px] sm:max-w-[360px]",
+                    isThreadTabActive
+                      ? "text-foreground"
+                      : "text-muted-foreground-1",
+                  )}
+                >
+                  {thread?.title || (isLoading ? "Loading…" : "Thread")}
+                </span>
+                {isThreadTabActive && (
+                  <Pencil className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/title:opacity-100" />
+                )}
+              </button>
+
+              {/* Files browser tab */}
+              {workspace.filesTabOpen && threadId && (
+                <div
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={showingFilesTab}
+                  data-slot="workspace-tab-files"
+                  onClick={() =>
+                    setActiveWorkspaceTab(threadId, { kind: "files" })
+                  }
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      closeWorkspaceTab(threadId, { kind: "files" });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setActiveWorkspaceTab(threadId, { kind: "files" });
+                    }
+                  }}
+                  className={cn(
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                    showingFilesTab
+                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                  )}
+                >
+                  <FolderTree className="size-3.5 shrink-0 opacity-80" />
+                  <span>Files</span>
+                  <button
+                    type="button"
+                    aria-label="Close Files tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeWorkspaceTab(threadId, { kind: "files" });
+                    }}
+                    className={cn(
+                      "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                      showingFilesTab
+                        ? "opacity-75 hover:opacity-100"
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Open File tabs (`docker-compose.yml ×`, etc.) */}
+              {threadId &&
+                workspace.openFilePaths.map((filePath) => {
+                  const isActive =
+                    activeWorkspaceTab.kind === "file" &&
+                    activeWorkspaceTab.path === filePath;
+                  const fileName = filePath.split("/").pop() ?? filePath;
+                  return (
+                    <div
+                      key={filePath}
+                      role="tab"
+                      tabIndex={0}
+                      aria-selected={isActive}
+                      title={filePath}
+                      data-slot="workspace-tab-file"
+                      onClick={() =>
+                        setActiveWorkspaceTab(threadId, {
+                          kind: "file",
+                          path: filePath,
+                        })
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          closeWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        isActive
+                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                      )}
+                    >
+                      {fileIconForName(fileName, "size-3.5")}
+                      <span className="min-w-0 truncate">{fileName}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close ${fileName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeWorkspaceTab(threadId, {
+                            kind: "file",
+                            path: filePath,
+                          });
+                        }}
+                        className={cn(
+                          "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                          isActive
+                            ? "opacity-75 hover:opacity-100"
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        )}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {/* Changes review tab */}
+              {workspace.changesTabOpen && threadId && (
+                <div
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={showingChangesTab}
+                  data-slot="workspace-tab-changes"
+                  onClick={() => {
+                    setDiffDocked(false);
+                    setDiffDrawerOpen(false);
+                    setActiveWorkspaceTab(threadId, { kind: "changes" });
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      closeWorkspaceTab(threadId, { kind: "changes" });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      setActiveWorkspaceTab(threadId, { kind: "changes" });
+                    }
+                  }}
+                  className={cn(
+                    "group/tab inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                    showingChangesTab
+                      ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                      : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                  )}
+                >
+                  <FileDiff className="size-3.5 shrink-0 opacity-80" />
+                  <span>Changes</span>
+                  {diffStats.fileCount > 0 && (
+                    <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
+                      {diffStats.fileCount}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close Changes tab"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDiffDocked(false);
+                      setDiffDrawerOpen(false);
+                      closeWorkspaceTab(threadId, { kind: "changes" });
+                    }}
+                    className={cn(
+                      "-mr-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                      showingChangesTab
+                        ? "opacity-75 hover:opacity-100"
+                        : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Quick `+` tab button to browse & open another file */}
+              {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
+                <button
+                  type="button"
+                  aria-label="Open another file"
+                  title="Browse files"
+                  onClick={() => openFilesTab(threadId, { focusFilter: true })}
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              )}
+            </div>
+          )
+        }
+        actions={
+          <ThreadTopBarActions
+            thread={thread}
+            project={project}
+            usage={usageTotals}
+            diffStats={diffStats}
+            isStreaming={isStreaming}
+            fileTreeOpen={showingFilesTab || showingFileTab}
+            hasWorkspaceFiles={Boolean(thread?.targetId && effectiveCwd)}
+            onToggleFileTree={handleToggleFileTree}
+            onRename={startTitleEdit}
+            onPinToggle={handlePinToggle}
+            onPromoteToCaptain={handlePromoteToCaptain}
+            onCompact={handleCompact}
+            onOpenChanges={() => handleOpenDiff()}
+            onArchiveToggle={handleArchiveToggle}
+            onDelete={handleDeleteThread}
+          />
+        }
+      />
+
+      {/* Main Content: Files tab | Opened File tab | Changes tab | Thread conversation */}
+      <div
+        ref={threadLayout.containerRef}
+        data-side-presentation={threadLayout.mode}
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+      >
+        {showingChangesTab && threadId ? (
+          <GitDiffDrawer
+            targetId={thread?.targetId}
+            cwd={effectiveCwd}
+            focusedFile={focusedDiffFile}
+            onSelectFile={setFocusedDiffFile}
+            onClose={() => closeWorkspaceTab(threadId, { kind: "changes" })}
+            expanded
+            onToggleExpanded={() => {
+              setDiffDocked(true);
+              setDiffDrawerOpen(true);
+              setActiveWorkspaceTab(threadId, { kind: "thread" });
+            }}
+            presentation={threadLayout.mode}
+          />
+        ) : showingFilesTab && threadId ? (
+          <WorkspaceFilesBrowser
+            targetId={thread?.targetId}
+            cwd={effectiveCwd}
+            focusFilterNonce={workspace.focusFilesFilterNonce}
+            onOpenFileTab={(path) => openFileTab(threadId, path)}
+            onReferenceInChat={handleReferenceInChat}
+          />
+        ) : showingFileTab && threadId ? (
+          <WorkspaceFileTabView
+            targetId={thread?.targetId}
+            cwd={effectiveCwd}
+            filePath={activeWorkspaceTab.path}
+            onOpenFileTab={(path) => openFileTab(threadId, path)}
+            onReferenceInChat={handleReferenceInChat}
+          />
+        ) : (
+          <>
+            {/* Transcript + Floating Gradient & Pills + Anchored Composer */}
+            <div
+              className={cn(
+                "relative flex min-w-0 flex-1 flex-col overflow-hidden",
+                threadLayout.mode === "docked" && "min-w-[420px]",
+              )}
+            >
+              {isLoading && !stream ? (
+                <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
+                  <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
+                  <Skeleton className="h-4 w-40 rounded-md" />
+                  <Skeleton className="h-24 w-full rounded-xl" />
+                </div>
+              ) : error && !stream ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+                  <p className="text-label font-medium text-destructive">
+                    Failed to load thread
+                  </p>
+                  <p className="text-caption text-muted-foreground-2">
+                    {error.message}
+                  </p>
+                </div>
+              ) : (
+                <TranscriptList
+                  threadId={threadId ?? ""}
+                  cwd={thread?.cwd}
+                  stream={stream}
+                  tasks={threadTasks}
+                  activeTurnId={activeTurnId}
+                  onOpenDiff={handleOpenDiff}
+                  onPinnedChange={setPinnedToBottom}
+                  scrollToBottomRef={scrollToBottomRef}
+                />
+              )}
+
+              {/* Bottom Dock Stack: gradient + floating pills overlay the transcript right above the composer */}
+              <div
+                className={cn(
+                  "relative z-20 shrink-0 bg-panel sm:px-5 sm:pb-2.5",
+                  threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-2.5",
+                )}
+              >
+                {/* Soft scroll fade directly above the dock — zero extra dead space */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-full h-11 bg-gradient-to-t from-panel from-15% via-panel/60 via-55% to-transparent"
+                />
+
+                {/* Floating pill strip overlaid over the bottom of the transcript */}
+                {showPillStrip && (
+                  <div
+                    data-slot="bottom-dock-pills"
+                    className={cn(
+                      "pointer-events-none absolute inset-x-0 bottom-full z-20 pb-2 sm:px-5",
+                      threadLayout.isPhone ? "px-2.5" : "px-3",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "mx-auto flex w-full max-w-[740px] flex-wrap items-center gap-1.5 px-0.5",
+                        diffStats.hasChanges
+                          ? "justify-between"
+                          : "justify-center",
+                      )}
+                    >
+                      {diffStats.hasChanges && (
+                        <div className="pointer-events-auto">
+                          <ComposerChangesPill
+                            stats={diffStats}
+                            active={
+                              showingChangesTab ||
+                              (diffDocked && diffDrawerOpen && !subagentPanel)
+                            }
+                            onClick={handleToggleDiff}
+                          />
+                        </div>
+                      )}
+
+                      {showOtherPills && (
+                        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+                          <ErrorBoundary
+                            resetKeys={[threadId]}
+                            fallback={null}
+                          >
+                            <ActivityPills
+                              summary={activitySummary}
+                              btw={btwPill}
+                              tab={activityVisible ? activityTab : null}
+                              onTabChange={handleActivityTabChange}
+                            />
+                          </ErrorBoundary>
+
+                          {activeApproval && approvalMinimized && (
+                            <button
+                              type="button"
+                              onClick={() => setMinimizedApprovalId(null)}
+                              className={DOCK_PILL_CLASS}
+                            >
+                              <ShieldAlert className="size-3.5 text-muted-foreground-2" />
+                              <span>
+                                Approval
+                                {pendingApprovals.length > 1
+                                  ? ` (${pendingApprovals.length})`
+                                  : ""}
+                              </span>
+                            </button>
+                          )}
+
+                          {activeQuestion &&
+                            (questionMinimized ||
+                              activeTrayKind !== "question") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMinimizedQuestionId(null);
+                                  if (activeApproval) {
+                                    setMinimizedApprovalId(
+                                      activeApproval.approvalId,
+                                    );
+                                  }
+                                }}
+                                className={DOCK_PILL_CLASS}
+                              >
+                                <HelpCircle className="size-3.5 text-muted-foreground-2" />
+                                <span>Question</span>
+                              </button>
+                            )}
+
+                          {activePlan && planDock === "pill" && (
+                            <span
+                              data-slot="plan-pill"
+                              className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMinimizedPlanId(null);
+                                  if (activeApproval) {
+                                    setMinimizedApprovalId(
+                                      activeApproval.approvalId,
+                                    );
+                                  }
+                                  if (activeQuestion) {
+                                    setMinimizedQuestionId(
+                                      activeQuestion.questionId,
+                                    );
+                                  }
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1.5 outline-none"
+                              >
+                                <FileText className="size-3.5 text-foreground/75" />
+                                <span>Plan</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Dismiss plan"
+                                title="Dismiss until the next plan"
+                                onClick={() => setDismissedPlanId(activePlan.planId)}
+                                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            </span>
+                          )}
+
+                          {jumpPresence.value && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                scrollToBottomRef.current?.("smooth")
+                              }
+                              aria-label="Scroll to end"
+                              aria-hidden={jumpPresence.leaving || undefined}
+                              tabIndex={jumpPresence.leaving ? -1 : undefined}
+                              data-slot="jump-to-latest"
+                              className={cn(
+                                DOCK_PILL_CLASS,
+                                jumpPresence.leaving ? "glass-sink-out" : "glass-rise-in",
+                              )}
+                            >
+                              <ArrowDown className="size-3.5 shrink-0" />
+                              <span>Scroll to end</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
+                  {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
+                  {activityVisible && activityTab && threadId && (
+                    <ErrorBoundary
+                      resetKeys={[threadId, activityTab]}
+                      title="Couldn't show thread activity"
+                    >
+                      <ActivityPanel
+                        threadId={threadId}
+                        summary={activitySummary}
+                        btwEntries={btwEntries}
+                        tab={activityTab}
+                        onTabChange={handleActivityTabChange}
+                        onDismissBtw={(id) => {
+                          useThreadInteractionStore
+                            .getState()
+                            .dismissBtw(threadId, id);
+                          void api.deleteBtw(threadId, id).catch(() => {});
+                          const remaining =
+                            useThreadInteractionStore.getState().btwByThread[
+                              threadId
+                            ] ?? [];
+                          if (
+                            remaining.length === 0 &&
+                            activitySummary.subagents.length === 0 &&
+                            activitySummary.shells.length === 0
+                          ) {
+                            closeRightPanel();
+                          }
+                        }}
+                        onClearBtw={() => {
+                          useThreadInteractionStore
+                            .getState()
+                            .clearBtw(threadId);
+                          void api.clearBtw(threadId).catch(() => {});
+                          if (
+                            activitySummary.subagents.length === 0 &&
+                            activitySummary.shells.length === 0
+                          ) {
+                            closeRightPanel();
+                          }
+                        }}
+                        onRetryBtw={handleRetryBtw}
+                        fullscreen={threadLayout.isPhone}
+                      />
+                    </ErrorBoundary>
+                  )}
+
+                  {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
+                  {activeTrayKind === "approval" && activeApproval && (
+                    <ApprovalTray
+                      threadId={threadId ?? ""}
+                      approvals={pendingApprovals}
+                      minimized={approvalMinimized}
+                      onMinimizedChange={(min) =>
+                        setMinimizedApprovalId(
+                          min ? activeApproval.approvalId : null,
+                        )
+                      }
+                    />
+                  )}
+
+                  {activeTrayKind === "question" && activeQuestion && (
+                    <QuestionTray
+                      threadId={threadId ?? ""}
+                      block={activeQuestion}
+                      harness={thread?.harness}
+                      minimized={questionMinimized}
+                      onMinimizedChange={(min) =>
+                        setMinimizedQuestionId(
+                          min ? activeQuestion.questionId : null,
+                        )
+                      }
+                    />
+                  )}
+
+                  {activePlan && planDock !== "hidden" && (
+                    <PlanTray
+                      threadId={threadId ?? ""}
+                      plan={activePlan}
+                      minimized={activeTrayKind !== "plan"}
+                      onMinimizedChange={(min) =>
+                        setMinimizedPlanId(min ? activePlan.planId : null)
+                      }
+                      onPermissionModeChange={handlePermissionModeChange}
+                    />
+                  )}
+
+                  {/* 3. Messages sent while running (waiting for next turn boundary) */}
+                  <SteerQueue
+                    items={steerQueue}
+                    onEdit={handleEditQueued}
+                    onSendNow={handleSendNowQueued}
+                    onRemove={handleRemoveQueued}
+                  />
+
+                  {/* 4. Composer Card */}
+                  <ComposerCard
+                    threadId={threadId}
+                    docked={threadLayout.isPhone}
+                    draftKey={threadId ?? null}
+                    onSubmit={handleSend}
+                    onSteer={handleSteer}
+                    onBtw={handleBtw}
+                    onCancel={handleCancel}
+                    onCompact={handleCompact}
+                    onClear={() => {
+                      if (threadId) {
+                        clearDraft(threadId);
+                        clearAttachments(threadId);
+                      }
+                    }}
+                    isStreaming={isStreaming}
+                    isSubmitting={sendTurn.isPending}
+                    placeholder={
+                      questionRouting.answerAsOther
+                        ? questionRouting.placeholder
+                        : "Reply, / for commands & skills, or @file…"
+                    }
+                    target={target}
+                    cwd={effectiveCwd}
+                    harness={harness}
+                    onHarnessChange={handleHarnessChange}
+                    modelKey={modelKey}
+                    routeId={routeId}
+                    onSelectModel={handleSelectModel}
+                    effort={effort}
+                    onEffortChange={handleEffortChange}
+                    fastMode={fastMode}
+                    onFastModeChange={setFastMode}
+                    planMode={planMode}
+                    onPlanModeChange={handlePlanModeChange}
+                    permissionMode={permissionMode}
+                    onPermissionModeChange={handlePermissionModeChange}
+                    attachments={attachments}
+                    onAddAttachment={(att) => {
+                      if (threadId) addAttachment(att, threadId);
+                    }}
+                    onRemoveAttachment={(id) => {
+                      if (threadId) removeAttachment(id, threadId);
+                    }}
+                  />
+
+                  {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-2 text-micro text-muted-foreground-2",
+                      threadLayout.isPhone ? "px-2.5 pb-1.5" : "px-0.5",
+                    )}
+                  >
+                    <TargetFooterPopover
+                      target={target}
+                      thread={thread}
+                      project={project}
+                      branch={gitData?.branch || thread?.branch}
+                      diffStats={diffStats}
+                      onOpenDiff={() => handleOpenDiff()}
+                      loading={
+                        (isLoading && !thread) ||
+                        (Boolean(thread?.targetId) && targetsQuery.isLoading)
+                      }
+                      isStreaming={isStreaming}
+                    />
+
+                    {(wsStatus === "reconnecting" ||
+                      stream?.rateLimit?.message) && (
+                      <div className="flex min-w-0 items-center gap-2 truncate">
+                        {wsStatus === "reconnecting" && (
+                          <span>Reconnecting…</span>
+                        )}
+                        {stream?.rateLimit?.message && (
+                          <span className="truncate text-muted-foreground-1">
+                            {stream.rateLimit.message}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right side view: subagent transcript side sheet or docked Git diff drawer */}
+            {subagentPanel && threadId ? (
+              <SubagentSideView
+                threadId={threadId}
+                taskId={subagentPanel.taskId}
+                threadTitle={thread?.title}
+                harness={thread?.harness}
+                activeQuestion={activeQuestion}
+                stream={stream}
+                onSelectTask={(nextTaskId) =>
+                  openRightPanel({
+                    kind: "subagent",
+                    threadId,
+                    taskId: nextTaskId,
+                  })
+                }
+                onClose={closeRightPanel}
+                onOpenDiff={handleOpenDiff}
+                presentation={threadLayout.mode}
+              />
+            ) : (
+              diffDocked &&
+              diffDrawerOpen &&
+              threadId && (
+                <GitDiffDrawer
+                  targetId={thread?.targetId}
+                  cwd={effectiveCwd}
+                  focusedFile={focusedDiffFile}
+                  onSelectFile={setFocusedDiffFile}
+                  onClose={() => {
+                    setDiffDrawerOpen(false);
+                    setDiffDocked(false);
+                  }}
+                  expanded={false}
+                  onToggleExpanded={() => {
+                    setDiffDocked(false);
+                    setDiffDrawerOpen(false);
+                    openChangesTab(threadId);
+                  }}
+                  presentation={threadLayout.mode}
+                />
+              )
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

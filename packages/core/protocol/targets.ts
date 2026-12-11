@@ -1,0 +1,465 @@
+import type { BtwAnswer, CaptainAvatar } from "./fleet";
+import type {
+  BackgroundTask,
+  ChatBlock,
+  DiffFileSummary,
+  EffortLevel,
+  HarnessId,
+} from "./blocks";
+import type { QuotaAuthState } from "./models";
+
+export type NodeStatus = "online" | "offline" | "connecting" | "error";
+
+export interface NodeInfo {
+  id: string;
+  name: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  embedded: boolean;
+  status: NodeStatus;
+  version?: string;
+  capabilities?: string[];
+  lastSeenAt: string;
+  createdAt?: string;
+}
+
+export type TargetKind = "local" | "ssh" | "docker";
+
+export type TargetStatus =
+  | "online"
+  | "offline"
+  | "probing"
+  | "error"
+  | "unknown";
+
+export interface HarnessProbeInfo {
+  harness: HarnessId;
+  installed: boolean;
+  path?: string;
+  version?: string;
+  authState?: QuotaAuthState;
+  accountLabel?: string;
+  planTier?: string;
+  error?: string;
+  probedAt?: string;
+}
+
+export interface SSHTargetConfig {
+  host: string;
+  hostAlias?: string;
+  port?: number;
+  user?: string;
+  identityFile?: string;
+  proxyJump?: string;
+  defaultCwd?: string;
+  controlMaster?: boolean;
+}
+
+export interface DockerTargetConfig {
+  containerId?: string;
+  containerName?: string;
+  image?: string;
+  user?: string;
+  workdir?: string;
+  composeFile?: string;
+  service?: string;
+}
+
+export interface ExecutionTarget {
+  id: string;
+  workspaceId?: string;
+  nodeId: string;
+  name: string;
+  kind: TargetKind;
+  status: TargetStatus;
+  defaultCwd?: string;
+  ssh?: SSHTargetConfig;
+  docker?: DockerTargetConfig;
+  harnesses: HarnessProbeInfo[];
+  env?: Record<string, string>;
+  lastProbedAt?: string;
+  error?: string;
+  isDefault?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SSHConfigHost {
+  alias: string;
+  hostName: string;
+  user?: string;
+  port?: number;
+  identityFile?: string;
+  proxyJump?: string;
+  sourceFile?: string;
+}
+
+export type DockerContainerState =
+  | "running"
+  | "exited"
+  | "paused"
+  | "created"
+  | "restarting"
+  | "dead"
+  | "removing";
+
+export type DockerAction = "start" | "stop" | "restart";
+
+export interface DockerContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  state: DockerContainerState | string;
+  status: string;
+  workdir?: string;
+  ports?: string[];
+  createdAt?: string;
+  labels?: Record<string, string>;
+}
+
+export interface TargetFileEntry {
+  path: string;
+  name: string;
+  isDir: boolean;
+  size?: number;
+  modifiedAt?: string;
+}
+
+export type SkillScope = "project" | "user" | "system";
+
+export interface SkillEntry {
+  name: string;
+  description: string;
+  scope: SkillScope | string;
+  source: string;
+  path: string;
+  argumentHint?: string;
+}
+
+export interface DirEntry {
+  path: string;
+  name: string;
+  isGitRepo?: boolean;
+  branch?: string;
+  hasChildren?: boolean;
+  modifiedAt?: string;
+}
+
+export interface BranchList {
+  current?: string;
+  defaultBranch?: string;
+  branches: string[];
+  remoteBranches?: string[];
+}
+
+/** One entry of `git worktree list --porcelain` on a target. */
+export interface WorktreeInfo {
+  path: string;
+  head?: string;
+  /** Short branch name (`feat/x`); absent when detached or bare. */
+  branch?: string;
+  detached?: boolean;
+  bare?: boolean;
+  locked?: boolean;
+  lockedReason?: string;
+  prunable?: boolean;
+  /** The primary checkout (first porcelain record). */
+  isMain?: boolean;
+}
+
+/** Worktrees of the repository containing a cwd. `isRepo: false` means a plain folder. */
+export interface WorktreeList {
+  isRepo: boolean;
+  mainWorktree?: string;
+  worktrees: WorktreeInfo[];
+}
+
+/** Where a cwd sits in git: repository, checkout, branch. */
+export interface GitHeadInfo {
+  cwd: string;
+  isRepo: boolean;
+  /** Primary checkout of the repository. */
+  repoRoot?: string;
+  /** Top level of the checkout containing cwd (a linked worktree or the primary). */
+  worktreeRoot?: string;
+  commonDir?: string;
+  gitDir?: string;
+  /** cwd relative to worktreeRoot ("" at the top level). */
+  prefix?: string;
+  /** Empty when detached. */
+  branch?: string;
+  /** Commit sha; empty on an unborn branch. */
+  head?: string;
+  detached?: boolean;
+  /** cwd is inside a linked worktree rather than the primary checkout. */
+  isWorktree?: boolean;
+}
+
+export interface GitStatusSummary {
+  branch?: string;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  dirty: boolean;
+  files: number;
+  staged: number;
+  untracked: number;
+}
+
+/** A thread's effective working directory plus its live git state. */
+export interface ThreadGitInfo {
+  threadId: string;
+  targetId: string;
+  projectId?: string;
+  cwd: string;
+  worktreePath?: string;
+  effectiveCwd: string;
+  /** Persisted thread branch. */
+  branch?: string;
+  head?: GitHeadInfo;
+  status?: GitStatusSummary;
+}
+
+export type ThreadWorktreeMode = "worktree" | "checkout";
+
+export interface ThreadWorktreeResult {
+  thread: Thread;
+  mode: ThreadWorktreeMode;
+  worktree?: WorktreeInfo;
+  head?: GitHeadInfo;
+  /** A new branch or worktree was created. */
+  created?: boolean;
+}
+
+export interface GitHubRepo {
+  id?: string | number;
+  name: string;
+  fullName: string;
+  owner: string;
+  description?: string;
+  defaultBranch?: string;
+  private: boolean;
+  cloneUrl: string;
+  sshUrl?: string;
+  htmlUrl?: string;
+  updatedAt?: string;
+}
+
+export interface GitHubStatus {
+  installed: boolean;
+  authenticated: boolean;
+  username?: string;
+  host?: string;
+  scopes?: string[];
+  error?: string;
+}
+
+export type GitFileStatus =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "untracked"
+  | "conflicted";
+
+export interface GitFileChange {
+  path: string;
+  oldPath?: string;
+  status: GitFileStatus;
+  staged: boolean;
+  additions?: number;
+  deletions?: number;
+}
+
+export interface GitStatusAndDiff {
+  isRepo: boolean;
+  root?: string;
+  branch?: string;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  dirty: boolean;
+  files: GitFileChange[];
+  diffs: DiffFileSummary[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+export interface Project {
+  id: string;
+  /** User-defined sidebar position (lower first); never changes on thread activity. */
+  sortOrder?: number;
+  workspaceId?: string;
+  name: string;
+  slug?: string;
+  description?: string;
+  targetId: string;
+  cwd: string;
+  defaultBranch?: string;
+  defaultHarness?: HarnessId;
+  defaultModelKey?: string;
+  defaultRouteId?: string;
+  setupScript?: string;
+  instructions?: string;
+  color?: string;
+  archived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  authorName: string;
+  authorEmail?: string;
+  authoredAt: string;
+}
+
+export interface ProjectOverview {
+  projectId: string;
+  isGitRepo: boolean;
+  branch?: string;
+  dirty?: boolean;
+  remoteUrl?: string;
+  readmePath?: string;
+  readmeContent?: string;
+  readmeExcerpt?: string;
+  commits: ProjectCommit[];
+  totalCommits?: number;
+  filesCount?: number;
+  error?: string;
+}
+
+export interface ProjectFileContent {
+  path: string;
+  content: string;
+  size: number;
+  truncated?: boolean;
+  binary?: boolean;
+}
+
+/**
+ * Unified permission mode across harnesses.
+ * - bypassPermissions = "Skip permissions" (default): never prompt
+ * - auto: harness-side safe auto-approval
+ * - acceptEdits: auto-approve edits, ask for commands
+ * - default: ask before every tool call
+ */
+export type PermissionMode =
+  | "bypassPermissions"
+  | "auto"
+  | "acceptEdits"
+  | "default";
+
+export const DEFAULT_PERMISSION_MODE: PermissionMode = "bypassPermissions";
+
+export type ThreadStatus =
+  | "idle"
+  | "running"
+  | "awaiting_approval"
+  | "awaiting_question"
+  | "awaiting_plan"
+  | "error"
+  | "archived";
+
+export interface TurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+  contextUsedPercent?: number;
+  contextWindow?: number;
+}
+
+export interface TurnAttachment {
+  id: string;
+  kind: "file" | "image" | "mention" | "skill";
+  name: string;
+  path?: string;
+  mimeType?: string;
+  dataUrl?: string;
+  size?: number;
+}
+
+export interface Thread {
+  id: string;
+  workspaceId?: string;
+  projectId?: string;
+  targetId: string;
+  cwd: string;
+  branch?: string;
+  worktreePath?: string;
+  title: string;
+  harness: HarnessId;
+  modelKey: string;
+  routeId: string;
+  effort: EffortLevel;
+  fastMode?: boolean;
+  planMode?: boolean;
+  permissionMode?: PermissionMode;
+  status: ThreadStatus;
+  harnessSessionId?: string;
+  lastTurnId?: string;
+  lastUsage?: TurnUsage;
+  totalCostUsd?: number;
+  messageCount?: number;
+  pinned?: boolean;
+  archived?: boolean;
+  /** Captain (bot mode) thread that supervises a crew of other threads. */
+  isCaptain?: boolean;
+  /** Set on crew threads: the Captain that recruited this thread. */
+  captainId?: string;
+  captainDescription?: string;
+  captainAvatar?: CaptainAvatar;
+  lastActivityAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TurnStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface TurnRecord {
+  id: string;
+  threadId: string;
+  turnIndex?: number;
+  userMessage: string;
+  attachments?: TurnAttachment[];
+  harness: HarnessId;
+  modelKey: string;
+  routeId: string;
+  effort?: EffortLevel;
+  fastMode?: boolean;
+  planMode?: boolean;
+  permissionMode?: PermissionMode;
+  status: TurnStatus;
+  usage?: TurnUsage;
+  steers?: string[];
+  errorCode?: string;
+  errorMessage?: string;
+  startedAt: string;
+  completedAt?: string;
+  durationMs?: number;
+  /** Live only: number of background tasks the idle main agent is waiting on (turn_waiting). */
+  waitingOnTasks?: number;
+}
+
+export interface ThreadDetail {
+  thread: Thread;
+  turns: TurnRecord[];
+  blocks: ChatBlock[];
+  tasks?: BackgroundTask[];
+  btwEntries?: BtwAnswer[];
+  liveActive?: boolean;
+  activeTurnId?: string;
+  latestSeq: number;
+}

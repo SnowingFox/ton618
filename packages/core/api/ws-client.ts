@@ -1,0 +1,494 @@
+import { z } from "zod";
+import type {
+  WSClientMessage,
+  WSServerMessage,
+  WorkspaceEvent,
+} from "../protocol/events";
+
+export type WSConnectionStatus =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "closed";
+
+const DEFAULT_PING_INTERVAL_MS = 25_000;
+const DEFAULT_INITIAL_RECONNECT_MS = 1_000;
+const DEFAULT_MAX_RECONNECT_MS = 15_000;
+const DEFAULT_JITTER_RATIO = 0.2;
+
+const WS_OPEN = 1;
+
+const wsServerMessageEnvelopeSchema = z.object({
+  type: z.enum([
+    "hello",
+    "replay_start",
+    "event",
+    "replay_end",
+    "pong",
+    "error",
+  ]),
+});
+
+const workspaceEventEnvelopeSchema = z.object({
+  type: z.enum([
+    "thread.created",
+    "thread.updated",
+    "thread.deleted",
+    "target.status",
+    "node.status",
+    "quota.updated",
+    "providers.updated",
+    // Background jobs (harness installs, cloud devboxes) — previously dropped here,
+    // so the jobs indicator never saw live progress.
+    "job.started",
+    "job.progress",
+    "job.completed",
+    "job.failed",
+    "git.changed",
+    "projects.updated",
+  ]),
+});
+
+function normalizeWsBaseUrl(wsBaseUrl: string): string {
+  const trimmed = wsBaseUrl.replace(/\/+$/, "");
+  if (trimmed.startsWith("http://")) {
+    return `ws://${trimmed.slice("http://".length)}`;
+  }
+  if (trimmed.startsWith("https://")) {
+    return `wss://${trimmed.slice("https://".length)}`;
+  }
+  return trimmed;
+}
+
+export function computeBackoffDelayMs(
+  attempt: number,
+  initialMs = DEFAULT_INITIAL_RECONNECT_MS,
+  maxMs = DEFAULT_MAX_RECONNECT_MS,
+  jitterRatio = DEFAULT_JITTER_RATIO,
+  randomFn: () => number = Math.random,
+): number {
+  const exponent = Math.max(0, attempt);
+  const base = Math.min(maxMs, initialMs * Math.pow(2, exponent));
+  const jitter = base * jitterRatio * (randomFn() * 2 - 1);
+  return Math.max(100, Math.round(base + jitter));
+}
+
+export interface ThreadWSClientOptions {
+  wsBaseUrl: string;
+  threadId: string;
+  initialAfterSeq?: number;
+  getAfterSeq?: () => number;
+  pingIntervalMs?: number;
+  initialReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  jitterRatio?: number;
+  WebSocketImpl?: typeof WebSocket;
+}
+
+export class ThreadWSClient {
+  readonly wsBaseUrl: string;
+  readonly threadId: string;
+
+  private readonly getAfterSeq?: () => number;
+  private readonly pingIntervalMs: number;
+  private readonly initialReconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+  private readonly jitterRatio: number;
+  private readonly WebSocketCtor: typeof WebSocket;
+
+  private socket: WebSocket | null = null;
+  private status: WSConnectionStatus = "idle";
+  private lastSeq: number;
+  private reconnectAttempt = 0;
+  private manuallyClosed = false;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly messageListeners = new Set<(msg: WSServerMessage) => void>();
+  private readonly statusListeners = new Set<
+    (status: WSConnectionStatus) => void
+  >();
+
+  constructor(options: ThreadWSClientOptions) {
+    this.wsBaseUrl = normalizeWsBaseUrl(options.wsBaseUrl);
+    this.threadId = options.threadId;
+    this.lastSeq = Math.max(0, options.initialAfterSeq ?? 0);
+    this.getAfterSeq = options.getAfterSeq;
+    this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    this.initialReconnectDelayMs =
+      options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
+    this.maxReconnectDelayMs =
+      options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_MS;
+    this.jitterRatio = options.jitterRatio ?? DEFAULT_JITTER_RATIO;
+    this.WebSocketCtor = options.WebSocketImpl ?? globalThis.WebSocket;
+  }
+
+  getStatus(): WSConnectionStatus {
+    return this.status;
+  }
+
+  getLastSeq(): number {
+    return Math.max(this.lastSeq, this.getAfterSeq?.() ?? 0);
+  }
+
+  setLastSeq(seq: number): void {
+    if (Number.isFinite(seq) && seq > this.lastSeq) {
+      this.lastSeq = seq;
+    }
+  }
+
+  onMessage(listener: (msg: WSServerMessage) => void): () => void {
+    this.messageListeners.add(listener);
+    return () => {
+      this.messageListeners.delete(listener);
+    };
+  }
+
+  onStatusChange(listener: (status: WSConnectionStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  connect(): void {
+    this.manuallyClosed = false;
+    this.clearReconnectTimer();
+    this.teardownSocket();
+
+    const afterSeq = this.getLastSeq();
+    const url = `${this.wsBaseUrl}/ws/threads/${encodeURIComponent(this.threadId)}?after_seq=${afterSeq}`;
+
+    this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
+
+    const ws = new this.WebSocketCtor(url);
+    this.socket = ws;
+
+    ws.onopen = () => {
+      if (this.socket !== ws) return;
+      this.reconnectAttempt = 0;
+      this.setStatus("connected");
+      this.startPingTimer();
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      if (this.socket !== ws) return;
+      if (typeof event.data !== "string") return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const envelope = wsServerMessageEnvelopeSchema.safeParse(parsed);
+      if (!envelope.success) {
+        return;
+      }
+      const msg = parsed as WSServerMessage;
+      if (msg.type === "event" && typeof msg.seq === "number") {
+        this.setLastSeq(msg.seq);
+      }
+      for (const listener of this.messageListeners) {
+        listener(msg);
+      }
+    };
+
+    ws.onerror = () => {
+      // Close event handles teardown and reconnect scheduling.
+    };
+
+    ws.onclose = () => {
+      if (this.socket !== ws) return;
+      this.stopPingTimer();
+      this.socket = null;
+      if (this.manuallyClosed) {
+        this.setStatus("closed");
+        return;
+      }
+      this.scheduleReconnect();
+    };
+  }
+
+  send(msg: WSClientMessage): boolean {
+    if (!this.socket || this.socket.readyState !== WS_OPEN) {
+      return false;
+    }
+    this.socket.send(JSON.stringify(msg));
+    return true;
+  }
+
+  close(): void {
+    this.manuallyClosed = true;
+    this.clearReconnectTimer();
+    this.stopPingTimer();
+    this.teardownSocket();
+    this.setStatus("closed");
+  }
+
+  private setStatus(next: WSConnectionStatus): void {
+    if (this.status === next) return;
+    this.status = next;
+    for (const listener of this.statusListeners) {
+      listener(next);
+    }
+  }
+
+  private startPingTimer(): void {
+    this.stopPingTimer();
+    this.pingTimer = setInterval(() => {
+      this.send({ type: "ping", ts: new Date().toISOString() });
+    }, this.pingIntervalMs);
+  }
+
+  private stopPingTimer(): void {
+    if (this.pingTimer !== null) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private teardownSocket(): void {
+    const existing = this.socket;
+    if (!existing) return;
+    this.socket = null;
+    existing.onopen = null;
+    existing.onmessage = null;
+    existing.onerror = null;
+    existing.onclose = null;
+    closeSocketQuietly(existing);
+  }
+
+  private scheduleReconnect(): void {
+    this.clearReconnectTimer();
+    const delay = computeBackoffDelayMs(
+      this.reconnectAttempt,
+      this.initialReconnectDelayMs,
+      this.maxReconnectDelayMs,
+      this.jitterRatio,
+    );
+    this.reconnectAttempt += 1;
+    this.setStatus("reconnecting");
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.manuallyClosed) {
+        this.connect();
+      }
+    }, delay);
+  }
+}
+
+export interface WorkspaceWSClientOptions {
+  wsBaseUrl: string;
+  pingIntervalMs?: number;
+  initialReconnectDelayMs?: number;
+  maxReconnectDelayMs?: number;
+  jitterRatio?: number;
+  WebSocketImpl?: typeof WebSocket;
+}
+
+export class WorkspaceWSClient {
+  readonly wsBaseUrl: string;
+
+  private readonly pingIntervalMs: number;
+  private readonly initialReconnectDelayMs: number;
+  private readonly maxReconnectDelayMs: number;
+  private readonly jitterRatio: number;
+  private readonly WebSocketCtor: typeof WebSocket;
+
+  private socket: WebSocket | null = null;
+  private status: WSConnectionStatus = "idle";
+  private reconnectAttempt = 0;
+  private manuallyClosed = false;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly eventListeners = new Set<(event: WorkspaceEvent) => void>();
+  private readonly statusListeners = new Set<
+    (status: WSConnectionStatus) => void
+  >();
+
+  constructor(options: WorkspaceWSClientOptions) {
+    this.wsBaseUrl = normalizeWsBaseUrl(options.wsBaseUrl);
+    this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    this.initialReconnectDelayMs =
+      options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
+    this.maxReconnectDelayMs =
+      options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_MS;
+    this.jitterRatio = options.jitterRatio ?? DEFAULT_JITTER_RATIO;
+    this.WebSocketCtor = options.WebSocketImpl ?? globalThis.WebSocket;
+  }
+
+  getStatus(): WSConnectionStatus {
+    return this.status;
+  }
+
+  onEvent(listener: (event: WorkspaceEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
+  onStatusChange(listener: (status: WSConnectionStatus) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  connect(): void {
+    this.manuallyClosed = false;
+    this.clearReconnectTimer();
+    this.teardownSocket();
+
+    const url = `${this.wsBaseUrl}/ws/events`;
+    this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
+
+    const ws = new this.WebSocketCtor(url);
+    this.socket = ws;
+
+    ws.onopen = () => {
+      if (this.socket !== ws) return;
+      this.reconnectAttempt = 0;
+      this.setStatus("connected");
+      this.startPingTimer();
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      if (this.socket !== ws) return;
+      if (typeof event.data !== "string") return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const envelope = workspaceEventEnvelopeSchema.safeParse(parsed);
+      if (!envelope.success) {
+        return;
+      }
+      const workspaceEvent = parsed as WorkspaceEvent;
+      for (const listener of this.eventListeners) {
+        listener(workspaceEvent);
+      }
+    };
+
+    ws.onerror = () => {
+      // Reconnect handled by onclose.
+    };
+
+    ws.onclose = () => {
+      if (this.socket !== ws) return;
+      this.stopPingTimer();
+      this.socket = null;
+      if (this.manuallyClosed) {
+        this.setStatus("closed");
+        return;
+      }
+      this.scheduleReconnect();
+    };
+  }
+
+  close(): void {
+    this.manuallyClosed = true;
+    this.clearReconnectTimer();
+    this.stopPingTimer();
+    this.teardownSocket();
+    this.setStatus("closed");
+  }
+
+  private setStatus(next: WSConnectionStatus): void {
+    if (this.status === next) return;
+    this.status = next;
+    for (const listener of this.statusListeners) {
+      listener(next);
+    }
+  }
+
+  private startPingTimer(): void {
+    this.stopPingTimer();
+    this.pingTimer = setInterval(() => {
+      if (this.socket && this.socket.readyState === WS_OPEN) {
+        this.socket.send(
+          JSON.stringify({ type: "ping", ts: new Date().toISOString() }),
+        );
+      }
+    }, this.pingIntervalMs);
+  }
+
+  private stopPingTimer(): void {
+    if (this.pingTimer !== null) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private teardownSocket(): void {
+    const existing = this.socket;
+    if (!existing) return;
+    this.socket = null;
+    existing.onopen = null;
+    existing.onmessage = null;
+    existing.onerror = null;
+    existing.onclose = null;
+    closeSocketQuietly(existing);
+  }
+
+  private scheduleReconnect(): void {
+    this.clearReconnectTimer();
+    const delay = computeBackoffDelayMs(
+      this.reconnectAttempt,
+      this.initialReconnectDelayMs,
+      this.maxReconnectDelayMs,
+      this.jitterRatio,
+    );
+    this.reconnectAttempt += 1;
+    this.setStatus("reconnecting");
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.manuallyClosed) {
+        this.connect();
+      }
+    }, delay);
+  }
+}
+
+/**
+ * Close a socket without tripping the browser's "WebSocket is closed before the
+ * connection is established" warning: React StrictMode mounts → unmounts →
+ * remounts effects in dev, which used to close the /ws/events socket while it
+ * was still CONNECTING. Defer that close until the handshake finishes.
+ */
+function closeSocketQuietly(socket: WebSocket): void {
+  try {
+    if (socket.readyState === 0 /* CONNECTING */) {
+      socket.onopen = () => {
+        try {
+          socket.close();
+        } catch {
+          // ignore
+        }
+      };
+      socket.onerror = () => {};
+      return;
+    }
+    socket.close();
+  } catch {
+    // Ignore close errors on already-closed sockets.
+  }
+}

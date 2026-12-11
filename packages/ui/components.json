@@ -1,0 +1,20 @@
+{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "base-nova",
+  "rsc": false,
+  "tsx": true,
+  "tailwind": {
+    "config": "",
+    "css": "styles/shadcn-bridge.css",
+    "baseColor": "zinc",
+    "cssVariables": true,
+    "prefix": ""
+  },
+  "iconLibrary": "lucide",
+  "aliases": {
+    "components": "@ton618/ui/components",
+    "ui": "@ton618/ui/components/ui",
+    "lib": "@ton618/ui/lib",
+    "utils": "@ton618/ui/lib/utils"
+  }
+}

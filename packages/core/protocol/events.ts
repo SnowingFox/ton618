@@ -1,0 +1,482 @@
+import type { BackgroundJob } from "./fleet";
+import type {
+  ApprovalDecision,
+  ApprovalStatus,
+  BackgroundTask,
+  BackgroundTaskKind,
+  BackgroundTaskStatus,
+  BackgroundTaskStep,
+  DiffFileSummary,
+  EffortLevel,
+  HarnessId,
+  PlanDecision,
+  PlanStatus,
+  QuestionAnswers,
+  QuestionItem,
+  QuestionStatus,
+  ToolCallDiff,
+  ToolCallStatus,
+  ToolCategory,
+} from "./blocks";
+import type { QuotaStatus, QuotaWindow } from "./models";
+import type {
+  ExecutionTarget,
+  GitHeadInfo,
+  NodeInfo,
+  NodeStatus,
+  TargetStatus,
+  Thread,
+  TurnAttachment,
+  TurnUsage,
+} from "./targets";
+
+export interface TurnStartedEvent {
+  type: "turn_started";
+  turnId: string;
+  harness?: HarnessId;
+  modelKey?: string;
+  routeId?: string;
+  effort?: EffortLevel;
+  fastMode?: boolean;
+  planMode?: boolean;
+  userMessage?: string;
+  startedAt?: string;
+}
+
+export interface TextDeltaEvent {
+  type: "text_delta";
+  turnId: string;
+  blockId?: string;
+  delta: string;
+}
+
+export interface ThinkingDeltaEvent {
+  type: "thinking_delta";
+  turnId: string;
+  blockId?: string;
+  delta: string;
+  title?: string;
+}
+
+export interface ThinkingDoneEvent {
+  type: "thinking_done";
+  turnId: string;
+  blockId?: string;
+  durationMs?: number;
+  title?: string;
+}
+
+export interface ToolCallStartedEvent {
+  type: "tool_call_started";
+  turnId: string;
+  blockId?: string;
+  callId: string;
+  toolName: string;
+  category?: ToolCategory;
+  input: Record<string, unknown>;
+  startedAt?: string;
+}
+
+export interface ToolCallDeltaEvent {
+  type: "tool_call_delta";
+  turnId: string;
+  blockId?: string;
+  callId: string;
+  inputDelta?: string;
+  outputDelta?: string;
+  input?: Record<string, unknown>;
+  status?: ToolCallStatus;
+}
+
+export interface ToolCallCompletedEvent {
+  type: "tool_call_completed";
+  turnId: string;
+  blockId?: string;
+  callId: string;
+  status?: Exclude<ToolCallStatus, "running">;
+  output?: unknown;
+  error?: string;
+  completedAt?: string;
+  diff?: ToolCallDiff;
+}
+
+export interface DiffSnapshotEvent {
+  type: "diff_snapshot";
+  turnId: string;
+  blockId?: string;
+  files: DiffFileSummary[];
+  totalAdditions: number;
+  totalDeletions: number;
+}
+
+export interface PlanProposedEvent {
+  type: "plan_proposed";
+  turnId: string;
+  blockId?: string;
+  planId: string;
+  title?: string;
+  overview?: string;
+  markdown: string;
+}
+
+export interface PlanDecidedEvent {
+  type: "plan_decided";
+  turnId?: string;
+  blockId?: string;
+  planId: string;
+  status: Exclude<PlanStatus, "proposed">;
+  markdown?: string;
+  feedback?: string;
+}
+
+export interface ApprovalRequestedEvent {
+  type: "approval_requested";
+  turnId: string;
+  blockId?: string;
+  approvalId: string;
+  callId?: string;
+  toolName: string;
+  reason?: string;
+  input: Record<string, unknown>;
+}
+
+export interface ApprovalResolvedEvent {
+  type: "approval_resolved";
+  turnId?: string;
+  blockId?: string;
+  approvalId: string;
+  callId?: string;
+  status: Exclude<ApprovalStatus, "pending">;
+  decision?: ApprovalDecision;
+}
+
+export interface QuestionRequestedEvent {
+  type: "question_requested";
+  turnId: string;
+  blockId?: string;
+  questionId: string;
+  questions: QuestionItem[];
+}
+
+export interface QuestionAnsweredEvent {
+  type: "question_answered";
+  turnId?: string;
+  blockId?: string;
+  questionId: string;
+  status?: Exclude<QuestionStatus, "pending">;
+  answers?: QuestionAnswers;
+}
+
+export interface RateLimitUpdatedEvent {
+  type: "rate_limit_updated";
+  turnId?: string;
+  provider?: string;
+  targetId?: string;
+  quota?: QuotaStatus;
+  windows?: QuotaWindow[];
+  retryAfterMs?: number;
+  message?: string;
+}
+
+export interface TurnUsageEvent {
+  type: "turn_usage";
+  turnId: string;
+  usage?: TurnUsage;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+  contextUsedPercent?: number;
+  contextWindow?: number;
+}
+
+/**
+ * The main agent is idle and only waiting on `waitingOn` background tasks (subagents/shells)
+ * to report back. Reducers mirror it onto `TurnRecord.waitingOnTasks`; it is cleared by the
+ * next main-agent stream event, by turn completion, or by `waitingOn: 0`.
+ */
+export interface TurnWaitingEvent {
+  type: "turn_waiting";
+  turnId: string;
+  waitingOn?: number;
+}
+
+export interface TurnCompletedEvent {
+  type: "turn_completed";
+  turnId: string;
+  completedAt?: string;
+  durationMs?: number;
+  usage?: TurnUsage;
+  stopReason?: string;
+}
+
+export interface TurnFailedEvent {
+  type: "turn_failed";
+  turnId: string;
+  code?: string;
+  message: string;
+  completedAt?: string;
+}
+
+export interface TurnCancelledEvent {
+  type: "turn_cancelled";
+  turnId: string;
+  reason?: string;
+  completedAt?: string;
+}
+
+export interface TurnSteeredEvent {
+  type: "turn_steered";
+  turnId: string;
+  text: string;
+  steerText?: string;
+  /** Id returned by POST /steer; lets the client match its queued row. */
+  steerId?: string;
+  /** All steer IDs coalesced into this combined message (when multiple were queued). */
+  mergedSteerIds?: string[];
+  attachments?: TurnAttachment[];
+  ts?: string;
+}
+
+/** A queued steer message was withdrawn before the harness consumed it. */
+export interface SteerCancelledEvent {
+  type: "steer_cancelled";
+  turnId: string;
+  steerId: string;
+  ts?: string;
+}
+
+/** Conversation was rewound to just before `turnId`; later turns are gone. */
+export interface ThreadRewoundEvent {
+  type: "thread_rewound";
+  turnId: string;
+  removedTurnIds: string[];
+  filesRestored: boolean;
+  ts?: string;
+}
+
+export interface TaskStartedEvent {
+  type: "task_started";
+  turnId: string;
+  blockId?: string;
+  taskId: string;
+  kind?: BackgroundTaskKind;
+  title: string;
+  role?: string;
+  model?: string;
+  command?: string;
+  cwd?: string;
+  liveActivity?: string;
+  startedAt?: string;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
+}
+
+export interface TaskUpdatedEvent {
+  type: "task_updated";
+  turnId: string;
+  blockId?: string;
+  taskId: string;
+  status?: BackgroundTaskStatus;
+  title?: string;
+  role?: string;
+  model?: string;
+  liveActivity?: string;
+  outputDelta?: string;
+  output?: string;
+  step?: BackgroundTaskStep;
+  steps?: BackgroundTaskStep[];
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
+}
+
+export interface TaskCompletedEvent {
+  type: "task_completed";
+  turnId: string;
+  blockId?: string;
+  taskId: string;
+  status?: Exclude<BackgroundTaskStatus, "running" | "waiting">;
+  liveActivity?: string;
+  output?: string;
+  error?: string;
+  exitCode?: number;
+  completedAt?: string;
+  durationMs?: number;
+  /** Server-side task snapshot (metadata such as usage, agentId, prompt; steps omitted). */
+  task?: Partial<BackgroundTask> & { id?: string };
+}
+
+export type StreamEvent =
+  | TurnStartedEvent
+  | TextDeltaEvent
+  | ThinkingDeltaEvent
+  | ThinkingDoneEvent
+  | ToolCallStartedEvent
+  | ToolCallDeltaEvent
+  | ToolCallCompletedEvent
+  | DiffSnapshotEvent
+  | PlanProposedEvent
+  | PlanDecidedEvent
+  | ApprovalRequestedEvent
+  | ApprovalResolvedEvent
+  | QuestionRequestedEvent
+  | QuestionAnsweredEvent
+  | RateLimitUpdatedEvent
+  | TurnUsageEvent
+  | TurnWaitingEvent
+  | TurnCompletedEvent
+  | TurnFailedEvent
+  | TurnCancelledEvent
+  | TurnSteeredEvent
+  | SteerCancelledEvent
+  | ThreadRewoundEvent
+  | TaskStartedEvent
+  | TaskUpdatedEvent
+  | TaskCompletedEvent;
+
+export type StreamEventType = StreamEvent["type"];
+
+export type WSServerMessage =
+  | {
+      type: "hello";
+      threadId: string;
+      latestSeq: number;
+      serverTime?: string;
+    }
+  | {
+      type: "replay_start";
+      threadId: string;
+      fromSeq: number;
+      toSeq: number;
+    }
+  | {
+      type: "event";
+      threadId: string;
+      seq: number;
+      ts: string;
+      event: StreamEvent;
+    }
+  | {
+      type: "replay_end";
+      threadId: string;
+      latestSeq: number;
+    }
+  | {
+      type: "pong";
+      ts?: string;
+    }
+  | {
+      type: "error";
+      code: string;
+      message: string;
+    };
+
+export type WSClientMessage =
+  | {
+      type: "subscribe";
+      threadId: string;
+      afterSeq?: number;
+    }
+  | {
+      type: "turn.cancel";
+      threadId?: string;
+      turnId?: string;
+    }
+  | {
+      type: "turn.steer";
+      threadId?: string;
+      turnId?: string;
+      text: string;
+    }
+  | {
+      type: "approval.decide";
+      approvalId: string;
+      decision: ApprovalDecision;
+    }
+  | {
+      type: "question.answer";
+      questionId: string;
+      answers?: QuestionAnswers;
+      skipped?: boolean;
+    }
+  | {
+      type: "plan.decide";
+      planId: string;
+      decision: PlanDecision;
+      markdown?: string;
+      feedback?: string;
+    }
+  | {
+      type: "ping";
+      ts?: string;
+    };
+
+export type WorkspaceEvent =
+  | {
+      type: "thread.created";
+      thread: Thread;
+      ts?: string;
+    }
+  | {
+      type: "thread.updated";
+      threadId: string;
+      thread?: Partial<Thread>;
+      ts?: string;
+    }
+  | {
+      type: "thread.deleted";
+      threadId: string;
+      ts?: string;
+    }
+  | {
+      type: "target.status";
+      targetId: string;
+      status: TargetStatus;
+      target?: Partial<ExecutionTarget>;
+      ts?: string;
+    }
+  | {
+      type: "node.status";
+      nodeId: string;
+      status: NodeStatus;
+      node?: Partial<NodeInfo>;
+      ts?: string;
+    }
+  | {
+      type: "quota.updated";
+      targetId?: string;
+      provider?: string;
+      quota?: QuotaStatus;
+      ts?: string;
+    }
+  | {
+      type: "providers.updated";
+      providerId?: string;
+      ts?: string;
+    }
+  | {
+      type: "job.started" | "job.progress" | "job.completed" | "job.failed";
+      job: BackgroundJob;
+      targetId?: string;
+      ts?: string;
+    }
+  | {
+      /** A watched checkout moved: branch switch, commit, worktree added/removed. */
+      type: "git.changed";
+      targetId: string;
+      cwd: string;
+      head?: GitHeadInfo;
+      /** Threads whose effective cwd is this checkout. */
+      threadIds?: string[];
+      ts?: string;
+    }
+  | {
+      /** Project list or order changed (create, rename, reorder). */
+      type: "projects.updated";
+      ts?: string;
+    };
+
+export type WorkspaceEventType = WorkspaceEvent["type"];

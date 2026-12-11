@@ -1,0 +1,987 @@
+import assert from "node:assert/strict";
+import { beforeEach, describe, it } from "node:test";
+import type {
+  ApprovalBlock,
+  DiffBlock,
+  ErrorBlock,
+  PlanBlock,
+  QuestionBlock,
+  TaskBlock,
+  TextBlock,
+  ThinkingBlock,
+  ToolCallBlock,
+} from "../protocol/blocks";
+import type { ThreadDetail } from "../protocol/targets";
+import {
+  getOrderedBlocks,
+  getOrderedTurns,
+  getRunningThreadTasks,
+  getThreadTasks,
+  useThreadStreamStore,
+} from "./thread-stream-store";
+
+const THREAD_ID = "thr_01";
+const TURN_ID = "turn_01";
+
+function makeBaseDetail(overrides: Partial<ThreadDetail> = {}): ThreadDetail {
+  return {
+    thread: {
+      id: THREAD_ID,
+      targetId: "tgt_local",
+      cwd: "/tmp/repo",
+      title: "Test Thread",
+      harness: "claude-code",
+      modelKey: "claude-sonnet-4-6",
+      routeId: "subscription:claude",
+      effort: "high",
+      status: "idle",
+      lastActivityAt: "2026-12-09T10:00:00.000Z",
+      createdAt: "2026-12-09T10:00:00.000Z",
+      updatedAt: "2026-12-09T10:00:00.000Z",
+    },
+    turns: [],
+    blocks: [],
+    latestSeq: 0,
+    ...overrides,
+  };
+}
+
+describe("useThreadStreamStore", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+  });
+
+  it("hydrates persisted blocks sorted by seq and restores pending state", () => {
+    const detail = makeBaseDetail({
+      latestSeq: 12,
+      thread: {
+        ...makeBaseDetail().thread,
+        status: "awaiting_approval",
+      },
+      turns: [
+        {
+          id: TURN_ID,
+          threadId: THREAD_ID,
+          userMessage: "Run tests",
+          harness: "claude-code",
+          modelKey: "claude-sonnet-4-6",
+          routeId: "subscription:claude",
+          status: "running",
+          startedAt: "2026-12-09T10:00:01.000Z",
+        },
+      ],
+      blocks: [
+        {
+          id: "blk_approval",
+          turnId: TURN_ID,
+          seq: 10,
+          kind: "approval",
+          approvalId: "apr_1",
+          callId: "call_1",
+          toolName: "Bash",
+          reason: "Run test suite",
+          input: { command: "bun test" },
+          status: "pending",
+        },
+        {
+          id: "blk_text",
+          turnId: TURN_ID,
+          seq: 3,
+          kind: "text",
+          content: "Running tests now.",
+          streaming: false,
+        },
+      ],
+    });
+
+    useThreadStreamStore.getState().hydrate(THREAD_ID, detail);
+    const state = useThreadStreamStore.getState().threads[THREAD_ID];
+
+    assert.ok(state);
+    assert.equal(state.lastAppliedSeq, 12);
+    assert.equal(state.activeTurnId, TURN_ID);
+    assert.equal(state.status, "awaiting_approval");
+    assert.deepEqual(state.blockOrder, ["blk_text", "blk_approval"]);
+    assert.ok(state.pendingApprovals.apr_1);
+    assert.equal(getOrderedBlocks(state).length, 2);
+    assert.equal(getOrderedTurns(state).length, 1);
+  });
+
+  it("enforces strict seq deduplication and idempotency", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+      harness: "claude-code",
+      modelKey: "claude-sonnet-4-6",
+      routeId: "subscription:claude",
+      userMessage: "Hello",
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: "Hello",
+    });
+
+    const snapshotBeforeDup = useThreadStreamStore.getState().threads[THREAD_ID];
+
+    // Replaying equal and older sequences must be ignored completely.
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: "Hello",
+    });
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: "SHOULD_NOT_APPLY",
+    });
+
+    const snapshotAfterDup = useThreadStreamStore.getState().threads[THREAD_ID];
+    assert.equal(snapshotAfterDup, snapshotBeforeDup);
+
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: " world!",
+    });
+
+    const finalState = useThreadStreamStore.getState().threads[THREAD_ID];
+    assert.ok(finalState);
+    assert.equal(finalState.lastAppliedSeq, 3);
+    assert.equal(finalState.blockOrder.length, 1);
+    const textBlock = finalState.blocksById[
+      finalState.blockOrder[0]!
+    ] as TextBlock;
+    assert.equal(textBlock.content, "Hello world!");
+  });
+
+  it("coalesces thinking deltas, records thinking_done metadata, and splits text around tool calls", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "thinking_delta",
+      turnId: TURN_ID,
+      delta: "First check ",
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "thinking_delta",
+      turnId: TURN_ID,
+      delta: "the config.",
+    });
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.500Z", {
+      type: "thinking_done",
+      turnId: TURN_ID,
+      durationMs: 2500,
+      title: "Inspecting configuration",
+    });
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:04.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: "Let me read package.json.",
+    });
+    store.applyEvent(THREAD_ID, 6, "2026-12-09T10:00:05.000Z", {
+      type: "tool_call_started",
+      turnId: TURN_ID,
+      callId: "call_read_1",
+      toolName: "Read",
+      input: { file_path: "/tmp/repo/package.json" },
+    });
+    store.applyEvent(THREAD_ID, 7, "2026-12-09T10:00:06.000Z", {
+      type: "tool_call_completed",
+      turnId: TURN_ID,
+      callId: "call_read_1",
+      output: '{"name":"demo"}',
+    });
+    store.applyEvent(THREAD_ID, 8, "2026-12-09T10:00:07.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      delta: "Done reading.",
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID];
+    assert.ok(state);
+    const blocks = getOrderedBlocks(state);
+    assert.equal(blocks.length, 4);
+
+    const thinking = blocks[0] as ThinkingBlock;
+    assert.equal(thinking.kind, "thinking");
+    assert.equal(thinking.content, "First check the config.");
+    assert.equal(thinking.streaming, false);
+    assert.equal(thinking.durationMs, 2500);
+    assert.equal(thinking.title, "Inspecting configuration");
+
+    const firstText = blocks[1] as TextBlock;
+    assert.equal(firstText.kind, "text");
+    assert.equal(firstText.content, "Let me read package.json.");
+    assert.equal(firstText.streaming, false);
+
+    const tool = blocks[2] as ToolCallBlock;
+    assert.equal(tool.kind, "tool_call");
+    assert.equal(tool.category, "read");
+    assert.equal(tool.status, "completed");
+    assert.equal(tool.output, '{"name":"demo"}');
+
+    const secondText = blocks[3] as TextBlock;
+    assert.equal(secondText.kind, "text");
+    assert.equal(secondText.content, "Done reading.");
+    assert.equal(secondText.streaming, true);
+  });
+
+  it("patches tool calls across started, delta, and completed events", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "tool_call_started",
+      turnId: TURN_ID,
+      callId: "call_sh_1",
+      toolName: "Bash",
+      category: "shell",
+      input: { command: "bun test" },
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "tool_call_delta",
+      turnId: TURN_ID,
+      callId: "call_sh_1",
+      outputDelta: "Running 1/2\n",
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "tool_call_delta",
+      turnId: TURN_ID,
+      callId: "call_sh_1",
+      outputDelta: "Running 2/2\n",
+    });
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "tool_call_completed",
+      turnId: TURN_ID,
+      callId: "call_sh_1",
+      status: "completed",
+      diff: {
+        path: "src/index.ts",
+        status: "modified",
+        additions: 3,
+        deletions: 1,
+        patch: "@@ -1 +1,3 @@",
+      },
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID];
+    assert.ok(state);
+    const tool = getOrderedBlocks(state)[0] as ToolCallBlock;
+    assert.equal(tool.status, "completed");
+    assert.equal(tool.output, "Running 1/2\nRunning 2/2\n");
+    assert.equal(tool.completedAt, "2026-12-09T10:00:03.000Z");
+    assert.ok(tool.diff);
+  });
+
+  it("handles plan mode proposal, superseding, and decision lifecycle", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+      planMode: true,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "plan_proposed",
+      turnId: TURN_ID,
+      planId: "plan_v1",
+      title: "Initial Plan",
+      markdown: "1. Do A",
+    });
+
+    let state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "awaiting_plan");
+    assert.equal(state.pendingPlan?.planId, "plan_v1");
+
+    // Proposing a newer plan supersedes the earlier proposed plan.
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "plan_proposed",
+      turnId: TURN_ID,
+      planId: "plan_v2",
+      title: "Revised Plan",
+      markdown: "1. Do A\n2. Do B",
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const planV1 = state.blocksById[state.planBlockIdByPlanId.plan_v1!] as PlanBlock;
+    assert.equal(planV1.status, "superseded");
+    assert.equal(state.pendingPlan?.planId, "plan_v2");
+
+    // Approving with edited markdown clears pendingPlan and updates block.
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "plan_decided",
+      turnId: TURN_ID,
+      planId: "plan_v2",
+      status: "edited_and_approved",
+      markdown: "1. Do A\n2. Do B\n3. Add tests",
+      feedback: "Include unit tests",
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const planV2 = state.blocksById[state.planBlockIdByPlanId.plan_v2!] as PlanBlock;
+    assert.equal(planV2.status, "edited_and_approved");
+    assert.equal(planV2.markdown, "1. Do A\n2. Do B\n3. Add tests");
+    assert.equal(planV2.feedback, "Include unit tests");
+    assert.equal(state.pendingPlan, null);
+    assert.equal(state.status, "running");
+  });
+
+  it("handles approval denial propagating to linked running tool call and question answers", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "tool_call_started",
+      turnId: TURN_ID,
+      callId: "call_rm",
+      toolName: "Bash",
+      input: { command: "rm -rf dist" },
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "approval_requested",
+      turnId: TURN_ID,
+      approvalId: "apr_rm",
+      callId: "call_rm",
+      toolName: "Bash",
+      reason: "Destructive command",
+      input: { command: "rm -rf dist" },
+    });
+
+    let state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "awaiting_approval");
+    assert.ok(state.pendingApprovals.apr_rm);
+
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "approval_resolved",
+      turnId: TURN_ID,
+      approvalId: "apr_rm",
+      callId: "call_rm",
+      status: "denied",
+      decision: "deny",
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(Object.keys(state.pendingApprovals).length, 0);
+    const approval = state.blocksById[
+      state.approvalBlockIdByApprovalId.apr_rm!
+    ] as ApprovalBlock;
+    assert.equal(approval.status, "denied");
+    const tool = state.blocksById[
+      state.toolCallBlockIdByCallId.call_rm!
+    ] as ToolCallBlock;
+    assert.equal(tool.status, "denied");
+
+    // Question flow
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:04.000Z", {
+      type: "question_requested",
+      turnId: TURN_ID,
+      questionId: "q_1",
+      questions: [
+        {
+          id: "db",
+          prompt: "Which database?",
+          options: [{ label: "PostgreSQL" }, { label: "SQLite" }],
+        },
+      ],
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "awaiting_question");
+    assert.ok(state.pendingQuestions.q_1);
+
+    store.applyEvent(THREAD_ID, 6, "2026-12-09T10:00:05.000Z", {
+      type: "question_answered",
+      turnId: TURN_ID,
+      questionId: "q_1",
+      status: "answered",
+      answers: { db: "PostgreSQL" },
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(Object.keys(state.pendingQuestions).length, 0);
+    const qBlock = state.blocksById[
+      state.questionBlockIdByQuestionId.q_1!
+    ] as QuestionBlock;
+    assert.equal(qBlock.status, "answered");
+    assert.deepEqual(qBlock.answers, { db: "PostgreSQL" });
+    assert.equal(state.status, "running");
+  });
+
+  it("handles diff_snapshot, turn_usage, turn_completed, turn_failed, and turn_cancelled", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: "turn_a",
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "diff_snapshot",
+      turnId: "turn_a",
+      files: [
+        {
+          path: "README.md",
+          status: "modified",
+          additions: 5,
+          deletions: 2,
+          patch: "+hello",
+        },
+      ],
+      totalAdditions: 5,
+      totalDeletions: 2,
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "turn_usage",
+      turnId: "turn_a",
+      inputTokens: 1200,
+      outputTokens: 350,
+      costUsd: 0.012,
+    });
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "turn_completed",
+      turnId: "turn_a",
+    });
+
+    let state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "idle");
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.lastUsage?.inputTokens, 1200);
+    assert.equal(state.lastUsage?.outputTokens, 350);
+    const diffBlock = getOrderedBlocks(state)[0] as DiffBlock;
+    assert.equal(diffBlock.kind, "diff");
+    assert.equal(diffBlock.totalAdditions, 5);
+
+    // Failed turn adds ErrorBlock
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:01:00.000Z", {
+      type: "turn_started",
+      turnId: "turn_b",
+    });
+    store.applyEvent(THREAD_ID, 6, "2026-12-09T10:01:02.000Z", {
+      type: "turn_failed",
+      turnId: "turn_b",
+      code: "rate_limited",
+      message: "Too many requests",
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "error");
+    assert.equal(state.turnsById.turn_b?.status, "failed");
+    const errBlock = getOrderedBlocks(state).at(-1) as ErrorBlock;
+    assert.equal(errBlock.kind, "error");
+    assert.equal(errBlock.code, "rate_limited");
+
+    // Cancelled turn marks running tool calls cancelled and expires pending approvals
+    store.applyEvent(THREAD_ID, 7, "2026-12-09T10:02:00.000Z", {
+      type: "turn_started",
+      turnId: "turn_c",
+    });
+    store.applyEvent(THREAD_ID, 8, "2026-12-09T10:02:01.000Z", {
+      type: "tool_call_started",
+      turnId: "turn_c",
+      callId: "call_c",
+      toolName: "Bash",
+      input: { command: "sleep 60" },
+    });
+    store.applyEvent(THREAD_ID, 9, "2026-12-09T10:02:02.000Z", {
+      type: "approval_requested",
+      turnId: "turn_c",
+      approvalId: "apr_c",
+      callId: "call_c",
+      toolName: "Bash",
+      input: { command: "sleep 60" },
+    });
+    store.applyEvent(THREAD_ID, 10, "2026-12-09T10:02:03.000Z", {
+      type: "turn_cancelled",
+      turnId: "turn_c",
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.status, "idle");
+    assert.equal(state.activeTurnId, null);
+    assert.equal(state.turnsById.turn_c?.status, "cancelled");
+    assert.equal(Object.keys(state.pendingApprovals).length, 0);
+    const toolC = state.blocksById[
+      state.toolCallBlockIdByCallId.call_c!
+    ] as ToolCallBlock;
+    assert.equal(toolC.status, "cancelled");
+    const aprC = state.blocksById[
+      state.approvalBlockIdByApprovalId.apr_c!
+    ] as ApprovalBlock;
+    assert.equal(aprC.status, "expired");
+  });
+
+  it("tracks wsStatus and processes WSServerMessage via applyServerMessage", () => {
+    const store = useThreadStreamStore.getState();
+    store.setWsStatus(THREAD_ID, "connected");
+    store.applyServerMessage(THREAD_ID, {
+      type: "event",
+      threadId: THREAD_ID,
+      seq: 1,
+      ts: "2026-12-09T10:00:00.000Z",
+      event: {
+        type: "text_delta",
+        turnId: TURN_ID,
+        delta: "Streamed via WS",
+      },
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.equal(state.wsStatus, "connected");
+    assert.equal(state.lastAppliedSeq, 1);
+    const block = getOrderedBlocks(state)[0] as TextBlock;
+    assert.equal(block.content, "Streamed via WS");
+  });
+
+  it("tracks turn_steered, plan overview, and per-turn usage across live events and reload", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+      userMessage: "Refactor auth",
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "turn_steered",
+      turnId: TURN_ID,
+      text: "Keep JWT middleware backwards-compatible",
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "plan_proposed",
+      turnId: TURN_ID,
+      planId: "plan_auth",
+      title: "Auth Refactor Plan",
+      overview: "Split token verification into a stateless verifier while keeping legacy headers.",
+      markdown: "# Auth Refactor Plan\n\n1. Extract verifier",
+    });
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "turn_usage",
+      turnId: TURN_ID,
+      inputTokens: 4200,
+      outputTokens: 1450,
+    });
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:08.000Z", {
+      type: "turn_completed",
+      turnId: TURN_ID,
+      durationMs: 8000,
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const turn = state.turnsById[TURN_ID]!;
+    assert.deepEqual(turn.steers, ["Keep JWT middleware backwards-compatible"]);
+    const steerBlocks = state.blockOrder
+      .map((id) => state.blocksById[id])
+      .filter((b) => b?.kind === "steer");
+    assert.equal(steerBlocks.length, 1);
+    assert.equal(steerBlocks[0]?.seq, 2);
+    assert.equal(turn.usage?.inputTokens, 4200);
+
+    // Simulating switching to another thread and back: REST hydrate without
+    // steer blocks (e.g. older server snapshot) must preserve chronological
+    // steer blocks and their cached attachments in seq order.
+    store.rememberSteerAttachments(THREAD_ID, [`${TURN_ID}:Keep JWT middleware backwards-compatible`], [
+      { id: "img-1", kind: "image", name: "shot.png", dataUrl: "data:image/png;base64,AA==" },
+    ]);
+    store.hydrate(THREAD_ID, {
+      thread: {
+        id: THREAD_ID,
+        targetId: "local",
+        cwd: "/repo",
+        title: "Refactor auth",
+        harness: "claude-code",
+        modelKey: "claude-opus-5-5",
+        routeId: "magpie",
+        effort: "high",
+        status: "idle",
+        lastActivityAt: "2026-12-09T10:00:08.000Z",
+        createdAt: "2026-12-09T10:00:00.000Z",
+        updatedAt: "2026-12-09T10:00:08.000Z",
+      },
+      turns: [turn],
+      blocks: [
+        {
+          id: "tool-1",
+          turnId: TURN_ID,
+          seq: 1,
+          kind: "tool_call",
+          callId: "c1",
+          toolName: "Read",
+          category: "read",
+          status: "completed",
+          input: {},
+          startedAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          id: "tool-2",
+          turnId: TURN_ID,
+          seq: 4,
+          kind: "tool_call",
+          callId: "c2",
+          toolName: "Edit",
+          category: "edit",
+          status: "completed",
+          input: {},
+          startedAt: "2026-12-09T10:00:03.000Z",
+        },
+      ],
+      latestSeq: 5,
+    });
+    const rehydrated = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const orderedKinds = rehydrated.blockOrder.map((id) => rehydrated.blocksById[id]?.kind);
+    assert.deepEqual(orderedKinds, ["tool_call", "steer", "tool_call"]);
+    const preservedSteer = rehydrated.blocksById[rehydrated.blockOrder[1]!]!;
+    assert.equal(preservedSteer.kind, "steer");
+    if (preservedSteer.kind === "steer") {
+      assert.equal(preservedSteer.attachments?.length, 1);
+      assert.equal(preservedSteer.attachments?.[0]?.name, "shot.png");
+    }
+    assert.equal(turn.usage?.outputTokens, 1450);
+    assert.equal(turn.durationMs, 8000);
+
+    const plan = state.blocksById[
+      state.planBlockIdByPlanId.plan_auth!
+    ] as PlanBlock;
+    assert.equal(
+      plan.overview,
+      "Split token verification into a stateless verifier while keeping legacy headers.",
+    );
+  });
+
+  it("handles task_started, task_updated (activity, output, steps), and task_completed cleanly", () => {
+    const store = useThreadStreamStore.getState();
+
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+      userMessage: "Audit the auth module",
+    });
+
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "task_started",
+      turnId: TURN_ID,
+      taskId: "sub_1",
+      kind: "subagent",
+      title: "Inspect auth middleware",
+      role: "Explorer",
+      model: "claude-sonnet-4-6",
+      liveActivity: "Searching auth files",
+    });
+
+    let state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const blockId = "task-sub_1";
+    assert.equal(state.taskBlockIdByTaskId.sub_1, blockId);
+    assert.equal(getRunningThreadTasks(state).length, 1);
+
+    // Update liveActivity, append output chunks, and append + patch steps
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "sub_1",
+      liveActivity: "Reading jwt.ts",
+      outputDelta: "Found 2 middleware files\n",
+      step: {
+        id: "step_1",
+        kind: "tool_call",
+        toolName: "Grep",
+        title: "verifyToken",
+        status: "running",
+      },
+    });
+
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "sub_1",
+      status: "waiting",
+      outputDelta: "Verified HS256 fallback\n",
+      steps: [
+        {
+          id: "step_1",
+          kind: "tool_call",
+          toolName: "Grep",
+          title: "verifyToken",
+          status: "completed",
+        },
+        {
+          id: "step_2",
+          kind: "tool_call",
+          toolName: "Read",
+          title: "jwt.ts",
+          status: "completed",
+        },
+      ],
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    let taskBlock = state.blocksById[blockId] as TaskBlock;
+    assert.equal(taskBlock.kind, "task");
+    assert.equal(taskBlock.task.status, "waiting");
+    assert.equal(taskBlock.task.liveActivity, "Reading jwt.ts");
+    assert.equal(
+      taskBlock.task.output,
+      "Found 2 middleware files\nVerified HS256 fallback\n",
+    );
+    assert.equal(taskBlock.task.steps?.length, 2);
+    assert.equal(taskBlock.task.steps?.[0]?.status, "completed");
+    assert.equal(taskBlock.task.steps?.[1]?.title, "jwt.ts");
+    assert.equal(getRunningThreadTasks(state).length, 1);
+
+    // Complete task
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:06.000Z", {
+      type: "task_completed",
+      turnId: TURN_ID,
+      taskId: "sub_1",
+      status: "completed",
+      liveActivity: "Explored 2 files",
+      exitCode: 0,
+    });
+
+    state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    taskBlock = state.blocksById[blockId] as TaskBlock;
+    assert.equal(taskBlock.task.status, "completed");
+    assert.equal(taskBlock.task.durationMs, 5000);
+    assert.equal(taskBlock.task.exitCode, 0);
+    assert.equal(taskBlock.task.liveActivity, "Explored 2 files");
+    assert.equal(getThreadTasks(state).length, 1);
+    assert.equal(getRunningThreadTasks(state).length, 0);
+  });
+
+  it("finalizes still-running tasks on turn_completed, turn_failed, and turn_cancelled", () => {
+    const store = useThreadStreamStore.getState();
+
+    // 1. turn_completed finalizes running task -> completed
+    store.applyEvent("thr_term_1", 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: "turn_1",
+      userMessage: "Run bg task",
+    });
+    store.applyEvent("thr_term_1", 2, "2026-12-09T10:00:01.000Z", {
+      type: "task_started",
+      turnId: "turn_1",
+      taskId: "bg_1",
+      kind: "shell",
+      title: "Background loop",
+    });
+    store.applyEvent("thr_term_1", 3, "2026-12-09T10:00:05.000Z", {
+      type: "turn_completed",
+      turnId: "turn_1",
+    });
+    let st = useThreadStreamStore.getState().threads["thr_term_1"]!;
+    assert.equal(getRunningThreadTasks(st).length, 0);
+    assert.equal((st.blocksById["task-bg_1"] as TaskBlock).task.status, "completed");
+
+    // 2. turn_cancelled finalizes running task -> stopped
+    store.applyEvent("thr_term_2", 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: "turn_2",
+      userMessage: "Cancel bg task",
+    });
+    store.applyEvent("thr_term_2", 2, "2026-12-09T10:00:01.000Z", {
+      type: "task_started",
+      turnId: "turn_2",
+      taskId: "bg_2",
+      kind: "subagent",
+      title: "Explorer",
+    });
+    store.applyEvent("thr_term_2", 3, "2026-12-09T10:00:04.000Z", {
+      type: "turn_cancelled",
+      turnId: "turn_2",
+    });
+    st = useThreadStreamStore.getState().threads["thr_term_2"]!;
+    assert.equal(getRunningThreadTasks(st).length, 0);
+    assert.equal((st.blocksById["task-bg_2"] as TaskBlock).task.status, "stopped");
+  });
+});
+
+describe("thread_rewound", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+  });
+
+  it("drops the rewound turn, later turns and their blocks", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:01.000Z", {
+      type: "turn_started",
+      turnId: "turn_a",
+      userMessage: "first",
+    } as never);
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:02.000Z", {
+      type: "text_delta",
+      turnId: "turn_a",
+      blockId: "blk_a",
+      delta: "answer a",
+    } as never);
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:03.000Z", {
+      type: "turn_started",
+      turnId: "turn_b",
+      userMessage: "second",
+    } as never);
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:04.000Z", {
+      type: "text_delta",
+      turnId: "turn_b",
+      blockId: "blk_b",
+      delta: "answer b",
+    } as never);
+
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:05.000Z", {
+      type: "thread_rewound",
+      turnId: "turn_b",
+      removedTurnIds: ["turn_b"],
+      filesRestored: false,
+    });
+
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    assert.deepEqual(
+      getOrderedTurns(state).map((t) => t.id),
+      ["turn_a"],
+    );
+    assert.ok(getOrderedBlocks(state).every((b) => b.turnId === "turn_a"));
+    assert.equal(state.lastAppliedSeq, 5);
+  });
+
+  it("tracks turn_waiting on the turn and clears it on main-agent activity", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 2,
+    });
+    let turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, 2);
+
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "task_1",
+      liveActivity: "Read: a.go",
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, 2, "subagent activity keeps the waiting state");
+
+    store.applyEvent(THREAD_ID, 4, "2026-12-09T10:00:03.000Z", {
+      type: "text_delta",
+      turnId: TURN_ID,
+      blockId: "text-1",
+      delta: "Back to work",
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, undefined);
+
+    store.applyEvent(THREAD_ID, 5, "2026-12-09T10:00:04.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 1,
+    });
+    store.applyEvent(THREAD_ID, 6, "2026-12-09T10:00:05.000Z", {
+      type: "turn_waiting",
+      turnId: TURN_ID,
+      waitingOn: 0,
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.waitingOnTasks, undefined);
+    assert.equal(useThreadStreamStore.getState().threads[THREAD_ID]!.lastAppliedSeq, 6);
+  });
+
+  it("merges task snapshot metadata (usage, agentId, prompt) from task events", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "task_started",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      title: "Explore",
+      task: { prompt: "Find it", subagentType: "Explore" },
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "task_updated",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      liveActivity: "Read: a.go",
+      task: { agentId: "a77", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 1000 } },
+    });
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:02.000Z", {
+      type: "task_completed",
+      turnId: TURN_ID,
+      taskId: "call_ag",
+      status: "completed",
+      task: { usage: { inputTokens: 0, outputTokens: 0, totalTokens: 5400 } },
+    });
+    const state = useThreadStreamStore.getState().threads[THREAD_ID]!;
+    const block = state.blocksById["task-call_ag"] as TaskBlock;
+    assert.equal(block.task.prompt, "Find it");
+    assert.equal(block.task.subagentType, "Explore");
+    assert.equal(block.task.agentId, "a77");
+    assert.equal(block.task.usage?.totalTokens, 5400);
+    assert.equal(block.task.status, "completed");
+  });
+});
+
+describe("optimistic turns & merged steers", () => {
+  it("replaces optimistic placeholder turn on turn_started and preserves attachments", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-opt-test";
+    store.addOptimisticTurn(tid, {
+      id: "optimistic-1",
+      threadId: tid,
+      userMessage: "hello",
+      attachments: [{ id: "img-1", kind: "image", name: "a.png", mimeType: "image/png" }],
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      status: "running",
+      startedAt: "2026-12-10T10:00:00Z",
+    });
+    assert.deepEqual(useThreadStreamStore.getState().threads[tid]?.turnOrder, ["optimistic-1"]);
+
+    store.applyEvent(tid, 1, "2026-12-10T10:00:01Z", {
+      type: "turn_started",
+      turnId: "turn-real-1",
+      userMessage: "hello",
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+    });
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    assert.deepEqual(st.turnOrder, ["turn-real-1"]);
+    assert.equal(st.turnsById["optimistic-1"], undefined);
+    assert.equal(st.turnsById["turn-real-1"]?.attachments?.length, 1);
+  });
+
+  it("keeps mergedSteerIds on the steer block for turn_steered", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-merge-steer";
+    store.applyEvent(tid, 1, "2026-12-10T10:00:00Z", {
+      type: "turn_started",
+      turnId: "turn-1",
+      userMessage: "go",
+      harness: "claude-code",
+    });
+    store.applyEvent(tid, 2, "2026-12-10T10:00:02Z", {
+      type: "turn_steered",
+      turnId: "turn-1",
+      steerId: "s2",
+      mergedSteerIds: ["s1", "s2"],
+      text: "one\n\ntwo",
+      steerText: "one\n\ntwo",
+    });
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    const blk = st.blocksById["steer-s2"];
+    assert.equal(blk?.kind, "steer");
+    if (blk?.kind === "steer") {
+      assert.deepEqual(blk.mergedSteerIds, ["s1", "s2"]);
+    }
+  });
+});

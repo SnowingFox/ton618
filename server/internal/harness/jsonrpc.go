@@ -1,0 +1,301 @@
+package harness
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+type rpcError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *rpcError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("jsonrpc error %d: %s", e.Code, e.Message)
+}
+
+type rpcEnvelope struct {
+	JSONRPC string          `json:"jsonrpc,omitempty"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+type rpcResponse struct {
+	Result json.RawMessage
+	Err    *rpcError
+	Closed bool
+}
+
+// jsonRPCConn multiplexes newline-delimited JSON-RPC 2.0 over a StreamProcess's stdin/stdout pipes.
+type jsonRPCConn struct {
+	proc   *target.StreamProcess
+	stderr *cappedBuffer
+
+	writeMu sync.Mutex
+	nextID  atomic.Int64
+
+	pendingMu sync.Mutex
+	pending   map[string]chan rpcResponse
+
+	handlerMu       sync.RWMutex
+	onNotification  func(method string, params json.RawMessage)
+	onServerRequest func(id json.RawMessage, method string, params json.RawMessage)
+
+	doneCh   chan struct{}
+	closeSeq sync.Once
+	readErr  error
+}
+
+func newJSONRPCConn(proc *target.StreamProcess) *jsonRPCConn {
+	c := &jsonRPCConn{
+		proc:    proc,
+		stderr:  newCappedBuffer(DefaultStderrCapBytes),
+		pending: make(map[string]chan rpcResponse),
+		doneCh:  make(chan struct{}),
+	}
+	go func() {
+		if proc.Stderr != nil {
+			_, _ = io.Copy(c.stderr, proc.Stderr)
+			_ = proc.Stderr.Close()
+		}
+	}()
+	go c.readLoop()
+	return c
+}
+
+func (c *jsonRPCConn) SetHandlers(
+	onNotif func(method string, params json.RawMessage),
+	onReq func(id json.RawMessage, method string, params json.RawMessage),
+) {
+	c.handlerMu.Lock()
+	c.onNotification = onNotif
+	c.onServerRequest = onReq
+	c.handlerMu.Unlock()
+}
+
+func (c *jsonRPCConn) Alive() bool {
+	select {
+	case <-c.doneCh:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *jsonRPCConn) Done() <-chan struct{} {
+	return c.doneCh
+}
+
+func (c *jsonRPCConn) Stderr() string {
+	return c.stderr.String()
+}
+
+func (c *jsonRPCConn) readLoop() {
+	defer func() {
+		if c.proc.Stdout != nil {
+			_ = c.proc.Stdout.Close()
+		}
+		c.failAllPending()
+		close(c.doneCh)
+	}()
+
+	scanner := bufio.NewScanner(c.proc.Stdout)
+	scanner.Buffer(make([]byte, InitialScannerBufferBytes), MaxScannerBufferBytes)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var msg rpcEnvelope
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			continue
+		}
+
+		hasID := len(msg.ID) > 0 && string(msg.ID) != "null"
+		if msg.Method != "" {
+			if hasID {
+				c.handlerMu.RLock()
+				reqFn := c.onServerRequest
+				c.handlerMu.RUnlock()
+				if reqFn != nil {
+					idCopy := append(json.RawMessage(nil), msg.ID...)
+					paramsCopy := append(json.RawMessage(nil), msg.Params...)
+					go reqFn(idCopy, msg.Method, paramsCopy)
+				} else {
+					_ = c.Respond(msg.ID, nil, &rpcError{Code: -32601, Message: "no request handler active"})
+				}
+			} else {
+				c.handlerMu.RLock()
+				notifFn := c.onNotification
+				c.handlerMu.RUnlock()
+				if notifFn != nil {
+					notifFn(msg.Method, msg.Params)
+				}
+			}
+			continue
+		}
+
+		if hasID {
+			key := canonicalRPCID(msg.ID)
+			c.pendingMu.Lock()
+			ch, ok := c.pending[key]
+			if ok {
+				delete(c.pending, key)
+			}
+			c.pendingMu.Unlock()
+			if ok {
+				ch <- rpcResponse{Result: msg.Result, Err: msg.Error}
+			}
+		}
+	}
+	c.readErr = scanner.Err()
+}
+
+func (c *jsonRPCConn) failAllPending() {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	for k, ch := range c.pending {
+		delete(c.pending, k)
+		ch <- rpcResponse{Closed: true}
+	}
+}
+
+func canonicalRPCID(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return "s:" + s
+	}
+	var n int64
+	if json.Unmarshal(raw, &n) == nil {
+		return "n:" + strconv.FormatInt(n, 10)
+	}
+	return trimmed
+}
+
+func (c *jsonRPCConn) writeLine(v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.proc.Stdin == nil {
+		return errors.New("stdin closed")
+	}
+	_, err = c.proc.Stdin.Write(data)
+	return err
+}
+
+// Call sends a JSON-RPC 2.0 request and waits for its matching response.
+func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	idNum := c.nextID.Add(1)
+	idRaw := json.RawMessage(strconv.FormatInt(idNum, 10))
+	key := "n:" + strconv.FormatInt(idNum, 10)
+
+	ch := make(chan rpcResponse, 1)
+	c.pendingMu.Lock()
+	select {
+	case <-c.doneCh:
+		c.pendingMu.Unlock()
+		return nil, errors.New("jsonrpc connection closed")
+	default:
+		c.pending[key] = ch
+	}
+	c.pendingMu.Unlock()
+
+	req := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      idNum,
+		"method":  method,
+	}
+	if params != nil {
+		req["params"] = params
+	}
+
+	if err := c.writeLine(req); err != nil {
+		c.pendingMu.Lock()
+		delete(c.pending, key)
+		c.pendingMu.Unlock()
+		return nil, fmt.Errorf("jsonrpc send %s (id=%s): %w", method, string(idRaw), err)
+	}
+
+	select {
+	case resp := <-ch:
+		if resp.Closed {
+			if stderr := c.Stderr(); stderr != "" {
+				return nil, fmt.Errorf("jsonrpc connection closed during %s: %s", method, stderr)
+			}
+			return nil, fmt.Errorf("jsonrpc connection closed during %s", method)
+		}
+		if resp.Err != nil {
+			return nil, resp.Err
+		}
+		return resp.Result, nil
+	case <-ctx.Done():
+		c.pendingMu.Lock()
+		delete(c.pending, key)
+		c.pendingMu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+// Notify sends a JSON-RPC 2.0 notification (no response expected).
+func (c *jsonRPCConn) Notify(method string, params any) error {
+	msg := map[string]any{
+		"jsonrpc": "2.0",
+		"method":  method,
+	}
+	if params != nil {
+		msg["params"] = params
+	}
+	return c.writeLine(msg)
+}
+
+// Respond replies to a server-initiated JSON-RPC 2.0 request.
+func (c *jsonRPCConn) Respond(id json.RawMessage, result any, rpcErr *rpcError) error {
+	msg := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+	}
+	if rpcErr != nil {
+		msg["error"] = rpcErr
+	} else {
+		if result == nil {
+			result = map[string]any{}
+		}
+		msg["result"] = result
+	}
+	return c.writeLine(msg)
+}
+
+// Close terminates the underlying process group cleanly.
+func (c *jsonRPCConn) Close() error {
+	var err error
+	c.closeSeq.Do(func() {
+		c.SetHandlers(nil, nil)
+		err = c.proc.Cancel()
+		_ = c.proc.Wait()
+	})
+	return err
+}

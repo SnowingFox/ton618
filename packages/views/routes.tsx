@@ -1,0 +1,42 @@
+import type * as React from "react";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { useThread } from "@ton618/core";
+import { CaptainPage } from "./captains/captain-page";
+import { FleetPage } from "./captains/fleet-page";
+import { DevboxesPage } from "./devboxes/devboxes-page";
+import { HomePage } from "./home/home-page";
+import { ProjectDetailPage } from "./projects/project-detail-page";
+import { ProjectsPage } from "./projects/projects-page";
+import { SettingsLayout } from "./settings/settings-layout";
+import { ThreadPage } from "./thread/thread-page";
+import { ThreadsListPage } from "./threads/threads-page";
+
+/** A Captain IS a thread; opening one through /threads/:id lands on its captain view. */
+function ThreadRoute(): React.JSX.Element {
+  const { threadId } = useParams<{ threadId: string }>();
+  const detail = useThread(threadId);
+  if (threadId && detail.data?.thread.isCaptain) {
+    return <Navigate to={`/captains/${threadId}`} replace />;
+  }
+  return <ThreadPage />;
+}
+
+export function Ton618Routes(): React.JSX.Element {
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/new" replace />} />
+      <Route path="/new" element={<HomePage />} />
+      <Route path="/threads" element={<ThreadsListPage />} />
+      <Route path="/threads/:threadId" element={<ThreadRoute />} />
+      <Route path="/captains/:threadId" element={<CaptainPage />} />
+      <Route path="/captains" element={<Navigate to="/fleet" replace />} />
+      <Route path="/fleet" element={<FleetPage />} />
+      <Route path="/projects" element={<ProjectsPage />} />
+      <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+      <Route path="/machines" element={<DevboxesPage />} />
+      <Route path="/devboxes" element={<Navigate to="/machines" replace />} />
+      <Route path="/settings/*" element={<SettingsLayout />} />
+      <Route path="*" element={<Navigate to="/new" replace />} />
+    </Routes>
+  );
+}

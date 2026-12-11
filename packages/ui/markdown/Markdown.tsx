@@ -1,0 +1,340 @@
+"use client"
+
+import * as React from "react"
+import ReactMarkdown, { type Components } from "react-markdown"
+import remarkBreaks from "remark-breaks"
+import remarkGfm from "remark-gfm"
+
+import { cn } from "../lib/utils"
+import { CodeBlock, InlineCode } from "./CodeBlock"
+import { DiagramBlock } from "./DiagramBlock"
+import { isFenceClosed, isMermaidLanguage } from "./diagram-utils"
+import { markdownUrlTransform } from "./image-utils"
+import { MarkdownImage } from "./MarkdownImage"
+
+export type RenderMode = "terminal" | "minimal" | "full"
+
+export interface MarkdownProps {
+  children: string
+  mode?: RenderMode
+  className?: string
+  id?: string
+  onUrlClick?: (url: string) => void
+  onFileClick?: (path: string) => void
+}
+
+/**
+ * The markdown source being rendered, so a fenced block can tell whether its
+ * closing fence has arrived yet (it has not while a message is streaming).
+ */
+const MarkdownSourceContext = React.createContext<string | null>(null)
+
+interface SourcePosition {
+  start: { offset?: number | undefined }
+  end: { offset?: number | undefined }
+}
+
+/** Fenced code block: Mermaid fences become diagrams, everything else is code. */
+function FencedCode({
+  code,
+  language,
+  position,
+  className,
+}: {
+  code: string
+  language: string | undefined
+  position: SourcePosition | undefined
+  className: string
+}): React.JSX.Element {
+  const source = React.useContext(MarkdownSourceContext)
+  if (isMermaidLanguage(language)) {
+    const start = position?.start.offset
+    const end = position?.end.offset
+    const complete =
+      source === null || start === undefined || end === undefined
+        ? true
+        : isFenceClosed(source.slice(start, end))
+    return (
+      <DiagramBlock code={code} language={language} complete={complete} className={className} />
+    )
+  }
+  return <CodeBlock code={code} language={language} mode="full" className={className} />
+}
+
+const FILE_PATH_REGEX =
+  /^(?:\/|~\/|\.\/)[\w\-./@]+\.(?:ts|tsx|js|jsx|mjs|cjs|md|json|yaml|yml|py|go|rs|css|scss|less|html|htm|txt|log|sh|bash|zsh|swift|kt|java|c|cpp|h|hpp|rb|php|xml|toml|ini|cfg|conf|env|sql|graphql|vue|svelte|astro|prisma)$/i
+
+function createComponents(
+  mode: RenderMode,
+  onUrlClick?: (url: string) => void,
+  onFileClick?: (path: string) => void
+): Partial<Components> {
+  const baseComponents: Partial<Components> = {
+    img: ({ src, alt, title }) => (
+      <MarkdownImage
+        src={typeof src === "string" ? src : undefined}
+        alt={alt}
+        title={title}
+      />
+    ),
+    a: ({ href, children }) => {
+      const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (!href) return
+        if (FILE_PATH_REGEX.test(href) && onFileClick) {
+          e.preventDefault()
+          onFileClick(href)
+        } else if (onUrlClick) {
+          e.preventDefault()
+          onUrlClick(href)
+        }
+      }
+
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={handleClick}
+          className="cursor-pointer text-[var(--text-link)] underline-offset-3 hover:underline"
+        >
+          {children}
+        </a>
+      )
+    },
+  }
+
+  if (mode === "terminal") {
+    return {
+      ...baseComponents,
+      code: ({ children }) => <code className="font-mono">{children}</code>,
+      pre: ({ children }) => (
+        <pre className="my-1.5 font-mono whitespace-pre-wrap">{children}</pre>
+      ),
+      p: ({ children }) => <p className="my-1">{children}</p>,
+      ul: ({ children }) => <ul className="my-1 list-inside list-disc">{children}</ul>,
+      ol: ({ children }) => <ol className="my-1 list-inside list-decimal">{children}</ol>,
+      li: ({ children }) => <li className="my-0.5">{children}</li>,
+    }
+  }
+
+  if (mode === "minimal") {
+    return {
+      ...baseComponents,
+      code: ({ className, children, node }) => {
+        const match = /language-([\w-]+)/.exec(className || "")
+        const isBlock =
+          Boolean(match) ||
+          (node?.position !== undefined &&
+            node.position.start.line !== node.position.end.line)
+
+        if (isBlock) {
+          const code = String(children).replace(/\n$/, "")
+          return (
+            <FencedCode
+              code={code}
+              language={match?.[1]}
+              position={node?.position}
+              className="my-2"
+            />
+          )
+        }
+
+        return <InlineCode>{children}</InlineCode>
+      },
+      pre: ({ children }) => <>{children}</>,
+      p: ({ children }) => <p className="my-2 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
+      ul: ({ children }) => (
+        <ul className="my-2 list-disc space-y-1 ps-5 pe-1 marker:text-muted-foreground-2 first:mt-0 last:mb-0">
+          {children}
+        </ul>
+      ),
+      ol: ({ children }) => (
+        <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>
+      ),
+      li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+      table: ({ children }) => (
+        <div className="my-2.5 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
+          <table className="w-full border-collapse text-caption">{children}</table>
+        </div>
+      ),
+      thead: ({ children }) => (
+        <thead className="border-b-[0.5px] border-border-1">{children}</thead>
+      ),
+      tbody: ({ children }) => (
+        <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
+          {children}
+        </tbody>
+      ),
+      th: ({ children }) => (
+        <th className="px-2.5 py-1.5 text-left font-medium text-foreground">{children}</th>
+      ),
+      td: ({ children }) => (
+        <td className="px-2.5 py-1.5 text-foreground/90">{children}</td>
+      ),
+      h1: ({ children }) => <h1 className="mt-4 mb-2 font-sans text-title-sm font-semibold first:mt-0">{children}</h1>,
+      h2: ({ children }) => <h2 className="mt-4 mb-2 font-sans text-body font-semibold first:mt-0">{children}</h2>,
+      h3: ({ children }) => <h3 className="mt-3 mb-1.5 font-sans text-label font-semibold first:mt-0">{children}</h3>,
+      blockquote: ({ children }) => (
+        <blockquote className="my-2 border-l-2 border-border-3 pl-3 text-muted-foreground-1 italic">
+          {children}
+        </blockquote>
+      ),
+      hr: () => <hr className="my-3 border-0 border-t-[0.5px] border-border-1" />,
+      strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+      em: ({ children }) => <em className="italic">{children}</em>,
+      del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
+    }
+  }
+
+  // Full mode (editorial typography)
+  return {
+    ...baseComponents,
+    code: ({ className, children, node }) => {
+      const match = /language-([\w-]+)/.exec(className || "")
+      const isBlock =
+        Boolean(match) ||
+        (node?.position !== undefined &&
+          node.position.start.line !== node.position.end.line)
+
+      if (isBlock) {
+        const code = String(children).replace(/\n$/, "")
+        return (
+          <FencedCode
+            code={code}
+            language={match?.[1]}
+            position={node?.position}
+            className="my-3"
+          />
+        )
+      }
+
+      return <InlineCode>{children}</InlineCode>
+    },
+    pre: ({ children }) => <>{children}</>,
+    p: ({ children }) => (
+      <p className="my-2.5 leading-[1.68] first:mt-0 last:mb-0">{children}</p>
+    ),
+    ul: ({ children }) => (
+      <ul className="my-2.5 list-disc space-y-1.5 ps-5 pe-1 marker:text-muted-foreground-3 [&_ul]:my-1 [&_ul]:list-[circle] [&_ul_ul]:list-[square] first:mt-0 last:mb-0">
+        {children}
+      </ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="my-2.5 list-decimal space-y-1.5 pl-5 marker:text-muted-foreground-2 [&_ol]:my-1 first:mt-0 last:mb-0">
+        {children}
+      </ol>
+    ),
+    li: ({ children }) => <li className="leading-[1.65] pl-0.5">{children}</li>,
+    table: ({ children }) => (
+      <div className="my-3 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
+        <table className="w-full border-collapse text-label">{children}</table>
+      </div>
+    ),
+    thead: ({ children }) => (
+      <thead className="border-b-[0.5px] border-border-1">{children}</thead>
+    ),
+    tbody: ({ children }) => (
+      <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
+        {children}
+      </tbody>
+    ),
+    th: ({ children }) => (
+      <th className="px-3 py-2 text-left font-medium text-foreground">{children}</th>
+    ),
+    td: ({ children }) => (
+      <td className="px-3 py-2 text-foreground/90">{children}</td>
+    ),
+    h1: ({ children }) => (
+      <h1 className="mt-5 mb-2.5 font-sans text-[18px] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground first:mt-0">
+        {children}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2 className="mt-4.5 mb-2 font-sans text-[15.5px] leading-[1.4] font-semibold tracking-[-0.01em] text-foreground first:mt-0">
+        {children}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="mt-3.5 mb-1.5 font-sans text-[14px] leading-[1.45] font-semibold tracking-[-0.005em] text-foreground first:mt-0">
+        {children}
+      </h3>
+    ),
+    h4: ({ children }) => (
+      <h4 className="mt-3 mb-1 font-sans text-[13px] leading-[1.45] font-semibold text-foreground first:mt-0">
+        {children}
+      </h4>
+    ),
+    blockquote: ({ children }) => (
+      <blockquote className="my-3 border-l-2 border-border-2 pl-3.5 text-muted-foreground-1">
+        {children}
+      </blockquote>
+    ),
+    input: ({ type, checked }) => {
+      if (type === "checkbox") {
+        return (
+          <input
+            type="checkbox"
+            checked={checked}
+            readOnly
+            className="mr-2 rounded-[2px] border-border-3 align-middle accent-primary"
+          />
+        )
+      }
+      return <input type={type} />
+    },
+    hr: () => <hr className="my-4 border-0 border-t-[0.5px] border-border-1" />,
+    strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+    em: ({ children }) => <em className="italic">{children}</em>,
+    del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
+  }
+}
+
+export function Markdown({
+  children,
+  mode = "minimal",
+  className,
+  onUrlClick,
+  onFileClick,
+}: MarkdownProps): React.JSX.Element {
+  const components = React.useMemo(
+    () => createComponents(mode, onUrlClick, onFileClick),
+    [mode, onUrlClick, onFileClick]
+  )
+
+  return (
+    <div
+      className={cn(
+        "markdown-content break-words",
+        mode === "full" ? "text-[14px] leading-[1.68]" : "text-[13.5px] leading-relaxed",
+        className
+      )}
+    >
+      <MarkdownSourceContext.Provider value={children}>
+        <ReactMarkdown
+          remarkPlugins={[remarkBreaks, [remarkGfm, { singleTilde: false }]]}
+          components={components}
+          urlTransform={markdownUrlTransform}
+        >
+          {children}
+        </ReactMarkdown>
+      </MarkdownSourceContext.Provider>
+    </div>
+  )
+}
+
+export const MemoizedMarkdown = React.memo(Markdown, (prev, next) => {
+  if (prev.id && next.id) {
+    return (
+      prev.id === next.id &&
+      prev.children === next.children &&
+      prev.mode === next.mode &&
+      prev.className === next.className
+    )
+  }
+  return (
+    prev.children === next.children &&
+    prev.mode === next.mode &&
+    prev.className === next.className
+  )
+})
+MemoizedMarkdown.displayName = "MemoizedMarkdown"

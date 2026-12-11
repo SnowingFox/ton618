@@ -1,0 +1,113 @@
+import type * as React from "react"
+
+import { cn } from "../../lib/utils"
+
+export interface SettingsSectionProps extends Omit<React.ComponentProps<"section">, "title"> {
+  title?: React.ReactNode
+  description?: React.ReactNode
+  action?: React.ReactNode
+}
+
+/**
+ * Titled settings section wrapping one or more grouped `SettingsCard`s.
+ */
+function SettingsSection({
+  title,
+  description,
+  action,
+  className,
+  children,
+  ...props
+}: SettingsSectionProps) {
+  return (
+    <section
+      data-slot="settings-section"
+      className={cn("flex flex-col gap-2.5", className)}
+      {...props}
+    >
+      {(title || description || action) && (
+        <div className="flex items-end justify-between gap-4 px-0.5">
+          <div className="flex flex-col gap-0.5">
+            {title && (
+              <h2 className="text-label font-medium text-foreground">{title}</h2>
+            )}
+            {description && (
+              <p className="text-caption text-muted-foreground-2">{description}</p>
+            )}
+          </div>
+          {action && <div className="shrink-0">{action}</div>}
+        </div>
+      )}
+      {children}
+    </section>
+  )
+}
+
+/**
+ * Grouped settings card with hairline frame and 0.5px row dividers.
+ */
+function SettingsCard({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="settings-card"
+      className={cn(
+        "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+export interface SettingsRowProps extends Omit<React.ComponentProps<"div">, "title"> {
+  title: React.ReactNode
+  description?: React.ReactNode
+  icon?: React.ReactNode
+  /** Trailing control (switch, select, button, badge). */
+  control?: React.ReactNode
+  /** Stack control underneath title/description for wider controls like swatch grids. */
+  stacked?: boolean
+}
+
+function SettingsRow({
+  title,
+  description,
+  icon,
+  control,
+  stacked = false,
+  className,
+  children,
+  ...props
+}: SettingsRowProps) {
+  return (
+    <div
+      data-slot="settings-row"
+      className={cn(
+        "flex px-4 py-3 text-label",
+        stacked ? "flex-col gap-3" : "items-center justify-between gap-4",
+        className
+      )}
+      {...props}
+    >
+      <div className="flex min-w-0 items-start gap-2.5">
+        {icon && (
+          <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground-1">
+            {icon}
+          </span>
+        )}
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="font-medium text-foreground">{title}</div>
+          {description && (
+            <div className="text-caption leading-relaxed text-muted-foreground-2">
+              {description}
+            </div>
+          )}
+        </div>
+      </div>
+      {control && <div className={cn("shrink-0", stacked && "w-full")}>{control}</div>}
+      {children}
+    </div>
+  )
+}
+
+export { SettingsSection, SettingsCard, SettingsRow }

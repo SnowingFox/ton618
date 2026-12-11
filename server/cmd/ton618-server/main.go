@@ -1,0 +1,205 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/api"
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/gitwatch"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/jobs"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
+	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+func main() {
+	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
+	cfg := config.Load()
+
+	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelBoot()
+
+	store, err := db.Open(bootCtx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Fatalf("failed to connect to PostgreSQL: %v", err)
+	}
+	defer store.Close()
+
+	if err := store.Migrate(bootCtx); err != nil {
+		logger.Fatalf("failed to apply database migrations: %v", err)
+	}
+	if err := store.SeedLocalDefaults(bootCtx); err != nil {
+		logger.Fatalf("failed to seed local defaults: %v", err)
+	}
+	if stats, err := store.ReconcileOrphanedActiveState(bootCtx); err != nil {
+		logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
+	} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
+		logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
+			stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
+	}
+
+	realtimeHub := realtime.NewHub(store)
+	defer realtimeHub.Close()
+
+	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(info protocol.NodeInfo) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		persisted, err := store.UpsertNode(ctx, info)
+		if err == nil {
+			info = persisted
+		}
+		cp := info
+		realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:   "node.status",
+			NodeID: info.ID,
+			Status: string(info.Status),
+			Node:   &cp,
+		})
+	})
+
+	if cfg.EmbeddedLocalNode {
+		embedded := node.NewEmbeddedLocalNode(
+			db.DefaultLocalNodeID,
+			db.DefaultWorkspaceID,
+			cfg.SSHControlDir,
+			cfg.WorktreeRoot,
+		)
+		nodeHub.RegisterEmbedded(embedded)
+	}
+
+	aggregator := provider.NewAggregator(
+		db.DefaultWorkspaceID,
+		store,
+		provider.NewMagpieSource(cfg.MagpieURL),
+		provider.NewClaudeSource(),
+		provider.NewCodexSource(),
+		provider.NewOpenCodeSource(),
+		provider.NewBYOKSource(store, db.DefaultWorkspaceID),
+	)
+
+	warmPool := harness.NewWarmSessionPool(harness.DefaultWarmIdleTTL)
+	defer warmPool.CloseAll()
+
+	registry := harness.NewRegistry(warmPool)
+	registry.SetDefault(protocol.HarnessID(cfg.DefaultHarness))
+
+	serverBaseURL := resolveServerBaseURL(cfg.Addr)
+
+	gatewayRelay := gateway.NewRelay(gateway.Config{
+		NodeHub:      nodeHub,
+		Aggregator:   aggregator,
+		MagpieURL:    cfg.MagpieURL,
+		RelayBaseURL: serverBaseURL + "/gateway",
+	})
+
+	jobManager := jobs.NewManager(jobs.Dependencies{
+		Store:       store,
+		Nodes:       nodeHub,
+		Broadcaster: realtimeHub,
+		WorkspaceID: db.DefaultWorkspaceID,
+	})
+	defer jobManager.Close()
+
+	var apiServer *api.Server
+	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
+		if apiServer == nil {
+			return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription}
+		}
+		return apiServer.ResolveModelRoute(ctx, workspaceID, routeID, modelKey)
+	}
+
+	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
+	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
+	realtimeHub.SetActions(coordinator)
+
+	apiServer = api.NewServer(api.Dependencies{
+		Config:      cfg,
+		DB:          store,
+		NodeHub:     nodeHub,
+		Aggregator:  aggregator,
+		RealtimeHub: realtimeHub,
+		Coordinator: coordinator,
+		WarmPool:    warmPool,
+		Jobs:        jobManager,
+		Gateway:     gatewayRelay,
+	})
+	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
+
+	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
+	gitWatcher := gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
+	coordinator.SetOnTurnFinished(func(threadID string) {
+		apiServer.InvalidateThreadContextCache(threadID)
+		gitWatcher.CheckThread(threadID)
+	})
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	defer cancelWatch()
+	gitWatcher.Start(watchCtx)
+
+	httpServer := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           apiServer.Router(),
+		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Printf("listening on http://%s (auth=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
+			cfg.Addr, cfg.AuthMode, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+	}()
+
+	select {
+	case err := <-errCh:
+		logger.Fatalf("http server failed: %v", err)
+	case <-sigCtx.Done():
+		logger.Printf("shutting down gracefully...")
+	}
+
+	shutCtx, cancelShut := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelShut()
+
+	cancelWatch()
+	gitWatcher.Stop(shutCtx)
+	coordinator.Shutdown(shutCtx)
+	jobManager.Close()
+	warmPool.CloseAll()
+	realtimeHub.Close()
+	if err := httpServer.Shutdown(shutCtx); err != nil {
+		logger.Printf("http server shutdown error: %v", err)
+	}
+	logger.Printf("ton618-server stopped cleanly")
+}
+
+func resolveServerBaseURL(addr string) string {
+	if pub := strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_PUBLIC_URL")), "/"); pub != "" {
+		return pub
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return "http://127.0.0.1:8618"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}

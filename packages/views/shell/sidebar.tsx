@@ -1,0 +1,1404 @@
+import * as React from "react";
+import {
+  ArrowDown,
+  ArrowDownCircle,
+  ArrowUp,
+  BarChart3,
+  ChevronRight,
+  ChevronsUpDown,
+  Folder,
+  FolderGit2,
+  FolderKanban,
+  FolderTree,
+  GitBranch,
+  Home,
+  Monitor,
+  MoreHorizontal,
+  Moon,
+  PanelLeftClose,
+  Pin,
+  PinOff,
+  Plus,
+  Radar,
+  RefreshCw,
+  Search,
+  Server,
+  Settings,
+  Sun,
+  Trash2,
+} from "lucide-react";
+import {
+  useCreateTargetWorktree,
+  useBootstrap,
+  useComposerStore,
+  useDeleteThread,
+  useFleetSummary,
+  useNodes,
+  usePlatform,
+  useProjects,
+  useProviders,
+  useQuotas,
+  useShellStore,
+  useTargets,
+  useThemeStore,
+  useThreads,
+  useUpdatePreferences,
+  useUpdateProject,
+  useUpdaterStore,
+  useUpdateThread,
+  useWorkspaceWsStatus,
+  type ExecutionTarget,
+  type Project,
+  type Thread,
+  type ThemeMode,
+} from "@ton618/core";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenuTrigger,
+  Input,
+  DotGridLoader,
+  HarnessLogo,
+  MagpieLogo,
+  TextShimmer,
+  Ton618Mark,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  cn,
+  toast,
+} from "@ton618/ui";
+import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
+import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
+import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
+import { AppLink, useNavigation } from "../navigation";
+import { sanitizeBranchName } from "../git/branch-picker-model";
+import { DeleteWorktreeDialog } from "../git/delete-worktree-dialog";
+import { ProjectHoverCard } from "../projects/project-hover-card";
+import { usePinnedProjects } from "../projects/project-ui";
+import { SectionErrorBoundary } from "./route-error-boundary";
+import {
+  computeProjectMove,
+  groupSidebarThreads,
+  isLinkedWorktree,
+  isSidebarGroupCollapsed,
+  type SidebarBranchGroup,
+  type SidebarProjectGroup,
+} from "./sidebar-grouping";
+
+interface SidebarNavItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  match: (pathname: string) => boolean;
+}
+
+// Home and the thread list are reached from New thread and the project groups below;
+// Captains have their own section under the nav.
+const NAV_ITEMS: readonly SidebarNavItem[] = [
+  {
+    to: "/machines",
+    label: "Machines",
+    icon: Server,
+    match: (p) => p.startsWith("/machines") || p.startsWith("/devboxes"),
+  },
+  {
+    to: "/fleet",
+    label: "Fleet",
+    icon: Radar,
+    match: (p) => p.startsWith("/fleet"),
+  },
+  {
+    to: "/projects",
+    label: "Projects",
+    icon: FolderKanban,
+    match: (p) => p.startsWith("/projects"),
+  },
+];
+
+interface ThreadRowProps {
+  thread: Thread;
+  active: boolean;
+  onSelect?: () => void;
+  onPinToggle: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
+}
+
+function SidebarThreadRow({
+  thread,
+  active,
+  onSelect,
+  onPinToggle,
+  onDelete,
+}: ThreadRowProps): React.JSX.Element {
+  const statusMeta = getThreadStatusMeta(thread.status);
+  const title = thread.title || "Untitled thread";
+
+  // Right slot (fixed width): status + time at rest, actions on hover/focus.
+  // Both live in the same box, so nothing ever overlaps the title.
+  let statusGlyph: React.ReactNode = null;
+  if (statusMeta.tone === "working") {
+    statusGlyph = (
+      <DotGridLoader size={9} label={statusMeta.label} className="text-foreground/70" />
+    );
+  } else if (statusMeta.tone === "needs-you") {
+    statusGlyph = (
+      <span title={statusMeta.label} className="size-1.5 shrink-0 rounded-full bg-foreground" />
+    );
+  } else if (statusMeta.tone === "error") {
+    statusGlyph = (
+      <span title={statusMeta.label} className="size-1.5 shrink-0 rounded-full bg-destructive" />
+    );
+  }
+
+  return (
+    <div
+      data-active={active ? "true" : undefined}
+      className={cn(
+        "group/thread-row relative flex h-[30px] items-center gap-1 rounded-md pr-1 transition-colors",
+        active
+          ? "bg-row-active text-foreground"
+          : "text-foreground/85 hover:bg-row-hover",
+      )}
+    >
+      <AppLink
+        to={`/threads/${thread.id}`}
+        onClick={onSelect}
+        title={title}
+        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-caption outline-none"
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <HarnessLogo harness={thread.harness} size={13} />
+        </span>
+        <span className="mask-fade-r min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+          {statusMeta.tone === "working" ? (
+            <TextShimmer tone="primary" className="font-medium text-clip!">
+              {title}
+            </TextShimmer>
+          ) : (
+            <span
+              className={cn(
+                active || statusMeta.tone === "needs-you"
+                  ? "font-medium text-foreground"
+                  : "font-normal",
+              )}
+            >
+              {title}
+            </span>
+          )}
+        </span>
+      </AppLink>
+
+      <div className="relative flex h-full w-[52px] shrink-0 items-center justify-end">
+        {/* At rest: status glyph + relative time */}
+        <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/thread-row:opacity-0 group-has-[:focus-visible]/thread-row:opacity-0">
+          {statusGlyph}
+          {formatRelativeTime(thread.lastActivityAt)}
+        </span>
+
+        {/* Hover / keyboard focus only: actions overlap the time in the same slot.
+            Mouse focus left on the active row's link must not pin them visible,
+            so this keys off :focus-visible instead of focus-within. */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onPinToggle(thread);
+            }}
+            aria-label={thread.pinned ? "Unpin thread" : "Pin thread"}
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
+          >
+            {thread.pinned ? (
+              <PinOff className="size-3" />
+            ) : (
+              <Pin className="size-3" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onDelete(thread);
+            }}
+            aria-label="Delete thread"
+            className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-destructive-soft hover:text-destructive"
+          >
+            <Trash2 className="size-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const COLLAPSED_PROJECTS_STORAGE_KEY = "ton618.sidebar.projects.collapsed";
+
+function readCollapsedProjectGroups(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_PROJECTS_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Collapsed state of sidebar project and branch/worktree groups. Stored values are the
+ * user's explicit choice (true = collapsed, false = expanded); a key with no stored value
+ * falls back to `isSidebarGroupCollapsed` (idle for 48h → collapsed).
+ */
+function useCollapsedProjectGroups() {
+  const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>(
+    readCollapsedProjectGroups,
+  );
+  // Re-evaluate the idle rule every few minutes so groups collapse without a reload.
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  /** Set an explicit state for `key`; the caller passes what it currently shows. */
+  const toggle = React.useCallback((key: string, currentlyCollapsed: boolean) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [key]: !currentlyCollapsed };
+      try {
+        window.localStorage.setItem(
+          COLLAPSED_PROJECTS_STORAGE_KEY,
+          JSON.stringify(next),
+        );
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+  return { collapsed, toggle, now };
+}
+
+interface SidebarBranchSectionProps {
+  branch: SidebarBranchGroup;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  activePathname: string;
+  onSelectThread?: () => void;
+  onPinToggle: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
+  onNewThreadOnBranch?: (branchName: string) => void;
+  onRemoveWorktree?: (worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
+  /** The project's main checkout; a thread "worktree" equal to it is not removable. */
+  projectCwd?: string | null;
+}
+
+/** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
+function SidebarBranchSection({
+  branch,
+  collapsed,
+  onToggleCollapse,
+  activePathname,
+  onSelectThread,
+  onPinToggle,
+  onDelete,
+  onNewThreadOnBranch,
+  onRemoveWorktree,
+  projectCwd,
+}: SidebarBranchSectionProps): React.JSX.Element {
+  const panelId = React.useId();
+  const name = branch.branch ?? "";
+  const BranchIcon = branch.inWorktree ? FolderTree : GitBranch;
+  const hasActive = branch.threads.some(
+    (t) => activePathname === `/threads/${t.id}`,
+  );
+  const worktreePath = React.useMemo(
+    () =>
+      branch.threads
+        .find((t) => isLinkedWorktree(t, projectCwd))
+        ?.worktreePath?.trim(),
+    [branch.threads, projectCwd],
+  );
+  const hasRunning = branch.threads.some((t) => t.status === "running");
+
+  return (
+    <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
+      <div className="group/branch-header relative flex h-[22px] min-w-0 items-center rounded-md pr-1 pl-3 transition-colors hover:bg-row-hover">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={!collapsed}
+          aria-controls={panelId}
+          title={
+            branch.inWorktree
+              ? `${name} (isolated worktree)`
+              : name
+          }
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
+        >
+          <BranchIcon
+            aria-label={branch.inWorktree ? "worktree" : "branch"}
+            className="size-3 shrink-0 text-muted-foreground-3"
+          />
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate font-mono text-[11px]",
+              hasActive && collapsed
+                ? "text-foreground/85"
+                : "text-muted-foreground-2",
+            )}
+          >
+            {name}
+          </span>
+          <span className="flex h-4 shrink-0 items-center justify-end gap-0.5 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0">
+            <span
+              className={cn(
+                "text-micro text-muted-foreground-3 tabular-nums",
+                !collapsed && "opacity-0",
+              )}
+            >
+              {branch.threads.length}
+            </span>
+            <ChevronRight
+              aria-hidden="true"
+              className={cn(
+                "size-3 text-muted-foreground-3 transition-transform duration-150",
+                !collapsed && "rotate-90",
+              )}
+            />
+          </span>
+        </button>
+
+        {/* Smooth hover actions: quick + new thread on branch, and Trash for linked worktrees */}
+        <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:opacity-100">
+          {onNewThreadOnBranch && (
+            <button
+              type="button"
+              aria-label={`New thread on ${name}`}
+              title={`New thread on ${name}`}
+              onClick={() => onNewThreadOnBranch(name)}
+              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <Plus className="size-3" />
+            </button>
+          )}
+          {branch.inWorktree && worktreePath && onRemoveWorktree && (
+            <button
+              type="button"
+              aria-label={`Remove worktree ${name}`}
+              title={`Remove worktree ${name}`}
+              onClick={() =>
+                onRemoveWorktree(worktreePath, name, branch.threads.length, hasRunning)
+              }
+              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-3" />
+            </button>
+          )}
+          <span
+            aria-hidden="true"
+            className="inline-flex size-4 items-center justify-center text-muted-foreground-3"
+          >
+            <ChevronRight
+              className={cn(
+                "size-3 transition-transform duration-150",
+                !collapsed && "rotate-90",
+              )}
+            />
+          </span>
+        </div>
+      </div>
+      {!collapsed && (
+        <div id={panelId} className="flex flex-col gap-0.5 pl-2.5">
+          {branch.threads.map((thread) => (
+            <SidebarThreadRow
+              key={thread.id}
+              thread={thread}
+              active={activePathname === `/threads/${thread.id}`}
+              onSelect={onSelectThread}
+              onPinToggle={onPinToggle}
+              onDelete={onDelete}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SidebarProjectGroupSectionProps {
+  group: SidebarProjectGroup;
+  target?: ExecutionTarget;
+  projectPinned: boolean;
+  onToggleProjectPin?: () => void;
+  activePathname: string;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  isBranchCollapsed: (branch: SidebarBranchGroup) => boolean;
+  onToggleBranch: (branch: SidebarBranchGroup) => void;
+  onMoveProject?: (direction: -1 | 1) => void;
+  canMoveUp?: boolean;
+  canMoveDown?: boolean;
+  onNewThread: (project: Project | null, branch?: string) => void;
+  onNewWorktree?: (project: Project) => void;
+  onRemoveWorktree?: (project: Project, worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
+  onSelectThread?: () => void;
+  onPinToggle: (thread: Thread) => void;
+  onDelete: (thread: Thread) => void;
+}
+
+function SidebarProjectGroupSection({
+  group,
+  target,
+  projectPinned,
+  onToggleProjectPin,
+  activePathname,
+  collapsed,
+  onToggleCollapse,
+  isBranchCollapsed,
+  onToggleBranch,
+  onMoveProject,
+  canMoveUp,
+  canMoveDown,
+  onNewThread,
+  onNewWorktree,
+  onRemoveWorktree,
+  onSelectThread,
+  onPinToggle,
+  onDelete,
+}: SidebarProjectGroupSectionProps): React.JSX.Element {
+  const panelId = React.useId();
+  const [menuOpen, setMenuOpen] = React.useState(false);
+
+  let collapsedStatusGlyph: React.ReactNode = null;
+  if (group.needsYouCount > 0) {
+    collapsedStatusGlyph = (
+      <span
+        title={`${group.needsYouCount} awaiting your input`}
+        className="size-1.5 shrink-0 rounded-full bg-foreground"
+      />
+    );
+  } else if (group.workingCount > 0) {
+    collapsedStatusGlyph = (
+      <DotGridLoader
+        size={8}
+        label={`${group.workingCount} working`}
+        className="text-foreground/70"
+      />
+    );
+  } else if (group.errorCount > 0) {
+    collapsedStatusGlyph = (
+      <span
+        title={`${group.errorCount} with errors`}
+        className="size-1.5 shrink-0 rounded-full bg-destructive"
+      />
+    );
+  }
+
+  const headerButton = (
+    <button
+      type="button"
+      onClick={onToggleCollapse}
+      aria-expanded={!collapsed}
+      aria-controls={panelId}
+      title={group.project ? undefined : group.label}
+      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-micro font-medium text-muted-foreground-2 transition-colors outline-none hover:text-foreground/85 focus-visible:text-foreground"
+    >
+      {group.isNoProject ? (
+        <Folder className="size-3.5 shrink-0 text-muted-foreground-2/85 transition-colors group-hover/project-header:text-muted-foreground-1" />
+      ) : (
+        <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2/85 transition-colors group-hover/project-header:text-muted-foreground-1" />
+      )}
+      <span className="truncate">{group.label}</span>
+      {projectPinned && (
+        <Pin className="size-2.5 shrink-0 text-muted-foreground-3" />
+      )}
+      <span
+        aria-hidden="true"
+        className="ml-0.5 h-px min-w-2 flex-1 bg-border-1"
+      />
+      {collapsed && (
+        <span className="flex shrink-0 items-center gap-1 pl-0.5 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-0 group-hover/project-header:opacity-0">
+          {collapsedStatusGlyph}
+          <span>{group.threads.length}</span>
+          <span className="inline-flex size-4 items-center justify-center">
+            <ChevronRight className="size-3 text-muted-foreground-3" />
+          </span>
+        </span>
+      )}
+    </button>
+  );
+
+  return (
+    <div
+      data-slot="sidebar-project-group"
+      data-project-key={group.key}
+      className="flex flex-col gap-0.5"
+    >
+      <div className="group/project-header relative flex h-6 items-center gap-1.5 pr-1 pl-2">
+        {group.project ? (
+          <ProjectHoverCard
+            project={group.project}
+            target={target}
+            pinned={projectPinned}
+            onTogglePin={() => onToggleProjectPin?.()}
+            onNewThread={(proj) => onNewThread(proj)}
+            onNavigate={onSelectThread}
+          >
+            {headerButton}
+          </ProjectHoverCard>
+        ) : (
+          headerButton
+        )}
+
+        {/* Hover / keyboard-focus actions overlaid cleanly on bg-chrome (kept while the menu is open) */}
+        <div
+          data-menu-open={menuOpen ? "true" : undefined}
+          className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 bg-chrome pl-1.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100 data-[menu-open=true]:opacity-100"
+        >
+          {group.project && onMoveProject && (
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={`${group.label} actions`}
+                    className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground aria-expanded:bg-secondary"
+                  />
+                }
+              >
+                <MoreHorizontal className="size-3" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem
+                  disabled={!canMoveUp}
+                  onClick={() => onMoveProject(-1)}
+                >
+                  <ArrowUp className="size-3.5" />
+                  <span>Move up</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!canMoveDown}
+                  onClick={() => onMoveProject(1)}
+                >
+                  <ArrowDown className="size-3.5" />
+                  <span>Move down</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {group.project && onNewWorktree && (
+                  <>
+                    <DropdownMenuItem onClick={() => onNewWorktree(group.project!)}>
+                      <FolderTree className="size-3.5" />
+                      <span>New worktree…</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem onClick={() => onToggleProjectPin?.()}>
+                  <Pin className="size-3.5" />
+                  <span>{projectPinned ? "Unpin project" : "Pin to top"}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => onNewThread(group.project)}
+                  aria-label={
+                    group.project
+                      ? `New thread in ${group.label}`
+                      : "New thread without project"
+                  }
+                  className="pointer-events-auto inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              <Plus className="size-3" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {group.project ? `New thread in ${group.label}` : "New thread"}
+            </TooltipContent>
+          </Tooltip>
+          <span
+            aria-hidden="true"
+            className="inline-flex size-4 items-center justify-center text-muted-foreground-3"
+          >
+            <ChevronRight
+              className={cn(
+                "size-3 transition-transform duration-150",
+                !collapsed && "rotate-90",
+              )}
+            />
+          </span>
+        </div>
+      </div>
+
+      {!collapsed && (
+        <div id={panelId} className="flex flex-col gap-0.5">
+          {group.branches.map((branch) =>
+            branch.branch === null ? (
+              // Plain-folder / branchless threads sit directly under the project.
+              branch.threads.map((thread) => (
+                <SidebarThreadRow
+                  key={thread.id}
+                  thread={thread}
+                  active={activePathname === `/threads/${thread.id}`}
+                  onSelect={onSelectThread}
+                  onPinToggle={onPinToggle}
+                  onDelete={onDelete}
+                />
+              ))
+            ) : (
+              <SidebarBranchSection
+                key={branch.key}
+                branch={branch}
+                collapsed={isBranchCollapsed(branch)}
+                onToggleCollapse={() => onToggleBranch(branch)}
+                activePathname={activePathname}
+                onSelectThread={onSelectThread}
+                onPinToggle={onPinToggle}
+                onDelete={onDelete}
+                onNewThreadOnBranch={
+                  group.project
+                    ? (b) => onNewThread(group.project, b)
+                    : undefined
+                }
+                onRemoveWorktree={
+                  group.project && onRemoveWorktree
+                    ? (wtPath, bName, count, running) =>
+                        onRemoveWorktree(group.project!, wtPath, bName, count, running)
+                    : undefined
+                }
+                projectCwd={group.project?.cwd}
+              />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function initialsOf(name: string | undefined): string {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return (parts[0]![0]! + parts[parts.length - 1]![0]!).toUpperCase();
+}
+
+/** Account footer: avatar + name + node status, with a small menu. */
+function SidebarAccountFooter({
+  onCloseMobile,
+}: {
+  onCloseMobile?: () => void;
+}): React.JSX.Element {
+  const nav = useNavigation();
+  const bootstrapQuery = useBootstrap();
+  const nodesQuery = useNodes();
+  const providersQuery = useProviders();
+  const quotasQuery = useQuotas();
+  const wsStatus = useWorkspaceWsStatus();
+  const themeMode = useThemeStore((s) => s.mode);
+  const setThemeMode = useThemeStore((s) => s.setMode);
+  const updatePrefs = useUpdatePreferences();
+  const updateStatus = useUpdaterStore((s) => s.status);
+  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const installUpdate = useUpdaterStore((s) => s.installUpdate);
+  const hasReadyUpdate =
+    updateStatus.state === "downloaded" ||
+    (updateStatus.state === "available" && Boolean(updateStatus.manualOnly));
+
+  const user = bootstrapQuery.data?.user;
+  const nodes = nodesQuery.data ?? [];
+  const onlineNodeCount = nodes.filter((n) => n.status === "online").length;
+  const hasMagpie = React.useMemo(() => {
+    const providers = providersQuery.data ?? [];
+    const quotas = quotasQuery.data ?? [];
+    return (
+      providers.some((p) => p.routeKind === "magpie" || p.kind === "magpie") ||
+      quotas.some((q) => q.source === "magpie" || q.provider === "magpie")
+    );
+  }, [providersQuery.data, quotasQuery.data]);
+
+  const online = onlineNodeCount > 0 || wsStatus === "connected";
+  const connecting = wsStatus === "connecting" || wsStatus === "reconnecting";
+  const statusText = online
+    ? onlineNodeCount > 1
+      ? `${onlineNodeCount} nodes`
+      : "Online"
+    : connecting
+      ? "Connecting…"
+      : "Offline";
+  const statusTitle =
+    onlineNodeCount > 0
+      ? `${onlineNodeCount} ${onlineNodeCount === 1 ? "node" : "nodes"} online`
+      : wsStatus === "connected"
+        ? "Local node online"
+        : statusText;
+
+  const go = (to: string) => {
+    nav.push(to);
+    onCloseMobile?.();
+  };
+
+  const applyThemeMode = (mode: ThemeMode) => {
+    setThemeMode(mode);
+    updatePrefs.mutate({ themeMode: mode });
+  };
+
+  return (
+    <div className="flex items-center gap-1 border-t border-border-1 p-2">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label="Account menu"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-secondary aria-expanded:bg-secondary"
+            />
+          }
+        >
+          <span className="relative shrink-0">
+            {user?.avatarUrl ? (
+              <img
+                src={user.avatarUrl}
+                alt=""
+                className="size-7 rounded-full object-cover"
+              />
+            ) : (
+              <span className="grid size-7 place-items-center rounded-full bg-foreground text-[10.5px] font-semibold tracking-wide text-background">
+                {initialsOf(user?.name)}
+              </span>
+            )}
+            <span
+              className={cn(
+                "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-chrome",
+                online
+                  ? "bg-success"
+                  : connecting
+                    ? "animate-pulse bg-muted-foreground-2"
+                    : "bg-muted-foreground-3",
+              )}
+            />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-caption font-medium text-foreground">
+              {user?.name ?? "Local user"}
+            </span>
+            <span
+              title={statusTitle}
+              className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2"
+            >
+              <span className="truncate">{statusText}</span>
+              {hasMagpie && (
+                <span
+                  title="Magpie local gateway connected"
+                  className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground-2"
+                >
+                  · <MagpieLogo size={9} /> Magpie
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="top" align="start" className="w-56">
+          <DropdownMenuLabel className="truncate">
+            {user?.email ?? user?.name ?? "Account"}
+          </DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => go("/settings/general")}>
+            <Settings className="size-3.5" />
+            Settings
+            <DropdownMenuShortcut>⌘,</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => go("/settings/usage")}>
+            <BarChart3 className="size-3.5" />
+            Usage
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => go("/machines")}>
+            <Server className="size-3.5" />
+            Machines
+          </DropdownMenuItem>
+          {updateStatus.state === "downloaded" ? (
+            <DropdownMenuItem
+              onClick={() => {
+                onCloseMobile?.();
+                void installUpdate();
+              }}
+            >
+              <RefreshCw className="size-3.5 text-success" />
+              <span>Restart to update (v{updateStatus.version})</span>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              onClick={() => {
+                onCloseMobile?.();
+                void checkForUpdates();
+              }}
+            >
+              <ArrowDownCircle
+                className={cn(
+                  "size-3.5",
+                  hasReadyUpdate && "text-success",
+                )}
+              />
+              <span>
+                {updateStatus.state === "available"
+                  ? `Update available (v${updateStatus.version})`
+                  : "Check for updates"}
+              </span>
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={themeMode}
+            onValueChange={(v) => applyThemeMode(v as ThemeMode)}
+          >
+            <DropdownMenuRadioItem value="light">
+              <Sun className="size-3.5" />
+              Light
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="dark">
+              <Moon className="size-3.5" />
+              Dark
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="system">
+              <Monitor className="size-3.5" />
+              System
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <AppLink
+              to="/settings/general"
+              onClick={onCloseMobile}
+              aria-label="Settings"
+              className={cn(
+                "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
+                nav.pathname.startsWith("/settings")
+                  ? "bg-secondary-hover text-foreground"
+                  : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+              )}
+            />
+          }
+        >
+          <Settings className="size-3.5" />
+          {hasReadyUpdate && (
+            <span
+              aria-label="Update available"
+              className="absolute top-1 right-1 size-1.5 rounded-full bg-success"
+            />
+          )}
+        </TooltipTrigger>
+        <TooltipContent side="top">Settings (⌘,)</TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
+export interface MainSidebarProps {
+  onCloseMobile?: () => void;
+  className?: string;
+}
+
+export function MainSidebar({
+  onCloseMobile,
+  className,
+}: MainSidebarProps): React.JSX.Element {
+  const nav = useNavigation();
+  const platform = usePlatform();
+  const toggleSidebar = useShellStore((s) => s.toggleSidebar);
+  const setCommandMenuOpen = useShellStore((s) => s.setCommandMenuOpen);
+  const setSelectedProjectId = useComposerStore((s) => s.setSelectedProjectId);
+  const setSelectedTargetId = useComposerStore((s) => s.setSelectedTargetId);
+  const setSelectedBranch = useComposerStore((s) => s.setSelectedBranch);
+  const setHarness = useComposerStore((s) => s.setHarness);
+  const setModel = useComposerStore((s) => s.setModel);
+
+  const bootstrapQuery = useBootstrap();
+  const projectsQuery = useProjects();
+  const targetsQuery = useTargets();
+  const threadsQuery = useThreads({ archived: false, limit: 60 });
+  const fleetQuery = useFleetSummary();
+
+  const updateThread = useUpdateThread();
+  const updateProject = useUpdateProject();
+  const deleteThread = useDeleteThread();
+  const {
+    collapsed: collapsedProjects,
+    toggle: toggleProjectCollapsed,
+    now: collapseNow,
+  } =
+    useCollapsedProjectGroups();
+  const { pinnedSet: pinnedProjects, togglePin: toggleProjectPin } =
+    usePinnedProjects();
+  const activeThreadId = nav.pathname.startsWith("/threads/")
+    ? nav.pathname.slice("/threads/".length).split("/")[0] ?? null
+    : null;
+  /** Explicit user choice first, else idle for 48h → collapsed (see isSidebarGroupCollapsed). */
+  const isGroupCollapsed = (
+    key: string,
+    g: { latestActivityMs: number; threads: readonly Thread[] },
+  ): boolean =>
+    isSidebarGroupCollapsed({
+      explicit: collapsedProjects[key],
+      latestActivityMs: g.latestActivityMs,
+      threads: g.threads,
+      activeThreadId,
+      now: collapseNow,
+    });
+
+  const projects = React.useMemo(
+    () => projectsQuery.data ?? bootstrapQuery.data?.projects ?? [],
+    [projectsQuery.data, bootstrapQuery.data?.projects],
+  );
+  const targetsById = React.useMemo(() => {
+    const list = targetsQuery.data ?? bootstrapQuery.data?.targets ?? [];
+    return new Map(list.map((t) => [t.id, t]));
+  }, [targetsQuery.data, bootstrapQuery.data?.targets]);
+  const threads = React.useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
+  const { pinned, groups } = React.useMemo(
+    () => groupSidebarThreads(threads, projects, pinnedProjects),
+    [threads, projects, pinnedProjects],
+  );
+
+  const fleetBadge = fleetQuery.data
+    ? fleetQuery.data.needsAttentionCount > 0
+      ? { value: fleetQuery.data.needsAttentionCount, strong: true }
+      : fleetQuery.data.workingCount > 0
+        ? { value: fleetQuery.data.workingCount, strong: false }
+        : null
+    : null;
+
+  const handlePinToggle = (thread: Thread) => {
+    updateThread.mutate(
+      { id: thread.id, patch: { pinned: !thread.pinned } },
+      {
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleMoveProject = (project: Project, direction: -1 | 1) => {
+    const position = computeProjectMove(projects, project.id, direction);
+    if (position === null) return;
+    updateProject.mutate(
+      { id: project.id, patch: { sortOrder: position } },
+      { onError: (err) => toast.error(err.message) },
+    );
+  };
+
+  const handleDelete = (thread: Thread) => {
+    const isCurrent = nav.pathname === `/threads/${thread.id}`;
+    deleteThread.mutate(thread.id, {
+      onSuccess: () => {
+        toast.success("Thread deleted");
+        if (isCurrent) {
+          nav.push("/new");
+        }
+      },
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
+  const createWorktree = useCreateTargetWorktree();
+  const [newWorktreeProject, setNewWorktreeProject] = React.useState<Project | null>(null);
+  const [newWorktreeBranch, setNewWorktreeBranch] = React.useState("");
+  const [deleteWorktreeState, setDeleteWorktreeState] = React.useState<{
+    project: Project;
+    path: string;
+    branch: string;
+    threadCount: number;
+    hasRunning: boolean;
+  } | null>(null);
+
+  const handleCreateSidebarWorktree = () => {
+    if (!newWorktreeProject) return;
+    const branch = sanitizeBranchName(newWorktreeBranch);
+    if (!branch) {
+      toast.error("Enter a valid branch name");
+      return;
+    }
+    createWorktree.mutate(
+      {
+        targetId: newWorktreeProject.targetId,
+        input: {
+          cwd: newWorktreeProject.cwd,
+          branch,
+          base: newWorktreeProject.defaultBranch || undefined,
+          newBranch: true,
+        },
+      },
+      {
+        onSuccess: (wt) => {
+          toast.success(`Created worktree (${wt.branch || branch})`);
+          setSelectedProjectId(newWorktreeProject.id);
+          setSelectedTargetId(newWorktreeProject.targetId);
+          setSelectedBranch(wt.branch || branch);
+          setNewWorktreeProject(null);
+          setNewWorktreeBranch("");
+          nav.push("/new");
+          onCloseMobile?.();
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleNewThreadForProject = React.useCallback(
+    (project: Project | null, branchOverride?: string) => {
+      if (!project) {
+        setSelectedProjectId(null);
+        setSelectedBranch(null);
+      } else {
+        setSelectedProjectId(project.id);
+        setSelectedTargetId(project.targetId);
+        setSelectedBranch(branchOverride ?? project.defaultBranch ?? null);
+        if (project.defaultHarness) {
+          setHarness(project.defaultHarness);
+        }
+        if (project.defaultModelKey && project.defaultRouteId) {
+          setModel(project.defaultModelKey, project.defaultRouteId);
+        }
+      }
+      nav.push("/new");
+      onCloseMobile?.();
+    },
+    [
+      nav,
+      onCloseMobile,
+      setHarness,
+      setModel,
+      setSelectedBranch,
+      setSelectedProjectId,
+      setSelectedTargetId,
+    ],
+  );
+
+  const isMacDesktop = platform.isDesktop && platform.os === "macos";
+
+  return (
+    <aside
+      data-slot="main-sidebar"
+      className={cn(
+        "flex h-full shrink-0 flex-col bg-chrome text-sidebar-foreground select-none",
+        className,
+      )}
+    >
+      {/* Header (h-11, traffic-light safe on macOS desktop) */}
+      <div
+        className={cn(
+          "desktop-drag-region flex h-11 shrink-0 items-center justify-between gap-2 px-3",
+          isMacDesktop && "pl-[74px]",
+        )}
+      >
+        <AppLink
+          to="/new"
+          onClick={onCloseMobile}
+          className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
+        >
+          <Ton618Mark size={18} />
+          <span className="truncate">ton618</span>
+        </AppLink>
+
+        <div className="desktop-no-drag flex items-center gap-0.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => setCommandMenuOpen(true)}
+                  aria-label="Search or run command"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              <Search className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Search (⌘K)</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => {
+                    // In the mobile drawer this only closes the drawer; it must
+                    // not flip the persisted desktop sidebar state.
+                    if (onCloseMobile) onCloseMobile();
+                    else toggleSidebar();
+                  }}
+                  aria-label={onCloseMobile ? "Close menu" : "Collapse sidebar"}
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+                />
+              }
+            >
+              <PanelLeftClose className="size-4" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">Toggle sidebar (⌘B)</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Primary CTA */}
+      <div className="px-2.5 pb-2">
+        <AppLink
+          to="/new"
+          onClick={onCloseMobile}
+          className="flex h-[var(--h-control-sm)] w-full items-center gap-2 rounded-md border border-border-2 bg-button px-2.5 text-caption font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
+        >
+          <Plus className="size-3.5 text-muted-foreground-1" />
+          <span>New thread</span>
+          <span className="ml-auto text-micro text-muted-foreground-3 pointer-coarse:hidden">⌘N</span>
+        </AppLink>
+      </div>
+
+      {/* Navigation Links */}
+      <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2 pb-2">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = item.match(nav.pathname);
+          const badge = item.to === "/fleet" ? fleetBadge : null;
+          return (
+            <AppLink
+              key={item.to}
+              to={item.to}
+              onClick={onCloseMobile}
+              className={cn(
+                "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
+                active
+                  ? "bg-row-active text-foreground"
+                  : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5 shrink-0" />
+              <span className="truncate">{item.label}</span>
+              {badge && (
+                <span
+                  title={badge.strong ? "Need you" : "Working"}
+                  className={cn(
+                    "ml-auto min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium tabular-nums",
+                    badge.strong
+                      ? "bg-foreground text-background"
+                      : "bg-secondary text-muted-foreground-1",
+                  )}
+                >
+                  {badge.value}
+                </span>
+              )}
+            </AppLink>
+          );
+        })}
+      </nav>
+
+      {/* Scrollable Captains + Threads */}
+      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 py-1">
+        <SectionErrorBoundary>
+          <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
+        </SectionErrorBoundary>
+
+        {pinned.length > 0 && (
+          <div data-slot="sidebar-pinned" className="flex flex-col gap-0.5">
+            <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
+              <Pin className="size-3 shrink-0 text-muted-foreground-2/85" />
+              <span>Pinned</span>
+              <span aria-hidden="true" className="ml-0.5 h-px flex-1 bg-border-1" />
+            </div>
+            {pinned.map((thread) => (
+              <SidebarThreadRow
+                key={thread.id}
+                thread={thread}
+                active={nav.pathname === `/threads/${thread.id}`}
+                onSelect={onCloseMobile}
+                onPinToggle={handlePinToggle}
+                onDelete={handleDelete}
+              />
+            ))}
+          </div>
+        )}
+
+        {groups.length === 0 ? (
+          pinned.length === 0 && (
+            <div className="px-2 py-3 text-micro text-muted-foreground-3">
+              No threads yet
+            </div>
+          )
+        ) : (
+          groups.map((group) => (
+            <SidebarProjectGroupSection
+              key={group.key}
+              group={group}
+              target={
+                group.project
+                  ? targetsById.get(group.project.targetId)
+                  : undefined
+              }
+              projectPinned={Boolean(
+                group.project && pinnedProjects.has(group.project.id),
+              )}
+              onToggleProjectPin={
+                group.project
+                  ? () => toggleProjectPin(group.project!.id)
+                  : undefined
+              }
+              activePathname={nav.pathname}
+              collapsed={isGroupCollapsed(group.key, group)}
+              onToggleCollapse={() =>
+                toggleProjectCollapsed(group.key, isGroupCollapsed(group.key, group))
+              }
+              isBranchCollapsed={(branch) =>
+                isGroupCollapsed(`${group.key}::${branch.key}`, branch)
+              }
+              onToggleBranch={(branch) => {
+                const key = `${group.key}::${branch.key}`;
+                toggleProjectCollapsed(key, isGroupCollapsed(key, branch));
+              }}
+              onMoveProject={
+                group.project
+                  ? (direction) => handleMoveProject(group.project!, direction)
+                  : undefined
+              }
+              canMoveUp={
+                group.project
+                  ? computeProjectMove(projects, group.project.id, -1) !== null
+                  : false
+              }
+              canMoveDown={
+                group.project
+                  ? computeProjectMove(projects, group.project.id, 1) !== null
+                  : false
+              }
+              onNewThread={handleNewThreadForProject}
+              onNewWorktree={(proj) => {
+                setNewWorktreeBranch("");
+                setNewWorktreeProject(proj);
+              }}
+              onRemoveWorktree={(proj, wtPath, bName, count, running) =>
+                setDeleteWorktreeState({
+                  project: proj,
+                  path: wtPath,
+                  branch: bName,
+                  threadCount: count,
+                  hasRunning: running,
+                })
+              }
+              onSelectThread={onCloseMobile}
+              onPinToggle={handlePinToggle}
+              onDelete={handleDelete}
+            />
+          ))
+        )}
+      </div>
+
+      {/* Background jobs, directly above the account footer */}
+      <SectionErrorBoundary>
+        <SidebarJobsIndicator className="pt-2" />
+      </SectionErrorBoundary>
+
+      {/* Account footer */}
+      <SidebarAccountFooter onCloseMobile={onCloseMobile} />
+
+      {/* Quick new worktree dialog */}
+      <Dialog
+        open={newWorktreeProject !== null}
+        onOpenChange={(next) => {
+          if (!next) setNewWorktreeProject(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-[14px]">
+              <FolderTree className="size-4 text-muted-foreground-1" />
+              <span>New worktree</span>
+            </DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Create a new branch &amp; isolated worktree in{" "}
+              <span className="font-medium text-foreground">
+                {newWorktreeProject?.name}
+              </span>
+              .
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateSidebarWorktree();
+            }}
+            className="flex flex-col gap-3"
+          >
+            <Input
+              autoFocus
+              value={newWorktreeBranch}
+              onChange={(e) => setNewWorktreeBranch(e.target.value)}
+              placeholder="feat/my-branch"
+              className="font-mono text-[12.5px]"
+            />
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setNewWorktreeProject(null)}
+                disabled={createWorktree.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={
+                  createWorktree.isPending || !sanitizeBranchName(newWorktreeBranch)
+                }
+              >
+                {createWorktree.isPending ? "Creating…" : "Create worktree"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {deleteWorktreeState && (
+        <DeleteWorktreeDialog
+          open={true}
+          onOpenChange={(next) => {
+            if (!next) setDeleteWorktreeState(null);
+          }}
+          targetId={deleteWorktreeState.project.targetId}
+          repoCwd={deleteWorktreeState.project.cwd}
+          worktree={{
+            path: deleteWorktreeState.path,
+            branch: deleteWorktreeState.branch,
+          }}
+          threadCount={deleteWorktreeState.threadCount}
+          hasRunningThread={deleteWorktreeState.hasRunning}
+          onDeleted={() => setDeleteWorktreeState(null)}
+        />
+      )}
+    </aside>
+  );
+}

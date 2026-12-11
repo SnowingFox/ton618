@@ -1,0 +1,45 @@
+import * as React from "react";
+import { BrowserRouter } from "react-router-dom";
+import { CoreProvider } from "@ton618/core";
+import { Toaster } from "@ton618/ui";
+import {
+  AppErrorBoundary,
+  AppearanceSync,
+  CommandPalette,
+  RouteErrorBoundary,
+  SectionErrorBoundary,
+  SilentErrorBoundary,
+  Ton618Routes,
+  Ton618Shell,
+} from "@ton618/views";
+import { WebNavigationProvider } from "./platform/web-navigation";
+import { createWebPlatformAdapter } from "./platform/web-platform";
+
+export function App(): React.JSX.Element {
+  const platform = React.useMemo(() => createWebPlatformAdapter(), []);
+
+  return (
+    <CoreProvider platform={platform}>
+      <BrowserRouter>
+        <WebNavigationProvider>
+          {/* Render-less; an error here must never blank the app */}
+          <SilentErrorBoundary>
+            <AppearanceSync />
+          </SilentErrorBoundary>
+          <AppErrorBoundary>
+            <Ton618Shell>
+              {/* Resets on route change; a crashing page never white-screens the app */}
+              <RouteErrorBoundary>
+                <Ton618Routes />
+              </RouteErrorBoundary>
+            </Ton618Shell>
+            <SectionErrorBoundary>
+              <CommandPalette />
+            </SectionErrorBoundary>
+          </AppErrorBoundary>
+          <Toaster position="bottom-right" />
+        </WebNavigationProvider>
+      </BrowserRouter>
+    </CoreProvider>
+  );
+}

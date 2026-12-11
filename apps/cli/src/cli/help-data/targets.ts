@@ -1,0 +1,78 @@
+import type { HelpCommand } from './types';
+
+export const TARGETS_GROUP_COMMAND: HelpCommand = {
+  name: 'targets',
+  description: 'Inspect execution targets (local, SSH devbox, Docker), git status, files, and branches',
+  usageText: 'ton targets <list|probe|git|files|dirs|branches|discover|docker> [...args] [options]',
+  subcommands: [
+    ['targets list', 'List configured execution targets with health & installed harnesses'],
+    ['targets probe <id>', 'Probe target health and installed agent CLIs'],
+    ['targets git <id> [--cwd <path>]', 'Show git branch, ahead/behind, and dirty files on a target'],
+    ['targets files <id> [--cwd <path>] [-q <q>]', 'List files on a target'],
+    ['targets dirs <id> [-q <q>] [--limit <n>]', 'Browse directories on a target'],
+    ['targets branches <id> [--cwd <path>]', 'List git branches on a target'],
+    ['targets discover <ssh|docker> [--node <id>]', 'Discover SSH config hosts or Docker containers'],
+    ['targets docker <id> <start|stop|restart>', 'Control a Docker container target'],
+  ],
+  options: [
+    ['--cwd <path>', 'Target working directory (git, files, branches)'],
+    ['-q, --query <text>', 'Search filter (files, dirs)'],
+    ['--limit <n>', 'Max entries (dirs)'],
+    ['--node <id>', 'Host node ID (discover)'],
+    ['--diff', 'Include patch diffs in `targets git`'],
+  ],
+  exampleGroups: [
+    {
+      title: 'Inspecting targets & repos',
+      examples: [
+        ['ton targets list', 'List local, SSH, and Docker execution targets.'],
+        ['ton targets probe local-target', 'Re-probe health and installed CLIs on local-target.'],
+        ['ton targets git local-target --cwd /path/to/repo', 'Inspect git branch and dirty file summary.'],
+        ['ton targets discover ssh', 'Discover SSH hosts from ~/.ssh/config.'],
+      ],
+    },
+  ],
+  notes: ['Aliases: "target", "tgt". Target IDs also match by target name.'],
+};
+
+export const PROJECTS_GROUP_COMMAND: HelpCommand = {
+  name: 'projects',
+  description: 'List and manage registered Ton618 projects',
+  usageText: 'ton projects <list|create|update|delete> [...args] [options]',
+  subcommands: [
+    ['projects list', 'List workspace projects'],
+    ['projects create --name <name> --cwd <path> [options]', 'Register a new project'],
+    ['projects update <id> [options]', 'Update project defaults or instructions'],
+    ['projects delete <id> [--yes]', 'Delete a project'],
+  ],
+  options: [
+    ['--name <name>', 'Project name'],
+    ['--target <id>', 'Execution target ID or name (default: local-target)'],
+    ['--cwd <path>', 'Repository path on target'],
+    ['--repo-url <url>', 'Git remote URL (optional clone)'],
+    ['--clone', 'Clone --repo-url if directory does not exist'],
+    ['--branch <name>', 'Default branch'],
+    ['--harness <id>', 'Default harness'],
+    ['--model <key>', 'Default model key'],
+    ['--description <text>', 'Project description'],
+    ['-y, --yes', 'Skip delete confirmation'],
+  ],
+  exampleGroups: [
+    {
+      title: 'Managing projects',
+      examples: [
+        ['ton projects list', 'List all workspace projects with target and default harness.'],
+        ['ton projects create --name ton618 --cwd /path/to/repo', 'Register a local repository as a project.'],
+      ],
+    },
+  ],
+  notes: ['Aliases: "project", "proj".'],
+};
+
+export const INFRA_COMMANDS: HelpCommand[] = [
+  { name: 'targets list', description: 'List execution targets and probed harnesses', options: [] },
+  { name: 'targets git', description: 'Inspect git status and diff on a target', options: [] },
+  { name: 'projects list', description: 'List workspace projects', options: [] },
+  { name: 'nodes', description: 'List connected host and daemon nodes', options: [] },
+  { name: 'gateway', description: 'Check daemon-relayed Magpie gateway status', options: [] },
+];

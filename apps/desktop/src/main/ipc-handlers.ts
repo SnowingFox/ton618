@@ -1,0 +1,238 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  shell,
+} from "electron";
+import {
+  IPC_CHANNELS,
+  normalizePlatformOS,
+  type ChromeReportPayload,
+  type DaemonStatus,
+  type DesktopRuntimeConfig,
+  type NotificationPayload,
+  type ServerStatus,
+} from "../shared/ipc-types";
+import type { DaemonManager } from "./daemon-manager";
+import type { ServerManager } from "./server-manager";
+
+const FALLBACK_DARK_BG = "#121214";
+const FALLBACK_LIGHT_BG = "#f4f4f6";
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const RGB_COLOR_RE =
+  /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*[\d.]+)?\s*\)$/i;
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function toHexByte(n: number): string {
+  return clampByte(n).toString(16).padStart(2, "0");
+}
+
+/**
+ * Convert a CSS hex or rgb()/rgba() string to a 6-digit hex color accepted by
+ * Electron's `setBackgroundColor` / `setTitleBarOverlay`, falling back cleanly
+ * if the renderer passed an unsupported syntax (e.g. `oklch(...)`).
+ */
+export function resolveElectronHexColor(bg: string, isDark: boolean): string {
+  const trimmed = typeof bg === "string" ? bg.trim() : "";
+  if (HEX_COLOR_RE.test(trimmed)) {
+    return trimmed;
+  }
+  const rgbMatch = RGB_COLOR_RE.exec(trimmed);
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    return `#${toHexByte(r)}${toHexByte(g)}${toHexByte(b)}`;
+  }
+  return isDark ? FALLBACK_DARK_BG : FALLBACK_LIGHT_BG;
+}
+
+export function isSafeExternalUrl(rawUrl: string): boolean {
+  try {
+    const { protocol } = new URL(rawUrl);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export async function openExternalSafely(rawUrl: string): Promise<void> {
+  if (typeof rawUrl !== "string" || !isSafeExternalUrl(rawUrl)) {
+    console.warn(`[ton618:security] blocked openExternal for disallowed URL`);
+    return;
+  }
+  await shell.openExternal(rawUrl);
+}
+
+export interface RegisterIpcHandlersDeps {
+  serverManager: ServerManager;
+  daemonManager: DaemonManager;
+  getMainWindow: () => BrowserWindow | null;
+}
+
+export function registerIpcHandlers({
+  serverManager,
+  daemonManager,
+  getMainWindow,
+}: RegisterIpcHandlersDeps): () => void {
+  const unsubDaemonStatus = daemonManager.onStatus((status) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.DAEMON_STATUS, status);
+      }
+    }
+  });
+
+  // Synchronous runtime config lookup so sandboxed preload initializes with zero flash.
+  ipcMain.on(IPC_CHANNELS.RUNTIME_CONFIG_GET, (event) => {
+    const config: DesktopRuntimeConfig = {
+      apiBaseUrl: serverManager.apiBaseUrl,
+      wsBaseUrl: serverManager.wsBaseUrl,
+      platform: normalizePlatformOS(process.platform),
+      appVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      serverManaged: serverManager.isManaged(),
+      daemonStatus: daemonManager.getStatus(),
+    };
+    event.returnValue = config;
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.PICK_DIRECTORY,
+    async (event, defaultPath?: unknown): Promise<string | null> => {
+      const win =
+        BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
+      const safeDefault =
+        typeof defaultPath === "string" && defaultPath.trim().length > 0
+          ? defaultPath.trim()
+          : undefined;
+      const options: Electron.OpenDialogOptions = {
+        properties: ["openDirectory", "createDirectory"],
+        ...(safeDefault ? { defaultPath: safeDefault } : {}),
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return null;
+      }
+      return result.filePaths[0] ?? null;
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.OPEN_EXTERNAL,
+    async (_event, url: unknown): Promise<void> => {
+      if (typeof url !== "string") return;
+      await openExternalSafely(url);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.NOTIFY,
+    async (event, payload: unknown): Promise<void> => {
+      if (!Notification.isSupported()) return;
+      if (!payload || typeof payload !== "object") return;
+      const { title, body } = payload as Partial<NotificationPayload>;
+      if (typeof title !== "string" || !title.trim()) return;
+
+      const notification = new Notification({
+        title: title.trim(),
+        body: typeof body === "string" ? body : "",
+      });
+      const senderWindow =
+        BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
+      notification.on("click", () => {
+        if (senderWindow && !senderWindow.isDestroyed()) {
+          if (senderWindow.isMinimized()) senderWindow.restore();
+          senderWindow.show();
+          senderWindow.focus();
+        }
+      });
+      notification.show();
+    },
+  );
+
+  ipcMain.on(IPC_CHANNELS.REPORT_CHROME, (event, payload: unknown) => {
+    if (!payload || typeof payload !== "object") return;
+    const { bg, isDark } = payload as Partial<ChromeReportPayload>;
+    const win = BrowserWindow.fromWebContents(event.sender) ?? getMainWindow();
+    if (!win || win.isDestroyed()) return;
+
+    const dark = isDark === true;
+    const hexBg = resolveElectronHexColor(typeof bg === "string" ? bg : "", dark);
+    try {
+      win.setBackgroundColor(hexBg);
+    } catch {
+      // Ignore invalid color errors on unsupported platforms
+    }
+
+    if (process.platform !== "darwin") {
+      try {
+        win.setTitleBarOverlay({
+          color: hexBg,
+          symbolColor: dark ? "#f4f4f5" : "#18181b",
+          height: 40,
+        });
+      } catch {
+        // setTitleBarOverlay is only available when titleBarOverlay is enabled
+      }
+    }
+  });
+
+  ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) {
+      win.close();
+    }
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.DAEMON_GET_STATUS,
+    async (): Promise<DaemonStatus> => daemonManager.getStatus(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.DAEMON_START,
+    async (_event, serverWsUrl?: unknown): Promise<DaemonStatus> =>
+      daemonManager.start(
+        typeof serverWsUrl === "string" ? serverWsUrl : undefined,
+      ),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.DAEMON_STOP,
+    async (): Promise<DaemonStatus> => daemonManager.stop(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SERVER_GET_STATUS,
+    async (): Promise<ServerStatus> => serverManager.getStatus(),
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SERVER_RESTART,
+    async (): Promise<void> => serverManager.restart(),
+  );
+
+  return () => {
+    unsubDaemonStatus();
+    ipcMain.removeAllListeners(IPC_CHANNELS.RUNTIME_CONFIG_GET);
+    ipcMain.removeAllListeners(IPC_CHANNELS.REPORT_CHROME);
+    ipcMain.removeAllListeners(IPC_CHANNELS.WINDOW_CLOSE);
+    ipcMain.removeHandler(IPC_CHANNELS.PICK_DIRECTORY);
+    ipcMain.removeHandler(IPC_CHANNELS.OPEN_EXTERNAL);
+    ipcMain.removeHandler(IPC_CHANNELS.NOTIFY);
+    ipcMain.removeHandler(IPC_CHANNELS.DAEMON_GET_STATUS);
+    ipcMain.removeHandler(IPC_CHANNELS.DAEMON_START);
+    ipcMain.removeHandler(IPC_CHANNELS.DAEMON_STOP);
+    ipcMain.removeHandler(IPC_CHANNELS.SERVER_GET_STATUS);
+    ipcMain.removeHandler(IPC_CHANNELS.SERVER_RESTART);
+  };
+}

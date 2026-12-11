@@ -1,0 +1,129 @@
+import type { CAC } from 'cac';
+import { SilentError } from '../../errors';
+import type { TonCommandRuntime } from '../../runtime';
+import {
+  runThreadsCancelCommand,
+  runThreadsCompactCommand,
+  runThreadsDeleteCommand,
+  runThreadsSendCommand,
+  runThreadsSteerCommand,
+  runThreadsUpdateCommand,
+} from './control';
+import { runThreadsCreateCommand } from './create';
+import {
+  runThreadsAnswerCommand,
+  runThreadsApproveCommand,
+  runThreadsPlanCommand,
+} from './interact';
+import { runThreadsListCommand } from './list';
+import { runThreadsGitCommand, runThreadsWhoamiCommand } from './self';
+import { runThreadsShowCommand } from './show';
+import type { ThreadsCommandOptions } from './types';
+import { runThreadsWatchCommand } from './watch';
+
+export const registerThreadsCommand = (
+  cli: CAC,
+  runtime: TonCommandRuntime
+) => {
+  cli
+    .command(
+      'threads [...args]',
+      'Inspect, spawn, message, steer, watch, and unblock threads'
+    )
+    .alias('thread')
+    .alias('th')
+    .usage('ton threads <list|show|whoami|git|create|send|steer|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
+    .option('--status <status>', 'Filter by status (list)')
+    .option('--project <id>', 'Project ID, slug, or name (list, create)')
+    .option('--target <id>', 'Execution target ID or name (list, create)')
+    .option('--captains-only', 'Show only captain threads (list)')
+    .option('--archived', 'Include archived threads (list)')
+    .option('-q, --query <text>', 'Search query (list)')
+    .option('--limit <n>', 'Max threads to return (list)')
+    .option('--thread <id>', 'Thread to inspect instead of $TON618_THREAD_ID (whoami, git)')
+    .option('--tail <n>', 'Show last N blocks (show)')
+    .option('--full', 'Disable truncation in show output (show)')
+    .option('--blocks', 'Include tool calls and thinking blocks (show)')
+    .option('--title <title>', 'Thread title (create, update)')
+    .option('-m, --message <text>', 'Message text (create, send, steer)')
+    .option('--crew', 'Assign created thread to active captain (create)')
+    .option('--cwd <path>', 'Working directory (create)')
+    .option('--branch <name>', 'Git branch (create)')
+    .option('--worktree', 'Create git worktree for branch (create)')
+    .option('--harness <id>', 'Harness: claude-code | codex | opencode')
+    .option('--model <key>', 'Model key')
+    .option('--route <id>', 'Model route ID')
+    .option('--effort <level>', 'Effort: low | medium | high | xhigh | max')
+    .option('--fast', 'Enable fast mode')
+    .option('--plan-mode', 'Enable read-only plan mode')
+    .option('--permission <mode>', 'Permission mode')
+    .option('--pin', 'Pin thread (update)')
+    .option('--archive', 'Archive thread (update)')
+    .option('--answer <k=v>', 'Question answer pair; repeatable (answer)')
+    .option('--answers-json <json>', 'JSON answers map (answer)')
+    .option('--skip', 'Skip question (answer)')
+    .option('--feedback <text>', 'Plan change feedback (plan)')
+    .option('--markdown <text>', 'Edited plan markdown (plan)')
+    .option('--interval <sec>', 'Poll interval in seconds (watch)')
+    .option('--wait-timeout <sec>', 'Watch timeout in seconds (watch)')
+    .option('-y, --yes', 'Skip delete confirmation')
+    .action((args: string[] | undefined, options: ThreadsCommandOptions) =>
+      runThreadsCommand(args ?? [], options, runtime)
+    );
+};
+
+export const runThreadsCommand = async (
+  args: string[],
+  options: ThreadsCommandOptions,
+  runtime: TonCommandRuntime
+): Promise<number> => {
+  const [subcommand, ...rest] = args;
+
+  switch (subcommand) {
+    case undefined:
+    case 'list':
+    case 'ls':
+      return runThreadsListCommand(options, runtime);
+    case 'show':
+    case 'get':
+    case 'inspect':
+      return runThreadsShowCommand(rest[0], options, runtime);
+    case 'whoami':
+    case 'self':
+      return runThreadsWhoamiCommand(rest[0], options, runtime);
+    case 'git':
+      return runThreadsGitCommand(rest[0], options, runtime);
+    case 'create':
+    case 'new':
+    case 'spawn':
+      return runThreadsCreateCommand(rest.join(' ') || undefined, options, runtime);
+    case 'send':
+    case 'msg':
+      return runThreadsSendCommand(rest[0], rest.slice(1), options, runtime);
+    case 'steer':
+      return runThreadsSteerCommand(rest[0], rest.slice(1), options, runtime);
+    case 'cancel':
+    case 'stop':
+      return runThreadsCancelCommand(rest[0], options, runtime);
+    case 'compact':
+      return runThreadsCompactCommand(rest[0], options, runtime);
+    case 'update':
+      return runThreadsUpdateCommand(rest[0], options, runtime);
+    case 'delete':
+    case 'rm':
+      return runThreadsDeleteCommand(rest[0], options, runtime);
+    case 'approve':
+      return runThreadsApproveCommand(rest[0], rest[1], rest[2], options, runtime);
+    case 'answer':
+      return runThreadsAnswerCommand(rest[0], rest[1], options, runtime);
+    case 'plan':
+      return runThreadsPlanCommand(rest[0], rest[1], rest[2], options, runtime);
+    case 'watch':
+    case 'wait':
+      return runThreadsWatchCommand(rest[0], options, runtime);
+    default:
+      throw new SilentError(
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|whoami|git|create|send|steer|cancel|compact|update|delete|approve|answer|plan|watch>`
+      );
+  }
+};

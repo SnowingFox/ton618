@@ -1,0 +1,82 @@
+import type {
+  EffortLevel,
+  HarnessId,
+  PermissionMode,
+  ThreadStatus,
+} from '@ton618/core/protocol';
+import type { GlobalCliOptions } from '../../runtime';
+
+export type ThreadsListOptions = GlobalCliOptions & {
+  status?: ThreadStatus;
+  project?: string;
+  target?: string;
+  captainsOnly?: boolean;
+  archived?: boolean;
+  query?: string;
+  limit?: number;
+};
+
+export type ThreadsShowOptions = GlobalCliOptions & {
+  tail?: number;
+  full?: boolean;
+  blocks?: boolean;
+};
+
+export type ThreadsCreateOptions = GlobalCliOptions & {
+  title?: string;
+  message?: string;
+  crew?: boolean;
+  project?: string;
+  target?: string;
+  cwd?: string;
+  branch?: string;
+  worktree?: boolean;
+  harness?: HarnessId;
+  model?: string;
+  route?: string;
+  effort?: EffortLevel;
+  fast?: boolean;
+  planMode?: boolean;
+  permission?: PermissionMode;
+};
+
+export type ThreadsControlOptions = GlobalCliOptions & {
+  title?: string;
+  message?: string;
+  harness?: HarnessId;
+  model?: string;
+  route?: string;
+  effort?: EffortLevel;
+  fast?: boolean;
+  planMode?: boolean;
+  permission?: PermissionMode;
+  pin?: boolean;
+  archive?: boolean;
+  yes?: boolean;
+};
+
+export type ThreadsInteractOptions = GlobalCliOptions & {
+  answer?: string | string[];
+  answersJson?: string;
+  skip?: boolean;
+  feedback?: string;
+  markdown?: string;
+  permission?: PermissionMode;
+};
+
+export type ThreadsWatchOptions = GlobalCliOptions & {
+  interval?: number;
+  waitTimeout?: number;
+};
+
+export type ThreadsGitOptions = GlobalCliOptions & {
+  thread?: string;
+};
+
+export type ThreadsCommandOptions = ThreadsListOptions &
+  ThreadsGitOptions &
+  ThreadsShowOptions &
+  ThreadsCreateOptions &
+  ThreadsControlOptions &
+  ThreadsInteractOptions &
+  ThreadsWatchOptions;

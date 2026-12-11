@@ -1,0 +1,313 @@
+import type { CAC, Command } from 'cac';
+import pc from 'picocolors';
+import { renderLogo } from '../ui/banner';
+import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
+import { MODELS_HELP_COMMAND, TELEMETRY_COMMANDS } from './help-data/models';
+import { DETAILED_HELP, getCliVersion, TAGLINE } from './help-data/root';
+import {
+  FLEET_HELP_COMMAND,
+  OVERVIEW_COMMANDS,
+  STATUS_HELP_COMMAND,
+} from './help-data/status';
+import {
+  INFRA_COMMANDS,
+  PROJECTS_GROUP_COMMAND,
+  TARGETS_GROUP_COMMAND,
+} from './help-data/targets';
+import {
+  JOBS_HELP_COMMAND,
+  TASKS_COMMANDS,
+  TASKS_GROUP_COMMAND,
+} from './help-data/tasks';
+import { THREADS_COMMANDS, THREADS_GROUP_COMMAND } from './help-data/threads';
+import type { HelpCommand } from './help-data/types';
+import {
+  WORKTREE_COMMANDS,
+  WORKTREE_GROUP_COMMAND,
+} from './help-data/worktree';
+
+const INDENT = '  ';
+
+/**
+ * Install Ton618's custom bordered help renderer and global flags on a cac instance.
+ * Mirrors ai-pkgs' help architecture: command registration stays in `commands/*`,
+ * while the CLI shell owns the visual contract for `--help`, `help`, and `--tree`.
+ */
+export const setupHelpOverride = (cli: CAC): void => {
+  cli.option(
+    '--api-url <url>',
+    'Ton618 server base URL (default: $TON618_API_URL or http://127.0.0.1:8618)'
+  );
+  cli.option('--token <token>', 'Bearer auth token (default: $TON618_TOKEN)');
+  cli.option(
+    '--captain <id>',
+    'Active captain ID for crew operations (default: $TON618_CAPTAIN_ID)'
+  );
+  cli.option('--json', 'Print machine-readable JSON output');
+  cli.option('--ai', 'Run in strict non-interactive mode for Captains/AI automation');
+  cli.option('--timeout <sec>', 'HTTP request timeout in seconds');
+  cli.option('-h, --help', 'Display this message');
+  cli.option('-v, --version', 'Display version number');
+  cli.option('-t, --tree', 'Print the full command tree (hidden)');
+};
+
+/** Render root help or a specific command/group's detailed help block. */
+export const renderHelp = (cli: CAC, cmd?: string): string => {
+  if (cmd !== undefined && cmd.trim() !== '') {
+    const match = findCommand(cli, cmd.trim());
+    if (match) {
+      return renderCommandHelp(cli, match);
+    }
+  }
+  return renderRootHelp(cli);
+};
+
+/** Render all visible commands as a compact tree (behind `--tree`). */
+export const renderTree = (cli: CAC): string => {
+  const visible = visibleCommands(cli);
+  const lines = boxHeader('ton');
+
+  for (let index = 0; index < visible.length; index += 1) {
+    const command = visible[index];
+    if (!command) continue;
+    const branch = index === visible.length - 1 ? '└──' : '├──';
+    lines.push(
+      `${pc.gray('│')}  ${pc.gray(branch)} ${pc.cyan(
+        command.name.padEnd(18)
+      )} ${command.description}`
+    );
+  }
+
+  lines.push(pc.gray('└'));
+  return `${lines.join('\n')}\n`;
+};
+
+const renderRootHelp = (cli: CAC): string => {
+  const visible = visibleCommands(cli);
+  const commandWidth = Math.max(10, ...visible.map((cmd) => cmd.name.length));
+  const globalFlags = visibleGlobalFlags(cli);
+  const lines = [pc.gray('┌')];
+
+  for (const line of renderLogo().split('\n')) {
+    lines.push(`${pc.gray('│')}  ${line}`);
+  }
+  lines.push(`${pc.gray('│')}  ${pc.dim(TAGLINE)}`);
+  lines.push(`${pc.gray('│')}  ${pc.dim(`v${getCliVersion()}`)}`);
+  lines.push(pc.gray('│'));
+  lines.push(`${pc.gray('│')}  ${pc.bold('Usage:')}`);
+  lines.push(
+    `${pc.gray('│')}  ${INDENT}${pc.magenta('ton')} <command> [...args]`
+  );
+  lines.push(pc.gray('│'));
+  lines.push(`${pc.gray('│')}  ${pc.bold('Commands:')}`);
+  for (const command of visible) {
+    lines.push(
+      `${pc.gray('│')}  ${INDENT}${pc.cyan(
+        command.name.padEnd(commandWidth)
+      )}  ${command.description}`
+    );
+  }
+
+  if (globalFlags.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Global flags:')}`);
+    lines.push(...renderFlagRows(globalFlags));
+  }
+
+  lines.push(pc.gray('│'));
+  lines.push(`${pc.gray('│')}  ${pc.bold('Detailed help:')}`);
+  lines.push(...renderCommandRows(DETAILED_HELP));
+  lines.push(pc.gray('│'));
+  lines.push(
+    `${pc.gray('│')}  ${pc.dim("Run 'ton help <command>' or 'ton <command> -h' for details.")}`
+  );
+  lines.push(pc.gray('└'));
+  return `${lines.join('\n')}\n`;
+};
+
+const renderCommandHelp = (cli: CAC, command: HelpCommand): string => {
+  const lines = boxHeader(`ton ${command.name}`);
+  lines.push(`${pc.gray('│')}  ${command.description}`);
+
+  if (command.usageText) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Usage:')}  ${command.usageText}`);
+  }
+
+  if (command.subcommands && command.subcommands.length > 0) {
+    const commandWidth = Math.max(
+      26,
+      ...command.subcommands.map(([usage]) => usage.length)
+    );
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Commands:')}`);
+    for (const [usage, description] of command.subcommands) {
+      lines.push(
+        `${pc.gray('│')}  ${INDENT}${pc.cyan(
+          usage.padEnd(commandWidth)
+        )}  ${description}`
+      );
+    }
+  }
+
+  if (command.options.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Flags:')}`);
+    lines.push(...renderFlagRows(command.options));
+  }
+
+  if (command.optionGroups && command.optionGroups.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Flags:')}`);
+    for (const group of command.optionGroups) {
+      lines.push(`${pc.gray('│')}  ${INDENT}${pc.bold(group.title)}`);
+      lines.push(...renderFlagRows(group.options, INDENT.length * 2));
+    }
+  }
+
+  if (command.exampleGroups && command.exampleGroups.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Examples:')}`);
+    for (const group of command.exampleGroups) {
+      lines.push(`${pc.gray('│')}  ${INDENT}${pc.bold(group.title)}`);
+      for (const [example, description] of group.examples) {
+        lines.push(`${pc.gray('│')}  ${INDENT}${INDENT}${pc.dim(example)}`);
+        lines.push(
+          `${pc.gray('│')}  ${INDENT}${INDENT}${INDENT}${description}`
+        );
+      }
+    }
+  }
+
+  if (command.notes && command.notes.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Notes:')}`);
+    for (const note of command.notes) {
+      lines.push(`${pc.gray('│')}  ${INDENT}${pc.dim(note)}`);
+    }
+  }
+
+  const globalFlags = visibleGlobalFlags(cli);
+  if (globalFlags.length > 0) {
+    lines.push(pc.gray('│'));
+    lines.push(`${pc.gray('│')}  ${pc.bold('Global flags:')}`);
+    lines.push(...renderFlagRows(globalFlags));
+  }
+
+  lines.push(pc.gray('└'));
+  return `${lines.join('\n')}\n`;
+};
+
+const boxHeader = (title: string): string[] => [
+  `${pc.gray('┌')}  ${pc.cyan(pc.bold(title))}`,
+  pc.gray('│'),
+];
+
+const renderFlagRows = (
+  flags: [rawName: string, description: string][],
+  extraIndent = 0
+): string[] => {
+  const flagWidth = Math.max(20, ...flags.map(([rawName]) => rawName.length));
+  const indent = INDENT.repeat(1 + extraIndent / INDENT.length);
+  return flags.map(
+    ([rawName, description]) =>
+      `${pc.gray('│')}  ${indent}${pc.dim(
+        rawName.padEnd(flagWidth)
+      )}  ${description}`
+  );
+};
+
+const renderCommandRows = (
+  rows: [command: string, description: string][]
+): string[] => {
+  const commandWidth = Math.max(20, ...rows.map(([command]) => command.length));
+  return rows.map(
+    ([command, description]) =>
+      `${pc.gray('│')}  ${INDENT}${pc.cyan(
+        command.padEnd(commandWidth)
+      )}  ${description}`
+  );
+};
+
+const visibleGlobalFlags = (
+  cli: CAC
+): [rawName: string, description: string][] =>
+  cli.globalCommand.options
+    .filter((option) => !option.names.includes('tree'))
+    .map((option) => [option.rawName, option.description ?? '']);
+
+const visibleCommands = (_cli: CAC): HelpCommand[] => [
+  ...OVERVIEW_COMMANDS,
+  ...THREADS_COMMANDS,
+  ...WORKTREE_COMMANDS,
+  ...CAPTAINS_COMMANDS,
+  ...TASKS_COMMANDS,
+  ...INFRA_COMMANDS,
+  ...TELEMETRY_COMMANDS,
+];
+
+const GROUP_LOOKUP: Record<string, HelpCommand> = {
+  status: STATUS_HELP_COMMAND,
+  health: STATUS_HELP_COMMAND,
+  fleet: FLEET_HELP_COMMAND,
+  threads: THREADS_GROUP_COMMAND,
+  thread: THREADS_GROUP_COMMAND,
+  th: THREADS_GROUP_COMMAND,
+  worktree: WORKTREE_GROUP_COMMAND,
+  worktrees: WORKTREE_GROUP_COMMAND,
+  wt: WORKTREE_GROUP_COMMAND,
+  captains: CAPTAINS_GROUP_COMMAND,
+  captain: CAPTAINS_GROUP_COMMAND,
+  cap: CAPTAINS_GROUP_COMMAND,
+  tasks: TASKS_GROUP_COMMAND,
+  task: TASKS_GROUP_COMMAND,
+  jobs: JOBS_HELP_COMMAND,
+  job: JOBS_HELP_COMMAND,
+  targets: TARGETS_GROUP_COMMAND,
+  target: TARGETS_GROUP_COMMAND,
+  tgt: TARGETS_GROUP_COMMAND,
+  projects: PROJECTS_GROUP_COMMAND,
+  project: PROJECTS_GROUP_COMMAND,
+  proj: PROJECTS_GROUP_COMMAND,
+  models: MODELS_HELP_COMMAND,
+  model: MODELS_HELP_COMMAND,
+  providers: MODELS_HELP_COMMAND,
+  provider: MODELS_HELP_COMMAND,
+  quotas: MODELS_HELP_COMMAND,
+  quota: MODELS_HELP_COMMAND,
+  usage: MODELS_HELP_COMMAND,
+  mcp: MODELS_HELP_COMMAND,
+};
+
+const findCommand = (cli: CAC, name: string): HelpCommand | undefined => {
+  const normalized = name.toLowerCase();
+  const groupHit = GROUP_LOOKUP[normalized];
+  if (groupHit) {
+    return groupHit;
+  }
+
+  // Support `ton help threads show` -> fall back to `threads` group help.
+  const firstToken = normalized.split(/\s+/)[0];
+  if (firstToken && GROUP_LOOKUP[firstToken]) {
+    return GROUP_LOOKUP[firstToken];
+  }
+
+  const command = cli.commands.find(
+    (c) => c.name === normalized || c.aliasNames.includes(normalized)
+  );
+  if (command) {
+    return toHelpCommand(command);
+  }
+
+  return visibleCommands(cli).find((c) => c.name === normalized);
+};
+
+const toHelpCommand = (command: Command): HelpCommand => ({
+  name: command.name,
+  description: command.description,
+  usageText: command.usageText,
+  options: command.options.map((option) => [
+    option.rawName,
+    option.description ?? '',
+  ]),
+});

@@ -1,0 +1,533 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+func (s *Server) handleListTargets(w http.ResponseWriter, r *http.Request) {
+	items, err := s.db.ListTargets(r.Context(), s.workspaceID)
+	if err != nil {
+		handleDBError(w, err, "list targets failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		NodeID     string                       `json:"nodeId"`
+		Name       string                       `json:"name"`
+		Kind       protocol.TargetKind          `json:"kind"`
+		DefaultCwd string                       `json:"defaultCwd"`
+		SSH        *protocol.SSHTargetConfig    `json:"ssh"`
+		Docker     *protocol.DockerTargetConfig `json:"docker"`
+		Env        map[string]string            `json:"env"`
+		IsDefault  bool                         `json:"isDefault"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
+		return
+	}
+	if in.Kind == "" {
+		in.Kind = protocol.TargetKindLocal
+	}
+	if in.NodeID == "" {
+		in.NodeID = db.DefaultLocalNodeID
+	}
+
+	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
+		WorkspaceID: s.workspaceID,
+		NodeID:      in.NodeID,
+		Name:        strings.TrimSpace(in.Name),
+		Kind:        in.Kind,
+		Status:      protocol.TargetStatusUnknown,
+		DefaultCwd:  strings.TrimSpace(in.DefaultCwd),
+		SSH:         in.SSH,
+		Docker:      in.Docker,
+		Env:         in.Env,
+		IsDefault:   in.IsDefault,
+	})
+	if err != nil {
+		handleDBError(w, err, "create target failed")
+		return
+	}
+	if s.realtimeHub != nil {
+		cp := created
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "target.status",
+			TargetID: created.ID,
+			Status:   string(created.Status),
+			Target:   &cp,
+		})
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+
+	var in struct {
+		Name       *string                      `json:"name"`
+		DefaultCwd *string                      `json:"defaultCwd"`
+		SSH        *protocol.SSHTargetConfig    `json:"ssh"`
+		Docker     *protocol.DockerTargetConfig `json:"docker"`
+		Env        map[string]string            `json:"env"`
+		IsDefault  *bool                        `json:"isDefault"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	if in.Name != nil {
+		existing.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.DefaultCwd != nil {
+		existing.DefaultCwd = strings.TrimSpace(*in.DefaultCwd)
+	}
+	if in.SSH != nil {
+		if existing.SSH == nil {
+			existing.SSH = &protocol.SSHTargetConfig{}
+		}
+		if in.SSH.Host != "" {
+			existing.SSH.Host = in.SSH.Host
+		}
+		if in.SSH.HostAlias != "" {
+			existing.SSH.HostAlias = in.SSH.HostAlias
+		}
+		if in.SSH.Port > 0 {
+			existing.SSH.Port = in.SSH.Port
+		}
+		if in.SSH.User != "" {
+			existing.SSH.User = in.SSH.User
+		}
+		if in.SSH.IdentityFile != "" {
+			existing.SSH.IdentityFile = in.SSH.IdentityFile
+		}
+		if in.SSH.ProxyJump != "" {
+			existing.SSH.ProxyJump = in.SSH.ProxyJump
+		}
+		if in.SSH.DefaultCwd != "" {
+			existing.SSH.DefaultCwd = in.SSH.DefaultCwd
+		}
+		if in.SSH.ControlMaster != nil {
+			existing.SSH.ControlMaster = in.SSH.ControlMaster
+		}
+	}
+	if in.Docker != nil {
+		if existing.Docker == nil {
+			existing.Docker = &protocol.DockerTargetConfig{}
+		}
+		if in.Docker.ContainerID != "" {
+			existing.Docker.ContainerID = in.Docker.ContainerID
+		}
+		if in.Docker.ContainerName != "" {
+			existing.Docker.ContainerName = in.Docker.ContainerName
+		}
+		if in.Docker.Image != "" {
+			existing.Docker.Image = in.Docker.Image
+		}
+		if in.Docker.User != "" {
+			existing.Docker.User = in.Docker.User
+		}
+		if in.Docker.Workdir != "" {
+			existing.Docker.Workdir = in.Docker.Workdir
+		}
+		if in.Docker.ComposeFile != "" {
+			existing.Docker.ComposeFile = in.Docker.ComposeFile
+		}
+		if in.Docker.Service != "" {
+			existing.Docker.Service = in.Docker.Service
+		}
+	}
+	if in.Env != nil {
+		existing.Env = in.Env
+	}
+	if in.IsDefault != nil {
+		existing.IsDefault = *in.IsDefault
+	}
+
+	updated, err := s.db.UpdateTarget(r.Context(), existing)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	if s.warmPool != nil {
+		s.warmPool.EvictTarget(id)
+	}
+	if s.realtimeHub != nil {
+		cp := updated
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "target.status",
+			TargetID: updated.ID,
+			Status:   string(updated.Status),
+			Target:   &cp,
+		})
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if s.warmPool != nil {
+		s.warmPool.EvictTarget(id)
+	}
+	if err := s.db.DeleteTarget(r.Context(), id); err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleProbeTarget(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	updated, err := s.probeAndPersistTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol.ExecutionTarget, error) {
+	tgtCfg, err := s.db.GetTarget(ctx, id)
+	if err != nil {
+		return protocol.ExecutionTarget{}, err
+	}
+
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		updated, err := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusOffline, "host node is offline", tgtCfg.Harnesses)
+		if err == nil && s.realtimeHub != nil {
+			cp := updated
+			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+				Type:     "target.status",
+				TargetID: updated.ID,
+				Status:   string(updated.Status),
+				Target:   &cp,
+			})
+		}
+		return updated, err
+	}
+
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		updated, uerr := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusError, err.Error(), tgtCfg.Harnesses)
+		if uerr == nil && s.realtimeHub != nil {
+			cp := updated
+			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+				Type:     "target.status",
+				TargetID: updated.ID,
+				Status:   string(updated.Status),
+				Target:   &cp,
+			})
+		}
+		return updated, uerr
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	health := execTarget.CheckHealth(probeCtx)
+	if !health.Healthy {
+		updated, uerr := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusOffline, health.Message, tgtCfg.Harnesses)
+		if uerr == nil && s.realtimeHub != nil {
+			cp := updated
+			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+				Type:     "target.status",
+				TargetID: updated.ID,
+				Status:   string(updated.Status),
+				Target:   &cp,
+			})
+		}
+		return updated, uerr
+	}
+
+	harnessMap := execTarget.ProbeHarnesses(probeCtx)
+	harnesses := protocol.HarnessMapToSlice(harnessMap)
+	updated, uerr := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusOnline, "", harnesses)
+	if uerr == nil && s.realtimeHub != nil {
+		cp := updated
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "target.status",
+			TargetID: updated.ID,
+			Status:   string(updated.Status),
+			Target:   &cp,
+		})
+	}
+	return updated, uerr
+}
+
+func (s *Server) handleDiscoverSSH(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
+	rt, ok := s.resolveNodeRuntime(nodeID)
+	if !ok {
+		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
+		return
+	}
+	hosts, err := rt.DiscoverSSH(r.Context())
+	if err != nil || hosts == nil {
+		writeJSON(w, http.StatusOK, []protocol.SSHConfigHost{})
+		return
+	}
+	writeJSON(w, http.StatusOK, hosts)
+}
+
+func (s *Server) handleDiscoverDocker(w http.ResponseWriter, r *http.Request) {
+	nodeID := strings.TrimSpace(r.URL.Query().Get("nodeId"))
+	rt, ok := s.resolveNodeRuntime(nodeID)
+	if !ok {
+		writeJSON(w, http.StatusOK, []protocol.DockerContainerInfo{})
+		return
+	}
+	containers, err := rt.DiscoverDocker(r.Context())
+	if err != nil || containers == nil {
+		writeJSON(w, http.StatusOK, []protocol.DockerContainerInfo{})
+		return
+	}
+	writeJSON(w, http.StatusOK, containers)
+}
+
+func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	if tgtCfg.Kind != protocol.TargetKindDocker || tgtCfg.Docker == nil {
+		writeError(w, http.StatusBadRequest, "not_docker_target", "target is not a docker container")
+		return
+	}
+
+	var in struct {
+		Action string `json:"action"` // "start" | "stop" | "restart"
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	container := strings.TrimSpace(tgtCfg.Docker.ContainerID)
+	if container == "" {
+		container = strings.TrimSpace(tgtCfg.Docker.ContainerName)
+	}
+	if container == "" {
+		writeError(w, http.StatusBadRequest, "invalid_docker_config", "missing containerId or containerName")
+		return
+	}
+
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	if action != "start" && action != "stop" && action != "restart" {
+		writeError(w, http.StatusBadRequest, "invalid_action", "action must be start, stop, or restart")
+		return
+	}
+
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		return
+	}
+
+	if s.warmPool != nil && (action == "stop" || action == "restart") {
+		s.warmPool.EvictTarget(id)
+	}
+
+	// Execute docker start/stop/restart on the host node so remote daemon nodes work seamlessly too.
+	hostTarget, err := rt.Target(protocol.ExecutionTarget{ID: tgtCfg.NodeID, Kind: protocol.TargetKindLocal})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "docker_exec_failed", err.Error())
+		return
+	}
+	res, err := hostTarget.ExecOnce(r.Context(), target.ExecRequest{
+		Command: "docker",
+		Args:    []string{action, container},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil || (res != nil && res.ExitCode != 0) {
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else if res != nil {
+			msg = strings.TrimSpace(res.Stderr)
+		}
+		writeError(w, http.StatusInternalServerError, "docker_action_failed", msg)
+		return
+	}
+
+	updated, err := s.probeAndPersistTarget(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusOK, tgtCfg)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return
+	}
+
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if cwd == "" {
+		cwd = tgtCfg.DefaultCwd
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := 200
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+			limit = n
+		}
+	}
+
+	paths, err := execTarget.ListFiles(r.Context(), cwd, query, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list_files_failed", err.Error())
+		return
+	}
+
+	entries := make([]protocol.TargetFileEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, protocol.TargetFileEntry{
+			Path:  p,
+			Name:  path.Base(strings.ReplaceAll(p, "\\", "/")),
+			IsDir: false,
+		})
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return
+	}
+
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if cwd == "" {
+		cwd = tgtCfg.DefaultCwd
+	}
+	status, err := execTarget.GitStatusAndDiff(r.Context(), cwd)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "git_status_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return
+	}
+
+	query := r.URL.Query().Get("q")
+	limit := 25
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+			limit = n
+		}
+	}
+
+	dirs, err := execTarget.ListDirs(r.Context(), query, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list_dirs_failed", err.Error())
+		return
+	}
+	if dirs == nil {
+		dirs = []protocol.DirEntry{}
+	}
+	writeJSON(w, http.StatusOK, dirs)
+}
+
+func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	tgtCfg, err := s.db.GetTarget(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	rt, ok := s.resolveTargetNode(tgtCfg)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		return
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return
+	}
+
+	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
+	if cwd == "" {
+		cwd = tgtCfg.DefaultCwd
+	}
+	if cwd == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
+		return
+	}
+
+	branches, err := execTarget.ListBranches(r.Context(), cwd)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "list_branches_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, branches)
+}

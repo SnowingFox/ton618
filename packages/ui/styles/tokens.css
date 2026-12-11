@@ -1,0 +1,497 @@
+/* =============================================================================
+ * @ton618/ui — Layer 1: Design Tokens, Typography & Monochrome Light/Dark Theme
+ *
+ * Input field backgrounds use `--field-bg` so utility `border-input` can bind
+ * directly to `--border-2` with consistent light/dark contrast.
+ * ============================================================================= */
+
+/* ── Self-hosted open-source typography (SIL OFL 1.1) ──────────────────────── */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/InterVariable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/InterVariable-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("LiberationSans");
+  size-adjust: 107.5%;
+  ascent-override: 90%;
+  descent-override: 22.5%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/GeistMono-Variable.woff2") format("woff2-variations");
+}
+
+@font-face {
+  font-family: "JetBrainsMono Nerd Font Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/JetBrainsMonoNerdFontMono-Regular.woff2") format("woff2");
+}
+
+/* ── Font stacks, geometry, radii & control dimensions ───────────────────── */
+
+:root {
+  --font-inter: "Inter", "Inter Fallback", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-geist-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-terminal: "JetBrainsMono Nerd Font Mono", var(--font-geist-mono);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --shell-top: 0px;
+
+  /* Radii */
+  --radius-inner: 2px;
+  --radius-kbd: 3px;
+  --radius-button: 6px;
+  --radius-card: 8px;
+  --radius-overlay: 8px;
+  --radius-panel: 12px;
+
+  /* Easing */
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Sticky table header layer */
+  --z-table-lead: 1;
+
+  /* Desktop control dimensions */
+  --icon-sm: 14px;
+  --icon-xs: 12px;
+  --h-control-xs: 24px;
+  --h-control-sm: 28px;
+  --h-control-base: 32px;
+  --h-control-lg: 44px;
+  --h-menu-row: 28px;
+}
+
+/* Touch / coarse-pointer geometry bump */
+@media (max-width: 767px) and (pointer: coarse) {
+  :root {
+    --icon-sm: 15px;
+    --icon-xs: 14px;
+    --h-control-xs: 28px;
+    --h-control-sm: 32px;
+    --h-control-base: 36px;
+    --h-control-lg: 48px;
+    --h-menu-row: 36px;
+  }
+}
+
+/* ── Default Light Mode (Monochrome Paper & Graphite) ────────────────────── */
+
+:root {
+  color-scheme: light;
+
+  --gradient-panel-air: linear-gradient(180deg in oklab, var(--panel) 0%, var(--bg) 100%);
+  --composer-ground: color-mix(in oklab, var(--card) 96%, var(--fg));
+
+  /* Surfaces */
+  --bg: oklch(96.5% 0.002 270);
+  --chrome: var(--bg);
+  --panel: oklch(98.8% 0.001 270);
+  --card: oklch(100% 0 0);
+  --card-hover: oklch(97.5% 0.0015 270);
+  --popover: oklch(100% 0 0);
+  --popover-hover: oklch(0% 0 0 / 0.045);
+  --field-bg: oklch(100% 0 0);
+  --button: oklch(100% 0 0);
+  --button-hover: oklch(97.5% 0.0015 270);
+  --secondary: oklch(0% 0 0 / 0.05);
+  --secondary-hover: oklch(0% 0 0 / 0.085);
+  --section: oklch(0% 0 0 / 0.038);
+  --muted: oklch(93% 0.0025 270);
+  --overlay: oklch(0% 0 0 / 0.42);
+  --overlay-media: oklch(0% 0 0 / 0.92);
+  --overlay-fg: oklch(100% 0 0);
+
+  /* Text hierarchy */
+  --fg: oklch(22% 0.004 270);
+  --text: var(--fg);
+  --muted-foreground-1: color-mix(in oklch, var(--text) 62%, var(--bg));
+  --muted-foreground-2: color-mix(in oklch, var(--text) 48%, var(--bg));
+  --muted-foreground-3: color-mix(in oklch, var(--text) 36%, var(--bg));
+  --tab-inactive-foreground: color-mix(in oklch, var(--text) 68%, var(--bg));
+  --tab-hover-foreground: color-mix(in oklch, var(--text) 82%, var(--bg));
+  --text-link: oklch(25% 0.004 270);
+  --icon-muted: color-mix(in oklch, var(--text) 42%, var(--bg));
+
+  /* Borders */
+  --border-1: oklch(0% 0 0 / 0.08);
+  --border-2: oklch(0% 0 0 / 0.12);
+  --border-3: oklch(0% 0 0 / 0.16);
+
+  /* Accent & semantic tokens */
+  --primary: oklch(20% 0.004 270);
+  --primary-ink: oklch(24% 0.004 270);
+  --primary-soft: oklch(0% 0 0 / 0.06);
+  --primary-soft-hover: oklch(0% 0 0 / 0.1);
+  --primary-text: oklch(99% 0 0);
+  --ring: oklch(24% 0.004 270);
+
+  --destructive: oklch(55% 0.19 26);
+  --destructive-soft: color-mix(in oklch, var(--destructive) 16%, transparent);
+  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 22%, transparent);
+  --destructive-text: oklch(100% 0 0);
+
+  --warning: oklch(84% 0.15 92);
+  --warning-fg: oklch(60% 0.13 84);
+  --warning-subtle: color-mix(in oklch, var(--warning) 12%, transparent);
+  --success: oklch(60% 0.19 145);
+  --info: oklch(46% 0.004 270);
+  --complete: oklch(58% 0.18 298);
+  --attention: oklch(70% 0.18 42);
+  --progress: oklch(81% 0.17 90);
+  --purple: oklch(58% 0.2 292);
+  --pink: oklch(62% 0.19 354);
+  --orange: oklch(64% 0.17 54);
+  --lime: oklch(62% 0.17 130);
+
+  /* Inline composer & transcript slash tokens: /plan, /btw and /<skill> share one yellow */
+  --token-skill: oklch(58% 0.155 78);
+  --token-plan: var(--token-skill);
+  --token-btw: var(--token-skill);
+
+  /* Diff colors */
+  --diff-add: oklch(55% 0.15 145);
+  --diff-del: oklch(55% 0.16 26);
+  --diff-add-wash: color-mix(in lab, var(--card) 94%, var(--diff-add));
+  --diff-del-wash: color-mix(in lab, var(--card) 94%, var(--diff-del));
+  --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 20%, transparent);
+  --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 20%, transparent);
+
+  /* Charts: graphite ramp with restrained accents */
+  --chart-1: oklch(28% 0.004 270);
+  --chart-2: oklch(62% 0.15 22);
+  --chart-3: oklch(52% 0.004 270);
+  --chart-4: oklch(69% 0.12 76);
+  --chart-5: oklch(70% 0.004 270);
+  --chart-6: oklch(61% 0.12 152);
+  --chart-7: oklch(58% 0.14 342);
+  --chart-8: oklch(40% 0.004 270);
+  --chart-other: var(--muted-foreground-3);
+
+  /* Shadows */
+  --sh-plate: 0 1px 2px oklch(0% 0 0 / 0.05);
+  --card-hairline: transparent;
+  --sh-card: 0 0 0 0.5px oklch(0% 0 0 / 0.11);
+  --sh-overlay:
+    0 6px 18px oklch(0% 0 0 / 0.04),
+    0 2px 8px oklch(0% 0 0 / 0.04),
+    0 1px 1px oklch(0% 0 0 / 0.05);
+  --sh-composer:
+    0 4px 12px oklch(0% 0 0 / 0.03),
+    0 2px 6px oklch(0% 0 0 / 0.03),
+    0 1px 1px oklch(0% 0 0 / 0.04);
+  --sh-sheet:
+    0 10px 44px oklch(0% 0 0 / 0.08),
+    0 4px 20px oklch(0% 0 0 / 0.09),
+    0 1px 1px oklch(0% 0 0 / 0.04);
+
+  /* Text selection tint */
+  --color-primary-20: color-mix(in oklch, var(--primary) 20%, transparent);
+}
+
+/* ── Default Dark Mode (Monochrome Obsidian) ─────────────────────────────── */
+
+.dark {
+  color-scheme: dark;
+
+  --bg: oklch(14% 0.002 270);
+  --chrome: var(--bg);
+  --panel: oklch(18% 0.002 270);
+  --card: oklch(21.5% 0.002 270);
+  --card-hover: oklch(24% 0.002 270);
+  --popover: oklch(25% 0.002 270);
+  --popover-hover: oklch(100% 0 0 / 0.065);
+  --field-bg: oklch(21.5% 0.002 270);
+  --button: color-mix(in srgb, white 7%, var(--bg));
+  --button-hover: color-mix(in srgb, white 10%, var(--bg));
+  --secondary: oklch(100% 0 0 / 0.08);
+  --secondary-hover: oklch(100% 0 0 / 0.115);
+  --section: oklch(100% 0 0 / 0.038);
+  --muted: oklch(32% 0.002 270);
+  --overlay: oklch(0% 0 0 / 0.56);
+  --overlay-media: oklch(0% 0 0 / 0.92);
+  --overlay-fg: oklch(100% 0 0);
+
+  --fg: oklch(94% 0.0015 270);
+  --text: var(--fg);
+  --muted-foreground-1: color-mix(in oklch, var(--text) 68%, var(--bg));
+  --muted-foreground-2: color-mix(in oklch, var(--text) 52%, var(--bg));
+  --muted-foreground-3: color-mix(in oklch, var(--text) 38%, var(--bg));
+  --tab-inactive-foreground: color-mix(in oklch, var(--text) 66%, var(--bg));
+  --tab-hover-foreground: color-mix(in oklch, var(--text) 82%, var(--bg));
+  --text-link: var(--primary-ink);
+  --icon-muted: color-mix(in oklch, var(--text) 40%, var(--bg));
+
+  --border-1: oklch(100% 0 0 / 0.08);
+  --border-2: oklch(100% 0 0 / 0.12);
+  --border-3: oklch(100% 0 0 / 0.16);
+
+  --primary: oklch(93% 0.003 270);
+  --primary-ink: oklch(90% 0.003 270);
+  --primary-text: oklch(14% 0.003 270);
+  --primary-soft: oklch(100% 0 0 / 0.09);
+  --primary-soft-hover: oklch(100% 0 0 / 0.14);
+  --ring: oklch(78% 0.004 270);
+
+  --destructive: oklch(58% 0.19 26);
+  --destructive-soft: color-mix(in oklch, var(--destructive) 22%, transparent);
+  --destructive-soft-hover: color-mix(in oklch, var(--destructive) 28%, transparent);
+
+  --info: oklch(78% 0.004 270);
+  --warning-fg: oklch(86% 0.14 94);
+  --progress: oklch(84% 0.14 94);
+  --warning-subtle: color-mix(in oklch, var(--warning) 12%, transparent);
+
+  /* Inline composer & transcript slash tokens: /plan, /btw and /<skill> share one yellow */
+  --token-skill: oklch(83% 0.15 84);
+  --token-plan: var(--token-skill);
+  --token-btw: var(--token-skill);
+
+  --diff-add: oklch(67% 0.14 145);
+  --diff-del: oklch(66% 0.14 25);
+  --diff-add-wash: color-mix(in lab, var(--card) 90%, var(--diff-add));
+  --diff-del-wash: color-mix(in lab, var(--card) 90%, var(--diff-del));
+  --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 30%, transparent);
+  --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 30%, transparent);
+
+  --chart-1: oklch(90% 0.003 270);
+  --chart-2: oklch(65% 0.15 22);
+  --chart-3: oklch(68% 0.004 270);
+  --chart-4: oklch(68% 0.12 76);
+  --chart-5: oklch(50% 0.004 270);
+  --chart-6: oklch(64% 0.12 152);
+  --chart-7: oklch(60% 0.14 342);
+  --chart-8: oklch(80% 0.004 270);
+
+  --sh-plate: 0 0.5px 1px 1px oklch(0% 0 0 / 0.3);
+  --card-hairline: var(--border-1);
+  --sh-card: 0 0 0 1px oklch(0% 0 0 / 0.3);
+  --sh-overlay:
+    0 4px 10px oklch(0% 0 0 / 0.16),
+    0 2px 5px oklch(0% 0 0 / 0.14),
+    0 1px 1px oklch(0% 0 0 / 0.14);
+  --sh-composer:
+    0 3px 8px oklch(0% 0 0 / 0.1),
+    0 2px 5px oklch(0% 0 0 / 0.1),
+    0 1px 1px oklch(0% 0 0 / 0.1);
+  --sh-sheet: var(--sh-overlay);
+}
+
+/* Colorblind-accessible diff palette */
+[data-diff-colors="blue-orange"] {
+  --diff-add: oklch(50% 0.17 254);
+  --diff-del: oklch(62% 0.16 55);
+}
+.dark[data-diff-colors="blue-orange"] {
+  --diff-add: oklch(68% 0.16 254);
+  --diff-del: oklch(71% 0.15 55);
+}
+
+/* ── Electron Window Drag Regions ────────────────────────────────────────── */
+
+.desktop-drag-region {
+  -webkit-app-region: drag;
+}
+
+.desktop-no-drag,
+[data-slot="sheet-content"],
+[data-slot="sheet-overlay"],
+[data-slot="dialog-content"],
+[data-slot="dialog-overlay"],
+[data-slot="drawer-content"],
+[data-slot="drawer-overlay"],
+[data-slot="menu-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="select-content"],
+[data-slot="context-menu-content"],
+[data-slot="popover-content"] {
+  -webkit-app-region: no-drag;
+}
+
+/* ── Scroll-Driven Edge Fade Masks ───────────────────────────────────────── */
+
+@property --scroll-mask-top {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --scroll-mask-bottom {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --scroll-mask-left {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --scroll-mask-right {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@keyframes ton-scroll-mask-y {
+  0% {
+    --scroll-mask-top: 0px;
+    --scroll-mask-bottom: var(--scroll-fade-ramp, 28px);
+  }
+  2% {
+    --scroll-mask-top: var(--scroll-fade-ramp, 28px);
+  }
+  98% {
+    --scroll-mask-bottom: var(--scroll-fade-ramp, 28px);
+  }
+  to {
+    --scroll-mask-top: var(--scroll-fade-ramp, 28px);
+    --scroll-mask-bottom: 0px;
+  }
+}
+
+@keyframes ton-scroll-mask-b {
+  0%,
+  98% {
+    --scroll-mask-bottom: var(--scroll-fade-ramp, 28px);
+  }
+  to {
+    --scroll-mask-bottom: 0px;
+  }
+}
+
+@keyframes ton-scroll-mask-t {
+  0% {
+    --scroll-mask-top: 0px;
+  }
+  2%,
+  to {
+    --scroll-mask-top: var(--scroll-fade-ramp, 28px);
+  }
+}
+
+@keyframes ton-scroll-mask-x {
+  0% {
+    --scroll-mask-left: 0px;
+    --scroll-mask-right: var(--scroll-fade-ramp, 28px);
+  }
+  2% {
+    --scroll-mask-left: var(--scroll-fade-ramp, 28px);
+  }
+  98% {
+    --scroll-mask-right: var(--scroll-fade-ramp, 28px);
+  }
+  to {
+    --scroll-mask-left: var(--scroll-fade-ramp, 28px);
+    --scroll-mask-right: 0px;
+  }
+}
+
+.scroll-fade-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--scroll-mask-top),
+    black calc(100% - var(--scroll-mask-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--scroll-mask-top),
+    black calc(100% - var(--scroll-mask-bottom)),
+    transparent
+  );
+}
+
+.scroll-fade-b {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - var(--scroll-mask-bottom)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black calc(100% - var(--scroll-mask-bottom)),
+    transparent
+  );
+}
+
+.scroll-fade-t {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--scroll-mask-top),
+    black 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--scroll-mask-top),
+    black 100%
+  );
+}
+
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--scroll-mask-left),
+    black calc(100% - var(--scroll-mask-right)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--scroll-mask-left),
+    black calc(100% - var(--scroll-mask-right)),
+    transparent
+  );
+}
+
+@supports (animation-timeline: scroll(self)) {
+  .scroll-fade-y {
+    animation: ton-scroll-mask-y linear both;
+    animation-timeline: scroll(self);
+  }
+
+  .scroll-fade-b {
+    animation: ton-scroll-mask-b linear both;
+    animation-timeline: scroll(self);
+  }
+
+  .scroll-fade-t {
+    animation: ton-scroll-mask-t linear both;
+    animation-timeline: scroll(self);
+  }
+
+  .scroll-fade-x {
+    animation: ton-scroll-mask-x linear both;
+    animation-timeline: scroll(self inline);
+  }
+}

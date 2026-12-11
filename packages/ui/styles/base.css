@@ -1,0 +1,182 @@
+/* =============================================================================
+ * @ton618/ui — Layer 4: Shared Base Styles & Layout Utilities
+ * ============================================================================= */
+
+@custom-variant cjk (&:is(:lang(zh), :lang(ja), :lang(ko)));
+
+/* Shiki dual themes: CSS-only light/dark switching via CSS variables */
+.shiki,
+.shiki span {
+  color: var(--shiki-light);
+}
+
+.dark .shiki,
+.dark .shiki span {
+  color: var(--shiki-dark) !important;
+}
+
+/* Skeleton: 200ms hold to prevent flicker on fast cache hits, then pulse */
+@keyframes skeleton-hold {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.animate-skeleton {
+  animation:
+    skeleton-hold 200ms step-end,
+    skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-skeleton {
+    animation: skeleton-hold 200ms step-end;
+  }
+}
+
+/* Sonner toast: align icon to first line of text */
+[data-sonner-toast] {
+  align-items: flex-start !important;
+}
+
+[data-sonner-toast] [data-icon] {
+  margin-top: 2.5px;
+}
+
+/* Selection highlight */
+::selection {
+  background: var(--color-primary-20);
+  color: var(--primary-ink);
+}
+
+/* Markdown bidi support */
+.markdown-content :is(p, li) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+/* No-scrollbar helper */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+
+  html {
+    @apply font-sans antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-autospace: ideograph-alpha ideograph-numeric;
+    font-synthesis: style;
+  }
+
+  body {
+    @apply bg-chrome text-foreground;
+  }
+
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
+    outline-offset: 2px;
+  }
+
+  @media (max-width: 767px), (pointer: coarse) {
+    input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]),
+    textarea,
+    select,
+    [contenteditable]:not([contenteditable="false"]) {
+      font-size: 16px !important;
+    }
+  }
+}
+
+/* Thin job progress bar: a soft sheen sweeps across the filled part while running */
+@keyframes ton618-progress-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.progress-sheen {
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--panel) 70%, transparent) 50%,
+    transparent 100%
+  );
+  animation: ton618-progress-sheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Gentle entrance for sidebar job cards / captain rows */
+@keyframes ton618-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-rise-in {
+  animation: ton618-rise-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-sheen,
+  .animate-rise-in {
+    animation: none;
+  }
+}
+
+/* Soft right-edge fade for truncated single-line labels */
+.mask-fade-r {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+
+/* Sidebar rows: hover is quieter than the active/selected row */
+@utility bg-row-hover {
+  background-color: color-mix(in oklab, var(--fg) 4%, transparent);
+}
+@utility bg-row-active {
+  background-color: color-mix(in oklab, var(--fg) 9.5%, transparent);
+}

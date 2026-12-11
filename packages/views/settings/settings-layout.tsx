@@ -1,0 +1,361 @@
+import * as React from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import {
+  Activity,
+  ArrowDownCircle,
+  ArrowLeft,
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  GitBranch,
+  Keyboard,
+  Palette,
+  Plug,
+  Search,
+  Server,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { usePlatform, useUpdaterStore } from "@ton618/core";
+import { cn } from "@ton618/ui";
+import { AppLink, useNavigation } from "../navigation";
+import { AppearanceSettings } from "./appearance-settings";
+import { DevboxesSettings, GitSettings } from "./devboxes-settings";
+import { DiagnosticsSettings } from "./diagnostics-settings";
+import { GeneralSettings } from "./general-settings";
+import { HarnessesSettings } from "./harnesses-settings";
+import { McpSettings } from "./mcp-settings";
+import { ModelsSettings } from "./models-settings";
+import { COMPACT_QUERY, useMediaQuery } from "./responsive";
+import { SettingsErrorBoundary } from "./settings-error-boundary";
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_PAGES,
+  type SettingsPageEntry,
+} from "./settings-registry";
+import { ShortcutsSettings } from "./shortcuts-settings";
+import { UpdatesSettings } from "./updates-settings";
+import { UsageSettings } from "./usage-settings";
+
+const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  general: SlidersHorizontal,
+  appearance: Palette,
+  shortcuts: Keyboard,
+  models: Sparkles,
+  harnesses: Cpu,
+  mcp: Plug,
+  devboxes: Server,
+  git: GitBranch,
+  usage: BarChart3,
+  diagnostics: Activity,
+  updates: ArrowDownCircle,
+};
+
+function matchesQuery(entry: SettingsPageEntry, q: string): boolean {
+  if (!q) return true;
+  if (entry.title.toLowerCase().includes(q)) return true;
+  if (entry.description.toLowerCase().includes(q)) return true;
+  if (entry.groupLabel.toLowerCase().includes(q)) return true;
+  return entry.rows.some(
+    (r) =>
+      r.title.toLowerCase().includes(q) ||
+      r.keywords.some((kw) => kw.toLowerCase().includes(q)),
+  );
+}
+
+export function SettingsLayout(): React.JSX.Element {
+  const nav = useNavigation();
+  const platform = usePlatform();
+  const [search, setSearch] = React.useState("");
+
+  const q = search.trim().toLowerCase();
+
+  const matchingGroups = React.useMemo(() => {
+    return SETTINGS_GROUPS.map((group) => ({
+      ...group,
+      pages: SETTINGS_PAGES.filter(
+        (page) => page.group === group.id && matchesQuery(page, q),
+      ),
+    })).filter((g) => g.pages.length > 0);
+  }, [q]);
+
+  const matchingRows = React.useMemo(() => {
+    if (!q) return [];
+    const hits: { page: SettingsPageEntry; rowTitle: string }[] = [];
+    for (const page of SETTINGS_PAGES) {
+      for (const row of page.rows) {
+        if (
+          row.title.toLowerCase().includes(q) ||
+          row.keywords.some((kw) => kw.toLowerCase().includes(q))
+        ) {
+          hits.push({ page, rowTitle: row.title });
+        }
+      }
+    }
+    return hits.slice(0, 8);
+  }, [q]);
+
+  const isMacDesktop = platform.isDesktop && platform.os === "macos";
+  const wideContent = nav.pathname.startsWith("/settings/usage");
+  const compact = useMediaQuery(COMPACT_QUERY);
+  const atIndex = /^\/settings\/?$/.test(nav.pathname);
+  const activePage = SETTINGS_PAGES.find(
+    (page) => nav.pathname === page.path || nav.pathname.startsWith(`${page.path}/`),
+  );
+
+  const searchField = (
+    <div
+      className={cn(
+        "flex items-center gap-2 rounded-md border-[0.5px] border-border-2 bg-field-bg px-2.5 focus-within:border-ring",
+        compact ? "h-10 rounded-lg px-3" : "h-8",
+      )}
+    >
+      <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
+      <input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder="Search settings"
+        className={cn(
+          "w-full bg-transparent text-foreground placeholder:text-muted-foreground-2 outline-none [&::-webkit-search-cancel-button]:hidden",
+          compact ? "text-[16px]" : "text-caption",
+        )}
+      />
+    </div>
+  );
+
+  const navList = (
+    <SettingsNavList
+      groups={matchingGroups}
+      rows={q ? matchingRows : []}
+      activePath={compact ? undefined : nav.pathname}
+      touch={compact}
+      onPickRow={() => setSearch("")}
+    />
+  );
+
+  const routes = (
+    <SettingsErrorBoundary resetKey={nav.pathname}>
+    <Routes>
+      <Route index element={<Navigate to="general" replace />} />
+      <Route path="general" element={<GeneralSettings />} />
+      <Route path="appearance" element={<AppearanceSettings />} />
+      <Route path="shortcuts" element={<ShortcutsSettings />} />
+      <Route path="models" element={<ModelsSettings />} />
+      <Route path="harnesses" element={<HarnessesSettings />} />
+      <Route path="mcp" element={<McpSettings />} />
+      <Route path="devboxes" element={<DevboxesSettings />} />
+      <Route path="git" element={<GitSettings />} />
+      <Route path="usage" element={<UsageSettings />} />
+      <Route path="diagnostics" element={<DiagnosticsSettings />} />
+      <Route path="updates" element={<UpdatesSettings />} />
+      <Route path="*" element={<Navigate to="general" replace />} />
+    </Routes>
+    </SettingsErrorBoundary>
+  );
+
+  // Phones and narrow windows: list → page push navigation, each page full screen.
+  if (compact) {
+    if (atIndex) {
+      return (
+        <div data-slot="settings-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+          <div className="flex h-12 shrink-0 items-center px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
+            <AppLink
+              to="/new"
+              className="inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
+            >
+              <ChevronLeft className="size-4" />
+              <span>Back to app</span>
+            </AppLink>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <h1 className="px-4 pt-1 pb-3 text-title font-semibold tracking-[-0.02em] text-foreground">
+              Settings
+            </h1>
+            <div className="px-4 pb-4">{searchField}</div>
+            <div className="px-2">{navList}</div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div data-slot="settings-layout" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+        <div className="relative flex h-12 shrink-0 items-center border-b border-border-1 px-2 pt-[env(safe-area-inset-top)] max-sm:box-content">
+          <AppLink
+            to="/settings"
+            className="relative z-10 inline-flex h-9 items-center gap-0.5 rounded-md pr-2.5 pl-1 text-label text-muted-foreground-1 active:bg-secondary"
+          >
+            <ChevronLeft className="size-4" />
+            <span>Settings</span>
+          </AppLink>
+          {activePage && (
+            <span className="pointer-events-none absolute inset-x-24 truncate text-center text-label font-medium text-foreground">
+              {activePage.title}
+            </span>
+          )}
+        </div>
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto w-full max-w-2xl min-w-0">{routes}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-slot="settings-layout"
+      className="flex min-h-0 flex-1 flex-row overflow-hidden"
+    >
+      {/* Searchable 4-Group Settings Sidebar */}
+      <aside className="flex w-[240px] shrink-0 flex-col border-r-[0.5px] border-border-1 select-none">
+        {/* Back header (h-11, traffic-light safe on macOS desktop) */}
+        <div
+          className={cn(
+            "desktop-drag-region flex h-11 shrink-0 items-center px-3",
+            isMacDesktop && "pl-[74px]",
+          )}
+        >
+          <AppLink
+            to="/new"
+            className="desktop-no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>Back to app</span>
+          </AppLink>
+        </div>
+
+        {/* Live Search Settings Input */}
+        <div className="px-3 pb-3">{searchField}</div>
+
+        {/* 4-Group Navigation + Matching Row Hits */}
+        <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
+          {navList}
+        </div>
+      </aside>
+
+      {/* Active Settings Panel Content */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="desktop-drag-region h-9 shrink-0 px-6" />
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4 lg:px-10">
+          <div
+            className={cn(
+              "mx-auto w-full min-w-0 pb-12",
+              wideContent ? "max-w-4xl" : "max-w-2xl",
+            )}
+          >
+            {routes}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsNavList({
+  groups,
+  rows,
+  activePath,
+  touch,
+  onPickRow,
+}: {
+  groups: readonly { id: string; label: string; pages: SettingsPageEntry[] }[];
+  rows: readonly { page: SettingsPageEntry; rowTitle: string }[];
+  activePath?: string;
+  touch: boolean;
+  onPickRow: () => void;
+}): React.JSX.Element {
+  const updateState = useUpdaterStore((s) => s.status.state);
+  const hasPendingUpdate =
+    updateState === "downloaded" || updateState === "available";
+  return (
+    <div className={cn("flex flex-col", touch ? "gap-5" : "gap-4")}>
+      {groups.length === 0 ? (
+        <div className="px-2 py-6 text-center text-caption text-muted-foreground-2">
+          No matching settings
+        </div>
+      ) : (
+        groups.map((group) => (
+          <div key={group.id} className="flex flex-col gap-0.5">
+            <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
+              {group.label}
+            </div>
+            <div className={cn("flex flex-col gap-0.5", touch && "overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card")}>
+              {group.pages.map((page, index) => {
+                const Icon = PAGE_ICONS[page.slug] ?? SlidersHorizontal;
+                const active = activePath === page.path;
+                return touch ? (
+                  <AppLink
+                    key={page.slug}
+                    to={page.path}
+                    className={cn(
+                      "flex min-h-12 items-center gap-3 px-3 text-label text-foreground active:bg-secondary",
+                      index > 0 && "border-t border-border-1",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0 text-muted-foreground-1" />
+                    <span className="min-w-0 flex-1 truncate">{page.title}</span>
+                    {page.slug === "updates" && hasPendingUpdate && (
+                      <span
+                        aria-label="Update available"
+                        className="size-2 shrink-0 rounded-full bg-success"
+                      />
+                    )}
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />
+                  </AppLink>
+                ) : (
+                  <AppLink
+                    key={page.slug}
+                    to={page.path}
+                    className={cn(
+                      "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
+                      active
+                        ? "bg-secondary-hover text-foreground"
+                        : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate">{page.title}</span>
+                    {page.slug === "updates" && hasPendingUpdate && (
+                      <span
+                        aria-label="Update available"
+                        className="ml-auto size-1.5 shrink-0 rounded-full bg-success"
+                      />
+                    )}
+                  </AppLink>
+                );
+              })}
+            </div>
+          </div>
+        ))
+      )}
+
+      {rows.length > 0 && (
+        <div className="flex flex-col gap-0.5 border-t border-border-1 pt-3">
+          <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
+            Matching options
+          </div>
+          {rows.map((hit) => (
+            <AppLink
+              key={`${hit.page.slug}-${hit.rowTitle}`}
+              to={hit.page.path}
+              onClick={onPickRow}
+              className={cn(
+                "flex flex-col rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary",
+                touch && "min-h-12 justify-center active:bg-secondary",
+              )}
+            >
+              <span className="truncate text-caption font-medium text-foreground">
+                {hit.rowTitle}
+              </span>
+              <span className="truncate text-micro text-muted-foreground-2">
+                {hit.page.groupLabel} · {hit.page.title}
+              </span>
+            </AppLink>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

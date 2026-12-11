@@ -1,0 +1,287 @@
+import type { BackgroundTask, HarnessId } from "./blocks";
+import type { Thread, ThreadStatus } from "./targets";
+
+// ---------------------------------------------------------------------------
+// Captains (bot mode) & fleet supervision — mirrors server/internal/protocol
+// ---------------------------------------------------------------------------
+
+export interface CaptainAvatar {
+  kind: "preset" | "emoji" | "pixel" | string;
+  value: string;
+  background?: string;
+}
+
+/** A Captain thread plus live crew telemetry for sidebar / dashboard cards. */
+export interface CaptainCard extends Thread {
+  crewCount: number;
+  openCrewCount: number;
+  needsYou: boolean;
+  preview?: string;
+}
+
+export interface FleetThreadStatus {
+  threadId: string;
+  title: string;
+  status: ThreadStatus;
+  harness: HarnessId;
+  modelKey?: string;
+  targetName?: string;
+  targetId?: string;
+  projectId?: string;
+  cwd?: string;
+  worktreePath?: string;
+  branch?: string;
+  captainId?: string;
+  activeTasksCount: number;
+  needsAttention: boolean;
+  liveActive?: boolean;
+  lastPreview?: string;
+  lastActivityAt: string;
+  totalCostUsd: number;
+}
+
+/** Fleet-wide background task (server attaches `threadId`/`turnId`). */
+export type FleetBackgroundTask = BackgroundTask & {
+  id?: string;
+  threadId?: string;
+  turnId?: string;
+  harness?: HarnessId;
+};
+
+export interface FleetSummary {
+  totalThreads: number;
+  workingCount: number;
+  waitingCount: number;
+  needsAttentionCount: number;
+  idleCount: number;
+  activeTasks: FleetBackgroundTask[];
+  threads: FleetThreadStatus[];
+  captains: CaptainCard[];
+}
+
+export interface CreateCaptainInput {
+  name: string;
+  description?: string;
+  avatar?: CaptainAvatar;
+  projectId?: string;
+  targetId?: string;
+  cwd?: string;
+  branch?: string;
+  harness?: HarnessId;
+  modelKey?: string;
+  routeId?: string;
+  effort?: string;
+  fastMode?: boolean;
+  permissionMode?: string;
+  pinned?: boolean;
+  initialMessage?: string;
+}
+
+export interface UpdateCaptainInput {
+  name?: string;
+  description?: string;
+  avatar?: CaptainAvatar;
+  harness?: HarnessId;
+  modelKey?: string;
+  routeId?: string;
+  effort?: string;
+  permissionMode?: string;
+  pinned?: boolean;
+  archived?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Background jobs (harness install, cloud devbox provisioning)
+// ---------------------------------------------------------------------------
+
+export type BackgroundJobKind = "harness_install" | "cloud_devbox" | string;
+export type BackgroundJobStatus = "running" | "completed" | "failed";
+
+export interface BackgroundJob {
+  id: string;
+  kind: BackgroundJobKind;
+  title: string;
+  subtitle?: string;
+  targetId?: string;
+  harness?: HarnessId | string;
+  status: BackgroundJobStatus;
+  /** 0..100 */
+  progress: number;
+  stage: string;
+  logs?: string[];
+  error?: string;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export interface ProvisionCloudDevboxInput {
+  name?: string;
+  image?: string;
+  repoUrl?: string;
+  branch?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Gateway relay (daemon-relayed local Magpie; no hosting)
+// ---------------------------------------------------------------------------
+
+export interface GatewayRelayStatus {
+  mode: "relay" | string;
+  daemonOnline: boolean;
+  activeNodeId?: string;
+  activeNodeName?: string;
+  magpieReachable: boolean;
+  magpieUrl?: string;
+  relayBaseUrl: string;
+  officialAvailable: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Usage analytics (per harness / model / day / turn)
+// ---------------------------------------------------------------------------
+
+export type UsageRange = "24h" | "7d" | "30d" | "90d" | "all" | "custom";
+
+export interface UsageQuery {
+  range?: UsageRange;
+  /** ISO date (YYYY-MM-DD) or RFC3339, used when range = custom */
+  from?: string;
+  to?: string;
+  harness?: HarnessId | "all";
+  limit?: number;
+}
+
+export interface UsageTotals {
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalCostUsd: number;
+  turnCount: number;
+  threadCount: number;
+}
+
+export interface UsageBreakdownRow {
+  key: string;
+  label: string;
+  tokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheTokens: number;
+  turns: number;
+  sessions: number;
+  costUsd: number;
+}
+
+export interface UsageDailyPoint {
+  /** YYYY-MM-DD */
+  day: string;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheTokens: number;
+  costUsd: number;
+  turns: number;
+  /** 0..4 */
+  intensity: number;
+}
+
+export interface UsageTurnRow {
+  turnId: string;
+  threadId: string;
+  threadTitle: string;
+  harness: HarnessId | string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  durationMs?: number;
+  createdAt: string;
+}
+
+export interface UsageAnalyticsResponse {
+  range: string;
+  from?: string;
+  to?: string;
+  harness?: string;
+  totals: UsageTotals;
+  byHarness: UsageBreakdownRow[];
+  byModel: UsageBreakdownRow[];
+  daily: UsageDailyPoint[];
+  turns: UsageTurnRow[];
+}
+
+// ---------------------------------------------------------------------------
+// Context window usage (per thread) — GET /api/threads/{id}/context
+// ---------------------------------------------------------------------------
+
+export type ContextCategoryKind = "used" | "deferred" | "buffer" | "free";
+
+export interface ContextCategory {
+  /** Stable id, e.g. system_prompt, system_tools, mcp_tools, memory_files, skills, subagents, messages, summary, autocompact_buffer, free_space */
+  id: string;
+  label: string;
+  tokens: number;
+  kind: ContextCategoryKind;
+}
+
+export interface ThreadContextUsage {
+  threadId: string;
+  harness: HarnessId;
+  /** "harness" = exact breakdown reported by the harness; "estimate" = derived from the last turn's usage */
+  source: "harness" | "estimate";
+  usedTokens: number;
+  maxTokens: number;
+  /** 0..100 */
+  percent: number;
+  categories: ContextCategory[];
+  model?: string;
+  updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Steer queue, rewind and /btw side questions
+// ---------------------------------------------------------------------------
+
+export interface SteerReceipt {
+  steerId: string;
+  turnId: string;
+  /** "queued" = harness will consume it at the next boundary; "delivered" = already consumed */
+  status: "queued" | "delivered";
+}
+
+export interface RewindTurnInput {
+  /** Also restore files on disk to their state before this turn (when the harness kept checkpoints). */
+  restoreFiles?: boolean;
+}
+
+export interface RewindTurnResult {
+  threadId: string;
+  /** The turn we rewound to (it and everything after it is removed; its text is returned for re-editing). */
+  turnId: string;
+  removedTurnIds: string[];
+  filesRestored: boolean;
+  /** Original user message of the rewound turn, so the composer can be prefilled. */
+  userMessage: string;
+}
+
+export interface BtwQuestionInput {
+  question: string;
+}
+
+/** A side question answered from the thread's context without touching the main conversation. */
+export interface BtwAnswer {
+  id: string;
+  threadId: string;
+  question: string;
+  answer: string;
+  model?: string;
+  durationMs?: number;
+  createdAt: string;
+}

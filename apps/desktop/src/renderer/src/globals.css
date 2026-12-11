@@ -1,0 +1,16 @@
+@import "tailwindcss";
+@import "@ton618/ui/styles/tokens.css";
+@import "@ton618/ui/styles/shadcn-bridge.css";
+@import "@ton618/ui/styles/motion.css";
+@import "@ton618/ui/styles/base.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@source "../../../../../packages/ui/**/*.{ts,tsx}";
+@source "../../../../../packages/core/**/*.{ts,tsx}";
+@source "../../../../../packages/views/**/*.{ts,tsx}";
+@source "./**/*.{ts,tsx}";
+
+:root[data-tab-strip="true"] {
+  --shell-top: 2.5rem;
+}

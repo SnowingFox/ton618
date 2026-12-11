@@ -1,0 +1,779 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	filter := db.ThreadFilter{
+		WorkspaceID:     s.workspaceID,
+		ProjectID:       strings.TrimSpace(q.Get("projectId")),
+		TargetID:        strings.TrimSpace(q.Get("targetId")),
+		Status:          protocol.ThreadStatus(strings.TrimSpace(q.Get("status"))),
+		Query:           strings.TrimSpace(q.Get("q")),
+		IncludeArchived: strings.EqualFold(q.Get("archived"), "true"),
+		CaptainID:       strings.TrimSpace(q.Get("captainId")),
+	}
+	if rawCap := strings.TrimSpace(q.Get("isCaptain")); rawCap != "" {
+		b := strings.EqualFold(rawCap, "true") || rawCap == "1"
+		filter.IsCaptain = &b
+	}
+	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
+		if n, err := strconv.Atoi(rawLim); err == nil {
+			filter.Limit = n
+		}
+	}
+	if rawOff := strings.TrimSpace(q.Get("offset")); rawOff != "" {
+		if n, err := strconv.Atoi(rawOff); err == nil {
+			filter.Offset = n
+		}
+	}
+
+	threads, err := s.db.ListThreads(r.Context(), filter)
+	if err != nil {
+		handleDBError(w, err, "list threads failed")
+		return
+	}
+	if s.coordinator != nil {
+		for i := range threads {
+			if s.coordinator.IsTurnActive(threads[i].ID) && threads[i].Status == protocol.ThreadStatusIdle {
+				threads[i].Status = protocol.ThreadStatusRunning
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, threads)
+}
+
+func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProjectID          string                    `json:"projectId"`
+		TargetID           string                    `json:"targetId"`
+		Cwd                string                    `json:"cwd"`
+		Branch             string                    `json:"branch"`
+		CreateWorktree     bool                      `json:"createWorktree"`
+		Title              string                    `json:"title"`
+		Harness            protocol.HarnessID        `json:"harness"`
+		ModelKey           string                    `json:"modelKey"`
+		RouteID            string                    `json:"routeId"`
+		Effort             protocol.EffortLevel      `json:"effort"`
+		FastMode           bool                      `json:"fastMode"`
+		PlanMode           bool                      `json:"planMode"`
+		PermissionMode     string                    `json:"permissionMode"`
+		IsCaptain          bool                      `json:"isCaptain"`
+		CaptainID          string                    `json:"captainId"`
+		CaptainDescription string                    `json:"captainDescription"`
+		CaptainAvatar      *protocol.CaptainAvatar   `json:"captainAvatar"`
+		InitialMessage     string                    `json:"initialMessage"`
+		Attachments        []protocol.TurnAttachment `json:"attachments"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	ctx := r.Context()
+	targetID := strings.TrimSpace(in.TargetID)
+	cwd := strings.TrimSpace(in.Cwd)
+	branch := strings.TrimSpace(in.Branch)
+	harnessID := in.Harness
+	modelKey := strings.TrimSpace(in.ModelKey)
+	routeID := strings.TrimSpace(in.RouteID)
+
+	if strings.TrimSpace(in.ProjectID) != "" {
+		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil {
+			if targetID == "" {
+				targetID = proj.TargetID
+			}
+			// proj.Cwd is a path on the project's own target; on another target it doesn't
+			// exist (docker exec then fails with exit 127), so the target default applies.
+			if targetID != proj.TargetID && cwd == strings.TrimSpace(proj.Cwd) {
+				cwd = ""
+			}
+			if cwd == "" && targetID == proj.TargetID {
+				cwd = proj.Cwd
+			}
+			if branch == "" && in.CreateWorktree {
+				branch = proj.DefaultBranch
+			}
+			if harnessID == "" {
+				harnessID = proj.DefaultHarness
+			}
+			if modelKey == "" {
+				modelKey = proj.DefaultModelKey
+			}
+			if routeID == "" {
+				routeID = proj.DefaultRouteID
+			}
+		}
+	}
+	if targetID == "" {
+		targetID = db.DefaultLocalTargetID
+	}
+	if harnessID == "" {
+		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
+	}
+	if in.Effort == "" {
+		in.Effort = protocol.EffortHigh
+	}
+
+	var worktreePath string
+	if in.CreateWorktree {
+		if cwd == "" || branch == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
+			return
+		}
+		_, execTarget, err := s.execTargetFor(ctx, targetID)
+		if err != nil {
+			writeTargetResolveError(w, err)
+			return
+		}
+		// Fail loudly: silently running in the main checkout would defeat the isolation the user asked for.
+		wt, _, err := target.Git(execTarget).CreateWorktree(ctx, cwd, branch, "", false)
+		if err != nil {
+			writeGitError(w, err)
+			return
+		}
+		worktreePath = wt.Path
+	}
+
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+
+	title := strings.TrimSpace(in.Title)
+	titleSource := "default"
+	if title != "" && title != "New Thread" && title != "New Captain" {
+		titleSource = "user"
+	}
+
+	created, err := s.db.CreateThread(ctx, protocol.Thread{
+		WorkspaceID:        s.workspaceID,
+		ProjectID:          strings.TrimSpace(in.ProjectID),
+		TargetID:           targetID,
+		CreatedByUserID:    s.userID,
+		Cwd:                cwd,
+		Branch:             branch,
+		WorktreePath:       worktreePath,
+		Title:              title,
+		TitleSource:        titleSource,
+		Harness:            harnessID,
+		ModelKey:           modelKey,
+		RouteID:            routeID,
+		Effort:             in.Effort,
+		FastMode:           in.FastMode,
+		PlanMode:           in.PlanMode,
+		PermissionMode:     harness.NormalizePermissionMode(in.PermissionMode),
+		Status:             protocol.ThreadStatusIdle,
+		IsCaptain:          in.IsCaptain,
+		CaptainID:          strings.TrimSpace(in.CaptainID),
+		CaptainDescription: strings.TrimSpace(in.CaptainDescription),
+		CaptainAvatar:      in.CaptainAvatar,
+	})
+	if err != nil {
+		handleDBError(w, err, "create thread failed")
+		return
+	}
+
+	if s.realtimeHub != nil {
+		cp := created
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "thread.created",
+			ThreadID: created.ID,
+			Thread:   &cp,
+		})
+	}
+
+	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
+	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
+		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
+			Message:     in.InitialMessage,
+			Attachments: in.Attachments,
+			UserID:      s.userID,
+		}); err == nil {
+			if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
+				created = refreshed
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	detail, err := s.db.GetThreadDetail(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "thread not found")
+		return
+	}
+	if s.coordinator != nil {
+		if activeTurnID := s.coordinator.ActiveTurnID(id); activeTurnID != "" {
+			detail.LiveActive = true
+			detail.ActiveTurnID = activeTurnID
+			if detail.Thread.Status == protocol.ThreadStatusIdle {
+				detail.Thread.Status = protocol.ThreadStatusRunning
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, err := s.db.GetThread(r.Context(), id)
+	if err != nil {
+		handleDBError(w, err, "thread not found")
+		return
+	}
+
+	var in struct {
+		Title              *string                 `json:"title"`
+		Harness            *protocol.HarnessID     `json:"harness"`
+		ModelKey           *string                 `json:"modelKey"`
+		RouteID            *string                 `json:"routeId"`
+		Effort             *protocol.EffortLevel   `json:"effort"`
+		FastMode           *bool                   `json:"fastMode"`
+		PlanMode           *bool                   `json:"planMode"`
+		PermissionMode     *string                 `json:"permissionMode"`
+		Pinned             *bool                   `json:"pinned"`
+		Archived           *bool                   `json:"archived"`
+		IsCaptain          *bool                   `json:"isCaptain"`
+		CaptainID          *string                 `json:"captainId"`
+		CaptainDescription *string                 `json:"captainDescription"`
+		CaptainAvatar      *protocol.CaptainAvatar `json:"captainAvatar"`
+		// Re-point the thread (validated on the target). worktreePath "" clears it.
+		Cwd          *string `json:"cwd"`
+		Branch       *string `json:"branch"`
+		WorktreePath *string `json:"worktreePath"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+
+	if in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil {
+		repointed, status, code, msg := s.validateThreadRepoint(r.Context(), existing, in.Cwd, in.Branch, in.WorktreePath)
+		if status != 0 {
+			writeError(w, status, code, msg)
+			return
+		}
+		existing = repointed
+	}
+
+	if in.Title != nil {
+		trimmedTitle := strings.TrimSpace(*in.Title)
+		if trimmedTitle != "" {
+			existing.Title = trimmedTitle
+			existing.TitleSource = "user"
+		}
+	}
+	if in.Harness != nil && *in.Harness != existing.Harness {
+		existing.Harness = *in.Harness
+		existing.HarnessSessionID = ""
+	}
+	if in.ModelKey != nil {
+		existing.ModelKey = strings.TrimSpace(*in.ModelKey)
+	}
+	if in.RouteID != nil {
+		existing.RouteID = strings.TrimSpace(*in.RouteID)
+	}
+	if in.Effort != nil {
+		existing.Effort = *in.Effort
+	}
+	if in.FastMode != nil {
+		existing.FastMode = *in.FastMode
+	}
+	if in.PlanMode != nil {
+		existing.PlanMode = *in.PlanMode
+	}
+	if in.PermissionMode != nil {
+		existing.PermissionMode = harness.NormalizePermissionMode(*in.PermissionMode)
+	}
+	if in.Pinned != nil {
+		existing.Pinned = *in.Pinned
+	}
+	if in.IsCaptain != nil {
+		existing.IsCaptain = *in.IsCaptain
+		if *in.IsCaptain {
+			existing.CaptainID = ""
+		}
+	}
+	if in.CaptainID != nil {
+		existing.CaptainID = strings.TrimSpace(*in.CaptainID)
+	}
+	if in.CaptainDescription != nil {
+		existing.CaptainDescription = strings.TrimSpace(*in.CaptainDescription)
+	}
+	if in.CaptainAvatar != nil {
+		existing.CaptainAvatar = in.CaptainAvatar
+	}
+	if in.Archived != nil {
+		existing.Archived = *in.Archived
+		if *in.Archived {
+			existing.Status = protocol.ThreadStatusArchived
+		} else if existing.Status == protocol.ThreadStatusArchived {
+			existing.Status = protocol.ThreadStatusIdle
+		}
+	} else if s.coordinator != nil && s.coordinator.IsTurnActive(id) && existing.Status == protocol.ThreadStatusIdle {
+		// Never clobber an active turn's live status during a concurrent metadata PATCH.
+		existing.Status = protocol.ThreadStatusRunning
+	}
+
+	updated, err := s.db.UpdateThread(r.Context(), existing)
+	if err != nil {
+		handleDBError(w, err, "thread not found")
+		return
+	}
+	if s.realtimeHub != nil {
+		cp := updated
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "thread.updated",
+			ThreadID: updated.ID,
+			Thread:   &cp,
+		})
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+		_ = s.coordinator.CancelTurn(r.Context(), id)
+	}
+	if err := s.db.DeleteThread(r.Context(), id); err != nil {
+		handleDBError(w, err, "thread not found")
+		return
+	}
+	if s.realtimeHub != nil {
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "thread.deleted",
+			ThreadID: id,
+		})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	var in struct {
+		Message        string                    `json:"message"`
+		Attachments    []protocol.TurnAttachment `json:"attachments"`
+		Harness        protocol.HarnessID        `json:"harness"`
+		ModelKey       string                    `json:"modelKey"`
+		RouteID        string                    `json:"routeId"`
+		Effort         protocol.EffortLevel      `json:"effort"`
+		FastMode       *bool                     `json:"fastMode"`
+		PlanMode       *bool                     `json:"planMode"`
+		PermissionMode string                    `json:"permissionMode"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Message) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+
+	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
+		Message:        in.Message,
+		Attachments:    in.Attachments,
+		Harness:        in.Harness,
+		ModelKey:       strings.TrimSpace(in.ModelKey),
+		RouteID:        strings.TrimSpace(in.RouteID),
+		Effort:         in.Effort,
+		FastMode:       in.FastMode,
+		PlanMode:       in.PlanMode,
+		PermissionMode: strings.TrimSpace(in.PermissionMode),
+		UserID:         s.userID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+		}
+		return
+	}
+	if res.Steer != nil {
+		// A live turn accepted the message as a steer: 202 with a body the client can tell apart
+		// from a TurnRecord (`steered: true`).
+		writeJSON(w, http.StatusAccepted, struct {
+			Steered bool   `json:"steered"`
+			SteerID string `json:"steerId"`
+			TurnID  string `json:"turnId"`
+			Status  string `json:"status"`
+		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
+		return
+	}
+	writeJSON(w, http.StatusCreated, res.Turn)
+}
+
+func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
+	var in struct {
+		Message        string                    `json:"message"`
+		Attachments    []protocol.TurnAttachment `json:"attachments"`
+		Harness        protocol.HarnessID        `json:"harness"`
+		ModelKey       string                    `json:"modelKey"`
+		RouteID        string                    `json:"routeId"`
+		Effort         protocol.EffortLevel      `json:"effort"`
+		FastMode       *bool                     `json:"fastMode"`
+		PlanMode       *bool                     `json:"planMode"`
+		PermissionMode string                    `json:"permissionMode"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Message) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+
+	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
+		Attachments:    in.Attachments,
+		Harness:        in.Harness,
+		ModelKey:       strings.TrimSpace(in.ModelKey),
+		RouteID:        strings.TrimSpace(in.RouteID),
+		Effort:         in.Effort,
+		FastMode:       in.FastMode,
+		PlanMode:       in.PlanMode,
+		PermissionMode: strings.TrimSpace(in.PermissionMode),
+		UserID:         s.userID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "edit_turn_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if err := s.coordinator.CancelTurn(r.Context(), threadID); err != nil {
+		if errors.Is(err, turn.ErrNoActiveTurn) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "cancel_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	var in struct {
+		Text        string                    `json:"text"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "text or attachments is required")
+		return
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	receipt, err := s.coordinator.SteerTurnWithAttachments(r.Context(), threadID, in.Text, in.Attachments)
+	if err != nil {
+		if errors.Is(err, turn.ErrNoActiveTurn) {
+			writeError(w, http.StatusConflict, "no_active_turn", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "steer_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, receipt)
+}
+
+func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	steerID := strings.TrimSpace(chi.URLParam(r, "steerId"))
+	if steerID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "steerId is required")
+		return
+	}
+	err := s.coordinator.CancelSteer(r.Context(), threadID, steerID)
+	if err != nil {
+		switch {
+		case errors.Is(err, harness.ErrSteerAlreadyDelivered):
+			writeError(w, http.StatusConflict, "already_delivered", "steer message was already consumed by the harness")
+		case errors.Is(err, turn.ErrNoActiveTurn):
+			writeError(w, http.StatusConflict, "already_delivered", "no active turn on this thread")
+		case errors.Is(err, harness.ErrSteerNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "steer not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "cancel_steer_failed", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
+	var in struct {
+		RestoreFiles bool `json:"restoreFiles"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	res, err := s.coordinator.RewindTurn(r.Context(), threadID, turnID, in.RestoreFiles)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "rewind_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	var in struct {
+		Question string `json:"question"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Question) == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "question is required")
+		return
+	}
+	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		default:
+			writeError(w, http.StatusInternalServerError, "btw_failed", err.Error())
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, ans)
+}
+
+func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	btwID := strings.TrimSpace(chi.URLParam(r, "btwId"))
+	if btwID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "btwId is required")
+		return
+	}
+	if err := s.db.DeleteBtwEntry(r.Context(), threadID, btwID); err != nil {
+		handleDBError(w, err, "delete btw entry failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if err := s.db.ClearBtwEntries(r.Context(), threadID); err != nil {
+		handleDBError(w, err, "clear btw entries failed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "compact_failed", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	planID := strings.TrimSpace(chi.URLParam(r, "planId"))
+	var in struct {
+		Decision       protocol.PlanDecision `json:"decision"`
+		Markdown       string                `json:"markdown"`
+		Feedback       string                `json:"feedback"`
+		PermissionMode string                `json:"permissionMode"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if pm := strings.TrimSpace(in.PermissionMode); pm != "" {
+		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil {
+			thr.PermissionMode = harness.NormalizePermissionMode(pm)
+			_, _ = s.db.UpdateThread(r.Context(), thr)
+		}
+	}
+	if err := s.coordinator.DecidePlan(r.Context(), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrPlanNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrInvalidPlanDecision):
+			writeError(w, http.StatusBadRequest, "invalid_decision", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "plan_decide_failed", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	approvalID := strings.TrimSpace(chi.URLParam(r, "approvalId"))
+	var in struct {
+		Decision protocol.ApprovalDecision `json:"decision"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if err := s.coordinator.DecideApproval(r.Context(), threadID, approvalID, in.Decision); err != nil {
+		if errors.Is(err, turn.ErrPendingNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, "approval_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	questionID := strings.TrimSpace(chi.URLParam(r, "questionId"))
+	var in struct {
+		Answers protocol.QuestionAnswers `json:"answers"`
+		Skipped bool                     `json:"skipped"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if err := s.coordinator.AnswerQuestion(r.Context(), threadID, questionID, in.Answers, in.Skipped); err != nil {
+		if errors.Is(err, turn.ErrPendingNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, "question_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleResumeTask continues a stopped/interrupted Claude Code subagent (body: optional
+// `{message}`). 202 `{resumed, taskId, steered, steerId?, turnId}`: steered into the live turn
+// when one accepts input, else a new turn was started.
+func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
+	var in struct {
+		Message string `json:"message"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	res, err := s.coordinator.ResumeTask(r.Context(), threadID, taskID, in.Message)
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTaskNotFound):
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrTaskNotResumable):
+			writeError(w, http.StatusConflict, "task_not_resumable", err.Error())
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "resume_task_failed", err.Error())
+		}
+		return
+	}
+	out := struct {
+		Resumed bool   `json:"resumed"`
+		TaskID  string `json:"taskId"`
+		Steered bool   `json:"steered"`
+		SteerID string `json:"steerId,omitempty"`
+		TurnID  string `json:"turnId"`
+	}{Resumed: true, TaskID: res.TaskID}
+	if res.Send.Steer != nil {
+		out.Steered = true
+		out.SteerID = res.Send.Steer.SteerID
+		out.TurnID = res.Send.Steer.TurnID
+	} else if res.Send.Turn != nil {
+		out.TurnID = res.Send.Turn.ID
+	}
+	writeJSON(w, http.StatusAccepted, out)
+}
+
+func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
+	if taskID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "taskId is required")
+		return
+	}
+	if err := s.coordinator.StopTask(r.Context(), threadID, taskID); err != nil {
+		if errors.Is(err, db.ErrNotFound) || errors.Is(err, turn.ErrTaskNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "stop_task_failed", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

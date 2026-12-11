@@ -1,0 +1,50 @@
+appId: dev.ton618.desktop
+productName: TON 618
+directories:
+  buildResources: resources
+  output: dist
+files:
+  - "!**/.vscode/*"
+  - "!src/*"
+  - "!electron.vite.config.*"
+  - "!{tsconfig.json,tsconfig.*.json,dev-app-update.yml,README.md}"
+  - "!dist/**"
+asarUnpack:
+  - resources/**
+beforePack: ./scripts/mac-update-floor.cjs
+protocols:
+  - name: TON 618
+    schemes:
+      - ton618
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  minimumSystemVersion: "13.0.0"
+  target:
+    - dmg
+    - zip
+  artifactName: ton618-desktop-${version}-mac-${arch}.${ext}
+dmg:
+  artifactName: ton618-desktop-${version}-mac-${arch}.${ext}
+linux:
+  executableName: ton618-desktop
+  icon: resources/icon.png
+  category: Development
+  desktop:
+    entry:
+      StartupWMClass: TON 618
+  target:
+    - AppImage
+    - deb
+  artifactName: ton618-desktop-${version}-linux-${arch}.${ext}
+win:
+  icon: resources/icon.png
+  target:
+    - nsis
+  artifactName: ton618-desktop-${version}-windows-${arch}.${ext}
+publish:
+  provider: github
+  owner: SnowingFox
+  repo: ton618
+  releaseType: release
+npmRebuild: false
