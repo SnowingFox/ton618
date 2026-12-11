@@ -705,6 +705,11 @@ export const TurnView = React.memo(function TurnView({
       ? turn.machineStatus
       : undefined;
   const machineWaking = Boolean(machineStatus && machineStatus.stage !== "failed");
+  // A failed turn whose sandbox died can be replayed from its failure card ("Retry").
+  const machineRetry =
+    turn.status === "failed" && !isActiveTurn
+      ? { threadId, turn, isLatestTurn, threadBusy }
+      : undefined;
 
   const isSettled =
     !isActiveTurn &&
@@ -1173,6 +1178,7 @@ export const TurnView = React.memo(function TurnView({
                     key={block.id}
                     code={block.code}
                     message={block.message}
+                    retry={machineRetry}
                   />
                 ) : isLlmGatewayError(block.code, block.message) ? (
                   <LlmErrorNotice
@@ -1275,7 +1281,11 @@ export const TurnView = React.memo(function TurnView({
               message={turn.errorMessage}
             />
           ) : machineFailureCopy(turn.errorCode) ? (
-            <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
+            <MachineFailureNotice
+              code={turn.errorCode}
+              message={turn.errorMessage}
+              retry={machineRetry}
+            />
           ) : isLlmGatewayError(turn.errorCode, turn.errorMessage) ? (
             <LlmErrorNotice
               code={turn.errorCode}

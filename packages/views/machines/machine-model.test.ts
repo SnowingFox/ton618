@@ -232,6 +232,7 @@ describe("copy", () => {
     expect(machineStageCopy("restoring")).toBe("Restoring checkpoint…");
     expect(machineStageCopy("setup")).toBe("Running setup…");
     expect(machineStageCopy("failed")).toBe("Machine couldn't start");
+    expect(machineStageCopy("recovering")).toBe("Sandbox restarted, recovering…");
     expect(machineStageCopy("something_new")).toBe("Preparing machine…");
   });
 
@@ -241,6 +242,8 @@ describe("copy", () => {
     expect(machineFailureCopy("machine_capacity")?.title).toBe("Cloud machine couldn't start");
     expect(machineFailureCopy("machine_unavailable")?.link.to).toBe("/machines");
     expect(machineFailureCopy("machine_disconnected")?.title).toBe("Machine disconnected");
+    expect(machineFailureCopy("machine_crash_loop")?.title).toBe("Sandbox keeps crashing");
+    expect(machineFailureCopy("machine_crash_loop")?.body).toContain("out of memory");
     expect(machineFailureCopy("machine_error")?.title).toBe("Machine error");
     expect(machineFailureCopy("machine_error")?.link.to).toBe("/machines");
     expect(machineFailureCopy("machine_custom_timeout")?.title).toBe("Machine error");

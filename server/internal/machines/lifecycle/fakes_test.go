@@ -415,6 +415,7 @@ type fakeNodes struct {
 	mu          sync.Mutex
 	connected   map[string]bool
 	disconnects []string
+	listeners   []func(string)
 }
 
 func newFakeNodes() *fakeNodes { return &fakeNodes{connected: map[string]bool{}} }
@@ -438,6 +439,24 @@ func (n *fakeNodes) set(id string, on bool) {
 	n.mu.Unlock()
 }
 
+func (n *fakeNodes) AddDisconnectListener(fn func(string)) {
+	n.mu.Lock()
+	n.listeners = append(n.listeners, fn)
+	n.mu.Unlock()
+}
+
+// drop simulates a daemon whose WebSocket closed on its own (crash, OOM, network): the node
+// goes offline and the hub's disconnect listeners run.
+func (n *fakeNodes) drop(id string) {
+	n.mu.Lock()
+	n.connected[id] = false
+	ls := append([]func(string){}, n.listeners...)
+	n.mu.Unlock()
+	for _, fn := range ls {
+		fn(id)
+	}
+}
+
 // --- provider ---
 
 type fakeInst struct {
@@ -445,6 +464,7 @@ type fakeInst struct {
 	gen       int64
 	state     machines.InstanceState
 	volume    string
+	detail    string
 }
 
 type fakeProvider struct {
@@ -464,6 +484,7 @@ type fakeProvider struct {
 	volDeletes  []string
 	keepAlives  int
 	listExtra   []machines.InstanceStatus
+	lostVolumes map[string]bool // VolumeExists reports these as gone
 }
 
 func newFakeProvider(id machines.ProviderID, caps machines.Capabilities, nodes *fakeNodes) *fakeProvider {
@@ -509,7 +530,36 @@ func (p *fakeProvider) status(ref string) machines.InstanceStatus {
 	if !ok {
 		return machines.InstanceStatus{ProviderRef: ref, State: machines.InstanceMissing}
 	}
-	return machines.InstanceStatus{ProviderRef: ref, VolumeRef: in.volume, State: in.state}
+	return machines.InstanceStatus{ProviderRef: ref, VolumeRef: in.volume, State: in.state, Detail: in.detail}
+}
+
+// crash makes the machine's current instance exit on its own (detail as docker reports it) and
+// drops its daemon, like a container killed under a running turn.
+func (p *fakeProvider) crash(machineID string, gen int64, state machines.InstanceState, detail string) {
+	p.mu.Lock()
+	ref := p.ref(machineID, gen)
+	if state == machines.InstanceMissing {
+		delete(p.insts, ref)
+	} else if in, ok := p.insts[ref]; ok {
+		in.state, in.detail = state, detail
+	}
+	p.mu.Unlock()
+	p.nodes.drop(machines.NodeIDFor(machineID))
+}
+
+func (p *fakeProvider) loseVolume(ref string) {
+	p.mu.Lock()
+	if p.lostVolumes == nil {
+		p.lostVolumes = map[string]bool{}
+	}
+	p.lostVolumes[ref] = true
+	p.mu.Unlock()
+}
+
+func (p *fakeProvider) VolumeExists(_ context.Context, ref, _ string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.lostVolumes[ref], nil
 }
 
 func (p *fakeProvider) up(machineID string) {
@@ -536,6 +586,7 @@ func (p *fakeProvider) Create(_ context.Context, req machines.CreateRequest) (ma
 		}
 	}
 	p.insts[ref] = &fakeInst{machineID: req.MachineID, gen: req.Generation, state: machines.InstanceRunning, volume: vol}
+	delete(p.lostVolumes, vol) // creating the instance creates its volume again
 	st := p.status(ref)
 	p.mu.Unlock()
 	p.up(req.MachineID)
@@ -551,7 +602,7 @@ func (p *fakeProvider) Start(_ context.Context, inst machines.Instance) (machine
 		p.mu.Unlock()
 		return st, fmt.Errorf("start %s: missing", inst.ProviderRef)
 	}
-	in.state = machines.InstanceRunning
+	in.state, in.detail = machines.InstanceRunning, ""
 	st := p.status(inst.ProviderRef)
 	p.mu.Unlock()
 	p.up(inst.MachineID)
