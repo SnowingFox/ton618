@@ -216,6 +216,7 @@ describe('agent-context', () => {
     expect(issues?.subcommands.map((s) => s.name)).toEqual([
       'list',
       'show',
+      'events',
       'create',
       'update',
       'delete',
@@ -224,6 +225,17 @@ describe('agent-context', () => {
       'comment',
       'import-github',
     ]);
+    // Agents discover issues here: say up front that they are ton618's tracker, not GitHub's.
+    expect(issues?.description).toStartWith(
+      'Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.'
+    );
+    expect(issues?.description).toContain('ton threads create --crew --issue <code>');
+    expect(issues?.flags.map((f) => f.flag)).toEqual(
+      expect.arrayContaining(['--all', '--assignee <thread>', '--mentions <thread>', '--due <date>', '--filter <filter>'])
+    );
+    expect(issues?.subcommands.find((s) => s.name === 'events')?.usage).toBe(
+      'ton issues events <code|id> [--filter all|comments|agents]'
+    );
 
     const prs = schema.commands.find((c) => c.command === 'prs');
     expect(prs?.aliases).toEqual(['pr']);
