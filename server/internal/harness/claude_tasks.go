@@ -644,6 +644,12 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				(isPlaceholderActivity(liveAct) || liveAct == task.Title) {
 				liveAct = task.LiveActivity
 			}
+			// Between steps, progress frames still name the tool that just finished
+			// ("Using Bash") or only the description; neither is what the subagent is doing.
+			if task.Kind == protocol.BackgroundTaskSubagent && task.LiveActivity == subagentBetweenStepsActivity &&
+				(isPlaceholderActivity(liveAct) || liveAct == task.Title) {
+				liveAct = task.LiveActivity
+			}
 			if liveAct != "" {
 				task.LiveActivity = liveAct
 			}
