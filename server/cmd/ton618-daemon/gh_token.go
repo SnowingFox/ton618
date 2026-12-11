@@ -231,7 +231,7 @@ func findRealGH() (string, error) {
 		if err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
 			continue
 		}
-		if r, err := filepath.EvalSymlinks(cand); err == nil && (r == selfReal || r == self) {
+		if r, err := filepath.EvalSymlinks(cand); err == nil && (r == selfReal || r == self || isGHShim(r)) {
 			continue
 		}
 		return cand, nil
@@ -307,4 +307,16 @@ func gitSubcommandAction(args []string) string {
 		return "read"
 	}
 	return ""
+}
+
+// isGHShim reports whether path is the shim script (it execs `ton618-daemon gh`).
+func isGHShim(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	return strings.HasPrefix(string(head[:n]), "#!") && strings.Contains(string(head[:n]), "ton618-daemon gh")
 }
