@@ -42,7 +42,7 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help status', 'Show workspace overview, fleet, and health commands'],
   ['ton help threads', 'Show thread inspection, spawning, messaging, and gate controls'],
   ['ton help worktree', 'Show git worktree/branch commands and thread self-awareness'],
-  ['ton help issues', 'Show native issues, sub-issues, links, comments, and GitHub import'],
+  ['ton help issues', 'Show native ton618 issues (not GitHub Issues): sub-issues, links, comments, events'],
   ['ton help prs', 'Show pull requests, stacked diffs, PR creation, and restacking'],
   ['ton help bots', 'Show bot, workspace files (soul/memory/crew-rules/notes), and crew commands'],
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
