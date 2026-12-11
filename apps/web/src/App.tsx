@@ -10,6 +10,7 @@ import {
   SectionErrorBoundary,
   SilentErrorBoundary,
   Ton618Routes,
+  AuthGate,
   Ton618Shell,
 } from "@ton618/views";
 import { WebNavigationProvider } from "./platform/web-navigation";
@@ -27,15 +28,18 @@ export function App(): React.JSX.Element {
             <AppearanceSync />
           </SilentErrorBoundary>
           <AppErrorBoundary>
-            <Ton618Shell>
-              {/* Resets on route change; a crashing page never white-screens the app */}
-              <RouteErrorBoundary>
-                <Ton618Routes />
-              </RouteErrorBoundary>
-            </Ton618Shell>
-            <SectionErrorBoundary>
-              <CommandPalette />
-            </SectionErrorBoundary>
+            {/* W14: /signin and the signed-out redirect (remote servers only) */}
+            <AuthGate>
+              <Ton618Shell>
+                {/* Resets on route change; a crashing page never white-screens the app */}
+                <RouteErrorBoundary>
+                  <Ton618Routes />
+                </RouteErrorBoundary>
+              </Ton618Shell>
+              <SectionErrorBoundary>
+                <CommandPalette />
+              </SectionErrorBoundary>
+            </AuthGate>
           </AppErrorBoundary>
           <Toaster position="bottom-right" />
         </WebNavigationProvider>
