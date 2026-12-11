@@ -13,6 +13,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -84,7 +86,7 @@ func runDaemonMode(args []string) int {
 		SSHControlDir: *sshControlDir,
 		WorktreeRoot:  *worktreeRoot,
 		Logger:        logger,
-		Token:         strings.TrimSpace(*token),
+		Token:         daemonToken(*token, *serverURL),
 		Kind:          "daemon",
 		Version:       version,
 		Metrics:       node.NewHostMetrics("", ""),
@@ -100,4 +102,29 @@ func runDaemonMode(args []string) int {
 	}
 	logger.Printf("daemon stopped cleanly")
 	return 0
+}
+
+// daemonToken is the node token, else (the desktop app's daemon dialing a server on this
+// computer) the local owner secret from TON618_LOCAL_SECRET_FILE / ~/.ton618/local-secret, so it
+// registers when the server only trusts that secret (TON618_LOCAL_TRUST=secret).
+func daemonToken(flagToken, serverURL string) string {
+	if tok := strings.TrimSpace(flagToken); tok != "" {
+		return tok
+	}
+	u, err := url.Parse(strings.TrimSpace(serverURL))
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return "" // never send the owner secret off this computer
+	}
+	raw, err := os.ReadFile(config.DefaultLocalSecretFile(os.Getenv))
+	if err != nil {
+		return ""
+	}
+	if s := strings.TrimSpace(string(raw)); strings.HasPrefix(s, "ton_ls_") {
+		return s
+	}
+	return ""
 }

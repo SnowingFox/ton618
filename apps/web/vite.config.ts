@@ -1,9 +1,55 @@
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type ProxyOptions } from "vite";
 
 const apiTarget = process.env.TON618_API_TARGET ?? "http://127.0.0.1:8618";
+
+/**
+ * The local owner secret ton618-server writes to `$TON618_LOCAL_SECRET_FILE` (default
+ * `~/.ton618/local-secret`). With machines enabled the server only trusts loopback callers
+ * that present it, so the dev proxy (which runs on this computer) adds it to proxied /api and
+ * /ws requests; the browser never sees it. Read per request: the server creates the file on
+ * its first boot, possibly after Vite started.
+ */
+function localSecret(): string | undefined {
+  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim();
+  const file = configured
+    ? configured.replace(/^~(?=$|\/)/, homedir())
+    : path.join(homedir(), ".ton618", "local-secret");
+  try {
+    const secret = readFileSync(file, "utf8").trim();
+    return secret.startsWith("ton_ls_") ? secret : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only targets on this computer get the secret. */
+function isLocalTarget(target: string): boolean {
+  try {
+    const host = new URL(target).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+const injectSecret = isLocalTarget(apiTarget);
+
+/** Adds `Authorization: Bearer ton_ls_…` unless the request already carries a token. */
+const withLocalSecret: ProxyOptions["configure"] = (proxy) => {
+  if (!injectSecret) return;
+  const add = (proxyReq: { getHeader(name: string): unknown; setHeader(name: string, value: string): void }) => {
+    if (proxyReq.getHeader("authorization")) return;
+    const secret = localSecret();
+    if (secret) proxyReq.setHeader("Authorization", `Bearer ${secret}`);
+  };
+  proxy.on("proxyReq", add);
+  proxy.on("proxyReqWs", add);
+};
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -13,11 +59,20 @@ export default defineConfig({
     },
   },
   server: {
+    // Loopback only: the proxy adds the local owner secret, so it must not be reachable from
+    // the LAN or from containers (they reach host ports through host.docker.internal, which
+    // the server sees as a non-local Host; keep this on 127.0.0.1).
     host: "127.0.0.1",
     port: 5178,
     strictPort: false,
     proxy: {
       "/api": {
+        target: apiTarget,
+        changeOrigin: true,
+        configure: withLocalSecret,
+      },
+      // Model gateway (Settings → API keys curl snippet). No local secret: it needs a real key.
+      "/gateway": {
         target: apiTarget,
         changeOrigin: true,
       },
@@ -28,7 +83,8 @@ export default defineConfig({
         // The Go server restarting (or the browser dropping a socket mid-handshake)
         // surfaces as ECONNRESET/EPIPE on the proxied upgrade. That is expected —
         // the client reconnects with backoff — so keep it out of the dev log.
-        configure: (proxy) => {
+        configure: (proxy, options) => {
+          withLocalSecret?.(proxy, options);
           proxy.on("error", (err) => {
             const code = (err as Error & { code?: string }).code;
             if (code === "ECONNRESET" || code === "EPIPE" || code === "ECONNREFUSED") {

@@ -105,12 +105,15 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.FromContext(r.Context())
 		if p.Kind == auth.PrincipalAnonymous {
-			var err error
-			if tok := wsToken(r); tok != "" {
-				p, err = s.auth.ResolveToken(r.Context(), tok)
-			} else {
-				p, err = s.auth.Resolve(r)
+			// A `?token=` (browsers cannot set headers on a WebSocket) is resolved like an
+			// Authorization header, so the local secret gets the same listener checks.
+			ar := r
+			if tok := wsToken(r); tok != "" && auth.BearerToken(r) == "" {
+				ar = r.Clone(r.Context())
+				ar.Header.Set("Authorization", "Bearer "+tok)
 			}
+			var err error
+			p, err = s.auth.Resolve(ar)
 			if err != nil {
 				if !errors.Is(err, auth.ErrUnauthorized) {
 					writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "could not verify the token")

@@ -68,6 +68,8 @@ export type TonCommandRuntime = {
 export type TonCommandRuntimeOverrides = Partial<
   Omit<TonCommandRuntime, 'createClient' | 'resolveApiUrl' | 'resolveCaptainId'>
 > & {
+  /** Local owner secret reader (default {@link readLocalSecret}). Stubbed in tests. */
+  readLocalSecret?: () => string | undefined;
   client?: Ton618ApiClient;
   createClient?: (options?: GlobalCliOptions) => Ton618ApiClient;
   resolveApiUrl?: (options?: GlobalCliOptions) => string;
@@ -102,6 +104,43 @@ export const readDefaultTonConfig = (
 };
 
 /**
+ * The local owner secret (`ton_ls_…`) ton618-server writes to `$TON618_LOCAL_SECRET_FILE`
+ * (default `~/.ton618/local-secret`). Sent as the bearer token when no token is configured
+ * and the API is on this computer: with machines enabled the server trusts loopback callers
+ * only with it (containers reach loopback ports but cannot read host files).
+ */
+export const readLocalSecret = (
+  env: Record<string, string | undefined> = process.env
+): string | undefined => {
+  const home = env.HOME || homedir();
+  const configured = env.TON618_LOCAL_SECRET_FILE?.trim();
+  const path = configured
+    ? configured.replace(/^~(?=$|\/)/, home)
+    : join(home, '.ton618', 'local-secret');
+  try {
+    const secret = readFileSync(path, 'utf-8').trim();
+    return secret.startsWith('ton_ls_') ? secret : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whether `apiUrl` points at this computer (never send the local secret elsewhere). */
+export const isLocalApiUrl = (apiUrl: string): boolean => {
+  try {
+    const host = new URL(apiUrl).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '::1' ||
+      /^127\.\d+\.\d+\.\d+$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Create a runtime container with dependency injection for API client,
  * environment, clock, and output streams.
  */
@@ -128,7 +167,11 @@ export const createTonCommandRuntime = (
       options?.token?.trim() ||
       env.TON618_TOKEN?.trim() ||
       readConfig().token?.trim();
-    return raw || undefined;
+    if (raw) return raw;
+    // On the server's own computer, the local owner secret (written by ton618-server).
+    return isLocalApiUrl(resolveApiUrl(options))
+      ? (overrides.readLocalSecret ?? (() => readLocalSecret(env)))()
+      : undefined;
   };
 
   const resolveCaptainId =
