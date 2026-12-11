@@ -197,11 +197,16 @@ export const runWhoAmICommand = async (
   const client = runtime.createClient(options);
   return withApiHints({ feature: 'auth' }, async () => {
     const who = await client.whoami();
+    // W14: the GitHub account linked to this user (older servers have no /api/auth/me).
+    const me = await client.authMe().catch(() => undefined);
     if (isJsonMode(options)) {
-      writeJson(runtime, who);
+      writeJson(runtime, me?.githubLogin ? { ...who, githubLogin: me.githubLogin, githubId: me.githubId } : who);
       return 0;
     }
-    writeLine(runtime, formatWhoAmIText(who, shouldColorize(options, runtime)));
+    const colorize = shouldColorize(options, runtime);
+    let text = formatWhoAmIText(who, colorize);
+    if (me?.githubLogin) text += `\n${colorize ? pc.bold('GitHub:') : 'GitHub:'}    @${me.githubLogin}`;
+    writeLine(runtime, text);
     return 0;
   });
 };

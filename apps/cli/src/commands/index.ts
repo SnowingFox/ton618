@@ -7,6 +7,7 @@ import { registerCaptainsCommand } from './captains';
 import { registerDevicesCommand } from './devices';
 import { registerEnvCommand } from './env';
 import { registerFleetCommand } from './fleet';
+import { registerGitHubCommands } from './github';
 import { registerGrantsCommands } from './grants';
 import { registerHelpCommand } from './help';
 import { registerJobsCommand } from './jobs';
@@ -45,5 +46,6 @@ export const registerCoreCommands = (
   registerBillingCommand(cli, runtime);
   registerApiKeysCommands(cli, runtime);
   registerGrantsCommands(cli, runtime);
+  registerGitHubCommands(cli, runtime);
   registerAdminCommand(cli, runtime);
 };

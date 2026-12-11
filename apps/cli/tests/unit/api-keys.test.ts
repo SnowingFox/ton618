@@ -136,7 +136,12 @@ describe('ton whoami', () => {
   test('prints principal, role, key, scopes; --json is raw', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('whoami'), '/repo', runtime)).toBe(0);
-    expect(requests).toEqual([{ method: 'GET', path: '/api/auth/whoami', query: '', body: undefined }]);
+    // whoami, then /api/auth/me for the GitHub login (404 on this fake → shown without it).
+    expect(requests).toEqual([
+      { method: 'GET', path: '/api/auth/whoami', query: '', body: undefined },
+      { method: 'GET', path: '/api/auth/me', query: '', body: undefined },
+    ]);
+    expect(plain(output.stdout)).not.toContain('GitHub:');
     const text = plain(output.stdout);
     expect(text).toContain('Principal: user (admin)');
     expect(text).toContain('Workspace: default');
