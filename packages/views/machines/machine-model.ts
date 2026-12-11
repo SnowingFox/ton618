@@ -49,7 +49,7 @@ export const MACHINE_STATUS_META: Record<MachineDisplayStatus, MachineStatusMeta
     label: "Active",
     tone: "awake",
     dotClass: "bg-success",
-    description: "Awake and held by an agent run or keep-awake.",
+    description: "Awake and running an agent turn.",
   },
   idle: {
     label: "Idle",
@@ -79,7 +79,7 @@ export const MACHINE_STATUS_META: Record<MachineDisplayStatus, MachineStatusMeta
     label: "Reclaimed",
     tone: "gone",
     dotClass: "border border-dashed border-muted-foreground-3 bg-transparent",
-    description: "Disk deleted after 14 days asleep. Waking restores the latest checkpoint.",
+    description: "Disk deleted after 7 days asleep. The next turn restores the thread's checkpoint.",
   },
   waking: {
     label: "Waking",
@@ -91,7 +91,7 @@ export const MACHINE_STATUS_META: Record<MachineDisplayStatus, MachineStatusMeta
     label: "Error",
     tone: "error",
     dotClass: "bg-destructive",
-    description: "Something went wrong. Wake it to retry.",
+    description: "Something went wrong. Send a message to retry.",
   },
   deleting: {
     label: "Deleting",
@@ -200,58 +200,6 @@ export function keepAwakeRemainingMs(
 
 export function hasAgentRun(machine: Pick<MachineDetail, "activeLeases">): boolean {
   return (machine.activeLeases ?? []).some((l) => l.kind === "agent_run" && !l.releasedAt);
-}
-
-export interface MachineActionState {
-  canWake: boolean;
-  canSleep: boolean;
-  canKeepAwake: boolean;
-  /** Why "Keep awake 4h" is unavailable (shown as a hint), if it is. */
-  keepAwakeHint?: string;
-  canCancelKeepAwake: boolean;
-  canCheckpoint: boolean;
-  canDelete: boolean;
-}
-
-/**
- * Which actions a machine offers right now. "Keep awake 4h" is disabled while the
- * agent is working and becomes available after the turn ends; it can be renewed once
- * it has expired.
- */
-export function machineActionState(
-  machine: Pick<
-    MachineDetail,
-    "displayStatus" | "state" | "activeLeases" | "generation" | "keepAwakeUntil"
-  > & { optimistic?: boolean },
-  nowMs: number,
-): MachineActionState {
-  const status = resolveDisplayStatus(machine);
-  if (machine.optimistic) {
-    return {
-      canWake: false,
-      canSleep: false,
-      canKeepAwake: false,
-      canCancelKeepAwake: false,
-      canCheckpoint: false,
-      canDelete: false,
-    };
-  }
-  const awake = isMachineAwake(status);
-  const keptAwake = keepAwakeUntilMs(machine, nowMs) !== undefined;
-  const agentRunning = hasAgentRun(machine);
-  return {
-    canWake: isMachineAsleep(status) || status === "error",
-    canSleep: awake,
-    canKeepAwake: awake && !keptAwake && !agentRunning,
-    keepAwakeHint: !awake
-      ? "Available while the machine is awake"
-      : agentRunning
-        ? "Available after the current turn ends"
-        : undefined,
-    canCancelKeepAwake: keptAwake,
-    canCheckpoint: awake,
-    canDelete: status !== "deleting",
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -365,17 +313,23 @@ export function humanizeSpan(seconds: number): string {
   return formatDuration(Math.max(0, seconds) * 1000);
 }
 
+/**
+ * The per-thread sandbox lifecycle in one line: "Sleeps after 2m 0s idle · disk deleted after
+ * 7d 0h 0m 0s asleep · checkpoint kept 7d 0h 0m 0s after last use". The checkpoint clause is
+ * left out when the server does not report a checkpoint TTL.
+ */
 export function describeLifecyclePolicy(
-  policy: Pick<
-    MachinePolicy,
-    "idleSleepAfterSeconds" | "hibernateAfterSeconds" | "reclaimAfterSeconds"
-  >,
+  policy: Pick<MachinePolicy, "idleSleepAfterSeconds" | "reclaimAfterSeconds"> &
+    Partial<Pick<MachinePolicy, "checkpointTtlSeconds">>,
 ): string {
-  return [
+  const parts = [
     `Sleeps after ${humanizeSpan(policy.idleSleepAfterSeconds)} idle`,
-    `hibernates after ${humanizeSpan(policy.hibernateAfterSeconds)}`,
-    `deleted after ${humanizeSpan(policy.reclaimAfterSeconds)} asleep; your latest checkpoint is kept`,
-  ].join(" · ");
+    `disk deleted after ${humanizeSpan(policy.reclaimAfterSeconds)} asleep`,
+  ];
+  if (policy.checkpointTtlSeconds && policy.checkpointTtlSeconds > 0) {
+    parts.push(`checkpoint kept ${humanizeSpan(policy.checkpointTtlSeconds)} after last use`);
+  }
+  return parts.join(" · ");
 }
 
 // ---------------------------------------------------------------------------
@@ -418,7 +372,7 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   },
   machine_capacity: {
     title: "Cloud machine couldn't start",
-    body: "Your plan's memory for awake machines is in use. Let other threads finish, or put idle machines to sleep, then send a message to run the turn again.",
+    body: "Your plan's memory for awake machines is in use. Let other threads finish (idle sandboxes sleep on their own), then send a message to run the turn again.",
     link: { label: "Open machines", to: "/machines" },
   },
   machine_unavailable: {
@@ -438,7 +392,7 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   },
   machine_asleep: {
     title: "Machine is asleep",
-    body: "This cloud machine is asleep. Wake it on the Machines page or send a message to wake it automatically.",
+    body: "This thread's cloud sandbox is asleep. Send a message to wake it automatically.",
     link: { label: "Open machines", to: "/machines" },
   },
   machine_busy: {
@@ -448,7 +402,7 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   },
   machine_deleted: {
     title: "Machine no longer exists",
-    body: "This cloud machine was deleted. Switch to another machine or create a new one on the Machines page.",
+    body: "This thread's cloud sandbox was deleted. Choose Run on Cloud in the runtime menu to give it a new one.",
     link: { label: "Open machines", to: "/machines" },
   },
 };

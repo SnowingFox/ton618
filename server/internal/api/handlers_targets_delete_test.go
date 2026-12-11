@@ -80,14 +80,8 @@ func TestDeleteTargetReassignsThreadsAndProjects(t *testing.T) {
 		t.Fatalf("delete local-target: got %d want 400 (%s)", rec.Code, rec.Body.String())
 	}
 
-	// A target managed by a cloud machine must be deleted via /api/machines, not /api/targets.
-	rec = machinesDoJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"name": "del-guard", "size": "small", "start": false})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create machine: %d %s", rec.Code, rec.Body.String())
-	}
-	var m lifecycle.MachineDetail
-	_ = json.Unmarshal(rec.Body.Bytes(), &m)
-	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), m.ID) })
+	// A target managed by a cloud sandbox is never deleted through /api/targets.
+	m := testSandbox(t, srv, "del-guard", "")
 
 	rec = machinesDoJSON(t, h, http.MethodDelete, "/api/targets/"+m.TargetID, nil)
 	if rec.Code != http.StatusConflict {
@@ -95,6 +89,9 @@ func TestDeleteTargetReassignsThreadsAndProjects(t *testing.T) {
 	}
 }
 
+// TestSwitchThreadRuntimeBetweenLocalAndCloud: PATCH runOn "cloud" gives a thread its own
+// sandbox; switching back to Local keeps the sandbox (asleep) and switching to cloud again
+// reuses it.
 func TestSwitchThreadRuntimeBetweenLocalAndCloud(t *testing.T) {
 	srv, _ := newMachinesAPITestServer(t)
 	h := srv.Router()
@@ -116,23 +113,20 @@ func TestSwitchThreadRuntimeBetweenLocalAndCloud(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), thr.ID) })
 
-	// Create a cloud machine and move the thread onto it.
-	rec := machinesDoJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"name": "runtime-cloud", "size": "small", "start": false})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create machine: %d %s", rec.Code, rec.Body.String())
-	}
-	var m lifecycle.MachineDetail
-	_ = json.Unmarshal(rec.Body.Bytes(), &m)
-	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), m.ID) })
-
-	rec = machinesDoJSON(t, h, http.MethodPatch, "/api/threads/"+thr.ID, map[string]any{"machineId": m.ID})
+	// Move the thread to cloud: it gets its own sandbox, bound to it.
+	rec := machinesDoJSON(t, h, http.MethodPatch, "/api/threads/"+thr.ID, map[string]any{"runOn": "cloud"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("switch to cloud: got %d %s", rec.Code, rec.Body.String())
 	}
 	var updated protocol.Thread
 	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
-	if updated.TargetID != m.TargetID {
-		t.Fatalf("targetId = %q want %q", updated.TargetID, m.TargetID)
+	m, err := srv.db.GetMachineByThread(ctx, thr.ID)
+	if err != nil {
+		t.Fatalf("thread has no sandbox after runOn cloud: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), m.ID) })
+	if m.ThreadID != thr.ID || updated.TargetID != m.TargetID {
+		t.Fatalf("sandbox %+v / thread target %q: want bound to %s", m, updated.TargetID, thr.ID)
 	}
 	if updated.WorktreePath != "" || updated.Cwd != "" || updated.HarnessSessionID != "" {
 		t.Fatalf("expected target-local fields cleared, got cwd=%q wt=%q sess=%q", updated.Cwd, updated.WorktreePath, updated.HarnessSessionID)
@@ -165,12 +159,25 @@ func TestSwitchThreadRuntimeBetweenLocalAndCloud(t *testing.T) {
 		t.Fatalf("targetId = %q want %q", updated.TargetID, db.DefaultLocalTargetID)
 	}
 
-	// Machine detail should no longer list this thread.
+	// Machine detail should no longer list this thread, but the sandbox stays bound (asleep).
 	rec = machinesDoJSON(t, h, http.MethodGet, "/api/machines/"+m.ID, nil)
 	_ = json.Unmarshal(rec.Body.Bytes(), &md)
 	for _, tid := range md.ThreadIDs {
 		if tid == thr.ID {
 			t.Fatalf("expected thread %q detached from machine after switch back to local, got %v", thr.ID, md.ThreadIDs)
 		}
+	}
+	if md.ThreadID != thr.ID || md.State == "deleted" {
+		t.Fatalf("the thread's sandbox must survive a switch to local: %+v", md.Machine)
+	}
+
+	// Back to cloud: the same sandbox is reused.
+	rec = machinesDoJSON(t, h, http.MethodPatch, "/api/threads/"+thr.ID, map[string]any{"runOn": "cloud"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch back to cloud: got %d %s", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if updated.TargetID != m.TargetID {
+		t.Fatalf("switch back to cloud: target %q, want its own sandbox's %q", updated.TargetID, m.TargetID)
 	}
 }

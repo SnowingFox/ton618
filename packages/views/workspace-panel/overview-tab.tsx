@@ -84,6 +84,7 @@ import {
 } from "../thread/transcript-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import type { WorkspacePanelTab } from "./workspace-panel-store";
+import { crewRunsOnCloud } from "../machines/sandbox-model";
 
 export interface PendingNeedsYou {
   kind: "approval" | "question" | "plan";
@@ -301,8 +302,9 @@ function SpawnCrewPopover({
       {
         captainId,
         projectId: botThread?.projectId,
-        targetId: cfg?.crewTargetId ?? botThread?.targetId,
-        machineId: cfg?.crewMachineId,
+        // Crew on cloud: every crew thread gets its own sandbox.
+        runOn: crewRunsOnCloud(cfg) ? "cloud" : undefined,
+        targetId: crewRunsOnCloud(cfg) ? undefined : (cfg?.crewTargetId ?? botThread?.targetId),
         cwd: botThread?.projectId ? undefined : botThread?.cwd,
         branch: branch.trim() || undefined,
         createWorktree: Boolean(botThread?.projectId) && createWorktree,

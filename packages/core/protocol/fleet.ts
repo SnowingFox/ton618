@@ -21,6 +21,9 @@ export interface CaptainCard extends Thread {
 
 export interface BotConfig {
   crewTargetId?: string;
+  /** "cloud": every crew thread runs on its own new cloud sandbox. */
+  crewRunOn?: "cloud";
+  /** Legacy (shared crew machines); any value now means crewRunOn "cloud". */
   crewMachineId?: string;
   crewHarness?: HarnessId;
   crewModelKey?: string;
@@ -80,7 +83,9 @@ export interface CreateCaptainInput {
   avatar?: CaptainAvatar;
   projectId?: string;
   targetId?: string;
-  machineId?: string;
+  /** "cloud": the bot runs on its own new cloud sandbox. */
+  runOn?: "cloud";
+  machineSize?: string;
   cwd?: string;
   branch?: string;
   harness?: HarnessId;
@@ -104,7 +109,8 @@ export interface UpdateCaptainInput {
   avatar?: CaptainAvatar;
   projectId?: string;
   targetId?: string;
-  machineId?: string;
+  /** "cloud": move the bot onto its own cloud sandbox (created on first use, then reused). */
+  runOn?: "cloud";
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;

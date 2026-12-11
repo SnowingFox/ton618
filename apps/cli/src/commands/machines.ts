@@ -1,7 +1,6 @@
 import type {
   MachineCheckpoint,
   MachineDetail,
-  MachineProviderId,
   MachinesConfig,
   TelemetryEvent,
 } from '@ton618/core/protocol';
@@ -10,9 +9,8 @@ import pc from 'picocolors';
 import { isAICommand, isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { withApiHints } from '../cli/api-errors';
-import { oneOf, optInt, optString } from '../cli/args';
-import { confirmDestructive } from '../cli/confirm';
-import { matchByPrefix, resolveMachineId } from '../cli/resolve';
+import { optInt, optString } from '../cli/args';
+import { resolveMachineId } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
   resolveProjectId,
@@ -41,22 +39,18 @@ import {
 } from '../ui/format';
 
 export type MachinesCommandOptions = GlobalCliOptions & {
-  name?: string | number;
   project?: string | number;
-  size?: string;
-  provider?: string;
-  start?: boolean;
   wait?: boolean;
   waitTimeout?: number;
-  hours?: number | string;
   limit?: number | string;
-  yes?: boolean;
 };
 
-const USAGE =
-  'ton machines <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
-
-const PROVIDERS: readonly MachineProviderId[] = ['docker', 'cloudflare', 'aws'];
+/**
+ * Every cloud thread has its own sandbox, created with the thread (`ton threads create --cloud`)
+ * and deleted when the thread is archived or deleted. The machines command reads them; `wake`
+ * starts a thread's sleeping sandbox ahead of its next turn.
+ */
+const USAGE = 'ton machines <list|show|wake|events|sizes|config> [...args]';
 
 /** Display statuses a wake ends in. `idle`/`active` mean ready. */
 const READY = new Set(['active', 'idle']);
@@ -74,27 +68,54 @@ export const formatMachineListText = (
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (machines.length === 0) {
-    return `${bold('Machines (0):')}\n  (no cloud machines; create one with \`ton machines create\`)`;
+    return `${bold('Cloud sandboxes (0):')}\n  (none yet; every cloud thread gets its own: \`ton threads create --cloud\`)`;
   }
   const ids = uniquePrefixes(machines.map((m) => m.id));
   const rows = machines.map((m) => [
     ids.get(m.id) ?? shortId(m.id),
-    truncate(m.name, 28),
+    truncate(m.threadTitle || m.name, 28),
+    m.threadId ? shortId(m.threadId) : '-',
     formatMachineStatus(m.displayStatus || m.state, colorize),
     m.size,
     m.provider,
-    String(m.generation),
     formatSleepCell(m, now),
-    String(m.threadIds?.length ?? 0),
+    m.checkpoint
+      ? `${formatBytes(m.checkpoint.sizeBytes)} ${formatRelativeTime(m.checkpoint.createdAt, now)}`
+      : '-',
   ]);
   return [
-    bold(`Machines (${machines.length}):`),
+    bold(`Cloud sandboxes (${machines.length}):`),
     renderTable(
-      ['ID', 'NAME', 'STATUS', 'SIZE', 'PROVIDER', 'GEN', 'SLEEPS IN/SLEPT', 'THREADS'],
+      ['ID', 'THREAD', 'THREAD ID', 'STATUS', 'SIZE', 'PROVIDER', 'SLEEPS IN/SLEPT', 'CHECKPOINT'],
       rows,
       colorize
     ),
   ].join('\n');
+};
+
+/** The thread's current checkpoint: what it carries per repository and when it expires. */
+const formatCurrentCheckpoint = (
+  cp: MachineCheckpoint,
+  expiresAt: string | undefined,
+  colorize: boolean,
+  now: Date
+): string[] => {
+  const dim = (s: string) => (colorize ? pc.dim(s) : s);
+  const lines = [
+    `  ${formatBytes(cp.sizeBytes)}, ${cp.reason}, ${formatRelativeTime(cp.createdAt, now)}${cp.baseCommit ? `   base ${cp.baseCommit.slice(0, 7)}` : ''}${expiresAt ? `   expires ${formatUntil(expiresAt, now)}` : ''}`,
+  ];
+  for (const repo of cp.summary?.repos ?? []) {
+    lines.push(
+      `  ${repo.branch ?? '-'} ${dim(repo.path)}: ${repo.unpushedCommits} unpushed, ${repo.changedFiles} changed, ${repo.untrackedFiles} untracked`
+    );
+  }
+  const s = cp.summary;
+  if (s && (s.workspaceFiles || s.sessionBytes || s.skippedFiles)) {
+    lines.push(
+      `  workspace files ${s.workspaceFiles ?? 0}   session ${formatBytes(s.sessionBytes ?? 0)}   skipped ${s.skippedFiles ?? 0}`
+    );
+  }
+  return lines;
 };
 
 const formatCheckpointRows = (
@@ -132,11 +153,14 @@ export const formatMachineDetailText = (
   const dim = (s: string) => (colorize ? pc.dim(s) : s);
   const status = formatMachineStatus(m.displayStatus || m.state, colorize);
   const lines: string[] = [
-    `${bold(`Machine ${m.name}`)} ${dim(m.id)}`,
+    `${bold(`Sandbox ${m.threadTitle || m.name}`)} ${dim(m.id)}`,
     `  status:      ${status}${m.state && m.state !== m.displayStatus ? dim(` (state ${m.state})`) : ''}${m.stateReason ? `  ${dim(m.stateReason)}` : ''}`,
     `  size:        ${m.size}   provider: ${m.provider}   generation: ${m.generation}`,
     `  node:        ${m.nodeId}${m.targetId ? `   target: ${m.targetId}` : ''}`,
   ];
+  if (m.threadId) {
+    lines.push(`  thread:      ${m.threadId}${m.threadLastActivityAt ? `   last active ${formatRelativeTime(m.threadLastActivityAt, now)}` : ''}`);
+  }
   if (m.projectId || m.environmentId) {
     lines.push(
       `  project:     ${m.projectId ?? '-'}${m.environmentId ? `   environment: ${m.environmentId}` : ''}`
@@ -145,7 +169,7 @@ export const formatMachineDetailText = (
   const sleep = formatSleepCell(m, now);
   if (sleep !== '-') lines.push(`  sleep:       ${sleep}`);
   if (m.hibernatesAt) lines.push(`  hibernates:  ${formatUntil(m.hibernatesAt, now)}`);
-  if (m.reclaimsAt) lines.push(`  reclaimed:   ${formatUntil(m.reclaimsAt, now)} (portable checkpoint is kept)`);
+  if (m.reclaimsAt) lines.push(`  disk deleted: ${formatUntil(m.reclaimsAt, now)} (the thread's checkpoint is kept)`);
   lines.push(`  last active: ${formatRelativeTime(m.lastActiveAt, now)}   created: ${formatRelativeTime(m.createdAt, now)}`);
   if (m.error) {
     lines.push(`  error:       ${colorize ? pc.red(m.error) : m.error}`);
@@ -181,13 +205,17 @@ export const formatMachineDetailText = (
     );
   }
 
-  const checkpoints = m.checkpoints ?? [];
   lines.push('');
-  if (checkpoints.length === 0) {
-    lines.push(`${bold('Checkpoints (0):')} ${dim('none yet')}`);
+  if (m.checkpoint) {
+    lines.push(bold('Checkpoint:'));
+    lines.push(...formatCurrentCheckpoint(m.checkpoint, m.checkpointExpiresAt, colorize, now));
   } else {
-    lines.push(bold(`Checkpoints (${checkpoints.length}):`));
-    lines.push(formatCheckpointRows(checkpoints, colorize, now));
+    lines.push(`${bold('Checkpoint:')} ${dim('none yet')}`);
+  }
+  const history = (m.checkpoints ?? []).filter((c) => c.id !== m.checkpoint?.id);
+  if (history.length > 0) {
+    lines.push(bold(`History (${history.length}):`));
+    lines.push(formatCheckpointRows(history, colorize, now));
   }
 
   const metrics = m.latestMetrics;
@@ -199,10 +227,6 @@ export const formatMachineDetailText = (
     );
   }
 
-  if (m.threadIds && m.threadIds.length > 0) {
-    lines.push('');
-    lines.push(`${bold(`Threads (${m.threadIds.length}):`)} ${m.threadIds.map((t) => shortId(t)).join(', ')}`);
-  }
   return lines.join('\n');
 };
 
@@ -244,7 +268,7 @@ export const formatMachinesConfigText = (
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   const p = config.policy;
   const lines = [
-    `${bold('Cloud machines:')} ${config.enabled ? paint('enabled', 'good', colorize) : paint('disabled', 'muted', colorize)}   default provider: ${config.defaultProvider}`,
+    `${bold('Cloud sandboxes:')} ${config.enabled ? paint('enabled', 'good', colorize) : paint('disabled', 'muted', colorize)}   default provider: ${config.defaultProvider}`,
     '',
     bold(`Providers (${config.providers.length}):`),
     renderTable(
@@ -267,8 +291,10 @@ export const formatMachinesConfigText = (
     `  idle sleep after:     ${formatDuration(p.idleSleepAfterSeconds * 1000)}`,
     `  wind-down billed:     ${formatDuration(p.windDownSeconds * 1000)}`,
     `  hibernate after:      ${formatDuration(p.hibernateAfterSeconds * 1000)} asleep`,
-    `  reclaim after:        ${formatDuration(p.reclaimAfterSeconds * 1000)} asleep`,
-    `  manual keep-awake:    ${formatDuration(p.manualKeepAwakeSeconds * 1000)}`,
+    `  disk deleted after:   ${formatDuration(p.reclaimAfterSeconds * 1000)} asleep`,
+    ...(p.checkpointTtlSeconds
+      ? [`  checkpoint kept:      ${formatDuration(p.checkpointTtlSeconds * 1000)} after last use`]
+      : []),
     `  max run lease:        ${formatDuration(p.runLeaseMaxSeconds * 1000)}`,
     '',
     `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: ton machines sizes)`,
@@ -279,14 +305,15 @@ export const formatMachinesConfigText = (
 export const formatMachineEventsText = (
   events: TelemetryEvent[],
   colorize: boolean,
-  now: Date
+  now: Date,
+  title = 'Events'
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (events.length === 0) {
-    return `${bold('Events (0):')}\n  (no events recorded)`;
+    return `${bold(`${title} (0):`)}\n  (no events recorded)`;
   }
   return [
-    bold(`Events (${events.length}):`),
+    bold(`${title} (${events.length}):`),
     renderTable(
       ['TIME', 'SEVERITY', 'TYPE', 'SOURCE', 'DETAIL'],
       events.map((e) => [
@@ -390,22 +417,6 @@ const requireArg = (value: string | undefined, usage: string): string => {
   return value;
 };
 
-/** Resolve a checkpoint id or unique prefix among the machine's checkpoints. */
-const resolveCheckpointId = async (
-  client: ReturnType<TonCommandRuntime['createClient']>,
-  machineId: string,
-  input: string
-): Promise<string> => {
-  const detail = await client.getMachine(machineId);
-  const checkpoints = detail.checkpoints ?? [];
-  if (checkpoints.length === 0) return input.trim();
-  return matchByPrefix(
-    checkpoints.map((c) => ({ id: c.id, label: `${c.kind} ${c.status} ${c.reason}` })),
-    input,
-    { noun: 'checkpoint', listCommand: `ton machines show ${shortId(machineId)}` }
-  );
-};
-
 export const runMachinesCommand = async (
   args: string[],
   options: MachinesCommandOptions,
@@ -418,7 +429,7 @@ export const runMachinesCommand = async (
   const json = isJsonMode(options);
   const ref = rest[0];
   // Only subcommands that address one machine blame a 404 on "machine <ref>".
-  const addressesMachine = ![undefined, 'list', 'ls', 'create', 'new', 'sizes', 'config'].includes(subcommand);
+  const addressesMachine = ![undefined, 'list', 'ls', 'sizes', 'config'].includes(subcommand);
   const hints = addressesMachine
     ? { feature: 'cloud machines', noun: 'machine', ref, listCommand: 'ton machines list' }
     : { feature: 'cloud machines' };
@@ -439,44 +450,25 @@ export const runMachinesCommand = async (
         return 0;
       }
 
-      case 'create':
-      case 'new': {
-        const project = optString(options.project);
-        const provider = oneOf(optString(options.provider), PROVIDERS, '--provider');
-        const created = await client.createMachine({
-          name: optString(options.name) ?? optString(rest[0]),
-          projectId: project ? await resolveProjectId(client, project) : undefined,
-          size: optString(options.size),
-          provider,
-          start: options.start !== false,
-        });
-        if (json) {
-          writeJson(runtime, created);
-          return 0;
-        }
-        const next =
-          options.start === false
-            ? `Start it with \`ton machines wake ${shortId(created.id)}\`.`
-            : `Provisioning in the background; follow with \`ton machines show ${shortId(created.id)}\` or \`ton machines wake ${shortId(created.id)} --wait\`.`;
-        writeLine(
-          runtime,
-          `Created machine ${created.name} (${created.id})  size=${created.size}  provider=${created.provider}  status=${created.displayStatus || created.state}\n${next}`
-        );
-        return 0;
-      }
-
       case 'show':
       case 'get': {
         const id = await resolveMachineId(
           client,
           requireArg(ref, 'ton machines show <id>')
         );
-        const machine = await client.getMachine(id);
+        const [machine, events] = await Promise.all([
+          client.getMachine(id),
+          client.listMachineEvents(id, 20).catch(() => [] as TelemetryEvent[]),
+        ]);
         if (json) {
           writeJson(runtime, machine);
           return 0;
         }
         writeLine(runtime, formatMachineDetailText(machine, colorize, now));
+        if (events.length > 0) {
+          writeLine(runtime, '');
+          writeLine(runtime, formatMachineEventsText(events, colorize, now, 'Lifecycle'));
+        }
         return 0;
       }
 
@@ -502,108 +494,6 @@ export const runMachinesCommand = async (
             ? `Machine ${current.name} (${shortId(id)}) is already awake (${status}).`
             : `Waking machine ${current.name} (${shortId(id)}): ${describeProgress(current)}. Pass --wait to block until it is ready.`
         );
-        return 0;
-      }
-
-      case 'sleep':
-      case 'stop': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines sleep <id>'));
-        const machine = await client.sleepMachine(id);
-        if (json) {
-          writeJson(runtime, machine ?? { ok: true, machineId: id, action: 'sleep' });
-          return 0;
-        }
-        writeLine(
-          runtime,
-          `Putting machine ${machine?.name ?? shortId(id)} to sleep${machine?.id ? ` (${describeProgress(machine)})` : ''}: it checkpoints, then stops. Wake it with \`ton machines wake ${shortId(id)}\`.`
-        );
-        return 0;
-      }
-
-      case 'keep-awake': {
-        const id = await resolveMachineId(
-          client,
-          requireArg(ref, 'ton machines keep-awake <id> [--hours 1-4]')
-        );
-        const hours = optInt(options.hours, '--hours', 1, 4);
-        const machine = await client.keepMachineAwake(id, hours);
-        if (json) {
-          writeJson(runtime, machine ?? { ok: true, machineId: id, hours });
-          return 0;
-        }
-        const until =
-          machine?.keepAwakeUntil ??
-          machine?.activeLeases?.find((l) => l.kind === 'manual')?.expiresAt;
-        writeLine(
-          runtime,
-          `Keeping machine ${machine?.name ?? shortId(id)} awake${until ? ` until ${until} (${formatUntil(until, now)})` : hours ? ` for ${hours}h` : ''}. Cancel with \`ton machines cancel-keep-awake ${shortId(id)}\`.`
-        );
-        return 0;
-      }
-
-      case 'cancel-keep-awake':
-      case 'release': {
-        const id = await resolveMachineId(
-          client,
-          requireArg(ref, 'ton machines cancel-keep-awake <id>')
-        );
-        const machine = await client.cancelKeepAwake(id);
-        if (json) {
-          writeJson(runtime, machine ?? { ok: true, machineId: id, action: 'cancel-keep-awake' });
-          return 0;
-        }
-        writeLine(
-          runtime,
-          `Released the keep-awake lease on ${machine?.name ?? shortId(id)}; it sleeps after the idle timeout unless a run holds it.`
-        );
-        return 0;
-      }
-
-      case 'checkpoint': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines checkpoint <id>'));
-        const checkpoint = await client.checkpointMachine(id);
-        if (json) {
-          writeJson(runtime, checkpoint);
-          return 0;
-        }
-        writeLine(
-          runtime,
-          `Checkpoint ${checkpoint.id} (${checkpoint.kind}) ${checkpoint.status}: ${formatBytes(checkpoint.sizeBytes)}, ${checkpoint.fileCount} files${checkpoint.error ? `, error: ${checkpoint.error}` : ''}.`
-        );
-        return checkpoint.status === 'failed' ? 1 : 0;
-      }
-
-      case 'restore': {
-        const usage = 'ton machines restore <id> <checkpointId>';
-        const id = await resolveMachineId(client, requireArg(ref, usage));
-        const checkpointId = await resolveCheckpointId(client, id, requireArg(rest[1], usage));
-        const machine = await client.restoreMachine(id, checkpointId);
-        if (json) {
-          writeJson(runtime, machine ?? { ok: true, machineId: id, checkpointId });
-          return 0;
-        }
-        writeLine(
-          runtime,
-          `Restoring machine ${machine?.name ?? shortId(id)} from checkpoint ${shortId(checkpointId)}${machine?.id ? ` (${describeProgress(machine)})` : ''}. Follow with \`ton machines wake ${shortId(id)} --wait\`.`
-        );
-        return 0;
-      }
-
-      case 'delete':
-      case 'rm': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines delete <id> [--yes]'));
-        await confirmDestructive(
-          runtime,
-          options,
-          `Delete machine ${shortId(id)}? Its disk, snapshots and checkpoints are removed.`,
-          `delete machine ${shortId(id)}`
-        );
-        await client.deleteMachine(id);
-        if (json) {
-          writeJson(runtime, { ok: true, machineId: id, action: 'delete' });
-          return 0;
-        }
-        writeLine(runtime, `Deleting machine ${shortId(id)}.`);
         return 0;
       }
 
@@ -651,20 +541,14 @@ export const runMachinesCommand = async (
 
 export const registerMachinesCommand = (cli: CAC, runtime: TonCommandRuntime) => {
   cli
-    .command('machines [...args]', 'Manage cloud machines: lifecycle, sizes, checkpoints')
+    .command('machines [...args]', 'Cloud sandboxes (one per cloud thread): list, show, wake, sizes')
     .alias('machine')
     .alias('m')
     .usage(USAGE)
-    .option('--name <name>', 'Machine name (create)')
-    .option('--project <id>', 'Project ID or name (list filter, create)')
-    .option('--size <id>', 'Machine size (create; see `ton machines sizes`)')
-    .option('--provider <id>', 'Provider: docker | cloudflare | aws (create)')
-    .option('--no-start', 'Create without starting (create)')
-    .option('--wait', 'Block until the machine is ready (wake)')
+    .option('--project <id>', 'Project ID or name (list filter)')
+    .option('--wait', 'Block until the sandbox is ready (wake)')
     .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
-    .option('--hours <n>', 'Keep-awake hours 1-4 (keep-awake, default 4)')
     .option('--limit <n>', 'Max events (events, default 50)')
-    .option('-y, --yes', 'Skip delete confirmation (required with --ai)')
     .action((args: string[] | undefined, options: MachinesCommandOptions) =>
       runMachinesCommand(args ?? [], options, runtime)
     );

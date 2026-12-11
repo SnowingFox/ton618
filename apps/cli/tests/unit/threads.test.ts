@@ -136,9 +136,8 @@ describe('threads command group', () => {
     });
   });
 
-  test('`ton threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
+  test('`ton threads create` forwards --base, --issue, and --cloud --size and prints thread code', async () => {
     const ISSUE_UUID = 'aaaa1111-0000-4000-8000-000000000012';
-    const MACHINE_UUID = 'dddd4444-0000-4000-8000-000000000001';
     const { runtime, requests, output } = createTestRuntime(({ method, path, body }) => {
       if (method === 'GET' && path === '/api/issues/TON-12') {
         return {
@@ -148,11 +147,6 @@ describe('threads command group', () => {
             comments: [],
             subIssues: [],
           },
-        };
-      }
-      if (method === 'GET' && path === '/api/machines') {
-        return {
-          body: [{ id: MACHINE_UUID, name: 'devbox-1', state: 'active', size: 'medium', provider: 'docker', generation: 1 }],
         };
       }
       if (method === 'POST' && path === '/api/threads') {
@@ -186,8 +180,9 @@ describe('threads command group', () => {
         '--worktree',
         '--issue',
         'TON-12',
-        '--machine',
-        'devbox-1',
+        '--cloud',
+        '--size',
+        'medium',
       ],
       '/repo',
       runtime
@@ -203,8 +198,19 @@ describe('threads command group', () => {
       baseBranch: 'release/v2',
       createWorktree: true,
       issueId: ISSUE_UUID,
-      machineId: MACHINE_UUID,
+      runOn: 'cloud',
+      machineSize: 'medium',
     });
+    expect((post?.body as Record<string, unknown>).machineId).toBeUndefined();
+  });
+
+  test('`ton threads create --machine` is refused with a hint to use --cloud', async () => {
+    const { runtime, requests, output } = createTestRuntime(() => ({ status: 404, body: {} }));
+    const code = await runCli(['node', 'ton', 'threads', 'create', '--machine', 'devbox-1'], '/repo', runtime);
+    expect(code).toBe(1);
+    expect(output.stderr).toContain('--machine is no longer supported');
+    expect(output.stderr).toContain('--cloud');
+    expect(requests.some((r) => r.method === 'POST')).toBe(false);
   });
 
   test('send, steer, cancel, approve, answer, and plan dispatch correct endpoints', async () => {

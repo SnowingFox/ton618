@@ -28,9 +28,13 @@ export function getDevboxSubtitle(target: ExecutionTarget): string {
   }
 }
 
-/** Execution targets that belong to a managed cloud machine (listed under Cloud machines). */
-export function isMachineTarget(target: Pick<ExecutionTarget, "machineId">): boolean {
-  return Boolean(target.machineId);
+/**
+ * Execution targets that belong to a cloud sandbox (listed under Cloud sandboxes, never as a
+ * device or a runtime to pick). A deleted sandbox's target is kept while archived threads still
+ * reference it; it has no machineId anymore but still runs on the sandbox's `machine-<id>` node.
+ */
+export function isMachineTarget(target: Pick<ExecutionTarget, "machineId" | "nodeId">): boolean {
+  return Boolean(target.machineId) || (target.nodeId ?? "").startsWith("machine-");
 }
 
 /** Jobs newest-first, optionally filtered. Completed jobs older than `maxAgeMs` are dropped. */

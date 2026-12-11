@@ -22,7 +22,7 @@ Read this before touching code. Branch `feat/machines`; the plan is in `~/.claud
 provisioning → booting → ready ⇄ (display active|idle by leases)
 ready → checkpointing → stopping → sleeping       docker: stop (volume kept) | cf: snapshotContainer + destroy
 sleeping --24h--> hibernated                       docker: rm container, keep volume | cf: keep snapshot (30d TTL)
-hibernated/sleeping --14d--> reclaimed             delete volume/native snapshot; portable checkpoint remains
+hibernated/sleeping --7d--> reclaimed              delete volume/native snapshot; the thread's checkpoint remains
 sleeping|hibernated|reclaimed → waking → booting → ready (generation++ whenever a new instance is created)
 any → error (reconciler retries / surfaces) ; any → deleting → deleted
 ```
@@ -93,17 +93,25 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## REST API (all under `/api`, JSON, errors `{code,error,message}` via `writeError`)
 
-**Machines (W2)**
-- `GET /machines/config` → `MachinesConfig`.
-- `GET /machines` → `MachineDetail[]`; `?projectId=`.
-- `POST /machines` with `CreateMachineInput` → `MachineDetail` (async provisioning; follow via the `machine.updated` WS event).
-- `GET /machines/{id}` → `MachineDetail` (instances, checkpoints, leases, latest metrics).
+**Machines (W2; per-thread sandboxes since migration 022)**
+
+Every cloud thread runs on its own sandbox (`machines.thread_id`). It is created with the thread
+(`POST /threads` `{runOn: "cloud", machineSize?}`) or when the thread moves to cloud
+(`PATCH /threads/{id}` `{runOn: "cloud"}`, which reuses the thread's sandbox if it still has one),
+and it is deleted when the thread is archived or deleted; the thread's checkpoint is kept until
+retention expires it. `machineId` on a new thread is refused (400), and a thread may never be
+pointed at another thread's sandbox (409 `machine_in_use`). At start the server gives every
+thread still on a shared machine its own sleeping sandbox (`Controller.EnsureThreadSandboxes`).
+
+- `GET /machines/config` → `MachinesConfig` (policy includes `checkpointTtlSeconds`).
+- `GET /machines` → `MachineDetail[]`; `?projectId=`. Rows carry `threadId`, `threadTitle`,
+  `threadLastActivityAt`, the thread's current `checkpoint` and `checkpointExpiresAt`.
+- `GET /machines/{id}` → `MachineDetail` (instances, checkpoint history, leases, latest metrics).
 - `PATCH /machines/{id}` with `{name?, size?}`. A size change applies on the next boot.
-- `DELETE /machines/{id}`.
-- `POST /machines/{id}/wake`, `/sleep`, `/keep-awake` (`{hours?: 1..4}`), `DELETE /machines/{id}/keep-awake`.
-- `POST /machines/{id}/checkpoint` → `MachineCheckpoint` (W3 does the capture; W2 calls `checkpoint.Service`).
-- `POST /machines/{id}/restore` with `{checkpointId}`.
+- `POST /machines/{id}/wake`: the thread footer starts its own sleeping sandbox.
 - `GET /machines/{id}/events?limit=` (from telemetry), `GET /machines/{id}/metrics?range=1h` (W6 query API).
+- Removed: `POST /machines`, `DELETE /machines/{id}`, `/sleep`, `/keep-awake`, `/checkpoint`,
+  `/restore` (sandboxes sleep on their own, checkpoints are internal, delete = archive the thread).
 
 **Devices and pairing (W1)**
 - `POST /devices/pair/start` (unauthenticated, rate-limited) with `{hostname, os, arch, name, kind}` → `{pairingId, code, pollSecret, expiresAt, approveUrl}`.
@@ -173,7 +181,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## CLI (W9)
 
-- `ton machines [list] | create [--name --project --size --provider] | show <id> | wake <id> | sleep <id> | keep-awake <id> [--hours N] | cancel-keep-awake <id> | checkpoint <id> | restore <id> <checkpointId> | delete <id> | events <id> | sizes`
+- `ton machines [list] | show <id> | wake <id> [--wait] | events <id> | sizes | config` (read-only overview of per-thread sandboxes; a cloud thread is `ton threads create --cloud [--size <id>]`)
 - `ton devices [list] | pairings | approve <code|id> [--name --shared] | reject <id> | revoke <nodeId>`
 - `ton env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
 - `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
@@ -249,10 +257,9 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
 
 - Reads: what the agent briefs advertise (fleet, threads, targets, projects and their environment, environments and prebuilds, machines, billing account/usage/plans, models, usage, quotas, jobs, nodes, gateway status).
 - Writes:
-  - `POST /threads`: the handler pins it to the token thread's target (also via `machineId`) and permission mode, allows no captains, and sets `captainId` to the token's thread (or its captain);
+  - `POST /threads`: the handler pins it to the token thread's target and permission mode (a crew thread asked for on the agent's own cloud sandbox, or with `runOn: "cloud"` from a cloud thread or a bot with crew on cloud, gets a sandbox of its own), allows no captains, and sets `captainId` to the token's thread (or its captain);
   - turns, steer, cancel, btw, worktree and task stop/resume on its own thread and crew, with no permission-mode change on send;
-  - its own target's routes;
-  - `POST /machines/{ownMachine}/keep-awake`.
+  - its own target's routes.
 - Refused (403): approval, plan and question decisions on any thread (a human decides), `PATCH`/`DELETE` threads, edit, rewind, compact, crew changes, API keys, billing writes, grants, devices, providers, environment writes, admin, and every other machine write.
 
 **URLs handed to machines.** Never the main listener. Use these helpers:

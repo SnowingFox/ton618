@@ -2,13 +2,16 @@ import * as React from "react";
 import { useParams } from "react-router-dom";
 import { Cloud, Laptop, Plus } from "lucide-react";
 import {
+  useBillingAccount,
   useMachines,
   useMachinesConfig,
   useNodes,
+  useProjects,
   useTargets,
   type MachineView,
+  type MachinesConfig,
 } from "@ton618/core";
-import { Button, cn } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { AddDevboxDialog } from "../devboxes/add-devbox-dialog";
@@ -19,10 +22,23 @@ import {
   ConnectedDeviceRows,
   PairingRequestsBanner,
 } from "./devices-section";
-import { MachineCard, MachineCardSkeleton } from "./machine-card";
 import { MachineDetailSheet } from "./machine-detail-sheet";
-import { describeLifecyclePolicy, resolveDisplayStatus } from "./machine-model";
-import { NewMachineDialog } from "./new-machine-dialog";
+import {
+  availableProviders,
+  describeLifecyclePolicy,
+  pickDefaultSize,
+  providerLabel,
+  resolveDisplayStatus,
+  resolveSizeOptions,
+} from "./machine-model";
+import { LineStrut } from "./machine-status";
+import { SandboxRow, SandboxRowSkeleton } from "./sandbox-row";
+import {
+  formatMemoryInUse,
+  sortByCreation,
+  summarizeSandboxSizes,
+  type SandboxSizeSummary,
+} from "./sandbox-model";
 import { useNow, useSkeletonCount } from "./use-live-ui";
 import { useThreadLayout } from "../thread/use-thread-layout";
 
@@ -39,7 +55,7 @@ function SectionHeader({
     <div className="flex items-center justify-between gap-3 px-0.5">
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="text-label font-medium text-foreground">{title}</h2>
-        <p className="text-caption text-muted-foreground-2">{description}</p>
+        <div className="text-caption text-muted-foreground-2">{description}</div>
       </div>
       {action && <div className="shrink-0">{action}</div>}
     </div>
@@ -68,9 +84,84 @@ function SectionActionButton({
 const CARD_FRAME =
   "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card";
 
+/** Default size line for the Cloud header: "Large · 4 vCPU · 16 GB · 64 GB disk · Docker". */
+function describeDefaultSandbox(config: MachinesConfig): string | undefined {
+  const providers = availableProviders(config.providers);
+  const provider =
+    providers.find((p) => p.id === config.defaultProvider) ??
+    providers.find((p) => p.isDefault) ??
+    providers[0];
+  const options = resolveSizeOptions(config.sizes, provider);
+  const sizeId = pickDefaultSize(options);
+  const size = config.sizes.find((s) => s.id === sizeId);
+  if (!size) return undefined;
+  const spec = `${size.label} · ${size.vcpu} vCPU · ${size.memoryGb} GB · ${size.diskGb} GB disk`;
+  return provider ? `${spec} · ${providerLabel(provider.id)}` : spec;
+}
+
+/** Cloud section description: default sandbox spec and provider, then the lifecycle policy. */
+function CloudDescription({ config }: { config?: MachinesConfig }): React.JSX.Element {
+  if (!config) {
+    return (
+      <span aria-hidden="true" className="flex flex-col">
+        <span className="flex items-center">
+          <LineStrut className="text-caption" />
+          <Skeleton className="h-3 w-64 rounded-[3px]" />
+        </span>
+        <span className="flex items-center">
+          <LineStrut className="text-caption" />
+          <Skeleton className="h-3 w-80 max-w-full rounded-[3px]" />
+        </span>
+      </span>
+    );
+  }
+  const spec = describeDefaultSandbox(config);
+  return (
+    <span className="flex flex-col">
+      <span className="truncate tabular-nums">
+        {spec ? `Every cloud thread gets its own sandbox · ${spec}` : "Every cloud thread gets its own sandbox"}
+      </span>
+      <span className="tabular-nums">{describeLifecyclePolicy(config.policy)}.</span>
+    </span>
+  );
+}
+
+function SizeChip({
+  summary,
+  capGb,
+}: {
+  summary: SandboxSizeSummary;
+  capGb?: number;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="sandbox-size-chip"
+      className="inline-flex h-7 items-center gap-2 rounded-lg border-[0.5px] border-border-1 bg-card px-2.5 text-[12px] text-muted-foreground-1 tabular-nums"
+    >
+      <span className="font-medium text-foreground">{summary.label}</span>
+      <span className="inline-flex items-center gap-1">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+        <span>{summary.awake} awake</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground-3" />
+        <span>{summary.sleeping} asleep</span>
+      </span>
+      {summary.awakeMemoryGb > 0 && (
+        <span className="text-muted-foreground-2">{formatMemoryInUse(summary.awakeMemoryGb, capGb)}</span>
+      )}
+    </div>
+  );
+}
+
+function SizeChipSkeleton(): React.JSX.Element {
+  return <Skeleton aria-hidden="true" className="h-7 w-48 rounded-lg" />;
+}
+
 /**
- * Machines: cloud machines (lifecycle: sleep, wake, checkpoints), always-on SSH devboxes,
- * and your devices (this computer plus any connected workstations/servers).
+ * Machines: one sandbox per cloud thread (read-only overview: sizes, status, last checkpoint,
+ * lifecycle timeline), always-on SSH devboxes, and your devices. Sandboxes are created with
+ * their thread and deleted by archiving it; there is no "New" here.
  */
 export function MachinesPage(): React.JSX.Element {
   const { machineId } = useParams<{ machineId?: string }>();
@@ -78,18 +169,30 @@ export function MachinesPage(): React.JSX.Element {
   const layout = useThreadLayout();
   const configQuery = useMachinesConfig();
   const machinesQuery = useMachines();
+  const projectsQuery = useProjects();
+  const accountQuery = useBillingAccount({ staleTime: 60_000, retry: false });
   const targetsQuery = useTargets();
   const nodesQuery = useNodes();
 
-  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
   const [addDevboxOpen, setAddDevboxOpen] = React.useState(false);
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
 
-  const machines = machinesQuery.data ?? [];
+  const machines = React.useMemo(
+    () =>
+      sortByCreation(
+        (machinesQuery.data ?? []).filter((m) => resolveDisplayStatus(m) !== "deleting"),
+      ),
+    [machinesQuery.data],
+  );
   const machineSkeletons = useSkeletonCount("machines", machinesQuery.data?.length);
   const sizes = configQuery.data?.sizes ?? [];
-  const policy = configQuery.data?.policy;
-  // A countdown is on screen only while some machine is idle or kept awake.
+  const projectNames = React.useMemo(
+    () => new Map((projectsQuery.data ?? []).map((p) => [p.id, p.name])),
+    [projectsQuery.data],
+  );
+  const summaries = React.useMemo(() => summarizeSandboxSizes(machines, sizes), [machines, sizes]);
+  const memoryCapGb = accountQuery.data?.plan?.memoryCapGb;
+  // A countdown is on screen only while some sandbox is idle (or a checkpoint age ticks).
   const ticking = machines.some((m) => {
     const status = resolveDisplayStatus(m);
     return status === "idle" || status === "active";
@@ -111,49 +214,43 @@ export function MachinesPage(): React.JSX.Element {
       <div ref={layout.containerRef} className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
           <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-8">
-            {/* Cloud machines */}
+            {/* Cloud sandboxes: one per cloud thread */}
             <section className="flex flex-col gap-2.5">
               <SectionHeader
-                title="Cloud machines"
-                description={
-                  policy
-                    ? `${describeLifecyclePolicy(policy)}.`
-                    : "Sleep when idle and wake on the next message. You pay only while awake."
-                }
-                action={
-                  <SectionActionButton
-                    label="New"
-                    onClick={() => setNewMachineOpen(true)}
-                  />
-                }
+                title="Cloud sandboxes"
+                description={<CloudDescription config={configQuery.data} />}
               />
+              {machinesQuery.isLoading ? (
+                <div className="flex flex-wrap gap-1.5 px-0.5">
+                  <SizeChipSkeleton />
+                </div>
+              ) : summaries.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5 px-0.5">
+                  {summaries.map((s) => (
+                    <SizeChip key={s.sizeId} summary={s} capGb={memoryCapGb} />
+                  ))}
+                </div>
+              ) : null}
               <div className={CARD_FRAME}>
                 {machinesQuery.isLoading ? (
-                  Array.from({ length: machineSkeletons }, (_, i) => (
-                    <MachineCardSkeleton key={i} />
-                  ))
+                  Array.from({ length: machineSkeletons }, (_, i) => <SandboxRowSkeleton key={i} />)
                 ) : machinesQuery.isError && machines.length === 0 ? (
                   <EmptyMachines
-                    title="Couldn't load cloud machines"
+                    title="Couldn't load cloud sandboxes"
                     body={machinesQuery.error?.message ?? "Try again in a moment."}
                   />
                 ) : machines.length === 0 ? (
                   <EmptyMachines
-                    title="No cloud machines yet"
-                    body="A cloud machine gives a thread its own Linux box with your project's environment. It sleeps when idle and costs nothing asleep."
-                    action={
-                      <Button size="xs" variant="outline" onClick={() => setNewMachineOpen(true)}>
-                        <Plus className="size-3" />
-                        <span>New cloud machine</span>
-                      </Button>
-                    }
+                    title="No cloud sandboxes yet"
+                    body="Start a thread on Cloud and it gets its own Linux sandbox with your project's environment. It sleeps when idle and costs nothing asleep; archiving the thread deletes it."
                   />
                 ) : (
                   machines.map((machine) => (
-                    <MachineCard
+                    <SandboxRow
                       key={machine.id}
                       machine={machine}
                       size={sizes.find((s) => s.id === machine.size)}
+                      projectName={machine.projectId ? projectNames.get(machine.projectId) : undefined}
                       now={now}
                       selected={machine.id === machineId}
                       onOpen={() => openMachine(machine)}
@@ -233,7 +330,6 @@ export function MachinesPage(): React.JSX.Element {
         )}
       </div>
 
-      <NewMachineDialog open={newMachineOpen} onOpenChange={setNewMachineOpen} />
       <AddDevboxDialog
         open={addDevboxOpen}
         onOpenChange={setAddDevboxOpen}
@@ -247,18 +343,15 @@ export function MachinesPage(): React.JSX.Element {
 function EmptyMachines({
   title,
   body,
-  action,
 }: {
   title: string;
   body: string;
-  action?: React.ReactNode;
 }): React.JSX.Element {
   return (
     <div className={cn("flex flex-col items-center gap-2 px-6 py-8 text-center")}>
       <Cloud className="size-6 text-muted-foreground-3" />
       <p className="text-caption font-medium text-foreground">{title}</p>
       <p className="max-w-md text-micro leading-relaxed text-muted-foreground-2">{body}</p>
-      {action}
     </div>
   );
 }
