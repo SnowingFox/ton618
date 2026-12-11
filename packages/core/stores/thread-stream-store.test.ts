@@ -984,4 +984,75 @@ describe("optimistic turns & merged steers", () => {
       assert.deepEqual(blk.mergedSteerIds, ["s1", "s2"]);
     }
   });
+
+  it("does not clobber a real live activeTurnId when adding/removing an optimistic turn", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-opt-keep-live";
+    store.applyEvent(tid, 1, "2026-12-11T10:00:00Z", {
+      type: "turn_started",
+      turnId: "turn-live",
+      userMessage: "running",
+      harness: "claude-code",
+    });
+    store.addOptimisticTurn(tid, {
+      id: "optimistic-2",
+      threadId: tid,
+      userMessage: "steer text",
+      harness: "claude-code",
+      modelKey: "claude-opus-5-5",
+      routeId: "default",
+      status: "running",
+      startedAt: "2026-12-11T10:00:05Z",
+    });
+    assert.equal(useThreadStreamStore.getState().threads[tid]?.activeTurnId, "turn-live");
+
+    store.removeOptimisticTurn(tid, "optimistic-2", "turn-live");
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(st.activeTurnId, "turn-live");
+    assert.equal(st.status, "running");
+    assert.equal(st.turnsById["optimistic-2"], undefined);
+  });
+
+  it("restores live turn status during hydrate when server confirms liveActive", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-live-cancelled-db";
+    store.hydrate(tid, {
+      thread: {
+        id: tid,
+        workspaceId: "default",
+        targetId: "local-target",
+        cwd: "/tmp/repo",
+        title: "Live thread",
+        harness: "claude-code",
+        modelKey: "claude-opus-5-5",
+        routeId: "magpie",
+        effort: "high",
+        status: "running",
+        lastActivityAt: "2026-12-11T10:00:00Z",
+        createdAt: "2026-12-11T10:00:00Z",
+        updatedAt: "2026-12-11T10:00:00Z",
+      },
+      turns: [
+        {
+          id: "turn-live-1",
+          threadId: tid,
+          userMessage: "go",
+          harness: "claude-code",
+          modelKey: "claude-opus-5-5",
+          routeId: "magpie",
+          status: "cancelled",
+          startedAt: "2026-12-11T10:00:00Z",
+          completedAt: "2026-12-11T10:05:00Z",
+        },
+      ],
+      blocks: [],
+      latestSeq: 10,
+      liveActive: true,
+      activeTurnId: "turn-live-1",
+    });
+    const st = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(st.activeTurnId, "turn-live-1");
+    assert.equal(st.turnsById["turn-live-1"]?.status, "running");
+    assert.equal(st.turnsById["turn-live-1"]?.completedAt, undefined);
+  });
 });

@@ -44,7 +44,13 @@ import {
   isPhantomSubagentTask,
   type ThreadTaskEntry,
 } from "./transcript-model";
-import { acknowledgeSteers, findUndeliveredSteers, mergeQueuedSteers, type QueuedSteer } from "./steer-queue";
+import {
+  acknowledgeSteers,
+  findUndeliveredSteers,
+  mergeQueuedSteers,
+  shouldAutoFlushLocalSteers,
+  type QueuedSteer,
+} from "./steer-queue";
 import { summarizeActivity } from "./activity-tray";
 
 function toolCall(
@@ -391,9 +397,19 @@ describe("steer queue", () => {
 
   test("undelivered steers of an ended turn go back to the composer", () => {
     expect(findUndeliveredSteers([base], "t1")).toHaveLength(0);
+    expect(findUndeliveredSteers([base], null, "t1")).toHaveLength(0);
     expect(findUndeliveredSteers([base], null).map((q) => q.id)).toEqual(["q1"]);
     expect(findUndeliveredSteers([{ ...base, status: "sending" }], null)).toHaveLength(0);
     expect(findUndeliveredSteers([{ ...base, acknowledgedAt: 1 }], null)).toHaveLength(0);
+  });
+
+  test("localOnly steers wait until streaming ends instead of polling mid-turn", () => {
+    const local: QueuedSteer = { ...base, localOnly: true, steerId: undefined };
+    expect(shouldAutoFlushLocalSteers([local], { ready: false, isStreaming: false })).toBe(false);
+    expect(shouldAutoFlushLocalSteers([local], { ready: true, isStreaming: true })).toBe(false);
+    expect(shouldAutoFlushLocalSteers([{ ...local, busy: true }], { ready: true, isStreaming: false })).toBe(false);
+    expect(shouldAutoFlushLocalSteers([base], { ready: true, isStreaming: false })).toBe(false);
+    expect(shouldAutoFlushLocalSteers([local], { ready: true, isStreaming: false })).toBe(true);
   });
 });
 

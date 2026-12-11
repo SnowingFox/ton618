@@ -362,14 +362,29 @@ func (c *Coordinator) WaitThreadIdle(ctx context.Context, threadID string) error
 	c.mu.RLock()
 	m, ok := c.active[threadID]
 	c.mu.RUnlock()
-	if !ok {
+	if ok {
+		select {
+		case <-m.done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	p := c.peerProxy()
+	if p == nil || p.ActiveTurnID(threadID) == "" {
 		return nil
 	}
-	select {
-	case <-m.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if p.ActiveTurnID(threadID) == "" {
+				return nil
+			}
+		}
 	}
 }
 
