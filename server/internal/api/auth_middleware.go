@@ -38,6 +38,9 @@ var publicAPIPaths = map[string]bool{
 	"/api/integrations/github/callback": true,
 	// Verified with X-Hub-Signature-256 inside the handler.
 	"/api/webhooks/github": true,
+	// Standard Webhooks signature (TON618_AGENT37_WEBHOOK_SECRET) inside the handler; mounted
+	// only when the secret is set.
+	agent37WebhookPath: true,
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
