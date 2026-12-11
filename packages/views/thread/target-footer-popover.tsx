@@ -6,10 +6,7 @@ import {
   ChevronRight,
   ChevronUp,
   Cloud,
-  Copy,
-  FileDiff,
   Folder,
-  FolderGit2,
   GitBranch,
   Laptop,
   Plus,
@@ -63,7 +60,6 @@ import {
   resolveDisplayStatus,
 } from "../machines/machine-model";
 import { useNow } from "../machines/use-live-ui";
-import { useNavigation } from "../navigation";
 import {
   combineMachineSamples,
   formatGiBOf,
@@ -73,7 +69,6 @@ import {
   resolveCloudFooterTrigger,
   resolveCloudPopoverStatus,
 } from "./target-footer-model";
-import type { DiffChangeStats } from "./thread-metrics";
 
 const GIB = 1024 ** 3;
 const SPARK_W = 240;
@@ -393,8 +388,6 @@ export interface TargetFooterPopoverProps {
   branch?: string;
   /** PR matching this thread's active branch, if any. */
   branchPr?: PullRequestInfo;
-  diffStats: DiffChangeStats;
-  onOpenDiff: () => void;
   /** Thread detail / targets still loading: render a same-size skeleton, never nothing. */
   loading?: boolean;
   /** True while a turn is active (disables runtime switching mid-turn). */
@@ -430,16 +423,12 @@ export function TargetFooterPopover({
   project,
   branch,
   branchPr,
-  diffStats,
-  onOpenDiff,
   loading = false,
   isStreaming = false,
   machineStatus,
 }: TargetFooterPopoverProps): React.JSX.Element | null {
-  const nav = useNavigation();
   const [open, setOpen] = React.useState(false);
   const [view, setView] = React.useState<"summary" | "runtime">("summary");
-  const [copiedPath, setCopiedPath] = React.useState(false);
 
   const wakeMachine = useWakeMachine();
   const updateThread = useUpdateThread();
@@ -545,9 +534,7 @@ export function TargetFooterPopover({
   const handleCopyPath = async () => {
     if (!effectiveCwd) return;
     if (await copyText(effectiveCwd)) {
-      setCopiedPath(true);
       toast.success("Copied working directory");
-      window.setTimeout(() => setCopiedPath(false), 1500);
     }
   };
 
@@ -954,12 +941,14 @@ export function TargetFooterPopover({
                     {effectiveCwd && (
                       <>
                         {(effectiveBranch || branchPr) && <span aria-hidden="true">·</span>}
-                        <span
-                          title={effectiveCwd}
-                          className="truncate font-mono text-muted-foreground-3"
+                        <button
+                          type="button"
+                          onClick={handleCopyPath}
+                          title={`Copy ${effectiveCwd}`}
+                          className="cursor-pointer truncate font-mono text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
                         >
                           {compactPath(effectiveCwd)}
-                        </span>
+                        </button>
                       </>
                     )}
                   </div>
@@ -1001,12 +990,14 @@ export function TargetFooterPopover({
                   )}
                 </div>
                 {effectiveCwd && (
-                  <p
-                    title={effectiveCwd}
-                    className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground-3"
+                  <button
+                    type="button"
+                    onClick={handleCopyPath}
+                    title={`Copy ${effectiveCwd}`}
+                    className="mt-0.5 w-fit max-w-full cursor-pointer truncate text-left font-mono text-[11px] text-muted-foreground-3 transition-colors hover:text-muted-foreground-1"
                   >
                     {compactPath(effectiveCwd)}
-                  </p>
+                  </button>
                 )}
               </div>
             )}
@@ -1055,75 +1046,6 @@ export function TargetFooterPopover({
                   {machine ? "Switch runtime" : "Continue on cloud"}
                 </span>
                 <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-              </button>
-
-              {project && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false);
-                    nav.push(`/projects/${project.id}`);
-                  }}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-                >
-                  <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
-                  <span className="min-w-0 flex-1 truncate">
-                    Open {project.name}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenDiff();
-                }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-              >
-                <FileDiff className="size-3.5 shrink-0 text-muted-foreground-2" />
-                <span className="min-w-0 flex-1 truncate">Review changes</span>
-                {diffStats.hasChanges && (
-                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-                    {diffStats.additions > 0 && (
-                      <span className="text-diff-add">+{diffStats.additions}</span>
-                    )}
-                    {diffStats.deletions > 0 && (
-                      <span className="text-diff-del">-{diffStats.deletions}</span>
-                    )}
-                  </span>
-                )}
-              </button>
-
-              {effectiveCwd && (
-                <button
-                  type="button"
-                  onClick={handleCopyPath}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-                >
-                  {copiedPath ? (
-                    <Check className="size-3.5 shrink-0 text-success" />
-                  ) : (
-                    <Copy className="size-3.5 shrink-0 text-muted-foreground-2" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">
-                    Copy working directory
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  nav.push(machine ? `/machines/${machine.id}` : "/machines");
-                }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-              >
-                <Server className="size-3.5 shrink-0 text-muted-foreground-2" />
-                <span className="min-w-0 flex-1 truncate">
-                  {machine ? "Machine details" : "Manage machines"}
-                </span>
               </button>
             </div>
           </>
