@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/kv"
@@ -277,6 +278,8 @@ type AuthProviders struct {
 	AppSlug       string `json:"appSlug,omitempty"`
 	InstallURL    string `json:"installUrl,omitempty"`
 	LocalMode     bool   `json:"localMode"`
+	// DevAuth: developer mock sign-in (/api/dev/auth/*) is enabled on this server.
+	DevAuth bool `json:"devAuth"`
 }
 
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +288,7 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		Google:        s.googleOAuth != nil && s.googleOAuth.Enabled(),
 		Email:         s.otpSvc != nil,
 		StripeEnabled: s.stripe != nil && s.stripe.Enabled(),
+		DevAuth:       s.devAuth,
 	}
 	if s.mailer != nil {
 		out.EmailProvider = s.mailer.ProviderName()
@@ -527,6 +531,10 @@ var errNotInvited = errors.New("not invited")
 //     personal workspace (or unify with an existing verified email account);
 //   - in local mode with no allowlist, the first GitHub sign-in claims local-owner.
 func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string) (db.GitHubUserRow, error) {
+	// A GitHub account whose email sits in the developer mock domain never signs in.
+	if config.IsMockEmail(gu.Email) {
+		return db.GitHubUserRow{}, errMockEmailReserved
+	}
 	if u, err := s.db.GetUserByGitHubID(ctx, gu.ID); err == nil {
 		linked, err := s.db.LinkUserGitHub(ctx, u.UserID, gu.ID, gu.Login, gu.Name, "", gu.AvatarURL)
 		if err != nil {
@@ -609,13 +617,17 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// /api/auth/logout is in publicAPIPaths so an expired session can still clear its cookie,
 	// so run the browser CSRF check here for cookie-bearing requests.
-	if auth.BearerToken(r) == "" && auth.SessionToken(r) != "" {
+	if auth.BearerToken(r) == "" && (auth.SessionToken(r) != "" || auth.MockSessionToken(r) != "") {
 		if !s.checkCSRF(w, r, auth.Principal{Kind: auth.PrincipalUser}) {
 			return
 		}
 	}
 	if tok := auth.SessionToken(r); tok != "" && s.authSvc != nil {
 		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+	}
+	if tok := auth.MockSessionToken(r); tok != "" && s.authSvc != nil {
+		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+		clearMockSessionCookie(w)
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -636,6 +648,8 @@ type AuthMe struct {
 	Workspaces              []protocol.Workspace `json:"workspaces,omitempty"`
 	PendingInvitationsCount int                  `json:"pendingInvitationsCount"`
 	Identities              []string             `json:"identities,omitempty"`
+	// IsMock: the caller is a developer mock sign-in user (TON618_DEV_AUTH servers only).
+	IsMock bool `json:"isMock,omitempty"`
 }
 
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
@@ -644,6 +658,7 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		WhoAmI:            WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
 		SignedIn:          p.Kind == auth.PrincipalUser && p.APIKeyID == "",
 		ActiveWorkspaceID: p.WorkspaceID,
+		IsMock:            p.IsMock,
 	}
 	if p.SessionSID != "" && s.authSvc != nil {
 		out.CSRFToken = s.authSvc.CSRFTokenForSession(p.SessionSID)

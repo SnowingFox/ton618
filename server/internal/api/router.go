@@ -97,6 +97,9 @@ type Server struct {
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
 	connectors *connectors.Manager
+
+	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
+	devAuth bool
 }
 
 type cachedDiscoveryEntry struct {
@@ -182,6 +185,7 @@ func NewServer(deps Dependencies) *Server {
 		grantStore:   deps.GrantStore,
 		envs:         deps.Envs,
 		machines:     deps.Machines,
+		devAuth:      deps.Config.DevAuthEnabled(),
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -573,6 +577,10 @@ func (s *Server) Router() http.Handler {
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
+		if s.devAuth {
+			s.mountDevAuthRoutes(api)
+		}
 
 		// Auth & API keys (W4)
 		api.Get("/auth/whoami", s.handleWhoAmI)

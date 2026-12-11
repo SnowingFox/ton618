@@ -25,6 +25,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { signInErrorMessage } from "./github-model";
+import { MockSignInPanel } from "../devtool/mock-signin-panel";
 
 function resolveSignInError(code: string | null | undefined): string | null {
   switch (code) {
@@ -461,6 +462,7 @@ export function SignInPage(): React.JSX.Element {
               </p>
             </div>
           )}
+          {!desktopHandoffUrl && <MockSignInPanel />}
         </div>
       </main>
 

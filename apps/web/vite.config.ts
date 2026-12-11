@@ -5,7 +5,14 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type ProxyOptions } from "vite";
 
-const apiTarget = process.env.TON618_API_TARGET ?? "http://127.0.0.1:8618";
+/**
+ * `make dev-mock-web` (TON618_DEV_MOCK=1): the proxy targets the developer mock sign-in server
+ * (`make dev-mock`, default 127.0.0.1:8628) and never adds the local owner secret, so the
+ * browser has to sign in (mock personas or real providers) like on a deployed server.
+ */
+const devMock = /^(1|true|yes)$/i.test(process.env.TON618_DEV_MOCK?.trim() ?? "");
+
+const apiTarget = process.env.TON618_API_TARGET ?? (devMock ? "http://127.0.0.1:8628" : "http://127.0.0.1:8618");
 
 /**
  * The local owner secret ton618-server writes to `$TON618_LOCAL_SECRET_FILE` (default
@@ -37,7 +44,7 @@ function isLocalTarget(target: string): boolean {
   }
 }
 
-const injectSecret = isLocalTarget(apiTarget);
+const injectSecret = !devMock && isLocalTarget(apiTarget);
 
 /** Adds `Authorization: Bearer ton_ls_…` unless the request already carries a token. */
 const withLocalSecret: ProxyOptions["configure"] = (proxy) => {

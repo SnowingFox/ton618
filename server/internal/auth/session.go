@@ -58,6 +58,20 @@ func (s *Service) CreateSession(ctx context.Context, workspaceID, userID, userAg
 
 // CreateSessionWithKind starts a session tagged with clientKind ("web"|"desktop"|"cli").
 func (s *Service) CreateSessionWithKind(ctx context.Context, workspaceID, userID, userAgent, clientKind string) (string, string, time.Time, error) {
+	return s.createSession(ctx, workspaceID, userID, userAgent, clientKind, false)
+}
+
+// CreateMockSession starts a developer mock sign-in web session (sessions.is_mock). It is
+// refused unless TON618_DEV_AUTH is enabled, and the session stops resolving the moment the
+// server runs without it.
+func (s *Service) CreateMockSession(ctx context.Context, workspaceID, userID, userAgent string) (string, string, time.Time, error) {
+	if !s.devAuth {
+		return "", "", time.Time{}, ErrMockDisabled
+	}
+	return s.createSession(ctx, workspaceID, userID, userAgent, "web", true)
+}
+
+func (s *Service) createSession(ctx context.Context, workspaceID, userID, userAgent, clientKind string, mock bool) (string, string, time.Time, error) {
 	if s.sessions == nil {
 		return "", "", time.Time{}, errors.New("sessions are not configured")
 	}
@@ -82,6 +96,7 @@ func (s *Service) CreateSessionWithKind(ctx context.Context, workspaceID, userID
 		TokenHash:         HashSecret(tok),
 		UserAgent:         userAgent,
 		ExpiresAt:         exp,
+		IsMock:            mock,
 	})
 	if err != nil {
 		return "", "", time.Time{}, err
@@ -134,9 +149,32 @@ func SessionToken(r *http.Request) string {
 	return c.Value
 }
 
-// resolveSession turns a session cookie into a user principal.
+// MockSessionCookie carries developer mock sign-in sessions (TON618_DEV_AUTH). It is separate
+// from SessionCookie because browsers share cookies across ports of one host: a mock sign-in
+// on the dev-mock server (127.0.0.1:8628) must never reach the everyday server on :8618, which
+// does not even read this cookie.
+const MockSessionCookie = "ton618_mock_session"
+
+// MockSessionToken returns the mock session cookie value of r ("" when none).
+func MockSessionToken(r *http.Request) string {
+	c, err := r.Cookie(MockSessionCookie)
+	if err != nil || !strings.HasPrefix(c.Value, SessionPrefix) {
+		return ""
+	}
+	return c.Value
+}
+
+// resolveSession turns a session cookie into a user principal. The mock session cookie is
+// only read while developer mock sign-in is enabled, and then wins over the real one (a real
+// cookie left by another server on the same host must not hide the mock sign-in).
 func (s *Service) resolveSession(r *http.Request) (Principal, error) {
-	tok := SessionToken(r)
+	tok := ""
+	if s.devAuth {
+		tok = MockSessionToken(r)
+	}
+	if tok == "" {
+		tok = SessionToken(r)
+	}
 	if tok == "" || s.sessions == nil {
 		return Principal{}, ErrNoSession
 	}
@@ -162,6 +200,12 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 	}
 	if !now.Before(row.ExpiresAt) {
 		return Principal{}, ErrExpired
+	}
+	// Developer mock sign-in sessions (and any session of a mock user) only resolve while
+	// TON618_DEV_AUTH is enabled; a real deployment never accepts them.
+	isMock := row.IsMock || row.UserIsMock
+	if isMock && !s.devAuth {
+		return Principal{}, ErrMockDisabled
 	}
 	u, err := s.sessions.GetGitHubUser(ctx, row.UserID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -205,5 +249,6 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 		SessionSID:  sid,
 		ClientKind:  row.ClientKind,
 		Scopes:      []Scope{ScopeAll},
+		IsMock:      isMock,
 	}, nil
 }

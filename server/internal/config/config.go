@@ -77,6 +77,14 @@ type Config struct {
 	GitHubClientSecret string // TON618_GITHUB_CLIENT_SECRET
 	Email              EmailConfig
 	Stripe             StripeConfig
+
+	// DevAuth (TON618_DEV_AUTH=1) asks for developer mock sign-in (/api/dev/auth/*: preset
+	// personas, mock users in @mock.ton618.test). ton618-server exits at startup when
+	// DevAuthError reports a problem, and every consumer checks DevAuthEnabled. See
+	// docs/auth-and-product-setup.md "Developer mock sign-in".
+	DevAuth bool
+	// Env (TON618_ENV) names the deployment: development (default) | production.
+	Env string
 }
 
 // EmailConfig configures transactional email sending (login OTP codes & workspace invites).
@@ -227,6 +235,9 @@ func Load() Config {
 	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
 	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"), cfg.Machines.Enabled)
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
+
+	cfg.DevAuth = envBool("TON618_DEV_AUTH", false)
+	cfg.Env = strings.ToLower(strings.TrimSpace(os.Getenv("TON618_ENV")))
 
 	cfg.AllowedOrigins = strings.TrimSpace(os.Getenv("TON618_ALLOWED_ORIGINS"))
 	cfg.GoogleClientID = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_ID"))
