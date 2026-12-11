@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -1136,32 +1137,38 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		c.failLaunch(l, "", nil)
 		return
 	}
+	makeCallbacks := func(suppressMissingSessionErr bool) harness.Callbacks {
+		return harness.Callbacks{
+			OnEvent: func(ev protocol.StreamEvent) {
+				if ev.Type == "error" && (ev.Message != "" || ev.Code != "") {
+					if suppressMissingSessionErr && isMissingProviderSessionError(ev.Message) && !norm.HasVisibleOutput() {
+						return
+					}
+					classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, l.m, ev.Code, ev.Message)
+					ev.Code = classified.Code
+					ev.Message = classified.Message
+				}
+				_, _ = norm.Emit(context.Background(), ev)
+			},
+			OnSessionID: func(sessionID string) {
+				c.persistSessionID(context.Background(), thread.ID, sessionID)
+			},
+			OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
+				return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
+				return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
+			},
+			LookupTask: func(id, title string) *protocol.BackgroundTask {
+				return c.lookupThreadTask(context.Background(), thread.ID, id, title)
+			},
+			UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
+				c.updatePriorTask(context.Background(), thread.ID, task, ev)
+			},
+		}
+	}
 	harnessStart := time.Now()
-	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, harness.Callbacks{
-		OnEvent: func(ev protocol.StreamEvent) {
-			if ev.Type == "error" && (ev.Message != "" || ev.Code != "") {
-				classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, l.m, ev.Code, ev.Message)
-				ev.Code = classified.Code
-				ev.Message = classified.Message
-			}
-			_, _ = norm.Emit(context.Background(), ev)
-		},
-		OnSessionID: func(sessionID string) {
-			c.persistSessionID(context.Background(), thread.ID, sessionID)
-		},
-		OnApproval: func(cbCtx context.Context, req harness.ApprovalRequest) (string, error) {
-			return c.handleApprovalCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
-		},
-		OnQuestion: func(cbCtx context.Context, req harness.QuestionRequest) (map[string][]string, bool, error) {
-			return c.handleQuestionCallback(cbCtx, thread.ID, turnRecord.ID, norm, req)
-		},
-		LookupTask: func(id, title string) *protocol.BackgroundTask {
-			return c.lookupThreadTask(context.Background(), thread.ID, id, title)
-		},
-		UpdatePriorTask: func(task protocol.BackgroundTask, ev protocol.StreamEvent) {
-			c.updatePriorTask(context.Background(), thread.ID, task, ev)
-		},
-	})
+	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
 	if err != nil {
 		if ctx.Err() != nil {
 			c.failLaunch(l, "", nil)
@@ -1186,7 +1193,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		go c.autoTitleAsync(thread, execTarget, turnReq, active, input.Message)
 	}
 
-	c.finishTurn(l.m, thread, turnRecord, execTarget, effectiveCwd, turnReq)
+	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
 
 // SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
@@ -1296,7 +1303,10 @@ func (c *Coordinator) waitTurnSettled(ctx context.Context, threadID string, max 
 }
 
 func (c *Coordinator) finishTurn(
+	turnCtx context.Context,
 	m *managedTurn,
+	runner harness.Runner,
+	makeCallbacks func(suppressMissingSessionErr bool) harness.Callbacks,
 	thread protocol.Thread,
 	turnRecord protocol.TurnRecord,
 	execTarget target.ExecutionTarget,
@@ -1322,9 +1332,6 @@ func (c *Coordinator) finishTurn(
 	}()
 
 	outcome, waitErr := c.harnessTurn(m).Wait()
-	if thread.IsCaptain {
-		c.absorbBotFiles(thread, execTarget)
-	}
 	if outcome == nil {
 		outcome = &harness.TurnOutcome{}
 		if waitErr != nil {
@@ -1334,6 +1341,56 @@ func (c *Coordinator) finishTurn(
 	}
 
 	ctx := context.Background()
+
+	// Self-heal stale native provider sessions (e.g. after a cloud container recreate, snapshot
+	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
+	// retry once in a fresh session with a concise prior-conversation summary.
+	if strings.TrimSpace(turnReq.ProviderSessionID) != "" &&
+		!outcome.Cancelled &&
+		isMissingProviderSessionError(outcome.ErrorMessage) {
+		log.Printf("turn %s (thread %s): provider session %q not found on runtime; clearing stale session ID",
+			turnRecord.ID, thread.ID, turnReq.ProviderSessionID)
+		_ = c.store.UpdateThreadSessionID(ctx, thread.ID, "", true)
+		thread.HarnessSessionID = ""
+		thread.ResumeSessionAt = ""
+
+		if runner != nil && makeCallbacks != nil && turnCtx.Err() == nil && !m.normalizer.HasVisibleOutput() {
+			retryReq := turnReq
+			retryReq.ProviderSessionID = ""
+			retryReq.ResumeSessionAt = ""
+			retryReq.ForkSession = false
+			if !strings.Contains(retryReq.SystemInstructions, "## Prior Conversation") {
+				if hist := strings.TrimSpace(c.buildHistorySummary(ctx, thread.ID)); hist != "" {
+					retryReq.SystemInstructions = strings.TrimSpace(
+						retryReq.SystemInstructions + "\n\n## Prior Conversation (continued in a new session)\n" + hist,
+					)
+				}
+			}
+			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
+				c.mu.Lock()
+				m.active = retryActive
+				c.mu.Unlock()
+				if turnCtx.Err() != nil {
+					_ = retryActive.Cancel(context.Background())
+				}
+				turnReq = retryReq
+				outcome, waitErr = retryActive.Wait()
+				if outcome == nil {
+					outcome = &harness.TurnOutcome{}
+					if waitErr != nil {
+						outcome.ErrorCode = "wait_error"
+						outcome.ErrorMessage = waitErr.Error()
+					}
+				}
+			} else {
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+			}
+		}
+	}
+
+	if thread.IsCaptain {
+		c.absorbBotFiles(thread, execTarget)
+	}
 	if outcome.SessionID != "" {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
 	}
