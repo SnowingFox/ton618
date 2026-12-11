@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Cable, Search, Terminal } from "lucide-react"
+import { Cable } from "lucide-react"
 import { cn } from "../../lib/utils"
 import { useKeysAtMount } from "../../lib/use-presence"
 import { CollapsibleStep } from "./collapsible-step"
@@ -227,22 +227,6 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
         : <DefaultStepRow step={step} />
 
   const hasDetailParts = throttled.detailParts.length > 0
-  const groupIcon =
-    group.counts.commands > 0 &&
-    group.counts.files === 0 &&
-    group.counts.directories === 0 &&
-    group.counts.searches === 0 &&
-    group.counts.mcpTools === 0 ? (
-      <Terminal className="size-3 text-emerald-600/80 dark:text-emerald-400/80" />
-    ) : group.counts.mcpTools > 0 &&
-      group.counts.files === 0 &&
-      group.counts.directories === 0 &&
-      group.counts.searches === 0 &&
-      group.counts.commands === 0 ? (
-      <Cable className="size-3 text-amber-600/80 dark:text-amber-400/80" />
-    ) : (
-      <Search className="size-3 text-sky-600/80 dark:text-sky-400/80" />
-    )
 
   return (
     <div
@@ -267,11 +251,9 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
                 />
               ) : undefined
             }
-            icon={groupIcon}
             loading={group.isStreaming || live}
             shimmerDetails={false}
             tone="tertiary"
-            triggerClassName="text-[12.5px]"
             open={expanded}
             onOpenChange={setOpen}
           >

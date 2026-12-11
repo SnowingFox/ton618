@@ -1,15 +1,5 @@
 import * as React from "react";
-import {
-  ArrowRight,
-  Cable,
-  FileText,
-  FolderOpen,
-  Globe,
-  List,
-  Search,
-  Square,
-  Wrench,
-} from "lucide-react";
+import { ArrowRight, List, Square } from "lucide-react";
 import {
   useShellStore,
   useThreadStreamStore,
@@ -472,44 +462,17 @@ export function CompactToolStepRow({
   const launchOnly =
     isSubagentToolCall(block) && (isAsyncAgentLaunchCall(block) || isLaunchMetadata(block.output));
   const outputText = block.error || (launchOnly ? "" : stringifyToolOutput(block.output));
-  const lowerTool = block.toolName.toLowerCase();
-  const toolIcon =
-    block.category === "read" ? (
-      lowerTool === "ls" ||
-      lowerTool === "list_dir" ||
-      lowerTool === "list_directory" ||
-      lowerTool === "glob" ? (
-        <FolderOpen className="size-3 text-sky-600/80 dark:text-sky-400/80" />
-      ) : (
-        <FileText className="size-3 text-sky-600/80 dark:text-sky-400/80" />
-      )
-    ) : block.category === "search" ? (
-      <Search className="size-3 text-violet-600/80 dark:text-violet-400/80" />
-    ) : block.category === "web" ? (
-      <Globe className="size-3 text-teal-600/80 dark:text-teal-400/80" />
-    ) : block.category === "mcp" ? (
-      <Cable className="size-3 text-amber-600/80 dark:text-amber-400/80" />
-    ) : (
-      <Wrench className="size-3 text-muted-foreground-3" />
-    );
 
   return (
     <CollapsibleStep
       action={action}
-      details={
-        detail ? (
-          <span className="font-mono text-[12px] text-muted-foreground-2/90">
-            {detail}
-          </span>
-        ) : undefined
-      }
-      icon={toolIcon}
+      details={detail}
       loading={isRunning}
       tone="tertiary"
       trailing={
         isError ? (
-          <span className="inline-flex items-center gap-1 text-[11px] text-destructive">
-            <span className="size-1.5 rounded-full bg-destructive" />
+          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground-2">
+            <span className="size-1.5 rounded-full bg-destructive/80" />
             <span>{block.status}</span>
           </span>
         ) : undefined

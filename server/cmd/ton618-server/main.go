@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -368,10 +371,15 @@ func main() {
 	}
 
 	// W1: machine providers. Docker runs on the pool nodes (embedded node by default); the
-	// controller (W2) takes machineProviders.
+	// controller (W2) takes machineProviders. Always scope by database identity so co-located
+	// dev/test servers sharing one Docker daemon never orphan-destroy another server's machines.
 	machineProviders := machines.NewRegistry()
 	if cfg.Machines.Enabled {
-		machineProviders.Register(dockerprovider.New(nodeHub, cfg.Machines))
+		machineProviders.Register(dockerprovider.New(
+			nodeHub,
+			cfg.Machines,
+			dockerprovider.WithScope(dockerProviderScope(cfg)),
+		))
 	}
 	// W10: Cloudflare Containers provider, only when TON618_CF_WORKER_URL and TON618_CF_TOKEN are set.
 	if err := cloudflare.RegisterIfEnabled(machineProviders, cfg); err != nil {
@@ -812,4 +820,21 @@ func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
 		return nil
 	}
 	return b
+}
+
+// dockerProviderScope derives a deterministic per-database Docker label scope so co-located
+// dev/test servers sharing one Docker daemon never see or orphan-destroy each other's machines.
+func dockerProviderScope(cfg config.Config) string {
+	if explicit := strings.TrimSpace(os.Getenv("TON618_DOCKER_SCOPE")); explicit != "" {
+		return explicit
+	}
+	key := strings.TrimSpace(cfg.DatabaseURL)
+	if u, err := url.Parse(key); err == nil && u.Host != "" {
+		// Normalize away credentials and query params so host + db name uniquely identify the DB.
+		key = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.Path
+	} else if key == "" {
+		key = strings.TrimSpace(cfg.BlobDir)
+	}
+	sum := sha256.Sum256([]byte(key))
+	return "srv-" + hex.EncodeToString(sum[:6])
 }
