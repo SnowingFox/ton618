@@ -345,6 +345,10 @@ func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}
@@ -392,6 +396,10 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}
@@ -439,6 +447,10 @@ func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}
@@ -469,6 +481,10 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}
@@ -506,6 +522,10 @@ func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}

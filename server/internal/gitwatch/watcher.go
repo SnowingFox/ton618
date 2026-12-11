@@ -114,6 +114,7 @@ type Watcher struct {
 	now    func() time.Time
 	logger *log.Logger
 
+	asleep      func(ctx context.Context, targetID string) bool
 	mu          sync.Mutex
 	watches     map[watchKey]*watch
 	lastRefresh time.Time
@@ -126,6 +127,14 @@ type Watcher struct {
 }
 
 // New builds a Watcher. turns may be nil.
+// SetAsleepChecker installs a check that skips targets belonging to sleeping cloud machines,
+// so polling never touches (or wakes) a machine that is not awake.
+func (w *Watcher) SetAsleepChecker(fn func(ctx context.Context, targetID string) bool) {
+	w.mu.Lock()
+	w.asleep = fn
+	w.mu.Unlock()
+}
+
 func New(cfg Config, store Store, nodes Nodes, bc Broadcaster, turns TurnActivity) *Watcher {
 	cfg.defaults()
 	logger := cfg.Logger
@@ -360,6 +369,12 @@ func (w *Watcher) pollTarget(ctx context.Context, targetID string, list []*watch
 	tgtCfg, err := w.store.GetTarget(ctx, targetID)
 	if err != nil {
 		return
+	}
+	w.mu.Lock()
+	asleep := w.asleep
+	w.mu.Unlock()
+	if tgtCfg.MachineID != "" && asleep != nil && asleep(ctx, tgtCfg.ID) {
+		return // sleeping cloud machine: nothing to poll, and polling must not wake it
 	}
 	rt, ok := w.nodes.GetNode(tgtCfg.NodeID)
 	if !ok {
