@@ -227,6 +227,27 @@ ton targets list && ton models && ton usage --range 7d
 
 Use `--ai` for plain, non-interactive output and `--json` for structured output. See [apps/cli/README.md](apps/cli/README.md) for the full reference.
 
+### Tracking work with `ton issues`
+
+ton618 includes a native issue tracker (separate from GitHub Issues) for organizing work across projects, bots, and threads. Issues accept their short code (e.g. `TON-12`), full UUID, or unique ID prefix, and `--project` / `--captain` default from the thread environment when omitted.
+
+```bash
+# Create an issue and a sub-issue under it
+ton issues create --title "Add OAuth PKCE" --priority high --labels auth,backend
+ton issues create --title "Write token tests" --parent TON-12
+
+# List, inspect, and comment
+ton issues list --status open --root      # top-level open issues (or --parent TON-12 for sub-issues)
+ton issues show TON-12                    # details, sub-issues, links, and comments
+ton issues comment TON-12 "Auth flow verified on staging"
+
+# Link a thread or pull request
+ton issues link TON-12 --thread me        # or pass a thread code / UUID prefix
+ton issues link TON-12 --pr https://github.com/org/repo/pull/42  # or --repo org/repo --pr-number 42
+```
+
+To pull existing issues from a project's GitHub repository, use `ton issues import-github --project <id>` (with optional `--state open|closed|all` and `--numbers 14,15` filters).
+
 ## Roadmap
 
 ton618 is under active development. The items below are **planned or in progress**. They are not in `main` yet.
