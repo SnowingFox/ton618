@@ -8,11 +8,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/machineexec"
 	"github.com/SnowingFox/ton618/server/internal/machines"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
-	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // NodeTokenIssuer mints the node token a build machine's daemon registers with
@@ -33,8 +32,8 @@ type ProviderBuildRunner struct {
 	Tokens      NodeTokenIssuer // nil: no token (servers without node auth)
 	WorkspaceID string
 	BaseImage   string
-	// ServerWS is the /ws/nodes URL the build machine's daemon dials (cfg.Machines.ServerWSURL
-	// or derived from the public URL).
+	// ServerWS is the /ws/nodes URL the build machine's daemon dials (MachineServerWS: the
+	// machine listener, never the main one).
 	ServerWS string
 	// NodeWait bounds waiting for the daemon to connect (default 3m).
 	NodeWait time.Duration
@@ -198,19 +197,10 @@ func scrubAndVerify(ctx context.Context, tgt target.ExecutionTarget, log func(st
 	return nil
 }
 
-// MachineServerWS is the /ws/nodes URL a daemon inside a local docker machine dials:
-// configured (TON618_MACHINE_SERVER_WS) wins; otherwise the server base URL with loopback
-// rewritten to host.docker.internal and http(s) → ws(s).
-func MachineServerWS(configured, serverBaseURL string) string {
-	if c := strings.TrimSpace(configured); c != "" {
-		return c
-	}
-	base := strings.TrimRight(turn.ResolveWorkspaceAPIURL(serverBaseURL, protocol.TargetKindDocker), "/")
-	switch {
-	case strings.HasPrefix(base, "https://"):
-		base = "wss://" + strings.TrimPrefix(base, "https://")
-	case strings.HasPrefix(base, "http://"):
-		base = "ws://" + strings.TrimPrefix(base, "http://")
-	}
-	return base + "/ws/nodes"
+// MachineServerWS is the /ws/nodes URL a daemon inside a machine dials: TON618_MACHINE_SERVER_WS
+// when set, else TON618_PUBLIC_URL, else the machine listener (TON618_MACHINE_ADDR) as
+// host.docker.internal. It never points at the main listener: machines are untrusted and must
+// not learn the port where loopback callers are the local owner. See config.Config.MachineWSURL.
+func MachineServerWS(cfg config.Config) string {
+	return cfg.MachineWSURL()
 }

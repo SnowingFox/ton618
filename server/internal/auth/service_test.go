@@ -299,10 +299,17 @@ func TestTurnTokens(t *testing.T) {
 	}
 }
 
+// req is a request from remote with Host 127.0.0.1:8618 (what the browser, the desktop app and
+// the CLI send); headers["Host"] overrides it.
 func req(remote string, headers map[string]string) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/api/threads", nil)
 	r.RemoteAddr = remote
+	r.Host = "127.0.0.1:8618"
 	for k, v := range headers {
+		if strings.EqualFold(k, "Host") {
+			r.Host = v
+			continue
+		}
 		r.Header.Set(k, v)
 	}
 	return r
@@ -398,6 +405,7 @@ func TestNodeAuthenticator(t *testing.T) {
 	upgrade := func(remote, bearer string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/ws/nodes", nil)
 		r.RemoteAddr = remote
+		r.Host = "127.0.0.1:8618"
 		if bearer != "" {
 			r.Header.Set("Authorization", "Bearer "+bearer)
 		}
@@ -568,5 +576,137 @@ func TestPostgresRepo(t *testing.T) {
 	}
 	if _, err := svc.NodeAuthenticator()(r, node.RegisterPayload{NodeID: nodeID, Generation: 7}); err == nil {
 		t.Fatal("revoked node token accepted")
+	}
+}
+
+// Docker Desktop and Colima deliver container traffic for host.docker.internal from a loopback
+// peer: the Host header tells a local caller from a container on the main listener.
+func TestLocalOwnerNeedsLocalHost(t *testing.T) {
+	svc, _, _, _ := newService(t, "local")
+	for _, tc := range []struct {
+		host string
+		want auth.PrincipalKind
+	}{
+		{"127.0.0.1:8618", auth.PrincipalLocalOwner},
+		{"localhost:5178", auth.PrincipalLocalOwner}, // Vite dev server (changeOrigin off)
+		{"LOCALHOST", auth.PrincipalLocalOwner},
+		{"[::1]:8618", auth.PrincipalLocalOwner},
+		{"app.localhost:8618", auth.PrincipalLocalOwner},
+		{"0.0.0.0:8618", auth.PrincipalLocalOwner},
+		{"host.docker.internal:8618", auth.PrincipalAnonymous},
+		{"HOST.DOCKER.INTERNAL", auth.PrincipalAnonymous},
+		{"gateway.docker.internal:8618", auth.PrincipalAnonymous},
+		{"192.168.5.2:8618", auth.PrincipalAnonymous}, // Colima VM gateway IP
+		{"172.17.0.1:8618", auth.PrincipalAnonymous},  // docker bridge gateway
+		{"ton618.example.com", auth.PrincipalAnonymous},
+		{"", auth.PrincipalAnonymous},
+	} {
+		if p, _ := svc.Resolve(req("127.0.0.1:5000", map[string]string{"Host": tc.host})); p.Kind != tc.want {
+			t.Fatalf("Host %q: got %s want %s", tc.host, p.Kind, tc.want)
+		}
+	}
+	// A configured trusted network is explicit: its peers need no particular Host.
+	trusted := auth.NewService(newMemStore(), nil, config.Config{AuthMode: "local", AuthTrustedNetworks: "172.17.0.0/16"}, auth.Options{})
+	if p, _ := trusted.Resolve(req("172.17.0.1:9", map[string]string{"Host": "ton618.lan:8618"})); p.Kind != auth.PrincipalLocalOwner {
+		t.Fatalf("trusted network with LAN host: %s", p.Kind)
+	}
+}
+
+// The machine listener never grants the local owner: every caller needs a token.
+func TestUntrustedListenerResolve(t *testing.T) {
+	svc, _, _, _ := newService(t, "local")
+	ctx := context.Background()
+	onMachine := func(r *http.Request) *http.Request { return r.WithContext(auth.WithUntrustedListener(r.Context())) }
+
+	if auth.OnUntrustedListener(req("127.0.0.1:1", nil)) {
+		t.Fatal("main listener flagged untrusted")
+	}
+	var seen bool
+	auth.UntrustedListener(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = auth.OnUntrustedListener(r) })).
+		ServeHTTP(httptest.NewRecorder(), req("127.0.0.1:1", nil))
+	if !seen {
+		t.Fatal("UntrustedListener middleware did not flag the request")
+	}
+
+	// Tokenless loopback with a perfectly local Host: anonymous on the machine listener.
+	for _, host := range []string{"127.0.0.1:8628", "localhost:8628", "host.docker.internal:8628"} {
+		r := onMachine(req("127.0.0.1:5000", map[string]string{"Host": host}))
+		if svc.TrustedPeer(r) {
+			t.Fatalf("machine listener trusted peer with Host %s", host)
+		}
+		if p, err := svc.Resolve(r); err != nil || p.Kind != auth.PrincipalAnonymous {
+			t.Fatalf("machine listener tokenless %s: %+v %v", host, p, err)
+		}
+	}
+	// Trusted networks don't apply there either.
+	trusted := auth.NewService(newMemStore(), nil, config.Config{AuthMode: "local", AuthTrustedNetworks: "172.17.0.0/16"}, auth.Options{})
+	if p, _ := trusted.Resolve(onMachine(req("172.17.0.1:9", nil))); p.Kind != auth.PrincipalAnonymous {
+		t.Fatalf("trusted network on machine listener: %s", p.Kind)
+	}
+
+	// Tokens work: API key, turn token, node token.
+	key, err := svc.CreateAPIKey(ctx, owner, auth.CreateAPIKeyInput{Name: "m", Scopes: []auth.Scope{auth.ScopeRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnTok, err := svc.IssueTurnToken(ctx, "default", "th", "tu", "official", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeTok, err := svc.IssueNodeToken(ctx, "default", "machine-m1", "machine", "m1", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tok, want := range map[string]auth.PrincipalKind{key.Secret: auth.PrincipalUser, turnTok: auth.PrincipalTurn, nodeTok: auth.PrincipalNode} {
+		p, err := svc.Resolve(onMachine(req("127.0.0.1:5000", map[string]string{"Authorization": "Bearer " + tok})))
+		if err != nil || p.Kind != want {
+			t.Fatalf("machine listener %s: %+v %v", auth.DisplayPrefix(tok), p, err)
+		}
+	}
+	// A bad token is still an error there.
+	if _, err := svc.Resolve(onMachine(req("127.0.0.1:5000", map[string]string{"Authorization": "Bearer ton_sk_nope"}))); err == nil {
+		t.Fatal("bad token resolved on the machine listener")
+	}
+}
+
+// Tokenless daemons: only the desktop app's daemon on the main listener (loopback peer, local
+// Host). Containers dialing host.docker.internal and anything on the machine listener need a
+// node token.
+func TestNodeAuthenticatorUntrusted(t *testing.T) {
+	store := newMemStore()
+	svc := auth.NewService(store, nil, config.Config{AuthMode: "local"}, auth.Options{})
+	authn := svc.NodeAuthenticator()
+	upgrade := func(host, bearer string, machineListener bool) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/ws/nodes", nil)
+		r.RemoteAddr = "127.0.0.1:40000"
+		r.Host = host
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if machineListener {
+			r = r.WithContext(auth.WithUntrustedListener(r.Context()))
+		}
+		return r
+	}
+	if id, err := authn(upgrade("127.0.0.1:8618", "", false), node.RegisterPayload{NodeID: "laptop"}); err != nil || id.Kind != "daemon" {
+		t.Fatalf("desktop daemon: %+v %v", id, err)
+	}
+	if _, err := authn(upgrade("host.docker.internal:8618", "", false), node.RegisterPayload{NodeID: "sneaky"}); err == nil {
+		t.Fatal("tokenless daemon via host.docker.internal accepted")
+	}
+	if _, err := authn(upgrade("192.168.5.2:8618", "", false), node.RegisterPayload{NodeID: "sneaky"}); err == nil {
+		t.Fatal("tokenless daemon via the VM gateway IP accepted")
+	}
+	for _, host := range []string{"127.0.0.1:8628", "host.docker.internal:8628"} {
+		if _, err := authn(upgrade(host, "", true), node.RegisterPayload{NodeID: "laptop"}); err == nil {
+			t.Fatalf("tokenless daemon on the machine listener (Host %s) accepted", host)
+		}
+	}
+	tok, err := svc.IssueNodeToken(context.Background(), "default", "machine-m9", "machine", "m9", 2, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := authn(upgrade("host.docker.internal:8628", tok, true), node.RegisterPayload{NodeID: "machine-m9", Kind: "machine", MachineID: "m9", Generation: 2}); err != nil || id.NodeID != "machine-m9" || id.Kind != "machine" {
+		t.Fatalf("machine token on the machine listener: %+v %v", id, err)
 	}
 }

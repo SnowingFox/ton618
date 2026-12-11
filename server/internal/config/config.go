@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -46,7 +47,16 @@ type Config struct {
 	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
 	// bridge network the host's browser arrives from). Empty = loopback only.
 	AuthTrustedNetworks string
+	// MachineAddr (TON618_MACHINE_ADDR) is the listen address of the machine-facing listener:
+	// /ws/nodes, /gateway/* and /api/* with no local-owner shortcut (every request needs a
+	// token). Default: TON618_ADDR's host with port+10 (127.0.0.1:8628); "off" disables it
+	// (empty here). See docs/machines/PLAN.md "Machine listener".
+	MachineAddr string
 }
+
+// MachineAddrPortOffset is the default distance between the main and the machine listener
+// ports (8618 → 8628).
+const MachineAddrPortOffset = 10
 
 // R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
 type R2Config struct {
@@ -65,7 +75,7 @@ type MachinesConfig struct {
 	Image              string  // TON618_MACHINE_IMAGE: base image (default ton618/machine:latest)
 	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: clamp docker --cpus (default: half of host docker CPUs)
 	MaxLocalMemoryMB   int     // TON618_MACHINE_MAX_MEMORY_MB: clamp docker --memory (default 1536)
-	ServerWSURL        string  // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default from PublicURL, loopback → host.docker.internal)
+	ServerWSURL        string  // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener as host.docker.internal)
 	DaemonBinary       string  // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
 	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
 	WindDown           string  // TON618_MACHINE_WIND_DOWN (default 2m)
@@ -155,7 +165,76 @@ func Load() Config {
 	}
 	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
 	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
+	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
 	return cfg
+}
+
+// ResolveMachineAddr returns the machine listener address: raw (TON618_MACHINE_ADDR) when set,
+// "" when raw disables it (off, none, false, 0, disabled), else mainAddr's host with the port
+// moved up by MachineAddrPortOffset.
+func ResolveMachineAddr(raw, mainAddr string) string {
+	raw = strings.TrimSpace(raw)
+	switch strings.ToLower(raw) {
+	case "off", "none", "false", "0", "disabled", "no":
+		return ""
+	case "":
+	default:
+		return raw
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(mainAddr))
+	if err != nil {
+		host, port = "127.0.0.1", "8618"
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n <= 0 || n+MachineAddrPortOffset > 65535 {
+		n = 8618
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n+MachineAddrPortOffset))
+}
+
+// containerHostAlias is the name docker machines use for the host (docker run --add-host
+// host.docker.internal:host-gateway; built in on Docker Desktop and Colima).
+const containerHostAlias = "host.docker.internal"
+
+// MachineBaseURL is the http(s) base URL machines use to reach this server (daemon, `ton`
+// CLI, model gateway): TON618_PUBLIC_URL when set (remote and Cloudflare machines), else the
+// machine listener (TON618_MACHINE_ADDR) with loopback and wildcard hosts as
+// host.docker.internal, since local machines are docker containers. With the machine listener
+// off it falls back to the main listener (tokens still work there; tokenless calls from
+// containers are refused).
+func (c Config) MachineBaseURL() string {
+	if pub := strings.TrimRight(strings.TrimSpace(c.PublicURL), "/"); pub != "" {
+		return pub
+	}
+	addr := strings.TrimSpace(c.MachineAddr)
+	if addr == "" {
+		addr = strings.TrimSpace(c.Addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, port, _ = net.SplitHostPort(DefaultAddr)
+	}
+	h := strings.ToLower(strings.Trim(host, "[]"))
+	if ip := net.ParseIP(h); h == "" || h == "localhost" || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified())) {
+		host = containerHostAlias
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// MachineWSURL is the /ws/nodes URL a daemon inside a machine dials: TON618_MACHINE_SERVER_WS
+// when set, else MachineBaseURL with http(s) → ws(s).
+func (c Config) MachineWSURL() string {
+	if v := strings.TrimSpace(c.Machines.ServerWSURL); v != "" {
+		return v
+	}
+	base := c.MachineBaseURL()
+	switch {
+	case strings.HasPrefix(base, "https://"):
+		base = "wss://" + strings.TrimPrefix(base, "https://")
+	case strings.HasPrefix(base, "http://"):
+		base = "ws://" + strings.TrimPrefix(base, "http://")
+	}
+	return base + "/ws/nodes"
 }
 
 // DefaultOfficialUpstreamURL is the official gateway upstream when neither

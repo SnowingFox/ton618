@@ -71,7 +71,7 @@ any → error (reconciler retries / surfaces) ; any → deleting → deleted
 | `internal/node` | `NodeHub.SetAuthenticator(NodeAuthenticator)`, `SetFrameHandler(NodeFrameHandler)`, `Identity(nodeID)`, `Disconnect(nodeID)`. `RegisterPayload` gains `Token`, `Kind`, `MachineID`, `Generation`, `Version`. New frames: `node.metrics`, `node.event`, `node.credential`/`.result`, `node.read_file_abs`/`.result`. Payloads: `MetricsPayload`, `NodeEventPayload`, `CredentialRequestPayload`, `CredentialResultPayload`. |
 | `internal/turn` | `Coordinator.SetMachineGate(machines.Gate)`, `SetTurnTokenIssuer(TurnTokenIssuer)`, `SetTurnTracer(TurnTracer)`, `MachineGatewayURL`, `MachineServerURL`. For targets with `MachineID`, node resolution is deferred until `EnsureReady` returns. `resolveNode` no longer falls back to the default node for a non-empty id. |
 | `internal/protocol` | `RouteKindOfficial = "official"`, `ExecutionTarget.MachineID` (derived from `machines.target_id`). StreamEvent type `machine_status` uses `Status` (stage) and `Message`. |
-| `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`. |
+| `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`, `MachineAddr` + `MachineBaseURL()`/`MachineWSURL()` (W11, see "Machine listener"). |
 
 Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
 
@@ -205,6 +205,51 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and non-repo files under `/workspace/scratch` (≤ 2 MB each). The whole checkpoint is capped at 512 MB; over a limit, capture fails with a clear error.
 - Skipped when `content_hash` (the manifest without timestamps, machine id or generation) equals the latest committed checkpoint's: the latest is returned and no row is written.
 - Restore streams the reverse tar into `restore.sh` on a fresh instance after clone/prebuild. It first prepares everything without touching existing checkouts (clone missing repos, fetch bundles into temporary refs, check both patches apply on a throwaway index). Only then does it stash stray local changes, check out the branch at the captured HEAD, apply the staged patch to index and worktree and the unstaged patch to the worktree, and write the files. A failed restore leaves the workspace untouched and records `checkpoint.restore_failed`.
+
+## Machine listener (W11)
+
+Cloud machines are untrusted: code on them runs whatever an agent decides. They hold only their node token (`ton_nt_`) and per-turn tokens (`ton_tt_`). They never get the local owner.
+
+**The problem.** In `TON618_AUTH_MODE=local` a tokenless loopback caller is the local owner. Docker Desktop and Colima deliver container traffic for `host.docker.internal:<port>` to the host from `127.0.0.1`. Without these rules, any container could call `/api` as the owner: mint API keys, top up billing, read every thread.
+
+**Two listeners, one router.**
+
+| Listener | Config | Serves | Tokenless callers |
+|---|---|---|---|
+| Main | `TON618_ADDR` (127.0.0.1:8618) | everything | local owner only when the peer is loopback **and** the `Host` header is local (`localhost`, `*.localhost`, a loopback IP, `0.0.0.0`), or the peer is in `TON618_AUTH_TRUSTED_NETWORKS` |
+| Machine | `TON618_MACHINE_ADDR` (default: main host, port + 10 → 127.0.0.1:8628; `off` disables) | only `/ws/nodes`, `/gateway/*` and `/api/*` (no SPA, no `/ws/threads`, `/ws/events` or device pairing; non-canonical paths 404) | never: `auth.UntrustedListener` marks the request, so `Service.Resolve`/`TrustedPeer` return anonymous (401) and `NodeAuthenticator` refuses tokenless daemons. The `/gateway/v1` relay additionally needs a routed turn token or a `gateway`-scope key. |
+
+- The machine listener is bound at boot, before any URL is handed out. If its port is taken, the server logs a warning and machines use the main listener (tokens still work there; tokenless container calls are refused by the Host check).
+- `/ws/threads/{id}` and `/ws/events` now authenticate like `/api`:
+  - the token comes from `Authorization` or `?token=`; `packages/core` `ThreadWSClient`/`WorkspaceWSClient` take `getAuthToken`;
+  - API keys need `read` or `threads`; keys without `threads` get a view-only socket;
+  - turn tokens are accepted; node tokens are refused.
+- Docker targets and machine turns export a turn token as `TON618_TOKEN` for the `ton` CLI even when the model route needs none. That token has no route (`RouteID ""`), so it opens no gateway.
+
+**URLs handed to machines.** Never the main listener. Use these helpers:
+
+- `cfg.MachineBaseURL()`: `TON618_PUBLIC_URL` if set, else the machine listener with loopback and wildcard hosts rewritten to `host.docker.internal`.
+- `cfg.MachineWSURL()`: `TON618_MACHINE_SERVER_WS` if set, else `MachineBaseURL` as `ws(s)://…/ws/nodes`.
+- `envs.MachineServerWS(cfg)` is the same as `cfg.MachineWSURL()`.
+- `coordinator.SetMachineServerURL(cfg.MachineBaseURL())` is wired in main.go. Machine turns then take their gateway base (`MachineGatewayURL`) and `TON618_API_URL` from it, unless the target's `Env["TON618_API_URL"]` overrides.
+
+**W2 (controller) must:**
+
+- set the daemon env `TON618_SERVER_WS = cfg.MachineWSURL()`;
+- set the machine target's `Env["TON618_API_URL"] = cfg.MachineBaseURL()`;
+- never derive either from `TON618_ADDR` or `api.ServerBaseURL`.
+
+**Remote deployments.** With `TON618_PUBLIC_URL` set (Cloudflare machines, a VPS), machines use the public URL, normally a reverse proxy or tunnel to the main listener.
+
+- Public callers then arrive with the public `Host`, so they are not the local owner even when the proxy connects from loopback.
+- Non-loopback peers are anonymous unless they are in `TON618_AUTH_TRUSTED_NETWORKS`, as before.
+- Don't put a container bridge in `TON618_AUTH_TRUSTED_NETWORKS` on a host that runs machines.
+
+**Residual risk.** The `Host` check is a heuristic. A container that guesses the main port and sends `Host: 127.0.0.1` still arrives from `127.0.0.1` on Colima/Docker Desktop and passes. Machines are never told the main port, and an agent following its env uses the machine listener, which ignores `Host`. Closing this completely needs a network boundary, such as:
+
+- the main listener off loopback inside the VM;
+- a per-boot local owner secret for the browser, desktop app and CLI;
+- or machines on a host other than the server.
 
 ## Testing rules (all workstreams)
 
