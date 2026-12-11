@@ -91,6 +91,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		subStartedTools:   make(map[string]bool),
 		subToolMeta:       make(map[string]*claudeToolMeta),
 		subToolOwner:      make(map[string]string),
+		sentMessageCalls:  make(map[string]bool),
 		seenForeignTasks:  make(map[string]string),
 		taskUsageEmitAt:   make(map[string]time.Time),
 		pendingSteers:     make(map[string]*claudePendingSteer),
@@ -287,6 +288,10 @@ type claudeActiveTurn struct {
 	// subToolOwner maps a tool_use id made inside a subagent to the owning task id, so Claude's
 	// system task frames for those nested calls never become top-level task rows.
 	subToolOwner map[string]string
+	// sentMessageCalls marks SendMessage calls already recorded on their subagent;
+	// pendingSentMessages holds ones whose subagent has not started in this turn yet.
+	sentMessageCalls    map[string]bool
+	pendingSentMessages []pendingSentMessage
 	// seenForeignTasks records task ids from earlier turns already updated by a notification
 	// in this turn (id → applied status) so duplicate notifications stay idempotent.
 	seenForeignTasks map[string]string
@@ -579,7 +584,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentStreamEvent(taskID, env.Event)
 				return
 			}
@@ -593,7 +598,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentAssistantMessage(taskID, env.Message)
 				return
 			}
@@ -611,7 +616,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentUserMessage(taskID, env.Message, env.ToolUseResult)
 				return
 			}

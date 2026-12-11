@@ -3,9 +3,12 @@ import {
   DEFAULT_THREAD_WORKSPACE,
   closeWorkspaceTabState,
   extractFileLineChanges,
+  isSameTab,
+  openBrowserTabState,
   openChangesTabState,
   openFileTabState,
   openFilesTabState,
+  reconcileBrowserTabsState,
 } from "./workspace-tabs";
 
 describe("workspace-tabs state transitions", () => {
@@ -77,5 +80,35 @@ describe("workspace-tabs state transitions", () => {
     expect(map.get(3)).toBe("add");
     expect(map.get(4)).toBeUndefined();
     expect(map.get(5)).toBe("add");
+  });
+});
+
+describe("workspace-tabs browser tabs", () => {
+  test("opening, re-selecting and closing a browser tab", () => {
+    let state = openBrowserTabState(DEFAULT_THREAD_WORKSPACE, "t1");
+    expect(state.activeTab).toEqual({ kind: "browser", tabId: "t1" });
+    expect(openBrowserTabState(state, "t1")).toBe(state);
+    expect(openBrowserTabState(state, "")).toBe(state);
+    expect(isSameTab(state.activeTab, { kind: "browser", tabId: "t1" })).toBe(true);
+    expect(isSameTab(state.activeTab, { kind: "browser", tabId: "t2" })).toBe(false);
+
+    // Closing another browser tab keeps the selection; closing the active one returns to the thread.
+    expect(closeWorkspaceTabState(state, { kind: "browser", tabId: "t2" })).toBe(state);
+    state = closeWorkspaceTabState(state, { kind: "browser", tabId: "t1" });
+    expect(state.activeTab).toEqual({ kind: "thread" });
+  });
+
+  test("a tab closed elsewhere moves the selection to the newest remaining tab", () => {
+    const onT2 = openBrowserTabState(DEFAULT_THREAD_WORKSPACE, "t2");
+    expect(reconcileBrowserTabsState(onT2, ["t1", "t2"])).toBe(onT2);
+    expect(reconcileBrowserTabsState(onT2, ["t1", "t3"]).activeTab).toEqual({
+      kind: "browser",
+      tabId: "t3",
+    });
+    expect(reconcileBrowserTabsState(onT2, []).activeTab).toEqual({ kind: "thread" });
+    // Non-browser selections are untouched.
+    expect(reconcileBrowserTabsState(DEFAULT_THREAD_WORKSPACE, [])).toBe(
+      DEFAULT_THREAD_WORKSPACE,
+    );
   });
 });

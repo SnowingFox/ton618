@@ -84,6 +84,13 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 					return
 				}
 			}
+		} else if usage, err := s.coordinator.GetPeerContextUsage(ctx, threadID); err == nil && usage != nil {
+			if usage.Model == "" {
+				usage.Model = thread.ModelKey
+			}
+			s.setCachedThreadContext(threadID, *usage)
+			writeJSON(w, http.StatusOK, usage)
+			return
 		}
 
 		if strings.TrimSpace(thread.HarnessSessionID) != "" {

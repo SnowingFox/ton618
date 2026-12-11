@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -16,11 +17,40 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			ok = false
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"ok":      ok,
 		"status":  status,
 		"version": ServerVersion,
+		"pid":     os.Getpid(),
 		"time":    time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if s.healthMetaFn != nil {
+		for k, v := range s.healthMetaFn() {
+			payload[k] = v
+		}
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.AuthMode != "" && s.cfg.AuthMode != "local" {
+		writeError(w, http.StatusForbidden, "forbidden", "hot reload endpoint is only enabled in local mode")
+		return
+	}
+	if s.reloadFn == nil {
+		writeError(w, http.StatusNotImplemented, "reload_unavailable", "hot reload is not configured for this server instance")
+		return
+	}
+	res, err := s.reloadFn(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "reload_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"oldPid":        res.OldPID,
+		"newPid":        res.NewPID,
+		"drainingTurns": res.DrainingTurns,
 	})
 }
 

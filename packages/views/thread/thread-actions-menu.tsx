@@ -251,7 +251,7 @@ export function ThreadTopBarActions({
             {!thread.isCaptain && (
               <DropdownMenuItem onClick={onPromoteToCaptain}>
                 <Crown className="size-3.5" />
-                <span>Promote to Captain</span>
+                <span>Promote to Bot</span>
               </DropdownMenuItem>
             )}
 

@@ -52,6 +52,15 @@ import {
 const NO_PROJECT = "__none__";
 const DESCRIPTION_MAX = 280;
 
+/** A new bot's SOUL.md, the way the server seeds it: its name, then its description. */
+function starterSoulText(name: string, description: string): string {
+  const n = name.trim() || "Bot";
+  const body =
+    description.trim() ||
+    `Describe ${n} here: what it is for, how it talks, and what it must never do.`;
+  return `# ${n}\n\n${body}\n`;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Avatar editor popover (Presets | Emojis + background swatches)             */
 /* -------------------------------------------------------------------------- */
@@ -80,7 +89,7 @@ function AvatarEditor({
           />
         }
       >
-        <CaptainAvatar avatar={avatar} name={name || "Captain"} size={72} />
+        <CaptainAvatar avatar={avatar} name={name || "Bot"} size={72} />
         <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-border-2 bg-popover text-muted-foreground-1 shadow-plate transition-colors group-hover/avatar:text-foreground">
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
@@ -337,8 +346,11 @@ function CaptainForm({
     existing?.fastMode ?? composer.fastMode,
   );
   const [initialMessage, setInitialMessage] = React.useState("");
+  // SOUL.md for a new bot: follows the name and description until the user edits it.
+  const [soulDraft, setSoulDraft] = React.useState<string | null>(null);
+  const soul = soulDraft ?? starterSoulText(name, description);
 
-  // Hydrate once the edited captain loads (dialog may open before the query resolves).
+  // Hydrate once the edited bot loads (dialog may open before the query resolves).
   const hydratedRef = React.useRef(Boolean(existing));
   React.useEffect(() => {
     if (!existing || hydratedRef.current) return;
@@ -403,10 +415,10 @@ function CaptainForm({
         },
         {
           onSuccess: () => {
-            toast.success("Captain updated");
+            toast.success("Bot updated");
             closeCaptainDialog();
           },
-          onError: (err) => toast.error(err.message || "Could not update Captain"),
+          onError: (err) => toast.error(err.message || "Could not update Bot"),
         },
       );
       return;
@@ -427,14 +439,15 @@ function CaptainForm({
         fastMode,
         permissionMode: composer.permissionMode,
         initialMessage: initialMessage.trim() || undefined,
+        soul: soul.trim() ? soul : undefined,
       },
       {
         onSuccess: (card) => {
-          toast.success("Captain created", { description: card.title });
+          toast.success("Bot created", { description: card.title });
           closeCaptainDialog();
-          nav.push(`/captains/${card.id}`);
+          nav.push(`/bots/${card.id}`);
         },
-        onError: (err) => toast.error(err.message || "Could not create Captain"),
+        onError: (err) => toast.error(err.message || "Could not create Bot"),
       },
     );
   };
@@ -454,7 +467,7 @@ function CaptainForm({
           <X className="size-4" />
         </DialogClose>
         <span aria-hidden="true" className="min-w-0 flex-1 truncate text-label font-medium text-foreground">
-          {isEdit ? "Edit Captain" : "New Captain"}
+          {isEdit ? "Edit Bot" : "New Bot"}
         </span>
       </div>
 
@@ -466,25 +479,25 @@ function CaptainForm({
           onChange={setAvatar}
         />
         <DialogTitle className="sr-only">
-          {isEdit ? "Edit Captain" : "New Captain"}
+          {isEdit ? "Edit Bot" : "New Bot"}
         </DialogTitle>
         <input
           autoFocus={!isEdit}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Name your Captain"
+          placeholder="Name your Bot"
           aria-label="Name"
           maxLength={60}
           className="h-9 w-full bg-transparent text-center text-[20px] font-medium tracking-[-0.01em] text-foreground outline-none placeholder:text-muted-foreground-3"
         />
         <DialogDescription className="-mt-1 text-center text-caption text-muted-foreground-2">
-          A Captain runs its own thread and supervises a crew — it sees which
-          threads are working, waiting, or need you.
+          A bot is a persistent coordinator with its own soul and memory. It
+          hands code to crew threads and tells you what needs you.
         </DialogDescription>
       </div>
 
       <div className="flex min-h-0 flex-col divide-y divide-border-1 overflow-y-auto border-t border-border-1 px-6 max-sm:overflow-visible max-sm:px-4">
-        <DialogRow label="Mission" hint="What it owns" align="start">
+        <DialogRow label="Description" hint="What it's for" align="start">
           <textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -524,7 +537,7 @@ function CaptainForm({
         )}
 
         {!isEdit && (
-          <DialogRow label="Devbox" hint={selectedProject ? "From project" : undefined}>
+          <DialogRow label="Runtime" hint={selectedProject ? "From project" : "Where it runs"}>
             <Select
               value={effectiveTargetId}
               disabled={Boolean(selectedProject)}
@@ -537,7 +550,7 @@ function CaptainForm({
                   <span className="flex min-w-0 items-center gap-1.5">
                     {selectedTarget && <TargetIcon kind={selectedTarget.kind} />}
                     <span className="truncate">
-                      {selectedTarget?.name ?? "Select devbox"}
+                      {selectedTarget?.name ?? "Select runtime"}
                     </span>
                   </span>
                 </SelectValue>
@@ -619,7 +632,29 @@ function CaptainForm({
         </DialogRow>
 
         {!isEdit && (
-          <DialogRow label="First order" hint="Optional" align="start">
+          <div className="flex flex-col gap-1.5 py-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-label font-medium text-foreground">SOUL.md</span>
+              <span className="text-micro text-muted-foreground-2">
+                Who it is, how it talks, what it must never do
+              </span>
+            </div>
+            <textarea
+              value={soul}
+              onChange={(e) => setSoulDraft(e.target.value)}
+              rows={5}
+              spellCheck={false}
+              aria-label="SOUL.md"
+              className="min-h-[104px] w-full resize-y rounded-md border border-border-1 bg-card/60 px-2.5 py-2 font-mono text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+            />
+            <span className="text-micro text-muted-foreground-3">
+              The bot rewrites this after your first exchange; edit it any time from its page.
+            </span>
+          </div>
+        )}
+
+        {!isEdit && (
+          <DialogRow label="First message" hint="Optional" align="start">
             <textarea
               value={initialMessage}
               onChange={(e) => setInitialMessage(e.target.value)}
@@ -641,7 +676,7 @@ function CaptainForm({
       <div className="flex shrink-0 items-center gap-2 border-t border-border-1 px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         {harnessBlocked ? (
           <span className="min-w-0 truncate text-micro text-muted-foreground-2">
-            {HARNESS_META[harness]?.label ?? harness} isn’t installed on this devbox
+            {HARNESS_META[harness]?.label ?? harness} isn’t installed on this runtime
           </span>
         ) : isEdit && existing ? (
           <button
@@ -651,9 +686,9 @@ function CaptainForm({
                 { id: existing.id, patch: { archived: true } },
                 {
                   onSuccess: () => {
-                    toast.success("Captain archived");
+                    toast.success("Bot archived");
                     closeCaptainDialog();
-                    if (nav.pathname === `/captains/${existing.id}`) nav.push("/fleet");
+                    if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
                   },
                   onError: (err) => toast.error(err.message),
                 },
@@ -679,7 +714,7 @@ function CaptainForm({
             ) : (
               <>
                 <Check className="size-3.5" aria-hidden="true" />
-                {isEdit ? "Save" : "Create Captain"}
+                {isEdit ? "Save" : "Create Bot"}
               </>
             )}
           </Button>

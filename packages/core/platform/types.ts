@@ -123,6 +123,46 @@ export interface PlatformUpdaterBridge {
   setAutomaticUpdates?(enabled: boolean): Promise<UpdaterPreferences>;
 }
 
+/** A tab of the desktop app's built-in browser (same shape as protocol BrowserTab). */
+export interface PlatformBrowserTab {
+  tabId: string;
+  threadId?: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  createdAt: string;
+}
+
+/** CSS-pixel rectangle of the browser placeholder, relative to the window's viewport. */
+export interface PlatformBrowserBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * The desktop app's built-in browser. Tabs live in the main process (so agents can drive
+ * them with `ton browser ...` while no one looks); the renderer positions the live view
+ * over a placeholder element by reporting its bounds.
+ */
+export interface PlatformBrowserBridge {
+  listTabs(): Promise<PlatformBrowserTab[]>;
+  openTab(input: { threadId?: string; url?: string }): Promise<PlatformBrowserTab>;
+  navigate(tabId: string, url: string): Promise<PlatformBrowserTab>;
+  nav(tabId: string, action: "back" | "forward" | "reload" | "stop"): Promise<PlatformBrowserTab>;
+  closeTab(tabId: string): Promise<void>;
+  /** Show `tabId` at `bounds`, or hide (tabId null / visible false). */
+  place(placement: {
+    tabId: string | null;
+    bounds?: PlatformBrowserBounds;
+    visible: boolean;
+  }): void;
+  onTabs(listener: (tabs: PlatformBrowserTab[]) => void): () => void;
+}
+
 export interface PlatformAdapter {
   isDesktop: boolean;
   os: PlatformOS;
@@ -143,4 +183,6 @@ export interface PlatformAdapter {
   reportChrome?(state: PlatformChromeState): void;
   daemon?: PlatformDaemonBridge;
   updater?: PlatformUpdaterBridge;
+  /** Desktop only: the built-in browser. Absent on the web build. */
+  browser?: PlatformBrowserBridge;
 }

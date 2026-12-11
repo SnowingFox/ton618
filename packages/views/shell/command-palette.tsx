@@ -129,7 +129,7 @@ export function CommandPalette(): React.JSX.Element {
             </CommandItem>
             <CommandItem onSelect={() => runAndClose(() => openNewCaptainDialog())}>
               <Plus className="size-4 text-muted-foreground-1" />
-              <span>New Captain</span>
+              <span>New Bot</span>
             </CommandItem>
             <CommandItem onSelect={() => runAndClose(() => togglePlanMode())}>
               <Sparkles className="size-4 text-muted-foreground-1" />
@@ -202,17 +202,17 @@ export function CommandPalette(): React.JSX.Element {
           {captains.length > 0 && (
             <>
               <CommandSeparator />
-              <CommandGroup heading="Captains">
+              <CommandGroup heading="Bots">
                 {captains.slice(0, 8).map((c) => (
                   <CommandItem
                     key={c.id}
-                    value={`captain ${c.title} ${c.id}`}
+                    value={`bot captain ${c.title} ${c.id}`}
                     onSelect={() =>
-                      runAndClose(() => nav.push(`/captains/${c.id}`))
+                      runAndClose(() => nav.push(`/bots/${c.id}`))
                     }
                   >
                     <CaptainAvatar avatar={c.captainAvatar} name={c.title} size={16} />
-                    <span className="truncate">{c.title || "Captain"}</span>
+                    <span className="truncate">{c.title || "Bot"}</span>
                     {c.needsYou && (
                       <span className="ml-auto text-micro text-muted-foreground-1">
                         Needs you

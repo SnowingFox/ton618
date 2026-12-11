@@ -6,6 +6,7 @@ import {
   FileDiff,
   FileText,
   FolderTree,
+  Globe,
   HelpCircle,
   Pencil,
   Plus,
@@ -72,6 +73,12 @@ import {
   markBtwJustAsked,
   type BtwEntry,
 } from "./btw-model";
+import {
+  BrowserWorkspaceView,
+  browserTabLabel,
+  threadBrowserTabs,
+  useBrowserWorkspace,
+} from "./browser-workspace";
 import { ComposerChangesPill } from "./changes-pill";
 import {
   WorkspaceFileTabView,
@@ -217,6 +224,44 @@ function ThreadPageContent(): React.JSX.Element {
   const toggleChangesTab = useThreadWorkspaceStore((s) => s.toggleChangesTab);
   const openFileTab = useThreadWorkspaceStore((s) => s.openFileTab);
   const closeWorkspaceTab = useThreadWorkspaceStore((s) => s.closeTab);
+  const reconcileBrowserTabs = useThreadWorkspaceStore(
+    (s) => s.reconcileBrowserTabs,
+  );
+  const browserWorkspace = useBrowserWorkspace();
+  const browserTabs = React.useMemo(
+    () => threadBrowserTabs(browserWorkspace.tabs, threadId),
+    [browserWorkspace.tabs, threadId],
+  );
+  // A tab closed elsewhere (agent `ton browser close`, another window): move off it.
+  React.useEffect(() => {
+    if (!threadId || !browserWorkspace.loaded) return;
+    reconcileBrowserTabs(
+      threadId,
+      browserTabs.map((t) => t.tabId),
+    );
+  }, [threadId, browserWorkspace.loaded, browserTabs, reconcileBrowserTabs]);
+  const handleOpenBrowserTab = React.useCallback(() => {
+    if (!threadId) return;
+    void browserWorkspace.open(threadId).then(
+      (tab) => {
+        if (tab) setActiveWorkspaceTab(threadId, { kind: "browser", tabId: tab.tabId });
+      },
+      (err: unknown) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+    );
+  }, [browserWorkspace, setActiveWorkspaceTab, threadId]);
+  const handleCloseBrowserTab = React.useCallback(
+    (tabId: string) => {
+      if (!threadId) return;
+      closeWorkspaceTab(threadId, { kind: "browser", tabId });
+      void browserWorkspace
+        .close(tabId)
+        .catch((err: unknown) =>
+          toast.error(err instanceof Error ? err.message : String(err)),
+        );
+    },
+    [browserWorkspace, closeWorkspaceTab, threadId],
+  );
   const scrollToBottomRef = React.useRef<
     ((behavior?: ScrollBehavior) => void) | null
   >(null);
@@ -925,8 +970,12 @@ function ThreadPageContent(): React.JSX.Element {
     [sendMessage],
   );
 
+  // Queued steers persist across reloads; until this thread's detail and stream have
+  // loaded, "no active turn" only means "not loaded yet", so hold the queue.
+  const steerStateReady = Boolean(detail && stream);
+
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !steerStateReady) return;
     const hasLocal = steerQueue.some(
       (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
     );
@@ -934,7 +983,7 @@ function ThreadPageContent(): React.JSX.Element {
     const delayMs = isStreaming ? 1500 : 120;
     const timer = window.setTimeout(() => flushLocalQueued(threadId), delayMs);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerQueue, isStreaming, flushLocalQueued]);
+  }, [threadId, steerStateReady, steerQueue, isStreaming, flushLocalQueued]);
 
   // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
@@ -965,7 +1014,7 @@ function ThreadPageContent(): React.JSX.Element {
   // When a turn ends without consuming queued steers, combine them and send together
   // (or restore to composer if the turn was explicitly cancelled).
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !steerStateReady) return;
     const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
     if (undelivered.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -993,7 +1042,7 @@ function ThreadPageContent(): React.JSX.Element {
       }
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
+  }, [threadId, steerStateReady, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
 
   // Leaving rows: keep them visible briefly, then let them collapse out
   React.useEffect(() => {
@@ -1252,8 +1301,8 @@ function ThreadPageContent(): React.JSX.Element {
       { id: thread.id, patch: { isCaptain: true } },
       {
         onSuccess: () => {
-          toast.success("Promoted thread to Captain");
-          nav.push(`/captains/${thread.id}`);
+          toast.success("Promoted thread to Bot");
+          nav.push(`/bots/${thread.id}`);
         },
         onError: (err) => toast.error(err.message),
       },
@@ -1290,7 +1339,18 @@ function ThreadPageContent(): React.JSX.Element {
   const hasSecondaryTabs =
     workspace.filesTabOpen ||
     workspace.changesTabOpen ||
-    workspace.openFilePaths.length > 0;
+    workspace.openFilePaths.length > 0 ||
+    browserTabs.length > 0;
+  const canOpenBrowser = Boolean(
+    threadId && (browserWorkspace.live || browserWorkspace.hostConnected),
+  );
+  const showingBrowserTab =
+    activeWorkspaceTab.kind === "browser" &&
+    browserTabs.some(
+      (t) =>
+        activeWorkspaceTab.kind === "browser" &&
+        t.tabId === activeWorkspaceTab.tabId,
+    );
   const showingFilesTab = activeWorkspaceTab.kind === "files";
   const showingFileTab = activeWorkspaceTab.kind === "file";
   const showingChangesTab =
@@ -1600,6 +1660,92 @@ function ThreadPageContent(): React.JSX.Element {
                 </div>
               )}
 
+              {/* Browser tabs of this thread (user tabs and ones agents opened with `ton browser`) */}
+              {threadId &&
+                browserTabs.map((browserTab) => {
+                  const isActive =
+                    activeWorkspaceTab.kind === "browser" &&
+                    activeWorkspaceTab.tabId === browserTab.tabId;
+                  const label = browserTabLabel(browserTab);
+                  return (
+                    <div
+                      key={browserTab.tabId}
+                      role="tab"
+                      tabIndex={0}
+                      aria-selected={isActive}
+                      title={`${label}\n${browserTab.url}`}
+                      data-slot="workspace-tab-browser"
+                      onClick={() =>
+                        setActiveWorkspaceTab(threadId, {
+                          kind: "browser",
+                          tabId: browserTab.tabId,
+                        })
+                      }
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          handleCloseBrowserTab(browserTab.tabId);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveWorkspaceTab(threadId, {
+                            kind: "browser",
+                            tabId: browserTab.tabId,
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "group/tab inline-flex h-7 max-w-[190px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2 text-caption transition-colors outline-none",
+                        isActive
+                          ? "border-border-1 bg-card font-medium text-foreground shadow-plate"
+                          : "border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground",
+                      )}
+                    >
+                      <Globe
+                        className={cn(
+                          "size-3.5 shrink-0 opacity-80",
+                          browserTab.loading && "animate-pulse",
+                        )}
+                      />
+                      <span className="min-w-0 truncate">{label}</span>
+                      <button
+                        type="button"
+                        aria-label={`Close browser tab ${label}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCloseBrowserTab(browserTab.tabId);
+                        }}
+                        className={cn(
+                          "-mr-0.5 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary hover:text-foreground",
+                          isActive
+                            ? "opacity-75 hover:opacity-100"
+                            : "opacity-0 group-hover/tab:opacity-75 hover:opacity-100!",
+                        )}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+              {/* `+ Browser`: open a browser tab for this thread */}
+              {canOpenBrowser && (
+                <button
+                  type="button"
+                  aria-label="New browser tab"
+                  title="New browser tab"
+                  data-slot="workspace-new-browser-tab"
+                  onClick={handleOpenBrowserTab}
+                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-caption text-muted-foreground-3 transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <Plus className="size-3" />
+                  <Globe className="size-3.5" />
+                  {!hasSecondaryTabs && <span>Browser</span>}
+                </button>
+              )}
+
               {/* Quick `+` tab button to browse & open another file */}
               {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
                 <button
@@ -1642,7 +1788,14 @@ function ThreadPageContent(): React.JSX.Element {
         data-side-presentation={threadLayout.mode}
         className="relative flex min-h-0 flex-1 overflow-hidden"
       >
-        {showingChangesTab && threadId ? (
+        {showingBrowserTab && threadId && activeWorkspaceTab.kind === "browser" ? (
+          <BrowserWorkspaceView
+            key={activeWorkspaceTab.tabId}
+            threadId={threadId}
+            tabId={activeWorkspaceTab.tabId}
+            workspace={browserWorkspace}
+          />
+        ) : showingChangesTab && threadId ? (
           <GitDiffDrawer
             targetId={thread?.targetId}
             cwd={effectiveCwd}
@@ -1714,7 +1867,9 @@ function ThreadPageContent(): React.JSX.Element {
               <div
                 className={cn(
                   "relative z-20 shrink-0 bg-panel sm:px-5 sm:pb-2.5",
-                  threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-2.5",
+                  threadLayout.isPhone
+                    ? "px-3 pb-[max(0.375rem,var(--safe-bottom))]"
+                    : "px-3 pb-2.5",
                 )}
               >
                 {/* Soft scroll fade directly above the dock — zero extra dead space */}
@@ -1727,10 +1882,7 @@ function ThreadPageContent(): React.JSX.Element {
                 {showPillStrip && (
                   <div
                     data-slot="bottom-dock-pills"
-                    className={cn(
-                      "pointer-events-none absolute inset-x-0 bottom-full z-20 pb-2 sm:px-5",
-                      threadLayout.isPhone ? "px-2.5" : "px-3",
-                    )}
+                    className="pointer-events-none absolute inset-x-0 bottom-full z-20 px-3 pb-2 sm:px-5"
                   >
                     <div
                       className={cn(
@@ -1865,7 +2017,12 @@ function ThreadPageContent(): React.JSX.Element {
                   </div>
                 )}
 
-                <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
+                <div
+                  className={cn(
+                    "mx-auto flex w-full max-w-[740px] flex-col",
+                    threadLayout.isPhone ? "gap-1.5" : "gap-2",
+                  )}
+                >
                   {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
                   {activityVisible && activityTab && threadId && (
                     <ErrorBoundary
@@ -2009,12 +2166,7 @@ function ThreadPageContent(): React.JSX.Element {
                   />
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
-                  <div
-                    className={cn(
-                      "flex items-center justify-between gap-2 text-micro text-muted-foreground-2",
-                      threadLayout.isPhone ? "px-2.5 pb-1.5" : "px-0.5",
-                    )}
-                  >
+                  <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
                     <TargetFooterPopover
                       target={target}
                       thread={thread}

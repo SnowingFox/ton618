@@ -6,6 +6,10 @@ import { registerBillingCommand } from './billing';
 import { registerCaptainsCommand } from './captains';
 import { registerDevicesCommand } from './devices';
 import { registerEnvCommand } from './env';
+import { registerAgentContextCommand } from './agent-context';
+import { registerBotCommand } from './bot';
+import { registerBrowserCommand } from './browser';
+import { registerConnectorsCommand } from './connectors';
 import { registerFleetCommand } from './fleet';
 import { registerGitHubCommands } from './github';
 import { registerGrantsCommands } from './grants';
@@ -34,6 +38,7 @@ export const registerCoreCommands = (
   registerThreadsCommand(cli, runtime);
   registerWorktreeCommand(cli, runtime);
   registerCaptainsCommand(cli, runtime);
+  registerBotCommand(cli, runtime);
   registerTasksCommand(cli, runtime);
   registerJobsCommand(cli, runtime);
   registerTargetsCommand(cli, runtime);
@@ -48,4 +53,7 @@ export const registerCoreCommands = (
   registerGrantsCommands(cli, runtime);
   registerGitHubCommands(cli, runtime);
   registerAdminCommand(cli, runtime);
+  registerConnectorsCommand(cli, runtime);
+  registerAgentContextCommand(cli, runtime);
+  registerBrowserCommand(cli, runtime);
 };

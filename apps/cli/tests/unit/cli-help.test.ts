@@ -21,7 +21,9 @@ describe('help & banner rendering', () => {
     expect(plain.match(/Usage:/g)?.length).toBe(1);
     expect(plain).toContain('fleet');
     expect(plain).toContain('threads list');
-    expect(plain).toContain('captains crew');
+    expect(plain).toContain('bots crew');
+    expect(plain).toContain('bot memory');
+    expect(plain).toContain('Control plane CLI for Ton618 fleets, bots, and sessions.');
   });
 
   test('renders command tree with --tree and `help --tree`', async () => {
@@ -46,10 +48,13 @@ describe('help & banner rendering', () => {
     expect(threadsHelp).toContain('Aliases: "thread", "th"');
 
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
+    // `captains` stays an alias of `bots`.
     const code = await runCli(['node', 'ton', 'captains', '-h'], '/repo', runtime);
     expect(code).toBe(0);
-    expect(stripAnsi(output.stdout)).toContain('ton captains');
-    expect(stripAnsi(output.stdout)).toContain('captains recruit');
+    expect(stripAnsi(output.stdout)).toContain('ton bots');
+    expect(stripAnsi(output.stdout)).toContain('bots recruit');
+    expect(stripAnsi(output.stdout)).toContain('Aliases: "captains", "captain", "cap"');
+    expect(stripAnsi(renderHelp(cli, 'bot'))).toContain('bot soul [--set-file <path>]');
   });
 
   test('handles CJK display widths in visibleLength, padVisible, and truncate', () => {

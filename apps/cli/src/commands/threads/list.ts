@@ -32,8 +32,8 @@ export const formatThreadListText = (
   const rows = threads.map((t) => {
     const role = t.isCaptain
       ? colorize
-        ? pc.magenta('captain')
-        : 'captain'
+        ? pc.magenta('bot')
+        : 'bot'
       : t.captainId
         ? `crew:${shortId(t.captainId, 6)}`
         : '-';

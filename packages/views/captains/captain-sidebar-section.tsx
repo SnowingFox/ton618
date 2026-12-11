@@ -95,7 +95,7 @@ export function CaptainRow({
     crew.filter((t) => t.status !== "idle" && t.status !== "archived").length,
   );
   const canExpand = crew.length > 0;
-  const name = captain.title || "Captain";
+  const name = captain.title || "Bot";
   const preview = plainPreview(captain.preview);
 
   let secondary: React.ReactNode;
@@ -126,7 +126,7 @@ export function CaptainRow({
         )}
       >
         <AppLink
-          to={`/captains/${captain.id}`}
+          to={`/bots/${captain.id}`}
           onClick={onNavigate}
           className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"
         >
@@ -205,7 +205,7 @@ export function CaptainRow({
               e.stopPropagation();
               openEditCaptainDialog(captain.id);
             }}
-            aria-label="Edit Captain"
+            aria-label="Edit Bot"
             className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-card-hover hover:text-foreground"
           >
             <Pencil className="size-3" />
@@ -269,7 +269,7 @@ export interface SidebarCaptainsSectionProps {
   onNavigate?: () => void;
 }
 
-/** Sidebar "Captains" section listing active captains and their crew threads. */
+/** Sidebar "Bots" section listing active bots (captain threads) and their crew threads. */
 export function SidebarCaptainsSection({
   threads,
   onNavigate,
@@ -322,7 +322,7 @@ export function SidebarCaptainsSection({
     <div data-slot="sidebar-captains" className="flex flex-col gap-0.5">
       <div className="group/heading flex h-6 items-center justify-between pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
         <span className="flex items-center gap-1.5">
-          Captains
+          Bots
           {needsYouCount > 0 && (
             <span className="rounded-full bg-foreground px-1.5 text-[10px] leading-4 font-medium text-background tabular-nums">
               {needsYouCount}
@@ -336,21 +336,21 @@ export function SidebarCaptainsSection({
                 <button
                   type="button"
                   onClick={openNewCaptainDialog}
-                  aria-label="New Captain"
+                  aria-label="New Bot"
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
             >
               <Plus className="size-3.5" />
             </TooltipTrigger>
-            <TooltipContent side="bottom">New Captain</TooltipContent>
+            <TooltipContent side="bottom">New Bot</TooltipContent>
           </Tooltip>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
                 <button
                   type="button"
-                  aria-label="Captain options"
+                  aria-label="Bot options"
                   className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
                 />
               }
@@ -360,7 +360,7 @@ export function SidebarCaptainsSection({
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={openNewCaptainDialog}>
                 <Plus className="size-3.5" />
-                New Captain
+                New Bot
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -387,9 +387,9 @@ export function SidebarCaptainsSection({
             <Plus className="size-3.5" />
           </span>
           <span className="flex min-w-0 flex-col">
-            <span className="text-caption text-foreground/85">New Captain</span>
+            <span className="text-caption text-foreground/85">New Bot</span>
             <span className="truncate text-micro text-muted-foreground-3">
-              Supervise a crew of threads
+              Coordinates crew, keeps its own notes
             </span>
           </span>
         </button>
@@ -399,7 +399,7 @@ export function SidebarCaptainsSection({
             key={captain.id}
             captain={captain}
             crew={crewByCaptain.get(captain.id) ?? []}
-            active={nav.pathname === `/captains/${captain.id}`}
+            active={nav.pathname === `/bots/${captain.id}`}
             activeThreadPath={nav.pathname}
             expanded={Boolean(expanded[captain.id])}
             onToggleExpanded={() => toggle(captain.id)}

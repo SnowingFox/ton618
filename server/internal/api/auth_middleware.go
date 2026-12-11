@@ -246,7 +246,7 @@ func RequiredAccess(method, path string) Access {
 	p := strings.TrimPrefix(path, "/api")
 	read := method == http.MethodGet || method == http.MethodHead
 	switch {
-	case p == "/admin" || strings.HasPrefix(p, "/admin/"):
+	case p == "/admin" || strings.HasPrefix(p, "/admin/") || p == "/server/reload":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case p == "/billing/topup" || p == "/billing/plan":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
@@ -263,7 +263,8 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeRead}
 	}
 	switch {
-	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"):
+	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
+		hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
 		hasSegmentPrefix(p, "/prebuilds"), strings.HasPrefix(p, "/projects/") && strings.HasSuffix(p, "/environment"):
@@ -318,9 +319,10 @@ func (sc TurnScope) controls(threadID string) bool {
 // status, threads, tasks, projects, targets, machines, env, billing, models, usage).
 var turnReadPaths = map[string]bool{
 	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
-	"/captains": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true, "/targets": true,
-	"/machines": true, "/machines/config": true, "/billing/account": true, "/billing/usage": true,
-	"/billing/plans": true, "/threads": true,
+	"/captains": true, "/bots": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true,
+	"/targets": true, "/machines": true, "/machines/config": true, "/billing/account": true,
+	"/billing/usage": true, "/billing/plans": true, "/threads": true,
+	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
 }
 
 // turnThreadActions are the thread sub-routes a turn token may call on threads it controls
@@ -374,6 +376,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true // machine detail, events, metrics
 		case seg[0] == "captains" && len(seg) == 3 && seg[2] == "crew":
 			return true
+		case seg[0] == "bots" && len(seg) >= 2 && seg[1] != "":
+			return true // bot detail, crew, soul, memory
 		}
 		return false
 	}
@@ -382,6 +386,12 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return true // handler-enforced: own target, own permission mode (turnThreadCreate)
 	case seg[0] == "threads" && len(seg) >= 3:
 		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
+	case seg[0] == "bots" && len(seg) == 3 && (seg[2] == "soul" || seg[2] == "memory") && sc.controls(seg[1]):
+		return method == http.MethodPut || method == http.MethodPost
+	case seg[0] == "browser" && len(seg) >= 2 && seg[1] == "tabs":
+		return method == http.MethodPost || method == http.MethodDelete
+	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
+		return method == http.MethodPost
 	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
 		own := sc.machine()
 		return own != "" && seg[1] == own

@@ -550,8 +550,10 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				return
 			}
 		}
-		if kind == protocol.BackgroundTaskSubagent && t.startResumedSubagent(rawTaskID, callID) {
-			return
+		if kind == protocol.BackgroundTaskSubagent {
+			if _, ok := t.startResumedSubagent(rawTaskID, callID); ok {
+				return
+			}
 		}
 		t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
 
@@ -592,7 +594,15 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			if isTerminal {
 				return
 			}
-			canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
+			if kind == protocol.BackgroundTaskSubagent {
+				if id, ok := t.startResumedSubagent(rawTaskID, callID); ok {
+					canonID = id
+					exists = true
+				}
+			}
+			if !exists {
+				canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
+			}
 		}
 
 		if isTerminal {
@@ -644,6 +654,12 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				(isPlaceholderActivity(liveAct) || liveAct == task.Title) {
 				liveAct = task.LiveActivity
 			}
+			// Between steps, progress frames still name the tool that just finished
+			// ("Using Bash") or only the description; neither is what the subagent is doing.
+			if task.Kind == protocol.BackgroundTaskSubagent && task.LiveActivity == subagentBetweenStepsActivity &&
+				(isPlaceholderActivity(liveAct) || liveAct == task.Title) {
+				liveAct = task.LiveActivity
+			}
 			if liveAct != "" {
 				task.LiveActivity = liveAct
 			}
@@ -685,6 +701,19 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			wasEmittedAsRegularTool := callID != "" && t.emittedToolCalls[callID]
 			t.stateMu.Unlock()
 			if wasEmittedAsRegularTool {
+				return
+			}
+			// A subagent of an earlier turn (the restart replay "didn't finish before the previous
+			// session ended"): update its row instead of adding a bare "Subagent" one.
+			if kind == protocol.BackgroundTaskSubagent && rawTaskID != "" && t.cb.lookupTask(rawTaskID, title) != nil {
+				t.applyTaskNotification(claudeevents.TaskNotification{
+					TaskIDs:   []string{rawTaskID},
+					ToolUseID: callID,
+					Status:    frame.Status,
+					Summary:   frame.Summary,
+					Result:    firstNonEmptyPreserveWhitespace(frame.Output, frame.Result, frame.Message),
+					Usage:     sysUsage,
+				}, rawTaskID, callID)
 				return
 			}
 			canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, "")
@@ -773,9 +802,28 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				}
 			}
 			if !exists {
+				itemTerminal := st == protocol.BackgroundTaskCompleted || st == protocol.BackgroundTaskError || st == protocol.BackgroundTaskStopped
+				if k == protocol.BackgroundTaskSubagent && tid != "" {
+					if itemTerminal && t.cb.lookupTask(tid, itemTitle) != nil {
+						t.applyTaskNotification(claudeevents.TaskNotification{
+							TaskIDs:   []string{tid},
+							ToolUseID: cid,
+							Status:    item.Status,
+							Summary:   firstNonEmpty(item.Summary, summarizeTaskOutput(item.Output)),
+							Result:    item.Output,
+						}, tid, cid)
+						continue
+					}
+					if !itemTerminal {
+						if id, ok := t.startResumedSubagent(tid, cid); ok {
+							presentCanon[id] = true
+							continue
+						}
+					}
+				}
 				canonID = t.upsertSystemTaskStart(tid, cid, k, itemTitle, "", "", item.Command, item.Activity)
 				presentCanon[canonID] = true
-				if st == protocol.BackgroundTaskCompleted || st == protocol.BackgroundTaskError || st == protocol.BackgroundTaskStopped {
+				if itemTerminal {
 					t.stateMu.Lock()
 					if task, ok := t.activeTasks[canonID]; ok {
 						task.Status = st

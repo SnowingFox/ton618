@@ -174,7 +174,7 @@ func BuiltinClaudeModels(routeKind protocol.ModelRouteKind, routeLabel string) [
 			RouteKind:       routeKind,
 			RouteLabel:      routeLabel,
 			Harnesses:       harnesses,
-			ContextWindow:   200000,
+			ContextWindow:   1000000,
 			MaxOutputTokens: &max64k,
 			Efforts:         []protocol.EffortLevel{protocol.EffortLow, protocol.EffortMedium, protocol.EffortHigh},
 			ProviderModelID: "claude-haiku-5-5",

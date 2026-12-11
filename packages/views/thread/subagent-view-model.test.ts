@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundTask, ChatBlock, SubagentMessage } from "@ton618/core";
+import type { BackgroundTask, ChatBlock, SubagentMessage, ThreadStreamState } from "@ton618/core";
 import {
   buildSubagentTimeline,
+  collapseSubagentLineages,
+  collectSubagentMessages,
   describePaneTab,
   findStepChildEntry,
   getPromptPreview,
+  getHiddenTimelineCount,
+  getLiveStepRunKey,
   getStepCallId,
   getSubagentChildren,
   getSubagentPaneActions,
@@ -136,6 +140,18 @@ describe("getSubagentPaneActions", () => {
       }).canResume,
     ).toBe(true);
     expect(
+      getSubagentPaneActions(task("a", { status: "stopped", agentId: "ag1" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(true);
+    expect(
+      getSubagentPaneActions(task("a", { status: "stopped", agentId: "ag1", harness: "codex" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(false);
+    expect(
       getSubagentPaneActions(task("a", { status: "error" }), {
         synthesized: false,
         running: false,
@@ -177,5 +193,160 @@ describe("pane tabs", () => {
       "Fix harness · general-purpose · opus",
     );
     expect(describePaneTab("Fix harness", task("a"))).toBe("Fix harness");
+  });
+});
+
+describe("getHiddenTimelineCount", () => {
+  const base = { running: false, watchedLive: false, expanded: false, itemCount: 6, hasResult: true };
+
+  test("a settled log opened later folds all but the newest items", () => {
+    expect(getHiddenTimelineCount(base)).toBe(4);
+    expect(getHiddenTimelineCount({ ...base, itemCount: 3 })).toBe(0);
+  });
+
+  test("a log the reader watched live never folds when it finishes", () => {
+    expect(getHiddenTimelineCount({ ...base, watchedLive: true })).toBe(0);
+  });
+
+  test("nothing folds while running, once expanded, or without a result", () => {
+    expect(getHiddenTimelineCount({ ...base, running: true })).toBe(0);
+    expect(getHiddenTimelineCount({ ...base, expanded: true })).toBe(0);
+    expect(getHiddenTimelineCount({ ...base, hasResult: false })).toBe(0);
+  });
+});
+
+describe("getLiveStepRunKey", () => {
+  const steps = (key: string) => ({ kind: "steps" as const, key, blocks: [] });
+
+  test("the trailing step run of a running subagent is the live one", () => {
+    expect(getLiveStepRunKey([steps("steps-a"), steps("steps-b")], true)).toBe("steps-b");
+  });
+
+  test("none once a message follows the run, or after it settled", () => {
+    const msg = { kind: "message" as const, key: "msg-1", message: message("m1", undefined) };
+    expect(getLiveStepRunKey([steps("steps-a"), msg], true)).toBeUndefined();
+    expect(getLiveStepRunKey([steps("steps-a")], false)).toBeUndefined();
+  });
+});
+
+describe("collectSubagentMessages", () => {
+  const sendCall = (
+    callId: string,
+    to: string,
+    msgText: string,
+    startedAt: string,
+    output?: unknown,
+  ): ChatBlock =>
+    ({
+      kind: "tool_call",
+      id: `tool-${callId}`,
+      turnId: "t2",
+      seq: 10,
+      callId,
+      toolName: "SendMessage",
+      category: "other",
+      status: "completed",
+      input: { to, message: msgText },
+      output,
+      startedAt,
+    }) as ChatBlock;
+
+  const streamOf = (blocks: ChatBlock[]): ThreadStreamState =>
+    ({
+      blockOrder: blocks.map((b) => b.id),
+      blocksById: Object.fromEntries(blocks.map((b) => [b.id, b])),
+    }) as unknown as ThreadStreamState;
+
+  test("pulls SendMessage tool calls addressed to this subagent from any turn and deduplicates", () => {
+    const sub = entry("toolu_W12", {}, {
+      agentId: "a0a84725a9a5aa202",
+      messages: [
+        message("send-call_1", "2026-12-11T12:43:00.000Z", { text: "Already recorded on task" }),
+      ],
+    });
+    const stream = streamOf([
+      sendCall("call_1", "a0a84725a9a5aa202", "Already recorded on task", "2026-12-11T12:43:00.000Z"),
+      sendCall("call_2", "a0a84725a9a5aa202", "Resume and commit in small steps", "2026-12-11T14:02:00.000Z"),
+      sendCall("call_3", "a0a84725", "Short prefix follow-up", "2026-12-11T14:09:00.000Z"),
+      sendCall("call_other", "afcdf174eb7193715", "For W14, not W12", "2026-12-11T14:03:00.000Z"),
+      sendCall(
+        "call_by_resumed",
+        "W12",
+        "Matched via resumedAgentId receipt",
+        "2026-12-11T14:10:00.000Z",
+        '{"success":true,"resumedAgentId":"a0a84725a9a5aa202"}',
+      ),
+    ]);
+
+    const merged = collectSubagentMessages(sub, stream);
+    expect(merged.map((m) => m.id)).toEqual([
+      "send-call_1",
+      "send-call_2",
+      "send-call_3",
+      "send-call_by_resumed",
+    ]);
+    expect(merged[1]?.text).toBe("Resume and commit in small steps");
+    expect(merged[1]?.direction).toBe("to_subagent");
+    expect(merged[1]?.ts).toBe("2026-12-11T14:02:00.000Z");
+  });
+});
+
+describe("collapseSubagentLineages & resolvePaneEntry", () => {
+  test("merges interrupted earlier run with active resumed run and always resolves to running state", () => {
+    const run1 = entry(
+      "toolu_W14",
+      { turnId: "t1", seq: 10 },
+      {
+        title: "W14 GitHub App",
+        agentId: "afcdf174eb7193715",
+        prompt: "You are W14",
+        status: "stopped",
+        interrupted: true,
+        resumable: true,
+        output: "Didn't finish before the session ended",
+        steps: [
+          {
+            id: "s1",
+            kind: "tool_call",
+            toolName: "Read",
+            category: "read",
+            status: "completed",
+            startedAt: "2026-12-11T10:37:00.000Z",
+          },
+        ],
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 213_400 },
+      },
+    );
+    const run2 = entry(
+      "afcdf174eb7193715",
+      { turnId: "t11", seq: 90 },
+      {
+        title: "W14 GitHub App",
+        status: "running",
+        liveActivity: "Seed fake app into smoke DB",
+        startedAt: "2026-12-11T14:49:58.000Z",
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 411_500 },
+      },
+    );
+    const other = entry("toolu_other", { turnId: "t1", seq: 12 }, { status: "completed" });
+
+    // Uncollapsed resolvePaneEntry prefers exact taskId & newer run over older agentId match
+    expect(resolvePaneEntry([run1, run2], "afcdf174eb7193715", new Map())?.entry).toBe(run2);
+
+    const collapsed = collapseSubagentLineages([run1, other, run2]);
+    expect(collapsed).toHaveLength(2);
+    const mergedW14 = collapsed[0]!;
+    expect(mergedW14.blockId).toBe("task-afcdf174eb7193715");
+    expect(mergedW14.task.status).toBe("running");
+    expect(mergedW14.task.interrupted).toBeUndefined();
+    expect(mergedW14.task.prompt).toBe("You are W14");
+    expect(mergedW14.task.agentId).toBe("afcdf174eb7193715");
+    expect(mergedW14.task.usage?.totalTokens).toBe(411_500);
+    expect(mergedW14.task.steps?.map((s) => s.id)).toEqual(["s1"]);
+    expect(mergedW14.task.output).toBeUndefined();
+
+    // Both the original card id and the resumed card id resolve to the same live lineage entry
+    expect(resolvePaneEntry(collapsed, "toolu_W14", new Map())?.entry).toBe(mergedW14);
+    expect(resolvePaneEntry(collapsed, "afcdf174eb7193715", new Map())?.entry).toBe(mergedW14);
   });
 });

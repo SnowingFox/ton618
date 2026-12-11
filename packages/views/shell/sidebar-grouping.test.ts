@@ -7,6 +7,8 @@ import {
   groupSidebarThreads,
   groupThreadsByBranch,
   isLinkedWorktree,
+  isSidebarGroupCollapsed,
+  SIDEBAR_IDLE_COLLAPSE_MS,
   sortProjectsStable,
 } from "./sidebar-grouping";
 
@@ -379,3 +381,27 @@ describe("isLinkedWorktree", () => {
     expect(isLinkedWorktree({ worktreePath: "/wt/feat-a" }, undefined)).toBe(true);
   });
 });
+
+describe("isSidebarGroupCollapsed", () => {
+  const now = 10 * SIDEBAR_IDLE_COLLAPSE_MS;
+  const idle = now - SIDEBAR_IDLE_COLLAPSE_MS - 1;
+  const fresh = now - 60_000;
+  const t = (id: string, status: Thread["status"] = "idle") => ({ id, status });
+
+  test("collapses groups idle for over 48h and keeps recent ones open", () => {
+    expect(isSidebarGroupCollapsed({ explicit: undefined, latestActivityMs: idle, threads: [t("a")], now })).toBe(true);
+    expect(isSidebarGroupCollapsed({ explicit: undefined, latestActivityMs: fresh, threads: [t("a")], now })).toBe(false);
+    expect(isSidebarGroupCollapsed({ explicit: undefined, latestActivityMs: 0, threads: [t("a")], now })).toBe(false);
+  });
+
+  test("never auto-collapses a group with live work or the open thread", () => {
+    expect(isSidebarGroupCollapsed({ explicit: undefined, latestActivityMs: idle, threads: [t("a", "running")], now })).toBe(false);
+    expect(isSidebarGroupCollapsed({ explicit: undefined, latestActivityMs: idle, threads: [t("a"), t("b")], activeThreadId: "b", now })).toBe(false);
+  });
+
+  test("the user's explicit choice wins over the idle rule", () => {
+    expect(isSidebarGroupCollapsed({ explicit: false, latestActivityMs: idle, threads: [t("a")], now })).toBe(false);
+    expect(isSidebarGroupCollapsed({ explicit: true, latestActivityMs: fresh, threads: [t("a", "running")], now })).toBe(true);
+  });
+});
+

@@ -36,7 +36,21 @@ import {
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
 import type { ApprovalDecision } from "../protocol/blocks";
+import type {
+  Connector,
+  ConnectorReplyResult,
+  ConnectorTestResult,
+  CreateConnectorInput,
+  ExternalConversation,
+  UpdateConnectorInput,
+} from "../protocol/connectors";
 import type { WSClientMessage } from "../protocol/events";
+import type {
+  BrowserCommand,
+  BrowserHostStatus,
+  BrowserTab,
+  OpenBrowserTabInput,
+} from "../protocol/browser";
 import type {
   BackgroundJob,
   CaptainCard,
@@ -51,6 +65,7 @@ import type {
   UsageAnalyticsResponse,
   UsageQuery,
 } from "../protocol/fleet";
+import type { BotMemory, BotSoul } from "../protocol/fleet";
 import type { HarnessId } from "../protocol/blocks";
 import type { ModelCatalogEntry, QuotaStatus } from "../protocol/models";
 import type {
@@ -1428,6 +1443,65 @@ export function useReleaseCaptainCrew() {
   });
 }
 
+// ==================== Bots: SOUL.md & MEMORY.md ====================
+
+/** A bot's SOUL.md (read from its home on its target). */
+export function useBotSoul(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<BotSoul, ReturnType<typeof queryKeys.bots.soul>>,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.soul(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotSoul(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
+/** A bot's MEMORY.md and memory/*.md notes. */
+export function useBotMemory(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    BotMemory,
+    ReturnType<typeof queryKeys.bots.memory>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 10_000,
+    retry: false,
+    ...options,
+    queryKey: queryKeys.bots.memory(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotMemory(botId ?? "", signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
+export function useSetBotSoul() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<BotSoul, Error, { botId: string; soul: string }>({
+    mutationFn: ({ botId, soul }) => api.setBotSoul(botId, soul),
+    onSuccess: (data, { botId }) => {
+      queryClient.setQueryData(queryKeys.bots.soul(botId), data);
+    },
+  });
+}
+
+export function useAddBotMemory() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<BotMemory, Error, { botId: string; fact: string }>({
+    mutationFn: ({ botId, fact }) => api.addBotMemory(botId, fact),
+    onSuccess: (data, { botId }) => {
+      queryClient.setQueryData(queryKeys.bots.memory(botId), data);
+    },
+  });
+}
+
 /** Context window usage for a thread (refreshes after each turn via invalidation). */
 export function useThreadContext(
   threadId: string | null | undefined,
@@ -1444,5 +1518,185 @@ export function useThreadContext(
     queryKey: queryKeys.threads.context(threadId ?? ""),
     queryFn: ({ signal }) => api.getThreadContext(threadId ?? "", signal),
     enabled: combineEnabled(Boolean(threadId), options?.enabled),
+  });
+}
+
+// ==================== Connectors (Lark, GitHub) ====================
+
+/** Connectors with live runner status (refreshed by `connectors.updated` workspace events). */
+export function useConnectors(
+  options?: QueryOptionOverrides<Connector[], typeof queryKeys.connectors.all>,
+) {
+  const api = useApi();
+  return useQuery({
+    refetchInterval: 30_000,
+    ...options,
+    queryKey: queryKeys.connectors.all,
+    queryFn: ({ signal }) => api.listConnectors(signal),
+  });
+}
+
+/** External conversations (Lark chats, GitHub issues/PRs), newest activity first. */
+export function useExternalConversations(
+  params: { connectorId?: string; botId?: string } = {},
+  options?: QueryOptionOverrides<
+    ExternalConversation[],
+    ReturnType<typeof queryKeys.connectors.conversations>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.connectors.conversations(params.connectorId, params.botId),
+    queryFn: ({ signal }) => api.listExternalConversations(params, signal),
+  });
+}
+
+function invalidateConnectorQueries(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.connectors.all });
+}
+
+export function useCreateConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Connector, Error, CreateConnectorInput>({
+    mutationFn: (input) => api.createConnector(input),
+    onSuccess: () => invalidateConnectorQueries(queryClient),
+  });
+}
+
+export function useUpdateConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<Connector, Error, { id: string; patch: UpdateConnectorInput }>({
+    mutationFn: ({ id, patch }) => api.updateConnector(id, patch),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<Connector[]>(queryKeys.connectors.all, (prev) =>
+        Array.isArray(prev)
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : prev,
+      );
+      invalidateConnectorQueries(queryClient);
+    },
+  });
+}
+
+export function useDeleteConnector() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.deleteConnector(id),
+    onSuccess: (_void, id) => {
+      queryClient.setQueryData<Connector[]>(queryKeys.connectors.all, (prev) =>
+        Array.isArray(prev) ? prev.filter((c) => c.id !== id) : prev,
+      );
+      invalidateConnectorQueries(queryClient);
+    },
+  });
+}
+
+export function useTestConnector() {
+  const api = useApi();
+  return useMutation<ConnectorTestResult, Error, string>({
+    mutationFn: (id) => api.testConnector(id),
+  });
+}
+
+export function useReplyExternalConversation() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ConnectorReplyResult,
+    Error,
+    { conversationId: string; text: string }
+  >({
+    mutationFn: ({ conversationId, text }) =>
+      api.replyExternalConversation(conversationId, text),
+    onSuccess: () => invalidateConnectorQueries(queryClient),
+  });
+}
+
+// ==================== Desktop browser ====================
+
+/** Desktop browser host status + every tab (filter by thread in the caller). Live via `browser.tabs`. */
+export function useBrowserStatus(
+  options?: QueryOptionOverrides<
+    BrowserHostStatus,
+    ReturnType<typeof queryKeys.browser.status>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    ...options,
+    queryKey: queryKeys.browser.status(),
+    queryFn: ({ signal }) => api.getBrowserStatus(undefined, signal),
+  });
+}
+
+function upsertBrowserTab(
+  queryClient: ReturnType<typeof useQueryClient>,
+  tab: BrowserTab,
+) {
+  queryClient.setQueryData<BrowserHostStatus>(
+    queryKeys.browser.status(),
+    (prev) => {
+      const tabs = prev?.tabs ?? [];
+      const idx = tabs.findIndex((t) => t.tabId === tab.tabId);
+      const next =
+        idx === -1
+          ? [...tabs, tab]
+          : tabs.map((t) => (t.tabId === tab.tabId ? { ...t, ...tab } : t));
+      return { connected: true, ...prev, tabs: next };
+    },
+  );
+}
+
+export function useOpenBrowserTab() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: OpenBrowserTabInput) => api.openBrowserTab(input),
+    onSuccess: (tab) => {
+      if (tab?.tabId) upsertBrowserTab(queryClient, tab);
+    },
+  });
+}
+
+export function useBrowserTabCommand() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: {
+      tabId: string;
+      command: BrowserCommand;
+      args?: Record<string, unknown>;
+    }) => api.execBrowserCommand<unknown>(input.tabId, input.command, input.args),
+    onSuccess: (result) => {
+      if (
+        result &&
+        typeof result === "object" &&
+        "tabId" in result &&
+        "url" in result &&
+        "createdAt" in result
+      ) {
+        upsertBrowserTab(queryClient, result as BrowserTab);
+      }
+    },
+  });
+}
+
+export function useCloseBrowserTab() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (tabId: string) => api.closeBrowserTab(tabId),
+    onMutate: (tabId) => {
+      queryClient.setQueryData<BrowserHostStatus>(
+        queryKeys.browser.status(),
+        (prev) =>
+          prev ? { ...prev, tabs: prev.tabs.filter((t) => t.tabId !== tabId) } : prev,
+      );
+    },
   });
 }

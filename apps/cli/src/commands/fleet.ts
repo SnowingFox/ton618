@@ -107,7 +107,7 @@ export const formatFleetSummaryText = (
   if (!options.tasksOnly) {
     if (summary.captains.length > 0) {
       lines.push('');
-      lines.push(bold(`Captains (${summary.captains.length}):`));
+      lines.push(bold(`Bots (${summary.captains.length}):`));
       const captainRows = summary.captains.map((c) => {
         const isSelf = activeCaptainId && c.id === activeCaptainId;
         const name = isSelf ? `${c.title} (you)` : c.title;
@@ -126,7 +126,7 @@ export const formatFleetSummaryText = (
       });
       lines.push(
         renderTable(
-          ['ID', 'CAPTAIN', 'STATUS', 'CREW', 'ATTN', 'PREVIEW'],
+          ['ID', 'BOT', 'STATUS', 'CREW', 'ATTN', 'PREVIEW'],
           captainRows,
           colorize
         )
@@ -157,7 +157,7 @@ export const formatFleetSummaryText = (
         if (activeCaptainId && t.captainId === activeCaptainId) {
           metaParts.push('crew:yours');
         } else if (t.captainId) {
-          metaParts.push(`cap:${shortId(t.captainId, 6)}`);
+          metaParts.push(`bot:${shortId(t.captainId, 6)}`);
         }
 
         return [
@@ -241,7 +241,7 @@ export const registerFleetCommand = (cli: CAC, runtime: TonCommandRuntime) => {
   cli
     .command(
       'fleet',
-      'Inspect live fleet status across threads, captains, and active tasks'
+      'Inspect live fleet status across threads, bots, and active tasks'
     )
     .option('--attention', 'Show only threads needing attention')
     .option('--working', 'Show only running or waiting threads')

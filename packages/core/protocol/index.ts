@@ -8,3 +8,5 @@ export * from "./machines";
 export * from "./billing";
 export * from "./auth";
 export * from "./admin";
+export * from "./connectors";
+export * from "./browser";

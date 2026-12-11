@@ -7,6 +7,7 @@ import type {
   TurnRecord,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import { SCROLL_KEYS, USER_SCROLL_WINDOW_MS, nextPinnedState } from "./scroll-pin";
 import {
   collectThreadTasks,
   selectWaitingHint,
@@ -177,12 +178,25 @@ export function TranscriptList({
     );
   }, [captureAnchor]);
 
+  // Only a scroll the user caused (wheel, touch, keys, scrollbar drag) may unpin.
+  // Measurement and image-load scrolls must not, or a thread opens far from the end.
+  const userScrollUntilRef = React.useRef(0);
+  const markUserScroll = React.useCallback((windowMs: number) => {
+    userScrollUntilRef.current = Math.max(userScrollUntilRef.current, Date.now() + windowMs);
+  }, []);
+
   const handleScroll = React.useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (restoringRef.current) return;
-    updatePinned(distFromBottom < 80);
+    updatePinned(
+      nextPinnedState({
+        pinned: pinnedRef.current,
+        distFromBottom,
+        userScrolling: Date.now() < userScrollUntilRef.current,
+      }),
+    );
     captureCenterAnchor();
   }, [updatePinned, captureCenterAnchor]);
 
@@ -227,10 +241,38 @@ export function TranscriptList({
     };
   }, []);
 
-  // Reset pinned state cleanly when switching threads
-  React.useEffect(() => {
+  // Switching threads (or a cold open): pin and jump straight to the latest message.
+  // Rows are measured over the next frames, so keep landing on the bottom until the
+  // height settles, unless the user starts scrolling first.
+  React.useLayoutEffect(() => {
     updatePinned(true);
+    pinnedRef.current = true;
+    userScrollUntilRef.current = 0;
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [threadId, updatePinned]);
+
+  const landedForThreadRef = React.useRef<string | null>(null);
+  const hasTurns = turns.length > 0;
+  React.useEffect(() => {
+    if (!hasTurns || landedForThreadRef.current === threadId) return;
+    landedForThreadRef.current = threadId;
+    let raf = 0;
+    let frames = 0;
+    let lastHeight = -1;
+    let stableFrames = 0;
+    const settle = () => {
+      const el = scrollRef.current;
+      if (!el || !pinnedRef.current) return;
+      el.scrollTop = el.scrollHeight;
+      stableFrames = el.scrollHeight === lastHeight ? stableFrames + 1 : 0;
+      lastHeight = el.scrollHeight;
+      frames += 1;
+      if (stableFrames < 3 && frames < 60) raf = window.requestAnimationFrame(settle);
+    };
+    raf = window.requestAnimationFrame(settle);
+    return () => window.cancelAnimationFrame(raf);
+  }, [threadId, hasTurns]);
 
   // Stick to bottom as new events stream in
   const lastSeq = stream?.lastAppliedSeq ?? 0;
@@ -268,7 +310,18 @@ export function TranscriptList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        onPointerDownCapture={(event) => captureAnchor(event.target as Element)}
+        onWheel={() => markUserScroll(USER_SCROLL_WINDOW_MS.wheel)}
+        onTouchMove={() => markUserScroll(USER_SCROLL_WINDOW_MS.touch)}
+        onTouchEnd={() => markUserScroll(USER_SCROLL_WINDOW_MS.touchEnd)}
+        onKeyDown={(event) => {
+          if (SCROLL_KEYS.has(event.key)) markUserScroll(USER_SCROLL_WINDOW_MS.key);
+        }}
+        onPointerUp={() => markUserScroll(USER_SCROLL_WINDOW_MS.pointerUp)}
+        onPointerDownCapture={(event) => {
+          // A press on the scrollbar track/thumb drags the transcript; covers the drag.
+          markUserScroll(USER_SCROLL_WINDOW_MS.pointerUp);
+          captureAnchor(event.target as Element);
+        }}
         data-slot="transcript-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-5"
       >
