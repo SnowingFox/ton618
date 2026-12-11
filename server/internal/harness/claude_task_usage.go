@@ -4,6 +4,7 @@ package harness
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness/claudeevents"
@@ -161,10 +162,16 @@ func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) bool {
 	if known && task != nil {
 		terminal := task.Status == protocol.BackgroundTaskCompleted || task.Status == protocol.BackgroundTaskError ||
 			task.Status == protocol.BackgroundTaskStopped
-		if !terminal || task.AgentID != rawTaskID {
+		// A finished task starting again under its own native id is a resume, whether the id was
+		// learned from the Agent result (AgentID) or the row was keyed by it.
+		if !terminal {
 			t.stateMu.Unlock()
 			return false
 		}
+		if task.AgentID == "" {
+			task.AgentID = rawTaskID
+		}
+		task.Messages = append(task.Messages, t.takeSentMessagesLocked(rawTaskID, callID)...)
 		task.Status = protocol.BackgroundTaskRunning
 		task.CompletedAt = ""
 		task.Interrupted = false
@@ -200,9 +207,75 @@ func (t *claudeActiveTurn) startResumedSubagent(rawTaskID, callID string) bool {
 		task.ResumedFrom = prior.ID
 		task.AgentID = rawTaskID
 		task.SubagentType = prior.SubagentType
+		task.Prompt = prior.Prompt
+		task.Messages = append(task.Messages, t.takeSentMessagesLocked(rawTaskID, callID)...)
 		t.taskAliasToCanon[rawTaskID] = canonID
+		// The resumed agent's frames may still name its original launch call as their parent.
+		for _, id := range []string{prior.CallID, prior.ID} {
+			if id != "" {
+				if _, taken := t.taskAliasToCanon[id]; !taken {
+					t.taskAliasToCanon[id] = canonID
+				}
+			}
+		}
 	}
 	t.stateMu.Unlock()
 	t.emitTaskSnapshot(canonID)
 	return true
+}
+
+// noteSendMessage records the text of the parent's SendMessage on the subagent it addresses, so
+// the subagent pane shows what the main agent told it. A subagent this turn knows gets it now;
+// one from an earlier turn gets it when its resumed run starts (startResumedSubagent).
+func (t *claudeActiveTurn) noteSendMessage(callID, toolName string, input map[string]any) {
+	if callID == "" || !isSendMessageTool(toolName) || len(input) == 0 {
+		return
+	}
+	to, _ := stringField(input, "to", "agentId", "agent_id")
+	text, _ := stringField(input, "message", "content")
+	to, text = strings.TrimSpace(to), strings.TrimSpace(text)
+	if to == "" || text == "" {
+		return
+	}
+	msg := protocol.SubagentMessage{
+		ID: "send-" + callID, Direction: "to_subagent", Kind: "send_message", Text: text, TS: nowRFC3339(),
+	}
+	t.stateMu.Lock()
+	if t.sentMessageCalls[callID] {
+		t.stateMu.Unlock()
+		return
+	}
+	t.sentMessageCalls[callID] = true
+	canon, known := t.taskAliasToCanon[to]
+	task := t.activeTasks[canon]
+	if !known || task == nil {
+		t.pendingSentMessages = append(t.pendingSentMessages, pendingSentMessage{callID: callID, to: to, msg: msg})
+		t.stateMu.Unlock()
+		return
+	}
+	task.Messages = append(task.Messages, msg)
+	t.stateMu.Unlock()
+	t.emitTaskSnapshot(canon)
+}
+
+// pendingSentMessage is a SendMessage to a subagent that has not started in this turn yet.
+type pendingSentMessage struct {
+	callID, to string
+	msg        protocol.SubagentMessage
+}
+
+// takeSentMessagesLocked removes and returns the pending SendMessage texts for the subagent
+// with native id agentID (or sent by callID). Caller holds stateMu.
+func (t *claudeActiveTurn) takeSentMessagesLocked(agentID, callID string) []protocol.SubagentMessage {
+	var out []protocol.SubagentMessage
+	kept := t.pendingSentMessages[:0]
+	for _, p := range t.pendingSentMessages {
+		if (callID != "" && p.callID == callID) || (agentID != "" && strings.HasPrefix(agentID, p.to)) {
+			out = append(out, p.msg)
+			continue
+		}
+		kept = append(kept, p)
+	}
+	t.pendingSentMessages = kept
+	return out
 }
