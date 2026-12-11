@@ -7,11 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -45,6 +47,8 @@ type Hub struct {
 	store    EventStore
 	actions  ClientActions
 	upgrader websocket.Upgrader
+	// publicURL (string) is TON618_PUBLIC_URL, an allowed browser origin (SetPublicURL).
+	publicURL atomic.Value
 
 	mu             sync.RWMutex
 	threadClients  map[string]map[*wsClient]struct{}
@@ -54,16 +58,28 @@ type Hub struct {
 
 // NewHub constructs a realtime WebSocket Hub.
 func NewHub(store EventStore) *Hub {
-	return &Hub{
+	h := &Hub{
 		store:          store,
 		threadClients:  make(map[string]map[*wsClient]struct{}),
 		workspaceConns: make(map[*wsClient]struct{}),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
 			WriteBufferSize: 32 * 1024,
-			CheckOrigin:     func(r *http.Request) bool { return true },
+			// Browsers must come from an app origin; see SetPublicURL.
 		},
 	}
+	h.upgrader.CheckOrigin = config.WebSocketOriginChecker(h.publicURLValue)
+	return h
+}
+
+// SetPublicURL adds TON618_PUBLIC_URL's origin to the browser origins allowed to open
+// sockets (besides localhost/127.0.0.1 on any port, app:// and file://; an empty Origin,
+// i.e. a non-browser client, always passes).
+func (h *Hub) SetPublicURL(publicURL string) { h.publicURL.Store(strings.TrimSpace(publicURL)) }
+
+func (h *Hub) publicURLValue() string {
+	v, _ := h.publicURL.Load().(string)
+	return v
 }
 
 // SetActions binds turn-control callbacks used by incoming client WS messages.

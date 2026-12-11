@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
@@ -63,12 +65,76 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if p, ok = s.authorizeAPI(w, r, p); !ok {
 			return
 		}
+		if !s.checkCSRF(w, r, p) {
+			return
+		}
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 	})
+}
+
+// checkCSRF guards mutating requests whose credential a browser attaches by itself (the
+// ton618_ls cookie, a trusted loopback peer or network: auth.AmbientLocalOwner). A web page
+// the user visits could otherwise post to 127.0.0.1:8618 as the owner. Such requests must:
+//   - not be `Sec-Fetch-Site: cross-site`;
+//   - carry no Origin, or an app origin (config.AllowedAppOrigin; Electron and the SPA);
+//   - send JSON (`Content-Type: application/json`), which cross-site forms and no-cors fetches
+//     cannot, so they need a CORS preflight the server refuses for foreign origins. Any other
+//     content type is refused; a missing one only from browsers (non-browser local callers
+//     such as curl on the host may omit it), and bodiless mutations skip the check.
+//
+// Bearer-token callers (CLI, desktop main process, API keys) are not ambient and pass. Writes
+// 403 and returns false on refusal.
+func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	if !auth.AmbientLocalOwner(r, p) {
+		return true
+	}
+	reason := ""
+	switch {
+	case strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site"):
+		reason = "cross-site request"
+	case r.Header.Get("Origin") != "" && !config.AllowedAppOrigin(r.Header.Get("Origin"), s.cfg.PublicURL):
+		reason = "origin " + r.Header.Get("Origin") + " is not an app origin"
+	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
+		// text/plain, forms and multipart are what cross-site pages can send without a
+		// preflight; this API only takes JSON.
+		reason = "mutating requests must send Content-Type: application/json"
+	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
+		// A typeless Blob body is a "simple" request too.
+		reason = "mutating requests must send Content-Type: application/json"
+	}
+	if reason == "" {
+		return true
+	}
+	s.auditDenied(r, p, "csrf: "+reason)
+	writeError(w, http.StatusForbidden, "csrf_rejected", reason)
+	return false
+}
+
+func hasBody(r *http.Request) bool {
+	return r.ContentLength > 0 || len(r.TransferEncoding) > 0
+}
+
+// fromBrowser reports whether r carries headers only browsers add (fetch metadata, Origin,
+// Referer) or the browser login cookie.
+func fromBrowser(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+		return true
+	}
+	_, err := r.Cookie(auth.LocalSecretCookie)
+	return err == nil
+}
+
+func isJSONContentType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && (mt == "application/json" || strings.HasSuffix(mt, "+json"))
 }
 
 // authorizeAPI applies role and scope rules; it writes 403 and returns false on refusal.

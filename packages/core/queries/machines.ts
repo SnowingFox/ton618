@@ -13,6 +13,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import type {
+  ApprovedPairing,
   ApprovePairingInput,
   ListMachinesParams,
   StartPrebuildInput,
@@ -404,7 +405,7 @@ function dropPairing(queryClient: QueryClient, id: string) {
 export function useApprovePairing() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<DevicePairing, Error, { id: string; input: ApprovePairingInput }>({
+  return useMutation<ApprovedPairing, Error, { id: string; input: ApprovePairingInput }>({
     mutationFn: ({ id, input }) => api.approvePairing(id, input),
     onSuccess: (_pairing, { id }) => {
       dropPairing(queryClient, id);

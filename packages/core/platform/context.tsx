@@ -75,14 +75,16 @@ export function CoreProvider({
     [externalQueryClient],
   );
 
+  // The platform's token source (an API key for remote servers; none for the local owner).
+  const getAuthToken = platform.getAuthToken;
   const api = useMemo<Ton618ApiClient>(
-    () => new Ton618ApiClient({ baseUrl: platform.apiBaseUrl }),
-    [platform.apiBaseUrl],
+    () => new Ton618ApiClient({ baseUrl: platform.apiBaseUrl, getAuthToken }),
+    [platform.apiBaseUrl, getAuthToken],
   );
 
   const workspaceWs = useMemo<WorkspaceWSClient>(
-    () => new WorkspaceWSClient({ wsBaseUrl: platform.wsBaseUrl }),
-    [platform.wsBaseUrl],
+    () => new WorkspaceWSClient({ wsBaseUrl: platform.wsBaseUrl, getAuthToken }),
+    [platform.wsBaseUrl, getAuthToken],
   );
 
   const [workspaceWsStatus, setWorkspaceWsStatus] =
