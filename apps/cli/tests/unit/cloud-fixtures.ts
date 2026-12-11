@@ -43,7 +43,29 @@ export const activeMachine: MachineDetail = {
       createdAt: '2026-12-09T23:58:00Z',
     },
   ],
-  threadIds: ['11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222'],
+  threadId: '11111111-1111-1111-1111-111111111111',
+  threadIds: ['11111111-1111-1111-1111-111111111111'],
+  threadTitle: 'Fix login flow',
+  threadLastActivityAt: '2026-12-09T23:59:00Z',
+  checkpoint: {
+    id: 'ckpt-aaaa1111',
+    machineId: MACHINE_A,
+    threadId: '11111111-1111-1111-1111-111111111111',
+    kind: 'portable',
+    generation: 1,
+    reason: 'sleep',
+    baseCommit: '0123456789abcdef',
+    sizeBytes: 3 * 1024 * 1024,
+    fileCount: 12,
+    summary: {
+      repos: [{ path: '/workspace/api', branch: 'feat/login', unpushedCommits: 2, changedFiles: 3, untrackedFiles: 1 }],
+      workspaceFiles: 4,
+      sessionBytes: 1024 * 1024,
+    },
+    status: 'committed',
+    createdAt: '2026-12-09T22:00:00Z',
+  },
+  checkpointExpiresAt: '2026-12-16T23:59:00Z',
 };
 
 export const idleMachine: MachineDetail = {
@@ -75,7 +97,9 @@ export const sleepingMachine: MachineDetail = {
   sleptAt: '2026-12-09T22:00:00Z',
   hibernatesAt: '2026-12-10T22:00:00Z',
   activeLeases: [],
+  threadId: '33333333-3333-3333-3333-333333333333',
   threadIds: ['33333333-3333-3333-3333-333333333333'],
+  threadTitle: 'Nightly batch',
 };
 
 export const ALL_MACHINES = [activeMachine, idleMachine, sleepingMachine];
@@ -136,6 +160,7 @@ export const MACHINES_CONFIG: MachinesConfig = {
     reclaimAfterSeconds: 1_209_600,
     manualKeepAwakeSeconds: 14_400,
     runLeaseMaxSeconds: 21_600,
+    checkpointTtlSeconds: 604_800,
   },
 };
 

@@ -34,19 +34,16 @@ func writeMachineAsleep(w http.ResponseWriter) {
 	writeError(w, http.StatusConflict, "machine_asleep", "this cloud machine is asleep; wake it (or send a message) to use it")
 }
 
+// mountMachineRoutes mounts the machines overview. Every cloud thread has its own sandbox,
+// created with the thread (POST /api/threads runOn "cloud") and deleted when the thread is
+// archived or deleted, so there is no standalone create, sleep, keep-awake, checkpoint, restore
+// or delete here. Wake stays: the thread footer starts its own sleeping sandbox.
 func (s *Server) mountMachineRoutes(api chi.Router) {
 	api.Get("/machines/config", s.handleMachinesConfig)
 	api.Get("/machines", s.handleListMachines)
-	api.Post("/machines", s.handleCreateMachine)
 	api.Get("/machines/{id}", s.handleGetMachine)
 	api.Patch("/machines/{id}", s.handleUpdateMachine)
-	api.Delete("/machines/{id}", s.handleDeleteMachine)
 	api.Post("/machines/{id}/wake", s.handleWakeMachine)
-	api.Post("/machines/{id}/sleep", s.handleSleepMachine)
-	api.Post("/machines/{id}/keep-awake", s.handleKeepMachineAwake)
-	api.Delete("/machines/{id}/keep-awake", s.handleCancelKeepAwake)
-	api.Post("/machines/{id}/checkpoint", s.handleCheckpointMachine)
-	api.Post("/machines/{id}/restore", s.handleRestoreMachine)
 	api.Get("/machines/{id}/events", s.handleMachineEvents)
 	api.Get("/machines/{id}/metrics", s.handleMachineMetrics)
 }
@@ -139,36 +136,6 @@ func (s *Server) handleListMachines(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (s *Server) handleCreateMachine(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMachines(w) {
-		return
-	}
-	var in struct {
-		Name          string `json:"name"`
-		ProjectID     string `json:"projectId"`
-		EnvironmentID string `json:"environmentId"`
-		Size          string `json:"size"`
-		Provider      string `json:"provider"`
-		Start         *bool  `json:"start"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	ws, user := s.machineWorkspace(r)
-	start := in.Start == nil || *in.Start
-	d, err := s.machines.Create(r.Context(), lifecycle.CreateInput{
-		WorkspaceID: ws, OwnerUserID: user, Name: strings.TrimSpace(in.Name), ProjectID: strings.TrimSpace(in.ProjectID),
-		EnvironmentID: strings.TrimSpace(in.EnvironmentID), Size: strings.TrimSpace(in.Size), Provider: strings.TrimSpace(in.Provider),
-		Start: start,
-	})
-	if err != nil {
-		writeMachineError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, d)
-}
-
 func (s *Server) handleGetMachine(w http.ResponseWriter, r *http.Request) {
 	if !s.requireMachines(w) {
 		return
@@ -202,57 +169,9 @@ func (s *Server) handleUpdateMachine(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleDeleteMachine(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMachines(w) {
-		return
-	}
-	d, ok := s.loadMachine(w, r, false)
-	if !ok {
-		return
-	}
-	if err := s.machines.Delete(r.Context(), d.ID); err != nil {
-		writeMachineError(w, err)
-		return
-	}
-	s.audit(r, "machine.delete", "machine:"+d.ID, "allowed", nil)
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (s *Server) handleWakeMachine(w http.ResponseWriter, r *http.Request) {
 	s.machineAction(w, r, func(ctx context.Context, id string) (lifecycle.MachineDetail, error) {
 		return s.machines.Wake(ctx, id)
-	})
-}
-
-func (s *Server) handleSleepMachine(w http.ResponseWriter, r *http.Request) {
-	s.machineAction(w, r, func(ctx context.Context, id string) (lifecycle.MachineDetail, error) {
-		return s.machines.Sleep(ctx, id, "manual")
-	})
-}
-
-func (s *Server) handleKeepMachineAwake(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMachines(w) {
-		return
-	}
-	var in struct {
-		Hours int `json:"hours"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	if in.Hours < 0 || in.Hours > 4 {
-		writeError(w, http.StatusBadRequest, "validation_error", "hours must be between 1 and 4")
-		return
-	}
-	s.machineAction(w, r, func(ctx context.Context, id string) (lifecycle.MachineDetail, error) {
-		return s.machines.KeepAwake(ctx, id, in.Hours)
-	})
-}
-
-func (s *Server) handleCancelKeepAwake(w http.ResponseWriter, r *http.Request) {
-	s.machineAction(w, r, func(ctx context.Context, id string) (lifecycle.MachineDetail, error) {
-		return s.machines.CancelKeepAwake(ctx, id)
 	})
 }
 
@@ -266,49 +185,6 @@ func (s *Server) machineAction(w http.ResponseWriter, r *http.Request, fn func(c
 		return
 	}
 	out, err := fn(r.Context(), d.ID)
-	if err != nil {
-		writeMachineError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleCheckpointMachine(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMachines(w) {
-		return
-	}
-	d, ok := s.loadMachine(w, r, false)
-	if !ok {
-		return
-	}
-	cp, err := s.machines.Checkpoint(r.Context(), d.ID)
-	if err != nil {
-		writeMachineError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, cp)
-}
-
-func (s *Server) handleRestoreMachine(w http.ResponseWriter, r *http.Request) {
-	if !s.requireMachines(w) {
-		return
-	}
-	d, ok := s.loadMachine(w, r, false)
-	if !ok {
-		return
-	}
-	var in struct {
-		CheckpointID string `json:"checkpointId"`
-	}
-	if err := decodeJSON(r, &in); err != nil || strings.TrimSpace(in.CheckpointID) == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "checkpointId is required")
-		return
-	}
-	if err := s.machines.Restore(r.Context(), d.ID, strings.TrimSpace(in.CheckpointID)); err != nil {
-		writeMachineError(w, err)
-		return
-	}
-	out, err := s.machines.Detail(r.Context(), d.ID, true)
 	if err != nil {
 		writeMachineError(w, err)
 		return
@@ -364,33 +240,6 @@ func (s *Server) handleMachineMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	samples = mergeMetricSamples(samples, s.RecentMetrics(d.ID, since))
 	writeJSON(w, http.StatusOK, map[string]any{"machineId": d.ID, "samples": samples})
-}
-
-// machineTargetForThread resolves `machineId` on thread creation to the machine's target.
-func (s *Server) machineTargetForThread(ctx context.Context, w http.ResponseWriter, r *http.Request, machineID string) (string, bool) {
-	if s.machines == nil {
-		writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
-		return "", false
-	}
-	d, err := s.machines.Detail(ctx, machineID, false)
-	if err != nil {
-		writeMachineError(w, err)
-		return "", false
-	}
-	ws, _ := s.machineWorkspace(r)
-	if d.WorkspaceID != "" && d.WorkspaceID != ws {
-		writeError(w, http.StatusNotFound, "not_found", "machine not found")
-		return "", false
-	}
-	if d.State == machines.StateDeleted || d.State == machines.StateDeleting {
-		writeError(w, http.StatusGone, "machine_deleted", "machine was deleted")
-		return "", false
-	}
-	if strings.TrimSpace(d.TargetID) == "" {
-		writeError(w, http.StatusConflict, "machine_error", "machine has no execution target")
-		return "", false
-	}
-	return d.TargetID, true
 }
 
 // audit records an admin-relevant action (no secrets).

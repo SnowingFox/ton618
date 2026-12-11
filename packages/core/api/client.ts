@@ -100,11 +100,9 @@ import type {
   WorktreeList,
 } from "../protocol/targets";
 import type {
-  CreateMachineInput,
   DevicePairing,
   Environment,
   EnvironmentVersion,
-  MachineCheckpoint,
   MachineDetail,
   MachinesConfig,
   PairedDevice,
@@ -380,9 +378,9 @@ export interface ListThreadsParams {
 export interface CreateThreadInput {
   projectId?: string;
   targetId?: string;
-  /** Run on this cloud machine (woken on send when asleep). */
-  machineId?: string;
+  /** "cloud": the thread runs on its own new sandbox (sleeping until the first turn). */
   runOn?: "cloud" | "target";
+  /** Size of the thread's sandbox (default: the project's environment size, else Large). */
   machineSize?: string;
   machineProvider?: string;
   visibility?: "workspace" | "private";
@@ -426,9 +424,10 @@ export interface UpdateThreadInput {
   branch?: string;
   /** Linked worktree the thread runs in; "" clears it. */
   worktreePath?: string;
-  /** Switch runtime to a target (local / SSH devbox) or a cloud machine. */
+  /** Switch runtime to a target (local / SSH devbox). */
   targetId?: string;
-  machineId?: string;
+  /** "cloud": move the thread onto its own sandbox (created on first use, then reused). */
+  runOn?: "cloud";
 }
 
 export interface SendTurnInput {
@@ -1584,13 +1583,6 @@ export class Ton618ApiClient {
     return asArray<MachineDetail>(data);
   }
 
-  createMachine(input: CreateMachineInput): Promise<MachineDetail> {
-    return this.request<MachineDetail>("/api/machines", {
-      method: "POST",
-      body: input,
-    });
-  }
-
   getMachine(id: string, signal?: AbortSignal): Promise<MachineDetail> {
     return this.request<MachineDetail>(`/api/machines/${enc(id)}`, { signal });
   }
@@ -1602,49 +1594,9 @@ export class Ton618ApiClient {
     });
   }
 
-  deleteMachine(id: string): Promise<void> {
-    return this.request<void>(`/api/machines/${enc(id)}`, {
-      method: "DELETE",
-    });
-  }
-
   wakeMachine(id: string): Promise<MachineDetail> {
     return this.request<MachineDetail>(`/api/machines/${enc(id)}/wake`, {
       method: "POST",
-    });
-  }
-
-  sleepMachine(id: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/sleep`, {
-      method: "POST",
-    });
-  }
-
-  /** Hold the machine awake for `hours` (1..4, server default 4). */
-  keepMachineAwake(id: string, hours?: number): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
-      method: "POST",
-      body: hours === undefined ? {} : { hours },
-    });
-  }
-
-  cancelKeepAwake(id: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/keep-awake`, {
-      method: "DELETE",
-    });
-  }
-
-  checkpointMachine(id: string): Promise<MachineCheckpoint> {
-    return this.request<MachineCheckpoint>(
-      `/api/machines/${enc(id)}/checkpoint`,
-      { method: "POST" },
-    );
-  }
-
-  restoreMachine(id: string, checkpointId: string): Promise<MachineDetail> {
-    return this.request<MachineDetail>(`/api/machines/${enc(id)}/restore`, {
-      method: "POST",
-      body: { checkpointId },
     });
   }
 

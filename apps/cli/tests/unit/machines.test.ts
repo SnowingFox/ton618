@@ -32,12 +32,12 @@ describe('ton machines', () => {
 
     expect(await runCli(ton('machines'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
-    expect(text).toContain('Machines (3):');
-    expect(text).toMatch(/ID\s+NAME\s+STATUS\s+SIZE\s+PROVIDER\s+GEN\s+SLEEPS IN\/SLEPT\s+THREADS/);
+    expect(text).toContain('Cloud sandboxes (3):');
+    expect(text).toMatch(/ID\s+THREAD\s+THREAD ID\s+STATUS\s+SIZE\s+PROVIDER\s+SLEEPS IN\/SLEPT\s+CHECKPOINT/);
     // a1b2c3d4 and a1b2ffff share 4 chars; 8-char prefixes are already unique.
-    expect(text).toMatch(/a1b2c3d4\s+api-box\s+active\s+medium\s+docker\s+2\s+held by run\s+2/);
-    expect(text).toMatch(/a1b2ffff\s+web-box\s+idle\s+small\s+docker\s+1\s+in 1m 35s\s+0/);
-    expect(text).toMatch(/c9d8e7f6\s+batch\s+sleeping\s+large\s+cloudflare\s+4\s+slept 2h ago\s+1/);
+    expect(text).toMatch(/a1b2c3d4\s+Fix login flow\s+11111111\s+active\s+medium\s+docker\s+held by run\s+3\.0 MB 2h ago/);
+    expect(text).toMatch(/a1b2ffff\s+web-box\s+-\s+idle\s+small\s+docker\s+in 1m 35s\s+-/);
+    expect(text).toMatch(/c9d8e7f6\s+Nightly batch\s+33333333\s+sleeping\s+large\s+cloudflare\s+slept 2h ago\s+-/);
 
     output.stdout = '';
     expect(await runCli(ton('m', 'list', '--json'), '/repo', runtime)).toBe(0);
@@ -57,47 +57,16 @@ describe('ton machines', () => {
     expect(requests.at(-1)).toMatchObject({ path: '/api/machines', query: '?projectId=proj-0123' });
   });
 
-  test('create posts CreateMachineInput with --no-start and an all-digit name', async () => {
-    const { runtime, output, requests } = createTestRuntime(({ method, path, body }) => {
-      if (method === 'POST' && path === '/api/machines') {
-        return {
-          body: { ...idleMachine, ...(body as object), displayStatus: 'sleeping', state: 'sleeping' },
-        };
-      }
-      return { status: 404, body: {} };
-    });
-
-    expect(
-      await runCli(
-        ton('machines', 'create', '--name', '42', '--size', 'large', '--provider', 'docker', '--no-start'),
-        '/repo',
-        runtime
-      )
-    ).toBe(0);
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({
-      method: 'POST',
-      path: '/api/machines',
-      body: { name: '42', size: 'large', provider: 'docker', start: false },
-    });
-    expect(plain(output.stdout)).toContain('Created machine 42');
-    expect(plain(output.stdout)).toContain('Start it with `ton machines wake a1b2ffff`');
-
-    output.stdout = '';
-    expect(await runCli(ton('machines', 'create'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)?.body).toEqual({ start: true });
-    expect(plain(output.stdout)).toContain('Provisioning in the background');
+  test('create, sleep, keep-awake, checkpoint, restore and delete are gone', async () => {
+    const { runtime, output, requests } = createTestRuntime(listHandler());
+    for (const sub of ['create', 'sleep', 'keep-awake', 'cancel-keep-awake', 'checkpoint', 'restore', 'delete']) {
+      output.stderr = '';
+      expect(await runCli(ton('machines', sub, 'api-box'), '/repo', runtime)).toBe(1);
+      expect(output.stderr).toContain(`Unknown machines subcommand "${sub}"`);
+    }
+    expect(requests.some((r) => r.method !== 'GET')).toBe(false);
   });
-
-  test('create rejects an unknown provider before calling the API', async () => {
-    const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
-    expect(await runCli(ton('machines', 'create', '--provider', 'gcp'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('--provider must be one of docker, cloudflare, aws (got "gcp")');
-    expect(output.stderr).toContain('Run ton machines -h for detailed usage.');
-    expect(requests).toHaveLength(0);
-  });
-
-  test('show resolves an id prefix and renders leases, instance, checkpoints, metrics', async () => {
+  test('show resolves an id prefix and renders thread, leases, instance, checkpoint, metrics, lifecycle', async () => {
     const detail: MachineDetail = {
       ...activeMachine,
       instance: {
@@ -112,16 +81,17 @@ describe('ton machines', () => {
         createdAt: '2026-12-09T23:00:00Z',
       },
       checkpoints: [
+        activeMachine.checkpoint!,
         {
-          id: 'ckpt-aaaa1111',
+          id: 'ckpt-bbbb2222',
           machineId: MACHINE_A,
           kind: 'portable',
           generation: 1,
           reason: 'idle_sleep',
-          sizeBytes: 3 * 1024 * 1024,
-          fileCount: 12,
-          status: 'committed',
-          createdAt: '2026-12-09T22:00:00Z',
+          sizeBytes: 1024 * 1024,
+          fileCount: 9,
+          status: 'superseded',
+          createdAt: '2026-12-09T20:00:00Z',
         },
       ],
       latestMetrics: {
@@ -139,31 +109,50 @@ describe('ton machines', () => {
         netTxBytes: 2048,
       },
     };
+    const events = [
+      { id: 'ev-1', type: 'machine.ready', source: 'controller', time: '2026-12-09T23:00:00Z', machineId: MACHINE_A, severity: 'info', data: { durationMs: 72_000 } },
+    ];
     const { runtime, output, requests } = createTestRuntime(
-      listHandler(({ path }) => (path === `/api/machines/${MACHINE_A}` ? { body: detail } : undefined))
+      listHandler(({ path }) =>
+        path === `/api/machines/${MACHINE_A}`
+          ? { body: detail }
+          : path === `/api/machines/${MACHINE_A}/events`
+            ? { body: events }
+            : undefined
+      )
     );
 
     expect(await runCli(ton('machines', 'show', 'a1b2c'), '/repo', runtime)).toBe(0);
-    expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+    expect(requests.map((r) => `${r.method} ${r.path}`).sort()).toEqual([
       'GET /api/machines',
       `GET /api/machines/${MACHINE_A}`,
+      `GET /api/machines/${MACHINE_A}/events`,
     ]);
     const text = plain(output.stdout);
-    expect(text).toContain(`Machine api-box ${MACHINE_A}`);
+    expect(text).toContain(`Sandbox Fix login flow ${MACHINE_A}`);
+    expect(text).toContain('thread:      11111111-1111-1111-1111-111111111111   last active 1m ago');
     expect(text).toContain('status:      active');
     expect(text).toMatch(/agent_run\s+turn-1\s+2\s+in 1m 30s\s+in 6h 0m 0s/);
     expect(text).toContain('Instance:');
     expect(text).toContain('ref=ton618-machine-a1b2');
-    expect(text).toMatch(/ckpt-aaa\w*\s+portable\s+committed\s+1\s+3\.0 MB\s+12\s+idle_sleep/);
+    expect(text).toContain('Checkpoint:');
+    expect(text).toContain('3.0 MB, sleep, 2h ago   base 0123456   expires in 6d 23h 59m 0s');
+    expect(text).toContain('feat/login /workspace/api: 2 unpushed, 3 changed, 1 untracked');
+    expect(text).toContain('History (1):');
+    expect(text).toMatch(/ckpt-bbb\w*\s+portable\s+superseded\s+1\s+1\.0 MB\s+9\s+idle_sleep/);
     expect(text).toContain('cpu 42.5%');
     expect(text).toContain('mem 2.0 GB / 8.0 GB');
+    expect(text).toContain('Lifecycle (1):');
+    expect(text).toMatch(/1h ago\s+info\s+machine\.ready\s+controller/);
 
     output.stdout = '';
     expect(await runCli(ton('machines', 'show', MACHINE_A, '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(detail);
     // A full UUID skips the list lookup.
-    expect(requests.at(-1)?.path).toBe(`/api/machines/${MACHINE_A}`);
-    expect(requests.at(-2)?.path).toBe(`/api/machines/${MACHINE_A}`);
+    expect(requests.slice(-2).map((r) => r.path).sort()).toEqual([
+      `/api/machines/${MACHINE_A}`,
+      `/api/machines/${MACHINE_A}/events`,
+    ]);
   });
 
   test('an ambiguous prefix lists the candidates and calls nothing else', async () => {
@@ -183,11 +172,11 @@ describe('ton machines', () => {
   test('a name resolves like an id', async () => {
     const { runtime, requests } = createTestRuntime(
       listHandler(({ method, path }) =>
-        method === 'POST' && path === `/api/machines/${MACHINE_C}/sleep` ? { body: sleepingMachine } : undefined
+        method === 'POST' && path === `/api/machines/${MACHINE_C}/wake` ? { body: sleepingMachine } : undefined
       )
     );
-    expect(await runCli(ton('machines', 'sleep', 'batch'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/machines/${MACHINE_C}/sleep` });
+    expect(await runCli(ton('machines', 'wake', 'batch'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/machines/${MACHINE_C}/wake` });
   });
 
   test('wake --wait polls until ready and prints plain progress lines in --ai', async () => {
@@ -264,110 +253,6 @@ describe('ton machines', () => {
     expect(plain(output.stdout)).toContain('Waking machine batch (c9d8e7f6): waking. Pass --wait');
   });
 
-  test('keep-awake sends {hours} and validates the 1-4 range', async () => {
-    const kept = { ...idleMachine, keepAwakeUntil: '2026-12-10T02:00:00Z' };
-    const { runtime, output, requests } = createTestRuntime(
-      listHandler(({ method, path }) => {
-        if (path === `/api/machines/${MACHINE_B}/keep-awake`) return method === 'POST' ? { body: kept } : { body: idleMachine };
-        return undefined;
-      })
-    );
-
-    expect(await runCli(ton('machines', 'keep-awake', 'a1b2f', '--hours', '2'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({
-      method: 'POST',
-      path: `/api/machines/${MACHINE_B}/keep-awake`,
-      body: { hours: 2 },
-    });
-    expect(plain(output.stdout)).toContain('until 2026-12-10T02:00:00Z (in 2h 0m 0s)');
-
-    expect(await runCli(ton('machines', 'keep-awake', 'a1b2f'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)?.body).toEqual({});
-
-    output.stderr = '';
-    const before = requests.length;
-    expect(await runCli(ton('machines', 'keep-awake', 'a1b2f', '--hours', '6'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('--hours must be a whole number 1..4 (got "6")');
-    expect(requests.length).toBe(before + 1); // only the id lookup
-
-    expect(await runCli(ton('machines', 'cancel-keep-awake', 'a1b2f'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: `/api/machines/${MACHINE_B}/keep-awake` });
-    expect(plain(output.stdout)).toContain('Released the keep-awake lease on web-box');
-  });
-
-  test('checkpoint and restore (checkpoint id prefix) hit the right routes', async () => {
-    const ckpt = {
-      id: 'ckpt-0f0f0f0f',
-      machineId: MACHINE_A,
-      kind: 'portable',
-      generation: 2,
-      reason: 'manual',
-      sizeBytes: 2048,
-      fileCount: 4,
-      status: 'committed',
-      createdAt: '2026-12-10T00:00:00Z',
-    };
-    const { runtime, output, requests } = createTestRuntime(
-      listHandler(({ method, path }) => {
-        if (method === 'POST' && path === `/api/machines/${MACHINE_A}/checkpoint`) return { body: ckpt };
-        if (method === 'GET' && path === `/api/machines/${MACHINE_A}`) return { body: { ...activeMachine, checkpoints: [ckpt] } };
-        if (method === 'POST' && path === `/api/machines/${MACHINE_A}/restore`) return { body: { ...activeMachine, state: 'waking', displayStatus: 'waking' } };
-        return undefined;
-      })
-    );
-
-    expect(await runCli(ton('machines', 'checkpoint', 'api-box'), '/repo', runtime)).toBe(0);
-    expect(plain(output.stdout)).toContain('Checkpoint ckpt-0f0f0f0f (portable) committed: 2.0 KB, 4 files.');
-
-    expect(await runCli(ton('machines', 'restore', 'api-box', 'ckpt-0f'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({
-      method: 'POST',
-      path: `/api/machines/${MACHINE_A}/restore`,
-      body: { checkpointId: 'ckpt-0f0f0f0f' },
-    });
-    expect(plain(output.stdout)).toContain('Restoring machine api-box from checkpoint ckpt-0f0');
-
-    output.stderr = '';
-    expect(await runCli(ton('machines', 'restore', 'api-box'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton machines restore <id> <checkpointId>');
-  });
-
-  test('delete refuses without --yes in --ai, prompts in a TTY, and deletes with --yes', async () => {
-    const handler = listHandler(({ method, path }) =>
-      method === 'DELETE' && path === `/api/machines/${MACHINE_C}` ? { status: 204 } : undefined
-    );
-
-    const ai = createTestRuntime(handler, { isTTY: true });
-    expect(await runCli(ton('machines', 'delete', 'batch', '--ai'), '/repo', ai.runtime)).toBe(1);
-    expect(ai.output.stderr).toContain('Refusing to delete machine c9d8e7f6 without --yes in non-interactive mode');
-    expect(ai.requests.some((r) => r.method === 'DELETE')).toBe(false);
-
-    const asked: string[] = [];
-    const declined = createTestRuntime(handler, {
-      isTTY: true,
-      confirm: async (q) => {
-        asked.push(q);
-        return false;
-      },
-    });
-    expect(await runCli(ton('machines', 'delete', 'batch'), '/repo', declined.runtime)).toBe(1);
-    expect(asked).toEqual(['Delete machine c9d8e7f6? Its disk, snapshots and checkpoints are removed.']);
-    expect(declined.output.stderr).toContain('Cancelled.');
-    expect(declined.requests.some((r) => r.method === 'DELETE')).toBe(false);
-
-    const accepted = createTestRuntime(handler, { isTTY: true, confirm: async () => true });
-    expect(await runCli(ton('machines', 'delete', 'batch'), '/repo', accepted.runtime)).toBe(0);
-    expect(accepted.requests.at(-1)).toMatchObject({ method: 'DELETE', path: `/api/machines/${MACHINE_C}` });
-
-    const yes = createTestRuntime(handler, {
-      confirm: async () => {
-        throw new Error('must not prompt');
-      },
-    });
-    expect(await runCli(ton('machines', 'rm', 'batch', '--yes', '--json'), '/repo', yes.runtime)).toBe(0);
-    expect(JSON.parse(yes.output.stdout)).toEqual({ ok: true, machineId: MACHINE_C, action: 'delete' });
-  });
-
   test('events passes --limit and summarises event data', async () => {
     const events = [
       {
@@ -416,19 +301,21 @@ describe('ton machines', () => {
     output.stdout = '';
     expect(await runCli(ton('machines', 'config'), '/repo', runtime)).toBe(0);
     const config = plain(output.stdout);
-    expect(config).toContain('Cloud machines: enabled   default provider: docker');
+    expect(config).toContain('Cloud sandboxes: enabled   default provider: docker');
     expect(config).toContain('idle sleep after:     2m 0s');
     expect(config).toContain('hibernate after:      1d 0h 0m 0s asleep');
+    expect(config).toContain('disk deleted after:   14d 0h 0m 0s asleep');
+    expect(config).toContain('checkpoint kept:      7d 0h 0m 0s after last use');
     expect(config).toContain('Sizes: small, ultra (locked)');
   });
 
   test('API errors become actionable: 404, 409 machine_asleep, 402 out_of_credits, missing API', async () => {
     const cases: Array<[ReturnType<typeof apiError>, string[], string]> = [
       [apiError(404, 'not_found', 'machine not found'), ['show', MACHINE_A], 'Machine "' + MACHINE_A + '" not found: machine not found. Run `ton machines list`'],
-      [apiError(409, 'machine_asleep', 'machine is sleeping'), ['checkpoint', MACHINE_A], `is asleep: machine is sleeping. Wake it first: \`ton machines wake ${MACHINE_A} --wait\``],
+      [apiError(409, 'machine_asleep', 'machine is sleeping'), ['events', MACHINE_A], `is asleep: machine is sleeping. Wake it first: \`ton machines wake ${MACHINE_A} --wait\``],
       [apiError(402, 'out_of_credits', 'your workspace is out of credits'), ['wake', MACHINE_A], 'Out of credits: your workspace is out of credits. Check `ton billing account`'],
-      [apiError(402, 'plan_size_locked', 'size ultra needs the pro plan'), ['create', '--size', 'ultra'], 'Not allowed on the current plan (plan_size_locked)'],
-      [apiError(409, 'state_conflict', 'machine state changed concurrently'), ['sleep', MACHINE_A], `Conflict (state_conflict): machine state changed concurrently. Check its state with \`ton machines show ${MACHINE_A}\``],
+      [apiError(402, 'plan_size_locked', 'size ultra needs the pro plan'), ['wake', MACHINE_A], 'Not allowed on the current plan (plan_size_locked)'],
+      [apiError(409, 'state_conflict', 'machine state changed concurrently'), ['wake', MACHINE_A], `Conflict (state_conflict): machine state changed concurrently. Check its state with \`ton machines show ${MACHINE_A}\``],
       [missingEndpoint(), ['list'], 'This ton618-server has no cloud machines API'],
     ];
     for (const [response, args, expected] of cases) {

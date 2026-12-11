@@ -17,6 +17,11 @@ func (c *Controller) Gate() machines.Gate { return c }
 // sleep cannot start once the turn has arrived), then joins or starts the machine's wake and
 // waits for it, at most Policy.WakeTimeout. Concurrent callers share one wake and all see its
 // progress stages. The wake runs detached from ctx's cancellation but inherits its trace.
+//
+// A new turn is user intent: it clears the crash-loop breaker and wakes a machine the breaker
+// stopped (once per call). The same turn asking again (its mid-turn recovery) does not, and
+// gets machines.ErrCrashLoop while the machine is stopped by the breaker. A ready machine
+// whose daemon dropped is recovered as an automatic recovery (counted by the breaker).
 func (c *Controller) EnsureReady(ctx context.Context, targetID, threadID, turnID string, progress machines.ProgressFunc) (machines.TurnLease, error) {
 	m, err := c.store.GetMachineByTarget(ctx, targetID)
 	if isNotFound(err) {
@@ -51,6 +56,7 @@ func (c *Controller) EnsureReady(ctx context.Context, targetID, threadID, turnID
 			lease.Release(context.WithoutCancel(ctx))
 		}
 	}()
+	mayRestart := c.resetCrashLoop(m.ID, holder)
 	for {
 		if m, err = c.get(ctx, m.ID); err != nil {
 			return nil, err
@@ -63,7 +69,26 @@ func (c *Controller) EnsureReady(ctx context.Context, targetID, threadID, turnID
 			ok = true
 			return lease, nil
 		}
-		f, _ := c.startFlight(ctx, m.ID, opWake, c.wakeFn(m.ID))
+		if inCrashLoop(m) && !c.busy(m.ID) {
+			if !mayRestart {
+				progress("failed", m.Error)
+				return nil, crashLoopError(m)
+			}
+			mayRestart = false // wake it once; if it trips again during this call, give up
+		}
+		var f *flight
+		if m.State == machines.StateReady && !c.busy(m.ID) {
+			// The daemon dropped and nothing is recovering it yet: recover it now (or trip the
+			// crash-loop breaker). A flight that already finished is re-read, never re-woken.
+			st, _ := c.inspectCurrent(ctx, m)
+			c.recoverAuto(ctx, m, st, "turn")
+			if f = c.currentFlight(m.ID); f == nil {
+				continue
+			}
+		}
+		if f == nil {
+			f, _ = c.startFlight(ctx, m.ID, opWake, c.wakeFn(m.ID))
+		}
 		var werr error
 		if f.kind == opWake || f.kind == opRecover {
 			unsub := f.subscribe(progress)

@@ -66,15 +66,12 @@ func TestRequiredAccess(t *testing.T) {
 }
 
 func TestTurnTokenMayCall(t *testing.T) {
-	// The token's thread is th-own on target tg1 (machine m1); th-crew is its crew.
+	// The token's thread is th-own on target tg1 (its sandbox m1); th-crew is its crew.
 	sc := TurnScope{
 		ThreadID: "th-own",
 		Target:   func() string { return "tg1" },
-		Machine:  func() string { return "m1" },
 		Controls: func(id string) bool { return id == "th-crew" },
 	}
-	noMachine := sc
-	noMachine.Machine = func() string { return "" }
 	for _, tc := range []struct {
 		method, path string
 		sc           TurnScope
@@ -172,10 +169,8 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/targets/tg1/probe", sc, false},
 		{"PATCH", "/api/targets/tg1", sc, false},
 		{"POST", "/api/targets", sc, false},
-		// Machines: keep its own machine awake, nothing else.
-		{"POST", "/api/machines/m1/keep-awake", sc, true},
-		{"POST", "/api/machines/m2/keep-awake", sc, false},
-		{"POST", "/api/machines/m1/keep-awake", noMachine, false},
+		// Machines: read-only for agents (no machine writes at all).
+		{"POST", "/api/machines/m1/keep-awake", sc, false},
 		{"DELETE", "/api/machines/m1/keep-awake", sc, false},
 		{"POST", "/api/machines/m1/wake", sc, false},
 		{"POST", "/api/machines/m1/sleep", sc, false},

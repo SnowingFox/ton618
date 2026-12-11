@@ -207,3 +207,24 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 		t.Fatalf("key file = %+v", g)
 	}
 }
+
+func TestLoadAgent37Config(t *testing.T) {
+	for _, k := range []string{"TON618_AGENT37_API_KEY", "TON618_AGENT37_URL", "TON618_AGENT37_TEMPLATE", "TON618_AGENT37_REGION", "TON618_AGENT37_TYPE", "TON618_AGENT37_WEBHOOK_SECRET"} {
+		t.Setenv(k, "")
+	}
+	a := config.Load().Agent37
+	if a.Enabled() || a.BaseURL != "https://api.agent37.com/v1" || a.Template != "ton618-machine" || a.Region != "us" || a.Type != "default" || a.WebhookSecret != "" {
+		t.Fatalf("defaults: %+v", a)
+	}
+	t.Setenv("TON618_AGENT37_API_KEY", " sk_live_x ")
+	t.Setenv("TON618_AGENT37_URL", "http://127.0.0.1:9999/v1/")
+	t.Setenv("TON618_AGENT37_TEMPLATE", "ton618-machine@4")
+	t.Setenv("TON618_AGENT37_REGION", "eu")
+	t.Setenv("TON618_AGENT37_TYPE", "vm")
+	t.Setenv("TON618_AGENT37_WEBHOOK_SECRET", "whsec_abc")
+	a = config.Load().Agent37
+	if !a.Enabled() || a.APIKey != "sk_live_x" || a.BaseURL != "http://127.0.0.1:9999/v1" || a.Template != "ton618-machine@4" ||
+		a.Region != "eu" || a.Type != "vm" || a.WebhookSecret != "whsec_abc" {
+		t.Fatalf("set: %+v", a)
+	}
+}

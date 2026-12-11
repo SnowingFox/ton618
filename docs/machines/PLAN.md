@@ -22,7 +22,7 @@ Read this before touching code. Branch `feat/machines`; the plan is in `~/.claud
 provisioning → booting → ready ⇄ (display active|idle by leases)
 ready → checkpointing → stopping → sleeping       docker: stop (volume kept) | cf: snapshotContainer + destroy
 sleeping --24h--> hibernated                       docker: rm container, keep volume | cf: keep snapshot (30d TTL)
-hibernated/sleeping --14d--> reclaimed             delete volume/native snapshot; portable checkpoint remains
+hibernated/sleeping --7d--> reclaimed              delete volume/native snapshot; the thread's checkpoint remains
 sleeping|hibernated|reclaimed → waking → booting → ready (generation++ whenever a new instance is created)
 any → error (reconciler retries / surfaces) ; any → deleting → deleted
 ```
@@ -93,17 +93,25 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## REST API (all under `/api`, JSON, errors `{code,error,message}` via `writeError`)
 
-**Machines (W2)**
-- `GET /machines/config` → `MachinesConfig`.
-- `GET /machines` → `MachineDetail[]`; `?projectId=`.
-- `POST /machines` with `CreateMachineInput` → `MachineDetail` (async provisioning; follow via the `machine.updated` WS event).
-- `GET /machines/{id}` → `MachineDetail` (instances, checkpoints, leases, latest metrics).
+**Machines (W2; per-thread sandboxes since migration 023)**
+
+Every cloud thread runs on its own sandbox (`machines.thread_id`). It is created with the thread
+(`POST /threads` `{runOn: "cloud", machineSize?}`) or when the thread moves to cloud
+(`PATCH /threads/{id}` `{runOn: "cloud"}`, which reuses the thread's sandbox if it still has one),
+and it is deleted when the thread is archived or deleted; the thread's checkpoint is kept until
+retention expires it. `machineId` on a new thread is refused (400), and a thread may never be
+pointed at another thread's sandbox (409 `machine_in_use`). At start the server gives every
+thread still on a shared machine its own sleeping sandbox (`Controller.EnsureThreadSandboxes`).
+
+- `GET /machines/config` → `MachinesConfig` (policy includes `checkpointTtlSeconds`).
+- `GET /machines` → `MachineDetail[]`; `?projectId=`. Rows carry `threadId`, `threadTitle`,
+  `threadLastActivityAt`, the thread's current `checkpoint` and `checkpointExpiresAt`.
+- `GET /machines/{id}` → `MachineDetail` (instances, checkpoint history, leases, latest metrics).
 - `PATCH /machines/{id}` with `{name?, size?}`. A size change applies on the next boot.
-- `DELETE /machines/{id}`.
-- `POST /machines/{id}/wake`, `/sleep`, `/keep-awake` (`{hours?: 1..4}`), `DELETE /machines/{id}/keep-awake`.
-- `POST /machines/{id}/checkpoint` → `MachineCheckpoint` (W3 does the capture; W2 calls `checkpoint.Service`).
-- `POST /machines/{id}/restore` with `{checkpointId}`.
+- `POST /machines/{id}/wake`: the thread footer starts its own sleeping sandbox.
 - `GET /machines/{id}/events?limit=` (from telemetry), `GET /machines/{id}/metrics?range=1h` (W6 query API).
+- Removed: `POST /machines`, `DELETE /machines/{id}`, `/sleep`, `/keep-awake`, `/checkpoint`,
+  `/restore` (sandboxes sleep on their own, checkpoints are internal, delete = archive the thread).
 
 **Devices and pairing (W1)**
 - `POST /devices/pair/start` (unauthenticated, rate-limited) with `{hostname, os, arch, name, kind}` → `{pairingId, code, pollSecret, expiresAt, approveUrl}`.
@@ -173,7 +181,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 
 ## CLI (W9)
 
-- `ton machines [list] | create [--name --project --size --provider] | show <id> | wake <id> | sleep <id> | keep-awake <id> [--hours N] | cancel-keep-awake <id> | checkpoint <id> | restore <id> <checkpointId> | delete <id> | events <id> | sizes`
+- `ton machines [list] | show <id> | wake <id> [--wait] | events <id> | sizes | config` (read-only overview of per-thread sandboxes; a cloud thread is `ton threads create --cloud [--size <id>]`)
 - `ton devices [list] | pairings | approve <code|id> [--name --shared] | reject <id> | revoke <nodeId>`
 - `ton env show [--project] | edit --file setup.json | versions | rollback <v> | prebuild [--test] | prebuilds`
 - `ton billing [account] | plans | usage [--group-by] | ledger | topup <usd> | plan <id>`
@@ -249,10 +257,9 @@ Browser requests authenticated by an ambient credential (the cookie, a trusted l
 
 - Reads: what the agent briefs advertise (fleet, threads, targets, projects and their environment, environments and prebuilds, machines, billing account/usage/plans, models, usage, quotas, jobs, nodes, gateway status).
 - Writes:
-  - `POST /threads`: the handler pins it to the token thread's target (also via `machineId`) and permission mode, allows no captains, and sets `captainId` to the token's thread (or its captain);
+  - `POST /threads`: the handler pins it to the token thread's target and permission mode (a crew thread asked for on the agent's own cloud sandbox, or with `runOn: "cloud"` from a cloud thread or a bot with crew on cloud, gets a sandbox of its own), allows no captains, and sets `captainId` to the token's thread (or its captain);
   - turns, steer, cancel, btw, worktree and task stop/resume on its own thread and crew, with no permission-mode change on send;
-  - its own target's routes;
-  - `POST /machines/{ownMachine}/keep-awake`.
+  - its own target's routes.
 - Refused (403): approval, plan and question decisions on any thread (a human decides), `PATCH`/`DELETE` threads, edit, rewind, compact, crew changes, API keys, billing writes, grants, devices, providers, environment writes, admin, and every other machine write.
 
 **URLs handed to machines.** Never the main listener. Use these helpers:
@@ -356,3 +363,123 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 - Smoke servers: port 8650+N, DB `ton618_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/ton618`, never `docker rm` containers you didn't create.
 - Commit on your branch (`feat/machines-w<N>-<slug>`) with conventional commits, ending with:
   `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No `[TMates]` (GitHub repo).
+
+## Checkpoint storage (R2)
+
+A thread's checkpoint (the portable checkpoint above, now keyed by thread) is **one object**: `ckpt/<threadId>/<unixMillis>-<sha12>.tar.zst`, a zstd tar (level 3) with `manifest.json` (manifest version 2, with `threadId`, per-checkout `base` and `unpushedCommits`/`changedFiles` counts) first and every distinct file, bundle and patch as `blobs/<sha256>` (`internal/checkpoint/archive.go`). Rows record `format=2`, `object_key`, `base_commit`, `env_version`, a JSON `summary` and the compressed size. Format 1 checkpoints (blob manifests) still restore. Superseding one deletes only its manifest, never the shared blobs.
+
+- **Write path:** capture into a local spool → content hash; when it matches the thread's current checkpoint nothing is written → one `PutIfAbsent` (`If-None-Match: *`) → `CommitCheckpoint` supersedes the previous checkpoint and its object is deleted → `threads.checkpoint_expires_at = now + TTL`.
+- **When:** every sleep (reason `idle` or `sleep`) and, debounced per sandbox by `Policy.CheckpointDebounce` (30 s), after every completed turn on a cloud machine (reason `turn`; `turn.Coordinator` → `machines.CheckpointScheduler` → `lifecycle.Controller.ScheduleCheckpoint`; skipped while a turn, boot or capture holds the sandbox). None right before a sleeping disk is reclaimed (7 d): the sandbox is asleep then and the capture at sleep is already its last state.
+- **Restore:** v2 objects are unpacked into a spool (sha256-checked) and streamed to `restore.sh` like v1. In phase 1 the script now fetches the recorded `base` commit by id from origin when the clone lacks it (best effort, objects only), so a base that is on no branch anymore still restores.
+- **Retention** (`checkpoint.Service.RunRetention`, hourly from the lifecycle controller as `machines.CheckpointRetention`): checkpoints of threads inactive for `TON618_CHECKPOINT_TTL` (168h) and of threads deleted over 7 d ago → object deleted, row `expired`, `checkpoint.expired` event. Superseded/failed rows older than 1 h whose object survived → object deleted. At most daily, an orphan sweep lists `ckpt/` and deletes unreferenced objects older than 48 h (object mtime or the time in the key). `GET /api/machines/config` exposes `policy.checkpointTtlSeconds`.
+- **Driver:** `TON618_BLOB_DRIVER=local` (default, `TON618_BLOB_DIR`) or `r2` (`internal/blobstore/r2.go`, aws-sdk-go-v2 S3 client, region `auto`, `https://<account>.r2.cloudflarestorage.com`, checksums only when required). The server logs `checkpoint storage: …` on start.
+
+| Variable | Meaning |
+|---|---|
+| `TON618_BLOB_DRIVER` | `local` (default) or `r2` |
+| `TON618_R2_ACCOUNT_ID` | Cloudflare account id (endpoint `https://<id>.r2.cloudflarestorage.com`) |
+| `TON618_R2_ACCESS_KEY_ID` / `TON618_R2_SECRET_ACCESS_KEY` | R2 S3 API token, Object Read & Write on the bucket only |
+| `TON618_R2_BUCKET` | bucket, `ton618-checkpoints` by convention |
+| `TON618_R2_ENDPOINT` | optional endpoint override (MinIO, a fake), path-style |
+| `TON618_CHECKPOINT_TTL` | checkpoint lifetime after the thread's last activity (default `168h`) |
+
+**Setup:** `scripts/r2-setup.sh` (wrangler via `npx`, after `npx wrangler login` once) creates the bucket, adds the lifecycle rules (`ckpt/` expire after 14 d as a backstop, incomplete multipart uploads aborted after 1 d) and prints the dashboard steps for the S3 token plus the lines for `~/.ton618/server.env` (mode 0600). `TON618_R2_LIVE_TEST=1 go test -run TestR2Live ./internal/blobstore/` checks the credentials with one object under `test/`.
+
+## agent37 provider
+
+`server/internal/machines/providers/agent37` (`client.go`, `provider.go`, `refs.go`, `webhook.go`) drives [agent37](https://www.agent37.com/docs/agents-api/) sandboxes, the production cloud sandbox pool. Each sandbox is an agent37 instance with a persistent disk; ton618 drives its lifecycle itself.
+
+**Turning it on.** The provider registers only when both of these are set. Otherwise the server logs `agent37 provider disabled: <reason>` and docker stays the default:
+
+- `TON618_AGENT37_API_KEY`;
+- `TON618_PUBLIC_URL`, a public `https` host. Each sandbox's daemon dials `wss://<public host>/ws/nodes` from inside agent37. agent37 blocks private ranges, so loopback, private and `localhost` URLs are refused.
+
+In production also set `TON618_MACHINE_DEFAULT_PROVIDER=agent37`.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `TON618_AGENT37_API_KEY` | (none) | `sk_live_…` workspace key. Sent only as `Authorization: Bearer`; never logged. |
+| `TON618_AGENT37_URL` | `https://api.agent37.com/v1` | Sandbox API base. |
+| `TON618_AGENT37_TEMPLATE` | `ton618-machine` | Workspace template of the machine image; `name@rev` pins a revision. |
+| `TON618_AGENT37_REGION` | `us` | `us`, `eu` or `ap-south`. `eu` and `ap-south` run only `vm` or `performance` instances. |
+| `TON618_AGENT37_TYPE` | `default` | `default`, `vm` (2.5x the rate) or `performance` (4x). |
+| `TON618_AGENT37_WEBHOOK_SECRET` | (none) | `whsec_…` secret of the status webhook. Without it the webhook route is not mounted. |
+| `TON618_MACHINE_DEFAULT_PROVIDER` | `docker` | `agent37` in production. |
+
+**Sizes** (agent37 default-type shapes, `Capabilities.Sizes = [small medium large ultra]`):
+
+| ton618 size | agent37 shape | Disk |
+|---|---|---|
+| small | 2 vCPU / 4 GB | 12 GB (shape max) |
+| medium | 4 vCPU / 8 GB | 20 GB (shape max) |
+| large (default) | 4 vCPU / 16 GB | 40 GB (shape max) |
+| ultra | 4 vCPU / 32 GB | 64 GB (the tier; the shape allows 80) |
+
+`hyper` and `bigguy` need the 8 vCPU / 64 GB shape, which is `vm` only, so agent37 does not offer them this round. The capabilities are `MaxVCPU 4`, `MaxMemoryGB 32` and `MaxDiskGB 64`, with `PersistentDisk`, `StopStart` and `NativeSnapshot` set and no snapshot TTL.
+
+**Mapping.**
+
+- **Refs.** `ProviderRef` and `VolumeRef` are both `agent37/<instanceId>`. agent37 has no detached volumes: the disk belongs to the instance.
+  - When the controller recreates a generation and keeps the disk (`CreateRequest.VolumeRef`), the provider reuses that instance:
+    1. It PATCHes the new env (new node token and generation).
+    2. It rebuilds the container: restart if running, start if stopped, or start then restart if asleep, because a wake restores the old environment. When the size changed it resizes instead, which also rebuilds the container.
+    3. It returns the same ref.
+  - If the instance is gone, a fresh one is created.
+- **Create** is `POST /instances` with:
+  - `template` set to the project snapshot (`CreateRequest.NativeSnapshot`) or the base template;
+  - the size's `resources`, the daemon `env`, `mount_path: /workspace` and `auto_sleep: false`;
+  - `metadata {ton618_machine, ton618_gen, ton618_ws, ton618_scope, ton618_size}`;
+  - an `Idempotency-Key` from `machineID/generation`.
+
+  A snapshot that cannot boot the size (agent37 only grows a snapshot's disk) falls back to the base template; a project snapshot never gates boot.
+- **Start** is `/start`, polled until `running`; a host move answers `202`.
+- **Stop** is `/sleep`, which keeps memory and processes on a best-effort basis. It falls back to `/stop` if the sleep fails.
+- **Destroy.** `Destroy(keepVolume)` calls `/stop`, keeping the disk; otherwise it calls `DELETE`. `DeleteVolume` deletes the instance.
+- **Restart** (`machines.Restarter`) is `/restart`.
+- **Inspect** is `GET /instances/{id}`, mapped as follows:
+  - `provisioning` → creating;
+  - `running`, `starting`, `restarting`, `updating`, `waking` → running;
+  - `sleeping`, `stopped`, `stopping` → stopped;
+  - `failed` → failed;
+  - `deleting`, `deleted` → destroyed;
+  - 404 → missing.
+
+  For running and failed instances the provider also reads the `/logs` health. `oom_suspected`, or `resource_verdict.memory = critical`, adds "out of memory" to `Detail` for the crash-cause classifier.
+- **List** is `GET /instances`, filtered client-side to `metadata.ton618_scope`, which is the same per-database scope as docker's. `MachineRef` answers from what List, Create and Inspect saw.
+- **Available** is `GET /billing`. A workspace that is past due or has a balance ≤ 0 is unavailable. agent37 needs one day of the instance's running rate to create it.
+- **Retries.**
+  - The client retries 429, `try_again`, 5xx and transport errors with exponential backoff, jitter and `Retry-After`.
+  - Create is not retried after `provisioning_failed`.
+  - A snapshot is retried only after 429 or `try_again`, because a repeat would publish another revision.
+
+**Why `auto_sleep` is off.** agent37's auto-sleep counts only inbound traffic to the instance URLs and exec as activity. It never counts the daemon's outbound WebSocket to ton618, so it would sleep sandboxes in the middle of a turn. ton618 sleeps them itself on idle (`/sleep`) and never sets `auto_sleep`. `KeepAlive` is a no-op.
+
+**Project snapshots (L2).**
+
+- `Snapshot(inst, name)` calls `POST /instances/{id}/snapshot {name}`. It publishes a workspace template under the requested name, fitted to `^[a-z][a-z0-9-]{1,62}$`, for example `ton618-p<project>-<tier>-<hash8>`.
+- It polls `GET /templates/{name}` until the status is `ready` and returns `name@revision` together with the revision's `size_bytes`.
+- `DeleteSnapshot` calls `DELETE /templates/{name}` (a 404 counts as deleted). That deletes every revision, so ton618 uses one template name per snapshot.
+- The base template and `agent37-*` system templates are never deleted through this path.
+- Storage costs $0.08/GB-month until the template is deleted.
+
+**Machine template.** `make machine-template-agent37` publishes the machine image as the agent37 template `$TON618_AGENT37_TEMPLATE` (default `ton618-machine`). The run costs money, so ask first. Steps:
+
+1. It builds `deploy/machines/bin` with `make machine-daemon MACHINE_ARCH=amd64`, because agent37 runs linux/amd64 only.
+2. `scripts/agent37-template-build.sh` packs `deploy/machines` (the Dockerfile at its root) into a gzipped context of at most 1 GB.
+3. It calls `POST /template-builds {name, size_bytes}`, `PUT`s the context to the presigned `upload_url`, calls `POST /template-builds/{id}/start` and tails `/template-builds/{id}/logs` until the build reads `succeeded`.
+4. It pins the template `entrypoint` to the Dockerfile's `["/usr/bin/tini","--","/opt/ton618/bin/entrypoint.sh"]`.
+
+`DRY_RUN=1` only packs the context and prints the requests. The disk mounts at `/workspace` (`mount_path`); the image keeps its binaries in `/opt/ton618/bin` and its user home outside the mount, so the mount hides nothing the image ships.
+
+**Webhook (optional).** `POST /api/machines/providers/agent37/webhook` is mounted only when `TON618_AGENT37_WEBHOOK_SECRET` is set.
+
+- **Auth.** The route needs no session; a Standard Webhooks signature authenticates it. The signature is HMAC-SHA256 over `webhook-id.webhook-timestamp.body`, keyed with the base64 secret after `whsec_`. Timestamps more than 5 minutes off are refused. The machine listener never serves the route.
+- **Dispatch.** An `instance.status.updated` event with status `failed`, `stopped`, `sleeping` or `deleted` for an instance with `metadata.ton618_machine` calls `machines.InstanceEventSink.OnInstanceDown`. The lifecycle controller implements it in `lifecycle/instance_events.go`.
+- **Recovery.** The controller starts the same `opRecover` wake flight the reconciler would, if all of these hold:
+  - the machine is `ready` and no other operation is in flight on it;
+  - the event's generation is current;
+  - `Inspect` confirms the instance is not running.
+
+  Events arrive out of order and are retried, so anything else is ignored.
+- **Registration.** Register the webhook once with `POST /v1/webhooks {"url":"<TON618_PUBLIC_URL>/api/machines/providers/agent37/webhook"}` and store the returned secret.
+- **Limits.** agent37 sends no event when a process crashes inside a running instance. Disconnect detection still covers that case.

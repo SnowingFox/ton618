@@ -2,7 +2,7 @@ import type { CreateThreadInput } from '@ton618/core/api';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { optString } from '../../cli/args';
-import { resolveIssueUuid, resolveMachineId } from '../../cli/resolve';
+import { resolveIssueUuid } from '../../cli/resolve';
 import { SilentError } from '../../errors';
 import {
   resolveCaptainRef,
@@ -48,10 +48,15 @@ export const runThreadsCreateCommand = async (
     ? await resolveTargetId(client, targetRaw)
     : undefined;
 
-  const machineRaw = optString(options.machine);
-  const machineId = machineRaw
-    ? await resolveMachineId(client, machineRaw)
-    : undefined;
+  if (options.machine !== undefined) {
+    throw new SilentError(
+      '--machine is no longer supported: every cloud thread gets its own sandbox. Use --cloud [--size <id>].'
+    );
+  }
+  const cloud = options.cloud === true;
+  if (cloud && targetId) {
+    throw new SilentError('--cloud runs the thread on its own sandbox; drop --target.');
+  }
 
   const issueRaw = optString(options.issue);
   const issueId = issueRaw
@@ -64,7 +69,8 @@ export const runThreadsCreateCommand = async (
     title: options.title?.trim() || undefined,
     projectId,
     targetId,
-    machineId,
+    runOn: cloud ? 'cloud' : undefined,
+    machineSize: cloud ? optString(options.size) : undefined,
     cwd: options.cwd?.trim() || undefined,
     branch: optString(options.branch),
     baseBranch: optString(options.base),

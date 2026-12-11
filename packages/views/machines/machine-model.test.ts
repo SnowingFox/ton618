@@ -12,7 +12,6 @@ import {
   formatBytes,
   formatMicrosUsd,
   keepAwakeRemainingMs,
-  machineActionState,
   machineFailureCopy,
   machineStageCopy,
   percentOf,
@@ -128,50 +127,6 @@ describe("timers", () => {
   });
 });
 
-describe("machineActionState", () => {
-  test("asleep machines can wake but not sleep or keep awake", () => {
-    const state = machineActionState(machine({ displayStatus: "sleeping", state: "sleeping" }), NOW);
-    expect(state.canWake).toBe(true);
-    expect(state.canSleep).toBe(false);
-    expect(state.canKeepAwake).toBe(false);
-    expect(state.canCheckpoint).toBe(false);
-  });
-
-  test("keep awake is unavailable while an agent runs and becomes cancel once held", () => {
-    const running = machineActionState(
-      machine({ displayStatus: "active", activeLeases: [lease("agent_run", "2026-12-11T12:01:30Z")] }),
-      NOW,
-    );
-    expect(running.canKeepAwake).toBe(false);
-    expect(running.keepAwakeHint).toBe("Available after the current turn ends");
-
-    const idle = machineActionState(machine(), NOW);
-    expect(idle.canKeepAwake).toBe(true);
-    expect(idle.canCancelKeepAwake).toBe(false);
-
-    const held = machineActionState(
-      machine({ displayStatus: "active", activeLeases: [lease("manual", "2026-12-11T16:00:00Z")] }),
-      NOW,
-    );
-    expect(held.canKeepAwake).toBe(false);
-    expect(held.canCancelKeepAwake).toBe(true);
-  });
-
-  test("an expired manual lease can be renewed", () => {
-    const state = machineActionState(
-      machine({ activeLeases: [lease("manual", "2026-12-11T11:59:00Z")] }),
-      NOW,
-    );
-    expect(state.canKeepAwake).toBe(true);
-    expect(state.canCancelKeepAwake).toBe(false);
-  });
-
-  test("optimistic placeholders offer nothing", () => {
-    const state = machineActionState(machine({ displayStatus: "starting", optimistic: true }), NOW);
-    expect(Object.values(state).filter((v) => v === true)).toEqual([]);
-  });
-});
-
 describe("size table", () => {
   test("plan-locked sizes are disabled with the plan that unlocks them", () => {
     const options = resolveSizeOptions(SIZES);
@@ -215,15 +170,19 @@ describe("copy", () => {
     expect(formatMicrosUsd(0)).toBe("$0.00");
   });
 
-  test("lifecycle policy formats sleep, hibernate, and reclaim timers", () => {
+  test("lifecycle policy formats idle sleep, disk deletion and checkpoint retention", () => {
     expect(
       describeLifecyclePolicy({
         idleSleepAfterSeconds: 120,
-        hibernateAfterSeconds: 86_400,
-        reclaimAfterSeconds: 14 * 86_400,
+        reclaimAfterSeconds: 7 * 86_400,
+        checkpointTtlSeconds: 7 * 86_400,
       }),
     ).toBe(
-      "Sleeps after 2m 0s idle · hibernates after 1d 0h 0m 0s · deleted after 14d 0h 0m 0s asleep; your latest checkpoint is kept",
+      "Sleeps after 2m 0s idle · disk deleted after 7d 0h 0m 0s asleep · checkpoint kept 7d 0h 0m 0s after last use",
+    );
+    // An older server without a checkpoint TTL: the checkpoint clause is left out.
+    expect(describeLifecyclePolicy({ idleSleepAfterSeconds: 90, reclaimAfterSeconds: 3600 })).toBe(
+      "Sleeps after 1m 30s idle · disk deleted after 1h 0m 0s asleep",
     );
   });
 
@@ -232,6 +191,7 @@ describe("copy", () => {
     expect(machineStageCopy("restoring")).toBe("Restoring checkpoint…");
     expect(machineStageCopy("setup")).toBe("Running setup…");
     expect(machineStageCopy("failed")).toBe("Machine couldn't start");
+    expect(machineStageCopy("recovering")).toBe("Sandbox restarted, recovering…");
     expect(machineStageCopy("something_new")).toBe("Preparing machine…");
   });
 
@@ -241,6 +201,8 @@ describe("copy", () => {
     expect(machineFailureCopy("machine_capacity")?.title).toBe("Cloud machine couldn't start");
     expect(machineFailureCopy("machine_unavailable")?.link.to).toBe("/machines");
     expect(machineFailureCopy("machine_disconnected")?.title).toBe("Machine disconnected");
+    expect(machineFailureCopy("machine_crash_loop")?.title).toBe("Sandbox keeps crashing");
+    expect(machineFailureCopy("machine_crash_loop")?.body).toContain("out of memory");
     expect(machineFailureCopy("machine_error")?.title).toBe("Machine error");
     expect(machineFailureCopy("machine_error")?.link.to).toBe("/machines");
     expect(machineFailureCopy("machine_custom_timeout")?.title).toBe("Machine error");

@@ -26,6 +26,7 @@ import {
 } from "@ton618/ui";
 import { FleetStatusGlyph } from "../captains/fleet-shared";
 import { formatRelativeTime } from "../common/format";
+import { crewRunsOnCloud } from "../machines/sandbox-model";
 import { useNavigation } from "../navigation";
 import { PanelIconButton } from "./issue-primitives";
 
@@ -186,8 +187,9 @@ export function SpawnCrewPopover({
       {
         captainId,
         projectId: botThread?.projectId,
-        targetId: cfg?.crewTargetId ?? botThread?.targetId,
-        machineId: cfg?.crewMachineId,
+        // Crew on cloud: every crew thread gets its own sandbox.
+        runOn: crewRunsOnCloud(cfg) ? "cloud" : undefined,
+        targetId: crewRunsOnCloud(cfg) ? undefined : (cfg?.crewTargetId ?? botThread?.targetId),
         cwd: botThread?.projectId ? undefined : botThread?.cwd,
         branch: branch.trim() || undefined,
         createWorktree: Boolean(botThread?.projectId) && createWorktree,
@@ -366,8 +368,9 @@ export function useSpawnCrewForIssue({
         {
           captainId: isBot ? threadId : thread?.captainId,
           projectId: issue.projectId ?? thread?.projectId,
-          targetId: cfg?.crewTargetId ?? thread?.targetId,
-          machineId: cfg?.crewMachineId,
+          // Crew on cloud: every crew thread gets its own sandbox.
+          runOn: crewRunsOnCloud(cfg) ? "cloud" : undefined,
+          targetId: crewRunsOnCloud(cfg) ? undefined : (cfg?.crewTargetId ?? thread?.targetId),
           cwd: issue.projectId || thread?.projectId ? undefined : thread?.cwd,
           issueId: issue.id,
           createWorktree: true,

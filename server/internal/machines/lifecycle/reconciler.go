@@ -48,6 +48,10 @@ func (c *Controller) reconcile(ctx context.Context) {
 }
 
 func (c *Controller) reconcileMachine(ctx context.Context, m machines.Machine, now time.Time) {
+	if inCrashLoop(m) {
+		// Stopped by the crash-loop breaker: only a new turn or a manual wake restarts it.
+		return
+	}
 	switch m.State {
 	case machines.StateReady, machines.StateSleeping, machines.StateHibernated, machines.StateReclaimed, machines.StateError:
 		c.mu.Lock()
@@ -101,7 +105,8 @@ func (c *Controller) reconcileReady(ctx context.Context, m machines.Machine, now
 		c.mu.Unlock()
 		c.event(telemetry.EventNodeDisconnected, m, "warn", map[string]any{"nodeId": m.NodeID, "generation": m.Generation, "since": first})
 		c.event(evReconcilerRecover, m, "warn", map[string]any{"reason": "daemon disconnected", "generation": m.Generation})
-		c.startFlight(ctx, m.ID, opRecover, c.wakeFn(m.ID))
+		st, _ := c.inspectCurrent(ctx, m)
+		c.recoverAuto(ctx, m, st, "reconciler")
 		return
 	}
 	c.mu.Lock()

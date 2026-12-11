@@ -28,7 +28,12 @@ export type ThreadsCreateOptions = GlobalCliOptions & {
   crew?: boolean;
   project?: string | number;
   target?: string | number;
+  /** Removed (shared machines); rejected with a hint to use --cloud. */
   machine?: string | number;
+  /** Run on its own new cloud sandbox. */
+  cloud?: boolean;
+  /** Sandbox size with --cloud (default: the project's environment size, else Large). */
+  size?: string;
   cwd?: string;
   branch?: string | number;
   base?: string | number;

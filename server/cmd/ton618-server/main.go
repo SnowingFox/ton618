@@ -39,6 +39,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machineexec"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
+	"github.com/SnowingFox/ton618/server/internal/machines/providers/agent37"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -417,17 +418,30 @@ func main() {
 	} else if cfg.Cloudflare.Enabled() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
-
-	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
-	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
-	// service. W2's controller consumes both through its deps:
-	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
-	// (checkpointService implements machines.CheckpointService, envService
-	// machines.EnvironmentService).
-	blobStore, err := blobstore.NewLocalFS(cfg.BlobDir)
-	if err != nil {
-		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
+	// agent37 sandboxes (production default), only with TON618_AGENT37_API_KEY and a public
+	// TON618_PUBLIC_URL the sandboxes can dial. Scoped like docker so servers sharing one
+	// agent37 workspace never orphan-collect each other's instances. Never log the key.
+	if reason := agent37.DisabledReason(cfg); reason != "" {
+		logger.Printf("agent37 provider disabled: %s", reason)
+	} else if err := agent37.RegisterIfEnabled(machineProviders, cfg, dockerProviderScope(cfg)); err != nil {
+		logger.Fatalf("failed to configure the agent37 machine provider: %v", err)
+	} else {
+		logger.Printf("machine provider agent37: %s (template %q, region %s, type %s)", cfg.Agent37.BaseURL, cfg.Agent37.Template, cfg.Agent37.Region, cfg.Agent37.Type)
 	}
+
+	// W3: blob store (thread checkpoints: TON618_BLOB_DRIVER=local under TON618_BLOB_DIR, or r2
+	// with TON618_R2_*), dev environments + prebuild builder (docker provider snapshots, hourly
+	// input check) and the checkpoint service. W2's controller consumes both through its deps:
+	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
+	// (checkpointService implements machines.CheckpointService and machines.CheckpointRetention,
+	// envService machines.EnvironmentService).
+	blobCtx, cancelBlob := context.WithTimeout(context.Background(), 10*time.Second)
+	blobStore, err := blobstore.Open(blobCtx, cfg)
+	cancelBlob()
+	if err != nil {
+		logger.Fatalf("failed to open the %s blob store: %v", cfg.BlobDriver, err)
+	}
+	logger.Printf("checkpoint storage: %s", blobstore.Describe(blobStore))
 	machineExec := machineexec.New(nodeHub)
 	var prebuildRunner envs.BuildRunner
 	if cfg.Machines.Enabled {
@@ -456,6 +470,7 @@ func main() {
 	checkpointService := checkpoint.NewService(store, blobStore, machineExec, checkpoint.Options{
 		Telemetry: telemetryRT.Sink,
 		Tracer:    telemetryRT.Tracer,
+		TTL:       machines.PolicyFromConfig(cfg.Machines).CheckpointTTL,
 	})
 
 	// W2: cloud machine lifecycle controller (create/wake/sleep/hibernate/reclaim, leases,
@@ -643,6 +658,19 @@ func main() {
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
+		// Per-thread sandboxes: threads still on another thread's machine (shared machines
+		// before migration 023) each get their own sleeping sandbox, once at start.
+		go func() {
+			ctx, cancel := context.WithTimeout(watchCtx, 5*time.Minute)
+			defer cancel()
+			moved, err := machineController.EnsureThreadSandboxes(ctx)
+			if err != nil {
+				logger.Printf("machines: per-thread sandboxes: %v", err)
+			}
+			if moved > 0 {
+				logger.Printf("machines: moved %d thread(s) onto their own sandbox", moved)
+			}
+		}()
 	}
 	go connectorManager.Start(watchCtx)
 

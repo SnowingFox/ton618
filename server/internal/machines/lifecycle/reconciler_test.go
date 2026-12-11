@@ -127,7 +127,7 @@ func TestIdleSleepAndKeepAwake(t *testing.T) {
 		t.Fatal("machine.sleeping not emitted")
 	}
 	d, _ = h.c.Detail(ctx, m.ID, false)
-	if d.HibernatesAt == nil || d.ReclaimsAt == nil || !d.ReclaimsAt.Equal(got.SleptAt.Add(14*24*time.Hour)) {
+	if d.HibernatesAt == nil || d.ReclaimsAt == nil || !d.ReclaimsAt.Equal(got.SleptAt.Add(7*24*time.Hour)) {
 		t.Fatalf("sleeping detail timers: %v %v", d.HibernatesAt, d.ReclaimsAt)
 	}
 }

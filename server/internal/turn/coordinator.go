@@ -157,6 +157,10 @@ type managedTurn struct {
 	gwErrMessage      string
 	isCloudMachine    bool
 	usedPlatformRelay bool
+	// machineNodeID is the cloud machine's daemon node the harness runs on (cloud turns only).
+	machineNodeID string
+	// machineRetries counts mid-turn reruns on a recovered sandbox (at most one, machine_retry.go).
+	machineRetries int
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID
@@ -902,43 +906,33 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// the whole turn, including turn_waiting on background tasks. Persistent devboxes skip this.
 	if tgtCfg.MachineID != "" {
 		gateStart := time.Now()
-		lease, gateErr := c.gate().EnsureReady(ctx, tgtCfg.ID, thread.ID, l.turnRecord.ID, func(stage, message string) {
-			_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{
-				Type: "machine_status", TurnID: l.turnRecord.ID, Status: stage, Message: message,
-			})
-		})
+		progress := machineProgress(l.norm, l.turnRecord.ID)
+		lease, gateErr := c.gate().EnsureReady(ctx, tgtCfg.ID, thread.ID, l.turnRecord.ID, progress)
 		res.addSpan("machine.ensure_ready", gateStart, gateErr, map[string]any{"machineId": tgtCfg.MachineID})
 		if gateErr != nil && !errors.Is(gateErr, machines.ErrNotMachine) {
 			if ctx.Err() != nil {
 				c.failLaunch(l, "", nil)
 				return
 			}
-			code := "machine_unavailable"
-			switch {
-			case errors.Is(gateErr, machines.ErrOutOfCredits):
-				code = "out_of_credits"
-			case errors.Is(gateErr, machines.ErrCapacity):
-				code = "machine_capacity"
-			}
-			c.failLaunch(l, code, gateErr)
+			c.failLaunch(l, machineGateErrorCode(gateErr), gateErr)
 			return
 		}
 		res.lease = lease
-		// Reload: waking may have moved the target to a new node/generation.
-		if fresh, err := c.store.GetTarget(ctx, tgtCfg.ID); err == nil {
-			tgtCfg = fresh
-		}
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
-			c.failLaunch(l, "machine_unavailable", fmt.Errorf("machine node %s is not connected", tgtCfg.NodeID))
-			return
-		}
-		built, err := rt.Target(tgtCfg)
+		// Reload: waking may have moved the target to a new node/generation. A node that
+		// dropped again right after ready gets one more EnsureReady before the turn fails.
+		fresh, built, failCode, err := c.machineExecTarget(ctx, res, tgtCfg, thread.ID, l.turnRecord.ID, progress)
 		if err != nil {
-			buildErr := fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
-			c.failLaunch(l, classifyLaunchFailure(true, ErrorCodeMachineError, buildErr), buildErr)
+			if ctx.Err() != nil {
+				c.failLaunch(l, "", nil)
+				return
+			}
+			c.failLaunch(l, failCode, err)
 			return
 		}
+		tgtCfg = fresh
+		c.mu.Lock()
+		l.m.machineNodeID = tgtCfg.NodeID
+		c.mu.Unlock()
 		execTarget = built
 		l.execTarget = built
 		l.tgtCfg = tgtCfg
@@ -1507,6 +1501,15 @@ func (c *Coordinator) finishTurn(
 
 	ctx := context.Background()
 
+	// A cloud sandbox that died mid-turn is recovered and the turn runs once more on it (the
+	// same request, or a continuation when output exists). The stale-session self-heal below
+	// then applies to that run's outcome.
+	machineContinued := false
+	if c.machineRetryEligible(turnCtx, m, runner, makeCallbacks, outcome) {
+		outcome, execTarget, turnReq, machineContinued = c.retryOnRecoveredMachine(
+			turnCtx, m, runner, makeCallbacks, thread, turnRecord, execTarget, turnReq, outcome)
+	}
+
 	// Self-heal stale native provider sessions (e.g. after a cloud container recreate, snapshot
 	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
 	// retry once in a fresh session with a concise prior-conversation summary.
@@ -1519,7 +1522,9 @@ func (c *Coordinator) finishTurn(
 		thread.HarnessSessionID = ""
 		thread.ResumeSessionAt = ""
 
-		if runner != nil && makeCallbacks != nil && turnCtx.Err() == nil && !m.normalizer.HasVisibleOutput() {
+		// A continuation after a sandbox restart fails on the missing session before any output
+		// of its own, so it also gets the fresh-session retry.
+		if runner != nil && makeCallbacks != nil && turnCtx.Err() == nil && (!m.normalizer.HasVisibleOutput() || machineContinued) {
 			retryReq := turnReq
 			retryReq.ProviderSessionID = ""
 			retryReq.ResumeSessionAt = ""
@@ -1682,6 +1687,7 @@ func (c *Coordinator) finishTurn(
 				go c.autoTitleAsync(latest, execTarget, turnReq, nil, turnRecord.UserMessage)
 			}
 		}
+		c.scheduleTurnCheckpoint(m)
 	}
 
 	c.broadcastThreadSnapshot(ctx, thread.ID)

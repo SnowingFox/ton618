@@ -31,6 +31,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -85,6 +86,8 @@ type Server struct {
 	envs *envs.Service
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	machines *lifecycle.Controller
+	// instanceEvents receives provider instance events (agent37 webhook); default: machines.
+	instanceEvents machines.InstanceEventSink
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -146,6 +149,9 @@ type Dependencies struct {
 	Envs *envs.Service
 	// W2: cloud machine lifecycle controller (nil = machines disabled).
 	Machines *lifecycle.Controller
+	// InstanceEvents receives provider instance events (POST
+	// /api/machines/providers/agent37/webhook). Nil: the Machines controller, when set.
+	InstanceEvents machines.InstanceEventSink
 	// W4: KV backs per-API-key rate limits (nil = no limits). ModelGateway serves
 	// /gateway/official and /gateway/r/{routeId}. Pass the *auth.Service as Auth: it also backs
 	// /api/api-keys.
@@ -207,6 +213,10 @@ func NewServer(deps Dependencies) *Server {
 	}
 	if s.grants == nil {
 		s.grants = grants.NoopBroker{}
+	}
+	s.instanceEvents = deps.InstanceEvents
+	if s.instanceEvents == nil && deps.Machines != nil {
+		s.instanceEvents = deps.Machines
 	}
 	// W6: admin query API over the telemetry database.
 	s.telemetryQuery = deps.TelemetryQuery
@@ -665,6 +675,9 @@ func (s *Server) Router() http.Handler {
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
 		s.mountMachineRoutes(api)
+		// agent37 instance.status.updated webhook (public, signature-checked; only with
+		// TON618_AGENT37_WEBHOOK_SECRET)
+		s.mountAgent37Webhook(api)
 		// Developer mock sign-in (TON618_DEV_AUTH=1 only; see handlers_dev_auth.go)
 		if s.devAuth {
 			s.mountDevAuthRoutes(api)

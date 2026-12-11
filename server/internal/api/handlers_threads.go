@@ -13,7 +13,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
-	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -65,10 +64,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ProjectID          string                    `json:"projectId"`
 		TargetID           string                    `json:"targetId"`
-		MachineID          string                    `json:"machineId"`
-		RunOn              string                    `json:"runOn"`           // "cloud" | "target" (lazy cloud machine when "cloud" & machineId == "")
-		MachineSize        string                    `json:"machineSize"`     // optional size for lazy cloud machine
-		MachineProvider    string                    `json:"machineProvider"` // optional provider for lazy cloud machine
+		MachineID          string                    `json:"machineId"`       // rejected: every cloud thread gets its own sandbox
+		RunOn              string                    `json:"runOn"`           // "cloud" (its own sandbox) | "target"
+		MachineSize        string                    `json:"machineSize"`     // sandbox size (default: project environment size, else Large)
+		MachineProvider    string                    `json:"machineProvider"` // sandbox provider (default: the server default)
 		Visibility         string                    `json:"visibility"`      // "workspace" | "private"
 		Cwd                string                    `json:"cwd"`
 		Branch             string                    `json:"branch"`
@@ -125,11 +124,18 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			owningBot = &b
 		}
 	}
+	if machineID != "" {
+		writeError(w, http.StatusBadRequest, "validation_error", errMachineIDOnCreate)
+		return
+	}
+	runOnCloud := strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud")
 	if owningBot != nil && owningBot.BotConfig != nil {
 		cfg := owningBot.BotConfig
-		if targetID == "" && machineID == "" {
-			if cm := strings.TrimSpace(cfg.CrewMachineID); cm != "" {
-				machineID = cm
+		if targetID == "" && !runOnCloud {
+			if cfg.CrewOnCloud() {
+				// Crew on cloud: each crew thread gets its own sandbox (a configured crew machine
+				// is no longer shared).
+				runOnCloud = true
 			} else if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" {
 				targetID = ct
 			}
@@ -148,55 +154,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Capy-style lazy cloud machine provisioning: when runOn == "cloud" with no pre-existing
-	// machineId, create a sleeping cloud machine attached to this thread/project (starts on first run).
-	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
-		if s.machines == nil {
-			writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
-			return
-		}
-		autoName := strings.TrimSpace(in.Title)
-		if autoName == "" || autoName == "New Thread" {
-			autoName = "Cloud machine"
-		}
-		createdMachine, mErr := s.machines.Create(ctx, lifecycle.CreateInput{
-			WorkspaceID: wsID,
-			OwnerUserID: callerUserID,
-			Name:        autoName,
-			ProjectID:   strings.TrimSpace(in.ProjectID),
-			Size:        strings.TrimSpace(in.MachineSize),
-			Provider:    strings.TrimSpace(in.MachineProvider),
-			Start:       false,
-		})
-		if mErr != nil {
-			writeMachineError(w, mErr)
-			return
-		}
-		machineID = createdMachine.ID
-		targetID = createdMachine.TargetID
-	}
-
-	if machineID != "" && targetID == "" {
-		// A thread on a cloud machine runs on the machine's own target; the machine may be
-		// asleep (it wakes when the first turn starts).
-		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
-		if !ok {
-			return
-		}
-		if targetID != "" && targetID != mt {
-			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
-			return
-		}
-		targetID = mt
-	} else if machineID != "" && strings.TrimSpace(in.TargetID) != "" {
-		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
-		if !ok {
-			return
-		}
-		if targetID != mt {
-			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
-			return
-		}
+	// Every cloud thread runs on its own sandbox (Capy: "Every cloud thread runs on its own
+	// Linux VM"). The thread row is created first; its sandbox is created bound to it below.
+	if runOnCloud && targetID != "" {
+		writeError(w, http.StatusBadRequest, "validation_error", `targetId cannot be combined with runOn: "cloud"`)
+		return
 	}
 
 	var linkedIssue *protocol.Issue
@@ -221,7 +183,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	if strings.TrimSpace(in.ProjectID) != "" {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID {
-			if targetID == "" {
+			if targetID == "" && !runOnCloud {
 				targetID = proj.TargetID
 			}
 			// proj.Cwd is a path on the project's own target; on another target it doesn't
@@ -246,16 +208,34 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if targetID == "" {
-		targetID = db.DefaultLocalTargetID
-	}
-	if targetID != "" && machineID == "" {
-		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID {
-			writeError(w, http.StatusNotFound, "not_found", "target not found")
-			return
+	if !runOnCloud {
+		if targetID == "" {
+			targetID = db.DefaultLocalTargetID
+		}
+		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil {
+			if tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID {
+				writeError(w, http.StatusNotFound, "not_found", "target not found")
+				return
+			}
+			if tgt.MachineID != "" {
+				// A sandbox is never shared. An agent asking for a crew thread on its own sandbox
+				// (or its bot's crew machine) gets a new sandbox for it instead.
+				if !s.sandboxCrewTarget(r, owningBot, tgt.ID) {
+					writeError(w, http.StatusBadRequest, "validation_error", errMachineIDOnCreate)
+					return
+				}
+				runOnCloud, targetID = true, ""
+				if cwd == strings.TrimSpace(tgt.DefaultCwd) {
+					cwd = ""
+				}
+			}
 		}
 	}
-	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
+	if runOnCloud && s.machines == nil {
+		writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
+		return
+	}
+	if !s.turnThreadCreate(w, r, targetID, runOnCloud, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
 	}
 	if harnessID == "" {
@@ -266,7 +246,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var worktreePath string
-	if in.CreateWorktree {
+	if in.CreateWorktree && !runOnCloud {
 		if cwd == "" || branch == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
 			return
@@ -310,10 +290,16 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A cloud thread is created on the default local target and moved onto its sandbox right
+	// after (the sandbox is bound to the thread id, which exists only once the row does).
+	rowTarget := targetID
+	if runOnCloud {
+		rowTarget = db.DefaultLocalTargetID
+	}
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
-		TargetID:           targetID,
+		TargetID:           rowTarget,
 		CreatedByUserID:    callerUserID,
 		Visibility:         visibility,
 		Cwd:                cwd,
@@ -338,10 +324,22 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "create thread failed")
 		return
 	}
-	if machineID != "" {
-		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
-			handleDBError(w, err, "bind thread to machine failed")
+	if runOnCloud {
+		sandbox, err := s.createThreadSandbox(ctx, created, in.MachineSize, in.MachineProvider, callerUserID)
+		if err != nil {
+			// No half-made cloud thread: drop the row and report why the sandbox failed.
+			_ = s.db.DeleteThread(context.WithoutCancel(ctx), created.ID)
+			writeMachineError(w, err)
 			return
+		}
+		if err := s.db.MoveThreadToSandbox(ctx, created.ID, sandbox.TargetID, sandbox.ID); err != nil {
+			_ = s.db.DeleteThread(context.WithoutCancel(ctx), created.ID)
+			s.machines.DeleteThreadSandbox(ctx, created.ID)
+			handleDBError(w, err, "bind thread to its sandbox failed")
+			return
+		}
+		if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
+			created = refreshed
 		}
 	}
 
@@ -500,9 +498,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		Cwd          *string `json:"cwd"`
 		Branch       *string `json:"branch"`
 		WorktreePath *string `json:"worktreePath"`
-		// Switch the thread's execution runtime (local / SSH devbox / cloud machine).
+		// Switch the thread's execution runtime: local / SSH devbox (targetId), or its own cloud
+		// sandbox (runOn "cloud", created on first use and reused). machineId may only name the
+		// thread's own sandbox.
 		TargetID  *string `json:"targetId"`
 		MachineID *string `json:"machineId"`
+		RunOn     *string `json:"runOn"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -511,24 +512,51 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 
 	var switchedRuntime bool
 	var nextMachineID string
-	if in.TargetID != nil || in.MachineID != nil {
+	toCloud := in.RunOn != nil && strings.EqualFold(strings.TrimSpace(*in.RunOn), "cloud")
+	if in.RunOn != nil && !toCloud && strings.TrimSpace(*in.RunOn) != "" && !strings.EqualFold(strings.TrimSpace(*in.RunOn), "target") {
+		writeError(w, http.StatusBadRequest, "validation_error", `runOn must be "cloud" or "target"`)
+		return
+	}
+	if in.TargetID != nil || in.MachineID != nil || toCloud {
 		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
 			return
 		}
 		var newTargetID string
-		if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
-			mid := strings.TrimSpace(*in.MachineID)
-			mt, ok := s.machineTargetForThread(r.Context(), w, r, mid)
-			if !ok {
+		if toCloud || (in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "") {
+			if s.machines == nil {
+				writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
 				return
 			}
-			if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && strings.TrimSpace(*in.TargetID) != mt {
-				writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+			if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
+				// Only the thread's own sandbox: a machine of another thread is never shared.
+				mid := strings.TrimSpace(*in.MachineID)
+				md, err := s.machines.Detail(r.Context(), mid, false)
+				if err != nil {
+					writeMachineError(w, err)
+					return
+				}
+				if ws, _ := s.machineWorkspace(r); md.WorkspaceID != "" && md.WorkspaceID != ws {
+					writeError(w, http.StatusNotFound, "not_found", "machine not found")
+					return
+				}
+				if md.ThreadID != existing.ID {
+					writeError(w, http.StatusConflict, "machine_in_use",
+						`this machine is another thread's sandbox; every cloud thread gets its own (use runOn: "cloud")`)
+					return
+				}
+			}
+			sandbox, err := s.createThreadSandbox(r.Context(), existing, "", "", s.callerUserID(r))
+			if err != nil {
+				writeMachineError(w, err)
 				return
 			}
-			newTargetID = mt
-			nextMachineID = mid
+			if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && strings.TrimSpace(*in.TargetID) != sandbox.TargetID {
+				writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to this thread's sandbox")
+				return
+			}
+			newTargetID = sandbox.TargetID
+			nextMachineID = sandbox.ID
 		} else if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" {
 			tid := strings.TrimSpace(*in.TargetID)
 			tgt, err := s.db.GetTarget(r.Context(), tid)
@@ -540,6 +568,19 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
 				writeError(w, http.StatusNotFound, "not_found", "target not found")
 				return
+			}
+			if tgt.MachineID != "" {
+				var own machines.Machine
+				has := false
+				var err error
+				if s.machines != nil {
+					own, has, err = s.machines.ThreadSandbox(r.Context(), existing.ID)
+				}
+				if err != nil || !has || own.ID != tgt.MachineID {
+					writeError(w, http.StatusConflict, "machine_in_use",
+						`this target is another thread's sandbox; every cloud thread gets its own (use runOn: "cloud")`)
+					return
+				}
 			}
 			newTargetID = tgt.ID
 			nextMachineID = tgt.MachineID
@@ -650,6 +691,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if in.Archived != nil && *in.Archived && updated.Archived {
+		// Archiving a thread deletes its sandbox; its checkpoint is kept (retention).
+		s.deleteThreadSandbox(r.Context(), updated.ID)
+	}
 	if s.realtimeHub != nil {
 		cp := updated
 		ev := protocol.WorkspaceEvent{
@@ -679,6 +724,8 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	// Deleting a thread deletes its sandbox; its checkpoint is kept until retention expires it.
+	s.deleteThreadSandbox(r.Context(), id)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: existing.WorkspaceID,
@@ -1184,7 +1231,8 @@ func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 
 // turnAllowedTarget reports whether a turn token's thread may spawn a crew thread on targetID:
 // always on its own target, and for a Bot (captain) also on its owner-configured BotConfig
-// crew target or crew machine (verified within the same workspace).
+// crew target or legacy crew machine (verified within the same workspace). When targetID is a
+// cloud sandbox, the crew thread gets a sandbox of its own instead (handleCreateThread).
 func (s *Server) turnAllowedTarget(ctx context.Context, own protocol.Thread, targetID string) bool {
 	if targetID == own.TargetID {
 		return true
@@ -1208,13 +1256,46 @@ func (s *Server) turnAllowedTarget(ctx context.Context, own protocol.Thread, tar
 	return false
 }
 
+// sandboxCrewTarget reports whether a new thread asked for on a cloud sandbox's target is a
+// crew thread that may get a sandbox of its own instead: the target is its bot's own sandbox or
+// crew target, or (turn tokens) the caller's own sandbox.
+func (s *Server) sandboxCrewTarget(r *http.Request, owningBot *protocol.Thread, targetID string) bool {
+	if owningBot != nil && (owningBot.TargetID == targetID ||
+		(owningBot.BotConfig != nil && strings.TrimSpace(owningBot.BotConfig.CrewTargetID) == targetID)) {
+		return true
+	}
+	p := auth.FromContext(r.Context())
+	if p.Kind != auth.PrincipalTurn || s.db == nil || p.ThreadID == "" {
+		return false
+	}
+	own, err := s.db.GetThread(r.Context(), p.ThreadID)
+	if err != nil || (p.WorkspaceID != "" && own.WorkspaceID != p.WorkspaceID) {
+		return false
+	}
+	return s.turnAllowedTarget(r.Context(), own, targetID)
+}
+
+// turnMayUseCloud reports whether a turn token's thread may start crew threads on new cloud
+// sandboxes: it runs on a cloud sandbox itself, or it is a bot whose crew runs on cloud.
+func (s *Server) turnMayUseCloud(ctx context.Context, own protocol.Thread) bool {
+	if own.IsCaptain && own.BotConfig.CrewOnCloud() {
+		return true
+	}
+	if s.db == nil || own.TargetID == "" {
+		return false
+	}
+	m, err := s.db.GetMachineByTarget(ctx, own.TargetID)
+	return err == nil && m.TargetID == own.TargetID && (m.WorkspaceID == "" || m.WorkspaceID == own.WorkspaceID) &&
+		m.State != machines.StateDeleted && m.State != machines.StateDeleting
+}
+
 // turnThreadCreate applies the turn-token rules of POST /api/threads (other callers pass):
 // an agent may only start subtask threads on the target it already runs on (or, for a Bot, its
 // owner-configured crew target/machine within the same workspace), in its own permission mode (no
 // escalation to bypassPermissions), never as a captain, and in its own crew (captainId defaults
 // to its thread, so it can drive them) or its captain's. Writes 403 and returns false on refusal;
 // on success it rewrites permissionMode and captainID.
-func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, targetID string, permissionMode, captainID *string, isCaptain *bool) bool {
+func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, targetID string, runOnCloud bool, permissionMode, captainID *string, isCaptain *bool) bool {
 	p := auth.FromContext(r.Context())
 	if p.Kind != auth.PrincipalTurn {
 		return true
@@ -1224,7 +1305,11 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 		return false
 	}
 	switch {
-	case !s.turnAllowedTarget(r.Context(), own, targetID):
+	case runOnCloud && !s.turnMayUseCloud(r.Context(), own):
+		s.auditDenied(r, p, "turn token cloud thread off cloud")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create cloud threads from a cloud thread (or a bot with crew on cloud)")
+		return false
+	case !runOnCloud && !s.turnAllowedTarget(r.Context(), own, targetID):
 		s.auditDenied(r, p, "turn token thread on another target")
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads on their own target")
 		return false

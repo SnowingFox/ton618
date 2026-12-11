@@ -15,13 +15,28 @@ type BootPlan struct {
 	Env            map[string]string
 }
 
-// CheckpointService captures and restores portable checkpoints (internal/checkpoint).
+// CheckpointService captures and restores portable checkpoints (internal/checkpoint). Checkpoints
+// are keyed by thread: Capture stores the thread's latest work (m.ThreadID; machines without a
+// thread fall back to their machine id), supersedes and deletes the previous one, and skips
+// writing when nothing changed. Latest/List look checkpoints up by thread id.
 type CheckpointService interface {
 	Capture(ctx context.Context, m Machine, reason string) (Checkpoint, error)
 	Restore(ctx context.Context, m Machine, cp Checkpoint) error
-	Latest(ctx context.Context, machineID string) (Checkpoint, bool)
-	List(ctx context.Context, machineID string, limit int) ([]Checkpoint, error)
+	// Latest returns the thread's current (committed, not expired) checkpoint.
+	Latest(ctx context.Context, threadID string) (Checkpoint, bool)
+	// List returns the thread's checkpoints newest first, superseded and expired ones included
+	// (the read-only history view).
+	List(ctx context.Context, threadID string, limit int) ([]Checkpoint, error)
 	Get(ctx context.Context, id string) (Checkpoint, error)
+}
+
+// CheckpointKey returns the key checkpoints of m are stored under: its thread, or the machine
+// itself for machines without a thread (legacy and prebuild build machines).
+func CheckpointKey(m Machine) string {
+	if m.ThreadID != "" {
+		return m.ThreadID
+	}
+	return m.ID
 }
 
 // EnvironmentService resolves boot plans and runs boot hooks (internal/envs).

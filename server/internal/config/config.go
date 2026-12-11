@@ -40,6 +40,7 @@ type Config struct {
 	R2                     R2Config
 	Machines               MachinesConfig
 	Cloudflare             CloudflareConfig
+	Agent37                Agent37Config
 	OfficialGateway        OfficialGatewayConfig
 	SecretKey              string // TON618_SECRET_KEY: AES key material for stored connector secrets (default derived + persisted)
 	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
@@ -207,7 +208,7 @@ type R2Config struct {
 // MachinesConfig configures the machine control plane.
 type MachinesConfig struct {
 	Enabled            bool    // TON618_MACHINES_ENABLED (default true)
-	DefaultProvider    string  // TON618_MACHINE_DEFAULT_PROVIDER: docker (default) | cloudflare
+	DefaultProvider    string  // TON618_MACHINE_DEFAULT_PROVIDER: docker (default) | cloudflare | agent37 (production)
 	DockerPoolNodes    string  // TON618_MACHINE_DOCKER_NODES: comma list of node ids with docker; default: embedded node
 	Image              string  // TON618_MACHINE_IMAGE: base image (default ton618/machine:latest)
 	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: optional docker --cpus cap (0 = use real size up to host CPUs)
@@ -217,7 +218,8 @@ type MachinesConfig struct {
 	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
 	WindDown           string  // TON618_MACHINE_WIND_DOWN (default 2m)
 	HibernateAfter     string  // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
-	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 336h)
+	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 168h: a sandbox disk asleep 7 days is deleted)
+	CheckpointTTL      string  // TON618_CHECKPOINT_TTL (default 168h: a cloud thread's checkpoint expires 7 days after its last activity)
 	ReconcileEvery     string  // TON618_MACHINE_RECONCILE_EVERY (default 30s)
 	PrebuildCheckEvery string  // TON618_PREBUILD_CHECK_EVERY (default 1h)
 }
@@ -232,6 +234,21 @@ type CloudflareConfig struct {
 
 // Enabled reports whether the Cloudflare provider is configured.
 func (c CloudflareConfig) Enabled() bool { return c.WorkerURL != "" && c.Token != "" }
+
+// Agent37Config configures the agent37 sandbox provider (providers/agent37), the production
+// cloud sandbox pool. It registers only with an API key and TON618_PUBLIC_URL (sandboxes dial
+// wss://<public URL>/ws/nodes); without either the server keeps docker.
+type Agent37Config struct {
+	APIKey        string // TON618_AGENT37_API_KEY: sk_live_… (never logged)
+	BaseURL       string // TON618_AGENT37_URL (default https://api.agent37.com/v1)
+	Template      string // TON618_AGENT37_TEMPLATE: workspace template of the machine image (default ton618-machine)
+	Region        string // TON618_AGENT37_REGION: us (default) | eu | ap-south (eu/ap-south need type vm)
+	Type          string // TON618_AGENT37_TYPE: default (default) | vm | performance
+	WebhookSecret string // TON618_AGENT37_WEBHOOK_SECRET: whsec_… of the instance.status.updated webhook (optional)
+}
+
+// Enabled reports whether an agent37 API key is configured (registration also needs PublicURL).
+func (c Agent37Config) Enabled() bool { return c.APIKey != "" }
 
 // OfficialGatewayConfig configures the official model API upstream.
 type OfficialGatewayConfig struct {
@@ -282,6 +299,7 @@ func Load() Config {
 		WindDown:           strings.TrimSpace(os.Getenv("TON618_MACHINE_WIND_DOWN")),
 		HibernateAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_HIBERNATE_AFTER")),
 		ReclaimAfter:       strings.TrimSpace(os.Getenv("TON618_MACHINE_RECLAIM_AFTER")),
+		CheckpointTTL:      strings.TrimSpace(os.Getenv("TON618_CHECKPOINT_TTL")),
 		ReconcileEvery:     strings.TrimSpace(os.Getenv("TON618_MACHINE_RECONCILE_EVERY")),
 		PrebuildCheckEvery: strings.TrimSpace(os.Getenv("TON618_PREBUILD_CHECK_EVERY")),
 	}
@@ -289,6 +307,14 @@ func Load() Config {
 		WorkerURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_CF_WORKER_URL")), "/"),
 		Token:     strings.TrimSpace(os.Getenv("TON618_CF_TOKEN")),
 		Image:     envOr("TON618_CF_IMAGE", "machine"),
+	}
+	cfg.Agent37 = Agent37Config{
+		APIKey:        strings.TrimSpace(os.Getenv("TON618_AGENT37_API_KEY")),
+		BaseURL:       strings.TrimRight(envOr("TON618_AGENT37_URL", "https://api.agent37.com/v1"), "/"),
+		Template:      envOr("TON618_AGENT37_TEMPLATE", "ton618-machine"),
+		Region:        envOr("TON618_AGENT37_REGION", "us"),
+		Type:          envOr("TON618_AGENT37_TYPE", "default"),
+		WebhookSecret: strings.TrimSpace(os.Getenv("TON618_AGENT37_WEBHOOK_SECRET")),
 	}
 	cfg.OfficialGateway = OfficialGatewayConfig{
 		UpstreamURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_URL")), "/"),

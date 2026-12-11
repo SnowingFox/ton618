@@ -5,7 +5,6 @@ import {
   Cloud,
   ImagePlus,
   Laptop,
-  Plus,
   Server,
   Shuffle,
   X,
@@ -15,7 +14,6 @@ import {
   useComposerStore,
   useCreateCaptain,
   useDeleteBot,
-  useMachines,
   useModels,
   useProjects,
   useTargets,
@@ -54,8 +52,6 @@ import {
   toast,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
-import { machineStatusMeta } from "../machines/machine-model";
-import { NewMachineDialog } from "../machines/new-machine-dialog";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
@@ -69,11 +65,13 @@ import {
   closeCaptainDialog,
   useCaptainDialogState,
 } from "./captain-dialog-store";
+import { isMachineTarget } from "../devboxes/devbox-utils";
 
 const NO_PROJECT = "__none__";
 const SAME_AS_BOT = "__same__";
 const TARGET_PREFIX = "target:";
-const MACHINE_PREFIX = "machine:";
+/** Runtime value: the bot (or its crew) runs on its own cloud sandbox (one per thread). */
+const CLOUD = "cloud";
 const DESCRIPTION_MAX = 280;
 
 /** A new bot's SOUL.md, the way the server seeds it: its name, then its description. */
@@ -322,21 +320,13 @@ function CaptainForm({
 
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
-  const machinesQuery = useMachines();
   const modelsQuery = useModels();
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const targets = targetsQuery.data ?? [];
   const standaloneTargets = React.useMemo(
-    () => targets.filter((t) => !t.machineId),
+    () => targets.filter((t) => !isMachineTarget(t)),
     [targets],
-  );
-  const machines = React.useMemo(
-    () =>
-      (machinesQuery.data ?? []).filter(
-        (m) => m.state !== "deleted" && m.state !== "deleting",
-      ),
-    [machinesQuery.data],
   );
   const models = modelsQuery.data ?? [];
 
@@ -350,9 +340,7 @@ function CaptainForm({
     (targetIdCandidate?: string): string => {
       if (targetIdCandidate) {
         const t = targets.find((item) => item.id === targetIdCandidate);
-        if (t?.machineId) return `${MACHINE_PREFIX}${t.machineId}`;
-        const m = machines.find((item) => item.targetId === targetIdCandidate);
-        if (m) return `${MACHINE_PREFIX}${m.id}`;
+        if (t?.machineId) return CLOUD;
         return `${TARGET_PREFIX}${targetIdCandidate}`;
       }
       const def =
@@ -360,14 +348,11 @@ function CaptainForm({
         standaloneTargets[0] ??
         targets[0];
       if (def) {
-        return def.machineId
-          ? `${MACHINE_PREFIX}${def.machineId}`
-          : `${TARGET_PREFIX}${def.id}`;
+        return def.machineId ? CLOUD : `${TARGET_PREFIX}${def.id}`;
       }
-      if (machines[0]) return `${MACHINE_PREFIX}${machines[0].id}`;
       return "";
     },
-    [targets, standaloneTargets, machines],
+    [targets, standaloneTargets],
   );
 
   const [name, setName] = React.useState(existing?.title ?? "");
@@ -412,7 +397,7 @@ function CaptainForm({
   const [crewSectionOpen, setCrewSectionOpen] = React.useState(false);
   const [crewRuntime, setCrewRuntime] = React.useState<string>(() => {
     const cfg = existing?.botConfig;
-    if (cfg?.crewMachineId) return `${MACHINE_PREFIX}${cfg.crewMachineId}`;
+    if (cfg?.crewRunOn === "cloud" || cfg?.crewMachineId) return CLOUD;
     if (cfg?.crewTargetId) return `${TARGET_PREFIX}${cfg.crewTargetId}`;
     return SAME_AS_BOT;
   });
@@ -441,8 +426,7 @@ function CaptainForm({
     existing?.botConfig?.autoWakeOnCrewDone ?? true,
   );
 
-  // New cloud machine sub-dialog & edit-mode delete confirmation
-  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
+  // Edit-mode delete confirmation
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   // Hydrate once the edited bot loads (dialog may open before the query resolves).
@@ -463,7 +447,7 @@ function CaptainForm({
 
     const cfg = existing.botConfig;
     if (cfg) {
-      if (cfg.crewMachineId) setCrewRuntime(`${MACHINE_PREFIX}${cfg.crewMachineId}`);
+      if (cfg.crewRunOn === "cloud" || cfg.crewMachineId) setCrewRuntime(CLOUD);
       else if (cfg.crewTargetId) setCrewRuntime(`${TARGET_PREFIX}${cfg.crewTargetId}`);
       else setCrewRuntime(SAME_AS_BOT);
       setCrewHarness(cfg.crewHarness ?? SAME_AS_BOT);
@@ -479,9 +463,9 @@ function CaptainForm({
     }
   }, [existing, resolveInitialRuntime]);
 
-  // Default runtime once targets / machines load, and upgrade target -> machine if bound to a cloud machine.
+  // Default runtime once targets load; a target owned by a cloud sandbox reads as Cloud.
   React.useEffect(() => {
-    if (targets.length === 0 && machines.length === 0) return;
+    if (targets.length === 0) return;
     if (!runtimeValue) {
       setRuntimeValue(
         resolveInitialRuntime(existing?.targetId || composer.selectedTargetId || undefined),
@@ -490,18 +474,14 @@ function CaptainForm({
     }
     if (!runtimeTouched && runtimeValue.startsWith(TARGET_PREFIX)) {
       const rawTargetId = runtimeValue.slice(TARGET_PREFIX.length);
-      const t = targets.find((item) => item.id === rawTargetId);
-      const machineId =
-        t?.machineId ?? machines.find((m) => m.targetId === rawTargetId)?.id;
-      if (machineId) {
-        setRuntimeValue(`${MACHINE_PREFIX}${machineId}`);
+      if (targets.find((item) => item.id === rawTargetId)?.machineId) {
+        setRuntimeValue(CLOUD);
       }
     }
   }, [
     runtimeValue,
     runtimeTouched,
     targets,
-    machines,
     existing?.targetId,
     composer.selectedTargetId,
     resolveInitialRuntime,
@@ -509,20 +489,13 @@ function CaptainForm({
 
   const selectedProject = projects.find((p) => p.id === projectId);
 
-  const selectedMachineId = runtimeValue.startsWith(MACHINE_PREFIX)
-    ? runtimeValue.slice(MACHINE_PREFIX.length)
-    : undefined;
+  const runsOnCloud = runtimeValue === CLOUD;
   const selectedTargetId = runtimeValue.startsWith(TARGET_PREFIX)
     ? runtimeValue.slice(TARGET_PREFIX.length)
     : undefined;
-  const selectedMachine = selectedMachineId
-    ? machines.find((m) => m.id === selectedMachineId)
-    : undefined;
   const selectedTarget = selectedTargetId
     ? targets.find((t) => t.id === selectedTargetId)
-    : selectedMachine?.targetId
-      ? targets.find((t) => t.id === selectedMachine.targetId)
-      : undefined;
+    : undefined;
 
   // Keep the bot model compatible with the selected harness.
   React.useEffect(() => {
@@ -560,15 +533,11 @@ function CaptainForm({
     sameFallback?: string,
   ): React.ReactNode => {
     if (value === SAME_AS_BOT) return sameFallback ?? "Same as bot";
-    if (value.startsWith(MACHINE_PREFIX)) {
-      const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
-      if (!m) return "Cloud machine";
-      const meta = machineStatusMeta(m);
+    if (value === CLOUD) {
       return (
         <span className="flex min-w-0 items-center gap-1.5">
           <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" aria-hidden="true" />
-          <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-          <span className="truncate">{m.name}</span>
+          <span className="truncate">Cloud sandbox</span>
         </span>
       );
     }
@@ -589,15 +558,13 @@ function CaptainForm({
     const crewTargetId = crewRuntime.startsWith(TARGET_PREFIX)
       ? crewRuntime.slice(TARGET_PREFIX.length)
       : undefined;
-    const crewMachineId = crewRuntime.startsWith(MACHINE_PREFIX)
-      ? crewRuntime.slice(MACHINE_PREFIX.length)
-      : undefined;
+    const crewRunOn = crewRuntime === CLOUD ? ("cloud" as const) : undefined;
     const clampedMax = Math.min(20, Math.max(1, Math.round(maxConcurrentCrew || 4)));
 
     return {
       ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
       crewTargetId,
-      crewMachineId,
+      crewRunOn,
       crewHarness: crewHarness === SAME_AS_BOT ? undefined : crewHarness,
       crewModelKey:
         crewHarness === SAME_AS_BOT && !crewModelKey
@@ -621,9 +588,8 @@ function CaptainForm({
   const trimmedName = name.trim();
   const pending =
     createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;
-  // Don't block cloud machines before they're awake/probed.
-  const harnessBlocked =
-    !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
+  // Don't block cloud sandboxes before they're awake/probed.
+  const harnessBlocked = !runsOnCloud && !isHarnessInstalled(selectedTarget, harness);
   const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked;
 
   const submit = (event?: React.FormEvent) => {
@@ -642,7 +608,7 @@ function CaptainForm({
             avatar: previewAvatar,
             projectId: selectedProject?.id,
             targetId: selectedTargetId,
-            machineId: selectedMachineId,
+            runOn: runsOnCloud ? "cloud" : undefined,
             harness,
             modelKey,
             routeId,
@@ -668,8 +634,8 @@ function CaptainForm({
         avatar: previewAvatar,
         projectId: selectedProject?.id,
         targetId: selectedTargetId,
-        machineId: selectedMachineId,
-        cwd: selectedProject ? undefined : selectedTarget?.defaultCwd,
+        runOn: runsOnCloud ? "cloud" : undefined,
+        cwd: selectedProject || runsOnCloud ? undefined : selectedTarget?.defaultCwd,
         harness,
         modelKey: modelKey || undefined,
         routeId: routeId || undefined,
@@ -790,10 +756,10 @@ function CaptainForm({
               </Select>
             </DialogRow>
 
-            {/* Unlocked Bot Runtime: Local/SSH targets + Cloud Machines + "+ New cloud machine" */}
+            {/* Bot runtime: Local/SSH targets, or its own cloud sandbox */}
             <DialogRow
               label="Runtime"
-              hint={selectedMachine ? "Cloud machine" : "Independent of project"}
+              hint={runsOnCloud ? "Its own cloud sandbox" : "Independent of project"}
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <Select
@@ -832,43 +798,17 @@ function CaptainForm({
                       </SelectGroup>
                     )}
 
-                    {machines.length > 0 && (
-                      <SelectGroup>
-                        <SelectLabel>Cloud machines</SelectLabel>
-                        {machines.map((m) => {
-                          const meta = machineStatusMeta(m);
-                          return (
-                            <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                                <span
-                                  className={cn(
-                                    "size-1.5 shrink-0 rounded-full",
-                                    meta.dotClass,
-                                  )}
-                                />
-                                <span className="truncate">{m.name}</span>
-                                <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
-                                  {meta.label}
-                                </span>
-                              </span>
-                            </SelectItem>
-                          );
-                        })}
-                      </SelectGroup>
-                    )}
+                    <SelectGroup>
+                      <SelectLabel>Cloud</SelectLabel>
+                      <SelectItem value={CLOUD}>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                          <span className="truncate">Cloud sandbox</span>
+                        </span>
+                      </SelectItem>
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  title="New cloud machine"
-                  aria-label="New cloud machine"
-                  onClick={() => setNewMachineOpen(true)}
-                >
-                  <Plus className="size-3.5" />
-                </Button>
               </div>
             </DialogRow>
 
@@ -890,7 +830,7 @@ function CaptainForm({
                 <SelectContent>
                   {HARNESS_ORDER.map((h) => {
                     const installed =
-                      Boolean(selectedMachineId) || isHarnessInstalled(selectedTarget, h);
+                      runsOnCloud || isHarnessInstalled(selectedTarget, h);
                     return (
                       <SelectItem key={h} value={h} disabled={!installed}>
                         <span className="flex w-full items-center gap-1.5">
@@ -980,31 +920,15 @@ function CaptainForm({
                             ))}
                           </SelectGroup>
                         )}
-                        {machines.length > 0 && (
-                          <SelectGroup>
-                            <SelectLabel>Cloud machines</SelectLabel>
-                            {machines.map((m) => {
-                              const meta = machineStatusMeta(m);
-                              return (
-                                <SelectItem
-                                  key={m.id}
-                                  value={`${MACHINE_PREFIX}${m.id}`}
-                                >
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                                    <span
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        meta.dotClass,
-                                      )}
-                                    />
-                                    <span className="truncate">{m.name}</span>
-                                  </span>
-                                </SelectItem>
-                              );
-                            })}
-                          </SelectGroup>
-                        )}
+                        <SelectGroup>
+                          <SelectLabel>Cloud</SelectLabel>
+                          <SelectItem value={CLOUD}>
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                              <span className="truncate">Cloud sandbox per crew thread</span>
+                            </span>
+                          </SelectItem>
+                        </SelectGroup>
                       </SelectContent>
                     </Select>
                   </DialogRow>
@@ -1313,15 +1237,6 @@ function CaptainForm({
         </div>
       </form>
 
-      <NewMachineDialog
-        open={newMachineOpen}
-        onOpenChange={setNewMachineOpen}
-        defaultProjectId={selectedProject?.id}
-        onCreated={(machine) => {
-          setRuntimeValue(`${MACHINE_PREFIX}${machine.id}`);
-          setRuntimeTouched(true);
-        }}
-      />
     </>
   );
 }
