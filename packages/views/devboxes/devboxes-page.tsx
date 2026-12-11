@@ -110,7 +110,7 @@ export function DevboxesPage(): React.JSX.Element {
   return (
     <div data-slot="devboxes-page" className="flex min-h-0 flex-1 flex-col">
       <TopBar
-        title="Devboxes"
+        title="Machines"
         actions={
           <Button size="sm" onClick={() => openDialog("cloud")}>
             <Plus className="size-3.5" />
@@ -187,7 +187,7 @@ export function DevboxesPage(): React.JSX.Element {
               <h2 className="text-label font-medium text-foreground">Nodes</h2>
               <p className="text-caption text-muted-foreground-2">
                 Machines running <code className="font-mono">ton618-daemon</code>.
-                Devboxes are reached through a node.
+                Machines are reached through a node.
               </p>
             </div>
             <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">

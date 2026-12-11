@@ -968,8 +968,12 @@ function ThreadPageContent(): React.JSX.Element {
     [sendMessage],
   );
 
+  // Queued steers persist across reloads; until this thread's detail and stream have
+  // loaded, "no active turn" only means "not loaded yet", so hold the queue.
+  const steerStateReady = Boolean(detail && stream);
+
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !steerStateReady) return;
     const hasLocal = steerQueue.some(
       (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
     );
@@ -977,7 +981,7 @@ function ThreadPageContent(): React.JSX.Element {
     const delayMs = isStreaming ? 1500 : 120;
     const timer = window.setTimeout(() => flushLocalQueued(threadId), delayMs);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerQueue, isStreaming, flushLocalQueued]);
+  }, [threadId, steerStateReady, steerQueue, isStreaming, flushLocalQueued]);
 
   // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
@@ -1008,7 +1012,7 @@ function ThreadPageContent(): React.JSX.Element {
   // When a turn ends without consuming queued steers, combine them and send together
   // (or restore to composer if the turn was explicitly cancelled).
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !steerStateReady) return;
     const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
     if (undelivered.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -1036,7 +1040,7 @@ function ThreadPageContent(): React.JSX.Element {
       }
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
+  }, [threadId, steerStateReady, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
 
   // Leaving rows: keep them visible briefly, then let them collapse out
   React.useEffect(() => {

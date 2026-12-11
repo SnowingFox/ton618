@@ -164,7 +164,15 @@ export function HomePage(): React.JSX.Element {
   // Initial / harness-compatible model selection is handled inside ComposerCard
   // (pickCompatibleModel), so a model the harness can't run is never submitted.
 
-  const effectiveCwd = selectedProject?.cwd || activeTarget?.defaultCwd || "";
+  // A project's cwd is a path on the project's own target. On any other target (e.g. a
+  // Cloud Devbox picked for a local project) it doesn't exist, so use that target's default.
+  const projectOnActiveTarget = Boolean(
+    selectedProject && activeTarget && selectedProject.targetId === activeTarget.id,
+  );
+  const effectiveCwd =
+    (projectOnActiveTarget ? selectedProject?.cwd : "") ||
+    activeTarget?.defaultCwd ||
+    "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
     enabled: Boolean(activeTarget?.id && effectiveCwd),
   });
@@ -433,10 +441,10 @@ export function HomePage(): React.JSX.Element {
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => nav.push("/devboxes")}>
+                <DropdownMenuItem onClick={() => nav.push("/machines")}>
                   <Plus className="size-3.5 text-primary" />
                   <span className="font-medium text-primary-ink">
-                    Manage Devboxes
+                    Manage Machines
                   </span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -584,7 +592,7 @@ export function HomePage(): React.JSX.Element {
                   </button>
                   <button
                     type="button"
-                    onClick={() => nav.push("/devboxes")}
+                    onClick={() => nav.push("/machines")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />

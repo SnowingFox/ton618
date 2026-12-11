@@ -237,10 +237,10 @@ export function CommandPalette(): React.JSX.Element {
               <span>Fleet overview</span>
             </CommandItem>
             <CommandItem
-              onSelect={() => runAndClose(() => nav.push("/devboxes"))}
+              onSelect={() => runAndClose(() => nav.push("/machines"))}
             >
               <Server className="size-4 text-muted-foreground-1" />
-              <span>Devboxes & Execution Targets</span>
+              <span>Machines & Execution Targets</span>
             </CommandItem>
             <CommandItem
               onSelect={() => runAndClose(() => nav.push("/projects"))}

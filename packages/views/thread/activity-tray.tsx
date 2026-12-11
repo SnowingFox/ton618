@@ -5,7 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Copy,
   CornerDownRight,
@@ -39,8 +38,6 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import {
-  consumeBtwJustAsked,
-  getBtwJustAskedIds,
   isBtwEntryExpanded,
   type BtwEntry,
   type BtwPillState,
@@ -199,7 +196,7 @@ export function ActivityPills({
       <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         {view.icon === "running" ? (
           <DotGridLoader
-            shape="sine_3x3"
+            shape="sweep_3x3"
             size={10}
             label="Running"
             className="text-muted-foreground-1"
@@ -357,7 +354,7 @@ function ShellRow({
         <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground-2">
           {active ? (
             <DotGridLoader
-              shape="sine_3x3"
+              shape="sweep_3x3"
               size={11}
               label="Running"
               className={cn(
@@ -421,6 +418,7 @@ function BtwRow({
   onRetry,
 }: {
   entry: BtwEntry;
+  /** Answer shown under the question; folded rows show only the question line. */
   expanded: boolean;
   onToggle: (id: string, next: boolean) => void;
   onDismiss?: (id: string) => void;
@@ -430,7 +428,6 @@ function BtwRow({
   const [copied, setCopied] = React.useState(false);
   const handleUrlClick = (url: string) => void platform.openExternal(url);
   const ageLabel = formatRelativeTimeAgo(entry.createdAt);
-  const canExpand = entry.status !== "pending";
 
   const handleCopy = async () => {
     if (!entry.answer) return;
@@ -441,89 +438,103 @@ function BtwRow({
   };
 
   const iconButton =
-    "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100";
+    "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 opacity-0 outline-none transition-[opacity,background-color,color] group-hover/btw:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100";
 
+  // Question on top; the loading line, answer or error sits underneath it. Older
+  // entries fold to the question line; tapping it opens or folds the answer.
+  const canFold = entry.status !== "pending";
   return (
     <div
       data-slot="btw-entry"
       data-status={entry.status}
       data-expanded={expanded || undefined}
-      className="group/btw flex flex-col"
+      className={cn(
+        "group/btw flex flex-col px-2.5 transition-[padding] duration-150",
+        expanded ? "gap-2 py-2.5" : "py-1.5",
+      )}
     >
-      <div className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-popover-hover/60">
+      <div className="flex items-start gap-1.5">
         <button
           type="button"
-          aria-expanded={canExpand ? expanded : undefined}
-          disabled={!canExpand}
+          disabled={!canFold}
+          aria-expanded={canFold ? expanded : undefined}
           onClick={() => onToggle(entry.id, !expanded)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none disabled:cursor-default"
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-sm text-left outline-none disabled:cursor-default focus-visible:ring-1 focus-visible:ring-ring/40"
         >
-          <ChevronRight
-            aria-hidden="true"
-            className={cn(
-              "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150",
-              expanded && "rotate-90",
-              !canExpand && "opacity-0",
-            )}
-          />
-          <span className="shrink-0 text-[12.5px] leading-none font-normal text-token-btw decoration-[1.5px] underline-offset-[3px] hover:underline">
+          <span className="shrink-0 text-[13px] leading-[1.45] font-medium text-token-btw decoration-[1.5px] underline-offset-[3px] hover:underline">
             /btw
           </span>
-          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-foreground">
+          <span
+            className={cn(
+              "min-w-0 flex-1 text-[13px] leading-[1.45] font-medium text-foreground",
+              expanded ? "break-words" : "truncate",
+            )}
+          >
             {entry.question}
           </span>
-          <span className="flex size-3.5 shrink-0 items-center justify-center">
-            {entry.status === "pending" ? (
-              <DotGridLoader shape="sine_3x3" size={9} label="Answering" className="text-muted-foreground-2" />
-            ) : entry.status === "error" ? (
-              <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
-            ) : (
-              <Check aria-label="Answered" className="size-3 text-muted-foreground-2" />
-            )}
-          </span>
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {!expanded && entry.status === "error" && (
+            <AlertCircle aria-label="Failed" className="size-3 text-destructive" />
+          )}
+          {!expanded && entry.status === "done" && (
+            <Check aria-label="Answered" className="size-3 text-muted-foreground-3" />
+          )}
           {ageLabel && (
-            <span className="shrink-0 text-[11px] text-muted-foreground-2 tabular-nums">
+            <span className="text-[11px] text-muted-foreground-3 tabular-nums">
               {ageLabel}
             </span>
           )}
-        </button>
-        {entry.status === "done" && entry.answer && (
-          <button
-            type="button"
-            aria-label="Copy answer"
-            title="Copy answer"
-            onClick={() => void handleCopy()}
-            className={iconButton}
-          >
-            {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-          </button>
-        )}
-        {onDismiss && (
-          <button
-            type="button"
-            aria-label="Dismiss side question"
-            title="Dismiss"
-            onClick={() => onDismiss(entry.id)}
-            className={iconButton}
-          >
-            <X className="size-3" />
-          </button>
-        )}
+          {entry.status === "done" && entry.answer && (
+            <button
+              type="button"
+              aria-label="Copy answer"
+              title="Copy answer"
+              onClick={() => void handleCopy()}
+              className={iconButton}
+            >
+              {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
+            </button>
+          )}
+          {onDismiss && (
+            <button
+              type="button"
+              aria-label="Dismiss side question"
+              title="Dismiss"
+              onClick={() => onDismiss(entry.id)}
+              className={iconButton}
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
       </div>
 
+      {entry.status === "pending" && (
+        <div className="ml-1 flex items-center gap-2 border-l-2 border-border-2 pl-3 text-[12.5px]">
+          <DotGridLoader
+            shape="sweep_3x3"
+            size={9}
+            label="Answering"
+            className="text-muted-foreground-2"
+          />
+          <TextShimmer tone="primary" className="font-medium">
+            Answering side question…
+          </TextShimmer>
+        </div>
+      )}
+
       {expanded && entry.status === "done" && entry.answer && (
-        <div className="mb-1.5 ml-6 flex flex-col gap-1 pr-1.5">
-          <div className="max-h-60 overflow-y-auto pr-1">
-            <StreamingMarkdown
-              content={entry.answer}
-              isStreaming={false}
-              mode="full"
-              onUrlClick={handleUrlClick}
-              className="text-[12.5px] leading-[1.6] text-foreground"
-            />
-          </div>
+        <div className="glass-rise-in ml-1 flex flex-col gap-1.5 border-l-2 border-border-2 pl-3">
+          <StreamingMarkdown
+            content={entry.answer}
+            isStreaming={false}
+            mode="full"
+            onUrlClick={handleUrlClick}
+            className="text-[13px] leading-[1.65] text-foreground"
+          />
           {(entry.model || entry.durationMs !== undefined) && (
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground-2 tabular-nums">
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground-3 tabular-nums">
               {entry.model && <span className="truncate font-mono">{entry.model}</span>}
               {entry.model && entry.durationMs !== undefined && (
                 <span aria-hidden="true">·</span>
@@ -537,9 +548,12 @@ function BtwRow({
       )}
 
       {expanded && entry.status === "error" && (
-        <div className="mb-1.5 ml-6 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/25 px-2 py-1 text-[12px] text-destructive">
-          <span className="min-w-0 truncate">
-            {entry.error || "Couldn't answer side question"}
+        <div className="glass-rise-in ml-1 flex items-center justify-between gap-2 rounded-md border-[0.5px] border-destructive/25 px-2.5 py-1.5 text-[12px] text-destructive">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AlertCircle className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {entry.error || "Couldn't answer side question"}
+            </span>
           </span>
           {onRetry && (
             <button
@@ -558,30 +572,6 @@ function BtwRow({
 }
 
 /** Per-entry expand state: collapsed by default, the just-asked answer opens once. */
-function useBtwExpansion(entries: readonly BtwEntry[]) {
-  const [toggled, setToggled] = React.useState<Map<string, boolean>>(() => new Map());
-  // The question asked in this session opens once when its answer lands
-  React.useEffect(() => {
-    const justAsked = getBtwJustAskedIds();
-    const landed = entries.filter((e) => e.status !== "pending" && justAsked.has(e.id));
-    if (landed.length === 0) return;
-    setToggled((prev) => {
-      const next = new Map(prev);
-      for (const entry of landed) {
-        consumeBtwJustAsked(entry.id);
-        if (!next.has(entry.id)) next.set(entry.id, true);
-      }
-      return next;
-    });
-  }, [entries]);
-  const isExpanded = (entry: BtwEntry) =>
-    isBtwEntryExpanded(entry, toggled, getBtwJustAskedIds());
-  const toggle = React.useCallback((id: string, next: boolean) => {
-    setToggled((prev) => new Map(prev).set(id, next));
-  }, []);
-  return { isExpanded, toggle };
-}
-
 export interface ActivityPanelProps {
   threadId: string;
   summary: ActivitySummary;
@@ -613,7 +603,6 @@ export function ActivityPanel({
 }: ActivityPanelProps): React.JSX.Element {
   const panelRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
-  const btwExpansion = useBtwExpansion(btwEntries);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -651,6 +640,12 @@ export function ActivityPanel({
     tab === "all" || tab === "working" ? summary.subagents : [];
   const visibleShells = tab === "all" || tab === "shell" ? summary.shells : [];
   const visibleBtw = tab === "all" || tab === "btw" ? btwEntries : [];
+  // Newest /btw stays open, older ones fold; a tap on a row is remembered per entry.
+  const newestBtwId = visibleBtw[visibleBtw.length - 1]?.id;
+  const [btwToggled, setBtwToggled] = React.useState<Map<string, boolean>>(() => new Map());
+  const toggleBtw = React.useCallback((id: string, next: boolean) => {
+    setBtwToggled((prev) => new Map(prev).set(id, next));
+  }, []);
 
   const runningEntries = [...visibleSubagents, ...visibleShells].filter(
     (e) => e.task.status === "running",
@@ -837,8 +832,8 @@ export function ActivityPanel({
                     <BtwRow
                       key={entry.id}
                       entry={entry}
-                      expanded={btwExpansion.isExpanded(entry)}
-                      onToggle={btwExpansion.toggle}
+                      expanded={isBtwEntryExpanded(entry, btwToggled, newestBtwId)}
+                      onToggle={toggleBtw}
                       onDismiss={onDismissBtw}
                       onRetry={onRetryBtw}
                     />
