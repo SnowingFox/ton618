@@ -6,10 +6,8 @@ import {
   FileText,
   ListTodo,
   MessageSquareWarning,
-  ShieldCheck,
   ShieldOff,
   X,
-  Zap,
 } from "lucide-react";
 import {
   useComposerStore,
@@ -274,14 +272,6 @@ export function PlanTray({
                   <DropdownMenuItem onClick={() => handleBuild("bypassPermissions")}>
                     <ShieldOff className="size-3.5 text-muted-foreground-1" />
                     <span>Build (Skip permissions)</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleBuild("acceptEdits")}>
-                    <ShieldCheck className="size-3.5 text-muted-foreground-1" />
-                    <span>Build (Accept Edits)</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleBuild("auto")}>
-                    <Zap className="size-3.5 text-muted-foreground-1" />
-                    <span>Build (Auto-approve)</span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => openViewer("edit")}>
