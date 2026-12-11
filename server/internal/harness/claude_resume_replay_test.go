@@ -118,3 +118,71 @@ func TestClaudeSendMessageToRunningSubagentRecordsMessage(t *testing.T) {
 	}
 	t.Fatalf("SendMessage text never reached the subagent's messages")
 }
+
+// When Claude emits background_tasks_changed (with no tool_use_id/role) ahead of task_started
+// for a SendMessage-resumed subagent from an earlier turn, the task must still link ResumedFrom,
+// inherit Prompt/AgentID/SendMessage, and route steps parented to either the original Agent call
+// or the SendMessage call into the subagent instead of leaking into the main transcript.
+func TestClaudeBackgroundTasksChangedBeforeTaskStartedResumesLinkedRun(t *testing.T) {
+	prior := &protocol.BackgroundTask{ID: "toolu_W14", CallID: "toolu_W14", TurnID: "turn-old",
+		Kind: protocol.BackgroundTaskSubagent, Title: "W14 GitHub App via manifest flow", AgentID: "afcdf174",
+		Prompt: "You are W14", Status: protocol.BackgroundTaskStopped}
+	cb := harness.Callbacks{
+		LookupTask: func(id, title string) *protocol.BackgroundTask {
+			if id == prior.AgentID || id == prior.ID || title == prior.Title {
+				cp := *prior
+				return &cp
+			}
+			return nil
+		},
+	}
+	events := runClaudeFrames(t, cb,
+		map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "call_sm_w14", "name": "SendMessage",
+				"input": map[string]any{"to": "afcdf174", "message": "Finish CLI and docs"}},
+		}}},
+		map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{
+			map[string]any{"task_id": "afcdf174", "task_type": "local_agent", "description": "W14 GitHub App via manifest flow", "status": "running"},
+		}},
+		map[string]any{"type": "system", "subtype": "task_started", "task_id": "afcdf174", "task_type": "local_agent",
+			"description": "W14 GitHub App via manifest flow", "subagent_type": "general-purpose"},
+		map[string]any{"type": "user", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "call_sm_w14", "content": `{"success":true,"resumedAgentId":"afcdf174"}`},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "toolu_W14", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "sub_step_1", "name": "Bash", "input": map[string]any{"command": "bun test"}},
+		}}},
+		map[string]any{"type": "assistant", "parent_tool_use_id": "call_sm_w14", "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_use", "id": "sub_step_2", "name": "Bash", "input": map[string]any{"command": "go test ./..."}},
+		}}},
+	)
+
+	var resumed *protocol.BackgroundTask
+	steps := map[string]bool{}
+	for _, ev := range events {
+		if ev.Type == "tool_call_started" && (ev.CallID == "sub_step_1" || ev.CallID == "sub_step_2") {
+			t.Fatalf("resumed subagent step %s leaked to main transcript", ev.CallID)
+		}
+		if ev.Task != nil && ev.Task.ResumedFrom == "toolu_W14" {
+			resumed = ev.Task
+		}
+		if ev.Type == "task_updated" && ev.Step != nil {
+			steps[ev.Step.CallID] = true
+		}
+	}
+	if resumed == nil || resumed.AgentID != "afcdf174" || resumed.Prompt != "You are W14" {
+		t.Fatalf("expected resumed task linked to toolu_W14 with prompt+agentId, got %+v", resumed)
+	}
+	foundMsg := false
+	for _, m := range resumed.Messages {
+		if m.Kind == "send_message" && m.Text == "Finish CLI and docs" {
+			foundMsg = true
+		}
+	}
+	if !foundMsg {
+		t.Fatalf("expected SendMessage recorded on resumed task, got %+v", resumed.Messages)
+	}
+	if !steps["sub_step_1"] || !steps["sub_step_2"] {
+		t.Fatalf("expected both subagent steps routed to task, got %v", steps)
+	}
+}

@@ -1,5 +1,6 @@
 import type {
   BackgroundTask,
+  BackgroundTaskStep,
   ChatBlock,
   SubagentMessage,
   TaskBlock,
@@ -285,19 +286,157 @@ export function findStepChildEntry(
 }
 
 /**
- * Resolve a pane tab id to its entry. A tab opened from an older turn (or by a
- * native twin id) still resolves through aliases; while the stream briefly
- * drops the task (rehydrate, reconnect) the last known entry is kept.
+ * Resolve a pane tab id to its entry. Exact taskId / blockId matches beat
+ * native-id or alias matches, and newer runs win over older stopped runs of
+ * the same agent. While the stream briefly drops the task (rehydrate,
+ * reconnect) the last known entry is kept.
  */
 export function resolvePaneEntry(
   entries: readonly ThreadTaskEntry[],
   tabId: string,
   lastKnown: ReadonlyMap<string, ThreadTaskEntry>,
 ): { entry: ThreadTaskEntry; stale: boolean } | null {
-  const live = entries.find((entry) => entryMatchesRef(entry, tabId));
-  if (live) return { entry: live, stale: false };
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const candidate = entries[i]!;
+    if (candidate.task.taskId === tabId || candidate.blockId === tabId) {
+      return { entry: candidate, stale: false };
+    }
+  }
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const candidate = entries[i]!;
+    if (entryMatchesRef(candidate, tabId)) {
+      return { entry: candidate, stale: false };
+    }
+  }
   const cached = lastKnown.get(tabId);
   return cached ? { entry: cached, stale: true } : null;
+}
+
+function sameSubagentLineage(a: ThreadTaskEntry, b: ThreadTaskEntry): boolean {
+  if (b.task.resumedFrom && entryMatchesRef(a, b.task.resumedFrom)) return true;
+  if (a.task.resumedFrom && entryMatchesRef(b, a.task.resumedFrom)) return true;
+  if (a.task.agentId && entryMatchesRef(b, a.task.agentId)) return true;
+  if (b.task.agentId && entryMatchesRef(a, b.task.agentId)) return true;
+  return false;
+}
+
+function mergeSubagentLineage(lineage: readonly ThreadTaskEntry[]): ThreadTaskEntry {
+  if (lineage.length === 1) return lineage[0]!;
+  const ordered = [...lineage].sort((a, b) => {
+    const aActive = a.task.status === "running" || a.task.status === "waiting" ? 1 : 0;
+    const bActive = b.task.status === "running" || b.task.status === "waiting" ? 1 : 0;
+    if (aActive !== bActive) return aActive - bActive;
+    const aMs = parseTimeMs(a.task.startedAt) ?? 0;
+    const bMs = parseTimeMs(b.task.startedAt) ?? 0;
+    if (aMs !== bMs) return aMs - bMs;
+    return a.seq - b.seq;
+  });
+  const first = ordered[0]!;
+  const latest = ordered[ordered.length - 1]!;
+
+  // Collect steps and messages chronologically across all runs, deduplicated by id
+  const seenStepIds = new Set<string>();
+  const mergedSteps: BackgroundTaskStep[] = [];
+  const seenMsgIds = new Set<string>();
+  const mergedMessages: SubagentMessage[] = [];
+  const aliasSet = new Set<string>(latest.aliases ?? []);
+
+  let prompt: string | undefined;
+  let agentId: string | undefined;
+  let subagentType: string | undefined;
+  let role: string | undefined;
+  let harness = latest.task.harness;
+  let model = latest.task.model;
+  let usage = latest.task.usage;
+  let toolCall = latest.toolCall;
+  let parentBlockId = first.parentBlockId ?? latest.parentBlockId;
+
+  for (const run of ordered) {
+    for (const id of [run.task.taskId, run.task.callId, run.task.agentId, ...(run.aliases ?? [])]) {
+      if (id && id !== latest.task.taskId) aliasSet.add(id);
+    }
+    if (!prompt && run.task.prompt?.trim()) prompt = run.task.prompt;
+    if (!agentId && run.task.agentId?.trim()) agentId = run.task.agentId;
+    if (!subagentType && run.task.subagentType?.trim()) subagentType = run.task.subagentType;
+    if (!role && run.task.role?.trim()) role = run.task.role;
+    if (!harness && run.task.harness) harness = run.task.harness;
+    if (!model && run.task.model) model = run.task.model;
+    if (!toolCall && run.toolCall) toolCall = run.toolCall;
+    if (!parentBlockId && run.parentBlockId) parentBlockId = run.parentBlockId;
+    if (run.task.usage) usage = run.task.usage;
+
+    for (const step of run.task.steps ?? []) {
+      if (step.id && seenStepIds.has(step.id)) continue;
+      if (step.id) seenStepIds.add(step.id);
+      mergedSteps.push(step);
+    }
+    for (const msg of run.task.messages ?? []) {
+      if (msg.id && seenMsgIds.has(msg.id)) continue;
+      if (msg.id) seenMsgIds.add(msg.id);
+      mergedMessages.push(msg);
+    }
+  }
+
+  return {
+    ...latest,
+    toolCall,
+    parentBlockId,
+    aliases: aliasSet.size > 0 ? Array.from(aliasSet) : undefined,
+    task: {
+      ...latest.task,
+      agentId: latest.task.agentId ?? agentId,
+      prompt: latest.task.prompt || prompt,
+      subagentType: latest.task.subagentType ?? subagentType,
+      role: latest.task.role ?? role,
+      harness,
+      model,
+      usage: latest.task.usage ?? usage,
+      steps: mergedSteps.length > 0 ? mergedSteps : latest.task.steps,
+      messages: mergedMessages.length > 0 ? mergedMessages : latest.task.messages,
+    },
+  };
+}
+
+/**
+ * Collapse multiple runs of the same resumed subagent (linked by `resumedFrom`
+ * or a shared native `agentId`) into one logical entry representing its live
+ * state (from the newest run) plus its full prompt, steps, and message history
+ * across runs. Clicking either an older interrupted card or the active resumed
+ * card opens the same live subagent view.
+ */
+export function collapseSubagentLineages(
+  entries: readonly ThreadTaskEntry[],
+): ThreadTaskEntry[] {
+  if (entries.length <= 1) return [...entries];
+
+  const groups: ThreadTaskEntry[][] = [];
+  for (const item of entries) {
+    const existing = groups.find((group) =>
+      group.some((member) => sameSubagentLineage(member, item)),
+    );
+    if (existing) {
+      existing.push(item);
+    } else {
+      groups.push([item]);
+    }
+  }
+
+  const blockIdRemap = new Map<string, string>();
+  const collapsed = groups.map((group) => {
+    const merged = mergeSubagentLineage(group);
+    for (const member of group) {
+      if (member.blockId !== merged.blockId) {
+        blockIdRemap.set(member.blockId, merged.blockId);
+      }
+    }
+    return merged;
+  });
+
+  if (blockIdRemap.size === 0) return collapsed;
+  return collapsed.map((item) => {
+    const remappedParent = item.parentBlockId ? blockIdRemap.get(item.parentBlockId) : undefined;
+    return remappedParent ? { ...item, parentBlockId: remappedParent } : item;
+  });
 }
 
 /** Tab label tooltip: full title plus type and model. */

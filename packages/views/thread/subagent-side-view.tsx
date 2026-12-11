@@ -58,6 +58,7 @@ import { QuestionTray } from "./question-tray";
 import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
 import {
   buildSubagentTimeline,
+  collapseSubagentLineages,
   collectSubagentMessages,
   describePaneTab,
   entryToTaskBlock,
@@ -523,8 +524,26 @@ function SubagentConversation({
   const actions = getSubagentPaneActions(task, { synthesized: isSynthesized, running });
   const interrupted = Boolean(task.interrupted) && !running;
 
-  const dayStamp = formatDayTimestamp(task.startedAt);
-  const shortTime = formatShortTime(task.startedAt);
+  const hasInFlightStep = React.useMemo(
+    () =>
+      workStepBlocks.some(
+        (b) =>
+          (b.kind === "tool_call" && b.status === "running") ||
+          ((b.kind === "text" || b.kind === "thinking") && Boolean(b.streaming)),
+      ),
+    [workStepBlocks],
+  );
+  const liveActivityFallback =
+    running && !hasInFlightStep
+      ? subagentActivityText(task, status, nowMs, parseTimeMs(entry.updatedAt))
+      : undefined;
+
+  const firstPromptMsg = messages.find(
+    (m) => m.kind === "prompt" && m.direction === "to_subagent" && m.ts,
+  );
+  const promptTimestamp = firstPromptMsg?.ts ?? task.startedAt;
+  const dayStamp = formatDayTimestamp(promptTimestamp);
+  const shortTime = formatShortTime(promptTimestamp);
   const name = getSubagentDisplayName(task, index);
   const owningTurn = stream?.turnsById[entry.turnId];
   const resolvedModel = getTaskModel(entry.toolCall, task, owningTurn?.modelKey);
@@ -844,6 +863,22 @@ function SubagentConversation({
             );
           })}
 
+          {liveActivityFallback?.text && (
+            <div
+              data-slot="subagent-live-fallback"
+              className="flex min-w-0 items-baseline gap-1.5 px-1 text-[13px] leading-5"
+            >
+              <TextShimmer tone="secondary" className="min-w-0 truncate">
+                {liveActivityFallback.text}
+              </TextShimmer>
+              {liveActivityFallback.idleLabel && (
+                <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
+                  {liveActivityFallback.idleLabel}
+                </span>
+              )}
+            </div>
+          )}
+
           {unlinkedChildren.length > 0 && (
             <div data-slot="subagent-pane-children" className="flex flex-col gap-0.5">
               <span className="flex items-center gap-1 px-1 text-[11.5px] font-medium text-muted-foreground-2">
@@ -975,7 +1010,9 @@ export function SubagentSideView({
 }: SubagentSideViewProps): React.JSX.Element {
   const allSubagents = React.useMemo(
     () =>
-      collectThreadTasks(stream).filter((e) => e.task.kind === "subagent"),
+      collapseSubagentLineages(
+        collectThreadTasks(stream).filter((e) => e.task.kind === "subagent"),
+      ),
     [stream],
   );
 
@@ -987,13 +1024,6 @@ export function SubagentSideView({
   );
   const [expanded, setExpanded] = React.useState(false);
 
-  // Sync whenever the caller selects a subagent card from the transcript
-  React.useEffect(() => {
-    if (!taskId) return;
-    setOpenTabIds((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]));
-    setActiveTab({ kind: "task", taskId });
-  }, [taskId]);
-
   const indexByBlockId = React.useMemo(() => {
     const map = new Map<string, number>();
     allSubagents.forEach((entry, index) => map.set(entry.blockId, index));
@@ -1001,8 +1031,8 @@ export function SubagentSideView({
   }, [allSubagents]);
 
   // Tabs resolve through every id a task is known by (tool call id, native id,
-  // twin aliases), from any turn. A task the stream drops for a moment keeps
-  // its last known copy instead of "no longer part of the thread".
+  // twin aliases, or resumed runs of the same agent), from any turn. A task the
+  // stream drops for a moment keeps its last known copy instead of vanishing.
   const lastKnownRef = React.useRef(new Map<string, ThreadTaskEntry>());
   const resolveTab = React.useCallback(
     (id: string) => {
@@ -1015,6 +1045,35 @@ export function SubagentSideView({
     [allSubagents, indexByBlockId],
   );
 
+  const resolveTabRef = React.useRef(resolveTab);
+  resolveTabRef.current = resolveTab;
+  const openTabIdsRef = React.useRef(openTabIds);
+  openTabIdsRef.current = openTabIds;
+
+  const findOpenLineageTab = React.useCallback((id: string): string | undefined => {
+    const prev = openTabIdsRef.current;
+    if (prev.includes(id)) return id;
+    const incomingBlockId = resolveTabRef.current(id)?.entry.blockId;
+    if (!incomingBlockId) return undefined;
+    return prev.find(
+      (existingId) => resolveTabRef.current(existingId)?.entry.blockId === incomingBlockId,
+    );
+  }, []);
+
+  // Sync whenever the caller selects a subagent card from the transcript; if a
+  // tab for the same logical subagent (e.g. pre-resume run) is already open,
+  // focus it instead of creating a duplicate tab.
+  React.useEffect(() => {
+    if (!taskId) return;
+    const existing = findOpenLineageTab(taskId);
+    if (existing) {
+      setActiveTab({ kind: "task", taskId: existing });
+      return;
+    }
+    setOpenTabIds((prev) => (prev.includes(taskId) ? prev : [...prev, taskId]));
+    setActiveTab({ kind: "task", taskId });
+  }, [taskId, findOpenLineageTab]);
+
   // Tokens for the open subagent (or all of them on Overview)
   const headerTokens = React.useMemo(() => {
     if (activeTab.kind === "task") {
@@ -1026,11 +1085,17 @@ export function SubagentSideView({
 
   const openTaskTab = React.useCallback(
     (id: string) => {
+      const existing = findOpenLineageTab(id);
+      if (existing) {
+        setActiveTab({ kind: "task", taskId: existing });
+        onSelectTask?.(id);
+        return;
+      }
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
       setActiveTab({ kind: "task", taskId: id });
       onSelectTask?.(id);
     },
-    [onSelectTask],
+    [onSelectTask, findOpenLineageTab],
   );
 
   const closeTaskTab = (id: string) => {
