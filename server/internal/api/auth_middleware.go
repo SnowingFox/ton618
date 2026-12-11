@@ -16,6 +16,8 @@ var publicAPIPaths = map[string]bool{
 	"/api/health":             true,
 	"/api/devices/pair/start": true,
 	"/api/devices/pair/poll":  true,
+	// W14: GitHub sign-in (the handlers check state/PKCE; logout only clears a cookie).
+	"/api/auth/github/login": true, "/api/auth/github/callback": true, "/api/auth/logout": true, "/api/auth/providers": true,
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
