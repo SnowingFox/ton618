@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -11,7 +12,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/ghcli"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -30,6 +33,20 @@ func (s *Server) resolveHostLocalTarget(nodeID string) (target.ExecutionTarget, 
 }
 
 func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
+	// The GitHub App integration wins when the workspace linked an installation: repositories
+	// come from installation tokens, not a node's gh login.
+	if s.github != nil && s.db != nil && s.github.HasLiveInstallations(r.Context(), s.callerWorkspaceID(r)) {
+		st := protocol.GitHubStatus{Available: true, Installed: true, Authenticated: true, Source: "app"}
+		if conn, _ := s.github.UserConnectionStatus(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r)); conn != nil {
+			st.Login, st.Username = conn.Login, conn.Login
+		} else if rows, err := s.db.ListGitHubInstallations(r.Context(), s.callerWorkspaceID(r)); err == nil {
+			if accts := sortedInstallationAccounts(rows); len(accts) > 0 {
+				st.Login, st.Username = accts[0], accts[0]
+			}
+		}
+		writeJSON(w, http.StatusOK, st)
+		return
+	}
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.GitHubStatus{
@@ -46,12 +63,6 @@ func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
 func firstLine(s string) string { return ghcli.FirstLine(s) }
 
 func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
-	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
-		return
-	}
-
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	limit := 40
 	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
@@ -62,6 +73,29 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 	if limit > 100 {
 		limit = 100
 	}
+
+	// Prefer the GitHub App integration (installation tokens, scoped to the caller's
+	// workspace); fall back to the node's gh CLI when the workspace linked no installation.
+	if repos, ok, err := s.integrationRepos(r); ok {
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			return
+		}
+		list := filterIntegrationRepos(repos, q, limit)
+		out := make([]protocol.GitHubRepo, 0, len(list))
+		for _, repo := range list {
+			out = append(out, repo.GitHubRepo)
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+
+	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
+		return
+	}
+
 	fetchLimit := 60
 	if limit > fetchLimit {
 		fetchLimit = limit
@@ -160,6 +194,19 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 	if !ghSlugRe.MatchString(owner) || !ghSlugRe.MatchString(repo) {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid repository owner or name")
 		return
+	}
+
+	// A repository a linked installation covers: list branches with an installation token.
+	if s.github != nil && s.db != nil && s.github.HasLiveInstallations(r.Context(), s.callerWorkspaceID(r)) {
+		def, branches, err := s.github.RepoBranches(r.Context(), s.callerWorkspaceID(r), owner+"/"+repo)
+		if err == nil {
+			writeJSON(w, http.StatusOK, protocol.BranchList{Current: def, DefaultBranch: def, Branches: branches})
+			return
+		}
+		if !errors.Is(err, db.ErrNotFound) && !githubapp.IsStatus(err, http.StatusNotFound, http.StatusUnprocessableEntity) {
+			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			return
+		}
 	}
 
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))

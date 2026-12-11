@@ -4,14 +4,12 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronUp,
   Download,
   ExternalLink,
   FolderGit2,
   GitPullRequest,
   KeyRound,
   Laptop,
-  LogOut,
   Monitor,
   Moon,
   Plug,
@@ -25,16 +23,17 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
-  resolveThemeMode,
   useApi,
   useAuthMe,
   useAuthProviders,
   useBillingPlans,
   useCheckoutPlan,
   useCompleteOnboarding,
+  useConnectGitHubIntegration,
   useCore,
   useCreateProvider,
   useDiscoverLocalSkillsAndMCP,
+  useGitHubIntegration,
   useImportMCPServers,
   useImportWorkspaceSkills,
   useLogout,
@@ -51,28 +50,38 @@ import {
   type ThemeMode,
 } from "@ton618/core";
 import {
-  Badge,
-  BayerDitherCanvas,
   Button,
   ClaudeCodeLogo,
   CodexLogo,
   DotGridLoader,
   GitHubLogo,
+  IconTile,
   Input,
   Label,
   MagpieLogo,
+  OptionCard,
+  Pill,
+  SegmentedControl,
+  SegmentedControlItem,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SelectionIndicator,
   Skeleton,
   Switch,
-  Ton618Mark,
   buttonVariants,
   cn,
   toast,
 } from "@ton618/ui";
+import { BillingIntervalToggle } from "../billing/billing-shared";
+import {
+  BARE_PANEL_CLASS,
+  BareRouteBackdrop,
+  BareRouteTopBar,
+  StepHeader,
+} from "./bare-route-chrome";
 
 const TOTAL_STEPS = 6;
 const DRAFT_STORAGE_KEY = "ton618.onboardingDraft";
@@ -268,7 +277,6 @@ export function OnboardingPage(): React.JSX.Element {
   const setThemeMode = useThemeStore((s) => s.setMode);
   const bgEffect = useThemeStore((s) => s.bgEffect);
   const setBgEffect = useThemeStore((s) => s.setBgEffect);
-  const resolvedTheme = resolveThemeMode(themeMode);
 
   const initialStep = React.useMemo(() => {
     const raw = Number(new URLSearchParams(location.search).get("step"));
@@ -683,7 +691,7 @@ export function OnboardingPage(): React.JSX.Element {
           : claudeDetected
             ? `Signed in on this computer${p?.claudeCode.plan ? ` · ${p.claudeCode.plan}` : ""}`
             : "Not signed in — run `claude login` locally",
-        logo: <ClaudeCodeLogo className="size-4 text-foreground" />,
+        logo: <ClaudeCodeLogo mono className="size-4 text-foreground" />,
       },
       {
         id: "codex" as const,
@@ -733,786 +741,826 @@ export function OnboardingPage(): React.JSX.Element {
     });
   }, [discovery]);
 
-  const githubConnectHref =
-    providers.data?.installUrl || api.githubLoginUrl("/onboarding?step=5");
-  const isGithubExternalInstall = Boolean(providers.data?.installUrl);
-  const githubConnected = Boolean(authMe.data?.githubLogin);
+  // GitHub connects through Settings → Integrations' flow: authorize the account, then
+  // install the platform app (the server picks the next GitHub page and returns here).
+  const githubIntegration = useGitHubIntegration({ enabled: step === 5, retry: false });
+  const connectGitHub = useConnectGitHubIntegration();
+  const githubConnectHref = "/settings/integrations/github";
+  const isGithubExternalInstall = false;
+  const githubConnected =
+    Boolean(githubIntegration.data?.account?.connected) &&
+    (githubIntegration.data?.installations.length ?? 0) > 0;
+  const githubLogin = githubIntegration.data?.account?.login ?? authMe.data?.githubLogin;
+  const githubAvailable = githubIntegration.data
+    ? githubIntegration.data.appConfigured
+    : Boolean(providers.data?.installUrl || providers.data?.github);
+  const startGitHubConnect = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    connectGitHub.mutate(
+      { returnTo: "/onboarding?step=5", intent: "install" },
+      {
+        onSuccess: ({ url }) => {
+          if (platform.isDesktop) {
+            void platform.openExternal(url);
+            toast.message("Continue on GitHub in your browser, then come back here.");
+          } else {
+            window.location.assign(url);
+          }
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const stepName = STEP_NAMES[step - 1] ?? "";
 
   return (
     <div className="relative flex min-h-dvh w-full flex-col overflow-x-hidden bg-bg text-foreground">
-      {/* Subtle monochrome Bayer dither backdrop */}
-      <BayerDitherCanvas
-        from={0.2}
-        to={0.0}
-        slant={0.35}
-        cell={3}
-        className="inset-0 size-full text-foreground/[0.06]"
-      />
+      {/* Quiet monochrome Bayer dither backdrop; the centre stays clear so the panel leads */}
+      <BareRouteBackdrop />
 
       {/* Top bar */}
-      <header className="relative z-10 flex h-14 shrink-0 items-center justify-between px-5 sm:px-8">
-        <div className="inline-flex items-center gap-2 select-none">
-          <Ton618Mark size={18} className="text-foreground" />
-          <span className="text-label font-semibold tracking-[-0.03em] text-foreground">
-            TON 618
-          </span>
-        </div>
+      <BareRouteTopBar onSignOut={handleSignOut} signingOut={logout.isPending} />
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setThemeMode(resolvedTheme === "dark" ? "light" : "dark")}
-            aria-label={
-              resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
-            }
-          >
-            {resolvedTheme === "dark" ? (
-              <Sun className="size-3.5" />
-            ) : (
-              <Moon className="size-3.5" />
-            )}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={logout.isPending}
-            onClick={handleSignOut}
-            className="text-muted-foreground-1"
-          >
-            <LogOut className="size-3.5" />
-            <span>Sign out</span>
-          </Button>
-        </div>
-      </header>
-
-      {/* Main centered wizard card */}
-      <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-6 sm:py-10">
+      {/* Main centered wizard panel */}
+      <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 pt-2 pb-8 sm:px-4 sm:py-10">
         <div
           className={cn(
-            "flex w-full flex-col gap-6 rounded-[var(--radius-panel)] border-[0.5px] border-card-hairline bg-card p-6 shadow-sheet transition-[max-width] duration-200 sm:p-7",
-            step === 6 ? "max-w-[820px]" : "max-w-[540px]",
+            BARE_PANEL_CLASS,
+            "transition-[max-width] duration-200",
+            step === 6 ? "max-w-[880px]" : "max-w-[560px]",
           )}
         >
-          {/* STEP 1: Workspace */}
-          {step === 1 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-1">
-                <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                  Who is this workspace for?
-                </h1>
-                <p className="text-caption text-muted-foreground-2">
-                  You can invite people later either way.
-                </p>
-              </div>
+          {/* Step progress: integrated into the panel header */}
+          <div className="flex items-center justify-between gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
+            <span className="min-w-0 truncate text-micro font-medium text-muted-foreground-2 tabular-nums">
+              Step {step} of {TOTAL_STEPS}
+              <span className="px-1.5 text-muted-foreground-3">·</span>
+              <span className="text-muted-foreground-1">{stepName}</span>
+            </span>
+            <div
+              role="group"
+              aria-label={`Step ${step} of ${TOTAL_STEPS}`}
+              className="flex shrink-0 items-center gap-1"
+            >
+              {Array.from({ length: TOTAL_STEPS }, (_, idx) => {
+                const s = idx + 1;
+                const isCurrent = s === step;
+                const isDone = s < step;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-label={`Go to step ${s}`}
+                    aria-current={isCurrent ? "step" : undefined}
+                    disabled={s > step && !canAdvance}
+                    onClick={() => {
+                      if (s <= step || canAdvance) setStep(s);
+                    }}
+                    className="group/seg flex h-4 cursor-pointer items-center outline-none disabled:cursor-default"
+                  >
+                    <span
+                      className={cn(
+                        "h-1 rounded-full transition-[width,background-color] duration-200",
+                        isCurrent
+                          ? "w-6 bg-foreground"
+                          : isDone
+                            ? "w-3.5 bg-foreground/40 group-hover/seg:bg-foreground/70"
+                            : "w-3.5 bg-border-2",
+                        "group-focus-visible/seg:ring-2 group-focus-visible/seg:ring-ring/30",
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceKind("personal")}
-                  className={cn(
-                    "flex cursor-pointer flex-col gap-3 rounded-[var(--radius-card)] border p-4 text-left transition-colors",
-                    workspaceKind === "personal"
-                      ? "border-foreground bg-secondary/45"
-                      : "border-border-2 bg-section/40 hover:border-border-3 hover:bg-section",
-                  )}
+          <div className="flex flex-col gap-6 px-5 pt-4 pb-6 sm:px-7 sm:pb-7">
+            {/* STEP 1: Workspace */}
+            {step === 1 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Who is this workspace for?"
+                  description="You can invite people later either way."
+                />
+
+                <div
+                  role="radiogroup"
+                  aria-label="Workspace kind"
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-8 items-center justify-center rounded-md bg-card text-foreground shadow-plate ring-[0.5px] ring-border-2">
-                      <User className="size-4" />
-                    </span>
-                    <RadioIndicator checked={workspaceKind === "personal"} />
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-label font-medium text-foreground">Just me</span>
-                    <span className="text-caption text-muted-foreground-2">
-                      Your repos, your plan
-                    </span>
-                  </div>
-                </button>
+                  {(
+                    [
+                      {
+                        id: "personal" as const,
+                        label: "Just me",
+                        desc: "Your repos, your plan",
+                        Icon: User,
+                      },
+                      {
+                        id: "team" as const,
+                        label: "My team",
+                        desc: "Shared threads, cloud machines and reviews",
+                        Icon: Users,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = workspaceKind === opt.id;
+                    return (
+                      <OptionCard
+                        key={opt.id}
+                        selected={active}
+                        onClick={() => setWorkspaceKind(opt.id)}
+                        className="flex flex-col gap-4 p-4"
+                      >
+                        <div className="flex items-start justify-between">
+                          <IconTile>
+                            <opt.Icon />
+                          </IconTile>
+                          <SelectionIndicator checked={active} />
+                        </div>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="text-label font-medium text-foreground">
+                            {opt.label}
+                          </span>
+                          <span className="text-caption text-muted-foreground-2">
+                            {opt.desc}
+                          </span>
+                        </div>
+                      </OptionCard>
+                    );
+                  })}
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceKind("team")}
-                  className={cn(
-                    "flex cursor-pointer flex-col gap-3 rounded-[var(--radius-card)] border p-4 text-left transition-colors",
-                    workspaceKind === "team"
-                      ? "border-foreground bg-secondary/45"
-                      : "border-border-2 bg-section/40 hover:border-border-3 hover:bg-section",
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex size-8 items-center justify-center rounded-md bg-card text-foreground shadow-plate ring-[0.5px] ring-border-2">
-                      <Users className="size-4" />
-                    </span>
-                    <RadioIndicator checked={workspaceKind === "team"} />
+                {workspaceKind === "team" && (
+                  <div className="flex flex-col gap-4 border-t-[0.5px] border-border-1 pt-5">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="ob-ws-name" className="text-caption text-muted-foreground-1">
+                        Workspace name
+                      </Label>
+                      <Input
+                        id="ob-ws-name"
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder="Acme Engineering"
+                        autoFocus
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-caption text-muted-foreground-1">
+                        Default thread visibility
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Default thread visibility"
+                        className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                      >
+                        {(
+                          [
+                            {
+                              id: "workspace" as const,
+                              label: "Everyone in workspace",
+                              desc: "Shared by default",
+                            },
+                            {
+                              id: "private" as const,
+                              label: "Private by default",
+                              desc: "Only visible to creator",
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = defaultThreadVisibility === opt.id;
+                          return (
+                            <OptionCard
+                              key={opt.id}
+                              selected={active}
+                              onClick={() => setDefaultThreadVisibility(opt.id)}
+                              className="flex items-center justify-between gap-3 px-3 py-2.5"
+                            >
+                              <div className="flex min-w-0 flex-col gap-0.5">
+                                <span className="text-caption font-medium text-foreground">
+                                  {opt.label}
+                                </span>
+                                <span className="text-micro text-muted-foreground-2">
+                                  {opt.desc}
+                                </span>
+                              </div>
+                              <SelectionIndicator checked={active} />
+                            </OptionCard>
+                          );
+                        })}
+                      </div>
+                      <p className="text-micro text-muted-foreground-2">
+                        Private threads are hidden even from workspace admins.
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-label font-medium text-foreground">My team</span>
-                    <span className="text-caption text-muted-foreground-2">
-                      Shared threads, cloud machines and reviews
-                    </span>
-                  </div>
-                </button>
+                )}
               </div>
+            )}
 
-              {workspaceKind === "team" && (
-                <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section p-4">
+            {/* STEP 2: Profile */}
+            {step === 2 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="What should we call you?"
+                  description="Used on shared threads, commits, and workspace invitations."
+                />
+
+                <div className="flex items-center gap-3.5 rounded-[var(--radius-card)] bg-section px-4 py-3.5">
+                  {authMe.data?.avatarUrl ? (
+                    <img
+                      src={authMe.data.avatarUrl}
+                      alt=""
+                      className="size-11 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2"
+                    />
+                  ) : (
+                    <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-card text-label font-semibold text-foreground shadow-plate ring-[0.5px] ring-border-2">
+                      {getInitials(displayName, authMe.data?.email)}
+                    </div>
+                  )}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-label font-medium text-foreground">
+                      {displayName.trim() || "Your name"}
+                    </span>
+                    <span className="truncate text-caption text-muted-foreground-2">
+                      {authMe.data?.email ||
+                        (authMe.data?.githubLogin ? `@${authMe.data.githubLogin}` : "Workspace member")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-4">
                   <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ob-ws-name" className="text-caption text-muted-foreground-1">
-                      Workspace name
+                    <Label htmlFor="ob-display-name" className="text-caption text-muted-foreground-1">
+                      Your name
                     </Label>
                     <Input
-                      id="ob-ws-name"
-                      value={workspaceName}
-                      onChange={(e) => setWorkspaceName(e.target.value)}
-                      placeholder="Acme Engineering"
+                      id="ob-display-name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Ada Lovelace"
                       autoFocus
                     />
                   </div>
 
-                  <div className="flex flex-col gap-2">
-                    <span className="text-caption font-medium text-muted-foreground-1">
-                      Default thread visibility
-                    </span>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {(
-                        [
-                          {
-                            id: "workspace" as const,
-                            label: "Everyone in workspace",
-                            desc: "Shared by default",
-                          },
-                          {
-                            id: "private" as const,
-                            label: "Private by default",
-                            desc: "Only visible to creator",
-                          },
-                        ] as const
-                      ).map((opt) => {
-                        const active = defaultThreadVisibility === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setDefaultThreadVisibility(opt.id)}
-                            className={cn(
-                              "flex cursor-pointer items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors",
-                              active
-                                ? "border-foreground bg-card shadow-plate"
-                                : "border-border-2 bg-card/50 hover:border-border-3",
-                            )}
-                          >
-                            <div className="flex min-w-0 flex-col">
-                              <span className="text-caption font-medium text-foreground">
-                                {opt.label}
-                              </span>
-                              <span className="text-micro text-muted-foreground-2">
-                                {opt.desc}
+                  {workspaceKind === "personal" && (
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="ob-personal-ws" className="text-caption text-muted-foreground-1">
+                        Workspace name{" "}
+                        <span className="text-muted-foreground-3">(optional)</span>
+                      </Label>
+                      <Input
+                        id="ob-personal-ws"
+                        value={workspaceName}
+                        onChange={(e) => setWorkspaceName(e.target.value)}
+                        placeholder="Personal Workspace"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 3: Model subscriptions */}
+            {step === 3 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Bring a model subscription"
+                  description="TON 618 runs on plans you already pay for. Personal subscriptions stay yours, with no platform fee."
+                  action={
+                    platform.isDesktop && platform.probeLocalAuth ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={probeState.loading}
+                        onClick={() => void runLocalAuthProbe()}
+                        className="text-muted-foreground-1"
+                      >
+                        <RefreshCw className="size-3.5" />
+                        <span>Rescan</span>
+                      </Button>
+                    ) : undefined
+                  }
+                />
+
+                {/* Subscription & local relay list */}
+                <div className={GROUP_CLASS}>
+                  {probeState.loading
+                    ? [0, 1, 2].map((idx) => (
+                        <div
+                          key={idx}
+                          aria-hidden="true"
+                          className="flex items-center justify-between gap-3 px-4 py-3"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Skeleton className="size-8 rounded-md" />
+                            <div className="flex flex-col gap-0.5">
+                              <div className="flex h-[18px] items-center">
+                                <Skeleton className="h-3.5 w-28 rounded-[3px]" />
+                              </div>
+                              <div className="flex h-4 items-center">
+                                <Skeleton className="h-3 w-44 rounded-[3px]" />
+                              </div>
+                            </div>
+                          </div>
+                          <Skeleton className="h-5 w-20 rounded-full" />
+                        </div>
+                      ))
+                    : subscriptionRows.map((row) => (
+                        <div
+                          key={row.id}
+                          className="flex items-center justify-between gap-3 px-4 py-3"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <IconTile>{row.logo}</IconTile>
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate text-label font-medium text-foreground">
+                                  {row.name}
+                                </span>
+                                {row.detected && (
+                                  <Pill tone="outline" size="sm">
+                                    <Check />
+                                    <span>Detected</span>
+                                  </Pill>
+                                )}
+                              </div>
+                              <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:line-clamp-1">
+                                {row.subtitle}
                               </span>
                             </div>
-                            <RadioIndicator checked={active} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-micro text-muted-foreground-2">
-                      Private threads are hidden even from workspace admins.
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* STEP 2: Profile */}
-          {step === 2 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-1">
-                <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                  What should we call you?
-                </h1>
-                <p className="text-caption text-muted-foreground-2">
-                  Used on shared threads, commits, and workspace invitations.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-4 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section p-4">
-                {authMe.data?.avatarUrl ? (
-                  <img
-                    src={authMe.data.avatarUrl}
-                    alt=""
-                    className="size-12 shrink-0 rounded-full object-cover ring-[0.5px] ring-border-2"
-                  />
-                ) : (
-                  <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary text-label font-semibold text-primary-foreground">
-                    {getInitials(displayName, authMe.data?.email)}
-                  </div>
-                )}
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate text-label font-medium text-foreground">
-                    {displayName.trim() || "Your name"}
-                  </span>
-                  <span className="truncate text-caption text-muted-foreground-2">
-                    {authMe.data?.email ||
-                      (authMe.data?.githubLogin ? `@${authMe.data.githubLogin}` : "Workspace member")}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-3.5">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="ob-display-name" className="text-caption text-muted-foreground-1">
-                    Your name
-                  </Label>
-                  <Input
-                    id="ob-display-name"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Ada Lovelace"
-                    autoFocus
-                  />
-                </div>
-
-                {workspaceKind === "personal" && (
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ob-personal-ws" className="text-caption text-muted-foreground-1">
-                      Workspace name{" "}
-                      <span className="text-muted-foreground-3">(optional)</span>
-                    </Label>
-                    <Input
-                      id="ob-personal-ws"
-                      value={workspaceName}
-                      onChange={(e) => setWorkspaceName(e.target.value)}
-                      placeholder="Personal Workspace"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* STEP 3: Model subscriptions */}
-          {step === 3 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex flex-col gap-1">
-                  <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                    Bring a model subscription
-                  </h1>
-                  <p className="text-caption text-muted-foreground-2">
-                    TON 618 runs on plans you already pay for — personal subscriptions stay
-                    strictly yours at $0 platform fee.
-                  </p>
-                </div>
-                {platform.isDesktop && platform.probeLocalAuth && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    disabled={probeState.loading}
-                    onClick={() => void runLocalAuthProbe()}
-                    className="shrink-0"
-                  >
-                    <RefreshCw className="size-3.5" />
-                    <span>Rescan</span>
-                  </Button>
-                )}
-              </div>
-
-              {/* Subscription & local relay list */}
-              <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section">
-                {probeState.loading ? (
-                  <div className="divide-y-[0.5px] divide-border-1" aria-hidden="true">
-                    {[0, 1, 2].map((idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-3 px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <Skeleton className="size-7 rounded-md" />
-                          <div className="flex flex-col gap-1">
-                            <Skeleton className="h-3.5 w-28 rounded-[3px]" />
-                            <Skeleton className="h-3 w-44 rounded-[3px]" />
                           </div>
-                        </div>
-                        <Skeleton className="h-6 w-20 rounded-full" />
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  subscriptionRows.map((row) => (
-                    <div
-                      key={row.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-card shadow-plate ring-[0.5px] ring-border-2">
-                          {row.logo}
-                        </span>
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="text-label font-medium text-foreground">
-                              {row.name}
-                            </span>
-                            {row.detected && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-medium text-success">
-                                <Check className="size-2.5" />
-                                <span>Detected</span>
-                              </span>
+
+                          <div className="shrink-0">
+                            {!platform.isDesktop ? (
+                              <Pill tone="outline">
+                                <Laptop />
+                                <span>Desktop only</span>
+                              </Pill>
+                            ) : row.id === "magpie" && row.detected ? (
+                              probeState.relayOnline ? (
+                                <Pill tone="success">
+                                  <Check />
+                                  <span>Connected</span>
+                                </Pill>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  disabled={probeState.enrollingRelay || !platform.desktopAuth}
+                                  onClick={() => void handleEnrollRelay()}
+                                >
+                                  {probeState.enrollingRelay ? (
+                                    <DotGridLoader size={10} label="Connecting" />
+                                  ) : null}
+                                  <span>Connect relay</span>
+                                </Button>
+                              )
+                            ) : row.detected ? (
+                              <Pill tone="neutral">
+                                <Check />
+                                <span>Ready</span>
+                              </Pill>
+                            ) : (
+                              <Pill tone="outline">Not found</Pill>
                             )}
                           </div>
-                          <span className="truncate text-micro text-muted-foreground-2">
-                            {row.subtitle}
-                          </span>
+                        </div>
+                      ))}
+                </div>
+
+                {!platform.isDesktop && (
+                  <div className="flex flex-col gap-3 rounded-[var(--radius-card)] bg-section px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <Laptop className="mt-px size-4 shrink-0 text-muted-foreground-2" />
+                      <p className="text-caption text-muted-foreground-1">
+                        Connect TON 618 Desktop to relay your local Magpie and subscriptions.
+                        They stay on your machine and are never shared.
+                      </p>
+                    </div>
+                    <a
+                      href={DESKTOP_DOWNLOAD_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={cn(
+                        buttonVariants({ variant: "outline", size: "xs" }),
+                        "self-start sm:self-auto",
+                      )}
+                    >
+                      <Download className="size-3" />
+                      <span>Get Desktop</span>
+                    </a>
+                  </div>
+                )}
+
+                {/* Inline quick-expand BYOK */}
+                <div className={GROUP_CLASS}>
+                  <button
+                    type="button"
+                    aria-expanded={byokOpen}
+                    onClick={() => setByokOpen((v) => !v)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-secondary/35 focus-visible:bg-secondary/35"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <IconTile>
+                        <KeyRound />
+                      </IconTile>
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-label font-medium text-foreground">
+                          Add an API key (BYOK)
+                        </span>
+                        <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:truncate">
+                          {savedByokLabels.length > 0
+                            ? `Added: ${savedByokLabels.join(", ")}`
+                            : "Anthropic, OpenAI, OpenRouter, Gemini or DeepSeek"}
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={cn(
+                        "size-4 shrink-0 text-muted-foreground-2 transition-transform duration-200",
+                        byokOpen && "rotate-180",
+                      )}
+                    />
+                  </button>
+
+                  {byokOpen && (
+                    <form
+                      onSubmit={handleSaveByok}
+                      className="flex flex-col gap-3 bg-section px-4 py-3.5"
+                    >
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="ob-byok-provider" className="text-caption text-muted-foreground-1">
+                            Provider
+                          </Label>
+                          <Select
+                            value={byokPresetId}
+                            onValueChange={(v) => {
+                              if (v) setByokPresetId(v);
+                            }}
+                          >
+                            <SelectTrigger id="ob-byok-provider" className="w-full">
+                              <SelectValue>
+                                {BYOK_OPTIONS.find((p) => p.id === byokPresetId)?.label}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              {BYOK_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div className="flex flex-col gap-1.5">
+                          <Label htmlFor="ob-byok-scope" className="text-caption text-muted-foreground-1">
+                            Scope
+                          </Label>
+                          <Select
+                            value={byokScope}
+                            onValueChange={(v) => {
+                              if (v === "personal" || v === "workspace") setByokScope(v);
+                            }}
+                          >
+                            <SelectTrigger id="ob-byok-scope" className="w-full">
+                              <SelectValue>
+                                {byokScope === "personal" ? "Personal only" : "Share with workspace"}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="personal">Personal only</SelectItem>
+                              <SelectItem value="workspace">Share with workspace</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
 
-                      <div className="shrink-0">
-                        {!platform.isDesktop ? (
-                          <Badge variant="secondary">Desktop only</Badge>
-                        ) : row.id === "magpie" && row.detected ? (
-                          probeState.relayOnline ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-1 text-micro font-medium text-success">
-                              <Check className="size-3" />
-                              <span>Connected</span>
-                            </span>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              disabled={probeState.enrollingRelay || !platform.desktopAuth}
-                              onClick={() => void handleEnrollRelay()}
-                            >
-                              {probeState.enrollingRelay ? (
-                                <DotGridLoader size={10} label="Connecting" />
-                              ) : null}
-                              <span>Connect local Magpie relay</span>
-                            </Button>
-                          )
-                        ) : row.detected ? (
-                          <Badge variant="outline">Ready</Badge>
-                        ) : (
-                          <Badge variant="ghost">Not found</Badge>
-                        )}
+                      <div className="flex flex-col gap-1.5">
+                        <Label htmlFor="ob-byok-key" className="text-caption text-muted-foreground-1">
+                          API key
+                        </Label>
+                        <div className="flex gap-2">
+                          <Input
+                            id="ob-byok-key"
+                            type="password"
+                            value={byokApiKey}
+                            onChange={(e) => setByokApiKey(e.target.value)}
+                            placeholder={
+                              BYOK_OPTIONS.find((p) => p.id === byokPresetId)?.placeholder ?? "sk-…"
+                            }
+                            data-onboarding-enter="ignore"
+                            className="font-mono"
+                          />
+                          <Button
+                            type="submit"
+                            variant="outline"
+                            disabled={createProvider.isPending || !byokApiKey.trim()}
+                          >
+                            {createProvider.isPending ? "Saving…" : "Save key"}
+                          </Button>
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
+                    </form>
+                  )}
+                </div>
               </div>
+            )}
 
-              {!platform.isDesktop && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section/60 px-4 py-3 text-caption">
-                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
-                    <p className="text-muted-foreground-1">
-                      Connect TON 618 Desktop to relay your local Magpie &amp; subscriptions
-                      safely (never shared with anyone else).
+            {/* STEP 4: Local Skills & MCP Import */}
+            {step === 4 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Import your local Skills & MCP"
+                  description={
+                    <>
+                      Bring skills and MCP servers from{" "}
+                      <code className="font-mono text-foreground">~/.claude</code>,{" "}
+                      <code className="font-mono text-foreground">~/.codex</code>, and{" "}
+                      <code className="font-mono text-foreground">~/.agents</code>.
+                    </>
+                  }
+                  action={
+                    !discovery?.desktopRequired ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={discoverLocal.isPending}
+                        onClick={runLocalDiscovery}
+                        className="text-muted-foreground-1"
+                      >
+                        <RefreshCw className="size-3.5" />
+                        <span>Rescan</span>
+                      </Button>
+                    ) : undefined
+                  }
+                />
+
+                {discoverLocal.isPending ? (
+                  <div className={cn(GROUP_CLASS, "divide-y-0")}>
+                    <div className="flex items-center gap-2 bg-section px-4 py-2.5 text-caption text-muted-foreground-1">
+                      <DotGridLoader size={12} label="Scanning local directories" />
+                      <span className="ton-shimmer">
+                        Scanning ~/.claude, ~/.codex, and ~/.agents…
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-2 p-4" aria-hidden="true">
+                      <Skeleton className="h-10 w-full rounded-md" />
+                      <Skeleton className="h-10 w-full rounded-md" />
+                      <Skeleton className="h-10 w-full rounded-md" />
+                    </div>
+                  </div>
+                ) : discovery?.desktopRequired ? (
+                  <div className="flex flex-col gap-3 rounded-[var(--radius-card)] bg-section p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <IconTile className="bg-card shadow-plate ring-[0.5px] ring-border-2">
+                          <Sparkles />
+                        </IconTile>
+                        <span className="text-label font-medium text-foreground">
+                          Local skill &amp; MCP scanning
+                        </span>
+                      </div>
+                      <Pill tone="outline">
+                        <Laptop />
+                        <span>Desktop only</span>
+                      </Pill>
+                    </div>
+                    <p className="text-caption leading-relaxed text-muted-foreground-2">
+                      Import your{" "}
+                      <code className="font-mono text-foreground">~/.claude</code>,{" "}
+                      <code className="font-mono text-foreground">~/.codex</code>, and{" "}
+                      <code className="font-mono text-foreground">~/.agents</code> skills and
+                      MCP servers anytime from TON 618 Desktop or{" "}
+                      <span className="font-medium text-foreground">
+                        Settings → Instructions &amp; MCP
+                      </span>
+                      .
                     </p>
                   </div>
-                  <a
-                    href={DESKTOP_DOWNLOAD_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className={buttonVariants({ variant: "outline", size: "xs" })}
-                  >
-                    <Download className="size-3" />
-                    <span>Desktop app</span>
-                  </a>
-                </div>
-              )}
-
-              {/* Inline quick-expand BYOK */}
-              <div className="overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-card">
-                <button
-                  type="button"
-                  onClick={() => setByokOpen((v) => !v)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-section"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <KeyRound className="size-4 text-muted-foreground-1" />
-                    <div className="flex flex-col">
-                      <span className="text-label font-medium text-foreground">
-                        Add API key (BYOK)
-                      </span>
-                      <span className="text-micro text-muted-foreground-2">
-                        {savedByokLabels.length > 0
-                          ? `Added: ${savedByokLabels.join(", ")}`
-                          : "Bring your own Anthropic, OpenAI, OpenRouter, or Gemini key"}
-                      </span>
-                    </div>
+                ) : groupedImportSources.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] bg-section px-4 py-8 text-center">
+                    <Sparkles className="size-5 text-muted-foreground-3" />
+                    <p className="text-label font-medium text-foreground">
+                      No local skills or MCP servers found
+                    </p>
+                    <p className="max-w-sm text-caption text-muted-foreground-2">
+                      Nothing was detected in ~/.claude, ~/.codex, or ~/.agents. You can
+                      add or import them anytime in Settings → Instructions &amp; MCP.
+                    </p>
                   </div>
-                  {byokOpen ? (
-                    <ChevronUp className="size-4 text-muted-foreground-2" />
-                  ) : (
-                    <ChevronDown className="size-4 text-muted-foreground-2" />
-                  )}
-                </button>
-
-                {byokOpen && (
-                  <form
-                    onSubmit={handleSaveByok}
-                    className="flex flex-col gap-3 border-t-[0.5px] border-border-1 bg-section/50 p-4"
-                  >
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <div className="flex flex-col gap-1">
-                        <Label htmlFor="ob-byok-provider" className="text-micro text-muted-foreground-2">
-                          Provider
-                        </Label>
-                        <Select
-                          value={byokPresetId}
-                          onValueChange={(v) => {
-                            if (v) setByokPresetId(v);
-                          }}
-                        >
-                          <SelectTrigger id="ob-byok-provider" size="sm" className="w-full">
-                            <SelectValue>
-                              {BYOK_OPTIONS.find((p) => p.id === byokPresetId)?.label}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            {BYOK_OPTIONS.map((opt) => (
-                              <SelectItem key={opt.id} value={opt.id}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="flex flex-col gap-1">
-                        <Label htmlFor="ob-byok-scope" className="text-micro text-muted-foreground-2">
-                          Scope
-                        </Label>
-                        <Select
-                          value={byokScope}
-                          onValueChange={(v) => {
-                            if (v === "personal" || v === "workspace") setByokScope(v);
-                          }}
-                        >
-                          <SelectTrigger id="ob-byok-scope" size="sm" className="w-full">
-                            <SelectValue>
-                              {byokScope === "personal" ? "Personal only" : "Share with workspace"}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="personal">Personal only</SelectItem>
-                            <SelectItem value="workspace">Share with workspace</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {/* Scope selector */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-caption text-muted-foreground-1">Import scope</span>
+                      <SegmentedControl aria-label="Import scope">
+                        {(
+                          [
+                            { id: "workspace" as const, label: "Share with workspace" },
+                            { id: "personal" as const, label: "Personal only" },
+                          ] as const
+                        ).map((opt) => (
+                          <SegmentedControlItem
+                            key={opt.id}
+                            active={importScope === opt.id}
+                            onClick={() => setImportScope(opt.id)}
+                          >
+                            {opt.label}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
                     </div>
 
-                    <div className="flex gap-2">
-                      <Input
-                        type="password"
-                        value={byokApiKey}
-                        onChange={(e) => setByokApiKey(e.target.value)}
-                        placeholder={
-                          BYOK_OPTIONS.find((p) => p.id === byokPresetId)?.placeholder ?? "sk-…"
-                        }
-                        data-onboarding-enter="ignore"
-                        className="font-mono"
-                      />
-                      <Button
-                        type="submit"
-                        size="default"
-                        disabled={createProvider.isPending || !byokApiKey.trim()}
-                      >
-                        {createProvider.isPending ? "Saving…" : "Save key"}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* STEP 4: Local Skills & MCP Import */}
-          {step === 4 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex flex-col gap-1">
-                  <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                    Import your local Skills &amp; MCP
-                  </h1>
-                  <p className="text-caption text-muted-foreground-2">
-                    Bring skills and MCP servers from{" "}
-                    <code className="font-mono text-foreground">~/.claude</code>,{" "}
-                    <code className="font-mono text-foreground">~/.codex</code>, and{" "}
-                    <code className="font-mono text-foreground">~/.agents</code>.
-                  </p>
-                </div>
-                {!discovery?.desktopRequired && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    disabled={discoverLocal.isPending}
-                    onClick={runLocalDiscovery}
-                    className="shrink-0"
-                  >
-                    <RefreshCw className="size-3.5" />
-                    <span>Rescan</span>
-                  </Button>
-                )}
-              </div>
-
-              {discoverLocal.isPending ? (
-                <div className="flex flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section p-4">
-                  <div className="flex items-center gap-2 text-caption text-muted-foreground-1">
-                    <DotGridLoader size={12} label="Scanning local directories" />
-                    <span className="ton-shimmer">
-                      Scanning ~/.claude, ~/.codex, and ~/.agents…
-                    </span>
-                  </div>
-                  <div className="flex flex-col gap-2" aria-hidden="true">
-                    <Skeleton className="h-10 w-full rounded-md" />
-                    <Skeleton className="h-10 w-full rounded-md" />
-                    <Skeleton className="h-10 w-full rounded-md" />
-                  </div>
-                </div>
-              ) : discovery?.desktopRequired ? (
-                <div className="flex flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-label font-medium text-foreground">
-                      <Sparkles className="size-4 text-muted-foreground-1" />
-                      <span>Local skill &amp; MCP scanning</span>
-                    </div>
-                    <Badge variant="secondary">Desktop only</Badge>
-                  </div>
-                  <p className="text-caption leading-relaxed text-muted-foreground-2">
-                    You can import your{" "}
-                    <code className="font-mono text-foreground">~/.claude</code>,{" "}
-                    <code className="font-mono text-foreground">~/.codex</code>, and{" "}
-                    <code className="font-mono text-foreground">~/.agents</code> skills &amp;
-                    MCP servers anytime from TON 618 Desktop or{" "}
-                    <span className="font-medium text-foreground">
-                      Settings → Instructions &amp; MCP
-                    </span>
-                    .
-                  </p>
-                </div>
-              ) : groupedImportSources.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section px-4 py-8 text-center">
-                  <Sparkles className="size-5 text-muted-foreground-3" />
-                  <p className="text-label font-medium text-foreground">
-                    No local skills or MCP servers found
-                  </p>
-                  <p className="max-w-sm text-caption text-muted-foreground-2">
-                    Nothing was detected in ~/.claude, ~/.codex, or ~/.agents. You can
-                    add or import them anytime in Settings → Instructions &amp; MCP.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3.5">
-                  {/* Scope selector + cloud sync explanation */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section px-3.5 py-2.5">
-                    <span className="text-caption font-medium text-foreground">
-                      Import scope
-                    </span>
-                    <div className="inline-flex rounded-md bg-secondary p-0.5">
-                      {(
-                        [
-                          { id: "workspace" as const, label: "Share with workspace" },
-                          { id: "personal" as const, label: "Personal only" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setImportScope(opt.id)}
-                          className={cn(
-                            "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-micro font-medium transition-colors",
-                            importScope === opt.id
-                              ? "bg-card text-foreground shadow-plate"
-                              : "text-muted-foreground-1 hover:text-foreground",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
+                    {/* Selectable grouped checklist */}
+                    <div className={cn(GROUP_CLASS, "max-h-[280px] overflow-y-auto")}>
+                      {groupedImportSources.map((group) => (
+                        <div key={group.source} className="flex flex-col">
+                          <div className="sticky top-0 z-[1] bg-card">
+                            <div className="flex items-center justify-between bg-section px-4 py-1.5 text-micro font-medium text-muted-foreground-2">
+                              <span>{sourceDisplayName(group.source)}</span>
+                              <span className="tabular-nums">
+                                {group.skills.length + group.mcps.length}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="divide-y-[0.5px] divide-border-1">
+                            {group.skills.map((sk) => {
+                              const key = `${sk.source}:${sk.name}`;
+                              const checked = Boolean(selectedSkills[key]);
+                              return (
+                                <label
+                                  key={`sk-${key}`}
+                                  className="flex cursor-pointer items-start gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/35"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) =>
+                                      setSelectedSkills((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.checked,
+                                      }))
+                                    }
+                                    className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+                                  />
+                                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className="truncate text-caption font-medium text-foreground">
+                                        {sk.name}
+                                      </span>
+                                      <Pill tone="outline" size="sm" className="font-mono">
+                                        SKILL
+                                      </Pill>
+                                    </div>
+                                    {sk.description && (
+                                      <span className="line-clamp-1 text-micro text-muted-foreground-2">
+                                        {sk.description}
+                                      </span>
+                                    )}
+                                  </div>
+                                </label>
+                              );
+                            })}
+                            {group.mcps.map((srv) => {
+                              const key = `${srv.source}:${srv.name}`;
+                              const checked = Boolean(selectedMcps[key]);
+                              return (
+                                <label
+                                  key={`mcp-${key}`}
+                                  className="flex cursor-pointer items-start gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/35"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) =>
+                                      setSelectedMcps((prev) => ({
+                                        ...prev,
+                                        [key]: e.target.checked,
+                                      }))
+                                    }
+                                    className="mt-0.5 size-3.5 shrink-0 accent-foreground"
+                                  />
+                                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <Plug className="size-3 shrink-0 text-muted-foreground-2" />
+                                      <span className="truncate text-caption font-medium text-foreground">
+                                        {srv.name}
+                                      </span>
+                                      <Pill tone="neutral" size="sm" className="font-mono">
+                                        MCP · {srv.transport || "stdio"}
+                                      </Pill>
+                                    </div>
+                                    <span className="truncate font-mono text-micro text-muted-foreground-2">
+                                      {srv.url ||
+                                        `${srv.command ?? ""} ${(srv.args ?? []).join(" ")}`.trim()}
+                                    </span>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
                       ))}
                     </div>
-                  </div>
 
-                  {/* Selectable grouped checklist */}
-                  <div className="max-h-[260px] divide-y-[0.5px] divide-border-1 overflow-y-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-card">
-                    {groupedImportSources.map((group) => (
-                      <div key={group.source} className="flex flex-col">
-                        <div className="flex items-center justify-between bg-section/80 px-3.5 py-1.5 text-micro font-medium text-muted-foreground-2">
-                          <span>{sourceDisplayName(group.source)}</span>
-                          <span className="font-mono tabular-nums">
-                            {group.skills.length + group.mcps.length}
-                          </span>
-                        </div>
-                        <div className="divide-y-[0.5px] divide-border-1">
-                          {group.skills.map((sk) => {
-                            const key = `${sk.source}:${sk.name}`;
-                            const checked = Boolean(selectedSkills[key]);
-                            return (
-                              <label
-                                key={`sk-${key}`}
-                                className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 transition-colors hover:bg-section/50"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={(e) =>
-                                    setSelectedSkills((prev) => ({
-                                      ...prev,
-                                      [key]: e.target.checked,
-                                    }))
-                                  }
-                                  className="mt-0.5 size-3.5 shrink-0 accent-foreground"
-                                />
-                                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                  <div className="flex items-center gap-2">
-                                    <span className="truncate text-caption font-medium text-foreground">
-                                      {sk.name}
-                                    </span>
-                                    <Badge variant="outline" className="h-4 px-1.5 font-mono text-[10px]">
-                                      SKILL
-                                    </Badge>
-                                  </div>
-                                  {sk.description && (
-                                    <span className="line-clamp-1 text-micro text-muted-foreground-2">
-                                      {sk.description}
-                                    </span>
-                                  )}
-                                </div>
-                              </label>
-                            );
-                          })}
-                          {group.mcps.map((srv) => {
-                            const key = `${srv.source}:${srv.name}`;
-                            const checked = Boolean(selectedMcps[key]);
-                            return (
-                              <label
-                                key={`mcp-${key}`}
-                                className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 transition-colors hover:bg-section/50"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={(e) =>
-                                    setSelectedMcps((prev) => ({
-                                      ...prev,
-                                      [key]: e.target.checked,
-                                    }))
-                                  }
-                                  className="mt-0.5 size-3.5 shrink-0 accent-foreground"
-                                />
-                                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                  <div className="flex items-center gap-2">
-                                    <Plug className="size-3 shrink-0 text-muted-foreground-2" />
-                                    <span className="truncate text-caption font-medium text-foreground">
-                                      {srv.name}
-                                    </span>
-                                    <Badge variant="secondary" className="h-4 px-1.5 font-mono text-[10px]">
-                                      MCP · {srv.transport || "stdio"}
-                                    </Badge>
-                                  </div>
-                                  <span className="truncate font-mono text-micro text-muted-foreground-2">
-                                    {srv.url ||
-                                      `${srv.command ?? ""} ${(srv.args ?? []).join(" ")}`.trim()}
-                                  </span>
-                                </div>
-                              </label>
-                            );
-                          })}
-                        </div>
+                    <p className="text-micro text-muted-foreground-2">
+                      Imported skills and MCP servers sync to every cloud machine you start.
+                    </p>
+
+                    {importDone && (
+                      <div className="flex items-center gap-2 rounded-[var(--radius-card)] bg-section px-3 py-2 text-caption text-foreground">
+                        <Check className="size-3.5 shrink-0 text-muted-foreground-1" />
+                        <span>
+                          Imported {importDone.skills} skills and {importDone.mcps} MCP servers.
+                        </span>
                       </div>
-                    ))}
+                    )}
                   </div>
+                )}
+              </div>
+            )}
 
-                  <p className="text-micro text-muted-foreground-2">
-                    Imported skills and MCP servers automatically sync to every cloud machine
-                    you start.
-                  </p>
+            {/* STEP 5: Connect GitHub & essentials */}
+            {step === 5 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Connect GitHub & essentials"
+                  description="Give cloud agents scoped repository access and tune your workspace defaults."
+                />
 
-                  {importDone && (
-                    <div className="flex items-center gap-2 rounded-md bg-success/12 px-3 py-2 text-caption text-success">
-                      <Check className="size-3.5 shrink-0" />
-                      <span>
-                        Imported {importDone.skills} skills and {importDone.mcps} MCP servers.
-                      </span>
+                {/* GitHub card */}
+                <div className={GROUP_CLASS}>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <IconTile>
+                        <GitHubLogo />
+                      </IconTile>
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-label font-medium text-foreground">GitHub</span>
+                        <span className="truncate text-caption text-muted-foreground-2">
+                          Repository access for cloud agents
+                        </span>
+                      </div>
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* STEP 5: Connect GitHub & essentials */}
-          {step === 5 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-1">
-                <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                  Connect GitHub &amp; essentials
-                </h1>
-                <p className="text-caption text-muted-foreground-2">
-                  Give cloud agents scoped repository access and tune your workspace defaults.
-                </p>
-              </div>
-
-              {/* GitHub card */}
-              <div className="flex flex-col gap-3.5 rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <GitHubLogo className="size-5 text-foreground" />
-                    <span className="text-label font-medium text-foreground">GitHub</span>
+                    {githubConnected ? (
+                      <Pill tone="success">
+                        <Check />
+                        <span>Connected · @{githubLogin}</span>
+                      </Pill>
+                    ) : githubAvailable ? (
+                      <a
+                        href={githubConnectHref}
+                        onClick={startGitHubConnect}
+                        aria-busy={connectGitHub.isPending || undefined}
+                        target={isGithubExternalInstall ? "_blank" : undefined}
+                        rel={isGithubExternalInstall ? "noreferrer" : undefined}
+                        className={buttonVariants({ variant: "outline", size: "sm" })}
+                      >
+                        <GitHubLogo className="size-3.5" />
+                        <span>Connect GitHub</span>
+                        {isGithubExternalInstall && <ExternalLink className="size-3" />}
+                      </a>
+                    ) : (
+                      <Pill tone="neutral">Not configured</Pill>
+                    )}
                   </div>
-                  {githubConnected ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-0.5 text-micro font-medium text-success">
-                      <Check className="size-3" />
-                      <span>Connected · @{authMe.data?.githubLogin}</span>
-                    </span>
-                  ) : providers.data?.installUrl || providers.data?.github ? (
-                    <a
-                      href={githubConnectHref}
-                      target={isGithubExternalInstall ? "_blank" : undefined}
-                      rel={isGithubExternalInstall ? "noreferrer" : undefined}
-                      className={buttonVariants({ variant: "default", size: "sm" })}
-                    >
-                      <GitHubLogo className="size-3.5" />
-                      <span>Connect GitHub</span>
-                      {isGithubExternalInstall && <ExternalLink className="size-3" />}
-                    </a>
-                  ) : (
-                    <Badge variant="secondary">Not configured</Badge>
-                  )}
+
+                  <ul className="flex flex-col gap-2 bg-section px-4 py-3">
+                    <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+                      <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      <span>Only the repositories you pick</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+                      <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      <span>Changes arrive as pull requests</span>
+                    </li>
+                    <li className="flex items-center gap-2.5 text-caption text-muted-foreground-1">
+                      <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground-2" />
+                      <span>No token on the machine</span>
+                    </li>
+                  </ul>
                 </div>
 
-                <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-md border-[0.5px] border-border-1 bg-card">
-                  <div className="flex items-center gap-2.5 px-3 py-2 text-caption text-foreground">
-                    <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span>Only the repositories you pick</span>
-                  </div>
-                  <div className="flex items-center gap-2.5 px-3 py-2 text-caption text-foreground">
-                    <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span>Changes arrive as pull requests</span>
-                  </div>
-                  <div className="flex items-center gap-2.5 px-3 py-2 text-caption text-foreground">
-                    <ShieldCheck className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span>No token on the machine</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Recommended controls */}
-              <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-card">
-                {/* Theme & surface */}
-                <div className="flex flex-col gap-3 px-4 py-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-col">
-                      <span className="text-caption font-medium text-foreground">
-                        Theme &amp; surface
-                      </span>
-                      <span className="text-micro text-muted-foreground-2">
+                {/* Recommended controls */}
+                <div className={GROUP_CLASS}>
+                  {/* Theme */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-label font-medium text-foreground">Theme</span>
+                      <span className="text-caption text-muted-foreground-2">
                         Applied live to this workspace
                       </span>
                     </div>
-                    <div className="inline-flex rounded-md bg-secondary p-0.5">
+                    <SegmentedControl aria-label="Theme">
                       {(
                         [
                           { id: "light" as ThemeMode, label: "Light", icon: Sun },
@@ -1522,28 +1570,30 @@ export function OnboardingPage(): React.JSX.Element {
                       ).map((opt) => {
                         const Icon = opt.icon;
                         return (
-                          <button
+                          <SegmentedControlItem
                             key={opt.id}
-                            type="button"
+                            active={themeMode === opt.id}
                             onClick={() => setThemeMode(opt.id)}
-                            className={cn(
-                              "inline-flex h-7 cursor-pointer items-center gap-1 rounded-[calc(var(--radius-button)-2px)] px-2 text-micro font-medium transition-colors",
-                              themeMode === opt.id
-                                ? "bg-card text-foreground shadow-plate"
-                                : "text-muted-foreground-1 hover:text-foreground",
-                            )}
+                            className="px-2"
                           >
                             <Icon className="size-3" />
                             <span>{opt.label}</span>
-                          </button>
+                          </SegmentedControlItem>
                         );
                       })}
-                    </div>
+                    </SegmentedControl>
                   </div>
-                  <div className="flex items-center justify-between border-t-[0.5px] border-border-1 pt-2.5">
-                    <span className="text-caption text-muted-foreground-1">
-                      Subtle paper / film grain
-                    </span>
+
+                  {/* Surface grain */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-label font-medium text-foreground">
+                        Paper grain
+                      </span>
+                      <span className="text-caption text-muted-foreground-2">
+                        A subtle film texture over the workspace
+                      </span>
+                    </div>
                     <Switch
                       size="sm"
                       checked={bgEffect === "grain"}
@@ -1552,20 +1602,18 @@ export function OnboardingPage(): React.JSX.Element {
                       }
                     />
                   </div>
-                </div>
 
-                {/* Invite teammates (team workspaces) */}
-                {workspaceKind === "team" && (
-                  <div className="flex flex-col gap-2.5 px-4 py-3">
-                    <div className="flex flex-col">
-                      <span className="text-caption font-medium text-foreground">
-                        Invite teammates
-                      </span>
-                      <span className="text-micro text-muted-foreground-2">
-                        Press Enter or comma to add emails. Sent when setup finishes.
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
+                  {/* Invite teammates (team workspaces) */}
+                  {workspaceKind === "team" && (
+                    <div className="flex flex-col gap-2.5 px-4 py-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-label font-medium text-foreground">
+                          Invite teammates
+                        </span>
+                        <span className="text-caption text-muted-foreground-2">
+                          Press Enter or comma to add emails. Invites go out when setup finishes.
+                        </span>
+                      </div>
                       <Input
                         type="text"
                         value={inviteInput}
@@ -1589,241 +1637,193 @@ export function OnboardingPage(): React.JSX.Element {
                         }}
                         placeholder="alex@acme.dev, sam@acme.dev"
                       />
+                      {inviteEmails.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {inviteEmails.map((em) => (
+                            <Pill key={em} tone="neutral" className="pr-1 text-foreground">
+                              <span>{em}</span>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${em}`}
+                                onClick={() =>
+                                  setInviteEmails((prev) => prev.filter((x) => x !== em))
+                                }
+                                className="flex size-3.5 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 transition-colors hover:bg-secondary-hover hover:text-foreground"
+                              >
+                                <X className="size-2.5" />
+                              </button>
+                            </Pill>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    {inviteEmails.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {inviteEmails.map((em) => (
-                          <span
-                            key={em}
-                            className="inline-flex items-center gap-1 rounded-full border-[0.5px] border-border-2 bg-secondary px-2.5 py-0.5 text-micro text-foreground"
-                          >
-                            <span>{em}</span>
-                            <button
-                              type="button"
-                              aria-label={`Remove ${em}`}
-                              onClick={() =>
-                                setInviteEmails((prev) => prev.filter((x) => x !== em))
-                              }
-                              className="cursor-pointer text-muted-foreground-2 hover:text-foreground"
-                            >
-                              <X className="size-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )}
 
-                {/* Desktop app status */}
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Laptop className="size-4 shrink-0 text-muted-foreground-1" />
-                    <div className="flex min-w-0 flex-col">
-                      <span className="text-caption font-medium text-foreground">
-                        Desktop app
-                      </span>
-                      <span className="truncate text-micro text-muted-foreground-2">
+                  {/* Desktop app status */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-label font-medium text-foreground">Desktop app</span>
+                      <span className="truncate text-caption text-muted-foreground-2">
                         {platform.isDesktop
                           ? "Local execution and model relay ready on this device"
-                          : "Run threads locally & relay your Magpie"}
+                          : "Run threads locally and relay your Magpie"}
                       </span>
                     </div>
-                  </div>
-                  {platform.isDesktop ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-0.5 text-micro font-medium text-success">
-                      <Check className="size-3" />
-                      <span>Desktop relay ready</span>
-                    </span>
-                  ) : (
-                    <a
-                      href={DESKTOP_DOWNLOAD_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={buttonVariants({ variant: "outline", size: "xs" })}
-                    >
-                      <Download className="size-3" />
-                      <span>Download</span>
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 6: Pick a plan */}
-          {step === 6 && (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex flex-col gap-1">
-                  <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
-                    Pick a plan
-                  </h1>
-                  <p className="text-caption text-muted-foreground-2">
-                    Cloud machine minutes plus included model credits — change or cancel anytime.
-                  </p>
-                </div>
-
-                {/* Monthly / Annual toggle */}
-                <div className="inline-flex rounded-md bg-secondary p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setInterval("monthly")}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium transition-colors",
-                      interval === "monthly"
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
-                  >
-                    Monthly
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInterval("annual")}
-                    className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium transition-colors",
-                      interval === "annual"
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
-                  >
-                    <span>Annual</span>
-                    <span className="rounded-full bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
-                      Save 20%
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {PLAN_TIERS.map((tier) => {
-                  const serverPlan = serverPlansById.get(tier.id);
-                  const maxSize = formatMaxSize(serverPlan?.maxSize, tier.maxSizeFallback);
-                  const priceUsd =
-                    interval === "annual" ? tier.annualMonthlyUsd : tier.monthlyUsd;
-                  const isBusy = submittingPlan === tier.id;
-
-                  return (
-                    <div
-                      key={tier.id}
-                      className={cn(
-                        "flex flex-col justify-between gap-5 rounded-[var(--radius-card)] border p-4 transition-colors",
-                        tier.popular
-                          ? "border-foreground bg-section/70 shadow-plate"
-                          : "border-border-2 bg-card",
-                      )}
-                    >
-                      <div className="flex flex-col gap-4">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-title-sm font-semibold text-foreground">
-                            {tier.name}
-                          </span>
-                          {tier.popular && <Badge variant="default">Recommended</Badge>}
-                        </div>
-
-                        <div className="flex items-baseline gap-1">
-                          <span className="font-mono text-display-sm font-semibold tracking-tight text-foreground tabular-nums">
-                            ${priceUsd}
-                          </span>
-                          <span className="text-caption text-muted-foreground-2">/mo</span>
-                          {interval === "annual" && (
-                            <span className="ml-1 font-mono text-micro text-muted-foreground-3 line-through tabular-nums">
-                              ${tier.monthlyUsd}
-                            </span>
-                          )}
-                        </div>
-
-                        <ul className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption text-muted-foreground-1">
-                          <li className="flex items-center justify-between gap-2">
-                            <span>Machine minutes</span>
-                            <span className="font-mono font-medium text-foreground tabular-nums">
-                              {tier.includedMachineMinutes.toLocaleString()}
-                            </span>
-                          </li>
-                          <li className="flex items-center justify-between gap-2">
-                            <span>Model credits</span>
-                            <span className="font-mono font-medium text-foreground tabular-nums">
-                              ${tier.includedModelUsd}
-                            </span>
-                          </li>
-                          <li className="flex items-center justify-between gap-2">
-                            <span>Concurrent RAM</span>
-                            <span className="font-mono font-medium text-foreground tabular-nums">
-                              {tier.concurrentRamLabel}
-                            </span>
-                          </li>
-                          <li className="flex items-center justify-between gap-2">
-                            <span>Max machine size</span>
-                            <span className="font-mono font-medium text-foreground tabular-nums">
-                              {maxSize}
-                            </span>
-                          </li>
-                        </ul>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant={tier.popular ? "default" : "outline"}
-                        className="w-full"
-                        disabled={Boolean(submittingPlan)}
-                        onClick={() => void handleSelectPlan(tier.id)}
+                    {platform.isDesktop ? (
+                      <Pill tone="neutral">
+                        <Check />
+                        <span>Relay ready</span>
+                      </Pill>
+                    ) : (
+                      <a
+                        href={DESKTOP_DOWNLOAD_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={buttonVariants({ variant: "outline", size: "xs" })}
                       >
-                        {isBusy ? (
-                          <>
-                            <DotGridLoader size={12} label={`Starting ${tier.name}`} />
-                            <span>Starting {tier.name}…</span>
-                          </>
-                        ) : (
-                          <span>Start {tier.name}</span>
-                        )}
-                      </Button>
-                    </div>
-                  );
-                })}
+                        <Download className="size-3" />
+                        <span>Download</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
               </div>
+            )}
 
-              <p className="text-center text-micro text-muted-foreground-2">
-                Free plan runs locally with your subscriptions and keys; cloud machines require
-                a plan or credit balance.
-              </p>
-            </div>
-          )}
+            {/* STEP 6: Pick a plan */}
+            {step === 6 && (
+              <div className="flex flex-col gap-5">
+                <StepHeader
+                  title="Pick a plan"
+                  description="Cloud machine minutes plus included model credits. Change or cancel anytime."
+                  action={<BillingIntervalToggle value={interval} onChange={setInterval} />}
+                />
+
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {PLAN_TIERS.map((tier) => {
+                    const serverPlan = serverPlansById.get(tier.id);
+                    const maxSize = formatMaxSize(serverPlan?.maxSize, tier.maxSizeFallback);
+                    const priceUsd =
+                      interval === "annual" ? tier.annualMonthlyUsd : tier.monthlyUsd;
+                    const isBusy = submittingPlan === tier.id;
+
+                    return (
+                      <div
+                        key={tier.id}
+                        className={cn(
+                          "relative flex min-w-0 flex-col justify-between gap-5 rounded-[var(--radius-card)] border-[0.5px] p-4 transition-[border-color,box-shadow]",
+                          tier.popular
+                            ? "border-ring/40 bg-card shadow-overlay"
+                            : "border-border-2",
+                        )}
+                      >
+                        <div className="flex flex-col gap-4">
+                          <div className="flex h-5 items-center justify-between gap-2">
+                            <span className="text-label font-semibold text-foreground">
+                              {tier.name}
+                            </span>
+                            {tier.popular && (
+                              <Pill tone="neutral">Recommended</Pill>
+                            )}
+                          </div>
+
+                          <div className="flex items-baseline gap-1 tabular-nums">
+                            <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
+                              ${priceUsd}
+                            </span>
+                            <span className="text-caption text-muted-foreground-2">/ mo</span>
+                            {interval === "annual" && (
+                              <span className="ml-auto text-caption text-muted-foreground-3 line-through">
+                                ${tier.monthlyUsd}
+                              </span>
+                            )}
+                          </div>
+
+                          <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3.5 text-caption">
+                            <PlanSpecRow
+                              label="Machine minutes"
+                              value={`${formatCompactCount(tier.includedMachineMinutes)} / mo`}
+                            />
+                            <PlanSpecRow label="Model credits" value={`$${tier.includedModelUsd}`} />
+                            <PlanSpecRow label="Concurrent RAM" value={tier.concurrentRamLabel} />
+                            <PlanSpecRow label="Max machine size" value={maxSize} />
+                          </dl>
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant={tier.popular ? "default" : "outline"}
+                          className="w-full"
+                          disabled={Boolean(submittingPlan)}
+                          onClick={() => void handleSelectPlan(tier.id)}
+                        >
+                          {isBusy ? (
+                            <>
+                              <DotGridLoader size={12} label={`Starting ${tier.name}`} />
+                              <span>Starting {tier.name}…</span>
+                            </>
+                          ) : (
+                            <span>Start {tier.name}</span>
+                          )}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-center text-caption text-muted-foreground-2">
+                  The Free plan runs locally with your subscriptions and keys. Cloud machines
+                  need a plan or a credit balance.
+                </p>
+              </div>
+            )}
+          </div>
 
           {/* Footer actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t-[0.5px] border-border-1 pt-4">
+          <div className="flex items-center justify-between gap-2 border-t-[0.5px] border-border-1 px-5 py-3.5 sm:px-7">
             <div>
               {step > 1 && (
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
                   disabled={Boolean(submittingPlan)}
                   onClick={goBack}
+                  className="-ml-2.5 text-muted-foreground-1 hover:text-foreground"
                 >
                   <ArrowLeft className="size-3.5" />
-                  <span>Back</span>
+                  <span className="max-sm:sr-only">Back</span>
                 </Button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
               {step === 3 && (
-                <Button type="button" variant="ghost" size="sm" onClick={goNext}>
-                  Skip — use TON 618 credits
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={goNext}
+                  className="text-muted-foreground-1 hover:text-foreground"
+                >
+                  <span>
+                    Skip<span className="max-sm:hidden">, use TON 618 credits</span>
+                  </span>
                 </Button>
               )}
 
               {step === 4 && (
                 <>
-                  <Button type="button" variant="ghost" size="sm" onClick={goNext}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={goNext}
+                    className="text-muted-foreground-1 hover:text-foreground"
+                  >
                     Skip for now
                   </Button>
                   {!discovery?.desktopRequired && totalSelectedImport > 0 ? (
                     <Button
                       type="button"
                       variant="default"
-                      size="sm"
                       disabled={importSkills.isPending || importMcps.isPending}
                       onClick={() => void handleImportSelected()}
                     >
@@ -1840,7 +1840,7 @@ export function OnboardingPage(): React.JSX.Element {
                       )}
                     </Button>
                   ) : (
-                    <Button type="button" variant="default" size="sm" onClick={goNext}>
+                    <Button type="button" variant="default" onClick={goNext}>
                       <span>Continue</span>
                       <ArrowRight className="size-3.5" />
                     </Button>
@@ -1852,9 +1852,9 @@ export function OnboardingPage(): React.JSX.Element {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
                   disabled={Boolean(submittingPlan)}
                   onClick={() => void handleFinishFree()}
+                  className="-mr-2.5 text-muted-foreground-1 hover:text-foreground"
                 >
                   {submittingPlan === "free" ? (
                     <>
@@ -1862,7 +1862,9 @@ export function OnboardingPage(): React.JSX.Element {
                       <span>Finishing…</span>
                     </>
                   ) : (
-                    <span>Skip for now (stay on Free)</span>
+                    <span>
+                      Skip for now<span className="max-sm:hidden">, stay on Free</span>
+                    </span>
                   )}
                 </Button>
               )}
@@ -1871,7 +1873,6 @@ export function OnboardingPage(): React.JSX.Element {
                 <Button
                   type="button"
                   variant="default"
-                  size="sm"
                   disabled={!canAdvance}
                   onClick={goNext}
                 >
@@ -1882,57 +1883,36 @@ export function OnboardingPage(): React.JSX.Element {
             </div>
           </div>
         </div>
-
-        {/* 6-dot progress pill underneath */}
-        <div
-          aria-label={`Step ${step} of ${TOTAL_STEPS}`}
-          className="mt-5 inline-flex items-center gap-3 rounded-full border-[0.5px] border-border-2 bg-card/85 px-3.5 py-1.5 shadow-plate backdrop-blur-sm"
-        >
-          <div className="flex items-center gap-1.5">
-            {Array.from({ length: TOTAL_STEPS }, (_, idx) => {
-              const s = idx + 1;
-              const isCurrent = s === step;
-              const isDone = s < step;
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  aria-label={`Go to step ${s}`}
-                  disabled={s > step && !canAdvance}
-                  onClick={() => {
-                    if (s <= step || canAdvance) setStep(s);
-                  }}
-                  className={cn(
-                    "h-1.5 cursor-pointer rounded-full transition-all disabled:cursor-default",
-                    isCurrent
-                      ? "w-5 bg-foreground"
-                      : isDone
-                        ? "w-1.5 bg-foreground/50 hover:bg-foreground/80"
-                        : "w-1.5 bg-border-3",
-                  )}
-                />
-              );
-            })}
-          </div>
-          <span className="font-mono text-micro text-muted-foreground-2 tabular-nums">
-            {step} / {TOTAL_STEPS}
-          </span>
-        </div>
       </main>
     </div>
   );
 }
 
-function RadioIndicator({ checked }: { checked: boolean }): React.JSX.Element {
+const STEP_NAMES = [
+  "Workspace",
+  "Profile",
+  "Models",
+  "Skills & MCP",
+  "GitHub & essentials",
+  "Plan",
+] as const;
+
+/** Level-2 group inside the wizard panel: hairline outline, divided rows, inherits the panel surface. */
+const GROUP_CLASS =
+  "flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2";
+
+/** 30000 → "30k", 150000 → "150k", 1500 → "1.5k". */
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  if (n >= 1_000) return `${Number((n / 1_000).toFixed(1))}k`;
+  return String(n);
+}
+
+function PlanSpecRow({ label, value }: { label: string; value: string }): React.JSX.Element {
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
-        checked ? "border-foreground bg-foreground" : "border-border-3 bg-transparent",
-      )}
-    >
-      {checked && <span className="size-1.5 rounded-full bg-primary-foreground" />}
-    </span>
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="min-w-0 truncate text-muted-foreground-2">{label}</dt>
+      <dd className="shrink-0 font-medium text-foreground tabular-nums">{value}</dd>
+    </div>
   );
 }

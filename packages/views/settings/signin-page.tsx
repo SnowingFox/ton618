@@ -17,14 +17,17 @@ import {
   DotGridLoader,
   GitHubLogo,
   GoogleLogo,
+  IconTile,
   Input,
   Label,
+  Pill,
   Skeleton,
   Ton618Mark,
   buttonVariants,
   cn,
 } from "@ton618/ui";
 import { signInErrorMessage } from "./github-model";
+import { MockSignInPanel } from "../devtool/mock-signin-panel";
 
 function resolveSignInError(code: string | null | undefined): string | null {
   switch (code) {
@@ -179,18 +182,18 @@ export function SignInPage(): React.JSX.Element {
   const displayError = formError ?? urlError;
 
   return (
-    <div className="relative flex min-h-dvh w-full bg-background text-foreground">
-      {/* Top-right light/dark toggle */}
-      <div className="fixed top-4 right-4 z-20">
+    <div className="relative flex min-h-dvh w-full bg-bg text-foreground">
+      {/* Top-left light/dark toggle, on the form column so it never sits on the art panel */}
+      <div className="absolute top-4 left-4 z-20 sm:top-5 sm:left-5">
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon-sm"
           onClick={toggleTheme}
           aria-label={
             resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"
           }
-          className="bg-card/85 backdrop-blur-sm"
+          className="text-muted-foreground-1 hover:text-foreground"
         >
           {resolvedTheme === "dark" ? (
             <Sun className="size-3.5" />
@@ -201,17 +204,17 @@ export function SignInPage(): React.JSX.Element {
       </div>
 
       {/* Left column: crisp monochrome auth form */}
-      <main className="flex flex-1 flex-col items-center justify-center px-6 py-12 lg:w-[46%] lg:flex-none xl:w-[44%]">
-        <div className="flex w-full max-w-[380px] flex-col gap-6">
+      <main className="flex flex-1 flex-col items-center justify-center px-6 py-16 lg:w-[46%] lg:flex-none xl:w-[44%]">
+        <div className="flex w-full max-w-[360px] flex-col gap-7">
           {/* Brand header */}
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
-              <Ton618Mark size={30} className="text-foreground" />
+              <Ton618Mark size={28} className="text-foreground" />
               {desktopNonce && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-secondary/70 px-2.5 py-1 text-micro font-medium text-foreground">
-                  <Monitor className="size-3 text-muted-foreground-1" />
+                <Pill tone="outline">
+                  <Monitor />
                   <span>Signing in to TON 618 Desktop</span>
-                </span>
+                </Pill>
               )}
             </div>
             <div className="flex flex-col gap-1">
@@ -231,9 +234,9 @@ export function SignInPage(): React.JSX.Element {
           {desktopHandoffUrl ? (
             <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-5 shadow-card">
               <div className="flex items-start gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-success/15 text-success">
-                  <Check className="size-4" />
-                </span>
+                <IconTile>
+                  <Check />
+                </IconTile>
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="text-label font-medium text-foreground">
                     Ready to open TON 618 Desktop
@@ -248,7 +251,8 @@ export function SignInPage(): React.JSX.Element {
                 href={desktopHandoffUrl}
                 className={buttonVariants({
                   variant: "default",
-                  className: "h-10 w-full",
+                  size: "lg",
+                  className: "w-full",
                 })}
               >
                 <ExternalLink className="size-4" />
@@ -280,13 +284,14 @@ export function SignInPage(): React.JSX.Element {
             <div className="flex flex-col gap-5">
               {/* OAuth providers */}
               {hasOAuth && step === "email" && (
-                <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-2">
                   {hasGitHub && (
                     <a
                       href={api.githubLoginUrl(returnTo, desktopNonce)}
                       className={buttonVariants({
                         variant: "outline",
-                        className: "h-10 w-full justify-center gap-2.5 font-medium",
+                        size: "lg",
+                        className: "w-full",
                       })}
                     >
                       <GitHubLogo className="size-4" />
@@ -298,7 +303,8 @@ export function SignInPage(): React.JSX.Element {
                       href={api.googleLoginUrl(returnTo, desktopNonce)}
                       className={buttonVariants({
                         variant: "outline",
-                        className: "h-10 w-full justify-center gap-2.5 font-medium",
+                        size: "lg",
+                        className: "w-full",
                       })}
                     >
                       <GoogleLogo className="size-4" />
@@ -310,10 +316,10 @@ export function SignInPage(): React.JSX.Element {
 
               {/* Divider */}
               {hasOAuth && hasEmail && step === "email" && (
-                <div className="relative flex items-center">
+                <div className="flex items-center gap-3" role="separator">
                   <div className="h-[0.5px] flex-1 bg-border-2" />
-                  <span className="px-3 text-micro text-muted-foreground-2">
-                    or continue with email
+                  <span className="text-micro tracking-wide text-muted-foreground-3 uppercase">
+                    or
                   </span>
                   <div className="h-[0.5px] flex-1 bg-border-2" />
                 </div>
@@ -336,14 +342,15 @@ export function SignInPage(): React.JSX.Element {
                         setEmail(e.target.value);
                         if (formError) setFormError(null);
                       }}
-                      className="h-10"
+                      className="h-[var(--h-control-lg)] px-3 text-body"
                       required
                     />
                   </div>
                   <Button
                     type="submit"
                     variant="default"
-                    className="h-10 w-full"
+                    size="lg"
+                    className="w-full"
                     disabled={startOtp.isPending || !email.trim()}
                   >
                     {startOtp.isPending ? (
@@ -359,8 +366,8 @@ export function SignInPage(): React.JSX.Element {
                     )}
                   </Button>
                   {isDevLogEmail && (
-                    <p className="text-center text-micro text-muted-foreground-2">
-                      Local dev mode: check server logs for your 6-digit code
+                    <p className="text-micro text-muted-foreground-2">
+                      Local dev mode: your 6-digit code is printed in the server log.
                     </p>
                   )}
                 </form>
@@ -368,7 +375,7 @@ export function SignInPage(): React.JSX.Element {
 
               {hasEmail && step === "code" && (
                 <form onSubmit={handleVerifyCode} className="flex flex-col gap-4">
-                  <div className="flex items-center justify-between gap-2 rounded-md border-[0.5px] border-border-1 bg-section px-3 py-2 text-caption">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-section px-3 py-2 text-caption">
                     <span className="truncate font-medium text-foreground">{email}</span>
                     <button
                       type="button"
@@ -402,7 +409,7 @@ export function SignInPage(): React.JSX.Element {
                         setCode(next);
                         if (formError) setFormError(null);
                       }}
-                      className="h-11 text-center font-mono text-title-sm tracking-[0.35em] tabular-nums"
+                      className="h-[var(--h-control-lg)] text-center font-mono text-title-sm tracking-[0.35em] tabular-nums"
                       required
                     />
                   </div>
@@ -410,7 +417,8 @@ export function SignInPage(): React.JSX.Element {
                   <Button
                     type="submit"
                     variant="default"
-                    className="h-10 w-full"
+                    size="lg"
+                    className="w-full"
                     disabled={verifyOtp.isPending || code.length !== 6}
                   >
                     {verifyOtp.isPending ? (
@@ -442,8 +450,8 @@ export function SignInPage(): React.JSX.Element {
                   </div>
 
                   {isDevLogEmail && (
-                    <p className="text-center text-micro text-muted-foreground-2">
-                      Local dev mode: check server logs for your 6-digit code
+                    <p className="text-micro text-muted-foreground-2">
+                      Local dev mode: your 6-digit code is printed in the server log.
                     </p>
                   )}
                 </form>
@@ -453,7 +461,7 @@ export function SignInPage(): React.JSX.Element {
               <p
                 role="alert"
                 className={cn(
-                  "min-h-[1lh] text-center text-micro text-destructive",
+                  "-mt-2 min-h-[1lh] text-micro text-destructive",
                   !displayError && "opacity-0 select-none",
                 )}
               >
@@ -461,49 +469,51 @@ export function SignInPage(): React.JSX.Element {
               </p>
             </div>
           )}
+          {!desktopHandoffUrl && <MockSignInPanel />}
         </div>
       </main>
 
-      {/* Right column: Obsidian Bayer-dithered editorial panel */}
-      <aside className="relative hidden flex-1 flex-col items-center justify-center overflow-hidden border-l-[0.5px] border-border-1 bg-[#0b0b0d] px-12 text-zinc-100 select-none lg:flex">
+      {/* Right column: always-dark editorial panel. Scoping `dark` here makes every
+          token inside resolve to the obsidian theme in both light and dark mode. */}
+      <aside className="dark relative hidden flex-1 flex-col items-center justify-center overflow-hidden bg-bg px-12 text-foreground select-none lg:flex">
         <BayerDitherCanvas
-          from={0.85}
-          to={0.05}
+          from={0.7}
+          to={0.04}
           slant={0.35}
           cell={3}
-          className="inset-0 size-full text-zinc-100/[0.11]"
+          className="inset-0 size-full text-foreground/[0.09]"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b0b0d]/85 via-transparent to-[#0b0b0d]/35"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_55%_45%_at_50%_50%,var(--bg)_20%,transparent_100%)] opacity-90"
         />
 
-        <div className="relative z-10 flex max-w-md flex-col items-center gap-6 text-center">
-          <div className="flex size-16 items-center justify-center rounded-2xl border border-white/12 bg-black/50 shadow-sheet backdrop-blur-sm">
-            <Ton618Mark size={34} className="text-zinc-100" />
+        <div className="relative z-10 flex max-w-md flex-col items-center gap-7 text-center">
+          <div className="flex size-16 items-center justify-center rounded-2xl bg-card shadow-sheet ring-[0.5px] ring-border-2">
+            <Ton618Mark size={32} className="text-foreground" />
           </div>
-          <div className="flex flex-col items-center gap-2.5">
-            <span className="font-mono text-micro tracking-[0.22em] text-zinc-400 uppercase">
+          <div className="flex flex-col items-center gap-3">
+            <span className="text-micro font-medium tracking-[0.22em] text-muted-foreground-2 uppercase">
               TON 618
             </span>
-            <h2 className="text-display-sm leading-tight font-medium tracking-[-0.03em] text-zinc-100">
+            <h2 className="text-display-sm font-semibold tracking-[-0.03em] text-balance text-foreground">
               Supermassive workspace for coding agents
             </h2>
-            <p className="max-w-sm text-label text-zinc-400">
+            <p className="max-w-sm text-label text-balance text-muted-foreground-1">
               Orchestrate Claude Code, Codex, and OpenCode across local worktrees and
               instant cloud machines with zero model markup.
             </p>
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-2 font-mono text-micro text-zinc-400">
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <Pill tone="outline" className="text-muted-foreground-1">
               Bring your subscriptions
-            </span>
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">
-              Local + Cloud machines
-            </span>
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1">
+            </Pill>
+            <Pill tone="outline" className="text-muted-foreground-1">
+              Local + cloud machines
+            </Pill>
+            <Pill tone="outline" className="text-muted-foreground-1">
               Shared Skills &amp; MCP
-            </span>
+            </Pill>
           </div>
         </div>
       </aside>
@@ -514,14 +524,17 @@ export function SignInPage(): React.JSX.Element {
 function SignInFormSkeleton(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-5" aria-hidden="true">
-      <div className="flex flex-col gap-2.5">
-        <Skeleton className="h-10 w-full rounded-md" />
-        <Skeleton className="h-10 w-full rounded-md" />
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
+        <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
       </div>
-      <Skeleton className="h-3 w-full rounded-sm" />
+      <Skeleton className="h-[15px] w-full rounded-sm" />
       <div className="flex flex-col gap-3">
-        <Skeleton className="h-10 w-full rounded-md" />
-        <Skeleton className="h-10 w-full rounded-md" />
+        <div className="flex flex-col gap-1.5">
+          <Skeleton className="h-4 w-24 rounded-[3px]" />
+          <Skeleton className="h-[var(--h-control-lg)] w-full rounded-md" />
+        </div>
+        <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
       </div>
     </div>
   );

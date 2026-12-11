@@ -311,6 +311,13 @@ func (r *reporter) fail(err error) {
 	}
 }
 
+// runnerStatus is the runner state this process last recorded for connector id ("" when none).
+func (m *Manager) runnerStatus(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.statuses[id].status
+}
+
 func (m *Manager) setStatus(id, status, lastError string) {
 	lastError = truncateRunes(lastError, 500)
 	m.mu.Lock()
@@ -467,6 +474,11 @@ func (m *Manager) GitHubLogin(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return ghLogin(ctx, gh)
+}
+
+// NewLarkAPI builds a Lark API client for cfg with the manager's factory (the SDK, or a test fake).
+func (m *Manager) NewLarkAPI(cfg protocol.LarkConnectorConfig) LarkAPI {
+	return m.deps.NewLarkAPI(cfg)
 }
 
 // larkAPI returns a cached Lark API client for the connector's current credentials.

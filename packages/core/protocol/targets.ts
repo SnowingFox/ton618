@@ -258,6 +258,8 @@ export interface GitHubStatus {
   host?: string;
   scopes?: string[];
   error?: string;
+  /** "app" when repositories come from the workspace's GitHub App installations. */
+  source?: "app" | (string & {});
 }
 
 export interface EnableBypassPermissionsResult {

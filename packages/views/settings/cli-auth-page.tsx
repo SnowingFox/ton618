@@ -3,14 +3,19 @@ import { AlertTriangle, Check, ExternalLink, ShieldCheck, Terminal } from "lucid
 import { useLocation, useNavigate } from "react-router-dom";
 import { useApproveCliAuth, useAuthMe } from "@ton618/core";
 import {
-  Badge,
-  BayerDitherCanvas,
   Button,
   DotGridLoader,
+  IconTile,
+  Pill,
   Skeleton,
-  Ton618Mark,
+  Ton618Wordmark,
   buttonVariants,
+  cn,
 } from "@ton618/ui";
+import {
+  BARE_PANEL_CLASS,
+  BareRouteBackdrop,
+} from "../onboarding/bare-route-chrome";
 
 interface ParsedCliCallback {
   callbackUrl: string;
@@ -106,33 +111,22 @@ export function CliAuthPage(): React.JSX.Element {
   };
 
   return (
-    <div className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-bg px-4 py-10 text-foreground">
-      <BayerDitherCanvas
-        from={0.2}
-        to={0.0}
-        slant={0.35}
-        cell={3}
-        className="inset-0 size-full text-foreground/[0.06]"
-      />
+    <div className="relative flex min-h-dvh w-full flex-col items-center justify-center overflow-hidden bg-bg px-3 py-10 text-foreground sm:px-4">
+      <BareRouteBackdrop />
 
-      <div className="relative z-10 flex w-full max-w-[440px] flex-col gap-5 rounded-[var(--radius-panel)] border-[0.5px] border-card-hairline bg-card p-6 shadow-sheet">
+      <div className={cn(BARE_PANEL_CLASS, "relative z-10 max-w-[460px] gap-5 p-5 sm:p-6")}>
         {/* Header */}
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Ton618Mark size={24} className="text-foreground" />
-            <span className="text-label font-semibold tracking-[-0.02em] text-foreground">
-              TON 618
-            </span>
-          </div>
-          <Badge variant="outline" className="gap-1 font-mono text-[10px]">
-            <Terminal className="size-3" />
-            <span>CLI Login</span>
-          </Badge>
+          <Ton618Wordmark markSize={18} className="text-label" />
+          <Pill tone="outline">
+            <Terminal />
+            <span>CLI login</span>
+          </Pill>
         </div>
 
         {!parsed.ok ? (
           <div className="flex flex-col gap-4">
-            <div className="flex items-start gap-3 rounded-md border-[0.5px] border-destructive/30 bg-destructive-soft p-3.5 text-caption text-destructive">
+            <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-destructive-soft/60 px-3.5 py-3 text-caption text-destructive">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <span>{parsed.error}</span>
             </div>
@@ -147,10 +141,10 @@ export function CliAuthPage(): React.JSX.Element {
           </div>
         ) : redirectUrl ? (
           <div className="flex flex-col gap-4">
-            <div className="flex items-start gap-3 rounded-md border-[0.5px] border-border-1 bg-section p-4">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-success/15 text-success">
-                <Check className="size-4" />
-              </span>
+            <div className="flex items-start gap-3 rounded-[var(--radius-card)] bg-section p-4">
+              <IconTile>
+                <Check />
+              </IconTile>
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="text-label font-medium text-foreground">
                   Authorized ton CLI
@@ -173,7 +167,7 @@ export function CliAuthPage(): React.JSX.Element {
         ) : (
           <div className="flex flex-col gap-5">
             <div className="flex flex-col gap-1">
-              <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
+              <h1 className="text-title-lg font-semibold tracking-[-0.025em] text-foreground">
                 Authorize ton CLI
               </h1>
               <p className="text-caption text-muted-foreground-2">
@@ -183,15 +177,15 @@ export function CliAuthPage(): React.JSX.Element {
             </div>
 
             {/* Target details */}
-            <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-section">
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
+            <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
+              <div className="flex min-h-10 items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
                 <span className="text-muted-foreground-2">Local callback</span>
-                <code className="rounded bg-card px-2 py-0.5 font-mono text-micro font-medium text-foreground ring-[0.5px] ring-border-2">
+                <code className="rounded-[var(--radius-kbd)] bg-secondary px-1.5 py-0.5 font-mono text-micro font-medium text-foreground">
                   {parsed.data.hostPort}
                 </code>
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
+              <div className="flex min-h-10 items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
                 <span className="text-muted-foreground-2">Account</span>
                 {me.isLoading ? (
                   <Skeleton className="h-4 w-32 rounded-[3px]" />
@@ -202,7 +196,7 @@ export function CliAuthPage(): React.JSX.Element {
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
+              <div className="flex min-h-10 items-center justify-between gap-3 px-3.5 py-2.5 text-caption">
                 <span className="text-muted-foreground-2">Active workspace</span>
                 {me.isLoading ? (
                   <Skeleton className="h-4 w-28 rounded-[3px]" />
@@ -214,8 +208,8 @@ export function CliAuthPage(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="flex items-start gap-2 text-micro text-muted-foreground-2">
-              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+            <div className="flex items-start gap-2 text-caption text-muted-foreground-2">
+              <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted-foreground-2" />
               <span>
                 Only authorize if you just ran{" "}
                 <code className="font-mono text-foreground">ton login</code> on this
@@ -229,12 +223,13 @@ export function CliAuthPage(): React.JSX.Element {
               </p>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="-mx-5 -mb-5 flex items-center justify-end gap-1.5 border-t-[0.5px] border-border-1 px-5 py-3.5 sm:-mx-6 sm:-mb-6 sm:px-6">
               <Button
                 type="button"
                 variant="ghost"
                 disabled={approve.isPending}
                 onClick={() => navigate("/new", { replace: true })}
+                className="text-muted-foreground-1 hover:text-foreground"
               >
                 Cancel
               </Button>

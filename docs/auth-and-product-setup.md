@@ -21,9 +21,62 @@ In `dev-auth` mode:
   2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
      - Local: `http://localhost:5178/api/auth/github/callback`
      - Production: `https://ton618.ai-skills.sh/api/auth/github/callback`
+- **Settings → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
+  - `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`
+  - `TON618_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`
+  - `TON618_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*
+  - On the app: callback URL `https://<host>/api/auth/github/callback`, setup URL `https://<host>/api/integrations/github/callback` (enable *Redirect on update*), expiring user tokens on.
 - **Google Sign-In** activates automatically when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set, callback URL:
   - Local: `http://localhost:5178/api/auth/google/callback`
   - Production: `https://ton618.ai-skills.sh/api/auth/google/callback`
+
+### Developer mock sign-in (`make dev-mock`)
+
+To walk through sign-in, invitations and the 6-step onboarding without real GitHub/Google
+accounts, run a **separate** server with developer mock sign-in. The everyday `make server`
+(:8618, local auth mode) and `make dev-web` are not affected.
+
+```bash
+make db-up
+make dev-mock       # jwt server on 127.0.0.1:8628, database ton618_dev (created on first run)
+make dev-mock-web   # Vite on :5179 → :8628, without the local-owner secret: you must sign in
+```
+
+Open http://127.0.0.1:5179/signin. The page shows a dashed **Developer mock sign-in** section
+with preset personas, and the **DEV** pill on the right edge opens the devtool (session, mock
+sign-in with custom GitHub/Google/Email users, flow shortcuts such as `/onboarding?step=1..6`,
+recent API calls). Personas: `new-github`, `new-google`, `new-email` (not onboarded),
+`onboarded-owner` (Free plan, $10 balance), `team-admin` + `team-member` (shared *Mock Team*
+workspace), `out-of-credits` (Free, $0) and `invited` (pending invitation to Mock Team).
+
+| Setting | Meaning |
+| --- | --- |
+| `TON618_DEV_AUTH=1` | Mounts `/api/dev/auth/*` (`personas`, `login`, `reset-onboarding`, `logout-all-mock`, `mock-data`). |
+| `DEV_MOCK_ADDR`, `DEV_MOCK_DATABASE_URL`, `DEV_MOCK_WEB_PORT` | Make variables (defaults `127.0.0.1:8628`, `…/ton618_dev`, `5179`); `DATABASE_URL` overrides the database. |
+| `TON618_DEV_MOCK=1` | Vite only: proxy to `TON618_API_TARGET` (default `http://127.0.0.1:8628`) without the local secret. |
+
+Mock sign-in is strictly separated from real auth:
+
+- **Startup guard.** With `TON618_DEV_AUTH=1` the server exits (status 2) unless
+  `TON618_AUTH_MODE=jwt`, `TON618_ADDR` binds a loopback address, `TON618_PUBLIC_URL` (if set)
+  is a loopback URL, `TON618_ENV` is not `production`, and the database is not the live `ton618`
+  database. Machines are switched off on this server (its reconciler would otherwise reap the
+  live server's containers on the shared Docker daemon).
+- **Off means gone.** Without dev auth every `/api/dev/*` path is 404 (and always on the machine
+  listener), and the auth resolver rejects mock sessions and mock users' API keys with 401, so a
+  database that once held mock data can never be signed into with it.
+- **Reserved identities.** Mock users always have an `@mock.ton618.test` email (`.test` is
+  reserved; any requested email is rewritten into it), `users.is_mock`, and only
+  `mock_github` / `mock_google` / `mock_email` identities. Migration `020` enforces this in the
+  database: a mock user cannot get a real identity or a GitHub link, and no user can move into
+  or out of the mock domain. Real GitHub, Google and email sign-in refuse that domain.
+- **Own cookie.** Mock sessions use `ton618_mock_session` (`sessions.is_mock`), which servers
+  without dev auth never read; browsers share cookies across ports, so the real
+  `ton618_session` is never overwritten.
+- **Visible.** `/api/auth/me` returns `isMock: true`, every response to a mock session carries
+  `X-Ton618-Mock-Session: 1`, and the app shows a **MOCK SESSION** marker.
+- **Disposable.** `DELETE /api/dev/auth/mock-data` (devtool → *Clear all mock data*) deletes every
+  mock user and the workspaces they own; real rows are never touched.
 
 ## 2. Cloudflare DNS & Email Sending (`ton618.ai-skills.sh`)
 

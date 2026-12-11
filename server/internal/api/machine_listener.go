@@ -58,8 +58,11 @@ func machinePathAllowed(p string) bool {
 		p == "/api/auth/logout" ||
 		p == "/api/workspaces" || strings.HasPrefix(p, "/api/workspaces/") ||
 		strings.HasPrefix(p, "/api/invitations/") ||
+		p == "/api/dev" || strings.HasPrefix(p, "/api/dev/") ||
+		p == "/api/integrations" || strings.HasPrefix(p, "/api/integrations/") ||
+		p == "/api/webhooks/github" ||
 		p == "/api/webhooks/stripe" {
-		return false // device pairing/enrollment, user sign-in, workspace admin and billing webhooks are never for machines
+		return false // device pairing/enrollment, user sign-in (real and developer mock), workspace admin, integrations and webhooks are never for machines
 	}
 	return p == "/ws/nodes" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/gateway/")
 }

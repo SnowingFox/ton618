@@ -54,6 +54,27 @@ func main() {
 	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
 	execPath := hotreload.ResolveExecutable()
 	cfg := config.Load()
+	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
+	// run it anywhere but a loopback jwt server on a throwaway database.
+	if cfg.DevAuth {
+		if err := cfg.DevAuthError(); err != nil {
+			logger.Printf("TON618_DEV_AUTH refused: %v", err)
+			logger.Printf("developer mock sign-in only runs on this computer: TON618_AUTH_MODE=jwt, a loopback TON618_ADDR and TON618_PUBLIC_URL, TON618_ENV other than production, and a database other than %q (make dev-mock)", config.LiveDatabaseName)
+			os.Exit(2)
+		}
+		// The machine reconciler destroys every ton618 Docker container its own database does
+		// not know; a dev server sharing the Docker daemon would reap the live server's machines.
+		cfg.Machines.Enabled = false
+		cfg.MachineAddr = ""
+		logger.Printf("DEVELOPER MOCK SIGN-IN ENABLED (TON618_DEV_AUTH): /api/dev/auth/* hands out @%s sessions without credentials; machines are off on this server", config.MockEmailDomain)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if created, err := db.CreateDatabaseIfMissing(ctx, cfg.DatabaseURL); err != nil {
+			logger.Printf("warning: could not create the dev database %q: %v", config.DatabaseName(cfg.DatabaseURL), err)
+		} else if created {
+			logger.Printf("created the dev database %q", config.DatabaseName(cfg.DatabaseURL))
+		}
+		cancel()
+	}
 	reloadDir := hotreload.DirFor(cfg.Addr, cfg.DatabaseURL)
 	if err := hotreload.EnsureDir(reloadDir); err != nil {
 		logger.Printf("warning: failed to prepare hot-reload dir %s: %v", reloadDir, err)
@@ -276,10 +297,19 @@ func main() {
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
 	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
-	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL).
+	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL). The
+	// deployment's own app (TON618_GITHUB_APP_*) wins over a manifest-registered one.
+	var envGitHubApp *githubapp.StaticApp
+	if gh := cfg.GitHubApp; gh.Configured() {
+		envGitHubApp = &githubapp.StaticApp{AppID: gh.AppID, Slug: gh.Slug, ClientID: gh.ClientID, ClientSecret: gh.ClientSecret,
+			PrivateKeyPEM: gh.PrivateKey, WebhookSecret: gh.WebhookSecret, BaseURL: cfg.PublicURL}
+	} else if gh.Problem != "" {
+		logger.Printf("warning: TON618_GITHUB_APP_* ignored: %s", gh.Problem)
+	}
 	githubPlatform := githubapp.New(githubapp.Options{
 		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
 		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
+		App: envGitHubApp,
 	})
 	githubConnector := grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, ""))
 	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})

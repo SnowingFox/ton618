@@ -21,6 +21,12 @@ export interface LarkConnectorConfig {
   domain: LarkDomain;
   /** open_id (ou_…), union_id, user_id or email of people allowed to talk to the bot. */
   allowedUsers: string[];
+  /** QR setup: open_id of the person who created the bot. */
+  installerOpenId?: string;
+  /** QR setup: the bot's name in Feishu/Lark. */
+  botName?: string;
+  /** How the connector was made: `qr` (Feishu bot setup) or `manual` (existing app). */
+  createdVia?: "qr" | "manual" | string;
 }
 
 export interface GitHubConnectorConfig {
@@ -86,6 +92,54 @@ export interface ExternalConversation {
 export interface ConnectorTestResult {
   ok: boolean;
   message: string;
+  /** Lark: the bot's name as Feishu reports it. */
+  botName?: string;
+  /** Lark: true when the long connection is up right now. */
+  longConnection?: boolean;
+}
+
+/** Body of `POST /api/connectors/lark/register`: start a QR setup of a new Feishu/Lark bot. */
+export interface LarkRegistrationInput {
+  region: LarkDomain;
+  /** ton618 bot (Captain thread) that answers the new Feishu bot's messages. */
+  botId: string;
+  /** Connector name; defaults to the bot name Feishu reports. */
+  name?: string;
+}
+
+export type LarkRegistrationStatus = "pending" | "success" | "error";
+
+/** Stable failure reasons of a QR setup session. */
+export type LarkRegistrationReason =
+  | "expired"
+  | "access_denied"
+  | "cancelled"
+  | "protocol_error"
+  | "bot_info_failed"
+  | "create_failed";
+
+/** A QR device-flow setup session (`/api/connectors/lark/register[/{id}]`). */
+export interface LarkRegistrationSession {
+  sessionId: string;
+  status: LarkRegistrationStatus;
+  reason?: LarkRegistrationReason | string;
+  message?: string;
+  /** Cloud of the scanning user's tenant (may switch from feishu to lark mid-flow). */
+  region: LarkDomain;
+  botId: string;
+  /** Open this URL in Feishu (QR code) or a desktop browser to authorize. */
+  qrUrl: string;
+  /** RFC 3339. */
+  expiresAt: string;
+  /** Polling interval in seconds. */
+  interval: number;
+  appId?: string;
+  botName?: string;
+  installerOpenId?: string;
+  /** Developer console page of the new app. */
+  consoleUrl?: string;
+  /** The connector created on success (secret masked). */
+  connector?: Connector;
 }
 
 export interface ConnectorReplyResult {

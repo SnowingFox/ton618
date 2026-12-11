@@ -12,7 +12,8 @@
     "./platform": "./platform/index.ts",
     "./platform/version": "./platform/version.ts",
     "./stores": "./stores/index.ts",
-    "./queries": "./queries/index.ts"
+    "./queries": "./queries/index.ts",
+    "./devtool": "./devtool/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

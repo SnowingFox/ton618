@@ -1,0 +1,145 @@
+# TON 618 design system
+
+The spec behind every screen. It is derived from `packages/ui/styles/tokens.css`,
+`shadcn-bridge.css`, `base.css`, `motion.css` and the components in
+`packages/ui/components/ui/`. When this note and the code disagree, the tokens win;
+update this note. Reference screens that already follow it: Settings → General,
+Settings → Models (`settings/models/connections-section.tsx`), Usage
+(`settings/usage/usage-sections.tsx`), the Home composer and the sidebar.
+
+## Principles
+
+- **Monochrome first.** Paper & graphite in light, obsidian in dark, shadcn-like.
+  No new hues and no saturation changes to existing tokens. Cards, pills, icons,
+  selection states and plan cards use neutral greys and `foreground` only. Colour
+  appears only where it is semantic and already established: `destructive` for
+  errors / out of credits, and at most muted `text-success` for a live
+  "Connected" status. Brand logos render `mono`.
+- **Tokens only.** No raw `bg-white`, `bg-black`, hex, `zinc-*` or `neutral-*`.
+  A surface that must stay dark in both themes (sign-in art panel) scopes the
+  `dark` class on its root, so every token inside resolves to the dark values.
+- **One primary per screen.** `Button variant="default"` (solid ink) is the single
+  next step. Everything else is `outline`, `ghost` or a text link.
+- **Calm selection.** Selected = tinted hairline + wash + check. Never a heavy
+  1–1.5px black border.
+
+## Surfaces & elevation
+
+| Level | Use | Recipe |
+| --- | --- | --- |
+| 0 Ground | App/page background | `bg-bg` (`--bg`), settings content `bg-background` (`--panel`) |
+| 1 Panel | Wizard card, dialog, sheet | `bg-card` / `bg-popover`, `rounded-[var(--radius-panel)]`, `border-[0.5px] border-card-hairline`, `shadow-sheet` |
+| 1 Card | Settings card, usage card, plan card | `bg-card`, `rounded-[var(--radius-card)]`, `border-[0.5px] border-card-hairline`, `shadow-card` (`SettingsCard`, `UsageCard`) |
+| 2 Group | List/option group *inside* a panel | transparent, `rounded-[var(--radius-card)] border-[0.5px] border-border-2`, rows `divide-y-[0.5px] divide-border-1` |
+| 2 Well | Non-interactive info, group headers, footers | `bg-section` (3.8% ink), no border, `rounded-[var(--radius-card)]` |
+| Tile | Leading icon / logo frame | `IconTile`: `size-8 rounded-md bg-secondary` (sm `size-7`, lg `size-10 rounded-lg`) |
+
+Hover on rows: `hover:bg-card-hover/50` or `hover:bg-secondary/35`. Elevated
+emphasis (recommended plan): keep the card surface, add `shadow-overlay` and an
+`border-ring/40` hairline; do not invert it to a solid block.
+
+## Borders
+
+- Hairlines are `0.5px`: `border-[0.5px]`, `divide-y-[0.5px]`.
+- `border-1` (8%) for dividers and row separators; `border-2` (12%) for control
+  and group outlines; `border-3` (16%) for hover and empty radio rings.
+- `card-hairline` is transparent in light (the `shadow-card` ring draws the edge)
+  and `border-1` in dark.
+
+## States
+
+- **Hover:** border steps up one tier (`border-2 → border-3`) plus a faint wash.
+- **Selected (option cards, chips):** `OptionCard` / `optionCardClassName(true)`:
+  `border-ring/45 bg-secondary/70` + `SelectionIndicator` (filled check).
+- **Segmented choice:** `SegmentedControl` — `bg-secondary` track, active segment
+  `bg-card shadow-plate`. Same as `TabsList`.
+- **Current item** (current plan): `border-ring/45` hairline + `Pill tone="neutral"`.
+- **Focus:** `focus-visible:ring-2 ring-ring/25–40`; never remove the outline.
+- **Disabled:** `opacity-50/60`, `cursor-not-allowed`; no colour change.
+
+## Radii
+
+`--radius-inner` 2px (meter segments) · `--radius-kbd` 3px (skeleton text) ·
+`--radius-button` 6px (`rounded-md`: buttons, inputs, tiles, chips) ·
+`--radius-card` 8px (`rounded-lg`: cards, groups, option cards) ·
+`--radius-panel` 12px (`rounded-xl`: wizard panels, dialogs). Pills are `rounded-full`.
+Nested radius = parent radius minus padding, never larger than the parent.
+
+## Spacing rhythm
+
+4px grid. Rows `px-4 py-3`; compact rows `px-3.5 py-2.5`; cards `p-4`; panels
+`p-6` (`sm:p-7`). Stack gaps: 1 (title/description), 2.5–3 (controls), 5 (blocks
+within a step), 6 (header / body / footer). Section header to card: `gap-2.5`.
+
+## Controls
+
+Heights come from tokens: `--h-control-xs` 24, `-sm` 28, `-base` 32, `-lg` 44
+(coarse pointers bump each). `Button size="lg"` and
+`h-[var(--h-control-lg)]` inputs are for auth and full-width hero actions only;
+forms inside cards use the default 32px.
+
+## Type scale
+
+`text-micro` 11/15 (meta, pills) · `text-caption` 12/16 (descriptions, row meta) ·
+`text-label` 13/18 (row titles, section headers) · `text-body` 14/20 · `text-title-sm` 16 ·
+`text-title` 18 (settings page titles) · `text-title-lg` 20 (wizard titles) ·
+`text-display-sm` 24 (prices, editorial headings). Titles `font-semibold
+tracking-[-0.02em]`. Numbers that change are `tabular-nums` (sans); `font-mono` is for
+code, paths and keys only. Text colours: `text-foreground` → `muted-foreground-1`
+(secondary) → `-2` (descriptions) → `-3` (disabled / placeholders).
+
+## Pills
+
+One component, `Pill` (`@ton618/ui`), `h-5 px-2 text-micro rounded-full` (`size="sm"`
+is `h-4` for inline tags such as `SKILL` / `MCP`).
+
+| Tone | Use |
+| --- | --- |
+| `neutral` | Meta: "Current", "Recommended", "Save 20%", roles, "Ready", "Not configured" |
+| `outline` | Availability / detection: "Desktop only", "Detected", "CLI login", `SKILL` |
+| `success` | Hairline + muted success text, only for a live "Connected" status |
+| `danger` | Errors and "Out of credits" |
+
+`Badge` stays for legacy shadcn uses; new status labels use `Pill`.
+
+## Card patterns
+
+- **Option card:** `OptionCard` → `p-4`, `IconTile` top-left, `SelectionIndicator`
+  top-right, `text-label` title + `text-caption` description. `IconTile` is always
+  neutral (`bg-secondary text-foreground`); there are no coloured tiles.
+- **List row with icon tile:** `IconTile` + title/description column + trailing
+  control or `Pill`. Rows live in a Group (level 2) or a `SettingsCard`.
+- **Plan card:** Card (level 1) or Group (inside a panel). Name `text-label
+  font-semibold`, price `text-display-sm tabular-nums` + `/mo`, a hairline, then
+  label/value rows (`text-caption`, values `font-medium text-foreground`) with
+  compact figures (`30k`, `128 GB`) so nothing wraps. One CTA at the bottom.
+  Recommended plan: `Pill tone="neutral"`, `shadow-overlay`, `border-ring/40`; its CTA
+  is the only `default` button on the screen.
+- **Callout:** Well (`bg-section`) with a muted leading icon, `text-caption` copy
+  and an optional `outline size="xs"` action.
+
+## Progress
+
+Multi-step flows show progress inside the panel header: "Step N of M · Name" on
+the left, M thin segments (`h-1 rounded-full`, done `bg-foreground/45`, current
+`bg-foreground`, todo `bg-border-2`) on the right. Never a floating pill.
+
+## Backdrops
+
+Bare routes (sign-in, onboarding, invitations, CLI auth) sit on `bg-bg` with
+`BayerDitherCanvas` at `text-foreground/[0.045]` and a radial mask that keeps the
+centre clear, so content leads.
+
+## Dark mode
+
+Everything above resolves from tokens, so no `dark:` overrides are needed. Check:
+wells and washes use alpha tokens (`secondary`, `section`) not fixed greys; logos
+use `mono` or `currentColor`; the always-dark art panel uses the scoped `dark` class.
+Never add `sky-*`, `violet-*`, `emerald-*`, `amber-*`, `teal-*` or similar utilities.
+
+## Loading & motion
+
+Follow `CLAUDE.md`: skeletons with the final footprint (`Skeleton`), `DotGridLoader` +
+`ton-shimmer` for in-progress text, no ring spinners. Transitions are 150–200ms on
+colour/border/shadow only (`--ease-out`); dialogs use `--dialog-enter-*`. Respect
+`prefers-reduced-motion`.
