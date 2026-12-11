@@ -42,12 +42,31 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 // issueActor identifies who is changing an issue: a turn token acts as its thread (kind bot
 // for a bot thread, thread otherwise; name = thread title, falling back to its code); every
 // other caller acts as the calling user (name = the user's display name when known).
+// ActingThreadHeader is sent by the `ton` CLI inside an agent turn ($TON618_THREAD_ID). Agents
+// on the server's own computer authenticate as the local owner, so this header is how their
+// issue changes are attributed to the bot or crew thread. It is only honoured for local-owner
+// callers (who could act as any thread anyway); turn tokens use the token's own thread.
+const ActingThreadHeader = "X-Ton618-Acting-Thread"
+
 func (s *Server) issueActor(r *http.Request) db.IssueActor {
 	ctx := r.Context()
-	if p := auth.FromContext(ctx); p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
-		actor := db.IssueActor{Kind: protocol.IssueActorThread, ID: p.ThreadID}
+	p := auth.FromContext(ctx)
+	threadID := ""
+	switch {
+	case p.Kind == auth.PrincipalTurn && p.ThreadID != "":
+		threadID = p.ThreadID
+	case p.Kind == auth.PrincipalLocalOwner:
+		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+	}
+	if threadID != "" && p.Kind == auth.PrincipalLocalOwner && s.db != nil {
+		if _, err := s.db.GetThread(ctx, threadID); err != nil {
+			threadID = "" // unknown thread: fall back to the owner
+		}
+	}
+	if threadID != "" {
+		actor := db.IssueActor{Kind: protocol.IssueActorThread, ID: threadID}
 		if s.db != nil {
-			if th, err := s.db.GetThread(ctx, p.ThreadID); err == nil {
+			if th, err := s.db.GetThread(ctx, threadID); err == nil {
 				if th.IsCaptain {
 					actor.Kind = protocol.IssueActorBot
 				}

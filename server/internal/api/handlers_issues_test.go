@@ -351,6 +351,33 @@ func TestIssueActorsEventsFiltersAndDueAt(t *testing.T) {
 		return evs[len(evs)-1]
 	}
 
+	// A local-owner CLI call inside an agent turn names its thread with the acting-thread
+	// header; an unknown thread id falls back to the owner.
+	actingDo := func(threadID, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/issues", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(ActingThreadHeader, threadID)
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.Host = "127.0.0.1:8618"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	// Project-less issues so the project-scoped filter cases below stay exact.
+	var viaHeader protocol.Issue
+	decode(actingDo(bot.ID, `{"title":"Filed by bot CLI"}`), http.StatusCreated, &viaHeader)
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, viaHeader.ID) })
+	if ev := lastEvent(viaHeader.ID); ev.ActorKind != protocol.IssueActorBot || ev.ActorID != bot.ID {
+		t.Fatalf("acting-thread header actor = %+v, want bot %s", ev, bot.ID)
+	}
+	var viaBogus protocol.Issue
+	decode(actingDo("no-such-thread", `{"title":"Bogus acting thread"}`), http.StatusCreated, &viaBogus)
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, viaBogus.ID) })
+	if ev := lastEvent(viaBogus.ID); ev.ActorKind != protocol.IssueActorUser {
+		t.Fatalf("unknown acting thread actor = %+v, want user", ev)
+	}
+
 	// Create with a YYYY-MM-DD due date: start of that day in UTC. Bad dates are rejected.
 	var owned protocol.Issue
 	decode(do("", http.MethodPost, "/api/issues", `{"projectId":"`+proj.ID+`","captainId":"`+bot.ID+`","title":"Owned by bot","dueAt":"2027-03-04"}`), http.StatusCreated, &owned)
