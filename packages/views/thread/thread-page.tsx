@@ -96,6 +96,7 @@ import {
   acknowledgeSteers,
   findUndeliveredSteers,
   mergeQueuedSteers,
+  shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
 import { SubagentSideView } from "./subagent-side-view";
@@ -673,7 +674,7 @@ function ThreadPageContent(): React.JSX.Element {
               if (tempTurnId) {
                 useThreadStreamStore
                   .getState()
-                  .removeOptimisticTurn(targetThreadId, tempTurnId);
+                  .removeOptimisticTurn(targetThreadId, tempTurnId, res.turnId);
               }
               // The server routed the message into the live turn: show it pending → delivered.
               const trimmed = text.trim();
@@ -924,14 +925,14 @@ function ThreadPageContent(): React.JSX.Element {
               err.message,
             )
           ) {
-            // Turn finished or closed stdin meanwhile: send as a normal turn (which falls
-            // back to local queue + auto-merge if the turn is still tearing down).
-            useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
-            sendMessage(trimmed, {
-              fromComposer: false,
-              attachments: steerAttachments,
-              planMode: meta?.planMode ?? false,
+            // Turn finished or closed stdin meanwhile: keep the exact same row in place as
+            // localOnly (zero collapse/remount flicker) and attempt one in-place flush.
+            useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
+              status: "queued",
+              localOnly: true,
+              steerId: undefined,
             });
+            flushLocalQueued(targetThreadId);
             return;
           }
           useThreadInteractionStore.getState().removeSteer(targetThreadId, id);
@@ -942,10 +943,13 @@ function ThreadPageContent(): React.JSX.Element {
     );
   };
 
-  // Flush all locally-queued messages as ONE combined message once the thread settles
+  // Flush all locally-queued messages as ONE combined message once the thread settles.
+  // Rows stay mounted in place (`busy: true`) while the request is in flight so the
+  // Next step bar never collapses/remounts and no optimistic turn flashes or jumps.
   const localFlushInFlightRef = React.useRef(false);
+  const [localFlushBackoffMs, setLocalFlushBackoffMs] = React.useState(0);
   const flushLocalQueued = React.useCallback(
-    (targetThreadId: string) => {
+    (targetThreadId: string, opts?: { manual?: boolean }) => {
       if (localFlushInFlightRef.current) return;
       const queue =
         useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? [];
@@ -957,33 +961,126 @@ function ThreadPageContent(): React.JSX.Element {
       const merged = mergeQueuedSteers(pending);
       const pendingIds = new Set(pending.map((p) => p.id));
       useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
-        prev.filter((q) => !pendingIds.has(q.id)),
+        prev.map((q) => (pendingIds.has(q.id) ? { ...q, busy: true } : q)),
       );
-      sendMessage(merged.text, {
-        fromComposer: false,
-        attachments: merged.attachments,
-      });
-      window.setTimeout(() => {
-        localFlushInFlightRef.current = false;
-      }, 600);
+
+      const composer = useComposerStore.getState();
+      sendTurn.mutate(
+        {
+          threadId: targetThreadId,
+          input: {
+            message: merged.text,
+            attachments:
+              merged.attachments && merged.attachments.length > 0
+                ? merged.attachments
+                : undefined,
+            harness: composer.harness,
+            modelKey: composer.modelKey,
+            routeId: composer.routeId,
+            effort: composer.effort,
+            fastMode: composer.fastMode,
+            planMode: false,
+            permissionMode: composer.permissionMode,
+          },
+        },
+        {
+          onSuccess: (res) => {
+            localFlushInFlightRef.current = false;
+            setLocalFlushBackoffMs(0);
+            if (isSteeredTurnResponse(res)) {
+              // Server routed the message into the live turn: promote the primary row
+              // in place (same React key → zero collapse/remount flicker).
+              const primaryId = pending[0]!.id;
+              const extraIds = new Set(pending.slice(1).map((p) => p.id));
+              const trimmed = merged.text.trim();
+              if (merged.attachments && merged.attachments.length > 0) {
+                useThreadStreamStore
+                  .getState()
+                  .rememberSteerAttachments(
+                    targetThreadId,
+                    [res.steerId, `${res.turnId}:${trimmed}`],
+                    [...merged.attachments],
+                  );
+              }
+              const turnSteers =
+                useThreadStreamStore.getState().threads[targetThreadId]?.turnsById[res.turnId]
+                  ?.steers ?? [];
+              useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+                prev
+                  .filter((q) => !extraIds.has(q.id))
+                  .map((q) =>
+                    q.id === primaryId
+                      ? {
+                          ...q,
+                          text: trimmed,
+                          attachments: merged.attachments,
+                          turnId: res.turnId,
+                          baseline: turnSteers.filter((s) => s.trim() === trimmed).length,
+                          steerId: res.steerId,
+                          status: res.status === "delivered" ? "delivered" : "queued",
+                          localOnly: undefined,
+                          busy: false,
+                        }
+                      : q,
+                  ),
+              );
+              return;
+            }
+            // Started a new turn: clear the flushed local rows now that the turn exists.
+            useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+              prev.filter((q) => !pendingIds.has(q.id)),
+            );
+          },
+          onError: (err) => {
+            localFlushInFlightRef.current = false;
+            if (errorCode(err) === "turn_already_active") {
+              // Live turn is still tearing down or closed its stdin: keep the exact same
+              // rows quietly in place and wait until idle (or bounded backoff if idle).
+              useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+                prev.map((q) =>
+                  pendingIds.has(q.id) ? { ...q, busy: false, localOnly: true } : q,
+                ),
+              );
+              setLocalFlushBackoffMs((prev) =>
+                prev === 0 ? 1200 : Math.min(prev * 2, 8000),
+              );
+              if (opts?.manual) {
+                toast.message("Waiting for the running turn to settle before sending");
+              }
+              return;
+            }
+            useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
+              prev.filter((q) => !pendingIds.has(q.id)),
+            );
+            restoreToComposer(merged.text, merged.attachments);
+            toast.error(err.message);
+          },
+        },
+      );
     },
-    [sendMessage],
+    [sendTurn, restoreToComposer],
   );
+
+  // Reset retry backoff whenever streaming state or thread changes.
+  React.useEffect(() => {
+    setLocalFlushBackoffMs(0);
+  }, [threadId, isStreaming]);
 
   // Queued steers persist across reloads; until this thread's detail and stream have
   // loaded, "no active turn" only means "not loaded yet", so hold the queue.
   const steerStateReady = Boolean(detail && stream);
+  const liveActiveTurnId =
+    detail?.liveActive && detail.activeTurnId ? detail.activeTurnId : null;
 
   React.useEffect(() => {
-    if (!threadId || !steerStateReady) return;
-    const hasLocal = steerQueue.some(
-      (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
-    );
-    if (!hasLocal) return;
-    const delayMs = isStreaming ? 1500 : 120;
+    if (!threadId) return;
+    if (!shouldAutoFlushLocalSteers(steerQueue, { ready: steerStateReady, isStreaming })) {
+      return;
+    }
+    const delayMs = localFlushBackoffMs > 0 ? localFlushBackoffMs : 150;
     const timer = window.setTimeout(() => flushLocalQueued(threadId), delayMs);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerStateReady, steerQueue, isStreaming, flushLocalQueued]);
+  }, [threadId, steerStateReady, steerQueue, isStreaming, localFlushBackoffMs, flushLocalQueued]);
 
   // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
@@ -1015,12 +1112,12 @@ function ThreadPageContent(): React.JSX.Element {
   // (or restore to composer if the turn was explicitly cancelled).
   React.useEffect(() => {
     if (!threadId || !steerStateReady) return;
-    const undelivered = findUndeliveredSteers(steerQueue, activeTurnId);
+    const undelivered = findUndeliveredSteers(steerQueue, activeTurnId, liveActiveTurnId);
     if (undelivered.length === 0) return;
     const timer = window.setTimeout(() => {
       const currentQueue =
         useThreadInteractionStore.getState().steerQueueByThread[threadId] ?? [];
-      const still = findUndeliveredSteers(currentQueue, activeTurnId);
+      const still = findUndeliveredSteers(currentQueue, activeTurnId, liveActiveTurnId);
       if (still.length === 0) return;
       const stillIds = new Set(still.map((s) => s.id));
       useThreadInteractionStore.getState().setSteerQueue(threadId, (queue) =>
@@ -1038,11 +1135,20 @@ function ThreadPageContent(): React.JSX.Element {
         sendMessage(merged.text, {
           fromComposer: false,
           attachments: merged.attachments,
+          skipOptimistic: true,
         });
       }
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [threadId, steerStateReady, steerQueue, activeTurnId, restoreToComposer, sendMessage]);
+  }, [
+    threadId,
+    steerStateReady,
+    steerQueue,
+    activeTurnId,
+    liveActiveTurnId,
+    restoreToComposer,
+    sendMessage,
+  ]);
 
   // Leaving rows: keep them visible briefly, then let them collapse out
   React.useEffect(() => {
@@ -1111,7 +1217,7 @@ function ThreadPageContent(): React.JSX.Element {
   const handleSendNowQueued = (item: QueuedSteer) => {
     if (!threadId) return;
     if (item.localOnly) {
-      flushLocalQueued(threadId);
+      flushLocalQueued(threadId, { manual: true });
       return;
     }
     const queuedOnServer = steerQueue.filter(

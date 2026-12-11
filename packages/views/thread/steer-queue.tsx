@@ -93,10 +93,14 @@ export function acknowledgeSteers(
 /**
  * Queued steers whose turn is over without them being consumed — they go back
  * to the composer so nothing the user typed is lost (pure; unit-tested).
+ * `liveActiveTurnId` (from `detail.liveActive && detail.activeTurnId`) guards
+ * against treating steers as undelivered while the server still confirms the
+ * turn is live.
  */
 export function findUndeliveredSteers(
   queue: readonly QueuedSteer[],
   activeTurnId: string | null,
+  liveActiveTurnId?: string | null,
 ): QueuedSteer[] {
   return queue.filter(
     (item) =>
@@ -104,7 +108,24 @@ export function findUndeliveredSteers(
       !item.localOnly &&
       item.status === "queued" &&
       item.turnId !== null &&
-      item.turnId !== activeTurnId,
+      item.turnId !== activeTurnId &&
+      item.turnId !== (liveActiveTurnId ?? null),
+  );
+}
+
+/**
+ * Locally-held steers (`localOnly`) only auto-flush once the thread is idle
+ * (`!isStreaming`). Retrying on a timer while a turn is still streaming (e.g.
+ * draining with closed stdin, or after reloading a `"sending"` row) would
+ * bounce off `409 turn_already_active` and flicker the queue + transcript.
+ */
+export function shouldAutoFlushLocalSteers(
+  queue: readonly QueuedSteer[],
+  opts: { ready: boolean; isStreaming: boolean },
+): boolean {
+  if (!opts.ready || opts.isStreaming) return false;
+  return queue.some(
+    (item) => item.localOnly && item.acknowledgedAt === undefined && !item.busy,
   );
 }
 
