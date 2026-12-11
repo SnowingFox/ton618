@@ -133,10 +133,10 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 
 var _ Authenticator = (*Service)(nil)
 
-// LocalMode reports whether tokenless loopback callers are the local owner.
+// LocalMode reports whether tokenless local callers (TrustedPeer) are the local owner.
 func (s *Service) LocalMode() bool { return s.authMode == config.DefaultAuthMode }
 
-// LocalOwner is the principal of a trusted loopback caller in local mode.
+// LocalOwner is the principal of a trusted local caller in local mode.
 func (s *Service) LocalOwner() Principal {
 	return Principal{Kind: PrincipalLocalOwner, WorkspaceID: s.workspaceID, UserID: s.userID, Role: RoleOwner, Scopes: []Scope{ScopeAll}}
 }
@@ -213,8 +213,9 @@ func PeerAddr(r *http.Request) string {
 }
 
 // IsLoopback reports whether r arrived over a loopback TCP connection. Forwarding headers
-// are ignored: they are client-controlled. (A Vite dev proxy or the desktop app connect
-// from 127.0.0.1 and stay local; containers reach the host through a bridge address.)
+// are ignored: they are client-controlled. A loopback peer is not proof of a local caller:
+// Docker Desktop and Colima forward container traffic for host.docker.internal from
+// 127.0.0.1, which is why TrustedPeer also checks the Host header (LocalHost).
 func IsLoopback(r *http.Request) bool {
 	addr := PeerAddr(r)
 	host, _, err := net.SplitHostPort(addr)
@@ -250,10 +251,69 @@ func ParseNetworks(list string) []*net.IPNet {
 	return out
 }
 
-// TrustedPeer reports whether r's TCP peer is loopback or in TON618_AUTH_TRUSTED_NETWORKS.
-func (s *Service) TrustedPeer(r *http.Request) bool {
-	if IsLoopback(r) {
+// --- listeners and host checks ---
+
+type untrustedListenerKey struct{}
+
+// WithUntrustedListener marks ctx as served by the machine listener (TON618_MACHINE_ADDR):
+// there the local-owner shortcut is off, so tokenless callers are anonymous whatever their
+// peer address, and tokenless daemons cannot register.
+func WithUntrustedListener(ctx context.Context) context.Context {
+	return context.WithValue(ctx, untrustedListenerKey{}, true)
+}
+
+// UntrustedListener is the middleware of the machine listener (see WithUntrustedListener).
+func UntrustedListener(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(WithUntrustedListener(r.Context())))
+	})
+}
+
+// OnUntrustedListener reports whether r arrived on the machine listener.
+func OnUntrustedListener(r *http.Request) bool {
+	v, _ := r.Context().Value(untrustedListenerKey{}).(bool)
+	return v
+}
+
+// LocalHost reports whether r's Host header names this computer: localhost (and
+// *.localhost), a loopback IP or the unspecified address, any port. Docker Desktop and
+// Colima deliver container traffic to host.docker.internal (or the VM gateway IP) from a
+// loopback peer, so a loopback peer alone does not prove a local caller; containers using
+// those names fail this check. The header is client-controlled: it stops agents that use the
+// address they were given, not one that deliberately sends `Host: 127.0.0.1` (see
+// docs/machines/PLAN.md "Machine listener").
+func LocalHost(r *http.Request) bool {
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// TrustedPeer reports whether a tokenless r may act as the local owner (local mode only, see
+// Resolve):
+//   - never on the machine listener (OnUntrustedListener);
+//   - a loopback peer only when its Host header names this computer (LocalHost): containers
+//     reaching the host through host.docker.internal arrive from 127.0.0.1;
+//   - a peer in TON618_AUTH_TRUSTED_NETWORKS (explicit configuration, no Host check).
+//
+// The configured public host is deliberately not a local host: a reverse proxy or tunnel on
+// this computer (cloudflared, Caddy) forwards every public caller from loopback with that
+// Host, which would make the internet the local owner.
+func (s *Service) TrustedPeer(r *http.Request) bool {
+	if OnUntrustedListener(r) {
+		return false
+	}
+	if IsLoopback(r) {
+		return LocalHost(r)
 	}
 	if len(s.trusted) == 0 {
 		return false
@@ -277,9 +337,10 @@ func (s *Service) TrustedPeer(r *http.Request) bool {
 
 // --- Authenticator ---
 
-// Resolve returns the principal for r: a bearer token's, else the local owner for loopback
-// (or trusted-network) callers in local mode, else Anonymous. A presented token that fails is an error (callers
-// return 401); it never falls back to the local owner.
+// Resolve returns the principal for r: a bearer token's, else the local owner for trusted
+// tokenless callers in local mode (TrustedPeer: loopback with a local Host, or a trusted
+// network; never on the machine listener), else Anonymous. A presented token that fails is
+// an error (callers return 401); it never falls back to the local owner.
 func (s *Service) Resolve(r *http.Request) (Principal, error) {
 	if tok := BearerToken(r); tok != "" {
 		return s.ResolveToken(r.Context(), tok)
@@ -529,8 +590,10 @@ func (s *Service) sweepTurnsLocked(now time.Time) {
 //   - A token (Authorization header or register payload) must be a live node token: the node
 //     id, workspace and kind come from the token row, never from the daemon's claims, and a
 //     machine token only admits the generation it was minted for.
-//   - Without a token, local mode admits loopback (or trusted-network) connections — the
-//     desktop app's daemon — as kind "daemon" with the claimed id; anything else is refused.
+//   - Without a token, local mode admits TrustedPeer connections — the desktop app's daemon
+//     on 127.0.0.1 — as kind "daemon" with the claimed id; anything else is refused,
+//     including every tokenless daemon on the machine listener and containers dialing
+//     host.docker.internal.
 func (s *Service) NodeAuthenticator() node.NodeAuthenticator {
 	return func(r *http.Request, reg node.RegisterPayload) (node.NodeIdentity, error) {
 		id, err := s.authenticateNode(r, reg)

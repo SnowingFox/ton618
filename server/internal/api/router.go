@@ -308,12 +308,16 @@ func (s *Server) Router() http.Handler {
 	r.Use(middleware.Recoverer)
 	r.Use(config.CORSHandler())
 
-	// WebSocket endpoints
+	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame
+	// (NodeAuthenticator); the client sockets need a principal like /api (W11).
 	if s.nodeHub != nil {
 		s.nodeHub.Mount(r)
 	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.Mount(r)
+		r.Group(func(ws chi.Router) {
+			ws.Use(s.wsAuthMiddleware)
+			s.realtimeHub.Mount(ws)
+		})
 	}
 
 	// W4: metered model gateway (`/gateway/official/*`, `/gateway/r/{routeId}/*`), next to

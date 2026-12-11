@@ -166,6 +166,7 @@ func TestAuthMiddlewareEnforcement(t *testing.T) {
 	call := func(method, path, token, remote string, headers map[string]string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
 		req.RemoteAddr = remote
+		req.Host = "127.0.0.1:8618"
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -261,6 +262,7 @@ func TestAPIKeysEndpoints(t *testing.T) {
 	call := func(method, path, token, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:1"
+		req.Host = "127.0.0.1:8618"
 		if token != "" {
 			req.RemoteAddr = "192.168.5.2:1"
 			req.Header.Set("Authorization", "Bearer "+token)

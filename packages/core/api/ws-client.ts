@@ -66,6 +66,21 @@ function normalizeWsBaseUrl(wsBaseUrl: string): string {
   return trimmed;
 }
 
+/**
+ * Append the auth token as `?token=`: browsers cannot set an Authorization
+ * header on a WebSocket, so the server also reads the token from the query.
+ * Without a token the URL is unchanged (the local owner on loopback needs none).
+ */
+export function withWsToken(
+  url: string,
+  getAuthToken?: () => string | null | undefined,
+): string {
+  const token = getAuthToken?.()?.trim();
+  if (!token) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function computeBackoffDelayMs(
   attempt: number,
   initialMs = DEFAULT_INITIAL_RECONNECT_MS,
@@ -89,6 +104,8 @@ export interface ThreadWSClientOptions {
   maxReconnectDelayMs?: number;
   jitterRatio?: number;
   WebSocketImpl?: typeof WebSocket;
+  /** Auth token sent as `?token=` (API key or turn token); none for the local owner. */
+  getAuthToken?: () => string | null | undefined;
 }
 
 export class ThreadWSClient {
@@ -96,6 +113,7 @@ export class ThreadWSClient {
   readonly threadId: string;
 
   private readonly getAfterSeq?: () => number;
+  private readonly getAuthToken?: () => string | null | undefined;
   private readonly pingIntervalMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -120,6 +138,7 @@ export class ThreadWSClient {
     this.threadId = options.threadId;
     this.lastSeq = Math.max(0, options.initialAfterSeq ?? 0);
     this.getAfterSeq = options.getAfterSeq;
+    this.getAuthToken = options.getAuthToken;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
@@ -163,7 +182,10 @@ export class ThreadWSClient {
     this.teardownSocket();
 
     const afterSeq = this.getLastSeq();
-    const url = `${this.wsBaseUrl}/ws/threads/${encodeURIComponent(this.threadId)}?after_seq=${afterSeq}`;
+    const url = withWsToken(
+      `${this.wsBaseUrl}/ws/threads/${encodeURIComponent(this.threadId)}?after_seq=${afterSeq}`,
+      this.getAuthToken,
+    );
 
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
@@ -297,11 +319,14 @@ export interface WorkspaceWSClientOptions {
   maxReconnectDelayMs?: number;
   jitterRatio?: number;
   WebSocketImpl?: typeof WebSocket;
+  /** Auth token sent as `?token=` (API key or turn token); none for the local owner. */
+  getAuthToken?: () => string | null | undefined;
 }
 
 export class WorkspaceWSClient {
   readonly wsBaseUrl: string;
 
+  private readonly getAuthToken?: () => string | null | undefined;
   private readonly pingIntervalMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
@@ -322,6 +347,7 @@ export class WorkspaceWSClient {
 
   constructor(options: WorkspaceWSClientOptions) {
     this.wsBaseUrl = normalizeWsBaseUrl(options.wsBaseUrl);
+    this.getAuthToken = options.getAuthToken;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
@@ -354,7 +380,7 @@ export class WorkspaceWSClient {
     this.clearReconnectTimer();
     this.teardownSocket();
 
-    const url = `${this.wsBaseUrl}/ws/events`;
+    const url = withWsToken(`${this.wsBaseUrl}/ws/events`, this.getAuthToken);
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
     const ws = new this.WebSocketCtor(url);
