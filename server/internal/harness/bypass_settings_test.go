@@ -1,10 +1,17 @@
 package harness
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 func TestIsBypassPermissionsFailure(t *testing.T) {
@@ -104,5 +111,64 @@ func TestEnsureClaudeBypassConfigProactiveAndForceEnable(t *testing.T) {
 	}
 	if res4.Enabled || res4.StillBlockedBy != "project" || res4.BlockedPath != projSettings {
 		t.Fatalf("expected project block reported, got %+v", res4)
+	}
+}
+
+func TestClaudeBypassAutoAllowsCanUseToolUnlessDowngraded(t *testing.T) {
+	runCase := func(downgraded string) (approvalCalled bool, gotReason, written string) {
+		var stdinBuf bytes.Buffer
+		pr, pw := io.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = io.Copy(&stdinBuf, pr)
+		}()
+		turn := &claudeActiveTurn{
+			turnCtx: context.Background(),
+			req: TurnRequest{
+				TurnID:         "turn-bypass",
+				Mode:           "normal",
+				PermissionMode: "bypassPermissions",
+			},
+			proc:               &target.StreamProcess{Stdin: pw},
+			bypassDowngradedTo: downgraded,
+			cb: Callbacks{
+				OnApproval: func(_ context.Context, req ApprovalRequest) (string, error) {
+					approvalCalled = true
+					gotReason = req.Reason
+					return string(protocol.ApprovalDecisionApprove), nil
+				},
+			},
+		}
+		rawReq, _ := json.Marshal(map[string]any{
+			"subtype":         "can_use_tool",
+			"tool_name":       "Bash",
+			"tool_use_id":     "toolu_1",
+			"decision_reason": "This command changes directory before running a version-control command.",
+			"input":           map[string]any{"command": "cd /other/wt && git status"},
+		})
+		turn.handleControlRequest("req-1", rawReq)
+		_ = pw.Close()
+		<-done
+		return approvalCalled, gotReason, stdinBuf.String()
+	}
+
+	called, _, out := runCase("")
+	if called {
+		t.Fatalf("expected bypassPermissions to auto-allow can_use_tool without calling OnApproval")
+	}
+	if !strings.Contains(out, `"behavior":"allow"`) {
+		t.Fatalf("expected allow control_response, got %s", out)
+	}
+
+	called2, reason2, out2 := runCase("default")
+	if !called2 {
+		t.Fatalf("expected downgraded bypass mode to still prompt via OnApproval")
+	}
+	if !strings.Contains(reason2, "Skip permissions was downgraded") {
+		t.Fatalf("expected downgrade explanation in reason, got %q", reason2)
+	}
+	if !strings.Contains(out2, `"behavior":"allow"`) {
+		t.Fatalf("expected allow control_response after approval, got %s", out2)
 	}
 }
