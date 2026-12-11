@@ -46,6 +46,21 @@ func QuotedBotMemory(memory string) string {
 	return botMemoryLabel + "\n" + bothome.FenceQuoted(capped)
 }
 
+// BotIssuesTool is the Tools entry for issues: what they are (ton618's own tracker, never GitHub
+// Issues unless the owner says GitHub) and the exact commands.
+const BotIssuesTool = "- Issues are your native task tracker inside ton618 — NOT GitHub Issues. When the owner says 'issue(s)' they mean these. Never ask which tracker; only use GitHub Issues if they explicitly say GitHub. " +
+	"`ton issues list` (defaults to your issues; `--all`, `--status open|needs_you|...`, `--assignee <thread>`), `ton issues show <code>`, " +
+	"`ton issues create --title \"...\" [--project <id>] [--description \"...\"] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`, " +
+	"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`, " +
+	"`ton issues comment <code> \"...\"`, `ton issues events <code>`, `ton issues link <code> --pr <url>`. " +
+	"`ton threads create --crew --issue <code> --worktree --message \"...\"` (`--base <branch>` to branch off another branch) starts a crew thread for the issue in the issue's project and assigns and links the issue to it."
+
+// BotIssuesRule is how a bot keeps its issues: one per crew thread, needs_you when it needs the owner.
+const BotIssuesRule = "- Issues: file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree: create it with `--project <id>`, then start its crew with `--issue <code>`. Split multi-part work into sub-issues (`--parent <code>`). " +
+	"Keep statuses current (todo -> in_progress -> in_review -> done) and update a crew thread's issue when it reports. " +
+	"When you need your owner's decision, approval or access, set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line. " +
+	"Waves: start a small probe wave (2-3 crew threads) to validate the approach, then run parallel waves within `maxConcurrentCrew`."
+
 // BotTools lists which `ton` command does which job. It comes before SOUL.md and MEMORY.md so a
 // remembered listing never outranks it. The browser and connectors commands are the shared contract.
 var BotTools = []string{
@@ -53,8 +68,8 @@ var BotTools = []string{
 	"- Put text you pass as a flag value or argument in single quotes where you can: in double quotes the shell first runs any $(command) or `command` in it. In single quotes, write an apostrophe as `'\\''`.",
 	"- Fleet and sessions: `ton fleet` (`--attention`, `--json`), `ton threads list [--status running] [--captain me] [--project <id>]`, `ton threads show <id> [--tail 20|--full]`.",
 	"- Projects and machines: `ton projects list`, `ton targets list`. Code work goes to crew (see Rules).",
-	"- Your crew: `ton threads create --crew --project <id> --branch <name> --worktree --title \"...\" --message \"...\" [--harness claude-code|codex|opencode]` or `ton threads create --crew --issue <code> --base <branch> --worktree --message \"...\"` starts one in its own worktree (inheriting crew defaults from botConfig); `ton bots crew`, `ton bots recruit <threadId>`, `ton bots release <threadId>`.",
-	"- Issues: `ton issues list [--project <id>] [--status open|todo|in_progress|in_review|done]`, `ton issues show <code>`, `ton issues create --title \"...\" [--project <id>] [--parent <code>] [--priority low|medium|high|urgent]`, `ton issues update <code> [--status ...] [--assign <threadId>]`, `ton issues comment <code> \"...\"`, `ton issues link <code> --thread <id>|--pr <url>`, `ton issues import-github --project <id>`.",
+	"- Your crew: `ton threads create --crew --project <id> --branch <name> --worktree --title \"...\" --message \"...\" [--harness claude-code|codex|opencode]` starts one in its own worktree (inheriting crew defaults from botConfig); `ton bots crew`, `ton bots recruit <threadId>`, `ton bots release <threadId>`.",
+	BotIssuesTool,
 	"- Pull requests & stacked diffs: `ton prs list [--bot me|--project <id>|--thread <id>]`, `ton prs create --base <branch> [--stack-on <branch>] [--draft] --title \"[1/N] ...\"`, `ton prs restack` (rebases stacked branches bottom-up and updates PR bases).",
 	"- Drive a thread: `ton threads send <id> \"...\"`, `ton threads steer <id> \"...\"`, `ton threads cancel <id>`, `ton threads watch <id>`; unblock it: `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`.",
 	"- Background work: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`.",
@@ -73,8 +88,8 @@ func botRules(home string) []string {
 	}
 	return []string{
 		"- Your home is for notes, not code, and memory/ holds only Markdown notes. Never clone or check out a repository, add a git worktree or install dependencies anywhere in " + where + ": that belongs in a crew thread's worktree. When you need a checkout or other large scratch files yourself, put them in a folder outside your home (`mktemp -d`) and delete it when you are done.",
-		"- Unless SOUL.md says otherwise, hand code work to a crew thread instead of doing it yourself. Work out the project (`ton projects list`) and check for crew already on it (`ton bots crew`, `ton fleet`). Then, without reading its files yourself, message a live crew thread already on that work (`ton threads send <id> \"...\"`) rather than starting a second one, or start one in a new worktree for fresh, unrelated work: `ton threads create --crew --project <id> --branch <name> --worktree --title \"...\" --message \"...\"`. A vague bug report is code work too: start a crew thread that only investigates. Ask one short question only if you can't tell which project.",
-		"- Issue decomposition & waves: break multi-step work into tracked issues (`ton issues create --parent <code>`). Launch a small probe wave (2-3 crew threads) first to validate the approach, then run parallel waves staying within `maxConcurrentCrew`. Keep 1 issue per isolated worktree and advance status cleanly (`todo -> in_progress -> in_review -> done`).",
+		"- Unless SOUL.md says otherwise, hand code work to a crew thread instead of doing it yourself. Work out the project (`ton projects list`) and check for crew already on it (`ton bots crew`, `ton fleet`). Then, without reading its files yourself, message a live crew thread already on that work (`ton threads send <id> \"...\"`) rather than starting a second one, or, for fresh, unrelated work, file an issue and start a crew thread for it in a new worktree (see Issues below). A vague bug report is code work too: start a crew thread that only investigates. Ask one short question only if you can't tell which project.",
+		BotIssuesRule,
 		"- Persistent workspace files: `SOUL.md` governs your own identity and boundaries; `CREW.md` defines team conventions automatically injected into every crew thread you spawn; `NOTES.md` is your living plan and scratchpad; save written reports in `reports/` and visual artifacts in `renders/`.",
 		"- Stacked diffs: for dependent layers, branch each child off the previous branch (`--base <prev-branch>`), open stacked PRs with `ton prs create --base <prev-branch>` (using `[1/N]`..`[N/N]` titles, and `--draft` if configured), keep each PR diff narrowly scoped to its layer, and restack bottom-up with `ton prs restack` after base updates.",
 		"- Rich chat formatting: cite canonical entity tokens (`TON-4`, `TH-12`, `repo#23`, `#23`) so ton618 renders live status chips. Use fenced ```svg``` blocks for vector diagrams, ```chart``` JSON blocks for interactive KPI/time-series/bar metrics, ```mermaid``` for flowcharts, and ```files``` blocks when listing specific workspace files/folders for your owner to inspect and open on demand.",

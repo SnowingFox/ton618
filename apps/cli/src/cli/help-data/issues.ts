@@ -1,16 +1,23 @@
 import type { HelpCommand } from './types';
 
+/** The first thing `ton help issues` and `ton agent-context` say about issues. */
+export const ISSUES_TRACKER_NOTE =
+  'Issues are your native ton618 work tracker (not GitHub Issues). Bots file each piece of work as an issue and assign it to the crew thread doing it.';
+
+const ISSUES_WORKFLOW =
+  'Workflow: `ton issues create --title "..."` -> `ton threads create --crew --issue <code> --worktree --message "..."` (assigns it, in_progress) -> the crew thread comments progress and sets needs_you when blocked on the owner -> `ton prs create` (links the PR, in_review) -> `ton issues update <code> --status done`.';
+
 export const ISSUES_GROUP_COMMAND: HelpCommand = {
   name: 'issues',
-  description:
-    'Track native issues, sub-issues, thread/PR links, comments, and GitHub imports',
+  description: `${ISSUES_TRACKER_NOTE}\n${ISSUES_WORKFLOW}`,
   usageText:
-    'ton issues <list|show|create|update|delete|link|unlink|comment|import-github> [...args] [options]',
+    'ton issues <list|show|events|create|update|delete|link|unlink|comment|import-github> [...args] [options]',
   subcommands: [
-    ['issues list [options]', 'List issues filtered by project, bot, status, parent, thread, or query'],
-    ['issues show <code|id>', 'Show issue details, description, sub-issues, linked threads/PRs, and comments'],
+    ['issues list [options]', "List issues (inside a bot: that bot's issues; --all for every issue)"],
+    ['issues show <code|id>', 'Show an issue: status, due date, needs-you, sub-issues, links, comments, recent activity'],
+    ['issues events <code|id> [--filter all|comments|agents]', 'Print the issue activity timeline (status changes, comments, links)'],
     ['issues create --title "..." [options]', 'Create a new issue or sub-issue (defaults project/bot from env)'],
-    ['issues update <code|id> [options]', 'Update title, description, status, priority, parent, assignee, or labels'],
+    ['issues update <code|id> [options]', 'Update title, description, status, priority, parent, assignee, due date, or labels'],
     ['issues delete <code|id>', 'Delete an issue'],
     ['issues link <code|id> [options]', 'Link a thread (--thread) or pull request (--pr / --repo + --pr-number)'],
     ['issues unlink <code|id> <linkId>', 'Remove a thread or PR link from an issue'],
@@ -23,7 +30,10 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--project <id>', 'Project ID, slug, or name'],
         ['--captain <id|me>', 'Bot ID, prefix, name, or "me"'],
-        ['--status <status>', 'todo | in_progress | in_review | done | cancelled | open'],
+        ['--all', "Every issue, not just the current bot's (the default inside a bot)"],
+        ['--status <status>', 'needs_you | todo | in_progress | in_review | done | cancelled | open'],
+        ['--assignee <thread|me>', 'Issues assigned to a thread (ID, code like TH-12, or "me")'],
+        ['--mentions <thread|me>', 'Issues whose description or comments @mention a thread'],
         ['--parent <code|id>', 'Filter to direct sub-issues of this parent'],
         ['--root', 'Only root issues without a parent'],
         ['--thread <id|me>', 'Filter to issues linked or assigned to a thread'],
@@ -36,12 +46,17 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--title <title>', 'Issue title (required for create)'],
         ['--description <text>', 'Markdown description'],
-        ['--status <status>', 'todo | in_progress | in_review | done | cancelled'],
-        ['--priority <priority>', 'none | low | medium | high | urgent'],
+        ['--status <status>', 'needs_you | todo | in_progress | in_review | done | cancelled (aliases: needs-you, blocked)'],
+        ['--priority <priority>', 'urgent | high | normal | low (medium/none read as normal)'],
         ['--parent <code|id|none>', 'Parent issue code or ID ("none" clears on update)'],
-        ['--assign <threadId|none>', 'Assign thread ID/prefix/"me" ("none" clears on update)'],
+        ['--assign <threadId|me|none>', 'Assign thread ID/prefix/"me" ("none" clears on update)'],
+        ['--due <YYYY-MM-DD|RFC3339|none>', 'Due date ("none" clears on update)'],
         ['--labels <a,b>', 'Comma-separated labels ("none" clears on update)'],
       ],
+    },
+    {
+      title: 'Activity (events)',
+      options: [['--filter <all|comments|agents>', 'Which events to show (default all)']],
     },
     {
       title: 'Linking & GitHub import',
@@ -57,37 +72,53 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
   ],
   exampleGroups: [
     {
+      title: 'Bot workflow: one issue per crew thread',
+      examples: [
+        ['ton issues create --title "Add OAuth PKCE" --priority high --due 2026-12-20', 'File the work as an issue (project and bot come from $TON618_PROJECT_ID / $TON618_BOT_ID).'],
+        ['ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12"', 'Start a crew thread for it: links and assigns TON-12 and moves it to in_progress.'],
+        ['ton issues update TON-12 --status needs_you && ton issues comment TON-12 "Need the prod OAuth client id"', 'Blocked on the owner: say exactly what you need.'],
+        ['ton issues events TON-12', 'Read what happened: status changes, comments, linked PRs.'],
+      ],
+    },
+    {
       title: 'Tracking & organizing work',
       examples: [
-        ['ton issues list --status open --root', 'List open root issues.'],
-        ['ton issues create --title "Add OAuth PKCE" --priority high --labels auth,backend', 'Create an issue (uses $TON618_PROJECT_ID and $TON618_BOT_ID by default).'],
+        ['ton issues list --status open --root', "List open root issues (inside a bot, that bot's; add --all for everyone's)."],
+        ['ton issues list --assignee me', 'Issues assigned to the current thread.'],
         ['ton issues create --title "Write token tests" --parent TON-12', 'Create a sub-issue under TON-12.'],
-        ['ton issues show TON-12', 'Inspect description, sub-issues, linked threads/PRs, and comments.'],
+        ['ton issues show TON-12', 'Inspect description, sub-issues, links, comments, and recent activity.'],
         ['ton issues update TON-12 --status in_progress --assign me', 'Mark TON-12 in progress and assign it to the current thread.'],
+        ['ton issues update TON-12 --due none', 'Clear the due date.'],
       ],
     },
     {
       title: 'Links, comments & GitHub import',
       examples: [
-        ['ton issues link TON-12 --pr https://github.com/org/repo/pull/42', 'Link a pull request to TON-12.'],
+        ['ton issues link TON-12 --pr https://github.com/org/repo/pull/42', 'Link a pull request to TON-12 (`ton prs create` does this for you).'],
         ['ton issues comment TON-12 "Auth flow verified on staging"', 'Post a progress comment.'],
+        ['ton issues events TON-12 --filter comments --json', 'Only the comments, as JSON.'],
         ['ton issues import-github --project ton618 --state open --numbers 14,15', 'Import selected open GitHub issues.'],
       ],
     },
   ],
   options: [],
   notes: [
+    'When the owner says "issue(s)" they mean these; use GitHub Issues only when they say GitHub.',
+    'Status flow: todo -> in_progress -> in_review -> done; needs_you means the owner has to decide, approve, or grant access.',
     'Aliases: "issue", "iss" (e.g. `ton iss ls`, `ton issue show TON-12`).',
     'Issues accept their short code (e.g. `TON-12`), full UUID, or unique short ID prefix.',
+    '`issues list` inside a bot defaults to `--captain` = $TON618_BOT_ID; `--all`, `--captain` or `--project` lift that.',
     '`issues create` defaults `--project` from $TON618_PROJECT_ID and `--captain` from $TON618_BOT_ID / $TON618_CAPTAIN_ID when omitted.',
+    '`ton prs create` links the new PR to $TON618_ISSUE_CODE (or --issue) and moves that issue to in_review.',
   ],
 };
 
 export const ISSUES_COMMANDS: HelpCommand[] = [
-  { name: 'issues list', description: 'List issues with status/project/bot/parent filters', options: [] },
-  { name: 'issues show', description: 'Inspect an issue, its sub-issues, links, and comments', options: [] },
+  { name: 'issues list', description: 'List your native ton618 issues (not GitHub Issues)', options: [] },
+  { name: 'issues show', description: 'Inspect an issue, its sub-issues, links, comments, and activity', options: [] },
+  { name: 'issues events', description: 'Print an issue activity timeline', options: [] },
   { name: 'issues create', description: 'Create a new issue or sub-issue', options: [] },
-  { name: 'issues update', description: 'Update issue status, priority, parent, or assignee', options: [] },
+  { name: 'issues update', description: 'Update issue status, priority, due date, parent, or assignee', options: [] },
   { name: 'issues link', description: 'Link a thread or pull request to an issue', options: [] },
   { name: 'issues comment', description: 'Post a comment on an issue', options: [] },
   { name: 'issues import-github', description: 'Import GitHub issues into a project', options: [] },

@@ -252,8 +252,9 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 		"`ton prs create --base <branch> [--stack-on <branch>]",
 		"`ton prs restack`",
 		"`ton bot crew-rules|notes|files`",
-		"ton threads create --crew --issue <code> --base <branch>",
-		"ton issues create --parent <code>",
+		"ton threads create --crew --issue <code> --worktree --message",
+		"`--base <branch>` to branch off another branch",
+		"Split multi-part work into sub-issues (`--parent <code>`)",
 		"maxConcurrentCrew",
 		"```svg```",
 		"```chart```",
@@ -302,9 +303,71 @@ func TestBuildWorkspaceCLIBriefIncludesIssuesPRsCodeAndVisuals(t *testing.T) {
 	if lines := strings.Count(brief, "\n") + 1; lines > 10 {
 		t.Fatalf("BuildWorkspaceCLIBrief must stay <= 10 lines, got %d:\n%s", lines, brief)
 	}
-	for _, want := range []string{"TH-42", "$TON618_THREAD_CODE", "ton issues", "ton prs", "```svg```", "```chart```", "```files```"} {
+	for _, want := range []string{"TH-42", "$TON618_THREAD_CODE", "ton issues", "not GitHub Issues", "ton prs", "`$TON618_ISSUE_CODE` and moves that issue to in_review", "```svg```", "```chart```", "```files```"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("BuildWorkspaceCLIBrief missing %q:\n%s", want, brief)
+		}
+	}
+}
+
+// The owner says "issue" and means ton618's tracker: the preamble must say so before the bot
+// ever asks whether they meant GitHub, and give the commands and the needs_you rule verbatim.
+func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
+	got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1", APIURL: "http://127.0.0.1:8618"})
+
+	tools := got[strings.Index(got, "## Tools"):strings.Index(got, "## SOUL.md")]
+	for _, want := range []string{
+		"Issues are your native task tracker inside ton618 — NOT GitHub Issues. When the owner says 'issue(s)' they mean these. Never ask which tracker; only use GitHub Issues if they explicitly say GitHub.",
+		"`ton issues list` (defaults to your issues;",
+		"`ton issues create --title \"...\" [--project <id>] [--description \"...\"] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`",
+		"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`",
+		"`ton issues comment <code> \"...\"`",
+		"`ton issues events <code>`",
+		"`ton threads create --crew --issue <code> --worktree --message \"...\"`",
+		"assigns and links the issue to it",
+	} {
+		if !strings.Contains(tools, want) {
+			t.Errorf("Tools missing %q:\n%s", want, tools)
+		}
+	}
+	for _, stale := range []string{"low|medium|high|urgent", "--priority none"} {
+		if strings.Contains(got, stale) {
+			t.Errorf("preamble still lists the old priority scale %q", stale)
+		}
+	}
+
+	rules := got[strings.Index(got, "## Rules"):]
+	for _, want := range []string{
+		"file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree",
+		"start its crew with `--issue <code>`",
+		"set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line",
+		"todo -> in_progress -> in_review -> done",
+		"update a crew thread's issue when it reports",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("Rules missing %q", want)
+		}
+	}
+	if n := strings.Count(got, "NOT GitHub Issues"); n != 1 {
+		t.Errorf("say it once, not %d times", n)
+	}
+}
+
+func TestCrewIssueWorkflow(t *testing.T) {
+	if CrewIssueWorkflow("  ") != "" {
+		t.Fatal("no issue code, no workflow")
+	}
+	got := CrewIssueWorkflow("TON-7")
+	for _, want := range []string{
+		"`TON-7` (`$TON618_ISSUE_CODE`) is your issue in ton618's own tracker (not a GitHub issue)",
+		"`ton issues update $TON618_ISSUE_CODE --status in_progress`",
+		"`ton issues comment $TON618_ISSUE_CODE \"...\"`",
+		"`ton issues update $TON618_ISSUE_CODE --status needs_you`",
+		"saying exactly what you need",
+		"`ton prs create`: it links the PR to `$TON618_ISSUE_CODE` and moves the issue to in_review",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("crew workflow missing %q:\n%s", want, got)
 		}
 	}
 }
