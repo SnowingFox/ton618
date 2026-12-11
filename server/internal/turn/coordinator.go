@@ -143,6 +143,7 @@ type Coordinator struct {
 
 	cfgMu          sync.RWMutex
 	serverAPIURL   string
+	machineURL     string // SetMachineServerURL: the machine listener as machines reach it
 	fleetProvider  FleetSnapshotProvider
 	relayResolver  GatewayRelayURLResolver
 	onTurnFinished func(threadID string)
@@ -225,6 +226,27 @@ func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetS
 	c.serverAPIURL = strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
 	c.fleetProvider = fleetProvider
 	c.cfgMu.Unlock()
+}
+
+// SetMachineServerURL sets the server base URL cloud machines use (config.Config.MachineBaseURL:
+// TON618_PUBLIC_URL, else the machine listener as host.docker.internal). Machine turns get it
+// as TON618_API_URL and gateway base unless the target's Env sets TON618_API_URL. Machines are
+// untrusted, so they must never be handed the main listener.
+func (c *Coordinator) SetMachineServerURL(url string) {
+	c.cfgMu.Lock()
+	c.machineURL = strings.TrimRight(strings.TrimSpace(url), "/")
+	c.cfgMu.Unlock()
+}
+
+// machineServerBase is the base MachineServerURL falls back to: the machine listener when
+// configured, else the server URL (tests and servers without a machine listener).
+func (c *Coordinator) machineServerBase() string {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	if c.machineURL != "" {
+		return c.machineURL
+	}
+	return c.serverAPIURL
 }
 
 // SetGatewayRelay configures the Magpie relay URL resolver used when running Magpie models
@@ -749,7 +771,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 			if tgtCfg.MachineID != "" {
-				serverBase = MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg)
+				serverBase = MachineServerURL(c.machineServerBase(), tgtCfg)
 			}
 			routeInfo.Meta.BaseURL = MachineGatewayURL(serverBase, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 			routeInfo.Meta.APIKey = tok
@@ -782,11 +804,23 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.cfgMu.RUnlock()
 
 	effectiveAPIURL := strings.TrimSpace(extraEnv["TON618_API_URL"])
-	if effectiveAPIURL == "" {
+	switch {
+	case effectiveAPIURL != "":
+	case tgtCfg.MachineID != "":
+		effectiveAPIURL = MachineServerURL(c.machineServerBase(), tgtCfg)
+	default:
 		effectiveAPIURL = ResolveWorkspaceAPIURL(apiBase, tgtCfg.Kind)
 	}
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
+	}
+	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
+		// Containers are not the local owner (the server refuses tokenless callers that reach
+		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
+		// model route: the turn-token API allowlist, no gateway access.
+		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, "", 8*time.Hour); err == nil && tok != "" {
+			res.token, res.tokens = tok, tokens
+		}
 	}
 	if res.token != "" {
 		// The `ton` CLI authenticates with the turn token (threads and read access only).
@@ -2084,8 +2118,9 @@ func (c *Coordinator) serverAPIURLSnapshot() string {
 }
 
 // MachineServerURL is the server base URL as reachable from inside a machine: the target's
-// TON618_API_URL (set by the machine controller per provider), else the server URL with
-// loopback rewritten to host.docker.internal (local docker machines).
+// TON618_API_URL (set by the machine controller per provider), else base with loopback
+// rewritten to host.docker.internal (local docker machines). Pass the machine listener's URL
+// (config.Config.MachineBaseURL, already rewritten) as base, never the main listener's.
 func MachineServerURL(serverAPIURL string, tgt protocol.ExecutionTarget) string {
 	if v := strings.TrimSpace(tgt.Env["TON618_API_URL"]); v != "" {
 		return strings.TrimRight(v, "/")

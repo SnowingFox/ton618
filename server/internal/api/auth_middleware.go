@@ -19,7 +19,9 @@ var publicAPIPaths = map[string]bool{
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
-//   - no token: the local owner on loopback in local auth mode, otherwise 401;
+//   - no token: the local owner for local callers in local auth mode (auth.Service.TrustedPeer:
+//     loopback peer with a localhost/loopback Host, or a trusted network; never on the machine
+//     listener), otherwise 401;
 //   - a bad, revoked or expired token: 401 (never downgraded to the local owner);
 //   - admin routes need Principal.IsAdmin; API keys need the scope of the route's group;
 //   - turn tokens (`ton` CLI inside a machine) may read and drive threads of their workspace;
@@ -46,6 +48,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				return
 			}
 		}
+		p = untrustedListenerPrincipal(r, p)
 		if p.Kind == auth.PrincipalAnonymous {
 			s.auditDenied(r, p, "no credentials")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>")

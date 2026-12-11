@@ -80,7 +80,22 @@ func (h *Hub) getActions() ClientActions {
 	return a
 }
 
-// Mount attaches `/ws/threads/{id}` and `/ws/events` onto a chi.Router.
+type viewOnlyKey struct{}
+
+// WithViewOnly marks a `/ws/threads` upgrade as read-only: the connection receives events but
+// thread commands (cancel, steer, approvals, answers, plan decisions) are refused. The API's
+// WebSocket auth sets it for API keys without the threads scope.
+func WithViewOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, viewOnlyKey{}, true)
+}
+
+func isViewOnly(ctx context.Context) bool {
+	v, _ := ctx.Value(viewOnlyKey{}).(bool)
+	return v
+}
+
+// Mount attaches `/ws/threads/{id}` and `/ws/events` onto a chi.Router. The hub does no
+// authentication itself: mount it behind the caller's auth middleware (api.Server does).
 func (h *Hub) Mount(r chi.Router) {
 	r.HandleFunc("/ws/threads/{id}", h.HandleThreadWS)
 	r.HandleFunc("/ws/events", h.HandleWorkspaceWS)
@@ -192,6 +207,7 @@ func (h *Hub) HandleThreadWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := newWSClient(conn)
+	client.viewOnly = isViewOnly(r.Context())
 	defer client.close()
 
 	go client.writePump()
@@ -353,6 +369,10 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 	if threadID == "" {
 		threadID = client.getThreadID()
 	}
+	if client.viewOnly && msg.Type != "ping" && msg.Type != "subscribe" {
+		_ = client.sendJSON(protocol.WSServerMessage{Type: "error", Code: "forbidden", Message: "this connection is read-only (the API key lacks the threads scope)"})
+		return
+	}
 
 	switch msg.Type {
 	case "ping":
@@ -481,6 +501,8 @@ type wsClient struct {
 	send   chan []byte
 	done   chan struct{}
 	closed sync.Once
+
+	viewOnly bool // set before the pumps start; see WithViewOnly
 
 	mu        sync.Mutex
 	threadID  string
