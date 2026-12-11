@@ -105,6 +105,16 @@ export {
   type EditToolViewProps,
 } from "./edit-tool-view"
 export {
+  DiffCodeLine,
+  computeInlineChangeRange,
+  computeInlineHighlights,
+  detectLanguageFromPath,
+  fileAccentClass,
+  mergeTokensWithEmphasis,
+  useHighlightedDiffLines,
+  type StyledDiffSegment,
+} from "./diff-syntax"
+export {
   ApprovalStack,
   type ApprovalStackItem,
   type ApprovalStackProps,

@@ -34,6 +34,16 @@ func (m *MagpieSource) ID() string {
 	return "magpie"
 }
 
+// InvalidateCache implements CacheInvalidator. MagpieSource probes live on each
+// Discover call, so this is a no-op hook kept for source cache-invalidation symmetry.
+func (m *MagpieSource) InvalidateCache() {}
+
+// Refresh invalidates any cached state and performs a live probe against Magpie /v1/models.
+func (m *MagpieSource) Refresh(ctx context.Context, rt node.NodeRuntime, targetID string) (*DiscoveryResult, error) {
+	m.InvalidateCache()
+	return m.Discover(ctx, rt, targetID)
+}
+
 type magpieGatewayConfig struct {
 	Addr    string `json:"addr"`
 	Version string `json:"version"`
@@ -48,7 +58,7 @@ func (m *MagpieSource) Discover(ctx context.Context, rt node.NodeRuntime, target
 		nodeID = rt.Info().ID
 	}
 
-	baseURL := strings.TrimRight(m.URLOverride, "/")
+	baseURL := strings.TrimSuffix(strings.TrimRight(m.URLOverride, "/"), "/v1")
 	if baseURL == "" {
 		if raw, err := rt.ReadFile(ctx, magpieGatewayConfigPath); err == nil && len(raw) > 0 {
 			var gw magpieGatewayConfig
@@ -57,7 +67,7 @@ func (m *MagpieSource) Discover(ctx context.Context, rt node.NodeRuntime, target
 				if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 					addr = "http://" + addr
 				}
-				baseURL = strings.TrimRight(addr, "/")
+				baseURL = strings.TrimSuffix(strings.TrimRight(addr, "/"), "/v1")
 				if gw.Version != "" {
 					meta["gatewayVersion"] = gw.Version
 				}

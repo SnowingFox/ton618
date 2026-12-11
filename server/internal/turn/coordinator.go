@@ -139,9 +139,11 @@ type managedTurn struct {
 	res *turnResources
 	// gatewayErr stores structured admission errors captured from the model gateway mid-turn
 	// (e.g. 402 out_of_credits) so opaque CLI stderr still surfaces a friendly FundingNotice.
-	gwErrMu      sync.Mutex
-	gwErrCode    string
-	gwErrMessage string
+	gwErrMu           sync.Mutex
+	gwErrCode         string
+	gwErrMessage      string
+	isCloudMachine    bool
+	usedPlatformRelay bool
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID
@@ -840,7 +842,9 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	defer func() {
 		if r := recover(); r != nil {
-			c.failLaunch(l, "start_turn_failed", fmt.Errorf("start turn panicked: %v", r))
+			panicErr := fmt.Errorf("start turn panicked: %v", r)
+			code := classifyLaunchFailure(l.tgtCfg.MachineID != "", "start_turn_failed", panicErr)
+			c.failLaunch(l, code, panicErr)
 		}
 	}()
 	ctx := turnCtx
@@ -856,6 +860,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	c.mu.Lock()
 	l.m.res = res
+	l.m.isCloudMachine = tgtCfg.MachineID != ""
 	c.mu.Unlock()
 
 	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
@@ -895,7 +900,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 		built, err := rt.Target(tgtCfg)
 		if err != nil {
-			c.failLaunch(l, "start_turn_failed", fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err))
+			buildErr := fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+			c.failLaunch(l, classifyLaunchFailure(true, ErrorCodeMachineError, buildErr), buildErr)
 			return
 		}
 		execTarget = built
@@ -985,6 +991,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
+	usedPlatformRelay := false
 	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
@@ -1000,8 +1007,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			routeInfo.Meta.BaseURL = MachineGatewayURL(serverBase, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 			routeInfo.Meta.APIKey = tok
 			routeInfo.Meta.Headers = nil
+			usedPlatformRelay = true
 		}
 	}
+	c.mu.Lock()
+	l.m.usedPlatformRelay = usedPlatformRelay
+	c.mu.Unlock()
 	if routeInfo.Meta.Provider != "" {
 		l.norm.setProvider(routeInfo.Meta.Provider)
 	}
@@ -1128,6 +1139,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	harnessStart := time.Now()
 	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, harness.Callbacks{
 		OnEvent: func(ev protocol.StreamEvent) {
+			if ev.Type == "error" && (ev.Message != "" || ev.Code != "") {
+				classified := c.classifyErrorForTurn(context.Background(), thread, turnRecord.ID, turnReq, l.m, ev.Code, ev.Message)
+				ev.Code = classified.Code
+				ev.Message = classified.Message
+			}
 			_, _ = norm.Emit(context.Background(), ev)
 		},
 		OnSessionID: func(sessionID string) {
@@ -1151,7 +1167,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			c.failLaunch(l, "", nil)
 			return
 		}
-		c.failLaunch(l, "start_turn_failed", fmt.Errorf("start harness turn: %w", err))
+		startErr := fmt.Errorf("start harness turn: %w", err)
+		c.failLaunch(l, classifyLaunchFailure(tgtCfg.MachineID != "", "start_turn_failed", startErr), startErr)
 		return
 	}
 
@@ -1361,16 +1378,13 @@ func (c *Coordinator) finishTurn(
 	case outcome.ErrorMessage != "":
 		finalStatus, finalErr = "failed", outcome.ErrorMessage
 		m.normalizer.InterruptOpenTasks(ctx)
-		errCode := outcome.ErrorCode
-		if errCode == "" {
-			errCode = "turn_failed"
-		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, errCode, outcome.ErrorMessage, &durMS)
+		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
+		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, classified.Code, classified.Message, &durMS)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
 			TurnID:      turnRecord.ID,
-			Code:        errCode,
-			Message:     outcome.ErrorMessage,
+			Code:        classified.Code,
+			Message:     classified.Message,
 			CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusError)
@@ -2508,6 +2522,7 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 						RouteKind: rk,
 						Meta: harness.RouteMeta{
 							RouteID:         cfg.ID,
+							RouteLabel:      cfg.Name,
 							BaseURL:         cfg.BaseURL,
 							APIKey:          cfg.APIKey,
 							Provider:        cfg.Kind,

@@ -38,6 +38,7 @@ const (
 // RouteMeta carries resolved provider routing metadata for a turn (never mutated globally).
 type RouteMeta struct {
 	RouteID         string            `json:"routeId,omitempty"`
+	RouteLabel      string            `json:"routeLabel,omitempty"`
 	BaseURL         string            `json:"baseUrl,omitempty"`
 	APIKey          string            `json:"apiKey,omitempty"`
 	Provider        string            `json:"provider,omitempty"`

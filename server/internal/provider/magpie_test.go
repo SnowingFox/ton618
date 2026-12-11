@@ -268,3 +268,69 @@ func TestMagpieSourceAndAggregatorEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 persisted quotas, got res=%d saved=%d", len(res.Quotas), len(quotaStore.saved))
 	}
 }
+
+func TestDiscoverAllFilteredAndMagpieRefresh(t *testing.T) {
+	version := 1
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if version == 1 {
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"auto/model-v1","display_name":"Model V1","owned_by":"anthropic"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"auto/model-v1","display_name":"Model V1","owned_by":"anthropic"},{"id":"auto/model-v2","display_name":"Model V2","owned_by":"openai"}]}`))
+	}))
+	defer gw.Close()
+
+	home := t.TempDir()
+	magpieDir := filepath.Join(home, ".config", "magpie")
+	if err := os.MkdirAll(magpieDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(magpieDir, "quotas.json"), []byte(sampleMagpieQuotasJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := node.NewEmbeddedLocalNode("local-node", "default", "/tmp/ton618-ssh-test", filepath.Join(home, "wt"))
+	rt.SetHomeDirOverride(home)
+
+	magpieSrc := provider.NewMagpieSource(gw.URL + "/v1")
+	agg := provider.NewAggregator("default", nil, magpieSrc)
+
+	// 1. Live refresh picks up updated models from /v1/models (even when URLOverride has /v1 suffix).
+	res1, err := agg.RefreshSource(context.Background(), "magpie", rt, "local-target")
+	if err != nil || len(res1.Models) != 1 {
+		t.Fatalf("expected 1 model initially, err=%v res=%+v", err, res1)
+	}
+	version = 2
+	res2, err := magpieSrc.Refresh(context.Background(), rt, "local-target")
+	if err != nil || len(res2.Models) != 2 {
+		t.Fatalf("expected 2 models after refresh, err=%v res=%+v", err, res2)
+	}
+
+	// 2. Disabling codex keeps Magpie models & cursor/openrouter quotas while filtering out codex quota.
+	filtered := agg.DiscoverAllFiltered(context.Background(), rt, "local-target", map[string]bool{"codex": true})
+	if len(filtered.Models) != 2 {
+		t.Fatalf("expected 2 magpie models when only codex disabled, got %d", len(filtered.Models))
+	}
+	for _, q := range filtered.Quotas {
+		if q.Provider == "codex" {
+			t.Fatalf("expected codex quota filtered when codex disabled, got %+v", q)
+		}
+	}
+
+	// 3. Disabling magpie skips MagpieSource completely and marks provider disconnected.
+	disabledMagpie := agg.DiscoverAllFiltered(context.Background(), rt, "local-target", map[string]bool{"magpie": true})
+	if len(disabledMagpie.Models) != 0 || len(disabledMagpie.Quotas) != 0 {
+		t.Fatalf("expected 0 models and 0 quotas when magpie disabled, got models=%d quotas=%d", len(disabledMagpie.Models), len(disabledMagpie.Quotas))
+	}
+	if len(disabledMagpie.Providers) != 1 || disabledMagpie.Providers[0].Available {
+		t.Fatalf("expected unavailable disconnected magpie provider, got %+v", disabledMagpie.Providers)
+	}
+	if disc, _ := disabledMagpie.Providers[0].Details["disconnected"].(bool); !disc {
+		t.Fatalf("expected details.disconnected=true, got %+v", disabledMagpie.Providers[0].Details)
+	}
+}

@@ -22,6 +22,7 @@ import {
   isAsyncAgentLaunchCall,
   normalizeToolInput,
   findFinalTextIndex,
+  getSubagentWaveBoundaryMs,
   partitionTurnBlocks,
   resolveTaskBlocks,
   splitTurnIntoSegments,
@@ -1287,4 +1288,308 @@ describe("resolveTaskBlocks across resumed turns", () => {
     expect(hasActiveSubagentDescendant("task-l1", part.subagentChildren, true)).toBe(false);
   });
 });
+
+describe("chronological subagent placement in TurnSegment.chunks", () => {
+  const thinking = (
+    id: string,
+    seq: number,
+    extra: Partial<Extract<ChatBlock, { kind: "thinking" }>> = {},
+  ): ChatBlock => ({
+    kind: "thinking",
+    id,
+    turnId: "t1",
+    seq,
+    content: "thinking",
+    ...extra,
+  });
+
+  const text = (
+    id: string,
+    seq: number,
+    content: string,
+    extra: Partial<Extract<ChatBlock, { kind: "text" }>> = {},
+  ): ChatBlock => ({
+    kind: "text",
+    id,
+    turnId: "t1",
+    seq,
+    content,
+    ...extra,
+  });
+
+  test("places post-subagent work in a new work chunk below the subagent wave with separate durations and line stats", () => {
+    const turnStart = Date.parse("2026-12-10T10:00:00.000Z");
+    const turnEnd = Date.parse("2026-12-10T10:17:00.000Z");
+    const blocks: ChatBlock[] = [
+      thinking("th-1", 1, { createdAt: "2026-12-10T10:00:02.000Z", updatedAt: "2026-12-10T10:00:04.000Z" }),
+      toolCall("e1", "Edit", "edit", {
+        seq: 2,
+        startedAt: "2026-12-10T10:00:05.000Z",
+        completedAt: "2026-12-10T10:00:08.000Z",
+        input: { file_path: "/a.ts", old_string: "a", new_string: "a\nb\nc" },
+      }),
+      toolCall("ws5", "Agent", "subagent", {
+        seq: 3,
+        startedAt: "2026-12-10T10:00:15.000Z",
+      }),
+      taskBlock(
+        "ws5",
+        {
+          callId: "ws5",
+          title: "WS-5",
+          status: "completed",
+          startedAt: "2026-12-10T10:00:15.000Z",
+          completedAt: "2026-12-10T10:05:00.000Z",
+        },
+        4,
+      ),
+      thinking("th-2", 5, { createdAt: "2026-12-10T10:05:10.000Z", updatedAt: "2026-12-10T10:05:15.000Z" }),
+      toolCall("e2", "Edit", "edit", {
+        seq: 6,
+        startedAt: "2026-12-10T10:05:20.000Z",
+        completedAt: "2026-12-10T10:05:25.000Z",
+        input: { file_path: "/b.ts", old_string: "x\ny", new_string: "z" },
+      }),
+      thinking("th-3", 7, { streaming: true, createdAt: "2026-12-10T10:16:50.000Z" }),
+    ];
+
+    const part = partitionTurnBlocks(blocks);
+    // Live turn (no turnEnd)
+    const liveSeg = splitTurnIntoSegments(part, turnStart)[0]!;
+    expect(liveSeg.chunks.map((c) => c.kind)).toEqual(["work", "subagents", "work"]);
+    expect(liveSeg.workBlocks.map((b) => b.id)).toEqual(["th-1", "tool-e1", "th-2", "tool-e2", "th-3"]);
+    expect(liveSeg.subagentTasks.map((t) => t.task.taskId)).toEqual(["ws5"]);
+
+    const preWork = liveSeg.chunks[0]!;
+    const subWave = liveSeg.chunks[1]!;
+    const postWork = liveSeg.chunks[2]!;
+    expect(preWork.kind === "work" && preWork.blocks.map((b) => b.id)).toEqual(["th-1", "tool-e1"]);
+    expect(preWork.kind === "work" && preWork.durationMs).toBe(15_000);
+    expect(subWave.kind === "subagents" && subWave.tasks.map((t) => t.task.taskId)).toEqual(["ws5"]);
+    expect(postWork.kind === "work" && postWork.blocks.map((b) => b.id)).toEqual(["th-2", "tool-e2", "th-3"]);
+    // Starts cleanly at WS-5 completion so the live timer never jumps backwards
+    expect(postWork.kind === "work" && postWork.startedAtMs).toBe(Date.parse("2026-12-10T10:05:00.000Z"));
+    expect(postWork.kind === "work" && postWork.endedAtMs).toBeUndefined();
+    expect(postWork.kind === "work" && postWork.durationMs).toBeUndefined();
+
+    // Per-chunk line stats do not double-count across chunks
+    expect(preWork.kind === "work" && computeTurnLineStats(preWork.blocks)).toEqual({ additions: 3, deletions: 1 });
+    expect(postWork.kind === "work" && computeTurnLineStats(postWork.blocks)).toEqual({ additions: 1, deletions: 2 });
+
+    // Ended turn settles the trailing work chunk's duration
+    const endedSeg = splitTurnIntoSegments(part, turnStart, turnEnd)[0]!;
+    const endedPost = endedSeg.chunks[2]!;
+    expect(endedPost.kind === "work" && endedPost.durationMs).toBe(12 * 60_000);
+  });
+
+  test("keeps parallel subagents in one wave even when separated by brief thinking or narration", () => {
+    const blocks: ChatBlock[] = [
+      thinking("th-0", 1),
+      toolCall("r1", "Read", "read", { seq: 2 }),
+      toolCall("a1", "Agent", "subagent", { seq: 3 }),
+      taskBlock("a1", { callId: "a1", title: "WS-1", status: "running" }, 4),
+      thinking("th-mid", 5),
+      text("narration", 6, "Spawning WS-2 now."),
+      toolCall("a2", "Agent", "subagent", { seq: 7 }),
+      taskBlock("a2", { callId: "a2", title: "WS-2", status: "running" }, 8),
+      toolCall("a3", "Agent", "subagent", { seq: 9 }),
+      taskBlock("a3", { callId: "a3", title: "WS-3", status: "running" }, 10),
+    ];
+
+    const seg = splitTurnIntoSegments(partitionTurnBlocks(blocks))[0]!;
+    expect(seg.chunks.map((c) => c.kind)).toEqual(["work", "subagents"]);
+    expect(seg.chunks[0]?.kind === "work" && seg.chunks[0].blocks.map((b) => b.id)).toEqual([
+      "th-0",
+      "tool-r1",
+      "th-mid",
+      "narration",
+    ]);
+    expect(
+      seg.chunks[1]?.kind === "subagents" && seg.chunks[1].tasks.map((t) => t.task.title),
+    ).toEqual(["WS-1", "WS-2", "WS-3"]);
+    // Short narration emitted before later subagents stays inside work, never lifted as a final answer
+    expect(seg.finalTextBlock).toBeNull();
+  });
+
+  test("short text before a subagent stays in work while text after the subagent becomes finalTextBlock", () => {
+    const preOnly: ChatBlock[] = [
+      text("pre", 1, "Launching WS-1."),
+      taskBlock("a1", { title: "WS-1", status: "running" }, 2),
+    ];
+    const segPre = splitTurnIntoSegments(partitionTurnBlocks(preOnly))[0]!;
+    expect(segPre.finalTextBlock).toBeNull();
+    expect(segPre.chunks.map((c) => c.kind)).toEqual(["work", "subagents"]);
+
+    const withPost: ChatBlock[] = [
+      ...preOnly,
+      text("post", 3, "Kicked off WS-1 in the background."),
+    ];
+    const segPost = splitTurnIntoSegments(partitionTurnBlocks(withPost))[0]!;
+    expect(segPost.finalTextBlock?.id).toBe("post");
+    expect(segPost.chunks.map((c) => c.kind)).toEqual(["work", "subagents"]);
+  });
+
+  test("folds inter-wave filler before the subagents chunk even when no earlier work chunk existed", () => {
+    const blocks: ChatBlock[] = [
+      taskBlock("a1", { title: "WS-1" }, 1),
+      thinking("th-mid", 2),
+      taskBlock("a2", { title: "WS-2" }, 3),
+    ];
+
+    const seg = splitTurnIntoSegments(partitionTurnBlocks(blocks))[0]!;
+    expect(seg.chunks.map((c) => c.kind)).toEqual(["work", "subagents"]);
+    expect(seg.chunks[0]?.kind === "work" && seg.chunks[0].blocks.map((b) => b.id)).toEqual(["th-mid"]);
+    expect(
+      seg.chunks[1]?.kind === "subagents" && seg.chunks[1].tasks.map((t) => t.task.title),
+    ).toEqual(["WS-1", "WS-2"]);
+  });
+
+  test("substantive main-agent work splits two subagent waves cleanly", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("r1", "Read", "read", { seq: 1 }),
+      taskBlock("a1", { title: "WS-1", status: "completed" }, 2),
+      taskBlock("a2", { title: "WS-2", status: "completed" }, 3),
+      thinking("th-between", 4),
+      toolCall("e1", "Edit", "edit", { seq: 5 }),
+      taskBlock("a3", { title: "WS-3", status: "running" }, 6),
+      toolCall("b1", "Bash", "shell", { seq: 7 }),
+      text("final", 8, "All done."),
+    ];
+
+    const seg = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:10:00.000Z"),
+    )[0]!;
+
+    expect(seg.chunks.map((c) => c.kind)).toEqual([
+      "work",
+      "subagents",
+      "work",
+      "subagents",
+      "work",
+    ]);
+    expect(seg.chunks[0]?.kind === "work" && seg.chunks[0].blocks.map((b) => b.id)).toEqual(["tool-r1"]);
+    expect(
+      seg.chunks[1]?.kind === "subagents" && seg.chunks[1].tasks.map((t) => t.task.title),
+    ).toEqual(["WS-1", "WS-2"]);
+    expect(seg.chunks[2]?.kind === "work" && seg.chunks[2].blocks.map((b) => b.id)).toEqual([
+      "th-between",
+      "tool-e1",
+    ]);
+    expect(
+      seg.chunks[3]?.kind === "subagents" && seg.chunks[3].tasks.map((t) => t.task.title),
+    ).toEqual(["WS-3"]);
+    expect(seg.chunks[4]?.kind === "work" && seg.chunks[4].blocks.map((b) => b.id)).toEqual(["tool-b1"]);
+    expect(seg.finalTextBlock?.id).toBe("final");
+  });
+
+  test("trailing thinking after a subagent starts a new post-subagent work chunk", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("r1", "Read", "read", { seq: 1 }),
+      taskBlock("ws5", { title: "WS-5", status: "completed" }, 2),
+      thinking("th-after", 3, { streaming: true }),
+    ];
+
+    const seg = splitTurnIntoSegments(partitionTurnBlocks(blocks))[0]!;
+    expect(seg.chunks.map((c) => c.kind)).toEqual(["work", "subagents", "work"]);
+    expect(seg.chunks[2]?.kind === "work" && seg.chunks[2].blocks.map((b) => b.id)).toEqual([
+      "th-after",
+    ]);
+  });
+
+  test("subagent-only segment emits a single subagents chunk", () => {
+    const blocks: ChatBlock[] = [
+      taskBlock("a1", { title: "WS-1", status: "running" }, 1),
+      taskBlock("a2", { title: "WS-2", status: "running" }, 2),
+    ];
+
+    const seg = splitTurnIntoSegments(partitionTurnBlocks(blocks))[0]!;
+    expect(seg.chunks.map((c) => c.kind)).toEqual(["subagents"]);
+    expect(
+      seg.chunks[0]?.kind === "subagents" && seg.chunks[0].tasks.map((t) => t.task.title),
+    ).toEqual(["WS-1", "WS-2"]);
+  });
+
+  test("preserves chronological chunks on both sides of a mid-turn steer", () => {
+    const blocks: ChatBlock[] = [
+      toolCall("r1", "Read", "read", { seq: 1, startedAt: "2026-12-10T10:00:01.000Z" }),
+      taskBlock("a1", { title: "WS-1", status: "completed", startedAt: "2026-12-10T10:00:10.000Z", completedAt: "2026-12-10T10:01:00.000Z" }, 2),
+      toolCall("e1", "Edit", "edit", { seq: 3, startedAt: "2026-12-10T10:01:05.000Z" }),
+      {
+        kind: "steer",
+        id: "steer-1",
+        turnId: "t1",
+        seq: 4,
+        steerId: "s1",
+        text: "Also check tests",
+        createdAt: "2026-12-10T10:02:00.000Z",
+      },
+      toolCall("r2", "Read", "read", { seq: 5, startedAt: "2026-12-10T10:02:05.000Z" }),
+      taskBlock("a2", { title: "WS-2", status: "completed", startedAt: "2026-12-10T10:02:15.000Z", completedAt: "2026-12-10T10:03:00.000Z" }, 6),
+      toolCall("e2", "Edit", "edit", { seq: 7, startedAt: "2026-12-10T10:03:10.000Z" }),
+      text("done", 8, "Finished."),
+    ];
+
+    const segments = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:04:00.000Z"),
+    );
+
+    expect(segments).toHaveLength(2);
+    expect(segments[0]!.chunks.map((c) => c.kind)).toEqual(["work", "subagents", "work"]);
+    expect(segments[0]!.chunks[0]?.kind === "work" && segments[0]!.chunks[0].durationMs).toBe(10_000);
+    expect(segments[0]!.chunks[2]?.kind === "work" && segments[0]!.chunks[2].durationMs).toBe(60_000);
+
+    expect(segments[1]!.chunks.map((c) => c.kind)).toEqual(["work", "subagents", "work"]);
+    expect(segments[1]!.chunks[0]?.kind === "work" && segments[1]!.chunks[0].durationMs).toBe(15_000);
+    expect(segments[1]!.chunks[2]?.kind === "work" && segments[1]!.chunks[2].durationMs).toBe(60_000);
+    expect(segments[1]!.finalTextBlock?.id).toBe("done");
+  });
+
+  test("async post-subagent work that starts before subagent completion keeps its own start time", () => {
+    const blocks: ChatBlock[] = [
+      taskBlock(
+        "ws1",
+        {
+          title: "WS-1",
+          status: "completed",
+          startedAt: "2026-12-10T10:00:15.000Z",
+          completedAt: "2026-12-10T10:05:00.000Z",
+        },
+        1,
+      ),
+      toolCall("r1", "Read", "read", {
+        seq: 2,
+        startedAt: "2026-12-10T10:00:25.000Z",
+        completedAt: "2026-12-10T10:00:30.000Z",
+      }),
+    ];
+
+    const seg = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:06:00.000Z"),
+    )[0]!;
+    expect(seg.chunks[1]?.kind === "work" && seg.chunks[1].startedAtMs).toBe(
+      Date.parse("2026-12-10T10:00:25.000Z"),
+    );
+  });
+
+  test("getSubagentWaveBoundaryMs uses latest launch while running and latest completion once settled", () => {
+    const running = [
+      taskBlock("a", { status: "completed", startedAt: "2026-12-10T10:00:10.000Z", completedAt: "2026-12-10T10:01:00.000Z" }, 1),
+      taskBlock("b", { status: "running", startedAt: "2026-12-10T10:00:15.000Z" }, 2),
+    ];
+    expect(getSubagentWaveBoundaryMs(running)).toBe(Date.parse("2026-12-10T10:00:15.000Z"));
+
+    const settled = [
+      taskBlock("a", { status: "completed", startedAt: "2026-12-10T10:00:10.000Z", completedAt: "2026-12-10T10:01:00.000Z" }, 1),
+      taskBlock("b", { status: "completed", startedAt: "2026-12-10T10:00:15.000Z", completedAt: "2026-12-10T10:02:30.000Z" }, 2),
+    ];
+    expect(getSubagentWaveBoundaryMs(settled)).toBe(Date.parse("2026-12-10T10:02:30.000Z"));
+  });
+});
+
 

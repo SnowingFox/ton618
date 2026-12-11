@@ -172,12 +172,12 @@
   --token-btw: var(--token-skill);
 
   /* Diff colors */
-  --diff-add: oklch(55% 0.15 145);
-  --diff-del: oklch(55% 0.16 26);
-  --diff-add-wash: color-mix(in lab, var(--card) 94%, var(--diff-add));
-  --diff-del-wash: color-mix(in lab, var(--card) 94%, var(--diff-del));
-  --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 20%, transparent);
-  --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 20%, transparent);
+  --diff-add: oklch(53% 0.16 145);
+  --diff-del: oklch(54% 0.17 26);
+  --diff-add-wash: color-mix(in lab, var(--card) 89%, var(--diff-add));
+  --diff-del-wash: color-mix(in lab, var(--card) 90%, var(--diff-del));
+  --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 22%, transparent);
+  --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 22%, transparent);
 
   /* Charts: graphite ramp with restrained accents */
   --chart-1: oklch(28% 0.004 270);
@@ -269,10 +269,10 @@
   --token-plan: var(--token-skill);
   --token-btw: var(--token-skill);
 
-  --diff-add: oklch(67% 0.14 145);
-  --diff-del: oklch(66% 0.14 25);
-  --diff-add-wash: color-mix(in lab, var(--card) 90%, var(--diff-add));
-  --diff-del-wash: color-mix(in lab, var(--card) 90%, var(--diff-del));
+  --diff-add: oklch(69% 0.15 145);
+  --diff-del: oklch(67% 0.15 25);
+  --diff-add-wash: color-mix(in lab, var(--card) 84%, var(--diff-add));
+  --diff-del-wash: color-mix(in lab, var(--card) 85%, var(--diff-del));
   --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 30%, transparent);
   --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 30%, transparent);
 

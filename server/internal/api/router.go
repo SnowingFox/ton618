@@ -60,8 +60,11 @@ type Server struct {
 	workspaceID  string
 	userID       string
 
-	discoveryMu   sync.RWMutex
+	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
+
+	disconnectedMu        sync.RWMutex
+	disconnectedProviders map[string]bool
 
 	ctxCacheMu sync.RWMutex
 	ctxCache   map[string]contextCacheEntry
@@ -167,10 +170,11 @@ func NewServer(deps Dependencies) *Server {
 		browserHost:  deps.BrowserHost,
 		reloadFn:     deps.ReloadFn,
 		healthMetaFn: deps.HealthMetaFn,
-		workspaceID:    db.DefaultWorkspaceID,
-		userID:         db.DefaultUserID,
-		discoveryCache: make(map[string]cachedDiscoveryEntry),
-		ctxCache:       make(map[string]contextCacheEntry),
+		workspaceID:           db.DefaultWorkspaceID,
+		userID:                db.DefaultUserID,
+		discoveryCache:        make(map[string]cachedDiscoveryEntry),
+		disconnectedProviders: make(map[string]bool),
+		ctxCache:              make(map[string]contextCacheEntry),
 		prCache:      make(map[string]prCacheEntry),
 		connectors:   deps.Connectors,
 		auth:         deps.Auth,
@@ -247,15 +251,25 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
+	if userID == "" && s.cfg.AuthMode != "jwt" {
+		userID = s.userID
+	}
+
+	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
+	if isDiscoveredRouteID(routeID) && disabled[provider.NormalizeProviderKey(routeID)] {
+		return turn.RouteInfo{}
+	}
 
 	// 1. Check cached or fresh discovery for Magpie / official / BYOK routes.
 	disc := s.getOrDiscoverForCaller(ctx, workspaceID, userID, "", "", false)
 	if disc != nil {
 		var magpieBaseURL string
-		for _, p := range disc.Providers {
-			if p.ID == "magpie" && p.BaseURL != "" {
-				magpieBaseURL = p.BaseURL
-				break
+		if !disabled["magpie"] {
+			for _, p := range disc.Providers {
+				if p.ID == "magpie" && p.Available && p.BaseURL != "" {
+					magpieBaseURL = p.BaseURL
+					break
+				}
 			}
 		}
 
@@ -280,12 +294,14 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 					return turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: meta}
 				}
 				if m.RouteKind == protocol.RouteKindBYOK {
-					if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.WorkspaceID == workspaceID &&
-						(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
-						meta.BaseURL = cfg.BaseURL
-						meta.APIKey = cfg.APIKey
-						meta.WireAPI = cfg.WireAPI
-						meta.Headers = cfg.Headers
+					if s.db != nil {
+						if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
+							(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
+							meta.BaseURL = cfg.BaseURL
+							meta.APIKey = cfg.APIKey
+							meta.WireAPI = cfg.WireAPI
+							meta.Headers = cfg.Headers
+						}
 					}
 					return turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: meta}
 				}
@@ -293,7 +309,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 			}
 		}
 
-		if routeID == "magpie" && magpieBaseURL != "" {
+		if routeID == "magpie" && !disabled["magpie"] && magpieBaseURL != "" {
 			return turn.RouteInfo{
 				RouteKind: protocol.RouteKindMagpie,
 				Meta: harness.RouteMeta{
@@ -317,8 +333,8 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	}
 
 	// 2. Check persisted BYOK provider_configs directly (strictly scoped to workspace & owner).
-	if routeID != "" {
-		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled && cfg.WorkspaceID == workspaceID &&
+	if routeID != "" && s.db != nil {
+		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
 			(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
 			rk := cfg.RouteKind
 			if rk == "" {
@@ -436,6 +452,9 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/providers/{id}", s.handleDeleteProvider)
 		api.Post("/providers/probe", s.handleProbeProvider)
 		api.Post("/providers/discover", s.handleDiscoverProviders)
+		api.Post("/providers/{id}/refresh", s.handleRefreshProvider)
+		api.Post("/providers/{id}/disconnect", s.handleDisconnectProvider)
+		api.Post("/providers/{id}/reconnect", s.handleReconnectProvider)
 
 		// Models, Quotas & Usage Analytics
 		api.Get("/models", s.handleListModels)
@@ -700,6 +719,9 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
+	if userID == "" && s.cfg.AuthMode != "jwt" {
+		userID = s.userID
+	}
 	cacheKey := workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
 	if !force {
 		s.discoveryMu.RLock()
@@ -713,6 +735,10 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	if s.aggregator == nil {
 		return nil
 	}
+	if force {
+		s.aggregator.InvalidateCaches()
+	}
+	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
 	// Resolve an eligible node for (workspaceID, userID):
 	//   - In jwt multi-tenant mode, only probe the caller's own online personal desktop node
 	//     (never another user's node or an unrelated embedded node).
@@ -741,7 +767,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	// Discover from the eligible node (if any), plus workspace/personal BYOK & Official sources.
 	var disc *provider.AggregatedDiscovery
 	if ok && rt != nil {
-		disc = s.aggregator.DiscoverAll(ctx, rt, targetID)
+		disc = s.aggregator.DiscoverAllFiltered(ctx, rt, targetID, disabled)
 	} else {
 		disc = &provider.AggregatedDiscovery{
 			Providers: []protocol.DiscoveredProvider{},
@@ -761,8 +787,15 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		filteredModels := make([]protocol.ModelCatalogEntry, 0, len(disc.Models))
 		seenBYOK := make(map[string]bool)
 		for _, m := range disc.Models {
+			if m.RouteKind == protocol.RouteKindMagpie && disabled["magpie"] {
+				continue
+			}
+			if strings.HasPrefix(m.RouteID, "subscription:") && disabled[provider.NormalizeProviderKey(m.RouteID)] {
+				continue
+			}
 			if m.RouteKind == protocol.RouteKindBYOK {
-				if _, ok := allowed[m.RouteID]; !ok {
+				cfg, ok := allowed[m.RouteID]
+				if !ok || !cfg.Enabled || cfg.Discovered {
 					continue
 				}
 				seenBYOK[m.RouteID] = true
@@ -771,7 +804,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		}
 		// Append enabled workspace/personal BYOK models that Aggregator didn't include (multi-tenant workspace).
 		for _, cfg := range allowed {
-			if !cfg.Enabled || seenBYOK[cfg.ID] {
+			if !cfg.Enabled || cfg.Discovered || seenBYOK[cfg.ID] {
 				continue
 			}
 			for _, mid := range cfg.Models {

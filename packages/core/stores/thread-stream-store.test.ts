@@ -1055,4 +1055,81 @@ describe("optimistic turns & merged steers", () => {
     assert.equal(st.turnsById["turn-live-1"]?.status, "running");
     assert.equal(st.turnsById["turn-live-1"]?.completedAt, undefined);
   });
+
+  it("applies batched WS events atomically and preserves unchanged turn/block references on re-hydrate", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr-batch-stable";
+    store.applyEventsBatch(tid, [
+      {
+        seq: 1,
+        ts: "2026-12-11T10:00:00Z",
+        event: {
+          type: "turn_started",
+          turnId: "turn-1",
+          userMessage: "hi",
+          harness: "claude-code",
+        },
+      },
+      {
+        seq: 2,
+        ts: "2026-12-11T10:00:01Z",
+        event: {
+          type: "text_delta",
+          turnId: "turn-1",
+          blockId: "txt-1",
+          delta: "Hello ",
+        },
+      },
+      {
+        seq: 3,
+        ts: "2026-12-11T10:00:02Z",
+        event: {
+          type: "text_delta",
+          turnId: "turn-1",
+          blockId: "txt-1",
+          delta: "world",
+        },
+      },
+      {
+        seq: 4,
+        ts: "2026-12-11T10:00:03Z",
+        event: {
+          type: "turn_completed",
+          turnId: "turn-1",
+        },
+      },
+    ]);
+
+    const before = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(before.lastAppliedSeq, 4);
+    const turnRef = before.turnsById["turn-1"]!;
+    const blockRef = before.blocksById["txt-1"]!;
+    assert.equal(blockRef.kind === "text" ? blockRef.content : "", "Hello world");
+
+    // Re-hydrating with the same settled turn/block plus a new seq keeps existing object identities.
+    store.hydrate(tid, {
+      thread: {
+        id: tid,
+        workspaceId: "default",
+        targetId: "local-target",
+        cwd: "/tmp/repo",
+        title: "Stable",
+        harness: "claude-code",
+        modelKey: "claude-opus-5-5",
+        routeId: "default",
+        effort: "high",
+        status: "idle",
+        lastActivityAt: "2026-12-11T10:00:03Z",
+        createdAt: "2026-12-11T10:00:00Z",
+        updatedAt: "2026-12-11T10:00:03Z",
+      },
+      turns: [{ ...turnRef }],
+      blocks: [{ ...blockRef }],
+      latestSeq: 5,
+      liveActive: false,
+    });
+    const after = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(after.turnsById["turn-1"], turnRef);
+    assert.equal(after.blocksById["txt-1"], blockRef);
+  });
 });

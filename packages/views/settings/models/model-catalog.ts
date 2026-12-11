@@ -1,6 +1,7 @@
 import type {
   ModelCatalogEntry,
   ModelRouteKind,
+  ProviderConfig,
   QuotaStatus,
   QuotaWindow,
 } from "@ton618/core";
@@ -160,6 +161,7 @@ export interface SubscriptionView {
   label: string;
   logo: string;
   authState: QuotaStatus["authState"] | "missing";
+  disconnected?: boolean;
   planTier?: string;
   accountLabel?: string;
   balance?: string;
@@ -173,9 +175,36 @@ const SUBSCRIPTION_ALIASES: Record<string, string> = {
   "claude-code": "claude",
   anthropic: "claude",
   codex: "codex",
+  "codex-cli": "codex",
   openai: "codex",
   chatgpt: "codex",
+  magpie: "magpie",
+  "magpie-gateway": "magpie",
+  opencode: "opencode",
+  "open-code": "opencode",
 };
+
+export function normalizeDiscoveredProviderKey(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^subscription:/, "")
+    .replace(/^discovered:/, "");
+  return SUBSCRIPTION_ALIASES[cleaned] ?? cleaned;
+}
+
+export function extractDisconnectedProviderKeys(
+  providers: readonly ProviderConfig[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const prov of providers) {
+    if (prov.discovered && !prov.enabled) {
+      const key = normalizeDiscoveredProviderKey(prov.kind || prov.id);
+      if (key) out.add(key);
+    }
+  }
+  return out;
+}
 
 const SUBSCRIPTION_META: Record<string, { label: string; logo: string }> = {
   claude: { label: "Claude", logo: "claude" },
@@ -198,11 +227,15 @@ const AUTH_RANK: Record<string, number> = {
 
 export function mergeSubscriptions(
   quotas: readonly QuotaStatus[],
+  disconnectedKeys?: ReadonlySet<string>,
 ): SubscriptionView[] {
   const byKey = new Map<string, SubscriptionView>();
   for (const quota of quotas) {
     const raw = quota.provider.toLowerCase();
     const key = SUBSCRIPTION_ALIASES[raw] ?? raw;
+    if (disconnectedKeys?.has(key)) {
+      continue;
+    }
     const meta = SUBSCRIPTION_META[key] ?? {
       label: providerLabel(key),
       logo: key,
@@ -240,6 +273,28 @@ export function mergeSubscriptions(
     byKey.set(key, view);
   }
 
+  // Ensure explicitly disconnected subscriptions remain visible so users can reconnect in one click.
+  if (disconnectedKeys) {
+    for (const key of disconnectedKeys) {
+      if (key === "magpie" || key === "official") continue;
+      if (!byKey.has(key)) {
+        const meta = SUBSCRIPTION_META[key] ?? {
+          label: providerLabel(key),
+          logo: key,
+        };
+        byKey.set(key, {
+          key,
+          label: meta.label,
+          logo: meta.logo,
+          authState: "missing",
+          disconnected: true,
+          windows: [],
+          sources: [],
+        });
+      }
+    }
+  }
+
   for (const key of ["claude", "codex"]) {
     if (!byKey.has(key)) {
       const meta = SUBSCRIPTION_META[key]!;
@@ -248,13 +303,14 @@ export function mergeSubscriptions(
         label: meta.label,
         logo: meta.logo,
         authState: "missing",
+        disconnected: Boolean(disconnectedKeys?.has(key)),
         windows: [],
         sources: [],
       });
     }
   }
 
-  const order = ["claude", "codex"];
+  const order = ["claude", "codex", "opencode"];
   return [...byKey.values()].sort((a, b) => {
     const ia = order.indexOf(a.key);
     const ib = order.indexOf(b.key);
@@ -266,6 +322,9 @@ export function mergeSubscriptions(
 }
 
 export function describeSubscription(view: SubscriptionView): string {
+  if (view.disconnected) {
+    return "Disconnected";
+  }
   const parts: string[] = [];
   switch (view.authState) {
     case "subscription":

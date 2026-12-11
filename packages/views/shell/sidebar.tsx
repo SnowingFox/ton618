@@ -10,12 +10,12 @@ import {
   ChevronsUpDown,
   Cloud,
   CreditCard,
-  Folder,
   FolderGit2,
   FolderKanban,
   FolderTree,
   GitBranch,
   Lock,
+  MessageSquare,
   Monitor,
   MoreHorizontal,
   Moon,
@@ -43,6 +43,7 @@ import {
   useFleetSummary,
   useNodes,
   usePlatform,
+  usePrefetchThread,
   useProjectPRs,
   useProjects,
   useProviders,
@@ -165,6 +166,7 @@ function SidebarThreadRow({
   onPinToggle,
   onDelete,
 }: ThreadRowProps): React.JSX.Element {
+  const prefetchThread = usePrefetchThread();
   const statusMeta = getThreadStatusMeta(thread.status);
   const title = thread.title || "Untitled thread";
 
@@ -198,8 +200,14 @@ function SidebarThreadRow({
       <AppLink
         to={`/threads/${thread.id}`}
         onClick={onSelect}
+        onMouseEnter={() => {
+          if (!active) prefetchThread(thread.id);
+        }}
+        onFocus={() => {
+          if (!active) prefetchThread(thread.id);
+        }}
         title={title}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-caption outline-none"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-1.5 text-caption outline-none"
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
           <HarnessLogo harness={thread.harness} size={13} />
@@ -227,29 +235,27 @@ function SidebarThreadRow({
             </span>
           )}
         </span>
-        {isCloud && (
-          <span
-            data-slot="sidebar-thread-cloud"
-            title="Cloud machine"
-            aria-label="Cloud machine"
-            className="flex shrink-0 items-center justify-center text-muted-foreground-2"
-          >
-            <Cloud className="size-3" />
-          </span>
-        )}
       </AppLink>
 
-      <div className="relative flex h-full w-[52px] shrink-0 items-center justify-end">
-        {/* At rest: status glyph + relative time */}
+      <div className="relative flex h-full shrink-0 items-center justify-end">
+        {/* At rest: optional cloud icon + status glyph + relative time (compact, no awkward gap) */}
         <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/thread-row:opacity-0 group-has-[:focus-visible]/thread-row:opacity-0">
+          {isCloud && (
+            <span
+              data-slot="sidebar-thread-cloud"
+              title="Cloud machine"
+              aria-label="Cloud machine"
+              className="flex shrink-0 items-center justify-center text-muted-foreground-2"
+            >
+              <Cloud className="size-3" />
+            </span>
+          )}
           {statusGlyph}
-          {formatRelativeTime(thread.lastActivityAt)}
+          <span>{formatRelativeTime(thread.lastActivityAt)}</span>
         </span>
 
-        {/* Hover / keyboard focus only: actions overlap the time in the same slot.
-            Mouse focus left on the active row's link must not pin them visible,
-            so this keys off :focus-visible instead of focus-within. */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100">
+        {/* Hover / keyboard focus only: actions overlap the right metadata cleanly */}
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-md pl-2 opacity-0 transition-opacity duration-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100">
           <button
             type="button"
             onClick={(e) => {
@@ -366,7 +372,6 @@ function SidebarBranchSection({
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const name = branch.branch ?? "";
-  const BranchIcon = branch.inWorktree ? FolderTree : GitBranch;
   const hasActive = branch.threads.some(
     (t) => activePathname === `/threads/${t.id}`,
   );
@@ -381,7 +386,7 @@ function SidebarBranchSection({
 
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
-      <div className="group/branch-header relative flex h-[22px] min-w-0 items-center rounded-md pr-1 pl-3 transition-colors hover:bg-row-hover">
+      <div className="group/branch-header relative flex h-6 min-w-0 items-center rounded-md pr-1 pl-2.5 transition-colors hover:bg-row-hover">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -394,33 +399,30 @@ function SidebarBranchSection({
           }
           className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
         >
-          <BranchIcon
-            aria-label={branch.inWorktree ? "worktree" : "branch"}
-            className="size-3 shrink-0 text-muted-foreground-3"
+          <GitBranch
+            aria-label={branch.inWorktree ? "worktree branch" : "branch"}
+            className="size-3 shrink-0 text-muted-foreground-3 transition-colors group-hover/branch-header:text-muted-foreground-2"
           />
           <span
             className={cn(
-              "min-w-0 flex-1 truncate font-mono text-[11px]",
+              "min-w-0 flex-1 truncate font-mono text-[11.5px]",
               hasActive && collapsed
-                ? "text-foreground/85"
-                : "text-muted-foreground-2",
+                ? "font-medium text-foreground/85"
+                : "text-muted-foreground-2 group-hover/branch-header:text-foreground/85",
             )}
           >
             {name}
           </span>
-          <span className="flex h-4 shrink-0 items-center justify-end gap-0.5 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0">
-            <span
-              className={cn(
-                "text-micro text-muted-foreground-3 tabular-nums",
-                !collapsed && "opacity-0",
-              )}
-            >
-              {branch.threads.length}
-            </span>
+          <span className="flex h-4 shrink-0 items-center justify-end gap-1 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0">
+            {collapsed && (
+              <span className="text-micro text-muted-foreground-3 tabular-nums">
+                {branch.threads.length}
+              </span>
+            )}
             <ChevronRight
               aria-hidden="true"
               className={cn(
-                "size-3 text-muted-foreground-3 transition-transform duration-150",
+                "size-3 text-muted-foreground-3/80 transition-transform duration-150",
                 !collapsed && "rotate-90",
               )}
             />
@@ -475,7 +477,10 @@ function SidebarBranchSection({
         </div>
       </div>
       {!collapsed && (
-        <div id={panelId} className="flex flex-col gap-0.5 pl-2.5">
+        <div
+          id={panelId}
+          className="ml-[15px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5"
+        >
           {branch.threads.map((thread) => (
             <SidebarThreadRow
               key={thread.id}
@@ -583,30 +588,30 @@ function SidebarProjectGroupSection({
       aria-expanded={!collapsed}
       aria-controls={panelId}
       title={group.project ? undefined : group.label}
-      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-micro font-medium text-muted-foreground-2 transition-colors outline-none hover:text-foreground/85 focus-visible:text-foreground"
+      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[12px] font-medium text-muted-foreground-1 transition-colors outline-none group-hover/project-header:text-foreground focus-visible:text-foreground"
     >
       {group.isNoProject ? (
-        <Folder className="size-3.5 shrink-0 text-muted-foreground-2/85 transition-colors group-hover/project-header:text-muted-foreground-1" />
+        <MessageSquare className="size-3.5 shrink-0 text-muted-foreground-2 transition-colors group-hover/project-header:text-foreground/80" />
       ) : (
-        <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2/85 transition-colors group-hover/project-header:text-muted-foreground-1" />
+        <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2 transition-colors group-hover/project-header:text-foreground/80" />
       )}
-      <span className="truncate">{group.label}</span>
+      <span className="min-w-0 flex-1 truncate">{group.label}</span>
       {projectPinned && (
         <Pin className="size-2.5 shrink-0 text-muted-foreground-3" />
       )}
-      <span
-        aria-hidden="true"
-        className="ml-0.5 h-px min-w-2 flex-1 bg-border-1"
-      />
-      {collapsed && (
-        <span className="flex shrink-0 items-center gap-1 pl-0.5 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-0 group-hover/project-header:opacity-0">
-          {collapsedStatusGlyph}
-          <span>{group.threads.length}</span>
-          <span className="inline-flex size-4 items-center justify-center">
-            <ChevronRight className="size-3 text-muted-foreground-3" />
-          </span>
+      <span className="flex shrink-0 items-center gap-1 pl-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-0 group-hover/project-header:opacity-0 data-[menu-open=true]:opacity-0" data-menu-open={menuOpen ? "true" : undefined}>
+        {collapsed && collapsedStatusGlyph}
+        {collapsed && <span>{group.threads.length}</span>}
+        <span className="inline-flex size-4 items-center justify-center">
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "size-3 text-muted-foreground-3/80 transition-transform duration-150",
+              !collapsed && "rotate-90",
+            )}
+          />
         </span>
-      )}
+      </span>
     </button>
   );
 
@@ -616,7 +621,7 @@ function SidebarProjectGroupSection({
       data-project-key={group.key}
       className="flex flex-col gap-0.5"
     >
-      <div className="group/project-header relative flex h-6 items-center gap-1.5 pr-1 pl-2">
+      <div className="group/project-header relative flex h-7 items-center gap-1 rounded-md pr-1 pl-2 transition-colors hover:bg-row-hover">
         {group.project ? (
           <ProjectHoverCard
             project={group.project}
@@ -632,10 +637,10 @@ function SidebarProjectGroupSection({
           headerButton
         )}
 
-        {/* Hover / keyboard-focus actions overlaid cleanly on bg-chrome (kept while the menu is open) */}
+        {/* Hover / keyboard-focus actions overlaid cleanly on the right edge */}
         <div
           data-menu-open={menuOpen ? "true" : undefined}
-          className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 bg-chrome pl-1.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100 data-[menu-open=true]:opacity-100"
+          className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 pl-1 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100 data-[menu-open=true]:opacity-100"
         >
           {group.project && onMoveProject && (
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
@@ -718,21 +723,23 @@ function SidebarProjectGroupSection({
       </div>
 
       {!collapsed && (
-        <div id={panelId} className="flex flex-col gap-0.5">
+        <div id={panelId} className="flex flex-col gap-1.5 pb-1">
           {group.branches.map((branch) =>
             branch.branch === null ? (
-              // Plain-folder / branchless threads sit directly under the project.
-              branch.threads.map((thread) => (
-                <SidebarThreadRow
-                  key={thread.id}
-                  thread={thread}
-                  active={activePathname === `/threads/${thread.id}`}
-                  isCloud={cloudTargetIds.has(thread.targetId)}
-                  onSelect={onSelectThread}
-                  onPinToggle={onPinToggle}
-                  onDelete={onDelete}
-                />
-              ))
+              // Plain-folder / Conversations threads sit directly under the group.
+              <div key={branch.key} className="flex flex-col gap-0.5 pl-1">
+                {branch.threads.map((thread) => (
+                  <SidebarThreadRow
+                    key={thread.id}
+                    thread={thread}
+                    active={activePathname === `/threads/${thread.id}`}
+                    isCloud={cloudTargetIds.has(thread.targetId)}
+                    onSelect={onSelectThread}
+                    onPinToggle={onPinToggle}
+                    onDelete={onDelete}
+                  />
+                ))}
+              </div>
             ) : (
               <SidebarBranchSection
                 key={branch.key}
@@ -1330,7 +1337,7 @@ export function MainSidebar({
       </nav>
 
       {/* Scrollable Captains + Threads */}
-      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 py-1">
+      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-1.5 pb-2">
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>
@@ -1340,7 +1347,6 @@ export function MainSidebar({
             <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
               <Pin className="size-3 shrink-0 text-muted-foreground-2/85" />
               <span>Pinned</span>
-              <span aria-hidden="true" className="ml-0.5 h-px flex-1 bg-border-1" />
             </div>
             {pinned.map((thread) => (
               <SidebarThreadRow

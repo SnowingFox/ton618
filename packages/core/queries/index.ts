@@ -44,7 +44,7 @@ import type {
   ExternalConversation,
   UpdateConnectorInput,
 } from "../protocol/connectors";
-import type { WSClientMessage } from "../protocol/events";
+import type { WSClientMessage, WSServerMessage } from "../protocol/events";
 import type {
   BrowserCommand,
   BrowserHostStatus,
@@ -280,11 +280,42 @@ export function useThread(
 ) {
   const api = useApi();
   return useQuery({
+    refetchOnWindowFocus: false,
+    staleTime: 5_000,
     ...options,
     queryKey: queryKeys.threads.detail(id ?? ""),
     queryFn: ({ signal }) => api.getThread(id!, signal),
     enabled: combineEnabled(Boolean(id), options?.enabled),
   });
+}
+
+/** Prefetch a thread's detail and hydrate its stream store on hover so switching feels instant. */
+export function usePrefetchThread() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useCallback(
+    (threadId: string) => {
+      if (!threadId) return;
+      void queryClient
+        .prefetchQuery({
+          queryKey: queryKeys.threads.detail(threadId),
+          queryFn: ({ signal }) => api.getThread(threadId, signal),
+          staleTime: 10_000,
+        })
+        .then(() => {
+          const detail = queryClient.getQueryData<ThreadDetail>(
+            queryKeys.threads.detail(threadId),
+          );
+          if (!detail) return;
+          const current = useThreadStreamStore.getState().threads[threadId];
+          if (!current || detail.latestSeq > current.lastAppliedSeq) {
+            useThreadStreamStore.getState().hydrate(threadId, detail);
+          }
+        })
+        .catch(() => {});
+    },
+    [api, queryClient],
+  );
 }
 
 export function useModels(
@@ -660,7 +691,17 @@ export function useThreadStream(
   useEffect(() => {
     if (!threadId || !threadQuery.data) return;
     const current = useThreadStreamStore.getState().threads[threadId];
-    if (!current || threadQuery.data.latestSeq >= current.lastAppliedSeq) {
+    const liveDiverged =
+      current !== undefined &&
+      threadQuery.data.liveActive !== undefined &&
+      threadQuery.data.liveActive !== Boolean(current.activeTurnId);
+    // Avoid rebuilding the entire thread state on equal-seq background refetches;
+    // only re-hydrate on first load, newer seqs, or live-status divergence.
+    if (
+      !current ||
+      threadQuery.data.latestSeq > current.lastAppliedSeq ||
+      liveDiverged
+    ) {
       useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
     }
   }, [threadId, threadQuery.data]);
@@ -683,12 +724,40 @@ export function useThreadStream(
     });
     clientRef.current = client;
 
+    // Coalesce burst WS replays / same-tick delta storms into one atomic Zustand commit.
+    let pendingBatch: Array<{
+      seq: number;
+      ts: string;
+      event: Extract<WSServerMessage, { type: "event" }>["event"];
+    }> = [];
+    let flushScheduled = false;
+    let disposed = false;
+
+    const flushBatch = () => {
+      flushScheduled = false;
+      if (disposed || pendingBatch.length === 0) {
+        pendingBatch = [];
+        return;
+      }
+      const batch = pendingBatch;
+      pendingBatch = [];
+      useThreadStreamStore.getState().applyEventsBatch(threadId, batch);
+    };
+
     const unsubStatus = client.onStatusChange((status) => {
       useThreadStreamStore.getState().setWsStatus(threadId, status);
     });
     const unsubMsg = client.onMessage((msg) => {
-      useThreadStreamStore.getState().applyServerMessage(threadId, msg);
-      if (msg.type !== "event") return;
+      if (msg.type === "event") {
+        pendingBatch.push({ seq: msg.seq, ts: msg.ts, event: msg.event });
+        if (!flushScheduled) {
+          flushScheduled = true;
+          queueMicrotask(flushBatch);
+        }
+      } else {
+        useThreadStreamStore.getState().applyServerMessage(threadId, msg);
+        return;
+      }
       const eventType = msg.event.type;
       if (eventType === "turn_started") {
         queryClient.setQueryData<ThreadDetail>(
@@ -713,8 +782,7 @@ export function useThreadStream(
         eventType === "turn_cancelled"
       ) {
         const nextStatus =
-          useThreadStreamStore.getState().threads[threadId]?.status ??
-          (eventType === "turn_failed" ? "error" : "idle");
+          eventType === "turn_failed" ? "error" : "idle";
         queryClient.setQueryData<ThreadDetail>(
           queryKeys.threads.detail(threadId),
           (prev) =>
@@ -744,6 +812,8 @@ export function useThreadStream(
     client.connect();
 
     return () => {
+      disposed = true;
+      pendingBatch = [];
       unsubStatus();
       unsubMsg();
       client.close();

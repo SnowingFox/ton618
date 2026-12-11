@@ -311,7 +311,7 @@ function SubagentOverview({
           <div
             key={entry.blockId}
             data-slot="subagent-overview-card"
-            className="group/ov flex flex-col rounded-[10px] border-[0.5px] border-border-1 bg-secondary/35 px-3 py-2.5 transition-colors hover:border-border-2 hover:bg-secondary/65"
+            className="group/ov flex flex-col rounded-[10px] border-[0.5px] border-border-1/85 bg-secondary/[0.18] px-3 py-2.5 transition-colors hover:border-border-2 hover:bg-secondary/40"
           >
             <div className="flex items-start gap-2.5">
               <div

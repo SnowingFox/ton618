@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,9 +54,50 @@ func (a *Aggregator) SetPerSourceTimeout(d time.Duration) {
 	}
 }
 
+// InvalidateCaches clears in-memory caches on every registered Source that supports it.
+func (a *Aggregator) InvalidateCaches() {
+	for _, src := range a.sources {
+		if ci, ok := src.(CacheInvalidator); ok {
+			ci.InvalidateCache()
+		}
+	}
+}
+
+// RefreshSource invalidates any cache on the matching Source and executes a live Discover pass.
+func (a *Aggregator) RefreshSource(ctx context.Context, sourceID string, rt node.NodeRuntime, targetID string) (*DiscoveryResult, error) {
+	want := NormalizeProviderKey(sourceID)
+	for _, src := range a.sources {
+		if NormalizeProviderKey(src.ID()) != want {
+			continue
+		}
+		if ci, ok := src.(CacheInvalidator); ok {
+			ci.InvalidateCache()
+		}
+		srcCtx, cancel := context.WithTimeout(ctx, a.perSourceTimeout)
+		defer cancel()
+		return src.Discover(srcCtx, rt, targetID)
+	}
+	return nil, fmt.Errorf("provider source %q not registered", sourceID)
+}
+
 // DiscoverAll runs every registered Source concurrently, deduplicates models by route,
 // merges live quota windows, and persists quota snapshots when a QuotaStore is attached.
 func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targetID string) *AggregatedDiscovery {
+	return a.DiscoverAllFiltered(ctx, rt, targetID, nil)
+}
+
+// DiscoverAllFiltered runs all registered Sources except those whose normalized provider key
+// is present and true in disabled, omitting models and quotas belonging to disabled providers.
+func (a *Aggregator) DiscoverAllFiltered(ctx context.Context, rt node.NodeRuntime, targetID string, disabled map[string]bool) *AggregatedDiscovery {
+	disabledSet := make(map[string]bool, len(disabled))
+	for k, v := range disabled {
+		if v {
+			if norm := NormalizeProviderKey(k); norm != "" {
+				disabledSet[norm] = true
+			}
+		}
+	}
+
 	type sourceResult struct {
 		id  string
 		res *DiscoveryResult
@@ -65,6 +107,25 @@ func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targe
 	results := make([]sourceResult, len(a.sources))
 	var wg sync.WaitGroup
 	for i, src := range a.sources {
+		if disabledSet[NormalizeProviderKey(src.ID())] {
+			name, kind, rk, source := DiscoveredProviderMeta(src.ID())
+			results[i] = sourceResult{
+				id: src.ID(),
+				res: &DiscoveryResult{
+					Provider: protocol.DiscoveredProvider{
+						ID:         src.ID(),
+						Name:       name,
+						Kind:       kind,
+						RouteKind:  rk,
+						Source:     source,
+						Available:  false,
+						Configured: false,
+						Details:    map[string]any{"disconnected": true},
+					},
+				},
+			}
+			continue
+		}
 		wg.Add(1)
 		go func(idx int, s Source) {
 			defer wg.Done()
@@ -102,6 +163,12 @@ func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targe
 		agg.Providers = append(agg.Providers, sr.res.Provider)
 
 		for _, m := range sr.res.Models {
+			if m.RouteKind == protocol.RouteKindMagpie && disabledSet["magpie"] {
+				continue
+			}
+			if strings.HasPrefix(m.RouteID, "subscription:") && disabledSet[NormalizeProviderKey(m.RouteID)] {
+				continue
+			}
 			key := fmt.Sprintf("%s|%s|%s", m.RouteKind, m.RouteID, m.Key)
 			if existing, exists := modelMap[key]; exists {
 				modelMap[key] = mergeModelEntries(existing, m)
@@ -112,6 +179,12 @@ func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targe
 		}
 
 		for _, q := range sr.res.Quotas {
+			if q.Source == protocol.QuotaSourceMagpie && disabledSet["magpie"] {
+				continue
+			}
+			if disabledSet[NormalizeProviderKey(q.Provider)] {
+				continue
+			}
 			q.WorkspaceID = a.workspaceID
 			if q.TargetID == "" {
 				q.TargetID = targetID
