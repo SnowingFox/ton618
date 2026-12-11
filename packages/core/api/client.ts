@@ -11,6 +11,8 @@ import type {
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
+  LarkRegistrationInput,
+  LarkRegistrationSession,
   ListExternalConversationsParams,
   UpdateConnectorInput,
 } from "../protocol/connectors";
@@ -2411,6 +2413,35 @@ export class Ton618ApiClient {
     return this.request<ConnectorTestResult>(
       `/api/connectors/${enc(id)}/test`,
       { method: "POST" },
+    );
+  }
+
+  /** Start a QR (device-flow) setup of a new Feishu/Lark bot routed to `input.botId`. */
+  beginLarkRegistration(
+    input: LarkRegistrationInput,
+  ): Promise<LarkRegistrationSession> {
+    return this.request<LarkRegistrationSession>("/api/connectors/lark/register", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /** Poll a QR setup session (404 once it is unknown, cancelled or someone else's). */
+  getLarkRegistration(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<LarkRegistrationSession> {
+    return this.request<LarkRegistrationSession>(
+      `/api/connectors/lark/register/${enc(sessionId)}`,
+      { signal },
+    );
+  }
+
+  /** Stop polling a QR setup session. */
+  cancelLarkRegistration(sessionId: string): Promise<void> {
+    return this.request<void>(
+      `/api/connectors/lark/register/${enc(sessionId)}`,
+      { method: "DELETE" },
     );
   }
 

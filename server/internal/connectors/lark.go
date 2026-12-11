@@ -611,11 +611,27 @@ func (m *Manager) testLark(ctx context.Context, c protocol.Connector) protocol.C
 	if err != nil {
 		return protocol.ConnectorTestResult{Message: "Lark rejected the credentials: " + err.Error()}
 	}
-	msg := fmt.Sprintf("Connected as bot %q (%s).", firstNonEmpty(bot.Name, "unnamed"), bot.OpenID)
+	name := firstNonEmpty(bot.Name, "unnamed")
+	msg := fmt.Sprintf("Connected as bot %q (%s).", name, bot.OpenID)
+	res := protocol.ConnectorTestResult{OK: true, BotName: bot.Name}
+	switch m.runnerStatus(c.ID) {
+	case protocol.ConnectorStatusRunning:
+		res.LongConnection = true
+		msg = fmt.Sprintf("Connected as bot %q · long connection ready.", name)
+	case protocol.ConnectorStatusStarting:
+		msg += " The long connection is still opening."
+	case protocol.ConnectorStatusError:
+		msg += " Credentials work, but the long connection is failing: subscribe im.message.receive_v1 in long-connection mode and publish a version."
+	default:
+		if !c.Enabled {
+			msg += " The connector is disabled, so no long connection is open."
+		}
+	}
 	if len(normalizeList(c.Lark.AllowedUsers)) == 0 {
 		msg += " No allowed users yet: every message will be ignored."
 	}
-	return protocol.ConnectorTestResult{OK: true, Message: msg}
+	res.Message = msg
+	return res
 }
 
 func deref(p *string) string {
