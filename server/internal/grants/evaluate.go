@@ -153,6 +153,9 @@ type Decision struct {
 	// AccountID is the account the deciding grant is bound to ("" = any connected account);
 	// the store fills in the account actually used.
 	AccountID string `json:"accountId,omitempty"`
+	// AccountBound: the deciding grant names its account, so the connector must mint from
+	// exactly that account (no source fallback).
+	AccountBound bool `json:"accountBound,omitempty"`
 	// Principal is the principal whose grants decided.
 	Principal *PrincipalRef `json:"principal,omitempty"`
 }

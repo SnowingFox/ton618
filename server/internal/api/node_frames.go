@@ -121,6 +121,13 @@ func (s *Server) HandleNodeFrame(id node.NodeIdentity, f node.Frame) (any, error
 			return nil, fmt.Errorf("invalid node.credential payload: %w", err)
 		}
 		return s.brokerCredential(id, req)
+
+	case node.FrameGitIdentity:
+		var req node.GitIdentityRequestPayload
+		if err := json.Unmarshal(f.Payload, &req); err != nil {
+			return nil, fmt.Errorf("invalid node.git_identity payload: %w", err)
+		}
+		return s.brokerGitIdentity(id, req), nil
 	}
 	return nil, fmt.Errorf("unsupported node frame %q", f.Type)
 }
@@ -160,14 +167,23 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cred, err := s.grants.Credential(ctx, grants.Request{
+	breq := grants.Request{
 		WorkspaceID: workspaceID,
 		Connector:   grants.ConnectorGitHub,
 		Resource:    "repo:" + repo,
 		Action:      grants.ActionWrite,
 		Principals:  principals,
 		Purpose:     purpose,
-	})
+	}
+	if strings.TrimSpace(req.Action) == string(grants.ActionRead) {
+		breq.Action = grants.ActionRead
+	}
+	cred, err := s.grants.Credential(ctx, breq)
+	if errors.Is(err, grants.ErrDenied) && breq.Action == grants.ActionWrite {
+		// A read-only grant still lets the machine clone and fetch.
+		breq.Action = grants.ActionRead
+		cred, err = s.grants.Credential(ctx, breq)
+	}
 	if err != nil {
 		return node.CredentialResultPayload{}, err
 	}
@@ -186,4 +202,33 @@ func parseFrameTime(ts string) time.Time {
 		return t.UTC()
 	}
 	return time.Now().UTC()
+}
+
+// brokerGitIdentity answers node.git_identity: the GitHub account the machine's commits are
+// attributed to (the thread creator's sign-in, else the account the broker pushes with). No
+// identity is an empty answer with a reason, not an error: the daemon then leaves git alone.
+func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityRequestPayload) node.GitIdentityPayload {
+	workspaceID := id.WorkspaceID
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	var principals []grants.PrincipalRef
+	if t := strings.TrimSpace(req.ThreadID); t != "" {
+		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: t})
+	}
+	if id.MachineID != "" {
+		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalMachine, ID: id.MachineID})
+	}
+	principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalWorkspace, ID: workspaceID})
+	resource := ""
+	if repo := node.RepoFromCredentialPath(req.Repo); repo != "" {
+		resource = "repo:" + repo
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ident, err := s.grants.Identity(ctx, grants.IdentityRequest{WorkspaceID: workspaceID, Principals: principals, Resource: resource})
+	if err != nil {
+		return node.GitIdentityPayload{Reason: err.Error()}
+	}
+	return node.GitIdentityPayload{Name: ident.Name, Email: ident.Email, Login: ident.Login, ID: ident.ID, Source: ident.Source}
 }

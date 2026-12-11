@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +96,31 @@ func APIUserLogin(ctx context.Context, tgt target.ExecutionTarget) (string, erro
 	}
 	return strings.TrimSpace(strings.Split(res.Stdout, "\n")[0]), nil
 }
+
+// UserID returns the numeric id of a GitHub login via `gh api users/<login>`.
+func UserID(ctx context.Context, tgt target.ExecutionTarget, login string) (int64, error) {
+	if !loginRe.MatchString(login) {
+		return 0, fmt.Errorf("invalid GitHub login %q", login)
+	}
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
+		Command: "gh",
+		Args:    []string{"api", "users/" + login, "--jq", ".id"},
+		Timeout: 8 * time.Second,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if res == nil || res.ExitCode != 0 {
+		return 0, commandError("gh api users/"+login, res)
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(strings.Split(res.Stdout, "\n")[0]), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("gh api users/%s printed no id", login)
+	}
+	return id, nil
+}
+
+var loginRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
 
 // ParseAuthLogin returns the first login named in `gh auth status` output.
 func ParseAuthLogin(output string) string {

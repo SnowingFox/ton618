@@ -22,6 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -205,7 +206,15 @@ func main() {
 	}
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
-	credentialBroker.RegisterConnector(grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, "")))
+	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
+	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL).
+	githubPlatform := githubapp.New(githubapp.Options{
+		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
+		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
+	})
+	githubConnector := grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, ""))
+	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})
+	credentialBroker.RegisterConnector(githubConnector)
 
 	// W4: auth (API keys, node tokens, turn tokens; loopback = local owner in local mode),
 	// daemon registration auth, and the metered model gateway (/gateway/official,
@@ -501,4 +510,12 @@ func resolveServerBaseURL(addr string) string {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port)
+}
+
+// secretBoxOrNil keeps a nil *SecretBox from becoming a non-nil githubapp.Sealer.
+func secretBoxOrNil(b *grants.SecretBox) githubapp.Sealer {
+	if b == nil {
+		return nil
+	}
+	return b
 }

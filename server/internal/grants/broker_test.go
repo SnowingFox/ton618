@@ -90,6 +90,11 @@ func (f *fakeGH) ExecOnce(_ context.Context, req target.ExecRequest) (*target.Ex
 		return &target.ExecResult{ExitCode: 1, Stderr: "no oauth token found for " + user}, nil
 	case args == "api user --jq .login":
 		return &target.ExecResult{Stdout: "fallback-user\n"}, nil
+	case strings.HasPrefix(args, "api users/") && strings.HasSuffix(args, " --jq .id"):
+		if strings.Contains(args, "users/SnowingFox ") {
+			return &target.ExecResult{Stdout: "26035718\n"}, nil
+		}
+		return &target.ExecResult{ExitCode: 1, Stderr: "Not Found"}, nil
 	}
 	return &target.ExecResult{ExitCode: 1, Stderr: "unexpected: " + args}, nil
 }

@@ -53,6 +53,9 @@ type DaemonConfig struct {
 	// drops (output buffered up to MaxDetachedStreamBuffer) instead of killing them at once.
 	// 0 kills them immediately (desktop daemon behaviour).
 	StreamGrace time.Duration
+	// OnConnected runs (in its own goroutine) after every successful registration (W14: the
+	// machine daemon refreshes the git commit identity).
+	OnConnected func(ctx context.Context)
 }
 
 // MaxDetachedStreamBuffer caps the output kept per stream while it is detached from the server.
@@ -240,6 +243,9 @@ func (c *DaemonClient) RunOnce(ctx context.Context) error {
 	}()
 
 	c.setSession(sess)
+	if c.cfg.OnConnected != nil {
+		go c.cfg.OnConnected(sessionCtx)
+	}
 	defer c.clearSession(sess)
 	defer sess.failPending()
 	defer sess.releaseStreams()
@@ -613,7 +619,7 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameDiscoverDocker:
 		go s.handleDiscoverDocker(f)
 
-	case FrameCredentialResult, FrameError, FramePong:
+	case FrameCredentialResult, FrameGitIdentityResult, FrameError, FramePong:
 		s.deliver(f)
 	}
 }
