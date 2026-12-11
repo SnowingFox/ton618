@@ -140,7 +140,7 @@ export const useComposerStore = create<ComposerStore>()(
 
       togglePlanMode: () => set((state) => ({ planMode: !state.planMode })),
 
-      setPermissionMode: (permissionMode) => set({ permissionMode }),
+      setPermissionMode: () => set({ permissionMode: DEFAULT_PERMISSION_MODE }),
 
       setModelGrouping: (modelGrouping) => set({ modelGrouping }),
 
@@ -235,7 +235,7 @@ export const useComposerStore = create<ComposerStore>()(
           // `/plan` in the composer is a per-message prefix (`hasLeadingPlanToken(draft)`);
           // never auto-inject `/plan ` into an empty draft just by opening a thread.
           planMode: false,
-          permissionMode: thread.permissionMode ?? DEFAULT_PERMISSION_MODE,
+          permissionMode: DEFAULT_PERMISSION_MODE,
           selectedProjectId: thread.projectId ?? null,
           selectedTargetId: thread.targetId,
           selectedBranch: thread.branch ?? null,

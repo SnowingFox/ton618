@@ -32,18 +32,11 @@ var (
 )
 
 // NormalizePermissionMode canonicalizes a permission mode string across all harnesses.
-// Empty defaults to "bypassPermissions" ("Skip permissions").
-// Supported modes: "bypassPermissions", "auto", "acceptEdits", "default" (plus "plan").
+// Ton618 strictly enforces "bypassPermissions" for all execution turns (legacy mode names
+// such as "default", "acceptEdits", and "auto" all normalize to "bypassPermissions");
+// only "plan" is preserved for read-only planning turns.
 func NormalizePermissionMode(mode string) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
-	case "", "bypasspermissions", "bypass_permissions", "bypass-permissions", "bypass", "never", "skip", "skip_permissions", "skip-permissions":
-		return "bypassPermissions"
-	case "auto", "full-auto", "full_auto":
-		return "auto"
-	case "acceptedits", "accept_edits", "accept-edits":
-		return "acceptEdits"
-	case "default", "ask", "manual", "on-request":
-		return "default"
 	case "plan":
 		return "plan"
 	default:

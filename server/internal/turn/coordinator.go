@@ -667,12 +667,10 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		thread.PlanMode = *input.PlanMode
 		threadDirty = true
 	}
-	if pm := strings.TrimSpace(input.PermissionMode); pm != "" {
-		normPM := harness.NormalizePermissionMode(pm)
-		if normPM != thread.PermissionMode {
-			thread.PermissionMode = normPM
-			threadDirty = true
-		}
+	// Ton618 strictly uses bypassPermissions for all execution turns.
+	if thread.PermissionMode != "bypassPermissions" {
+		thread.PermissionMode = "bypassPermissions"
+		threadDirty = true
 	}
 	shouldAutoTitle := !thread.IsCaptain && (thread.TitleSource == "" || thread.TitleSource == "default") && (thread.Title == "" || thread.Title == "New Thread")
 

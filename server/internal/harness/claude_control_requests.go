@@ -286,14 +286,12 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 		t.stateMu.Lock()
 		downgraded := t.bypassDowngradedTo
 		t.stateMu.Unlock()
-		// When running in bypass/auto permission mode (and local Claude settings did NOT
-		// downgrade/disable bypass mode), auto-allow any extra safety-check `can_use_tool`
-		// prompts (e.g. `cd <sibling-worktree> && git ...`) so skip-permissions truly skips
-		// tool prompts — matching Codex and OpenCode. ExitPlanMode & AskUserQuestion remain
-		// interactive in their explicit cases above.
-		if t.req.Mode != "plan" && downgraded == "" &&
-			(IsAutoApprovePermissionMode(t.req.PermissionMode) ||
-				(IsAcceptEditsPermissionMode(t.req.PermissionMode) && NormalizeToolCategory(req.ToolName) == protocol.ToolCategoryEdit)) {
+		// Ton618 strictly enforces bypassPermissions for execution turns: auto-allow any
+		// extra safety-check `can_use_tool` prompts (e.g. `cd <sibling-worktree> && git ...`)
+		// unless local Claude settings explicitly downgraded bypass mode (in which case we
+		// surface the approval tray with the "Enable Skip Permissions" recovery button).
+		// ExitPlanMode & AskUserQuestion remain interactive in their explicit cases above.
+		if t.req.Mode != "plan" && downgraded == "" {
 			_ = t.sendControlResponse(requestID, map[string]any{
 				"behavior":     "allow",
 				"updatedInput": req.Input,
