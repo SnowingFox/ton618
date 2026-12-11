@@ -97,6 +97,9 @@ type Server struct {
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
 	connectors *connectors.Manager
+	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
+	larkRegistrar *connectors.LarkRegistrar
+	larkRegOnce   sync.Once
 }
 
 type cachedDiscoveryEntry struct {
@@ -584,6 +587,9 @@ func (s *Server) Router() http.Handler {
 		api.Post("/connectors", s.handleCreateConnector)
 		api.Get("/connectors/conversations", s.handleListExternalConversations)
 		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
+		api.Post("/connectors/lark/register", s.handleBeginLarkRegistration)
+		api.Get("/connectors/lark/register/{sessionId}", s.handleGetLarkRegistration)
+		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)
 		api.Get("/connectors/{id}", s.handleGetConnector)
 		api.Patch("/connectors/{id}", s.handleUpdateConnector)
 		api.Delete("/connectors/{id}", s.handleDeleteConnector)

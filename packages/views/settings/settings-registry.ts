@@ -133,7 +133,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     title: "Connectors",
     description: "Route Lark chats and GitHub issues/PRs to a bot.",
     rows: [
-      { title: "Lark connector", keywords: ["lark", "feishu", "飞书", "chat", "im", "bot", "app id", "app secret", "allowed users", "long connection"] },
+      { title: "Lark connector", keywords: ["lark", "feishu", "飞书", "chat", "im", "bot", "app id", "app secret", "allowed users", "long connection", "qr", "scan", "create bot", "integration"] },
       { title: "GitHub connector", keywords: ["github", "gh", "issues", "pull request", "pr", "comments", "trigger", "@ton618", "repos"] },
       { title: "Connector status", keywords: ["status", "error", "test", "enable", "disable"] },
     ],

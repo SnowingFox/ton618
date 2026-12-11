@@ -231,6 +231,9 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
+	if c.Lark != nil && c.Lark.CreatedVia == "" {
+		c.Lark.CreatedVia = "manual" // QR setup creates its connectors in handlers_lark_registration.go
+	}
 	if err := s.validateBot(r.Context(), c.BotID); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
