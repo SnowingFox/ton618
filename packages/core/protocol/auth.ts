@@ -1,5 +1,5 @@
 /** Auth, API keys, connectors & grants — mirrors server/internal/{auth,grants}. */
-import type { Workspace } from "./providers";
+import type { User, Workspace } from "./providers";
 
 export type ApiKeyScope =
   | "*"
@@ -163,6 +163,8 @@ export interface AuthProviders {
   appSlug?: string;
   installUrl?: string;
   localMode: boolean;
+  /** Developer mock sign-in (/api/dev/auth/*) is enabled (TON618_DEV_AUTH servers only). */
+  devAuth?: boolean;
 }
 
 export type WorkspaceSummary = Workspace;
@@ -181,6 +183,56 @@ export interface AuthMe extends WhoAmI {
   workspaces?: Workspace[];
   pendingInvitationsCount?: number;
   identities?: string[];
+  /** The caller is a developer mock sign-in user (never on a real deployment). */
+  isMock?: boolean;
+}
+
+/** Provider a developer mock user pretends to sign in with. */
+export type DevMockProvider = "github" | "google" | "email";
+
+/** GET /api/dev/auth/personas: one preset mock user. */
+export interface DevPersona {
+  id: string;
+  label: string;
+  description: string;
+  provider: DevMockProvider;
+  name: string;
+  login?: string;
+  email: string;
+  onboarded: boolean;
+  teamRole?: "admin" | "member";
+  invited?: boolean;
+  planId: string;
+  balanceMicros: number;
+}
+
+export interface DevPersonasResponse {
+  personas: DevPersona[];
+  emailDomain: string;
+  providers: DevMockProvider[];
+}
+
+/** POST /api/dev/auth/login. */
+export interface DevAuthLoginInput {
+  persona?: string;
+  provider?: DevMockProvider;
+  email?: string;
+  name?: string;
+  login?: string;
+  onboarded?: boolean;
+  fresh?: boolean;
+  return?: string;
+}
+
+export interface DevAuthLoginResult {
+  ok: boolean;
+  isMock: true;
+  persona?: string;
+  provider: string;
+  user: User;
+  workspaceId: string;
+  csrfToken: string;
+  return?: string;
 }
 
 export interface WorkspaceUser {

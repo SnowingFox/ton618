@@ -29,6 +29,8 @@ type APIKeyRow struct {
 
 	UserRole string
 	PlanRPM  int
+	// UserIsMock is the key creator's users.is_mock (GetAPIKeyBySecretHash only).
+	UserIsMock bool
 }
 
 // NodeTokenRow is a node_tokens row: a daemon credential bound to one node id (and, for
@@ -108,7 +110,7 @@ func (d *DB) CreateAPIKey(ctx context.Context, k APIKeyRow) (APIKeyRow, error) {
 // workspace plan's API rate limit. Revoked and expired keys are returned too; callers decide.
 func (d *DB) GetAPIKeyBySecretHash(ctx context.Context, secretHash string) (APIKeyRow, error) {
 	row := d.pool.QueryRow(ctx, `
-		SELECT `+apiKeyColumns+`, COALESCE(u.role, ''), COALESCE(p.api_rpm, 0)
+		SELECT `+apiKeyColumns+`, COALESCE(u.role, ''), COALESCE(p.api_rpm, 0), COALESCE(u.is_mock, FALSE)
 		FROM api_keys k
 		LEFT JOIN users u ON u.id = k.user_id
 		LEFT JOIN billing_accounts a ON a.workspace_id = k.workspace_id
@@ -116,11 +118,12 @@ func (d *DB) GetAPIKeyBySecretHash(ctx context.Context, secretHash string) (APIK
 		WHERE k.secret_hash = $1`, secretHash)
 	var role string
 	var rpm int
-	k, err := scanAPIKey(row, &role, &rpm)
+	var mock bool
+	k, err := scanAPIKey(row, &role, &rpm, &mock)
 	if err != nil {
 		return APIKeyRow{}, err
 	}
-	k.UserRole, k.PlanRPM = role, rpm
+	k.UserRole, k.PlanRPM, k.UserIsMock = role, rpm, mock
 	return k, nil
 }
 
