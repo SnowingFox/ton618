@@ -103,26 +103,46 @@ export function extractPullRequestRefsFromTask(
   return collectFromStrings(sources);
 }
 
+const blockPrRefCache = new WeakMap<ChatBlock, ExtractedPullRequestRef[]>();
+
+function extractPullRequestRefsFromSingleBlock(
+  blk: ChatBlock,
+): ExtractedPullRequestRef[] {
+  const cached = blockPrRefCache.get(blk);
+  if (cached) return cached;
+  const sources: Array<string | undefined> = [];
+  if (blk.kind === "text") {
+    sources.push(blk.content);
+  } else if (blk.kind === "tool_call") {
+    if (typeof blk.output === "string") sources.push(blk.output);
+  } else if (blk.kind === "task") {
+    sources.push(blk.task.output);
+    sources.push((blk.task as unknown as { summary?: string }).summary);
+    for (const step of blk.task.steps ?? []) {
+      if (typeof step.output === "string") sources.push(step.output);
+      if (typeof step.content === "string") sources.push(step.content);
+    }
+  }
+  const refs = collectFromStrings(sources);
+  blockPrRefCache.set(blk, refs);
+  return refs;
+}
+
 /** Extract GitHub PR links created or reported in a thread's transcript blocks. */
 export function extractPullRequestRefsFromBlocks(
   blocks: readonly ChatBlock[],
 ): ExtractedPullRequestRef[] {
-  const sources: Array<string | undefined> = [];
+  const seen = new Set<string>();
+  const out: ExtractedPullRequestRef[] = [];
   for (const blk of blocks) {
-    if (blk.kind === "text") {
-      sources.push(blk.content);
-    } else if (blk.kind === "tool_call") {
-      if (typeof blk.output === "string") sources.push(blk.output);
-    } else if (blk.kind === "task") {
-      sources.push(blk.task.output);
-      sources.push((blk.task as unknown as { summary?: string }).summary);
-      for (const step of blk.task.steps ?? []) {
-        if (typeof step.output === "string") sources.push(step.output);
-        if (typeof step.content === "string") sources.push(step.content);
-      }
+    for (const ref of extractPullRequestRefsFromSingleBlock(blk)) {
+      const key = prKey(ref.fullRepo, ref.number);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(ref);
     }
   }
-  return collectFromStrings(sources);
+  return out;
 }
 
 /**

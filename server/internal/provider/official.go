@@ -43,6 +43,14 @@ func NewOfficialSource(upstreamURL, upstreamKey string) *OfficialSource {
 
 func (o *OfficialSource) ID() string { return OfficialRouteID }
 
+// InvalidateCache clears the cached upstream model list so the next Discover fetches live.
+func (o *OfficialSource) InvalidateCache() {
+	o.mu.Lock()
+	o.cached = nil
+	o.fetchedAt = time.Time{}
+	o.mu.Unlock()
+}
+
 // OfficialModelKey is the catalog key of an upstream model on the official route.
 func OfficialModelKey(upstreamID string) string { return OfficialRouteID + "/" + upstreamID }
 

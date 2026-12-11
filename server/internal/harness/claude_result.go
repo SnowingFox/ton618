@@ -189,20 +189,21 @@ func (t *claudeActiveTurn) handleResult(
 		t.mainInterrupted.Store(false)
 		t.errCode = ""
 		t.errMessage = ""
+		t.syntheticAPIErrorCode = ""
+		t.syntheticAPIErrorText = ""
 	}
 	if isError {
-		t.errCode = firstNonEmpty(subtype, "claude_error")
 		switch {
 		case len(errs) > 0:
 			t.errMessage = strings.Join(errs, "; ")
-		case resultField != nil:
-			t.errMessage = fmt.Sprint(resultField)
+		case resultField != nil && strings.TrimSpace(fmt.Sprint(resultField)) != "":
+			t.errMessage = strings.TrimSpace(fmt.Sprint(resultField))
+		case t.syntheticAPIErrorText != "":
+			t.errMessage = t.syntheticAPIErrorText
 		default:
 			t.errMessage = "Claude turn failed"
 		}
-		if IsBypassPermissionsFailure(t.errMessage) {
-			t.errCode = BypassPermissionsErrorCode
-		}
+		t.errCode = classifyClaudeResultErrorCode(subtype, t.syntheticAPIErrorCode, t.errMessage)
 	}
 	t.stateMu.Unlock()
 
@@ -250,6 +251,166 @@ func (t *claudeActiveTurn) handleResult(
 		t.stateMu.Unlock()
 		t.emitTurnWaiting(n)
 	}
+}
+
+// classifyClaudeResultErrorCode derives a clean error code when Claude Code CLI emits a result
+// with is_error=true. Claude CLI frequently sets subtype="success" even on API/auth errors
+// (e.g. 401 unauthorized), so "success" and "" are never surfaced as error codes.
+func classifyClaudeResultErrorCode(subtype, syntheticErrCode, errMessage string) string {
+	if IsBypassPermissionsFailure(errMessage) {
+		return BypassPermissionsErrorCode
+	}
+	sub := strings.TrimSpace(subtype)
+	if sub != "" && !strings.EqualFold(sub, "success") {
+		return sub
+	}
+
+	lowMsg := strings.ToLower(strings.TrimSpace(errMessage))
+	if isContextLimitText(lowMsg) {
+		return "context_length_exceeded"
+	}
+
+	switch synth := strings.ToLower(strings.TrimSpace(syntheticErrCode)); synth {
+	case "authentication_failed", "authentication_error", "unauthorized":
+		return "gateway_auth_error"
+	case "billing_error":
+		return "provider_billing_error"
+	case "rate_limit", "rate_limit_error", "rate_limited":
+		return "rate_limited"
+	case "server_error", "overloaded_error", "api_error":
+		return "provider_error"
+	case "invalid_request", "invalid_request_error":
+		return "llm_error"
+	case "", "success", "unknown":
+	default:
+		return synth
+	}
+
+	switch {
+	case isClaudeAuthErrorText(lowMsg):
+		return "gateway_auth_error"
+	case isClaudeRateLimitText(lowMsg):
+		return "rate_limited"
+	case isClaudeProviderErrorText(lowMsg):
+		return "provider_error"
+	default:
+		return "llm_error"
+	}
+}
+
+func isContextLimitText(low string) bool {
+	return strings.Contains(low, "context_length_exceeded") ||
+		strings.Contains(low, "context length exceeded") ||
+		strings.Contains(low, "maximum context length") ||
+		strings.Contains(low, "prompt is too long") ||
+		strings.Contains(low, "input is too long") ||
+		strings.Contains(low, "too many tokens") ||
+		strings.Contains(low, "request_too_large") ||
+		strings.Contains(low, "request too large")
+}
+
+func isClaudeAuthErrorText(low string) bool {
+	return strings.Contains(low, "failed to authenticate") ||
+		strings.Contains(low, "invalid api key") ||
+		strings.Contains(low, "invalid_api_key") ||
+		strings.Contains(low, "invalid x-api-key") ||
+		strings.Contains(low, "missing api key") ||
+		strings.Contains(low, "authentication_error") ||
+		strings.Contains(low, "authentication failed") ||
+		strings.Contains(low, "invalid or unknown token") ||
+		strings.Contains(low, "oauth token") ||
+		strings.Contains(low, "please run /login") ||
+		strings.Contains(low, "401 unauthorized") ||
+		strings.Contains(low, "api error: 401") ||
+		strings.Contains(low, "status 401") ||
+		strings.Contains(low, "status code 401") ||
+		strings.Contains(low, "http 401") ||
+		strings.Contains(low, "403 forbidden") ||
+		strings.Contains(low, "api error: 403") ||
+		strings.Contains(low, "status 403") ||
+		strings.Contains(low, "status code 403") ||
+		strings.Contains(low, "http 403") ||
+		strings.Contains(low, "permission_error") ||
+		strings.Contains(low, "unauthorized")
+}
+
+func isClaudeRateLimitText(low string) bool {
+	return strings.Contains(low, "rate_limit") ||
+		strings.Contains(low, "rate limit") ||
+		strings.Contains(low, "too many requests") ||
+		strings.Contains(low, "api error: 429") ||
+		strings.Contains(low, "status 429") ||
+		strings.Contains(low, "status code 429") ||
+		strings.Contains(low, "http 429")
+}
+
+func isClaudeProviderErrorText(low string) bool {
+	return strings.Contains(low, "api error:") ||
+		strings.Contains(low, "overloaded") ||
+		strings.Contains(low, "bad gateway") ||
+		strings.Contains(low, "service unavailable") ||
+		strings.Contains(low, "gateway timeout") ||
+		strings.Contains(low, "internal server error") ||
+		strings.Contains(low, "upstream_unavailable") ||
+		strings.Contains(low, "upstream_error") ||
+		strings.Contains(low, "route_unavailable") ||
+		strings.Contains(low, "auth_unavailable") ||
+		strings.Contains(low, "api error: 500") ||
+		strings.Contains(low, "api error: 502") ||
+		strings.Contains(low, "api error: 503") ||
+		strings.Contains(low, "api error: 504") ||
+		strings.Contains(low, "api error: 529") ||
+		strings.Contains(low, "status 500") ||
+		strings.Contains(low, "status 502") ||
+		strings.Contains(low, "status 503") ||
+		strings.Contains(low, "status 504") ||
+		strings.Contains(low, "status 529") ||
+		strings.Contains(low, "status code 500") ||
+		strings.Contains(low, "status code 502") ||
+		strings.Contains(low, "status code 503") ||
+		strings.Contains(low, "status code 504") ||
+		strings.Contains(low, "status code 529") ||
+		strings.Contains(low, "connection error") ||
+		strings.Contains(low, "connection refused") ||
+		strings.Contains(low, "could not connect") ||
+		strings.Contains(low, "unable to connect") ||
+		strings.Contains(low, "econnrefused") ||
+		strings.Contains(low, "econnreset") ||
+		strings.Contains(low, "etimedout") ||
+		strings.Contains(low, "dial tcp") ||
+		strings.Contains(low, "fetch failed") ||
+		strings.Contains(low, "request timed out") ||
+		strings.Contains(low, "i/o timeout") ||
+		strings.Contains(low, "socket hang up") ||
+		strings.Contains(low, "network error") ||
+		strings.Contains(low, "no such host")
+}
+
+// looksLikeDirectClaudeAPIError matches unmistakable non-streamed Claude CLI synthetic error
+// templates (emitted immediately before a result frame with is_error=true).
+func looksLikeDirectClaudeAPIError(text string) bool {
+	low := strings.ToLower(strings.TrimSpace(text))
+	return strings.HasPrefix(low, "failed to authenticate.") ||
+		strings.HasPrefix(low, "failed to authenticate:") ||
+		strings.HasPrefix(low, "api error:") ||
+		strings.HasPrefix(low, "invalid api key") ||
+		strings.HasPrefix(low, "credit balance is too low") ||
+		strings.HasPrefix(low, "oauth token has expired")
+}
+
+// looksLikeClaudeAPIErrorText checks whether a synthetic `<synthetic>` assistant message
+// represents an API/gateway/auth failure rather than a benign local CLI notice.
+func looksLikeClaudeAPIErrorText(text string) bool {
+	if looksLikeDirectClaudeAPIError(text) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(text))
+	return isClaudeAuthErrorText(low) ||
+		isClaudeRateLimitText(low) ||
+		isClaudeProviderErrorText(low) ||
+		isContextLimitText(low) ||
+		strings.Contains(low, "credit balance is too low") ||
+		strings.Contains(low, "exceeded your current quota")
 }
 
 func parseClaudeResultUsage(rawModelUsage, rawUsage json.RawMessage, totalCostUSD *float64) *protocol.TurnUsage {

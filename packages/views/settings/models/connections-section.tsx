@@ -5,12 +5,17 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
+  SlidersHorizontal,
   Trash2,
+  Unplug,
 } from "lucide-react";
 import {
   useDeleteProvider,
+  useDiscoverProviders,
   useGatewayStatus,
   useProbeProvider,
+  useProbeQuotas,
   useProviders,
   useQuotas,
   useUpdateProvider,
@@ -19,6 +24,7 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -38,15 +44,19 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
-import { StatusDot } from "../settings-page-header";
-import { AddConnectionSheet } from "./add-connection-sheet";
+import {
+  AddConnectionSheet,
+  ConnectionStatusPill,
+} from "./add-connection-sheet";
 import {
   describeSubscription,
   exhaustedUntil,
+  extractDisconnectedProviderKeys,
   mergeSubscriptions,
   type SubscriptionView,
 } from "./model-catalog";
 import { formatHostFromUrl, wireApiLabel } from "./provider-presets";
+import { useProviderActions } from "./use-provider-actions";
 
 function findQuotaWindow(
   windows: readonly QuotaWindow[],
@@ -71,8 +81,7 @@ function findQuotaWindow(
 function formatPlanTierLabel(planTier?: string): string {
   const trimmed = planTier?.trim();
   if (!trimmed) return "";
-  const capitalized =
-    trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
   return /plan$/i.test(capitalized) ? capitalized : `${capitalized} plan`;
 }
 
@@ -80,6 +89,12 @@ function formatSubscriptionHeading(sub: SubscriptionView): {
   title: string;
   subtitle: string;
 } {
+  if (sub.disconnected) {
+    return {
+      title: sub.label,
+      subtitle: "Disconnected — models and quotas are hidden until reconnected",
+    };
+  }
   const until = exhaustedUntil(sub.windows);
   const hasRealAccount =
     Boolean(sub.accountLabel) &&
@@ -150,25 +165,56 @@ export function ConnectionsSection(): React.JSX.Element {
   const updateProvider = useUpdateProvider();
   const deleteProvider = useDeleteProvider();
   const probeProvider = useProbeProvider();
+  const discoverProviders = useDiscoverProviders();
+  const probeQuotas = useProbeQuotas();
+  const {
+    refreshProvider,
+    disconnectProvider,
+    reconnectProvider,
+    refreshingId,
+    disconnectingId,
+    reconnectingId,
+  } = useProviderActions();
 
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [editingProvider, setEditingProvider] =
     React.useState<ProviderConfig | null>(null);
+  const [initialPresetId, setInitialPresetId] = React.useState<string | null>(
+    null,
+  );
   const [expandedKeys, setExpandedKeys] = React.useState<
     Record<string, boolean>
   >({});
   const [togglingId, setTogglingId] = React.useState<string | null>(null);
   const [probingId, setProbingId] = React.useState<string | null>(null);
 
+  const disconnectedKeys = React.useMemo(
+    () => extractDisconnectedProviderKeys(providersQuery.data ?? []),
+    [providersQuery.data],
+  );
+
   const subscriptions = React.useMemo(
-    () => mergeSubscriptions(quotasQuery.data ?? []),
-    [quotasQuery.data],
+    () => mergeSubscriptions(quotasQuery.data ?? [], disconnectedKeys),
+    [quotasQuery.data, disconnectedKeys],
   );
 
   const connectedSubs = React.useMemo(
     () =>
       subscriptions.filter(
-        (s) => s.authState === "subscription" || s.authState === "api_key",
+        (s) =>
+          !s.disconnected &&
+          (s.authState === "subscription" || s.authState === "api_key"),
+      ),
+    [subscriptions],
+  );
+
+  const activeOrDisconnectedSubs = React.useMemo(
+    () =>
+      subscriptions.filter(
+        (s) =>
+          Boolean(s.disconnected) ||
+          s.authState === "subscription" ||
+          s.authState === "api_key",
       ),
     [subscriptions],
   );
@@ -176,8 +222,7 @@ export function ConnectionsSection(): React.JSX.Element {
   const customProviders = React.useMemo(
     () =>
       (providersQuery.data ?? []).filter(
-        (p) =>
-          p.routeKind === "byok" || (!p.discovered && p.routeKind !== "magpie"),
+        (p) => !p.discovered && (p.routeKind === "byok" || p.routeKind !== "magpie"),
       ),
     [providersQuery.data],
   );
@@ -185,10 +230,11 @@ export function ConnectionsSection(): React.JSX.Element {
   const totalConnections = connectedSubs.length + customProviders.length;
   const isLoading = quotasQuery.isLoading && providersQuery.isLoading;
 
-  // When nothing is connected yet, display quiet sign-in hint rows for Claude / Codex.
+  // Show connected + explicitly disconnected subscriptions; when zero connections exist at all,
+  // display quiet sign-in hint rows for Claude / Codex.
   const visibleSubs =
-    connectedSubs.length > 0
-      ? connectedSubs
+    activeOrDisconnectedSubs.length > 0
+      ? activeOrDisconnectedSubs
       : customProviders.length === 0
         ? subscriptions
         : [];
@@ -197,14 +243,55 @@ export function ConnectionsSection(): React.JSX.Element {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const openAddSheet = () => {
+  const openAddSheet = (presetId?: string) => {
     setEditingProvider(null);
+    setInitialPresetId(presetId ?? null);
     setSheetOpen(true);
   };
 
   const openEditSheet = (prov: ProviderConfig) => {
     setEditingProvider(prov);
+    setInitialPresetId(null);
     setSheetOpen(true);
+  };
+
+  const handleRefreshSubscription = async (sub: SubscriptionView) => {
+    try {
+      await Promise.all([
+        discoverProviders.mutateAsync(undefined),
+        probeQuotas.mutateAsync(undefined),
+      ]);
+      toast.success(`Refreshed ${sub.label}`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : `Failed to refresh ${sub.label}`,
+      );
+    }
+  };
+
+  const handleDisconnectSubscription = async (sub: SubscriptionView) => {
+    try {
+      await disconnectProvider(sub.key);
+      toast.success(`Disconnected ${sub.label}`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : `Failed to disconnect ${sub.label}`,
+      );
+    }
+  };
+
+  const handleReconnectSubscription = async (sub: SubscriptionView) => {
+    try {
+      await reconnectProvider(sub.key);
+      await probeQuotas.mutateAsync(undefined).catch(() => {});
+      toast.success(`Reconnected ${sub.label}`);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : `Failed to reconnect ${sub.label}`,
+      );
+    }
   };
 
   const handleToggleEnabled = (prov: ProviderConfig, enabled: boolean) => {
@@ -224,6 +311,25 @@ export function ConnectionsSection(): React.JSX.Element {
           setTogglingId((cur) => (cur === prov.id ? null : cur)),
       },
     );
+  };
+
+  const handleRefreshCustomProvider = async (prov: ProviderConfig) => {
+    try {
+      const res = await refreshProvider(prov.id);
+      if (res.ok) {
+        toast.success(
+          `Refreshed ${prov.name} · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
+        );
+      } else {
+        toast.error(
+          `${prov.name}: ${res.error || "Unable to refresh models"}`,
+        );
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : `Failed to refresh ${prov.name}`,
+      );
+    }
   };
 
   const handleQuickProbe = (prov: ProviderConfig) => {
@@ -263,34 +369,26 @@ export function ConnectionsSection(): React.JSX.Element {
     >
       <SettingsCard>
         {/* Card header row */}
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
           <span className="text-caption font-medium text-muted-foreground-1 tabular-nums">
             {totalConnections === 0
-              ? "No connections"
+              ? "No active connections"
               : `${totalConnections} ${totalConnections === 1 ? "connection" : "connections"}`}
           </span>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Add connection"
-                  onClick={openAddSheet}
-                />
-              }
-            >
-              <Plus className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent>Add connection</TooltipContent>
-          </Tooltip>
+          <button
+            type="button"
+            onClick={() => openAddSheet()}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-2.5 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
+          >
+            <Plus className="size-3.5 text-muted-foreground-1" />
+            <span>Add connection</span>
+          </button>
         </div>
 
         {/* Column header bar (subscriptions quota metrics align under these columns) */}
         {(visibleSubs.length > 0 || customProviders.length > 0) &&
           !isLoading && (
-            <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_88px] items-center gap-2.5 px-4 py-2 text-micro font-medium text-muted-foreground-3 sm:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] items-center gap-2.5 px-4 py-2 text-micro font-medium text-muted-foreground-3 sm:grid">
               <span>Account</span>
               <span>5h left</span>
               <span>7d left</span>
@@ -302,8 +400,8 @@ export function ConnectionsSection(): React.JSX.Element {
         {/* Loading skeleton */}
         {isLoading ? (
           Array.from({ length: 2 }, (_, i) => (
-            <div key={i} className="flex items-center gap-3 px-4 py-3">
-              <Skeleton className="size-8 rounded-lg" />
+            <div key={i} className="flex items-center gap-3 px-4 py-3.5">
+              <Skeleton className="size-9 rounded-xl" />
               <div className="flex flex-1 flex-col gap-1.5">
                 <Skeleton className="h-3.5 w-28" />
                 <Skeleton className="h-3 w-44" />
@@ -318,7 +416,16 @@ export function ConnectionsSection(): React.JSX.Element {
                 key={`sub:${sub.key}`}
                 sub={sub}
                 expanded={Boolean(expandedKeys[`sub:${sub.key}`])}
+                refreshing={
+                  discoverProviders.isPending || probeQuotas.isPending
+                }
+                disconnecting={disconnectingId === sub.key}
+                reconnecting={reconnectingId === sub.key}
                 onToggleExpand={() => toggleExpanded(`sub:${sub.key}`)}
+                onManage={() => openAddSheet(sub.key)}
+                onRefresh={() => void handleRefreshSubscription(sub)}
+                onDisconnect={() => void handleDisconnectSubscription(sub)}
+                onReconnect={() => void handleReconnectSubscription(sub)}
               />
             ))}
 
@@ -330,9 +437,11 @@ export function ConnectionsSection(): React.JSX.Element {
                 expanded={Boolean(expandedKeys[`prov:${prov.id}`])}
                 toggling={togglingId === prov.id}
                 probing={probingId === prov.id}
+                refreshing={refreshingId === prov.id}
                 deleting={deleteProvider.isPending}
                 onToggleExpand={() => toggleExpanded(`prov:${prov.id}`)}
                 onToggleEnabled={(next) => handleToggleEnabled(prov, next)}
+                onRefresh={() => void handleRefreshCustomProvider(prov)}
                 onProbe={() => handleQuickProbe(prov)}
                 onEdit={() => openEditSheet(prov)}
                 onDelete={() => handleDelete(prov)}
@@ -341,19 +450,18 @@ export function ConnectionsSection(): React.JSX.Element {
 
             {/* Quiet add CTA footer when zero active connections exist */}
             {totalConnections === 0 && (
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <span className="text-caption text-muted-foreground-2">
                   Sign in via CLI or connect an API key or custom endpoint.
                 </span>
-                <Button
+                <button
                   type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={openAddSheet}
+                  onClick={() => openAddSheet()}
+                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3 text-caption font-medium text-background transition-colors hover:bg-foreground/90"
                 >
                   <Plus className="size-3" />
                   <span>Add connection</span>
-                </Button>
+                </button>
               </div>
             )}
           </>
@@ -364,11 +472,17 @@ export function ConnectionsSection(): React.JSX.Element {
         open={sheetOpen}
         onOpenChange={(next) => {
           setSheetOpen(next);
-          if (!next) setEditingProvider(null);
+          if (!next) {
+            setEditingProvider(null);
+            setInitialPresetId(null);
+          }
         }}
         editingProvider={editingProvider}
+        initialPresetId={initialPresetId}
         subscriptions={subscriptions}
         magpieReachable={Boolean(gatewayQuery.data?.magpieReachable)}
+        magpieUrl={gatewayQuery.data?.magpieUrl}
+        disconnectedProviders={disconnectedKeys}
       />
     </SettingsSection>
   );
@@ -414,14 +528,30 @@ function QuotaCell({
 function SubscriptionConnectionRow({
   sub,
   expanded,
+  refreshing,
+  disconnecting,
+  reconnecting,
   onToggleExpand,
+  onManage,
+  onRefresh,
+  onDisconnect,
+  onReconnect,
 }: {
   sub: SubscriptionView;
   expanded: boolean;
+  refreshing: boolean;
+  disconnecting: boolean;
+  reconnecting: boolean;
   onToggleExpand: () => void;
+  onManage: () => void;
+  onRefresh: () => void;
+  onDisconnect: () => void;
+  onReconnect: () => void;
 }): React.JSX.Element {
+  const disconnected = Boolean(sub.disconnected);
   const connected =
-    sub.authState === "subscription" || sub.authState === "api_key";
+    !disconnected &&
+    (sub.authState === "subscription" || sub.authState === "api_key");
   const { title, subtitle } = formatSubscriptionHeading(sub);
   const win5h = findQuotaWindow(sub.windows, "5h");
   const win7d = findQuotaWindow(sub.windows, "7d");
@@ -440,105 +570,222 @@ function SubscriptionConnectionRow({
 
   return (
     <div>
-      <div className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-card-hover/50 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_88px] sm:items-center sm:gap-2.5">
+      <div className="flex flex-col gap-2 px-4 py-3.5 transition-colors hover:bg-card-hover/50 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] sm:items-center sm:gap-2.5">
         {/* Account */}
         <div className="flex min-w-0 items-center gap-3">
           <span
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary",
-              !connected && "opacity-55",
+              "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
+              !connected && "opacity-50",
             )}
           >
             <ProviderLogo provider={sub.logo} size={16} mono />
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span
-              className={cn(
-                "truncate text-label font-medium",
-                connected ? "text-foreground" : "text-muted-foreground-1",
+            <div className="flex items-center gap-2">
+              <span
+                className={cn(
+                  "truncate text-label font-medium",
+                  connected ? "text-foreground" : "text-muted-foreground-1",
+                )}
+              >
+                {title}
+              </span>
+              {connected && (
+                <ConnectionStatusPill
+                  tone="connected"
+                  label="Connected"
+                  className="px-2 py-px text-[10.5px]"
+                />
               )}
-            >
-              {title}
-            </span>
+              {disconnected && (
+                <ConnectionStatusPill
+                  tone="disconnected"
+                  label="Disconnected"
+                  className="px-2 py-px text-[10.5px]"
+                />
+              )}
+            </div>
             <span className="truncate text-caption text-muted-foreground-2">
               {subtitle}
             </span>
           </div>
 
-          {/* Mobile right status */}
+          {/* Mobile right actions */}
           <div className="flex shrink-0 items-center gap-1.5 sm:hidden">
-            <StatusDot tone={connected ? "ok" : "off"} />
-            {hasDetails && (
-              <Button
+            {disconnected ? (
+              <button
                 type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={expanded ? "Collapse details" : "Expand details"}
-                aria-expanded={expanded}
-                onClick={onToggleExpand}
+                disabled={reconnecting}
+                onClick={onReconnect}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-foreground px-2.5 text-micro font-medium text-background transition-colors hover:bg-foreground/90 disabled:opacity-50"
               >
-                <ChevronDown
-                  className={cn(
-                    "size-3.5 text-muted-foreground-2 transition-transform duration-150",
-                    expanded && "rotate-180",
-                  )}
-                />
-              </Button>
+                {reconnecting && <DotGridLoader size={9} />}
+                <span>{reconnecting ? "…" : "Reconnect"}</span>
+              </button>
+            ) : connected ? (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Actions for ${sub.label}`}
+                      />
+                    }
+                  >
+                    <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem disabled={refreshing} onClick={onRefresh}>
+                      <RefreshCw className="size-3.5 text-muted-foreground-2" />
+                      <span>Refresh status</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={onManage}>
+                      <SlidersHorizontal className="size-3.5 text-muted-foreground-2" />
+                      <span>Manage</span>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      disabled={disconnecting}
+                      onClick={onDisconnect}
+                    >
+                      <Unplug className="size-3.5" />
+                      <span>
+                        {disconnecting ? "Disconnecting…" : "Disconnect"}
+                      </span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {hasDetails && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={expanded ? "Collapse details" : "Expand details"}
+                    aria-expanded={expanded}
+                    onClick={onToggleExpand}
+                  >
+                    <ChevronDown
+                      className={cn(
+                        "size-3.5 text-muted-foreground-2 transition-transform duration-150",
+                        expanded && "rotate-180",
+                      )}
+                    />
+                  </Button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onManage}
+                className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-2.5 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
+              >
+                Connect
+              </button>
             )}
           </div>
         </div>
 
         {/* Desktop quota columns */}
         <div className="hidden sm:flex sm:items-center">
-          <QuotaCell window={win5h} />
+          <QuotaCell window={connected ? win5h : undefined} />
         </div>
         <div className="hidden sm:flex sm:items-center">
-          <QuotaCell window={win7d} />
+          <QuotaCell window={connected ? win7d : undefined} />
         </div>
         <div className="hidden sm:flex sm:items-center">
           <span className="text-caption text-muted-foreground-2 tabular-nums">
-            {refreshLabel || "—"}
+            {connected && refreshLabel ? refreshLabel : "—"}
           </span>
         </div>
 
-        {/* Desktop trailing status + expand */}
-        <div className="hidden sm:flex sm:items-center sm:justify-end sm:gap-2">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="inline-flex size-6 items-center justify-center" />
-              }
-            >
-              <StatusDot tone={connected ? "ok" : "off"} />
-            </TooltipTrigger>
-            <TooltipContent>
-              {connected ? "Connected" : "Not connected"}
-            </TooltipContent>
-          </Tooltip>
-          {hasDetails ? (
-            <Button
+        {/* Desktop trailing actions */}
+        <div className="hidden sm:flex sm:items-center sm:justify-end sm:gap-1.5">
+          {disconnected ? (
+            <button
               type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={expanded ? "Collapse details" : "Expand details"}
-              aria-expanded={expanded}
-              onClick={onToggleExpand}
+              disabled={reconnecting}
+              onClick={onReconnect}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-2.5 text-caption font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
             >
-              <ChevronDown
-                className={cn(
-                  "size-3.5 text-muted-foreground-2 transition-transform duration-150",
-                  expanded && "rotate-180",
-                )}
-              />
-            </Button>
+              {reconnecting && <DotGridLoader size={10} />}
+              <span>{reconnecting ? "…" : "Reconnect"}</span>
+            </button>
+          ) : connected ? (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Actions for ${sub.label}`}
+                    />
+                  }
+                >
+                  <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuItem disabled={refreshing} onClick={onRefresh}>
+                    <RefreshCw className="size-3.5 text-muted-foreground-2" />
+                    <span>Refresh status</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={onManage}>
+                    <SlidersHorizontal className="size-3.5 text-muted-foreground-2" />
+                    <span>Manage</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={disconnecting}
+                    onClick={onDisconnect}
+                  >
+                    <Unplug className="size-3.5" />
+                    <span>
+                      {disconnecting ? "Disconnecting…" : "Disconnect"}
+                    </span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              {hasDetails ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={expanded ? "Collapse details" : "Expand details"}
+                  aria-expanded={expanded}
+                  onClick={onToggleExpand}
+                >
+                  <ChevronDown
+                    className={cn(
+                      "size-3.5 text-muted-foreground-2 transition-transform duration-150",
+                      expanded && "rotate-180",
+                    )}
+                  />
+                </Button>
+              ) : (
+                <span className="size-6 shrink-0" aria-hidden="true" />
+              )}
+            </>
           ) : (
-            <span className="size-6 shrink-0" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={onManage}
+              className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-secondary/75 px-3 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
+            >
+              Connect
+            </button>
           )}
         </div>
 
         {/* Mobile compact quota strip */}
-        {(win5h || win7d) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-11 sm:hidden">
+        {connected && (win5h || win7d) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-12 sm:hidden">
             {win5h && (
               <span className="inline-flex items-center gap-1.5 text-caption">
                 <span className="text-muted-foreground-3">5h</span>
@@ -562,7 +809,7 @@ function SubscriptionConnectionRow({
 
       {/* Inline subscription detail drawer */}
       {expanded && hasDetails && (
-        <div className="flex flex-col gap-2 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[60px]">
+        <div className="flex flex-col gap-2 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[64px]">
           <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {sub.sources.length > 0 && (
               <div className="flex items-baseline gap-2">
@@ -608,9 +855,11 @@ function ProviderConnectionRow({
   expanded,
   toggling,
   probing,
+  refreshing,
   deleting,
   onToggleExpand,
   onToggleEnabled,
+  onRefresh,
   onProbe,
   onEdit,
   onDelete,
@@ -619,9 +868,11 @@ function ProviderConnectionRow({
   expanded: boolean;
   toggling: boolean;
   probing: boolean;
+  refreshing: boolean;
   deleting: boolean;
   onToggleExpand: () => void;
   onToggleEnabled: (enabled: boolean) => void;
+  onRefresh: () => void;
   onProbe: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -634,12 +885,12 @@ function ProviderConnectionRow({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-card-hover/50">
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-card-hover/50">
         {/* Left identity */}
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span
             className={cn(
-              "flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary transition-opacity",
+              "flex size-9 shrink-0 items-center justify-center rounded-xl bg-secondary/70 transition-opacity",
               !provider.enabled && "opacity-45",
             )}
           >
@@ -658,9 +909,11 @@ function ProviderConnectionRow({
                 {provider.name}
               </span>
               {!provider.enabled && (
-                <span className="shrink-0 rounded border border-border-1 bg-section px-1.5 py-px text-[10px] font-medium text-muted-foreground-3">
-                  Disabled
-                </span>
+                <ConnectionStatusPill
+                  tone="disconnected"
+                  label="Disabled"
+                  className="px-2 py-px text-[10.5px]"
+                />
               )}
             </div>
             <span className="truncate text-caption text-muted-foreground-2">
@@ -693,6 +946,15 @@ function ProviderConnectionRow({
               <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem disabled={refreshing} onClick={onRefresh}>
+                <RefreshCw
+                  className={cn(
+                    "size-3.5 text-muted-foreground-2",
+                    refreshing && "animate-spin",
+                  )}
+                />
+                <span>{refreshing ? "Refreshing…" : "Refresh models"}</span>
+              </DropdownMenuItem>
               <DropdownMenuItem disabled={probing} onClick={onProbe}>
                 <Activity className="size-3.5 text-muted-foreground-2" />
                 <span>{probing ? "Checking…" : "Check connection"}</span>
@@ -737,7 +999,7 @@ function ProviderConnectionRow({
 
       {/* Expandable detail drawer */}
       {expanded && (
-        <div className="flex flex-col gap-3 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[60px]">
+        <div className="flex flex-col gap-3 border-t-[0.5px] border-border-1 px-4 py-3 text-caption sm:pl-[64px]">
           <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2">
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="shrink-0 text-muted-foreground-3">Endpoint</span>
@@ -786,7 +1048,7 @@ function ProviderConnectionRow({
                 {models.map((mid) => (
                   <span
                     key={mid}
-                    className="rounded-md border border-border-1 bg-card px-2 py-0.5 font-mono text-micro text-muted-foreground-1"
+                    className="rounded-md bg-secondary/60 px-2 py-0.5 font-mono text-micro text-muted-foreground-1"
                   >
                     {mid}
                   </span>

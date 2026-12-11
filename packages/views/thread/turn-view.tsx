@@ -36,6 +36,7 @@ import {
   cn,
   copyText,
   toast,
+  useKeysAtMount,
   usePresence,
   type ChangedFileSummary,
   type WorkGroupAggregateSummary,
@@ -54,11 +55,17 @@ import {
   BypassPermissionNotice,
   isBypassPermissionError,
 } from "./bypass-permission-notice";
+import {
+  LlmErrorNotice,
+  formatGenericErrorTitle,
+  isLlmGatewayError,
+} from "./llm-error-notice";
 import { MachineFailureNotice, MachineStatusLine } from "./machine-turn-status";
 import { SubagentGroup } from "./subagent-group";
 import {
   deriveLiveActivity,
   estimateTokensFromBlocks,
+  getSubagentWaveBoundaryMs,
   isMainAgentStreaming,
   isTaskActive,
   lastMainAgentActivityMs,
@@ -633,6 +640,10 @@ export const TurnView = React.memo(function TurnView({
     () => splitTurnIntoSegments(partition, startedAtMs, completedAtMs, !isLatestTurn),
     [partition, startedAtMs, completedAtMs, isLatestTurn],
   );
+  const steerKeysAtMount = useKeysAtMount(
+    segments.flatMap((seg) => (seg.steerAfter ? [seg.steerAfter.id] : [])),
+  );
+  const blockKeysAtMount = useKeysAtMount(blocks.map((b) => b.id));
   const hasChronologicalSteers = segments.length > 1;
   const hasAnyErrorBlock = React.useMemo(
     () => segments.some((seg) => seg.errorBlocks.length > 0),
@@ -907,84 +918,177 @@ export const TurnView = React.memo(function TurnView({
           const segHasFinalAnswer = Boolean(
             seg.finalTextBlock && seg.finalTextBlock.content.trim().length > 0,
           );
-          const segShowWorkGroup =
-            seg.hasWork ||
-            (segIsActive && seg.pureTextBlocks.length === 0 && !machineWaking);
           const segRunningSubagents = seg.subagentTasks.filter((t) =>
             isTaskActive(t.task),
           ).length;
-          const segLiveActivity = segIsActive
-            ? deriveLiveActivity(seg.blocks, {
-                runningSubagents: segRunningSubagents,
-                planMode: turn.planMode,
-              })
-            : undefined;
-          const segAggregateSummary = buildAggregateSummary(seg.workBlocks);
-          const segLineStats = computeTurnLineStats(seg.blocks);
+          const pendingInteractiveBlocks = seg.blocks.filter(
+            (b) =>
+              (b.kind === "approval" && b.status === "pending") ||
+              (b.kind === "question" && b.status === "pending") ||
+              (b.kind === "plan" && b.status === "proposed"),
+          );
+          const lastChunk = seg.chunks[seg.chunks.length - 1];
+          const lastChunkHasActiveSubagents =
+            lastChunk?.kind === "subagents" &&
+            lastChunk.tasks.some((t) => isTaskActive(t.task));
+          const showTrailingActiveWorkGroup =
+            segIsActive &&
+            !seg.finalTextBlock &&
+            seg.pureTextBlocks.length === 0 &&
+            !machineWaking &&
+            lastChunk?.kind !== "work" &&
+            (!lastChunkHasActiveSubagents || pendingInteractiveBlocks.length > 0);
+
+          let workChunkCount = 0;
+          let lastWorkChunkIdx = -1;
+          seg.chunks.forEach((chunk, idx) => {
+            if (chunk.kind === "work") {
+              workChunkCount += 1;
+              lastWorkChunkIdx = idx;
+            }
+          });
+          const hasMultipleChunks = seg.chunks.length > 1;
+          const useSingleChunkTurnTiming =
+            !hasChronologicalSteers &&
+            !hasMultipleChunks &&
+            !showTrailingActiveWorkGroup;
           const segStartedAtMs = !hasChronologicalSteers
             ? startedAtMs
             : seg.startedAtMs;
-          const segQuietSince =
-            isActiveTurn && isLastSegment && tailWaiting
-              ? lastMainAgentActivityMs(seg.blocks)
-              : undefined;
-          const segDurationMs = !hasChronologicalSteers
-            ? (durationMs ??
-              (segQuietSince !== undefined && startedAtMs !== undefined
-                ? Math.max(0, segQuietSince - startedAtMs)
-                : undefined))
-            : segIsActive
-              ? undefined
-              : (seg.durationMs ??
-                (segQuietSince !== undefined && segStartedAtMs !== undefined
-                  ? Math.max(0, segQuietSince - segStartedAtMs)
-                  : undefined));
 
           return (
             <React.Fragment key={seg.id}>
-              {segShowWorkGroup && (
-                <WorkGroup
-                  isActive={segIsActive}
-                  startedAtMs={segStartedAtMs}
-                  durationMs={segDurationMs}
-                  outputTokens={isLastSegment ? realOutputTokens : undefined}
-                  estimatedTokens={isLastSegment ? estimatedTokens : undefined}
-                  hasFinalAnswer={segHasFinalAnswer || Boolean(seg.steerAfter)}
-                  stepCount={seg.workBlocks.length}
-                  aggregateSummary={segAggregateSummary}
-                  lineStats={segLineStats}
-                  currentActivity={segLiveActivity}
-                  verbSeed={`${turn.id}:${segIdx}`}
-                >
-                  <TranscriptStepList
-                    threadId={threadId}
-                    cwd={cwd}
-                    turnActive={segIsActive}
-                    // Once the answer streams below, the last group is no longer live
-                    liveTail={segIsActive && !seg.finalTextBlock}
-                    blocks={seg.workBlocks}
-                    onOpenDiff={onOpenDiff}
-                    onUrlClick={handleUrlClick}
-                    onFileClick={handleFileClick}
-                  />
-                </WorkGroup>
-              )}
+              {/* Chronological work & subagent waves in true creation order */}
+              {seg.chunks.map((chunk, chunkIdx) => {
+                if (chunk.kind === "subagents") {
+                  return (
+                    <SubagentGroup
+                      key={chunk.id}
+                      threadId={threadId}
+                      tasks={chunk.tasks}
+                      toolCallsByTaskId={partition.subagentToolCalls}
+                      childrenByParent={partition.subagentChildren}
+                      turnSettledAbnormally={settledAbnormally}
+                      isCloud={isCloud}
+                    />
+                  );
+                }
 
-              {/* Subagents spawned during this segment */}
-              {seg.subagentTasks.length > 0 && (
-                <SubagentGroup
-                  threadId={threadId}
-                  tasks={seg.subagentTasks}
-                  toolCallsByTaskId={partition.subagentToolCalls}
-                  childrenByParent={partition.subagentChildren}
-                  turnSettledAbnormally={settledAbnormally}
-                  isCloud={isCloud}
-                />
-              )}
+                const isLastChunkInSeg = chunkIdx === seg.chunks.length - 1;
+                const chunkIsActive =
+                  segIsActive && !seg.finalTextBlock && isLastChunkInSeg;
+                const isLastWorkGroupInTurn =
+                  isLastSegment &&
+                  !showTrailingActiveWorkGroup &&
+                  chunkIdx === lastWorkChunkIdx;
+                const chunkStartedAtMs = useSingleChunkTurnTiming
+                  ? startedAtMs
+                  : (chunk.startedAtMs ?? (chunkIdx === 0 ? segStartedAtMs : undefined));
+                const chunkQuietSince =
+                  isActiveTurn && isLastSegment && tailWaiting && isLastChunkInSeg
+                    ? lastMainAgentActivityMs(chunk.blocks)
+                    : undefined;
+                const chunkDurationMs = chunkIsActive
+                  ? undefined
+                  : useSingleChunkTurnTiming
+                    ? (durationMs ??
+                      chunk.durationMs ??
+                      (chunkQuietSince !== undefined && startedAtMs !== undefined
+                        ? Math.max(0, chunkQuietSince - startedAtMs)
+                        : undefined))
+                    : (chunk.durationMs ??
+                      (chunkQuietSince !== undefined && chunkStartedAtMs !== undefined
+                        ? Math.max(0, chunkQuietSince - chunkStartedAtMs)
+                        : undefined));
+                const chunkAggregateSummary = buildAggregateSummary(chunk.blocks);
+                const chunkLineStats =
+                  workChunkCount === 1 && seg.subagentTasks.length === 0
+                    ? computeTurnLineStats(seg.blocks)
+                    : computeTurnLineStats(chunk.blocks);
+                const chunkLiveBlocks =
+                  pendingInteractiveBlocks.length > 0
+                    ? [...chunk.blocks, ...pendingInteractiveBlocks]
+                    : chunk.blocks;
+                const chunkLiveActivity = chunkIsActive
+                  ? deriveLiveActivity(chunkLiveBlocks, {
+                      runningSubagents: segRunningSubagents,
+                      planMode: turn.planMode && seg.chunks.length === 1 && chunkIdx === 0,
+                    })
+                  : undefined;
+                const chunkHasFollowing =
+                  segHasFinalAnswer ||
+                  Boolean(seg.steerAfter) ||
+                  chunkIdx < seg.chunks.length - 1 ||
+                  showTrailingActiveWorkGroup;
+
+                return (
+                  <WorkGroup
+                    key={chunk.id}
+                    isActive={chunkIsActive}
+                    startedAtMs={chunkStartedAtMs}
+                    durationMs={chunkDurationMs}
+                    outputTokens={isLastWorkGroupInTurn ? realOutputTokens : undefined}
+                    estimatedTokens={isLastWorkGroupInTurn ? estimatedTokens : undefined}
+                    hasFinalAnswer={chunkHasFollowing}
+                    stepCount={chunk.blocks.length}
+                    aggregateSummary={chunkAggregateSummary}
+                    lineStats={chunkLineStats}
+                    currentActivity={chunkLiveActivity}
+                    verbSeed={`${turn.id}:${chunk.id}`}
+                  >
+                    <TranscriptStepList
+                      threadId={threadId}
+                      cwd={cwd}
+                      turnActive={segIsActive && !seg.finalTextBlock}
+                      // Only the newest active work chunk keeps its tail group live
+                      liveTail={chunkIsActive}
+                      blocks={chunk.blocks}
+                      onOpenDiff={onOpenDiff}
+                      onUrlClick={handleUrlClick}
+                      onFileClick={handleFileClick}
+                    />
+                  </WorkGroup>
+                );
+              })}
+
+              {/* Empty active WorkGroup when the turn just started or continues after a subagent wave */}
+              {showTrailingActiveWorkGroup &&
+                (() => {
+                  const trailingWorkId = `${seg.id}:work-${workChunkCount}`;
+                  const trailingStartedAtMs =
+                    lastChunk?.kind === "subagents"
+                      ? (getSubagentWaveBoundaryMs(lastChunk.tasks) ?? segStartedAtMs)
+                      : segStartedAtMs;
+                  const trailingLiveActivity = deriveLiveActivity(
+                    pendingInteractiveBlocks,
+                    {
+                      runningSubagents: segRunningSubagents,
+                      planMode: turn.planMode && seg.chunks.length === 0,
+                    },
+                  );
+                  return (
+                    <WorkGroup
+                      key={trailingWorkId}
+                      isActive
+                      startedAtMs={trailingStartedAtMs}
+                      outputTokens={isLastSegment ? realOutputTokens : undefined}
+                      estimatedTokens={isLastSegment ? estimatedTokens : undefined}
+                      hasFinalAnswer={false}
+                      stepCount={0}
+                      currentActivity={trailingLiveActivity}
+                      verbSeed={`${turn.id}:${trailingWorkId}`}
+                    >
+                      {null}
+                    </WorkGroup>
+                  );
+                })()}
 
               {/* Pure text response (segments without thinking/tools) */}
               {seg.pureTextBlocks.map((block) => (
-                <AgentTranscriptEnter key={block.id} animate={segIsActive}>
+                <AgentTranscriptEnter
+                  key={block.id}
+                  animate={segIsActive && !blockKeysAtMount.has(block.id)}
+                >
                   <StreamingMarkdown
                     content={block.content}
                     isStreaming={Boolean(block.streaming)}
@@ -1014,7 +1118,9 @@ export const TurnView = React.memo(function TurnView({
               {seg.finalTextBlock && (
                 <AgentTranscriptEnter
                   key={seg.finalTextBlock.id}
-                  animate={segIsActive}
+                  animate={
+                    segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)
+                  }
                 >
                   <StreamingMarkdown
                     content={seg.finalTextBlock.content}
@@ -1047,7 +1153,7 @@ export const TurnView = React.memo(function TurnView({
                 );
               })}
 
-              {/* Error blocks in this segment (machine/permission failures get friendly copy + fix action) */}
+              {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
               {seg.errorBlocks.map((block) =>
                 isBypassPermissionError(block.code, block.message) ? (
                   <BypassPermissionNotice
@@ -1062,20 +1168,28 @@ export const TurnView = React.memo(function TurnView({
                     code={block.code}
                     message={block.message}
                   />
+                ) : isLlmGatewayError(block.code, block.message) ? (
+                  <LlmErrorNotice
+                    key={block.id}
+                    code={block.code}
+                    message={block.message}
+                  />
                 ) : (
-                <div
-                  key={block.id}
-                  data-slot="error-block"
-                  className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive"
-                >
-                  <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="font-medium">{block.code}</span>
-                    <span className="whitespace-pre-wrap break-words opacity-90">
-                      {block.message}
-                    </span>
+                  <div
+                    key={block.id}
+                    data-slot="error-block"
+                    className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive"
+                  >
+                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="font-medium">
+                        {formatGenericErrorTitle(block.code)}
+                      </span>
+                      <span className="whitespace-pre-wrap break-words opacity-90">
+                        {block.message}
+                      </span>
+                    </div>
                   </div>
-                </div>
                 ),
               )}
 
@@ -1089,11 +1203,16 @@ export const TurnView = React.memo(function TurnView({
                   ).trim();
                   const steerAttachments = seg.steerAfter.attachments ?? [];
                   if (!steerText && steerAttachments.length === 0) return null;
+                  const animateSteer =
+                    isActiveTurn && !steerKeysAtMount.has(seg.steerAfter.id);
                   return (
                     <div className="flex flex-col items-end gap-1 py-1.5">
                       <div
                         data-slot="turn-steer-message"
-                        className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+                        className={cn(
+                          animateSteer && "glass-rise-in",
+                          "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
+                        )}
                       >
                         {steerAttachments.length > 0 && (
                           <AttachmentThumbnails
@@ -1130,7 +1249,7 @@ export const TurnView = React.memo(function TurnView({
                 <div
                   key={`steer-${idx}`}
                   data-slot="turn-steer-message"
-                  className="glass-rise-in max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+                  className="max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
                 >
                   <CollapsibleMessageText>
                     <p className="whitespace-pre-wrap break-words">{steerText}</p>
@@ -1151,11 +1270,23 @@ export const TurnView = React.memo(function TurnView({
             />
           ) : machineFailureCopy(turn.errorCode) ? (
             <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
+          ) : isLlmGatewayError(turn.errorCode, turn.errorMessage) ? (
+            <LlmErrorNotice
+              code={turn.errorCode}
+              message={turn.errorMessage}
+            />
           ) : (
             turn.errorMessage && (
               <div className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive">
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
-                <span>{turn.errorMessage}</span>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="font-medium">
+                    {formatGenericErrorTitle(turn.errorCode)}
+                  </span>
+                  <span className="whitespace-pre-wrap break-words opacity-90">
+                    {turn.errorMessage}
+                  </span>
+                </div>
               </div>
             )
           ))}

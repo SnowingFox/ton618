@@ -114,7 +114,10 @@ export function SubagentStatusIndicator({
     return (
       <Square
         aria-label="Stopped"
-        className={cn("size-2.5 shrink-0 text-muted-foreground-3", className)}
+        className={cn(
+          "size-2.5 shrink-0 fill-destructive/20 text-destructive",
+          className
+        )}
       />
     )
   }
@@ -328,13 +331,13 @@ export function SubagentTaskCard({
     </div>
   )
 
-  // Rounded card on a subtle surface. No negative outdent: the collapsible
+  // Rounded card on a whisper-light surface. No negative outdent: the collapsible
   // wrapper is overflow-hidden and would clip the left edge + radius.
   const sharedClassName = cn(
-    "@container/subagent-card group/subagent flex w-full flex-col rounded-[10px] border-[0.5px] border-border-1 bg-secondary/40 px-3.5 py-2.5 text-left outline-none transition-[background-color,border-color] duration-150",
+    "@container/subagent-card group/subagent flex w-full flex-col rounded-[10px] border-[0.5px] border-border-1/85 bg-secondary/[0.18] px-3.5 py-2.5 text-left outline-none transition-[background-color,border-color] duration-150",
     onClick &&
-      "cursor-pointer hover:border-border-2 hover:bg-secondary/70 focus-visible:border-border-2 focus-visible:bg-secondary/70",
-    selected && "border-border-2 bg-secondary/80",
+      "cursor-pointer hover:border-border-2 hover:bg-secondary/40 focus-visible:border-border-2 focus-visible:bg-secondary/40",
+    selected && "border-border-2 bg-secondary/50",
     className
   )
 

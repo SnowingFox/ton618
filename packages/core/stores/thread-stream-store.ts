@@ -75,6 +75,10 @@ export interface ThreadStreamStore {
     ts: string,
     event: StreamEvent,
   ) => void;
+  applyEventsBatch: (
+    threadId: string,
+    events: ReadonlyArray<{ seq: number; ts: string; event: StreamEvent }>,
+  ) => void;
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
@@ -308,6 +312,85 @@ function closeOpenTurnStreams(
   };
 }
 
+function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
+  if (!a) return false;
+  return (
+    a.id === b.id &&
+    a.status === b.status &&
+    a.userMessage === b.userMessage &&
+    a.completedAt === b.completedAt &&
+    a.durationMs === b.durationMs &&
+    a.errorCode === b.errorCode &&
+    a.errorMessage === b.errorMessage &&
+    a.waitingOnTasks === b.waitingOnTasks &&
+    a.usage?.outputTokens === b.usage?.outputTokens &&
+    a.usage?.totalTokens === b.usage?.totalTokens &&
+    (a.steers?.length ?? 0) === (b.steers?.length ?? 0) &&
+    (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
+  );
+}
+
+function isBlockUnchanged(a: ChatBlock | undefined, b: ChatBlock): boolean {
+  if (!a || a.kind !== b.kind || a.seq !== b.seq || a.updatedAt !== b.updatedAt) {
+    return false;
+  }
+  switch (a.kind) {
+    case "text":
+      return (
+        b.kind === "text" &&
+        a.streaming === b.streaming &&
+        a.content === b.content
+      );
+    case "thinking":
+      return (
+        b.kind === "thinking" &&
+        a.streaming === b.streaming &&
+        a.content === b.content &&
+        a.durationMs === b.durationMs
+      );
+    case "tool_call":
+      return (
+        b.kind === "tool_call" &&
+        a.status === b.status &&
+        a.completedAt === b.completedAt &&
+        a.error === b.error
+      );
+    case "task":
+      return (
+        b.kind === "task" &&
+        a.task.status === b.task.status &&
+        a.task.completedAt === b.task.completedAt &&
+        a.task.liveActivity === b.task.liveActivity &&
+        (a.task.steps?.length ?? 0) === (b.task.steps?.length ?? 0) &&
+        (a.task.messages?.length ?? 0) === (b.task.messages?.length ?? 0) &&
+        a.task.output === b.task.output &&
+        a.task.error === b.task.error
+      );
+    case "error":
+      return (
+        b.kind === "error" && a.code === b.code && a.message === b.message
+      );
+    case "plan":
+      return (
+        b.kind === "plan" &&
+        a.status === b.status &&
+        a.markdown === b.markdown
+      );
+    case "approval":
+      return b.kind === "approval" && a.status === b.status;
+    case "question":
+      return b.kind === "question" && a.status === b.status;
+    case "steer":
+      return (
+        b.kind === "steer" &&
+        a.text === b.text &&
+        (a.attachments?.length ?? 0) === (b.attachments?.length ?? 0)
+      );
+    case "diff":
+      return b.kind === "diff" && a.files.length === b.files.length;
+  }
+}
+
 function hydrateThreadState(
   threadId: string,
   detail: ThreadDetail,
@@ -326,7 +409,8 @@ function hydrateThreadState(
   let lastUsage: TurnUsage | null = detail.thread.lastUsage ?? null;
 
   for (const turn of detail.turns ?? []) {
-    turnsById[turn.id] = turn;
+    const prevTurn = existing?.turnsById[turn.id];
+    turnsById[turn.id] = isTurnUnchanged(prevTurn, turn) ? prevTurn! : turn;
     turnOrder.push(turn.id);
     if (turn.status === "running" || turn.status === "queued") {
       activeTurnId = turn.id;
@@ -410,54 +494,56 @@ function hydrateThreadState(
         };
       }
     }
-    if (!(block.id in blocksById)) {
-      blockOrder.push(block.id);
+    const prevBlock = existing?.blocksById[block.id];
+    const stableBlock = isBlockUnchanged(prevBlock, block) ? prevBlock! : block;
+    if (!(stableBlock.id in blocksById)) {
+      blockOrder.push(stableBlock.id);
     }
-    blocksById[block.id] = block;
-    if (block.seq > maxBlockSeq) {
-      maxBlockSeq = block.seq;
+    blocksById[stableBlock.id] = stableBlock;
+    if (stableBlock.seq > maxBlockSeq) {
+      maxBlockSeq = stableBlock.seq;
     }
 
-    switch (block.kind) {
+    switch (stableBlock.kind) {
       case "text":
-        if (block.streaming) {
-          next.activeTextBlockIdByTurn[block.turnId] = block.id;
+        if (stableBlock.streaming) {
+          next.activeTextBlockIdByTurn[stableBlock.turnId] = stableBlock.id;
         }
         break;
       case "thinking":
-        if (block.streaming) {
-          next.activeThinkingBlockIdByTurn[block.turnId] = block.id;
+        if (stableBlock.streaming) {
+          next.activeThinkingBlockIdByTurn[stableBlock.turnId] = stableBlock.id;
         }
         break;
       case "tool_call":
-        next.toolCallBlockIdByCallId[block.callId] = block.id;
+        next.toolCallBlockIdByCallId[stableBlock.callId] = stableBlock.id;
         break;
       case "plan":
-        next.planBlockIdByPlanId[block.planId] = block.id;
-        if (block.status === "proposed") {
-          pendingPlan = block;
-        } else if (pendingPlan?.planId === block.planId) {
+        next.planBlockIdByPlanId[stableBlock.planId] = stableBlock.id;
+        if (stableBlock.status === "proposed") {
+          pendingPlan = stableBlock;
+        } else if (pendingPlan?.planId === stableBlock.planId) {
           pendingPlan = null;
         }
         break;
       case "approval":
-        next.approvalBlockIdByApprovalId[block.approvalId] = block.id;
-        if (block.status === "pending") {
-          pendingApprovals[block.approvalId] = block;
+        next.approvalBlockIdByApprovalId[stableBlock.approvalId] = stableBlock.id;
+        if (stableBlock.status === "pending") {
+          pendingApprovals[stableBlock.approvalId] = stableBlock;
         } else {
-          delete pendingApprovals[block.approvalId];
+          delete pendingApprovals[stableBlock.approvalId];
         }
         break;
       case "question":
-        next.questionBlockIdByQuestionId[block.questionId] = block.id;
-        if (block.status === "pending") {
-          pendingQuestions[block.questionId] = block;
+        next.questionBlockIdByQuestionId[stableBlock.questionId] = stableBlock.id;
+        if (stableBlock.status === "pending") {
+          pendingQuestions[stableBlock.questionId] = stableBlock;
         } else {
-          delete pendingQuestions[block.questionId];
+          delete pendingQuestions[stableBlock.questionId];
         }
         break;
       case "task":
-        next.taskBlockIdByTaskId[block.task.taskId] = block.id;
+        next.taskBlockIdByTaskId[stableBlock.task.taskId] = stableBlock.id;
         break;
       case "diff":
       case "steer":
@@ -2131,6 +2217,26 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         threads: {
           ...store.threads,
           [threadId]: next,
+        },
+      };
+    }),
+
+  applyEventsBatch: (threadId, events) =>
+    set((store) => {
+      if (events.length === 0) return store;
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      let cur = prev;
+      for (const item of events) {
+        cur = reduceThreadEvent(cur, item.seq, item.ts, item.event);
+      }
+      if (cur === prev && threadId in store.threads) {
+        return store;
+      }
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: cur,
         },
       };
     }),

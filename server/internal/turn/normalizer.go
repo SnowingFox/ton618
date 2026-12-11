@@ -1074,8 +1074,8 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			}
 		}
 		errID := fmt.Sprintf("error-%s-%d", ev.TurnID, seq)
-		errCode := ev.Code
-		if errCode == "" {
+		errCode := strings.TrimSpace(ev.Code)
+		if errCode == "" || strings.EqualFold(errCode, "success") {
 			errCode = "turn_failed"
 		}
 		errBlk := &protocol.ChatBlock{

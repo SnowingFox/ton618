@@ -58,7 +58,7 @@ func (b *BYOKSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string)
 	enabledCount := 0
 
 	for _, cfg := range configs {
-		if !cfg.Enabled {
+		if !cfg.Enabled || cfg.Discovered {
 			continue
 		}
 		enabledCount++

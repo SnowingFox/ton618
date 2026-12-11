@@ -424,11 +424,47 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
     body: "The machine couldn't be started or reached. Check it on the Machines page, then send a message to try again.",
     link: { label: "Open machines", to: "/machines" },
   },
+  machine_disconnected: {
+    title: "Machine disconnected",
+    body: "The connection to the machine dropped before the turn finished. Check it on the Machines page, then send a message to try again.",
+    link: { label: "Open machines", to: "/machines" },
+  },
+  machine_asleep: {
+    title: "Machine is asleep",
+    body: "This cloud machine is asleep. Wake it on the Machines page or send a message to wake it automatically.",
+    link: { label: "Open machines", to: "/machines" },
+  },
+  machine_busy: {
+    title: "Machine is busy",
+    body: "This cloud machine is busy with another operation. Wait a moment or check it on the Machines page, then try again.",
+    link: { label: "Open machines", to: "/machines" },
+  },
+  machine_deleted: {
+    title: "Machine no longer exists",
+    body: "This cloud machine was deleted. Switch to another machine or create a new one on the Machines page.",
+    link: { label: "Open machines", to: "/machines" },
+  },
 };
 
-/** Friendly copy for machine-related turn failure codes; undefined for anything else. */
+const GENERIC_MACHINE_FAILURE: MachineFailureCopy = {
+  title: "Machine error",
+  body: "The machine ran into a problem running this turn. Check it on the Machines page, then send a message to try again.",
+  link: { label: "Open machines", to: "/machines" },
+};
+
+/**
+ * Friendly copy for machine & credit-related turn failure codes (including a clean fallback
+ * for any `machine_*` code such as `machine_error`); undefined for anything else.
+ */
 export function machineFailureCopy(code?: string): MachineFailureCopy | undefined {
-  return code ? MACHINE_FAILURES[code] : undefined;
+  const normalized = code?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const known = MACHINE_FAILURES[normalized];
+  if (known) return known;
+  if (normalized.startsWith("machine_")) {
+    return GENERIC_MACHINE_FAILURE;
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------

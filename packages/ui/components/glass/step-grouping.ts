@@ -240,15 +240,18 @@ export function formatShortShellCommand(
   maxLength: number = 48
 ): string | undefined {
   if (!command) return undefined
-  const firstLine = command
+  // Join shell line continuations (`\` + newline) before picking the first real command line
+  const joined = command.replace(/\\[ \t]*\r?\n[ \t]*/g, " ")
+  const firstLine = joined
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .find((line) => line.length > 0)
+    .find((line) => line.length > 0 && !line.startsWith("#") && !/^\\+$/.test(line))
   if (!firstLine) return undefined
 
   // Strip common leading `cd <dir> && ` boilerplate so the meaningful command stands out
   const stripped = firstLine
-    .replace(/^cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*&&\s*/i, "")
+    .replace(/^(?:cd\s+(?:"[^"]+"|'[^']+'|\S+)\s*&&\s*)+/i, "")
+    .replace(/^\s*\\+\s*/, "")
     .replace(/\s+/g, " ")
     .trim()
 

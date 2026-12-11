@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useParams } from "react-router-dom";
-import { Cloud, Laptop, Plus, Server } from "lucide-react";
+import { Cloud, Laptop, Plus } from "lucide-react";
 import {
   useMachines,
   useMachinesConfig,
@@ -14,7 +14,11 @@ import { TopBar } from "../shell/topbar";
 import { AddDevboxDialog } from "../devboxes/add-devbox-dialog";
 import { DevboxRow, DevboxRowSkeleton } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
-import { PairedDevicesList, PairingRequestsBanner } from "./devices-section";
+import {
+  AddDeviceDialog,
+  ConnectedDeviceRows,
+  PairingRequestsBanner,
+} from "./devices-section";
 import { MachineCard, MachineCardSkeleton } from "./machine-card";
 import { MachineDetailSheet } from "./machine-detail-sheet";
 import { describeLifecyclePolicy, resolveDisplayStatus } from "./machine-model";
@@ -32,7 +36,7 @@ function SectionHeader({
   action?: React.ReactNode;
 }): React.JSX.Element {
   return (
-    <div className="flex items-end justify-between gap-3 px-0.5">
+    <div className="flex items-center justify-between gap-3 px-0.5">
       <div className="flex min-w-0 flex-col gap-0.5">
         <h2 className="text-label font-medium text-foreground">{title}</h2>
         <p className="text-caption text-muted-foreground-2">{description}</p>
@@ -42,12 +46,31 @@ function SectionHeader({
   );
 }
 
+function SectionActionButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border-[0.5px] border-border-2 bg-card px-2.5 text-[12px] font-medium text-foreground shadow-plate transition-colors outline-none hover:bg-secondary/75 focus-visible:ring-1 focus-visible:ring-ring/40"
+    >
+      <Plus className="size-3.5 text-muted-foreground-1" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
 const CARD_FRAME =
   "divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card";
 
 /**
- * Machines: cloud machines (lifecycle: sleep, wake, checkpoints) above always-on devboxes
- * (SSH / Docker targets, paired devices, this computer) that never sleep and are not billed.
+ * Machines: cloud machines (lifecycle: sleep, wake, checkpoints), always-on SSH devboxes,
+ * and your devices (this computer plus any connected workstations/servers).
  */
 export function MachinesPage(): React.JSX.Element {
   const { machineId } = useParams<{ machineId?: string }>();
@@ -60,6 +83,7 @@ export function MachinesPage(): React.JSX.Element {
 
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
   const [addDevboxOpen, setAddDevboxOpen] = React.useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
 
   const machines = machinesQuery.data ?? [];
   const machineSkeletons = useSkeletonCount("machines", machinesQuery.data?.length);
@@ -82,21 +106,7 @@ export function MachinesPage(): React.JSX.Element {
 
   return (
     <div data-slot="machines-page" className="flex min-h-0 flex-1 flex-col">
-      <TopBar
-        title="Machines"
-        actions={
-          <>
-            <Button size="sm" variant="ghost" onClick={() => setAddDevboxOpen(true)}>
-              <Server className="size-3.5" />
-              <span className="max-sm:hidden">Add SSH devbox</span>
-            </Button>
-            <Button size="sm" onClick={() => setNewMachineOpen(true)}>
-              <Plus className="size-3.5" />
-              <span>New cloud machine</span>
-            </Button>
-          </>
-        }
-      />
+      <TopBar title="Machines" />
 
       <div ref={layout.containerRef} className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
@@ -109,6 +119,12 @@ export function MachinesPage(): React.JSX.Element {
                   policy
                     ? `${describeLifecyclePolicy(policy)}.`
                     : "Sleep when idle and wake on the next message. You pay only while awake."
+                }
+                action={
+                  <SectionActionButton
+                    label="New"
+                    onClick={() => setNewMachineOpen(true)}
+                  />
                 }
               />
               <div className={CARD_FRAME}>
@@ -153,13 +169,10 @@ export function MachinesPage(): React.JSX.Element {
                 title="SSH devboxes"
                 description="Always on, never billed: your own remote hosts connected over SSH."
                 action={
-                  <button
-                    type="button"
+                  <SectionActionButton
+                    label="Add SSH"
                     onClick={() => setAddDevboxOpen(true)}
-                    className="cursor-pointer text-caption text-muted-foreground-2 underline-offset-4 transition-colors hover:text-foreground hover:underline"
-                  >
-                    Add SSH devbox
-                  </button>
+                  />
                 }
               />
               <div className={CARD_FRAME}>
@@ -175,41 +188,35 @@ export function MachinesPage(): React.JSX.Element {
               </div>
             </section>
 
+            {/* Your devices (this computer + any connected machines) */}
             <section className="flex flex-col gap-2.5">
               <SectionHeader
-                title="Paired devices"
-                description={
-                  <>
-                    Laptops, build servers and VPS pools running{" "}
-                    <code className="font-mono">ton618-daemon</code>.
-                  </>
-                }
-              />
-              {/* Next to the device list and the pairing help: the code shows up where it was asked for. */}
-              <PairingRequestsBanner />
-              <PairedDevicesList />
-            </section>
-
-            <section className="flex flex-col gap-2.5">
-              <SectionHeader
-                title="This computer"
+                title="Your devices"
                 description={
                   embeddedNode
-                    ? `${embeddedNode.hostname} · ${embeddedNode.os}/${embeddedNode.arch}${embeddedNode.version ? ` · v${embeddedNode.version}` : ""}`
-                    : "The node built into this Ton618 server."
+                    ? `${embeddedNode.hostname} · ${embeddedNode.os}/${embeddedNode.arch} and any other machines connected to run threads locally.`
+                    : "This computer and any other machines connected to run threads locally."
+                }
+                action={
+                  <SectionActionButton
+                    label="Add device"
+                    onClick={() => setAddDeviceOpen(true)}
+                  />
                 }
               />
+              <PairingRequestsBanner />
               <div className={CARD_FRAME}>
                 {targetsQuery.isLoading ? (
                   <DevboxRowSkeleton />
                 ) : localTargets.length === 0 ? (
                   <div className="flex items-center gap-3 px-4 py-3 text-caption text-muted-foreground-2">
                     <Laptop className="size-4 shrink-0" />
-                    <span>Waiting for the local node…</span>
+                    <span>Waiting for the local device…</span>
                   </div>
                 ) : (
                   localTargets.map((target) => <DevboxRow key={target.id} target={target} />)
                 )}
+                <ConnectedDeviceRows />
               </div>
             </section>
           </div>
@@ -232,6 +239,7 @@ export function MachinesPage(): React.JSX.Element {
         onOpenChange={setAddDevboxOpen}
         defaultNodeId={embeddedNode?.id ?? nodesQuery.data?.[0]?.id}
       />
+      <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} />
     </div>
   );
 }

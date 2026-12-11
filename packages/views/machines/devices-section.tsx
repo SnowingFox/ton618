@@ -110,8 +110,8 @@ export function PairingRequestsBanner(): React.JSX.Element | null {
       <div className="flex flex-col gap-0.5">
         <h2 className="text-label font-medium text-foreground">
           {pending.length === 1
-            ? "A device is asking to pair"
-            : `${pending.length} devices are asking to pair`}
+            ? "A device is asking to connect"
+            : `${pending.length} devices are asking to connect`}
         </h2>
         <p className="text-caption text-muted-foreground-2">
           Only approve a code shown on a machine you are setting up right now.
@@ -275,30 +275,42 @@ function ApprovePairingDialog({
   );
 }
 
-export function PairedDevicesList(): React.JSX.Element {
+/** Connected remote devices rendered as rows inside the unified "Your devices" card. */
+export function ConnectedDeviceRows(): React.JSX.Element | null {
   const devicesQuery = useDevices();
   const devices = (devicesQuery.data ?? []).filter((d) => !d.revokedAt);
   const skeletons = useSkeletonCount(
     "devices",
     devicesQuery.data ? devices.length : undefined,
+    0,
+    4,
+    0,
   );
 
+  if (devicesQuery.isLoading) {
+    return skeletons > 0 ? (
+      <>
+        {Array.from({ length: skeletons }, (_, i) => (
+          <DeviceRowSkeleton key={i} />
+        ))}
+      </>
+    ) : null;
+  }
+  if (devices.length === 0) return null;
+  return (
+    <>
+      {devices.map((device) => (
+        <DeviceRow key={device.nodeId} device={device} />
+      ))}
+    </>
+  );
+}
+
+/** @deprecated Use ConnectedDeviceRows + AddDeviceDialog inside the unified Your devices section. */
+export function PairedDevicesList(): React.JSX.Element {
   return (
     <div className="divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-      {devicesQuery.isLoading ? (
-        Array.from({ length: skeletons }, (_, i) => <DeviceRowSkeleton key={i} />)
-      ) : devicesQuery.isError && devices.length === 0 ? (
-        <div className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-          Couldn't load paired devices: {devicesQuery.error?.message ?? "try again in a moment"}.
-        </div>
-      ) : devices.length === 0 ? (
-        <div className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-          No paired devices yet. Pair a laptop, a build server or a VPS below.
-        </div>
-      ) : (
-        devices.map((device) => <DeviceRow key={device.nodeId} device={device} />)
-      )}
-      <PairDeviceHelp />
+      <ConnectedDeviceRows />
     </div>
   );
 }
@@ -430,7 +442,7 @@ function DeviceRowSkeleton(): React.JSX.Element {
   );
 }
 
-function CopyCommand({ command, label }: { command: string; label: string }): React.JSX.Element {
+function CopyCommandBox({ command }: { command: string }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
   return (
     <button
@@ -439,41 +451,130 @@ function CopyCommand({ command, label }: { command: string; label: string }): Re
         void copyText(command).then((ok) => {
           if (ok) {
             setCopied(true);
-            toast.success("Copied pairing command");
+            toast.success("Copied command");
             window.setTimeout(() => setCopied(false), 1600);
           }
         })
       }
-      className="group flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-[0.5px] border-border-1 bg-section px-2.5 py-1.5 text-left transition-colors hover:border-border-2"
+      className="group flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg bg-secondary/65 px-3 py-2.5 text-left transition-colors hover:bg-secondary"
     >
-      <span className="w-16 shrink-0 text-micro text-muted-foreground-2">{label}</span>
-      <code className="min-w-0 flex-1 truncate font-mono text-micro text-muted-foreground-1 group-hover:text-foreground">
+      <span
+        aria-hidden="true"
+        className="shrink-0 font-mono text-[12px] text-muted-foreground-3 select-none"
+      >
+        $
+      </span>
+      <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap text-foreground no-scrollbar">
         {command}
       </code>
-      {copied ? (
-        <Check className="size-3.5 shrink-0 text-muted-foreground-1" />
-      ) : (
-        <Copy className="size-3.5 shrink-0 text-muted-foreground-2 group-hover:text-foreground" />
-      )}
+      <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground-2 transition-colors group-hover:text-foreground">
+        {copied ? (
+          <>
+            <Check className="size-3.5 text-success" />
+            <span>Copied</span>
+          </>
+        ) : (
+          <Copy className="size-3.5" />
+        )}
+      </span>
     </button>
   );
 }
 
-/** "Pair a device" help: the daemon prints a code you approve above. */
-function PairDeviceHelp(): React.JSX.Element {
+/** Focused, restrained guide modal opened from "+ Add device" in Your devices. */
+export function AddDeviceDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}): React.JSX.Element {
   const platform = usePlatform();
+  const [mode, setMode] = React.useState<"device" | "pool">("device");
+  const command = resolvePairCommand(platform.apiBaseUrl, mode === "pool");
+
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
-      <div className="flex flex-col gap-0.5">
-        <span className="text-caption font-medium text-foreground">Pair a device</span>
-        <span className="text-micro leading-relaxed text-muted-foreground-2">
-          Run this on the machine. It prints a pairing code; approve it here. Add{" "}
-          <code className="font-mono">--pool</code> for a self-hosted VPS that hosts
-          threads for the whole workspace.
-        </span>
-      </div>
-      <CopyCommand label="Device" command={resolvePairCommand(platform.apiBaseUrl)} />
-      <CopyCommand label="VPS pool" command={resolvePairCommand(platform.apiBaseUrl, true)} />
-    </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[460px]">
+        <DialogHeader>
+          <DialogTitle>Add a device</DialogTitle>
+          <DialogDescription>
+            Connect another Mac, Linux workstation, or self-hosted server to run threads with your local environment.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-4 pt-1">
+          {/* Mode selector */}
+          <div className="flex flex-col gap-1.5">
+            <div
+              role="radiogroup"
+              aria-label="Device mode"
+              className="grid grid-cols-2 rounded-lg bg-secondary/65 p-1"
+            >
+              {(
+                [
+                  { id: "device", label: "Personal device" },
+                  { id: "pool", label: "Shared VPS pool" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === opt.id}
+                  onClick={() => setMode(opt.id)}
+                  className={cn(
+                    "h-7 cursor-pointer rounded-md text-caption font-medium transition-colors",
+                    mode === opt.id
+                      ? "bg-card text-foreground shadow-plate"
+                      : "text-muted-foreground-2 hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-micro text-muted-foreground-2">
+              {mode === "device"
+                ? "Runs threads directly on your laptop or workstation."
+                : "Registers a self-hosted server that can host threads for your workspace."}
+            </p>
+          </div>
+
+          {/* Step 1 */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 text-caption font-medium text-foreground">
+              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
+                1
+              </span>
+              <span>Run on the device you want to connect</span>
+            </div>
+            <CopyCommandBox command={command} />
+          </div>
+
+          {/* Step 2 */}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 text-caption font-medium text-foreground">
+              <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[10.5px] font-semibold text-foreground">
+                2
+              </span>
+              <span>Approve the verification code</span>
+            </div>
+            <p className="pl-6 text-micro leading-relaxed text-muted-foreground-2">
+              The command prints a 6-character code. An approval banner appears automatically on this page—confirm the code matches to finish connecting.
+            </p>
+          </div>
+
+          {/* Live incoming requests appear right here if the user runs it while modal is open */}
+          <PairingRequestsBanner />
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
