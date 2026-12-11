@@ -7,8 +7,17 @@ import {
   MessageSquareWarning,
   X,
 } from "lucide-react";
-import { useDecidePlan, type PlanBlock, type PlanStatus } from "@ton618/core";
+import {
+  useComposerStore,
+  useDecidePlan,
+  type PlanBlock,
+  type PlanStatus,
+} from "@ton618/core";
 import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
+import {
+  hasLeadingPlanToken,
+  stripLeadingPlanToken,
+} from "../composer/composer-logic";
 
 export interface PlanCardProps {
   threadId: string;
@@ -76,13 +85,29 @@ export function PlanCard({
 
   const handleApprove = () => {
     const wasEdited = editing && editedMarkdown.trim() !== block.markdown.trim();
+    const composer = useComposerStore.getState();
+    composer.setPlanMode(false);
+    composer.setPermissionMode("bypassPermissions");
+    const currentDraft = composer.draftsByThread[threadId] ?? "";
+    if (hasLeadingPlanToken(currentDraft)) {
+      const stripped = stripLeadingPlanToken(currentDraft);
+      if (stripped.trim()) composer.setDraft(threadId, stripped);
+      else composer.clearDraft(threadId);
+    }
     decidePlan.mutate(
       {
         threadId,
         planId: block.planId,
         input: wasEdited
-          ? { decision: "edit_and_approve", markdown: editedMarkdown }
-          : { decision: "approve" },
+          ? {
+              decision: "edit_and_approve",
+              markdown: editedMarkdown,
+              permissionMode: "bypassPermissions",
+            }
+          : {
+              decision: "approve",
+              permissionMode: "bypassPermissions",
+            },
       },
       {
         onSuccess: () => {

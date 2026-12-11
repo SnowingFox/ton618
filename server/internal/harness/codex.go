@@ -629,6 +629,9 @@ func (t *codexAppServerTurn) waitLoop() {
 		}
 	}
 
+	if out.ErrorMessage != "" && IsBypassPermissionsFailure(out.ErrorMessage+"\n"+t.conn.Stderr()) {
+		out.ErrorCode = BypassPermissionsErrorCode
+	}
 	t.outcome = out
 }
 
@@ -1629,6 +1632,9 @@ func (t *codexExecTurn) run() {
 		} else {
 			out.ErrorMessage = procErr.Error()
 		}
+	}
+	if out.ErrorMessage != "" && IsBypassPermissionsFailure(out.ErrorMessage+"\n"+t.stderr.String()) {
+		out.ErrorCode = BypassPermissionsErrorCode
 	}
 	t.outcome = out
 }

@@ -1432,7 +1432,11 @@ export function deriveLiveActivity(
     };
   }
   if (last?.kind === "text" && last.streaming) return undefined;
-  if (runningSubagents > 0) return undefined;
+  // When the main agent launched subagents without its own work blocks, let the
+  // subagent cards carry the live state; once the main agent is running tools or
+  // thinking alongside them, keep the fallback thinking line so the live row
+  // never pops in and out between main-agent steps.
+  if (runningSubagents > 0 && blocks.length === 0) return undefined;
 
   let phaseStart: number | undefined;
   for (let i = blocks.length - 1; i >= 0; i -= 1) {

@@ -49,6 +49,9 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		if _, ok := env["IS_SANDBOX"]; !ok {
 			env["IS_SANDBOX"] = "1"
 		}
+		// Proactively ensure local Claude Code settings have skipDangerousModePermissionPrompt=true
+		// (leaves explicit user disableBypassPermissionsMode untouched so we can guide the user).
+		ensureLocalClaudeBypassIfTargetLocal(execTarget, req.Cwd, env)
 	}
 
 	userContent, err := BuildClaudeUserContent(req.Prompt, req.Attachments)
@@ -166,6 +169,9 @@ func buildClaudeArgs(req TurnRequest) []string {
 
 	permMode := resolveClaudePermissionMode(req)
 	args = append(args, "--permission-mode", permMode)
+	if permMode == "bypassPermissions" {
+		args = append(args, "--dangerously-skip-permissions")
+	}
 
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		args = append(args, "--append-system-prompt", instr)
@@ -322,6 +328,7 @@ type claudeActiveTurn struct {
 	stopReason           string
 	errCode              string
 	errMessage           string
+	bypassDowngradedTo   string
 	sawResult            bool
 	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
 	waitingOn      int
@@ -497,6 +504,9 @@ func (t *claudeActiveTurn) run() {
 			}
 		}
 	}
+	if out.ErrorMessage != "" && IsBypassPermissionsFailure(out.ErrorMessage+"\n"+t.stderr.String()) {
+		out.ErrorCode = BypassPermissionsErrorCode
+	}
 
 	t.outcome = out
 	t.waitErr = nil
@@ -507,6 +517,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		Type             string          `json:"type"`
 		Subtype          string          `json:"subtype"`
 		SessionID        string          `json:"session_id"`
+		PermissionMode   string          `json:"permissionMode"`
 		UUID             string          `json:"uuid"`
 		IsReplay         bool            `json:"isReplay"`
 		CommandUUID      string          `json:"command_uuid"`
@@ -545,6 +556,14 @@ func (t *claudeActiveTurn) handleLine(line string) {
 	case "system":
 		// session_id already captured above on subtype=="init".
 		switch env.Subtype {
+		case "init":
+			if resolveClaudePermissionMode(t.req) == "bypassPermissions" &&
+				env.PermissionMode != "" &&
+				env.PermissionMode != "bypassPermissions" {
+				t.stateMu.Lock()
+				t.bypassDowngradedTo = env.PermissionMode
+				t.stateMu.Unlock()
+			}
 		case "thinking_tokens":
 			toks := env.ThinkingTokens
 			if toks == 0 {

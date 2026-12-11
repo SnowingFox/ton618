@@ -58,7 +58,11 @@ import {
 } from "@ton618/ui";
 import { getThreadStatusMeta } from "../common/format";
 import { ComposerCard } from "../composer/composer-card";
-import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import {
+  hasLeadingPlanToken,
+  stripLeadingPlanToken,
+  type ComposerSubmitMeta,
+} from "../composer/composer-logic";
 import {
   extractPullRequestRefsFromBlocks,
   resolvePullRequestRefs,
@@ -336,13 +340,48 @@ function ThreadPageContent(): React.JSX.Element {
     enabled: Boolean(thread?.targetId && effectiveCwd) && targetReachable,
   });
 
-  // Sync composer state whenever switching to a different thread
+  const exitThreadPlanMode = React.useCallback((targetThreadId: string) => {
+    const composer = useComposerStore.getState();
+    composer.setPlanMode(false);
+    const currentDraft = composer.draftsByThread[targetThreadId] ?? "";
+    if (hasLeadingPlanToken(currentDraft)) {
+      const stripped = stripLeadingPlanToken(currentDraft);
+      if (stripped.trim()) composer.setDraft(targetThreadId, stripped);
+      else composer.clearDraft(targetThreadId);
+    }
+  }, []);
+
+  // Sync composer state whenever switching to a different thread (useLayoutEffect
+  // so ComposerCard sees the initial planMode on the same commit as threadId and
+  // never misinterprets thread switching as an external `/plan` trigger). Also
+  // follow server-driven exits from Plan Mode (e.g. approving a plan).
   const lastSyncedThreadRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (!thread || lastSyncedThreadRef.current === thread.id) return;
-    lastSyncedThreadRef.current = thread.id;
-    useComposerStore.getState().applyFromThread(thread);
-  }, [thread]);
+  const prevServerPlanModeRef = React.useRef<boolean | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    if (!thread) return;
+    if (lastSyncedThreadRef.current !== thread.id) {
+      lastSyncedThreadRef.current = thread.id;
+      prevServerPlanModeRef.current = thread.planMode;
+      const composer = useComposerStore.getState();
+      composer.applyFromThread(thread);
+      // Clean up a stale bare `/plan ` left in localStorage after a plan was already approved.
+      if (!thread.planMode) {
+        const currentDraft = composer.draftsByThread[thread.id] ?? "";
+        if (
+          hasLeadingPlanToken(currentDraft) &&
+          stripLeadingPlanToken(currentDraft).trim() === ""
+        ) {
+          composer.clearDraft(thread.id);
+        }
+      }
+      return;
+    }
+    const prevPlan = prevServerPlanModeRef.current;
+    prevServerPlanModeRef.current = thread.planMode;
+    if (prevPlan !== thread.planMode && !thread.planMode) {
+      exitThreadPlanMode(thread.id);
+    }
+  }, [thread, exitThreadPlanMode]);
 
   // Pending interactive trays from live stream
   const pendingApprovals = React.useMemo<ApprovalBlock[]>(() => {
@@ -662,6 +701,7 @@ function ThreadPageContent(): React.JSX.Element {
       if (options.fromComposer) {
         clearDraft(targetThreadId);
         clearAttachments(targetThreadId);
+        if (composer.planMode) composer.setPlanMode(false);
       }
 
       const tempTurnId = options.skipOptimistic ? null : `optimistic-${newQueueId()}`;
@@ -904,6 +944,7 @@ function ThreadPageContent(): React.JSX.Element {
     if (fromComposer) {
       clearDraft(targetThreadId);
       if (steerAttachments) clearAttachments(targetThreadId);
+      if (composer.planMode) composer.setPlanMode(false);
     }
 
     // If messages are already held locally waiting for a draining turn to settle,
@@ -1540,6 +1581,7 @@ function ThreadPageContent(): React.JSX.Element {
     <div data-slot="thread-page" className="flex min-h-0 flex-1 flex-col">
       {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
       <TopBar
+        bordered={!isThreadTabActive}
         title={
           editingTitle ? (
             <form
@@ -1995,6 +2037,12 @@ function ThreadPageContent(): React.JSX.Element {
                 threadLayout.mode === "docked" && "min-w-[420px]",
               )}
             >
+              {/* Soft top scroll fade directly below the borderless TopBar */}
+              <div
+                aria-hidden="true"
+                data-slot="transcript-top-fade"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
+              />
               {isLoading && !stream ? (
                 <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
                   <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
@@ -2013,7 +2061,9 @@ function ThreadPageContent(): React.JSX.Element {
               ) : (
                 <TranscriptList
                   threadId={threadId ?? ""}
-                  cwd={thread?.cwd}
+                  targetId={thread?.targetId}
+                  isCloud={Boolean(target?.machineId)}
+                  cwd={effectiveCwd || thread?.cwd}
                   stream={stream}
                   tasks={threadTasks}
                   activeTurnId={activeTurnId}
@@ -2234,6 +2284,8 @@ function ThreadPageContent(): React.JSX.Element {
                   {activeTrayKind === "approval" && activeApproval && (
                     <ApprovalTray
                       threadId={threadId ?? ""}
+                      targetId={thread?.targetId}
+                      cwd={effectiveCwd || thread?.cwd}
                       approvals={pendingApprovals}
                       minimized={approvalMinimized}
                       onMinimizedChange={(min) =>
@@ -2266,7 +2318,10 @@ function ThreadPageContent(): React.JSX.Element {
                       onMinimizedChange={(min) =>
                         setMinimizedPlanId(min ? activePlan.planId : null)
                       }
-                      onPermissionModeChange={handlePermissionModeChange}
+                      onPlanApproved={(mode) => {
+                        setPermissionMode(mode);
+                        if (threadId) exitThreadPlanMode(threadId);
+                      }}
                     />
                   )}
 
@@ -2370,6 +2425,7 @@ function ThreadPageContent(): React.JSX.Element {
                 taskId={subagentPanel.taskId}
                 threadTitle={thread?.title}
                 harness={thread?.harness}
+                isCloud={Boolean(target?.machineId)}
                 activeQuestion={activeQuestion}
                 stream={stream}
                 onSelectTask={(nextTaskId) =>

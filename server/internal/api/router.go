@@ -419,6 +419,7 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/targets/{id}", s.handleUpdateTarget)
 		api.Delete("/targets/{id}", s.handleDeleteTarget)
 		api.Post("/targets/{id}/probe", s.handleProbeTarget)
+		api.Post("/targets/{id}/enable-bypass-permissions", s.handleEnableTargetBypassPermissions)
 		api.Post("/targets/{id}/harnesses/{harness}/install", s.handleInstallTargetHarness)
 		api.Post("/targets/{id}/docker", s.handleDockerAction)
 		api.Get("/targets/{id}/files", s.handleListTargetFiles)

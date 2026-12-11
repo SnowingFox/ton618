@@ -232,7 +232,9 @@ export const useComposerStore = create<ComposerStore>()(
           routeId: thread.routeId,
           effort: thread.effort,
           fastMode: thread.fastMode ?? false,
-          planMode: thread.planMode ?? false,
+          // `/plan` in the composer is a per-message prefix (`hasLeadingPlanToken(draft)`);
+          // never auto-inject `/plan ` into an empty draft just by opening a thread.
+          planMode: false,
           permissionMode: thread.permissionMode ?? DEFAULT_PERMISSION_MODE,
           selectedProjectId: thread.projectId ?? null,
           selectedTargetId: thread.targetId,

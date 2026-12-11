@@ -330,22 +330,70 @@ export function WorkGroup({
   const phaseElapsedMs = Math.max(0, nowMs - phaseStartMs)
 
   const showCollapsedBody = isActive && (!open || !hasExpandableSteps)
-  const showLiveLine =
+  const rawLiveOpen =
     showCollapsedBody && showLiveActivity && resolvedActivity !== undefined
+
+  // Latch the live activity line across brief (<1.4s) undefined gaps while active
+  // (e.g. a momentary streaming narration block before the next tool call) so the
+  // 20px row never pops out and back in, making subagent cards below twitch.
+  const [latchedActivity, setLatchedActivity] = React.useState<
+    WorkGroupActivity | undefined
+  >(resolvedActivity)
+  const [liveVisible, setLiveVisible] = React.useState<boolean>(rawLiveOpen)
+  React.useEffect(() => {
+    if (rawLiveOpen && resolvedActivity) {
+      setLatchedActivity(resolvedActivity)
+      setLiveVisible(true)
+      return
+    }
+    if (!showCollapsedBody || !showLiveActivity) {
+      setLiveVisible(false)
+      return
+    }
+    const timer = window.setTimeout(() => setLiveVisible(false), 1400)
+    return () => window.clearTimeout(timer)
+  }, [rawLiveOpen, resolvedActivity, showCollapsedBody, showLiveActivity])
+
+  const displayActivity = rawLiveOpen ? resolvedActivity : latchedActivity
+  const showLiveLine = liveVisible && displayActivity !== undefined
   const showSummaryLine = showCollapsedBody && hasAggregateSummary
+
+  // Keep summary & live line mounted briefly while collapsing so the 200ms
+  // grid-row transition glides smoothly instead of snapping empty.
+  const [summaryMounted, setSummaryMounted] = React.useState(showSummaryLine)
+  React.useEffect(() => {
+    if (showSummaryLine) {
+      setSummaryMounted(true)
+      return
+    }
+    if (!summaryMounted) return
+    const timer = window.setTimeout(() => setSummaryMounted(false), 220)
+    return () => window.clearTimeout(timer)
+  }, [showSummaryLine, summaryMounted])
+
+  const [liveMounted, setLiveMounted] = React.useState(showLiveLine)
+  React.useEffect(() => {
+    if (showLiveLine) {
+      setLiveMounted(true)
+      return
+    }
+    if (!liveMounted) return
+    const timer = window.setTimeout(() => setLiveMounted(false), 220)
+    return () => window.clearTimeout(timer)
+  }, [showLiveLine, liveMounted])
 
   // One calm verb per thinking phase (Claude Code picks once per spinner), so the
   // line never swaps words mid-phase; successive phases rotate through the pool.
   const isFirstPhase = phaseStartMs - effectiveStartMs < 2000
   const thinkingLabel =
-    resolvedActivity?.kind === "thinking"
-      ? resolvedActivity.label.trim() ||
+    displayActivity?.kind === "thinking"
+      ? displayActivity.label.trim() ||
         (isFirstPhase
           ? "Thinking"
           : pickSpinnerVerb(`${verbSeed}:${phaseStartMs}`, THINKING_VERBS))
       : ""
   const showPhaseSeconds =
-    resolvedActivity?.kind === "thinking" &&
+    displayActivity?.kind === "thinking" &&
     shouldShowPhaseSeconds(turnElapsedMs, phaseElapsedMs)
 
   return (
@@ -429,52 +477,72 @@ export function WorkGroup({
         )}
       </CollapsiblePrimitive.Root>
 
-      {showSummaryLine && aggregateSummary && (
+      {summaryMounted && aggregateSummary && (
         <div
-          data-slot="work-group-summary"
-          className="flex min-h-5 min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground-2"
+          data-open={showSummaryLine ? "true" : "false"}
+          className={cn(
+            "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
+            showSummaryLine ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
+          )}
         >
-          <span className="shrink-0">{aggregateSummary.action}</span>
-          <StepDetailPartsInline parts={aggregateSummary.detailParts} />
-          {lineStats && <WorkGroupLineStatsInline stats={lineStats} className="ml-1" />}
+          <div className="min-h-0 overflow-hidden">
+            <div
+              data-slot="work-group-summary"
+              className="flex h-5 min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground-2"
+            >
+              <span className="shrink-0">{aggregateSummary.action}</span>
+              <StepDetailPartsInline parts={aggregateSummary.detailParts} />
+              {lineStats && <WorkGroupLineStatsInline stats={lineStats} className="ml-1" />}
+            </div>
+          </div>
         </div>
       )}
 
-      {showLiveLine && resolvedActivity && (
+      {liveMounted && displayActivity && (
         <div
-          data-slot="work-group-live-activity"
-          data-activity-kind={resolvedActivity.kind}
-          className="flex h-5 min-w-0 items-center gap-1 text-[13px] leading-5"
-        >
-          {resolvedActivity.kind === "thinking" ? (
-            <>
-              <TextRoll
-                text={thinkingLabel}
-                shimmer
-                shimmerTone="secondary"
-                minHoldMs={1200}
-                fadeRight={false}
-                className="max-w-[70%] shrink-0 font-medium"
-              />
-              {showPhaseSeconds && (
-                <span
-                  data-slot="work-group-phase-duration"
-                  className="inline-flex shrink-0 items-baseline whitespace-pre text-muted-foreground-3 tabular-nums"
-                >
-                  <span>{"for "}</span>
-                  <DurationRoll ms={phaseElapsedMs} />
-                </span>
-              )}
-            </>
-          ) : (
-            <TextRoll
-              text={resolvedActivity.label}
-              shimmer
-              shimmerTone="secondary"
-              minHoldMs={1200}
-              className="min-w-0 flex-1"
-            />
+          data-open={showLiveLine ? "true" : "false"}
+          className={cn(
+            "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
+            showLiveLine ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
           )}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div
+              data-slot="work-group-live-activity"
+              data-activity-kind={displayActivity.kind}
+              className="flex h-5 min-w-0 items-center gap-1 text-[13px] leading-5"
+            >
+              {displayActivity.kind === "thinking" ? (
+                <>
+                  <TextRoll
+                    text={thinkingLabel}
+                    shimmer
+                    shimmerTone="secondary"
+                    minHoldMs={1200}
+                    fadeRight={false}
+                    className="max-w-[70%] shrink-0 font-medium"
+                  />
+                  {showPhaseSeconds && (
+                    <span
+                      data-slot="work-group-phase-duration"
+                      className="inline-flex shrink-0 items-baseline whitespace-pre text-muted-foreground-3 tabular-nums"
+                    >
+                      <span>{"for "}</span>
+                      <DurationRoll ms={phaseElapsedMs} />
+                    </span>
+                  )}
+                </>
+              ) : (
+                <TextRoll
+                  text={displayActivity.label}
+                  shimmer
+                  shimmerTone="secondary"
+                  minHoldMs={1200}
+                  className="min-w-0 flex-1"
+                />
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

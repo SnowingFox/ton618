@@ -372,7 +372,9 @@ export function ComposerCard({
     } else if (!planMode && hasLeadingPlanToken(value)) {
       const next = stripLeadingPlanToken(value);
       onChange(next);
-      focusInputAt(0);
+      if (document.activeElement === textareaRef.current) {
+        focusInputAt(0);
+      }
     }
   }, [planMode, resolvedThreadId, value, onChange, focusInputAt]);
 

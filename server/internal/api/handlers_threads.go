@@ -247,17 +247,22 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.coordinator != nil {
 		if activeTurnID := s.coordinator.ActiveTurnID(id); activeTurnID != "" {
+			waitingOn := s.coordinator.ActiveTurnWaitingOn(id)
 			detail.LiveActive = true
 			detail.ActiveTurnID = activeTurnID
 			if detail.Thread.Status == protocol.ThreadStatusIdle {
 				detail.Thread.Status = protocol.ThreadStatusRunning
 			}
 			for i := range detail.Turns {
-				if detail.Turns[i].ID == activeTurnID &&
-					detail.Turns[i].Status != protocol.TurnStatusRunning &&
-					detail.Turns[i].Status != protocol.TurnStatusQueued {
-					detail.Turns[i].Status = protocol.TurnStatusRunning
-					detail.Turns[i].CompletedAt = ""
+				if detail.Turns[i].ID == activeTurnID {
+					if detail.Turns[i].Status != protocol.TurnStatusRunning &&
+						detail.Turns[i].Status != protocol.TurnStatusQueued {
+						detail.Turns[i].Status = protocol.TurnStatusRunning
+						detail.Turns[i].CompletedAt = ""
+					}
+					if waitingOn > 0 {
+						detail.Turns[i].WaitingOnTasks = waitingOn
+					}
 				}
 			}
 		}
@@ -754,10 +759,35 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	isApprove := in.Decision == protocol.PlanDecisionApprove || in.Decision == protocol.PlanDecisionEditAndApprove
 	if pm := strings.TrimSpace(in.PermissionMode); pm != "" {
 		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil {
 			thr.PermissionMode = harness.NormalizePermissionMode(pm)
+			if isApprove {
+				thr.PlanMode = false
+			}
 			_, _ = s.db.UpdateThread(r.Context(), thr)
+		}
+	} else if isApprove {
+		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil {
+			isCloud := false
+			if thr.TargetID != "" {
+				if tgt, terr := s.db.GetTarget(r.Context(), thr.TargetID); terr == nil {
+					isCloud = tgt.MachineID != "" || tgt.Kind == protocol.TargetKindDocker
+				}
+			}
+			changed := false
+			if thr.PlanMode {
+				thr.PlanMode = false
+				changed = true
+			}
+			if thr.PermissionMode == "" || thr.PermissionMode == "plan" || isCloud {
+				thr.PermissionMode = "bypassPermissions"
+				changed = true
+			}
+			if changed {
+				_, _ = s.db.UpdateThread(r.Context(), thr)
+			}
 		}
 	}
 	if err := s.coordinator.DecidePlan(r.Context(), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {

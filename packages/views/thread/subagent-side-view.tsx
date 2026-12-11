@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Cloud,
   Copy,
   CornerDownRight,
   List,
@@ -111,6 +112,8 @@ export interface SubagentSideViewProps {
   onOpenDiff?: (filePath?: string) => void;
   /** Docked beside the transcript, over it (tablets), or full screen (phones). */
   presentation?: SideSheetPresentation;
+  /** The thread runs on a cloud machine. */
+  isCloud?: boolean;
 }
 
 type ActivePaneTab = { kind: "overview" } | { kind: "task"; taskId: string };
@@ -243,6 +246,7 @@ function SubagentOverview({
   entries,
   stream,
   repoPRs,
+  isCloud = false,
   onOpenTask,
 }: {
   threadId: string;
@@ -250,6 +254,7 @@ function SubagentOverview({
   entries: readonly ThreadTaskEntry[];
   stream: ThreadStreamState | undefined;
   repoPRs?: readonly PullRequestInfo[];
+  isCloud?: boolean;
   onOpenTask: (taskId: string) => void;
 }): React.JSX.Element {
   const { stop, pending } = useStopSubagent(threadId);
@@ -327,8 +332,20 @@ function SubagentOverview({
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-baseline justify-between gap-2">
-                    <span className="truncate text-[13px] font-medium text-foreground">
-                      {name}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-[13px] font-medium text-foreground">
+                        {name}
+                      </span>
+                      {isCloud && (
+                        <span
+                          data-slot="subagent-cloud-icon"
+                          title="Running on cloud"
+                          aria-label="Running on cloud"
+                          className="inline-flex shrink-0 items-center text-muted-foreground-3"
+                        >
+                          <Cloud aria-hidden="true" className="size-3" />
+                        </span>
+                      )}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground-3 tabular-nums">
                       <SubagentStatsInline stats={stats} trailingSeparator={duration !== undefined} />
@@ -407,6 +424,7 @@ function SubagentOverview({
                     depth={0}
                     numberPath={`${idx + 1}.${childIndex + 1}`}
                     repoPRs={repoPRs}
+                    isCloud={isCloud}
                   />
                 ))}
               </div>
@@ -476,6 +494,7 @@ function SubagentConversation({
   stream,
   stale,
   repoPRs,
+  isCloud = false,
   onOpenTask,
   onOpenDiff,
 }: {
@@ -489,6 +508,7 @@ function SubagentConversation({
   /** The stream no longer lists this task (shown from the last known copy). */
   stale: boolean;
   repoPRs?: readonly PullRequestInfo[];
+  isCloud?: boolean;
   onOpenTask: (taskId: string) => void;
   onOpenDiff?: (filePath?: string) => void;
 }): React.JSX.Element {
@@ -756,6 +776,7 @@ function SubagentConversation({
       childrenByParent={childrenByParent}
       depth={0}
       repoPRs={repoPRs}
+      isCloud={isCloud}
     />
   );
 
@@ -764,7 +785,7 @@ function SubagentConversation({
       {/* Header: title · type · model, then stats and a compact Stop / Resume */}
       <div
         data-slot="subagent-pane-header"
-        className="flex shrink-0 flex-col gap-0.5 border-b-[0.5px] border-border-1/70 px-4 py-1.5 text-[12px] text-muted-foreground-2"
+        className="relative z-10 flex shrink-0 flex-col gap-0.5 bg-panel px-4 pt-1.5 pb-2 text-[12px] text-muted-foreground-2"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <SubagentStatusIndicator status={status} />
@@ -774,6 +795,16 @@ function SubagentConversation({
           >
             {name}
           </span>
+          {isCloud && (
+            <span
+              data-slot="subagent-cloud-icon"
+              title="Running on cloud"
+              aria-label="Running on cloud"
+              className="inline-flex shrink-0 items-center text-muted-foreground-3"
+            >
+              <Cloud aria-hidden="true" className="size-3" />
+            </span>
+          )}
           {task.subagentType || task.role ? (
             <span className="shrink-0 text-muted-foreground-3">
               · {task.subagentType ?? task.role}
@@ -865,11 +896,18 @@ function SubagentConversation({
         </div>
       </div>
 
-      <SideSheetBody
-        ref={bodyRef}
-        onScroll={handleScroll}
-        className="px-4 pt-3 pb-12"
-      >
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Soft scroll fade directly under the subagent header — no hard clipping line */}
+        <div
+          aria-hidden="true"
+          data-slot="subagent-body-top-fade"
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/70 via-55% to-transparent"
+        />
+        <SideSheetBody
+          ref={bodyRef}
+          onScroll={handleScroll}
+          className="px-4 pt-5 pb-12"
+        >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[640px] flex-col gap-3">
           {dayStamp && (
             <div className="py-1 text-center text-[11.5px] font-medium text-muted-foreground-3 tabular-nums">
@@ -1072,6 +1110,7 @@ function SubagentConversation({
           )}
         </div>
       </SideSheetBody>
+      </div>
 
       {/* Floating "↓ Scroll to end" pill */}
       <div
@@ -1113,6 +1152,7 @@ export function SubagentSideView({
   onClose,
   onOpenDiff,
   presentation = "docked",
+  isCloud = false,
 }: SubagentSideViewProps): React.JSX.Element {
   const prsQuery = useThreadPRs(threadId);
   const repoPRs = prsQuery.data?.pullRequests;
@@ -1256,7 +1296,7 @@ export function SubagentSideView({
         {/* Two-pane tab header: ≡ Overview | Subagent tabs | + ... tokens | maximize | close */}
         <div
           data-slot="subagent-tab-bar"
-          className="flex h-11 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2"
+          className="relative z-10 flex h-11 shrink-0 items-center gap-1 bg-panel px-2"
         >
           {isFullscreen && (
             <button
@@ -1421,16 +1461,24 @@ export function SubagentSideView({
 
         {/* Active tab content */}
         {activeTab.kind === "overview" ? (
-          <SideSheetBody className="px-0 py-0">
-            <SubagentOverview
-              threadId={threadId}
-              harness={harness}
-              entries={allSubagents}
-              stream={stream}
-              repoPRs={repoPRs}
-              onOpenTask={openTaskTab}
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              aria-hidden="true"
+              data-slot="subagent-overview-top-fade"
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-7 bg-gradient-to-b from-panel from-15% via-panel/70 via-55% to-transparent"
             />
-          </SideSheetBody>
+            <SideSheetBody className="px-0 pt-2 pb-0">
+              <SubagentOverview
+                threadId={threadId}
+                harness={harness}
+                entries={allSubagents}
+                stream={stream}
+                repoPRs={repoPRs}
+                isCloud={isCloud}
+                onOpenTask={openTaskTab}
+              />
+            </SideSheetBody>
+          </div>
         ) : activeEntryInfo ? (
           <SubagentConversation
             // The tab id is stable; the block id changes when a synthesized entry
@@ -1445,6 +1493,7 @@ export function SubagentSideView({
             stream={stream}
             stale={activeEntryInfo.stale}
             repoPRs={repoPRs}
+            isCloud={isCloud}
             onOpenTask={openTaskTab}
             onOpenDiff={onOpenDiff}
           />

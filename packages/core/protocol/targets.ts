@@ -257,6 +257,14 @@ export interface GitHubStatus {
   error?: string;
 }
 
+export interface EnableBypassPermissionsResult {
+  enabled: boolean;
+  updated: boolean;
+  configPath?: string;
+  stillBlockedBy?: "user" | "project" | "managed" | "";
+  blockedPath?: string;
+}
+
 export type PullRequestState = "open" | "draft" | "merged" | "closed";
 
 export interface PullRequestInfo {

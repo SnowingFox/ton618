@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -626,4 +627,32 @@ func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, branches)
+}
+
+// handleEnableTargetBypassPermissions enables dangerous skip-permissions in Claude Code's
+// settings on the target (setting skipDangerousModePermissionPrompt=true and clearing
+// user-level permissions.disableBypassPermissionsMode).
+func (s *Server) handleEnableTargetBypassPermissions(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	var in struct {
+		Cwd string `json:"cwd"`
+	}
+	if r.Body != nil {
+		_ = decodeJSON(r, &in)
+	}
+	tgtCfg, execTarget, err := s.execTargetFor(r.Context(), id)
+	if err != nil {
+		writeTargetResolveError(w, err)
+		return
+	}
+	cwd := strings.TrimSpace(in.Cwd)
+	if cwd == "" {
+		cwd = tgtCfg.DefaultCwd
+	}
+	res, err := harness.EnableBypassPermissionsOnTarget(r.Context(), execTarget, cwd)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "enable_bypass_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

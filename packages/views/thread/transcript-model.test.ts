@@ -242,8 +242,13 @@ describe("deriveLiveActivity", () => {
     });
   });
 
-  test("hidden while subagents run or the final answer streams", () => {
+  test("hidden while subagents run without main work or the final answer streams, but stays steady between main-agent steps", () => {
     expect(deriveLiveActivity([], { runningSubagents: 2 })).toBeUndefined();
+    expect(
+      deriveLiveActivity([toolCall("r1", "Read", "read", { status: "completed" })], {
+        runningSubagents: 2,
+      })?.kind,
+    ).toBe("thinking");
     expect(
       deriveLiveActivity([
         { kind: "text", id: "x", turnId: "t1", seq: 1, content: "hi", streaming: true },
