@@ -9,7 +9,7 @@ import {
 } from "electron";
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -74,6 +74,33 @@ let cleanupIpc: (() => void) | null = null;
 let updaterHandle: AutoUpdaterHandle | null = null;
 
 const serverManager = new ServerManager();
+
+/** The local owner secret ton618-server writes on this computer (undefined when absent). */
+function readLocalSecret(): string | undefined {
+  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim();
+  const file = configured
+    ? configured.replace(/^~(?=$|\/)/, homedir())
+    : join(homedir(), ".ton618", "local-secret");
+  try {
+    const secret = readFileSync(file, "utf8").trim();
+    return secret.startsWith("ton_ls_") ? secret : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether url targets the API server this app talks to, on a loopback host. */
+function isLocalServerRequest(url: string): boolean {
+  try {
+    const target = new URL(url);
+    const api = new URL(serverManager.apiBaseUrl);
+    const host = api.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const loopback = host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+    return loopback && target.hostname === api.hostname && target.port === api.port;
+  } catch {
+    return false;
+  }
+}
 const daemonManager = new DaemonManager(serverManager.wsBaseUrl);
 
 function getWindowStatePath(): string {
@@ -354,12 +381,22 @@ function createMainWindow(): BrowserWindow {
   });
 
   // Strip Origin header on WebSocket upgrades so localhost / file:// renderer
-  // origins connect cleanly to ton618-server.
+  // origins connect cleanly to ton618-server. Requests to the local server also
+  // carry the local owner secret (~/.ton618/local-secret): with machines enabled
+  // the server only trusts loopback callers that present it, and the renderer
+  // (sandboxed, file://) cannot read it. Remote servers never get it.
   win.webContents.session.webRequest.onBeforeSendHeaders(
-    { urls: ["ws://*/*", "wss://*/*"] },
+    { urls: ["ws://*/*", "wss://*/*", "http://*/*", "https://*/*"] },
     (details, callback) => {
-      delete details.requestHeaders["Origin"];
-      callback({ requestHeaders: details.requestHeaders });
+      const headers = details.requestHeaders;
+      if (/^wss?:/i.test(details.url)) {
+        delete headers["Origin"];
+      }
+      if (isLocalServerRequest(details.url) && !headers["Authorization"]) {
+        const secret = readLocalSecret();
+        if (secret) headers["Authorization"] = `Bearer ${secret}`;
+      }
+      callback({ requestHeaders: headers });
     },
   );
 

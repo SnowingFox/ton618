@@ -71,7 +71,7 @@ any → error (reconciler retries / surfaces) ; any → deleting → deleted
 | `internal/node` | `NodeHub.SetAuthenticator(NodeAuthenticator)`, `SetFrameHandler(NodeFrameHandler)`, `Identity(nodeID)`, `Disconnect(nodeID)`. `RegisterPayload` gains `Token`, `Kind`, `MachineID`, `Generation`, `Version`. New frames: `node.metrics`, `node.event`, `node.credential`/`.result`, `node.read_file_abs`/`.result`. Payloads: `MetricsPayload`, `NodeEventPayload`, `CredentialRequestPayload`, `CredentialResultPayload`. |
 | `internal/turn` | `Coordinator.SetMachineGate(machines.Gate)`, `SetTurnTokenIssuer(TurnTokenIssuer)`, `SetTurnTracer(TurnTracer)`, `MachineGatewayURL`, `MachineServerURL`. For targets with `MachineID`, node resolution is deferred until `EnsureReady` returns. `resolveNode` no longer falls back to the default node for a non-empty id. |
 | `internal/protocol` | `RouteKindOfficial = "official"`, `ExecutionTarget.MachineID` (derived from `machines.target_id`). StreamEvent type `machine_status` uses `Status` (stage) and `Message`. |
-| `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`, `MachineAddr` + `MachineBaseURL()`/`MachineWSURL()` (W11, see "Machine listener"). |
+| `internal/config` | `PublicURL`, `RedisURL`, `TelemetryDSN()`, `BlobDir`, `R2`, `Machines` (`MachinesConfig`), `Cloudflare` (`.Enabled()`), `OfficialGateway`, `SecretKey`, `MachineAddr` + `MachineBaseURL()`/`MachineWSURL()` (W11), `LocalTrust`, `LocalSecretFile`, `MachineAddrFile`, `ListenMachine`/`PublishMachineAddr` (W12) — see "Machine listener". |
 
 Migrations: `011_machines`, `012_environments`, `013_auth`, `014_billing`, `015_grants` (main DB). Telemetry DB tables are owned by `internal/telemetry` with its own embedded migrations under `internal/telemetry/migrations`.
 
@@ -206,29 +206,57 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - Skipped when `content_hash` (the manifest without timestamps, machine id or generation) equals the latest committed checkpoint's: the latest is returned and no row is written.
 - Restore streams the reverse tar into `restore.sh` on a fresh instance after clone/prebuild. It first prepares everything without touching existing checkouts (clone missing repos, fetch bundles into temporary refs, check both patches apply on a throwaway index). Only then does it stash stray local changes, check out the branch at the captured HEAD, apply the staged patch to index and worktree and the unstaged patch to the worktree, and write the files. A failed restore leaves the workspace untouched and records `checkpoint.restore_failed`.
 
-## Machine listener (W11)
+## Machine listener (W11) and local owner secret (W12)
 
 Cloud machines are untrusted: code on them runs whatever an agent decides. They hold only their node token (`ton_nt_`) and per-turn tokens (`ton_tt_`). They never get the local owner.
 
-**The problem.** In `TON618_AUTH_MODE=local` a tokenless loopback caller is the local owner. Docker Desktop and Colima deliver container traffic for `host.docker.internal:<port>` to the host from `127.0.0.1`. Without these rules, any container could call `/api` as the owner: mint API keys, top up billing, read every thread.
+**The problem.** In `TON618_AUTH_MODE=local` the person at this computer is the owner. Docker Desktop and Colima deliver container traffic for `host.docker.internal:<port>` to the host from `127.0.0.1`, and a container can send any `Host` header. So "loopback peer + local Host" cannot tell a container from the user: any container that guessed the main port could mint API keys, top up billing and read every thread.
+
+**Local owner secret (W12).** At boot the server loads or creates `~/.ton618/local-secret` (`TON618_LOCAL_SECRET_FILE`, 0600, `ton_ls_` + 32 random bytes). Containers cannot read host files, so the secret is the boundary:
+
+| Caller | How it presents the secret |
+|---|---|
+| `ton` CLI on the host (`apps/cli/src/runtime.ts`) | reads the file when no token is configured and the API URL is loopback; sends `Authorization: Bearer ton_ls_…` |
+| Desktop app (`apps/desktop/src/main/index.ts`) | the main process adds the bearer header to renderer requests (HTTP and WebSocket) that go to its loopback API server |
+| Desktop daemon (`ton618-daemon` without `--token`) | reads the file when its server URL is loopback; registers with it as kind `daemon` |
+| Vite dev proxy (`apps/web/vite.config.ts`, bound to 127.0.0.1) | adds the bearer header to proxied `/api` and `/ws` requests (never `/gateway`) |
+| Browser on the single-port server / docker compose | opens the login link `http://<server>/?ls=<secret>`, printed in the server log at startup (`TON618_LOGIN_BASE_URL` overrides the base). The link sets the cookie `ton618_ls` (HttpOnly, SameSite=Strict, Path=/) and redirects without the parameter. Cookies are per host, so the Vite origin `127.0.0.1:5178` sends the same cookie |
+
+`TON618_LOCAL_TRUST` picks which tokenless callers are the owner:
+
+- `secret`: only the secret (bearer or cookie). This is the default when machines are enabled (`TON618_MACHINES_ENABLED`, default true, registers the docker provider). Unknown values also mean `secret`.
+- `loopback`: the pre-W12 rule, a loopback peer with a local `Host` header, or a peer in `TON618_AUTH_TRUSTED_NETWORKS`. This is the default when machines are disabled, so nothing changes for users without machines. The secret works in both modes.
+
+Browser requests authenticated by an ambient credential (the cookie, a trusted loopback peer) pass CSRF checks on mutating `/api` calls: `Content-Type: application/json`, an `Origin` that is an app origin if present, and no `Sec-Fetch-Site: cross-site`. WebSocket upgrades check `Origin` the same way (an empty Origin means a non-browser client, which is allowed).
 
 **Two listeners, one router.**
 
 | Listener | Config | Serves | Tokenless callers |
 |---|---|---|---|
-| Main | `TON618_ADDR` (127.0.0.1:8618) | everything | local owner only when the peer is loopback **and** the `Host` header is local (`localhost`, `*.localhost`, a loopback IP, `0.0.0.0`), or the peer is in `TON618_AUTH_TRUSTED_NETWORKS` |
-| Machine | `TON618_MACHINE_ADDR` (default: main host, port + 10 → 127.0.0.1:8628; `off` disables) | only `/ws/nodes`, `/gateway/*` and `/api/*` (no SPA, no `/ws/threads`, `/ws/events` or device pairing; non-canonical paths 404) | never: `auth.UntrustedListener` marks the request, so `Service.Resolve`/`TrustedPeer` return anonymous (401) and `NodeAuthenticator` refuses tokenless daemons. The `/gateway/v1` relay additionally needs a routed turn token or a `gateway`-scope key. |
+| Main | `TON618_ADDR` (127.0.0.1:8618) | everything, plus the `?ls=` login link | the local owner only with the local secret (cookie); with `TON618_LOCAL_TRUST=loopback` also loopback peers with a local `Host`, and `TON618_AUTH_TRUSTED_NETWORKS` |
+| Machine | `TON618_MACHINE_ADDR` (default: the main host with an **ephemeral port**, remembered per main address in `TON618_MACHINE_ADDR_FILE` = `~/.ton618/machine-addr.json` and reused on restart so sleeping machines keep their URL; `off` disables) | only `/ws/nodes`, `/gateway/*` and `/api/*` (no SPA, no `/ws/threads`, `/ws/events` or device pairing; non-canonical paths 404) | never: `auth.UntrustedListener` marks the request, so `Service.Resolve`/`TrustedPeer` return anonymous (401). The local secret is refused there too, and `NodeAuthenticator` refuses tokenless daemons. The `/gateway/v1` relay is unmetered, so it admits only turn tokens of a **magpie** route (the token records its `RouteKind`) or a `gateway`-scope key. Official and BYOK turns use the metered `/gateway/official` and `/gateway/r/{routeId}`. |
 
-- The machine listener is bound at boot, before any URL is handed out. If its port is taken, the server logs a warning and machines use the main listener (tokens still work there; tokenless container calls are refused by the Host check).
-- `/ws/threads/{id}` and `/ws/events` now authenticate like `/api`:
+- The machine listener is bound at boot, before any URL is handed out. `main.go` rewrites `cfg.MachineAddr` to the bound address and calls `config.PublishMachineAddr`, so `MachineBaseURL`/`MachineWSURL` return the real port even from a config copy taken earlier. A port is never derived from the main port. If an explicit port is taken, the server logs a warning and machines use the main listener (tokens work there; tokenless container calls are refused).
+- `/ws/threads/{id}` and `/ws/events` authenticate like `/api`:
   - the token comes from `Authorization` or `?token=`; `packages/core` `ThreadWSClient`/`WorkspaceWSClient` take `getAuthToken`;
   - API keys need `read` or `threads`; keys without `threads` get a view-only socket;
-  - turn tokens are accepted; node tokens are refused.
+  - turn tokens get a view-only socket, and only for their own thread and its crew;
+  - node tokens are refused.
 - Docker targets and machine turns export a turn token as `TON618_TOKEN` for the `ton` CLI even when the model route needs none. That token has no route (`RouteID ""`), so it opens no gateway.
+
+**Turn tokens are scoped (W12).** `api.TurnTokenMayCall` with a `TurnScope` (own thread, its target, its machine, its crew):
+
+- Reads: what the agent briefs advertise (fleet, threads, targets, projects and their environment, environments and prebuilds, machines, billing account/usage/plans, models, usage, quotas, jobs, nodes, gateway status).
+- Writes:
+  - `POST /threads`: the handler pins it to the token thread's target (also via `machineId`) and permission mode, allows no captains, and sets `captainId` to the token's thread (or its captain);
+  - turns, steer, cancel, btw, worktree and task stop/resume on its own thread and crew, with no permission-mode change on send;
+  - its own target's routes;
+  - `POST /machines/{ownMachine}/keep-awake`.
+- Refused (403): approval, plan and question decisions on any thread (a human decides), `PATCH`/`DELETE` threads, edit, rewind, compact, crew changes, API keys, billing writes, grants, devices, providers, environment writes, admin, and every other machine write.
 
 **URLs handed to machines.** Never the main listener. Use these helpers:
 
-- `cfg.MachineBaseURL()`: `TON618_PUBLIC_URL` if set, else the machine listener with loopback and wildcard hosts rewritten to `host.docker.internal`.
+- `cfg.MachineBaseURL()`: `TON618_PUBLIC_URL` if set, else the machine listener (the published bound address) with loopback and wildcard hosts rewritten to `host.docker.internal`.
 - `cfg.MachineWSURL()`: `TON618_MACHINE_SERVER_WS` if set, else `MachineBaseURL` as `ws(s)://…/ws/nodes`.
 - `envs.MachineServerWS(cfg)` is the same as `cfg.MachineWSURL()`.
 - `coordinator.SetMachineServerURL(cfg.MachineBaseURL())` is wired in main.go. Machine turns then take their gateway base (`MachineGatewayURL`) and `TON618_API_URL` from it, unless the target's `Env["TON618_API_URL"]` overrides.
@@ -245,11 +273,7 @@ Cloud machines are untrusted: code on them runs whatever an agent decides. They 
 - Non-loopback peers are anonymous unless they are in `TON618_AUTH_TRUSTED_NETWORKS`, as before.
 - Don't put a container bridge in `TON618_AUTH_TRUSTED_NETWORKS` on a host that runs machines.
 
-**Residual risk.** The `Host` check is a heuristic. A container that guesses the main port and sends `Host: 127.0.0.1` still arrives from `127.0.0.1` on Colima/Docker Desktop and passes. Machines are never told the main port, and an agent following its env uses the machine listener, which ignores `Host`. Closing this completely needs a network boundary, such as:
-
-- the main listener off loopback inside the VM;
-- a per-boot local owner secret for the browser, desktop app and CLI;
-- or machines on a host other than the server.
+**docker compose.** The server runs in a container, so the host's browser arrives from the bridge, not loopback. The compose file sets `TON618_LOCAL_TRUST=secret` and keeps the secret in the `ton618_state` volume (`/var/lib/ton618/local-secret`). Sign in with the link in `docker compose logs ton618`. The host CLI uses `TON618_TOKEN=$(docker compose exec ton618 cat /var/lib/ton618/local-secret)`.
 
 ## Testing rules (all workstreams)
 

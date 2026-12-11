@@ -33,15 +33,30 @@ services:
       TON618_EMBEDDED_LOCAL_NODE: ${TON618_EMBEDDED_LOCAL_NODE:-true}
       # Reach host Magpie gateway if running on macOS/Docker Desktop (or connect ton618-daemon to ws://localhost:8618/ws/nodes)
       TON618_MAGPIE_URL: ${TON618_MAGPIE_URL:-http://host.docker.internal:3425}
+      # Local owner: the host's browser reaches the server from the docker bridge, not
+      # loopback, so it signs in with the one-time login link the server prints at startup
+      # (`docker compose logs ton618 | grep ls=`); it sets an HttpOnly cookie. The ton CLI on
+      # the host uses TON618_TOKEN=$(docker compose exec ton618 cat /var/lib/ton618/local-secret).
+      # Don't put the bridge in TON618_AUTH_TRUSTED_NETWORKS: every container on it would be
+      # the owner.
+      TON618_LOCAL_TRUST: ${TON618_LOCAL_TRUST:-secret}
+      TON618_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret
+      TON618_SECRET_KEY_FILE: /var/lib/ton618/secret.key
+      TON618_MACHINE_ADDR_FILE: /var/lib/ton618/machine-addr.json
+      # Printed login link: the host port mapped below.
+      TON618_LOGIN_BASE_URL: ${TON618_LOGIN_BASE_URL:-http://127.0.0.1:${TON618_PORT:-8618}}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "${TON618_PORT:-8618}:8618"
     volumes:
       - ton618_worktrees:/root/.ton618/worktrees
+      # Local owner secret and connector key survive container re-creation.
+      - ton618_state:/var/lib/ton618
       # Optional: uncomment to mount host SSH config & keys into container for SSH Devboxes
       # - ~/.ssh:/root/.ssh:ro
 
 volumes:
   ton618_pgdata:
   ton618_worktrees:
+  ton618_state:

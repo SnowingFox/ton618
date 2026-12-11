@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -115,19 +116,31 @@ type listenerFixture struct {
 	byokTurn      string // ton_tt_, a BYOK route
 	routelessTurn string // ton_tt_, no route (ton CLI credential)
 	nodeTok       string // ton_nt_, machine-m1 generation 1
+	localSecret   string // ton_ls_
 }
 
 func newListenerFixture(t *testing.T) *listenerFixture {
 	t.Helper()
-	cfg := config.Config{AuthMode: "local", Addr: "127.0.0.1:8661", MachineAddr: "127.0.0.1:8671"}
-	svc := auth.NewService(newMemAuthStore(), kv.NewMemory(), cfg, auth.Options{})
+	return newListenerFixtureWith(t, config.LocalTrustLoopback)
+}
+
+// newListenerFixtureWith builds the fixture with a local trust mode (config.LocalTrust*) and a
+// local secret.
+func newListenerFixtureWith(t *testing.T, trust string) *listenerFixture {
+	t.Helper()
+	cfg := config.Config{AuthMode: "local", Addr: "127.0.0.1:8661", MachineAddr: "127.0.0.1:8671", LocalTrust: trust}
+	secret, _, err := auth.LoadOrCreateLocalSecret(filepath.Join(t.TempDir(), "local-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := auth.NewService(newMemAuthStore(), kv.NewMemory(), cfg, auth.Options{LocalSecret: secret})
 	hub := realtime.NewHub(fakeHubStore{})
 	t.Cleanup(hub.Close)
 	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(protocol.NodeInfo) {})
 	nodeHub.SetAuthenticator(svc.NodeAuthenticator())
 	srv := NewServer(Dependencies{Config: cfg, Auth: svc, KV: kv.NewMemory(), RealtimeHub: hub, NodeHub: nodeHub,
 		ModelGateway: gateway.NewModelGateway(gateway.ModelGatewayConfig{Auth: svc})})
-	f := &listenerFixture{svc: svc}
+	f := &listenerFixture{svc: svc, localSecret: secret}
 	// No /gateway/v1 relay configured: calls that pass the machine listener's token check get
 	// the router's 503 daemon_offline stand-in.
 	main := srv.Router()
@@ -136,6 +149,7 @@ func newListenerFixture(t *testing.T) *listenerFixture {
 
 	ctx := context.Background()
 	owner := svc.LocalOwner()
+	f.main = svc.LocalLoginHandler(main)
 	mk := func(scopes ...auth.Scope) string {
 		k, err := svc.CreateAPIKey(ctx, owner, auth.CreateAPIKeyInput{Name: "w11", Scopes: scopes})
 		if err != nil {
@@ -144,7 +158,6 @@ func newListenerFixture(t *testing.T) *listenerFixture {
 		return k.Secret
 	}
 	f.readKey, f.threadsKey, f.gatewayKey = mk(auth.ScopeRead), mk(auth.ScopeThreads), mk(auth.ScopeGateway)
-	var err error
 	if f.turnTok, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-1", "official", "official", time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +262,42 @@ func TestMainListenerRejectsContainerHosts(t *testing.T) {
 	}
 	if rec := serve(f.main, "GET", "/api/api-keys", "host.docker.internal:8661", ""); rec.Code != 401 {
 		t.Fatalf("api keys via host.docker.internal: %d", rec.Code)
+	}
+}
+
+// TON618_LOCAL_TRUST=secret (default with machines): a container that guesses the main port and
+// forges `Host: 127.0.0.1` gets 401; the local secret (CLI/desktop bearer, browser cookie) is
+// the owner; the secret is refused on the machine listener.
+func TestMainListenerSecretTrust(t *testing.T) {
+	f := newListenerFixtureWith(t, config.LocalTrustSecret)
+	for _, tc := range []struct {
+		name, host, bearer string
+		cookie             bool
+		want               int
+	}{
+		{"forged local host", "127.0.0.1:8661", "", false, 401},
+		{"forged localhost", "localhost:8661", "", false, 401},
+		{"bearer secret", "127.0.0.1:8661", f.localSecret, false, 200},
+		{"cookie secret", "127.0.0.1:5178", "", true, 200},
+		{"wrong secret", "127.0.0.1:8661", "ton_ls_wrong", false, 401},
+	} {
+		req := httptest.NewRequest("GET", "/api/auth/whoami", nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Host = tc.host
+		if tc.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
+		if tc.cookie {
+			req.AddCookie(&http.Cookie{Name: auth.LocalSecretCookie, Value: f.localSecret})
+		}
+		rec := httptest.NewRecorder()
+		f.main.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: %d want %d (%s)", tc.name, rec.Code, tc.want, rec.Body)
+		}
+	}
+	if rec := serve(f.machine, "GET", "/api/auth/whoami", "127.0.0.1:8671", f.localSecret); rec.Code != 401 {
+		t.Fatalf("local secret on the machine listener: %d", rec.Code)
 	}
 }
 

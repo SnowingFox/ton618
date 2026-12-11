@@ -74,6 +74,9 @@ type Options struct {
 	Telemetry telemetry.Sink
 	// Now overrides the clock (tests).
 	Now func() time.Time
+	// LocalSecret is the local owner secret (LoadOrCreateLocalSecret; "" = none). Presented
+	// as a ton_ls_ bearer token or the ton618_ls cookie it is the local owner in local mode.
+	LocalSecret string
 }
 
 // Service implements Authenticator over Postgres (API keys, node tokens) and kv + memory (turn
@@ -83,6 +86,8 @@ type Service struct {
 	kv          kv.Store
 	values      kv.ValueStore // nil when the kv store has no value capability
 	authMode    string
+	localTrust  string // config.LocalTrustSecret | config.LocalTrustLoopback
+	localSecret string
 	trusted     []*net.IPNet
 	workspaceID string
 	userID      string
@@ -108,6 +113,8 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 		store:       store,
 		kv:          kvStore,
 		authMode:    cfg.AuthMode,
+		localTrust:  cfg.LocalTrust,
+		localSecret: strings.TrimSpace(opts.LocalSecret),
 		workspaceID: firstNonEmpty(opts.LocalWorkspaceID, db.DefaultWorkspaceID),
 		userID:      firstNonEmpty(opts.LocalUserID, db.DefaultUserID),
 		sink:        opts.Telemetry,
@@ -117,6 +124,11 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 	}
 	if s.authMode == "" {
 		s.authMode = config.DefaultAuthMode
+	}
+	if s.localTrust == "" {
+		// Hand-built configs (tests, embedders) keep the loopback behaviour; config.Load
+		// defaults to secret when machines are enabled.
+		s.localTrust = config.LocalTrustLoopback
 	}
 	s.trusted = ParseNetworks(cfg.AuthTrustedNetworks)
 	if s.now == nil {
@@ -133,8 +145,11 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 
 var _ Authenticator = (*Service)(nil)
 
-// LocalMode reports whether tokenless local callers (TrustedPeer) are the local owner.
+// LocalMode reports whether local callers (the local secret, TrustedPeer) are the local owner.
 func (s *Service) LocalMode() bool { return s.authMode == config.DefaultAuthMode }
+
+// LocalTrust is the local trust mode (config.LocalTrustSecret or config.LocalTrustLoopback).
+func (s *Service) LocalTrust() string { return s.localTrust }
 
 // LocalOwner is the principal of a trusted local caller in local mode.
 func (s *Service) LocalOwner() Principal {
@@ -311,12 +326,15 @@ func LocalHost(r *http.Request) bool {
 // The configured public host is deliberately not a local host: a reverse proxy or tunnel on
 // this computer (cloudflared, Caddy) forwards every public caller from loopback with that
 // Host, which would make the internet the local owner.
+//
+// With TON618_LOCAL_TRUST=secret (the default when machines are enabled) loopback peers are not
+// trusted at all: the local owner must present the local secret (see LocalLoginHandler).
 func (s *Service) TrustedPeer(r *http.Request) bool {
 	if OnUntrustedListener(r) {
 		return false
 	}
 	if IsLoopback(r) {
-		return LocalHost(r)
+		return s.localTrust == config.LocalTrustLoopback && LocalHost(r)
 	}
 	if len(s.trusted) == 0 {
 		return false
@@ -340,18 +358,32 @@ func (s *Service) TrustedPeer(r *http.Request) bool {
 
 // --- Authenticator ---
 
-// Resolve returns the principal for r: a bearer token's, else the local owner for trusted
-// tokenless callers in local mode (TrustedPeer: loopback with a local Host, or a trusted
+// Resolve returns the principal for r: a bearer token's (the local secret `ton_ls_…` is the
+// local owner), else the local owner for the ton618_ls cookie or trusted tokenless callers in
+// local mode (TrustedPeer: loopback with a local Host in loopback trust mode, or a trusted
 // network; never on the machine listener), else Anonymous. A presented token that fails is
 // an error (callers return 401); it never falls back to the local owner.
 func (s *Service) Resolve(r *http.Request) (Principal, error) {
 	if tok := BearerToken(r); tok != "" {
+		if strings.HasPrefix(tok, LocalSecretPrefix) {
+			if s.LocalMode() && !OnUntrustedListener(r) && s.validLocalSecret(tok) {
+				return s.LocalOwner(), nil
+			}
+			return Principal{}, ErrInvalidToken
+		}
 		return s.ResolveToken(r.Context(), tok)
 	}
-	if s.LocalMode() && s.TrustedPeer(r) {
+	if s.LocalMode() && !OnUntrustedListener(r) && (s.localSecretCookie(r) || s.TrustedPeer(r)) {
 		return s.LocalOwner(), nil
 	}
 	return Principal{Kind: PrincipalAnonymous}, nil
+}
+
+// AmbientLocalOwner reports whether r is the local owner without a bearer token (the ton618_ls
+// cookie, a trusted loopback peer or network): credentials a browser attaches on its own,
+// so mutating requests need CSRF checks.
+func AmbientLocalOwner(r *http.Request, p Principal) bool {
+	return p.Kind == PrincipalLocalOwner && BearerToken(r) == ""
 }
 
 // ResolveToken resolves a raw bearer token (API key, node token or turn token).
@@ -616,8 +648,15 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 	if tok == "" {
 		tok = strings.TrimSpace(reg.Token)
 	}
-	if tok == "" {
-		if s.LocalMode() && s.TrustedPeer(r) {
+	localSecret := strings.HasPrefix(tok, LocalSecretPrefix)
+	if localSecret {
+		if !s.LocalMode() || OnUntrustedListener(r) || !s.validLocalSecret(tok) {
+			return node.NodeIdentity{}, ErrInvalidToken
+		}
+	}
+	if tok == "" || localSecret {
+		// The desktop app's daemon: the local secret, or (loopback trust) a trusted peer.
+		if s.LocalMode() && (localSecret || s.TrustedPeer(r)) {
 			id := strings.TrimSpace(reg.NodeID)
 			if id == "" {
 				id = "daemon-" + uuid.NewString()[:8]
