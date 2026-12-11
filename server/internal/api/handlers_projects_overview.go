@@ -361,6 +361,10 @@ func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
+		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+			writeMachineAsleep(w)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
 		return
 	}

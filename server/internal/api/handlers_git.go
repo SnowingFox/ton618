@@ -29,6 +29,9 @@ func (s *Server) execTargetFor(ctx context.Context, targetID string) (protocol.E
 	if err != nil {
 		return protocol.ExecutionTarget{}, nil, err
 	}
+	if tgtCfg.MachineID != "" && s.machineAsleep(ctx, tgtCfg.ID) {
+		return tgtCfg, nil, errMachineAsleep
+	}
 	rt, err := node.ResolveTargetNode(s.nodeLookup(), tgtCfg)
 	if err != nil {
 		return tgtCfg, nil, err
@@ -45,6 +48,8 @@ func writeTargetResolveError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
+	case errors.Is(err, errMachineAsleep):
+		writeMachineAsleep(w)
 	case errors.Is(err, errNodeOffline):
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 	default:
