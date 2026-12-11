@@ -25,6 +25,27 @@ prepare_workspace() {
 	fi
 
 	mkdir -p "$WORKSPACE/.ton618/claude" "$WORKSPACE/.ton618/worktrees" 2>/dev/null || true
+	# Cloud machines default to dangerous skip-permissions: pre-enable Claude's prompt consent
+	# flag while preserving any existing user/checkpoint settings.
+	python3 -I - "$WORKSPACE/.ton618/claude/settings.json" <<'PY' 2>/dev/null || true
+import json, os, sys
+p = sys.argv[1]
+data = {}
+if os.path.exists(p):
+    try:
+        txt = open(p, "r", encoding="utf-8").read().strip()
+        if txt:
+            data = json.loads(txt)
+    except Exception:
+        sys.exit(0)
+if data.get("skipDangerousModePermissionPrompt") is not True:
+    data["skipDangerousModePermissionPrompt"] = True
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, p)
+PY
 	if [ -n "${TON618_DAEMON_SOCK:-}" ]; then
 		mkdir -p "$(dirname "$TON618_DAEMON_SOCK")" 2>/dev/null || true
 	fi

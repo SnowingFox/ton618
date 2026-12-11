@@ -50,6 +50,10 @@ import {
   getSkillNamesFromAttachments,
   tokenizeComposerText,
 } from "../composer/composer-logic";
+import {
+  BypassPermissionNotice,
+  isBypassPermissionError,
+} from "./bypass-permission-notice";
 import { MachineFailureNotice, MachineStatusLine } from "./machine-turn-status";
 import { SubagentGroup } from "./subagent-group";
 import {
@@ -67,8 +71,14 @@ import {
   type WaitingHint,
 } from "./transcript-model";
 
-/** Gap after the main agent's last output before the turn reads as "waiting". */
-const MAIN_AGENT_QUIET_MS = 6_000;
+/**
+ * Fallback gap after the main agent's last output before an active turn without
+ * a server `turn_waiting` signal reads as "waiting". Must exceed long LLM
+ * thinking/reasoning pauses between tool calls so `WorkGroup` never flips
+ * Working ↔ Worked and makes subagent cards twitch. Real idle waits after an
+ * intermediate `result` set `turn.waitingOnTasks` and switch immediately.
+ */
+const MAIN_AGENT_QUIET_MS = 90_000;
 
 /**
  * Is the main agent itself working (streaming, running a tool, or between two
@@ -396,6 +406,8 @@ function buildAggregateSummary(
 
 export interface TurnViewProps {
   threadId: string;
+  targetId?: string;
+  isCloud?: boolean;
   cwd?: string;
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
@@ -411,6 +423,8 @@ export interface TurnViewProps {
 
 export const TurnView = React.memo(function TurnView({
   threadId,
+  targetId,
+  isCloud = false,
   cwd,
   turn,
   blocks,
@@ -637,6 +651,7 @@ export const TurnView = React.memo(function TurnView({
     tailWaiting && waitingHint
       ? formatWaitingLabel(waitingHint.subagents, waitingHint.shells)
       : null,
+    220,
   );
 
   const realOutputTokens = turn.usage?.outputTokens || turn.usage?.totalTokens;
@@ -963,6 +978,7 @@ export const TurnView = React.memo(function TurnView({
                   toolCallsByTaskId={partition.subagentToolCalls}
                   childrenByParent={partition.subagentChildren}
                   turnSettledAbnormally={settledAbnormally}
+                  isCloud={isCloud}
                 />
               )}
 
@@ -1031,9 +1047,16 @@ export const TurnView = React.memo(function TurnView({
                 );
               })}
 
-              {/* Error blocks in this segment (machine failures get friendly copy + a fix link) */}
+              {/* Error blocks in this segment (machine/permission failures get friendly copy + fix action) */}
               {seg.errorBlocks.map((block) =>
-                machineFailureCopy(block.code) ? (
+                isBypassPermissionError(block.code, block.message) ? (
+                  <BypassPermissionNotice
+                    key={block.id}
+                    targetId={targetId}
+                    cwd={cwd}
+                    message={block.message}
+                  />
+                ) : machineFailureCopy(block.code) ? (
                   <MachineFailureNotice
                     key={block.id}
                     code={block.code}
@@ -1120,7 +1143,13 @@ export const TurnView = React.memo(function TurnView({
         {/* Turn-level error fallback if no error block exists */}
         {turn.status === "failed" &&
           !hasAnyErrorBlock &&
-          (machineFailureCopy(turn.errorCode) ? (
+          (isBypassPermissionError(turn.errorCode, turn.errorMessage) ? (
+            <BypassPermissionNotice
+              targetId={targetId}
+              cwd={cwd}
+              message={turn.errorMessage}
+            />
+          ) : machineFailureCopy(turn.errorCode) ? (
             <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
           ) : (
             turn.errorMessage && (
@@ -1154,19 +1183,25 @@ export const TurnView = React.memo(function TurnView({
           </div>
         )}
 
-        {/* Idle on background work: a quiet text hint (the cards stay in place above) */}
+        {/* Idle on background work: a quiet text hint (glides smoothly without snapping height) */}
         {hintPresence.value && (
           <div
             data-slot="waiting-hint"
             aria-live="polite"
             className={cn(
-              "flex min-h-6 items-center text-[13px] leading-[18px]",
-              hintPresence.leaving ? "glass-sink-out" : "glass-rise-in",
+              "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
+              hintPresence.leaving
+                ? "grid-rows-[0fr] opacity-0"
+                : "grid-rows-[1fr] opacity-100",
             )}
           >
-            <TextShimmer tone="secondary" className="font-medium">
-              {hintPresence.value}
-            </TextShimmer>
+            <div className="min-h-0 overflow-hidden">
+              <div className="flex min-h-6 items-center text-[13px] leading-[18px]">
+                <TextShimmer tone="secondary" className="font-medium">
+                  {hintPresence.value}
+                </TextShimmer>
+              </div>
+            </div>
           </div>
         )}
       </div>

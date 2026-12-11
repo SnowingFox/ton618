@@ -80,6 +80,7 @@ import type {
   DirEntry,
   DockerAction,
   DockerContainerInfo,
+  EnableBypassPermissionsResult,
   ExecutionTarget,
   GitHeadInfo,
   GitHubRepo,
@@ -1155,6 +1156,18 @@ export function useDockerAction() {
         queryKey: ["targets", "discover", "docker"],
       });
     },
+  });
+}
+
+export function useEnableTargetBypassPermissions() {
+  const api = useApi();
+  return useMutation<
+    EnableBypassPermissionsResult,
+    Error,
+    { targetId: string; cwd?: string }
+  >({
+    mutationFn: ({ targetId, cwd }) =>
+      api.enableTargetBypassPermissions(targetId, cwd),
   });
 }
 

@@ -37,9 +37,10 @@ type Normalizer struct {
 	approvalBlockByID     map[string]string
 	questionBlockByID     map[string]string
 
-	planProposed bool
-	lastUsage    *protocol.TurnUsage
-	finalText    strings.Builder
+	planProposed   bool
+	waitingOnTasks int
+	lastUsage      *protocol.TurnUsage
+	finalText      strings.Builder
 }
 
 // NewNormalizer creates a per-turn Normalizer.
@@ -84,6 +85,13 @@ func (n *Normalizer) providerName() string {
 	return n.provider
 }
 
+// WaitingOnTasks reports how many background tasks the idle main agent is currently waiting on.
+func (n *Normalizer) WaitingOnTasks() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.waitingOnTasks
+}
+
 // Emit persists ev in thread_events (assigning monotonic seq), updates materialized blocks,
 // flushes block boundaries, and broadcasts the event to thread WS subscribers.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
@@ -109,6 +117,17 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 
 	// Pre-assign stable blockIDs for streaming blocks so DB blocks and WS event reduction match 1:1.
 	n.mu.Lock()
+	switch ev.Type {
+	case "turn_waiting":
+		if ev.WaitingOn != nil && *ev.WaitingOn > 0 {
+			n.waitingOnTasks = *ev.WaitingOn
+		} else {
+			n.waitingOnTasks = 0
+		}
+	case "text_delta", "thinking_delta", "tool_call_started", "turn_steered",
+		"turn_completed", "turn_failed", "turn_cancelled":
+		n.waitingOnTasks = 0
+	}
 	ev = n.assignBlockIDLocked(ev)
 	n.mu.Unlock()
 

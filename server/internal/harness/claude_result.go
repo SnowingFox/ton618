@@ -200,6 +200,9 @@ func (t *claudeActiveTurn) handleResult(
 		default:
 			t.errMessage = "Claude turn failed"
 		}
+		if IsBypassPermissionsFailure(t.errMessage) {
+			t.errCode = BypassPermissionsErrorCode
+		}
 	}
 	t.stateMu.Unlock()
 

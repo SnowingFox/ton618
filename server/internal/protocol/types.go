@@ -882,6 +882,16 @@ type GitHubStatus struct {
 	Error         string `json:"error,omitempty"`
 }
 
+// EnableBypassPermissionsResult reports the result of enabling dangerous skip-permissions
+// (`skipDangerousModePermissionPrompt: true`, clearing `disableBypassPermissionsMode`) on a target.
+type EnableBypassPermissionsResult struct {
+	Enabled        bool   `json:"enabled"`
+	Updated        bool   `json:"updated"`
+	ConfigPath     string `json:"configPath,omitempty"`
+	StillBlockedBy string `json:"stillBlockedBy,omitempty"` // "" | "user" | "project" | "managed"
+	BlockedPath    string `json:"blockedPath,omitempty"`
+}
+
 // PullRequestState is the normalized lifecycle state of a GitHub Pull Request.
 type PullRequestState string
 
@@ -1185,6 +1195,7 @@ type TurnRecord struct {
 	StartedAt                 string           `json:"startedAt"`
 	CompletedAt               string           `json:"completedAt,omitempty"`
 	DurationMS                *int64           `json:"durationMs,omitempty"`
+	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
 }

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, CornerDownRight, RotateCcw } from "lucide-react";
+import { ChevronRight, Cloud, CornerDownRight, RotateCcw } from "lucide-react";
 import {
   useResumeTask,
   useShellStore,
@@ -49,6 +49,14 @@ export interface SubagentGroupProps {
   childrenByParent?: Readonly<Record<string, readonly TaskBlock[]>>;
   /** The owning turn was cancelled/failed: stale "running" tasks show as stopped. */
   turnSettledAbnormally?: boolean;
+  /** The thread (and its subagents) runs on a cloud machine. */
+  isCloud?: boolean;
+}
+
+function isRemoteIsolationCall(call: ToolCallBlock | undefined): boolean {
+  if (!call?.input || typeof call.input !== "object") return false;
+  const iso = (call.input as Record<string, unknown>).isolation;
+  return typeof iso === "string" && iso.toLowerCase() === "remote";
 }
 
 function effectiveStatus(
@@ -93,11 +101,6 @@ export function subagentActivityText(
 
 function statsTitle(name: string, stats: SubagentTaskStats, durationMs?: number): string {
   const parts: string[] = [];
-  if (stats.files) {
-    parts.push(
-      `${stats.files} ${stats.files === 1 ? "file" : "files"} +${stats.additions ?? 0} −${stats.deletions ?? 0}`,
-    );
-  }
   if (stats.tokens) parts.push(`${formatCompactTokens(stats.tokens)} tokens`);
   if (durationMs !== undefined) parts.push(formatDuration(durationMs));
   return parts.length > 0 ? `${name}: ${parts.join(" · ")}` : name;
@@ -120,6 +123,7 @@ export function SubagentChildRow({
   depth = 0,
   numberPath,
   repoPRs,
+  isCloud = false,
 }: {
   block: TaskBlock;
   index: number;
@@ -134,6 +138,7 @@ export function SubagentChildRow({
   /** Hierarchical index like `1.1` / `1.2` / `1.1.1`. */
   numberPath?: string;
   repoPRs?: readonly PullRequestInfo[];
+  isCloud?: boolean;
 }): React.JSX.Element {
   const task = block.task;
   const running = status === "running" || status === "waiting";
@@ -185,6 +190,16 @@ export function SubagentChildRow({
           </span>
         )}
         <span className="max-w-[45%] shrink-0 truncate font-medium text-foreground">{name}</span>
+        {isCloud && (
+          <span
+            data-slot="subagent-cloud-icon"
+            title="Running on cloud"
+            aria-label="Running on cloud"
+            className="inline-flex shrink-0 items-center text-muted-foreground-3"
+          >
+            <Cloud aria-hidden="true" className="size-3" />
+          </span>
+        )}
         {prs.length > 0 && (
           <span className="inline-flex shrink-0 items-center gap-1">
             {prs.slice(0, 2).map((pr) => (
@@ -226,6 +241,7 @@ export function SubagentChildRow({
             depth={depth + 1}
             numberPath={numberPath ? `${numberPath}.${grandIdx + 1}` : undefined}
             repoPRs={repoPRs}
+            isCloud={isCloud}
           />
         ))}
     </div>
@@ -277,6 +293,7 @@ export function SubagentGroup({
   toolCallsByTaskId,
   childrenByParent,
   turnSettledAbnormally = false,
+  isCloud = false,
 }: SubagentGroupProps): React.JSX.Element | null {
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
@@ -405,6 +422,7 @@ export function SubagentGroup({
                   stats={stats}
                   selected={selectedTaskId === task.taskId}
                   onClick={() => openTask(task.taskId)}
+                  cloud={isCloud || isRemoteIsolationCall(pairedCall)}
                   metaTrailing={
                     prs.length > 0 ? (
                       <>
@@ -438,6 +456,7 @@ export function SubagentGroup({
                           depth={0}
                           numberPath={`${parentNum}.${childIndex + 1}`}
                           repoPRs={repoPRs}
+                          isCloud={isCloud}
                         />
                       ))
                     : undefined}

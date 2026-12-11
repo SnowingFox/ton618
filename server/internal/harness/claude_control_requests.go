@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -294,6 +295,17 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			approvalID = uuid.NewString()
 		}
 		summary := NormalizeApprovalSummary(req.ToolName, req.Input, firstNonEmpty(req.DecisionReason, req.Description))
+		t.stateMu.Lock()
+		downgraded := t.bypassDowngradedTo
+		t.stateMu.Unlock()
+		if downgraded != "" {
+			note := fmt.Sprintf("Skip permissions was downgraded to %q by local Claude settings.", downgraded)
+			if summary != "" {
+				summary = summary + " (" + note + ")"
+			} else {
+				summary = note
+			}
+		}
 		decision, err := t.cb.OnApproval(t.turnCtx, ApprovalRequest{
 			ApprovalID: approvalID,
 			CallID:     req.ToolUseID,

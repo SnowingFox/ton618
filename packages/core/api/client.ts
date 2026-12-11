@@ -49,6 +49,7 @@ import type {
   DockerAction,
   DockerContainerInfo,
   DockerTargetConfig,
+  EnableBypassPermissionsResult,
   ExecutionTarget,
   GitHubRepo,
   GitHeadInfo,
@@ -906,6 +907,19 @@ export class Ton618ApiClient {
       query: { cwd },
       signal,
     });
+  }
+
+  enableTargetBypassPermissions(
+    targetId: string,
+    cwd?: string,
+  ): Promise<EnableBypassPermissionsResult> {
+    return this.request<EnableBypassPermissionsResult>(
+      `/api/targets/${enc(targetId)}/enable-bypass-permissions`,
+      {
+        method: "POST",
+        body: cwd ? { cwd } : {},
+      },
+    );
   }
 
   getTargetHead(

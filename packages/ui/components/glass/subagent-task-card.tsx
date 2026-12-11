@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Check, ChevronRight, Square, X } from "lucide-react"
+import { Check, ChevronRight, Cloud, Square, X } from "lucide-react"
 import { cn } from "../../lib/utils"
 import { DotGridLoader } from "./dot-grid-loader"
 import { TextRoll } from "./text-roll"
@@ -51,6 +51,10 @@ export interface SubagentTaskCardProps {
   selected?: boolean
   /** Small trailing control after the duration (e.g. Resume on a failed task). */
   action?: React.ReactNode
+  /** Show a subtle cloud icon indicating this subagent runs on a cloud machine / remote sandbox. */
+  cloud?: boolean
+  /** Accessible label / tooltip for the cloud icon. */
+  cloudLabel?: string
   /** Optional inline badge after the role/meta (e.g. clickable PR pill `capy#137`). */
   metaTrailing?: React.ReactNode
   /** Nested child rows (subagents this one launched). */
@@ -140,7 +144,7 @@ export function useTaskElapsed(
   return Math.max(0, nowMs - startedAtMs)
 }
 
-/** Compact `3 files +120 −8 · 45.2k tok · +1 subagent` stats, monospace digits. */
+/** Compact `45.2k tok · +1 subagent` stats, monospace digits. */
 export function SubagentStatsInline({
   stats,
   leadingSeparator = false,
@@ -156,21 +160,6 @@ export function SubagentStatsInline({
 }): React.JSX.Element | null {
   if (!stats || !hasAnyStat(stats)) return null
   const parts: React.ReactNode[] = []
-  if (stats.files && stats.files > 0) {
-    parts.push(
-      <span key="files" className="inline-flex items-baseline gap-1">
-        <span>
-          {stats.files} {stats.files === 1 ? "file" : "files"}
-        </span>
-        {(stats.additions ?? 0) > 0 && (
-          <span>+{stats.additions}</span>
-        )}
-        {(stats.deletions ?? 0) > 0 && (
-          <span>−{stats.deletions}</span>
-        )}
-      </span>
-    )
-  }
   if (stats.tokens && stats.tokens > 0) {
     // Fixed-width number slot so live token updates never nudge the row
     parts.push(
@@ -226,6 +215,8 @@ export function SubagentTaskCard({
   interrupted = false,
   selected = false,
   action,
+  cloud = false,
+  cloudLabel = "Running on cloud",
   metaTrailing,
   children,
   onClick,
@@ -257,6 +248,16 @@ export function SubagentTaskCard({
           <span className="min-w-0 truncate text-[13px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
+          {cloud && (
+            <span
+              data-slot="subagent-cloud-icon"
+              title={cloudLabel}
+              aria-label={cloudLabel}
+              className="inline-flex shrink-0 items-center self-center text-muted-foreground-3"
+            >
+              <Cloud aria-hidden="true" className="size-3" />
+            </span>
+          )}
           {meta.length > 0 && (
             <span className="shrink-0 text-[12px] leading-[18px] text-muted-foreground-3">
               {meta.join(" · ")}
@@ -390,8 +391,7 @@ export function SubagentTaskCard({
 
 function hasAnyStat(stats: SubagentTaskStats): boolean {
   return Boolean(
-    (stats.files && stats.files > 0) ||
-      (stats.tokens && stats.tokens > 0) ||
+    (stats.tokens && stats.tokens > 0) ||
       (stats.children && stats.children > 0)
   )
 }

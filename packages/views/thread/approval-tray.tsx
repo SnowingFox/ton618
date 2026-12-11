@@ -1,7 +1,8 @@
 import * as React from "react";
-import { Minus } from "lucide-react";
+import { Minus, ShieldOff } from "lucide-react";
 import {
   useDecideApproval,
+  useEnableTargetBypassPermissions,
   type ApprovalBlock,
   type ApprovalDecision,
 } from "@ton618/core";
@@ -9,6 +10,8 @@ import { ApprovalStack, cn, toast } from "@ton618/ui";
 
 export interface ApprovalTrayProps {
   threadId: string;
+  targetId?: string;
+  cwd?: string;
   approvals: readonly ApprovalBlock[];
   minimized: boolean;
   onMinimizedChange: (minimized: boolean) => void;
@@ -51,12 +54,15 @@ function summarizeApprovalInput(input: Record<string, unknown>): string {
  */
 export function ApprovalTray({
   threadId,
+  targetId,
+  cwd,
   approvals,
   minimized,
   onMinimizedChange,
   className,
 }: ApprovalTrayProps): React.JSX.Element | null {
   const decideApproval = useDecideApproval();
+  const enableBypass = useEnableTargetBypassPermissions();
   const [busyId, setBusyId] = React.useState<string | null>(null);
 
   if (minimized || approvals.length === 0) return null;
@@ -135,31 +141,64 @@ export function ApprovalTray({
             )}
 
             {/* Action footer */}
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5">
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => handleDecision(item, "deny")}
-                className="inline-flex h-8 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-destructive-soft/45 hover:text-destructive disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
-              >
-                Deny
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => handleDecision(item, "approve_for_session")}
-                className="inline-flex h-8 cursor-pointer items-center rounded-full border border-border-2 bg-card px-3.5 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
-              >
-                Allow for session
-              </button>
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => handleDecision(item, "approve")}
-                className="inline-flex h-8 cursor-pointer items-center rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
-              >
-                Allow
-              </button>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">
+              {targetId && item.reason?.includes("Skip permissions was downgraded") ? (
+                <button
+                  type="button"
+                  disabled={enableBypass.isPending}
+                  onClick={() =>
+                    enableBypass.mutate(
+                      { targetId, cwd },
+                      {
+                        onSuccess: (res) => {
+                          if (res.enabled) {
+                            toast.success("Enabled Skip permissions for future turns");
+                          } else if (res.blockedPath) {
+                            toast.error(
+                              `Blocked by ${res.stillBlockedBy} settings at ${res.blockedPath}`,
+                            );
+                          }
+                        },
+                        onError: (err) => toast.error(err.message),
+                      },
+                    )
+                  }
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-45"
+                >
+                  <ShieldOff className="size-3.5" />
+                  <span>
+                    {enableBypass.isPending ? "Enabling…" : "Enable Skip Permissions"}
+                  </span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleDecision(item, "deny")}
+                  className="inline-flex h-8 cursor-pointer items-center rounded-full px-3 text-[13px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-destructive-soft/45 hover:text-destructive disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  Deny
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleDecision(item, "approve_for_session")}
+                  className="inline-flex h-8 cursor-pointer items-center rounded-full border border-border-2 bg-card px-3.5 text-[13px] font-medium text-foreground outline-none transition-colors hover:bg-secondary disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  Allow for session
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => handleDecision(item, "approve")}
+                  className="inline-flex h-8 cursor-pointer items-center rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  Allow
+                </button>
+              </div>
             </div>
           </div>
         );

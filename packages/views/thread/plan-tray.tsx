@@ -7,14 +7,20 @@ import {
   ListTodo,
   MessageSquareWarning,
   ShieldCheck,
+  ShieldOff,
   X,
   Zap,
 } from "lucide-react";
 import {
+  useComposerStore,
   useDecidePlan,
   type PermissionMode,
   type PlanBlock,
 } from "@ton618/core";
+import {
+  hasLeadingPlanToken,
+  stripLeadingPlanToken,
+} from "../composer/composer-logic";
 import {
   Button,
   CollapsibleStep,
@@ -76,6 +82,8 @@ export interface PlanTrayProps {
   minimized: boolean;
   onMinimizedChange: (minimized: boolean) => void;
   onPermissionModeChange?: (mode: PermissionMode) => void;
+  /** Called right before sending approve/edit_and_approve (updates local composer state without racing PATCH). */
+  onPlanApproved?: (mode: PermissionMode) => void;
   className?: string;
 }
 
@@ -89,6 +97,7 @@ export function PlanTray({
   minimized,
   onMinimizedChange,
   onPermissionModeChange,
+  onPlanApproved,
   className,
 }: PlanTrayProps): React.JSX.Element {
   const decidePlan = useDecidePlan();
@@ -105,8 +114,22 @@ export function PlanTray({
   const overview = React.useMemo(() => extractPlanOverview(plan), [plan]);
   const hasEdits = editedMarkdown.trim() !== plan.markdown.trim();
 
-  const handleBuild = (overrideMode?: PermissionMode) => {
-    if (overrideMode) {
+  const handleBuild = (overrideMode: PermissionMode = "bypassPermissions") => {
+    // Exit Plan Mode in the composer immediately (and strip any leftover `/plan `
+    // prefix from the draft). The `/decide` endpoint atomically persists both
+    // `permissionMode` and `planMode: false` on the server, avoiding a racing PATCH.
+    const composer = useComposerStore.getState();
+    composer.setPlanMode(false);
+    composer.setPermissionMode(overrideMode);
+    const currentDraft = composer.draftsByThread[threadId] ?? "";
+    if (hasLeadingPlanToken(currentDraft)) {
+      const stripped = stripLeadingPlanToken(currentDraft);
+      if (stripped.trim()) composer.setDraft(threadId, stripped);
+      else composer.clearDraft(threadId);
+    }
+    if (onPlanApproved) {
+      onPlanApproved(overrideMode);
+    } else {
       onPermissionModeChange?.(overrideMode);
     }
 
@@ -247,7 +270,11 @@ export function PlanTray({
                 >
                   <ChevronDown className="size-3" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent side="top" align="end" className="w-52">
+                <DropdownMenuContent side="top" align="end" className="w-56">
+                  <DropdownMenuItem onClick={() => handleBuild("bypassPermissions")}>
+                    <ShieldOff className="size-3.5 text-muted-foreground-1" />
+                    <span>Build (Skip permissions)</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => handleBuild("acceptEdits")}>
                     <ShieldCheck className="size-3.5 text-muted-foreground-1" />
                     <span>Build (Accept Edits)</span>
