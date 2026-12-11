@@ -35,12 +35,12 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	sb.WriteString("- List / filter threads: `ton threads list [--status running] [--captain me] [--project <id>]`\n")
 	sb.WriteString("- Spawn a crew thread assigned to you: `ton threads create --crew --title \"...\" --message \"...\" [--project <id>] [--harness claude-code|codex|opencode]`\n")
 	sb.WriteString("- Control threads: `ton threads send <id> \"...\"`, `ton threads steer <id> \"...\"`, `ton threads cancel <id>`, `ton threads watch <id>`\n")
-	sb.WriteString("- Unblock interactive gates: `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`\n")
+	sb.WriteString("- Unblock interactive gates (host targets only; inside a container or machine a human decides): `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`\n")
 	sb.WriteString("- Background tasks & jobs: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`\n")
 	sb.WriteString("- Captains & crew: `ton captains list`, `ton captains crew`, `ton captains recruit <threadId>`, `ton captains release <threadId>`\n")
 	sb.WriteString("- Infrastructure & telemetry: `ton targets list`, `ton targets git <id> --cwd <path>`, `ton projects list`, `ton nodes`, `ton gateway`, `ton quotas`, `ton usage --range 7d`, `ton models`\n")
-	sb.WriteString("- Cloud machines (sleep when idle; a turn wakes its machine): `ton machines list|show <id>|wake <id> --wait|keep-awake <id> [--hours N]|sleep <id>`, project environment `ton env show|edit --file .ton618/setup.json|prebuild`, credits `ton billing` / `ton billing usage --group-by machine`\n")
-	sb.WriteString("- Full CLI reference: `ton help` or `ton help <command>` (if `ton` is unavailable on a remote container, fall back to REST at `$TON618_API_URL/api/fleet/summary` and `$TON618_API_URL/api/threads/<id>`).\n")
+	sb.WriteString("- Cloud machines (sleep when idle; a turn wakes its machine): `ton machines list|show <id>`, `ton machines keep-awake <id> [--hours N]` (your own machine), project environment `ton env show`, credits `ton billing` / `ton billing usage --group-by machine`\n")
+	sb.WriteString("- Full CLI reference: `ton help` or `ton help <command>` (if `ton` is unavailable on a remote container, fall back to `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` or `.../api/threads/<id>`).\n")
 
 	if summary != nil {
 		sb.WriteString("\n### Live Fleet Snapshot\n")
@@ -133,8 +133,8 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
 	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
 	sb.WriteString("- Resources & help: `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
-	sb.WriteString("- Cloud machines sleep when idle and your turn wakes yours: `ton machines list|show <id>|keep-awake <id>`, `ton env show|edit --file .ton618/setup.json` (machine setup), `ton billing` (credits).\n")
-	sb.WriteString("- If `ton` is not installed, query `$TON618_API_URL/api/fleet/summary` or `$TON618_API_URL/api/threads` via `curl`.\n")
+	sb.WriteString("- Cloud machines sleep when idle and your turn wakes yours: `ton machines list|show <id>`, `ton machines keep-awake <id>` (your own machine), `ton env show` (machine setup), `ton billing` (credits).\n")
+	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + "\n")
 	if strings.TrimSpace(thread.WorktreePath) != "" {
 		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")

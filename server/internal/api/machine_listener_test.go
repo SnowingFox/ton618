@@ -111,6 +111,8 @@ type listenerFixture struct {
 	threadsKey    string // ton_sk_, threads scope
 	gatewayKey    string // ton_sk_, gateway scope only
 	turnTok       string // ton_tt_, route "official"
+	magpieTurn    string // ton_tt_, route "magpie"
+	byokTurn      string // ton_tt_, a BYOK route
 	routelessTurn string // ton_tt_, no route (ton CLI credential)
 	nodeTok       string // ton_nt_, machine-m1 generation 1
 }
@@ -143,10 +145,16 @@ func newListenerFixture(t *testing.T) *listenerFixture {
 	}
 	f.readKey, f.threadsKey, f.gatewayKey = mk(auth.ScopeRead), mk(auth.ScopeThreads), mk(auth.ScopeGateway)
 	var err error
-	if f.turnTok, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-1", "official", time.Hour); err != nil {
+	if f.turnTok, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-1", "official", "official", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if f.routelessTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-2", "", time.Hour); err != nil {
+	if f.magpieTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-3", "magpie", "magpie", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if f.byokTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-4", "byok-1", "byok", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if f.routelessTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-2", "", "", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if f.nodeTok, err = svc.IssueNodeToken(ctx, db.DefaultWorkspaceID, "machine-m1", "machine", "m1", 1, 0); err != nil {
@@ -204,10 +212,13 @@ func TestMachineListenerRequiresTokens(t *testing.T) {
 		{"relay routeless turn token", "POST", "/gateway/v1/messages", mhost, "TURN0", 403},
 		{"relay read key", "POST", "/gateway/v1/messages", mhost, "READ", 403},
 		{"relay node token", "POST", "/gateway/v1/messages", mhost, "NODE", 403},
-		{"relay turn token passes", "POST", "/gateway/v1/messages", mhost, "TURN", 503}, // relay offline in tests
+		// The relay is unmetered: only magpie turn tokens; official/BYOK use their gateways.
+		{"relay official turn token", "POST", "/gateway/v1/messages", mhost, "TURN", 403},
+		{"relay byok turn token", "POST", "/gateway/v1/messages", mhost, "BYOK", 403},
+		{"relay magpie turn token passes", "POST", "/gateway/v1/messages", mhost, "MAGPIE", 503}, // relay offline in tests
 		{"relay gateway key passes", "POST", "/gateway/v1/messages", mhost, "GATEWAY", 503},
 	} {
-		tok := map[string]string{"READ": f.readKey, "TURN": f.turnTok, "TURN0": f.routelessTurn, "NODE": f.nodeTok, "GATEWAY": f.gatewayKey}[tc.token]
+		tok := map[string]string{"READ": f.readKey, "TURN": f.turnTok, "TURN0": f.routelessTurn, "NODE": f.nodeTok, "GATEWAY": f.gatewayKey, "MAGPIE": f.magpieTurn, "BYOK": f.byokTurn}[tc.token]
 		if tok == "" {
 			tok = tc.token
 		}
@@ -283,6 +294,8 @@ func TestClientWebSocketsRequireAuth(t *testing.T) {
 		{"events read key header", "/ws/events", "host.docker.internal:" + port, f.readKey, "", 101},
 		{"events read key query", "/ws/events", "host.docker.internal:" + port, "", f.readKey, 101},
 		{"thread turn token query", "/ws/threads/th-1", "host.docker.internal:" + port, "", f.turnTok, 101},
+		{"other thread turn token", "/ws/threads/th-2", "host.docker.internal:" + port, "", f.turnTok, 403},
+		{"events turn token", "/ws/events", "host.docker.internal:" + port, "", f.turnTok, 101},
 		{"events gateway-only key", "/ws/events", "host.docker.internal:" + port, "", f.gatewayKey, 403},
 		{"events node token", "/ws/events", "host.docker.internal:" + port, "", f.nodeTok, 403},
 		{"events bad token", "/ws/events", "", "", "ton_sk_bogus", 401},
@@ -297,23 +310,26 @@ func TestClientWebSocketsRequireAuth(t *testing.T) {
 		}
 	}
 
-	// A read-only key watches a thread but cannot drive it.
-	conn, _ := dial("/ws/threads/th-1", "", "", f.readKey)
-	if conn == nil {
-		t.Fatal("read key could not open the thread socket")
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var hello protocol.WSServerMessage
-	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
-		t.Fatalf("hello: %+v %v", hello, err)
-	}
-	if err := conn.WriteJSON(protocol.WSClientMessage{Type: "turn.cancel", ThreadID: "th-1"}); err != nil {
-		t.Fatal(err)
-	}
-	var refusal protocol.WSServerMessage
-	if err := conn.ReadJSON(&refusal); err != nil || refusal.Type != "error" || refusal.Code != "forbidden" {
-		t.Fatalf("view-only cancel: %+v %v", refusal, err)
+	// A read-only key, and a turn token on its own thread, watch a thread but cannot drive it
+	// (agents never approve, steer or cancel over the socket).
+	for name, tok := range map[string]string{"read key": f.readKey, "turn token": f.turnTok} {
+		conn, _ := dial("/ws/threads/th-1", "", "", tok)
+		if conn == nil {
+			t.Fatalf("%s could not open the thread socket", name)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var hello protocol.WSServerMessage
+		if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
+			t.Fatalf("%s hello: %+v %v", name, hello, err)
+		}
+		if err := conn.WriteJSON(protocol.WSClientMessage{Type: "turn.cancel", ThreadID: "th-1"}); err != nil {
+			t.Fatal(err)
+		}
+		var refusal protocol.WSServerMessage
+		if err := conn.ReadJSON(&refusal); err != nil || refusal.Type != "error" || refusal.Code != "forbidden" {
+			t.Fatalf("%s view-only cancel: %+v %v", name, refusal, err)
+		}
+		_ = conn.Close()
 	}
 }
 

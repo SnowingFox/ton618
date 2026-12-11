@@ -183,6 +183,9 @@ func BearerToken(r *http.Request) string {
 		if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
 			return strings.TrimSpace(h[7:])
 		}
+		if strings.EqualFold(h, "bearer") {
+			return "" // `Bearer $EMPTY` (curl with an unset TON618_TOKEN): no token
+		}
 		return h
 	}
 	return strings.TrimSpace(r.Header.Get("X-Api-Key"))
@@ -500,9 +503,9 @@ func (s *Service) RevokeNodeTokens(ctx context.Context, nodeID string) error {
 	return err
 }
 
-// IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route). ttl is
-// capped at 8h; the coordinator revokes it when the turn ends.
-func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID string, ttl time.Duration) (string, error) {
+// IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route and its kind).
+// ttl is capped at 8h; the coordinator revokes it when the turn ends.
+func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error) {
 	if ttl <= 0 || ttl > MaxTurnTokenTTL {
 		ttl = MaxTurnTokenTTL
 	}
@@ -511,7 +514,7 @@ func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, tur
 		return "", err
 	}
 	p := Principal{Kind: PrincipalTurn, WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), ThreadID: threadID,
-		TurnID: turnID, RouteID: routeID}
+		TurnID: turnID, RouteID: routeID, RouteKind: routeKind}
 	expires := s.now().Add(ttl)
 	hash := HashSecret(secret)
 	s.turnMu.Lock()
