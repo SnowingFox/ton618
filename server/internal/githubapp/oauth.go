@@ -121,7 +121,9 @@ func (p *Platform) ExchangeCode(ctx context.Context, code, redirectURI, verifier
 	form.Set("client_id", a.row.ClientID)
 	form.Set("client_secret", a.clientSecret)
 	form.Set("code", code)
-	form.Set("redirect_uri", redirectURI)
+	if redirectURI != "" {
+		form.Set("redirect_uri", redirectURI)
+	}
 	if verifier != "" {
 		form.Set("code_verifier", verifier)
 	}

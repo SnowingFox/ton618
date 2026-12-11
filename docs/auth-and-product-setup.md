@@ -21,6 +21,11 @@ In `dev-auth` mode:
   2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
      - Local: `http://localhost:5178/api/auth/github/callback`
      - Production: `https://ton618.ai-skills.sh/api/auth/github/callback`
+- **Settings → Integrations → GitHub** (users connect their account and install the app on the repositories they choose) uses the deployment's own GitHub App when these are set, and the manifest-registered app otherwise (self-hosting, owners/admins only):
+  - `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`
+  - `TON618_GITHUB_APP_PRIVATE_KEY` (PEM; literal `\n` allowed) or `TON618_GITHUB_APP_PRIVATE_KEY_FILE`
+  - `TON618_GITHUB_APP_WEBHOOK_SECRET` (optional): webhook URL `https://<host>/api/webhooks/github`, events *Installation* and *Installation repositories*
+  - On the app: callback URL `https://<host>/api/auth/github/callback`, setup URL `https://<host>/api/integrations/github/callback` (enable *Redirect on update*), expiring user tokens on.
 - **Google Sign-In** activates automatically when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set, callback URL:
   - Local: `http://localhost:5178/api/auth/google/callback`
   - Production: `https://ton618.ai-skills.sh/api/auth/google/callback`

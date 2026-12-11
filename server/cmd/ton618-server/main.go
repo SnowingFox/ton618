@@ -294,10 +294,19 @@ func main() {
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
 	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
-	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL).
+	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL). The
+	// deployment's own app (TON618_GITHUB_APP_*) wins over a manifest-registered one.
+	var envGitHubApp *githubapp.StaticApp
+	if gh := cfg.GitHubApp; gh.Configured() {
+		envGitHubApp = &githubapp.StaticApp{AppID: gh.AppID, Slug: gh.Slug, ClientID: gh.ClientID, ClientSecret: gh.ClientSecret,
+			PrivateKeyPEM: gh.PrivateKey, WebhookSecret: gh.WebhookSecret, BaseURL: cfg.PublicURL}
+	} else if gh.Problem != "" {
+		logger.Printf("warning: TON618_GITHUB_APP_* ignored: %s", gh.Problem)
+	}
 	githubPlatform := githubapp.New(githubapp.Options{
 		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
 		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
+		App: envGitHubApp,
 	})
 	githubConnector := grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, ""))
 	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})

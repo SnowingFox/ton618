@@ -29,9 +29,11 @@ import {
   useBillingPlans,
   useCheckoutPlan,
   useCompleteOnboarding,
+  useConnectGitHubIntegration,
   useCore,
   useCreateProvider,
   useDiscoverLocalSkillsAndMCP,
+  useGitHubIntegration,
   useImportMCPServers,
   useImportWorkspaceSkills,
   useLogout,
@@ -739,10 +741,36 @@ export function OnboardingPage(): React.JSX.Element {
     });
   }, [discovery]);
 
-  const githubConnectHref =
-    providers.data?.installUrl || api.githubLoginUrl("/onboarding?step=5");
-  const isGithubExternalInstall = Boolean(providers.data?.installUrl);
-  const githubConnected = Boolean(authMe.data?.githubLogin);
+  // GitHub connects through Settings → Integrations' flow: authorize the account, then
+  // install the platform app (the server picks the next GitHub page and returns here).
+  const githubIntegration = useGitHubIntegration({ enabled: step === 5, retry: false });
+  const connectGitHub = useConnectGitHubIntegration();
+  const githubConnectHref = "/settings/integrations/github";
+  const isGithubExternalInstall = false;
+  const githubConnected =
+    Boolean(githubIntegration.data?.account?.connected) &&
+    (githubIntegration.data?.installations.length ?? 0) > 0;
+  const githubLogin = githubIntegration.data?.account?.login ?? authMe.data?.githubLogin;
+  const githubAvailable = githubIntegration.data
+    ? githubIntegration.data.appConfigured
+    : Boolean(providers.data?.installUrl || providers.data?.github);
+  const startGitHubConnect = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    connectGitHub.mutate(
+      { returnTo: "/onboarding?step=5", intent: "install" },
+      {
+        onSuccess: ({ url }) => {
+          if (platform.isDesktop) {
+            void platform.openExternal(url);
+            toast.message("Continue on GitHub in your browser, then come back here.");
+          } else {
+            window.location.assign(url);
+          }
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
 
   const stepName = STEP_NAMES[step - 1] ?? "";
 
@@ -1486,11 +1514,13 @@ export function OnboardingPage(): React.JSX.Element {
                     {githubConnected ? (
                       <Pill tone="success">
                         <Check />
-                        <span>Connected · @{authMe.data?.githubLogin}</span>
+                        <span>Connected · @{githubLogin}</span>
                       </Pill>
-                    ) : providers.data?.installUrl || providers.data?.github ? (
+                    ) : githubAvailable ? (
                       <a
                         href={githubConnectHref}
+                        onClick={startGitHubConnect}
+                        aria-busy={connectGitHub.isPending || undefined}
                         target={isGithubExternalInstall ? "_blank" : undefined}
                         rel={isGithubExternalInstall ? "noreferrer" : undefined}
                         className={buttonVariants({ variant: "outline", size: "sm" })}

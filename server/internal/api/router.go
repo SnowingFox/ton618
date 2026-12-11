@@ -574,6 +574,8 @@ func (s *Server) Router() http.Handler {
 		s.mountAdminRoutes(api)
 		// W14: GitHub App, GitHub sign-in, users
 		s.mountGitHubAppRoutes(api)
+		// Settings → Integrations: GitHub connect/install, repos, webhooks
+		s.mountIntegrationRoutes(api)
 		// Productization: Email OTP, Google OAuth, Desktop/CLI auth, workspaces, invitations, skills, Stripe
 		s.mountProductAuthRoutes(api)
 		// W3: Environments & prebuilds
