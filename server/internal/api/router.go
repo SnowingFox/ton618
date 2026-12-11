@@ -27,6 +27,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/kv"
+	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -72,6 +73,8 @@ type Server struct {
 	telemetryQuery *telemetry.Query
 	// W3: dev environments and prebuilds.
 	envs *envs.Service
+	// W2: cloud machine lifecycle controller (nil = machines disabled).
+	machines *lifecycle.Controller
 	// W4: auth service (API keys) behind auth, per-key rate limits, model gateway.
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
@@ -109,6 +112,8 @@ type Dependencies struct {
 
 	// W3: dev environments, versions, .ton618/setup.json sync and prebuilds (nil = 503).
 	Envs *envs.Service
+	// W2: cloud machine lifecycle controller (nil = machines disabled).
+	Machines *lifecycle.Controller
 	// W4: KV backs per-API-key rate limits (nil = no limits). ModelGateway serves
 	// /gateway/official and /gateway/r/{routeId}. Pass the *auth.Service as Auth: it also backs
 	// /api/api-keys.
@@ -140,6 +145,7 @@ func NewServer(deps Dependencies) *Server {
 		ledger:      deps.Ledger,
 		grantStore:  deps.GrantStore,
 		envs:        deps.Envs,
+		machines:    deps.Machines,
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -475,6 +481,8 @@ func (s *Server) Router() http.Handler {
 		s.mountAdminRoutes(api)
 		// W3: Environments & prebuilds
 		s.mountEnvironmentRoutes(api)
+		// W2: Cloud machines
+		s.mountMachineRoutes(api)
 
 		// Auth & API keys (W4)
 		api.Get("/auth/whoami", s.handleWhoAmI)
