@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundTask, ChatBlock, SubagentMessage } from "@ton618/core";
+import type { BackgroundTask, ChatBlock, SubagentMessage, ThreadStreamState } from "@ton618/core";
 import {
   buildSubagentTimeline,
+  collectSubagentMessages,
   describePaneTab,
   findStepChildEntry,
   getPromptPreview,
@@ -138,6 +139,18 @@ describe("getSubagentPaneActions", () => {
       }).canResume,
     ).toBe(true);
     expect(
+      getSubagentPaneActions(task("a", { status: "stopped", agentId: "ag1" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(true);
+    expect(
+      getSubagentPaneActions(task("a", { status: "stopped", agentId: "ag1", harness: "codex" }), {
+        synthesized: false,
+        running: false,
+      }).canResume,
+    ).toBe(false);
+    expect(
       getSubagentPaneActions(task("a", { status: "error" }), {
         synthesized: false,
         running: false,
@@ -212,5 +225,67 @@ describe("getLiveStepRunKey", () => {
     const msg = { kind: "message" as const, key: "msg-1", message: message("m1", undefined) };
     expect(getLiveStepRunKey([steps("steps-a"), msg], true)).toBeUndefined();
     expect(getLiveStepRunKey([steps("steps-a")], false)).toBeUndefined();
+  });
+});
+
+describe("collectSubagentMessages", () => {
+  const sendCall = (
+    callId: string,
+    to: string,
+    msgText: string,
+    startedAt: string,
+    output?: unknown,
+  ): ChatBlock =>
+    ({
+      kind: "tool_call",
+      id: `tool-${callId}`,
+      turnId: "t2",
+      seq: 10,
+      callId,
+      toolName: "SendMessage",
+      category: "other",
+      status: "completed",
+      input: { to, message: msgText },
+      output,
+      startedAt,
+    }) as ChatBlock;
+
+  const streamOf = (blocks: ChatBlock[]): ThreadStreamState =>
+    ({
+      blockOrder: blocks.map((b) => b.id),
+      blocksById: Object.fromEntries(blocks.map((b) => [b.id, b])),
+    }) as unknown as ThreadStreamState;
+
+  test("pulls SendMessage tool calls addressed to this subagent from any turn and deduplicates", () => {
+    const sub = entry("toolu_W12", {}, {
+      agentId: "a0a84725a9a5aa202",
+      messages: [
+        message("send-call_1", "2026-12-11T12:43:00.000Z", { text: "Already recorded on task" }),
+      ],
+    });
+    const stream = streamOf([
+      sendCall("call_1", "a0a84725a9a5aa202", "Already recorded on task", "2026-12-11T12:43:00.000Z"),
+      sendCall("call_2", "a0a84725a9a5aa202", "Resume and commit in small steps", "2026-12-11T14:02:00.000Z"),
+      sendCall("call_3", "a0a84725", "Short prefix follow-up", "2026-12-11T14:09:00.000Z"),
+      sendCall("call_other", "afcdf174eb7193715", "For W14, not W12", "2026-12-11T14:03:00.000Z"),
+      sendCall(
+        "call_by_resumed",
+        "W12",
+        "Matched via resumedAgentId receipt",
+        "2026-12-11T14:10:00.000Z",
+        '{"success":true,"resumedAgentId":"a0a84725a9a5aa202"}',
+      ),
+    ]);
+
+    const merged = collectSubagentMessages(sub, stream);
+    expect(merged.map((m) => m.id)).toEqual([
+      "send-call_1",
+      "send-call_2",
+      "send-call_3",
+      "send-call_by_resumed",
+    ]);
+    expect(merged[1]?.text).toBe("Resume and commit in small steps");
+    expect(merged[1]?.direction).toBe("to_subagent");
+    expect(merged[1]?.ts).toBe("2026-12-11T14:02:00.000Z");
   });
 });

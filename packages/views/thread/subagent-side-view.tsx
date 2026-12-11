@@ -58,6 +58,7 @@ import { QuestionTray } from "./question-tray";
 import { SubagentChildRow, subagentActivityText, useLiveClock } from "./subagent-group";
 import {
   buildSubagentTimeline,
+  collectSubagentMessages,
   describePaneTab,
   entryToTaskBlock,
   findStepChildEntry,
@@ -470,10 +471,15 @@ function SubagentConversation({
 
   const finalResponse = output || finalStepText;
 
+  const messages = React.useMemo(
+    () => collectSubagentMessages(entry, stream),
+    [entry, stream],
+  );
+
   // Steps and messages in time order; launch steps become child rows
   const timeline = React.useMemo(
     () =>
-      buildSubagentTimeline(workStepBlocks, task.messages, {
+      buildSubagentTimeline(workStepBlocks, messages, {
         prompt,
         result: finalResponse,
         childForStep: (block) => {
@@ -483,7 +489,7 @@ function SubagentConversation({
           return child && child.blockId !== entry.blockId ? child : undefined;
         },
       }),
-    [workStepBlocks, task.messages, prompt, finalResponse, allEntries, entry.blockId],
+    [workStepBlocks, messages, prompt, finalResponse, allEntries, entry.blockId],
   );
   // Children the steps don't mention (explicit parentTaskId) get their own section
   const linkedChildIds = React.useMemo(
