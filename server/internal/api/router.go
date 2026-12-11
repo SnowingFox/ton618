@@ -97,8 +97,8 @@ type Server struct {
 	kv          kv.Store
 	flowState   *kv.Memory
 
-	prCacheMu sync.RWMutex
-	prCache   map[string]prCacheEntry
+	prCacheMu  sync.RWMutex
+	prCache    map[string]prCacheEntry
 	connectors *connectors.Manager
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
@@ -163,36 +163,36 @@ type Dependencies struct {
 // NewServer constructs an API Server ready to be mounted onto a chi router.
 func NewServer(deps Dependencies) *Server {
 	s := &Server{
-		cfg:          deps.Config,
-		db:           deps.DB,
-		nodeHub:      deps.NodeHub,
-		aggregator:   deps.Aggregator,
-		realtimeHub:  deps.RealtimeHub,
-		coordinator:  deps.Coordinator,
-		warmPool:     deps.WarmPool,
-		jobs:         deps.Jobs,
-		gateway:      deps.Gateway,
-		updates:      newUpdateChecker(),
-		browserHost:  deps.BrowserHost,
-		reloadFn:     deps.ReloadFn,
-		healthMetaFn: deps.HealthMetaFn,
+		cfg:                   deps.Config,
+		db:                    deps.DB,
+		nodeHub:               deps.NodeHub,
+		aggregator:            deps.Aggregator,
+		realtimeHub:           deps.RealtimeHub,
+		coordinator:           deps.Coordinator,
+		warmPool:              deps.WarmPool,
+		jobs:                  deps.Jobs,
+		gateway:               deps.Gateway,
+		updates:               newUpdateChecker(),
+		browserHost:           deps.BrowserHost,
+		reloadFn:              deps.ReloadFn,
+		healthMetaFn:          deps.HealthMetaFn,
 		workspaceID:           db.DefaultWorkspaceID,
 		userID:                db.DefaultUserID,
 		discoveryCache:        make(map[string]cachedDiscoveryEntry),
 		disconnectedProviders: make(map[string]bool),
 		ctxCache:              make(map[string]contextCacheEntry),
-		prCache:      make(map[string]prCacheEntry),
-		connectors:   deps.Connectors,
-		auth:         deps.Auth,
-		telemetry:    deps.Telemetry,
-		grants:       deps.Grants,
-		pairing:      newPairingState(),
-		metrics:      newMetricsCache(),
-		ledger:       deps.Ledger,
-		grantStore:   deps.GrantStore,
-		envs:         deps.Envs,
-		machines:     deps.Machines,
-		devAuth:      deps.Config.DevAuthEnabled(),
+		prCache:               make(map[string]prCacheEntry),
+		connectors:            deps.Connectors,
+		auth:                  deps.Auth,
+		telemetry:             deps.Telemetry,
+		grants:                deps.Grants,
+		pairing:               newPairingState(),
+		metrics:               newMetricsCache(),
+		ledger:                deps.Ledger,
+		grantStore:            deps.GrantStore,
+		envs:                  deps.Envs,
+		machines:              deps.Machines,
+		devAuth:               deps.Config.DevAuthEnabled(),
 	}
 	if s.auth == nil {
 		if deps.Config.AuthMode == "jwt" {
@@ -568,6 +568,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/issues", s.handleCreateIssue)
 		api.Post("/issues/import-github", s.handleImportGitHubIssues)
 		api.Get("/issues/{id}", s.handleGetIssue)
+		api.Get("/issues/{id}/events", s.handleListIssueEvents)
 		api.Patch("/issues/{id}", s.handleUpdateIssue)
 		api.Delete("/issues/{id}", s.handleDeleteIssue)
 		api.Post("/issues/{id}/links", s.handleAddIssueLink)

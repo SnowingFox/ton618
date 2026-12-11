@@ -39,6 +39,51 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// issueActor identifies who is changing an issue: a turn token acts as its thread (kind bot
+// for a bot thread, thread otherwise; name = thread title, falling back to its code); every
+// other caller acts as the calling user (name = the user's display name when known).
+func (s *Server) issueActor(r *http.Request) db.IssueActor {
+	ctx := r.Context()
+	if p := auth.FromContext(ctx); p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
+		actor := db.IssueActor{Kind: protocol.IssueActorThread, ID: p.ThreadID}
+		if s.db != nil {
+			if th, err := s.db.GetThread(ctx, p.ThreadID); err == nil {
+				if th.IsCaptain {
+					actor.Kind = protocol.IssueActorBot
+				}
+				actor.Name = strings.TrimSpace(th.Title)
+				if actor.Name == "" {
+					actor.Name = strings.TrimSpace(th.Code)
+				}
+			}
+		}
+		return actor
+	}
+	actor := db.IssueActor{Kind: protocol.IssueActorUser, ID: s.callerUserID(r)}
+	if actor.ID != "" && s.db != nil {
+		if u, err := s.db.GetUser(ctx, actor.ID); err == nil {
+			actor.Name = strings.TrimSpace(u.Name)
+		}
+	}
+	return actor
+}
+
+// issueActorContext returns r's context carrying issueActor(r) for the issue events the
+// repository writes.
+func (s *Server) issueActorContext(r *http.Request) context.Context {
+	return db.WithIssueActor(r.Context(), s.issueActor(r))
+}
+
+// parseDueAtInput validates a dueAt request value (RFC3339 or YYYY-MM-DD; "" clears it) and
+// returns the canonical RFC3339 UTC form.
+func parseDueAtInput(raw string) (string, error) {
+	t, err := db.ParseIssueDueAt(raw)
+	if err != nil || t == nil {
+		return "", err
+	}
+	return t.UTC().Format(time.RFC3339), nil
+}
+
 func (s *Server) broadcastIssueEvent(evType, issueID string, iss *protocol.Issue) {
 	if s.realtimeHub == nil {
 		return
@@ -92,6 +137,28 @@ func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 			filter.LinkedThreadID = threadRef
 		}
 	}
+	// assignee=<thread id or code>: issues assigned to that thread. For a bot this also
+	// matches the issues it owns (captainId) that nobody is assigned to yet.
+	if assigneeRef := strings.TrimSpace(q.Get("assignee")); assigneeRef != "" {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, assigneeRef); err == nil {
+			if th.IsCaptain {
+				filter.AssigneeBotID = th.ID
+			} else {
+				filter.AssignedThreadID = th.ID
+			}
+		} else {
+			filter.AssignedThreadID = assigneeRef
+		}
+	}
+	// mentions=<thread id or code>: issues whose description or a comment contains
+	// @<thread title> or @<thread code>. An unknown value is matched as @<value>.
+	if mentionRef := strings.TrimSpace(q.Get("mentions")); mentionRef != "" {
+		if th, err := s.db.GetThreadByIDOrCode(r.Context(), wsID, mentionRef); err == nil {
+			filter.MentionTokens = []string{th.Title, th.Code}
+		} else {
+			filter.MentionTokens = []string{strings.TrimPrefix(mentionRef, "@")}
+		}
+	}
 	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
 		if n, err := strconv.Atoi(rawLim); err == nil {
 			filter.Limit = n
@@ -124,6 +191,7 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		Labels            []string `json:"labels"`
 		GitHubIssueURL    string   `json:"githubIssueUrl"`
 		GitHubIssueNumber int      `json:"githubIssueNumber"`
+		DueAt             string   `json:"dueAt"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -145,8 +213,13 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue priority %q", in.Priority))
 		return
 	}
+	dueAt, err := parseDueAtInput(in.DueAt)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
 
-	ctx := r.Context()
+	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 	projectID := strings.TrimSpace(in.ProjectID)
 	captainID := strings.TrimSpace(in.CaptainID)
@@ -194,6 +267,7 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		Labels:            in.Labels,
 		GitHubIssueURL:    strings.TrimSpace(in.GitHubIssueURL),
 		GitHubIssueNumber: in.GitHubIssueNumber,
+		DueAt:             dueAt,
 	})
 	if err != nil {
 		handleDBError(w, err, "create issue failed")
@@ -215,9 +289,38 @@ func (s *Server) handleGetIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+// handleListIssueEvents returns an issue's activity timeline, oldest first (newest `limit`
+// events, default 200). filter: all (default) | comments (kind commented) | agents (actor
+// kind thread, bot or system).
+func (s *Server) handleListIssueEvents(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	filter, ok := db.NormalizeIssueEventFilter(r.URL.Query().Get("filter"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "validation_error", "filter must be 'all', 'comments' or 'agents'")
+		return
+	}
+	limit := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			limit = n
+		}
+	}
+	iss, err := s.db.GetIssue(r.Context(), s.callerWorkspaceID(r), id)
+	if err != nil {
+		handleDBError(w, err, "issue not found")
+		return
+	}
+	events, err := s.db.ListIssueEvents(r.Context(), iss.ID, filter, limit)
+	if err != nil {
+		handleDBError(w, err, "list issue events failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, events)
+}
+
 func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	ctx := r.Context()
+	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
 	existing, err := s.db.GetIssue(ctx, wsID, id)
@@ -235,6 +338,7 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		AssignedThreadID nullableStringField `json:"assignedThreadId"`
 		CaptainID        nullableStringField `json:"captainId"`
 		Labels           *[]string           `json:"labels"`
+		DueAt            nullableStringField `json:"dueAt"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -316,6 +420,14 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 	if in.Labels != nil {
 		existing.Labels = *in.Labels
 	}
+	if in.DueAt.Set {
+		due, dErr := parseDueAtInput(in.DueAt.Value)
+		if dErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", dErr.Error())
+			return
+		}
+		existing.DueAt = due
+	}
 
 	updated, err := s.db.UpdateIssue(ctx, existing)
 	if err != nil {
@@ -348,7 +460,7 @@ func (s *Server) handleDeleteIssue(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	ctx := r.Context()
+	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
 	iss, err := s.db.GetIssue(ctx, wsID, id)
@@ -429,7 +541,7 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	linkID := strings.TrimSpace(chi.URLParam(r, "linkId"))
-	ctx := r.Context()
+	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 
 	iss, err := s.db.GetIssue(ctx, wsID, id)
@@ -450,8 +562,9 @@ func (s *Server) handleRemoveIssueLink(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	ctx := r.Context()
-	wsID, callerUserID := s.callerWorkspaceID(r), s.callerUserID(r)
+	actor := s.issueActor(r)
+	ctx := db.WithIssueActor(r.Context(), actor)
+	wsID := s.callerWorkspaceID(r)
 
 	iss, err := s.db.GetIssue(ctx, wsID, id)
 	if err != nil {
@@ -476,40 +589,24 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p := auth.FromContext(ctx)
+	// The comment author defaults to the caller (see issueActor); explicit author fields win.
 	authorKind := strings.ToLower(strings.TrimSpace(in.AuthorKind))
 	authorID := strings.TrimSpace(in.AuthorID)
 	authorName := strings.TrimSpace(in.AuthorName)
-
-	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" {
-		th, thErr := s.db.GetThread(ctx, p.ThreadID)
-		if authorKind == "" {
-			if thErr == nil && th.IsCaptain {
-				authorKind = "bot"
-			} else {
-				authorKind = "thread"
-			}
-		}
+	if authorKind == "" {
+		authorKind = string(actor.Kind)
+	}
+	if actor.Kind != protocol.IssueActorUser || authorKind == string(protocol.IssueActorUser) {
 		if authorID == "" {
-			authorID = p.ThreadID
+			authorID = actor.ID
 		}
-		if authorName == "" && thErr == nil {
-			authorName = strings.TrimSpace(th.Title)
-			if authorName == "" {
-				authorName = strings.TrimSpace(th.Code)
-			}
+		if authorName == "" && authorID == actor.ID {
+			authorName = actor.Name
 		}
-	} else {
-		if authorKind == "" {
-			authorKind = "user"
-		}
-		if authorID == "" && authorKind == "user" {
-			authorID = callerUserID
-		}
-		if authorName == "" && authorKind == "user" && authorID != "" {
-			if u, uErr := s.db.GetUser(ctx, authorID); uErr == nil {
-				authorName = strings.TrimSpace(u.Name)
-			}
+	}
+	if authorName == "" && authorKind == string(protocol.IssueActorUser) && authorID != "" && authorID != actor.ID {
+		if u, uErr := s.db.GetUser(ctx, authorID); uErr == nil {
+			authorName = strings.TrimSpace(u.Name)
 		}
 	}
 
@@ -729,7 +826,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ctx := r.Context()
+	ctx := s.issueActorContext(r)
 	wsID := s.callerWorkspaceID(r)
 	proj, err := s.db.GetProject(ctx, projectID)
 	if err != nil {

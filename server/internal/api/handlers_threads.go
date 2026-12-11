@@ -346,18 +346,22 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.
+	// UpdateIssue upserts the assignee's thread link in its transaction and records one
+	// assignee_changed event (no separate linked event); the explicit link is only a fallback.
 	if linkedIssue != nil {
-		_, _ = s.db.AddIssueLink(ctx, protocol.IssueLink{
-			IssueID:  linkedIssue.ID,
-			Kind:     protocol.IssueLinkThread,
-			ThreadID: created.ID,
-		})
+		issueCtx := s.issueActorContext(r)
 		linkedIssue.AssignedThreadID = created.ID
 		if linkedIssue.Status == protocol.IssueStatusTodo {
 			linkedIssue.Status = protocol.IssueStatusInProgress
 		}
-		if updatedIss, issErr := s.db.UpdateIssue(ctx, *linkedIssue); issErr == nil {
+		if updatedIss, issErr := s.db.UpdateIssue(issueCtx, *linkedIssue); issErr == nil {
 			s.broadcastIssueEvent("issue.updated", updatedIss.ID, &updatedIss)
+		} else {
+			_, _ = s.db.AddIssueLink(issueCtx, protocol.IssueLink{
+				IssueID:  linkedIssue.ID,
+				Kind:     protocol.IssueLinkThread,
+				ThreadID: created.ID,
+			})
 		}
 	}
 
