@@ -980,6 +980,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
 
+	// When a thread moved to a new runtime (e.g. Local Machine → Cloud Machine) or switched
+	// harness, its native session ID was cleared. Carry forward a concise summary of earlier
+	// turns so the conversation continues without losing context.
+	if strings.TrimSpace(thread.HarnessSessionID) == "" && thread.MessageCount > 0 {
+		if hist := strings.TrimSpace(c.buildHistorySummary(ctx, thread.ID)); hist != "" {
+			systemInstructions = strings.TrimSpace(systemInstructions + "\n\n## Prior Conversation (continued on a new runtime)\n" + hist)
+		}
+	}
+
 	resumeAt := strings.TrimSpace(thread.ResumeSessionAt)
 	forkOnResume := resumeAt != "" && strings.TrimSpace(thread.HarnessSessionID) != ""
 	turnRecord := l.turnRecord

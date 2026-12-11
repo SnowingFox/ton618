@@ -151,8 +151,8 @@ export function HomePage(): React.JSX.Element {
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const allTargets = targetsQuery.data ?? [];
-  // Cloud machines are listed from /machines (with their lifecycle), not as plain targets.
-  const targets = allTargets.filter((t) => !t.machineId);
+  // Cloud machines are listed from /machines (with their lifecycle); devboxes are Local + SSH only.
+  const targets = allTargets.filter((t) => !t.machineId && t.kind !== "docker");
   const machines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
   const models = modelsQuery.data ?? [];
 
@@ -482,7 +482,7 @@ export function HomePage(): React.JSX.Element {
                   <span className="text-foreground">New cloud machine…</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel>Devboxes</DropdownMenuLabel>
+                <DropdownMenuLabel>Local &amp; SSH</DropdownMenuLabel>
                 {targets.map((target) => (
                   <DropdownMenuItem
                     key={target.id}

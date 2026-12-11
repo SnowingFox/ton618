@@ -227,9 +227,17 @@ func DiscoverContainers(ctx context.Context) ([]protocol.DockerContainerInfo, er
 			State     string `json:"State"`
 			Status    string `json:"Status"`
 			Ports     string `json:"Ports"`
+			Labels    string `json:"Labels"`
 			CreatedAt string `json:"CreatedAt"`
 		}
 		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			continue
+		}
+		name := strings.TrimPrefix(raw.Names, "/")
+		// Hide ton618-managed cloud machine and legacy cloud-devbox containers from BYO discovery;
+		// users manage cloud machines in the Cloud machines section, and connect their own containers here.
+		if strings.HasPrefix(name, "ton618-m-") || strings.HasPrefix(name, "ton618-devbox-") ||
+			strings.Contains(raw.Labels, "ton618.managed=true") {
 			continue
 		}
 		var ports []string
@@ -240,7 +248,7 @@ func DiscoverContainers(ctx context.Context) ([]protocol.DockerContainerInfo, er
 		}
 		containers = append(containers, protocol.DockerContainerInfo{
 			ID:        raw.ID,
-			Name:      strings.TrimPrefix(raw.Names, "/"),
+			Name:      name,
 			Image:     raw.Image,
 			State:     raw.State,
 			Status:    raw.Status,

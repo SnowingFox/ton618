@@ -3,13 +3,21 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
+
+// ErrCannotDeleteDefaultTarget is returned when a caller tries to delete the built-in local target.
+var ErrCannotDeleteDefaultTarget = errors.New("cannot delete default local target")
+
+// ErrTargetHasNoFallback is returned when a referenced target is the only target left in its workspace.
+var ErrTargetHasNoFallback = errors.New("cannot delete the only target referenced by threads or projects")
 
 func (d *DB) CreateTarget(ctx context.Context, t protocol.ExecutionTarget) (protocol.ExecutionTarget, error) {
 	if t.ID == "" {
@@ -229,15 +237,89 @@ func (d *DB) UpdateTargetProbe(ctx context.Context, id string, status protocol.T
 	return hydrateTarget(t, kind, st, rawSSH, rawDocker, rawHarnesses, rawEnv, lastProbedAt, createdAt, updatedAt), nil
 }
 
+// DeleteTarget removes a non-default execution target. Any historical threads or projects
+// still pointing at it are reassigned to a fallback target in the same workspace (preferring
+// `local-target`) inside one transaction so foreign keys never block removal.
 func (d *DB) DeleteTarget(ctx context.Context, id string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM execution_targets WHERE id = $1`, id)
+	if id == DefaultLocalTargetID {
+		return ErrCannotDeleteDefaultTarget
+	}
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("delete target begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	var workspaceID string
+	var wasDefault bool
+	if err := tx.QueryRow(ctx, `SELECT workspace_id, is_default FROM execution_targets WHERE id = $1 FOR UPDATE`, id).
+		Scan(&workspaceID, &wasDefault); err != nil {
+		return mapNotFound(err)
+	}
+
+	var fallbackID string
+	err = tx.QueryRow(ctx, `
+		SELECT id FROM execution_targets
+		WHERE workspace_id = $1 AND id <> $2
+		ORDER BY (id = $3) DESC, is_default DESC, created_at ASC
+		LIMIT 1
+	`, workspaceID, id, DefaultLocalTargetID).Scan(&fallbackID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("find fallback target: %w", err)
+	}
+
+	var hasRefs bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM threads WHERE target_id = $1)
+		    OR EXISTS (SELECT 1 FROM projects WHERE target_id = $1)
+	`, id).Scan(&hasRefs); err != nil {
+		return fmt.Errorf("check target references: %w", err)
+	}
+	if hasRefs {
+		if fallbackID == "" {
+			return ErrTargetHasNoFallback
+		}
+		if _, err := tx.Exec(ctx, `UPDATE threads SET target_id = $1, updated_at = NOW() WHERE target_id = $2`, fallbackID, id); err != nil {
+			return fmt.Errorf("reassign threads from deleted target: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE projects SET target_id = $1, updated_at = NOW() WHERE target_id = $2`, fallbackID, id); err != nil {
+			return fmt.Errorf("reassign projects from deleted target: %w", err)
+		}
+	}
+	if wasDefault && fallbackID != "" {
+		if _, err := tx.Exec(ctx, `UPDATE execution_targets SET is_default = TRUE, updated_at = NOW() WHERE id = $1`, fallbackID); err != nil {
+			return fmt.Errorf("promote fallback default target: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM subscription_quotas WHERE target_id = $1`, id); err != nil {
+		return fmt.Errorf("delete target quotas: %w", err)
+	}
+	ct, err := tx.Exec(ctx, `DELETE FROM execution_targets WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("delete target: %w", err)
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
+}
+
+// ListThreadIDsByTarget returns the IDs of all threads currently bound to targetID.
+func (d *DB) ListThreadIDsByTarget(ctx context.Context, targetID string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id FROM threads WHERE target_id = $1`, targetID)
+	if err != nil {
+		return nil, fmt.Errorf("list threads by target: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan thread id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func hydrateTarget(

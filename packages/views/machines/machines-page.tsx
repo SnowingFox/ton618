@@ -74,7 +74,7 @@ export function MachinesPage(): React.JSX.Element {
 
   const devboxTargets = (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t));
   const localTargets = devboxTargets.filter((t) => t.kind === "local");
-  const remoteTargets = devboxTargets.filter((t) => t.kind !== "local");
+  const remoteTargets = devboxTargets.filter((t) => t.kind === "ssh");
   const embeddedNode = (nodesQuery.data ?? []).find((n) => n.embedded);
 
   const openMachine = (machine: MachineView) => nav.push(`/machines/${machine.id}`);
@@ -147,11 +147,11 @@ export function MachinesPage(): React.JSX.Element {
               </div>
             </section>
 
-            {/* Always-on devboxes */}
+            {/* Always-on SSH devboxes */}
             <section className="flex flex-col gap-2.5">
               <SectionHeader
-                title="Devboxes"
-                description="Always on, never billed: SSH hosts and Docker containers you connect yourself."
+                title="SSH devboxes"
+                description="Always on, never billed: your own remote hosts connected over SSH."
                 action={
                   <button
                     type="button"
@@ -167,7 +167,7 @@ export function MachinesPage(): React.JSX.Element {
                   <DevboxRowSkeleton />
                 ) : remoteTargets.length === 0 ? (
                   <div className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-                    No SSH or Docker devboxes yet.
+                    No SSH devboxes yet.
                   </div>
                 ) : (
                   remoteTargets.map((target) => <DevboxRow key={target.id} target={target} />)

@@ -341,6 +341,9 @@ export interface UpdateThreadInput {
   branch?: string;
   /** Linked worktree the thread runs in; "" clears it. */
   worktreePath?: string;
+  /** Switch runtime to a target (local / SSH devbox) or a cloud machine. */
+  targetId?: string;
+  machineId?: string;
 }
 
 export interface SendTurnInput {
