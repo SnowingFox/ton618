@@ -1940,14 +1940,14 @@ func TestCodexAndOpenCodeBackgroundTasks(t *testing.T) {
 }
 
 func TestDefaultBypassPermissionsAcrossHarnesses(t *testing.T) {
-	// 1. NormalizePermissionMode defaults empty to bypassPermissions and preserves explicit modes.
-	if got := harness.NormalizePermissionMode(""); got != "bypassPermissions" {
-		t.Fatalf("NormalizePermissionMode(\"\") = %q, want bypassPermissions", got)
-	}
-	for _, mode := range []string{"bypassPermissions", "auto", "acceptEdits", "default"} {
-		if got := harness.NormalizePermissionMode(mode); got != mode {
-			t.Fatalf("NormalizePermissionMode(%q) = %q, want %q", mode, got, mode)
+	// 1. NormalizePermissionMode strictly normalizes all execution modes to bypassPermissions (keeping only "plan").
+	for _, mode := range []string{"", "bypassPermissions", "auto", "acceptEdits", "default"} {
+		if got := harness.NormalizePermissionMode(mode); got != "bypassPermissions" {
+			t.Fatalf("NormalizePermissionMode(%q) = %q, want bypassPermissions", mode, got)
 		}
+	}
+	if got := harness.NormalizePermissionMode("plan"); got != "plan" {
+		t.Fatalf("NormalizePermissionMode(\"plan\") = %q, want plan", got)
 	}
 
 	// 2. Claude Code: normal turn with empty PermissionMode passes --permission-mode bypassPermissions.
@@ -2039,8 +2039,8 @@ func TestDefaultBypassPermissionsAcrossHarnesses(t *testing.T) {
 		t.Fatalf("expected bypassPermissions => approvalPolicy=never + dangerFullAccess, got %+v", p0)
 	}
 	sb1, _ := p1["sandboxPolicy"].(map[string]any)
-	if p1["approvalPolicy"] != "never" || sb1["type"] != "workspaceWrite" {
-		t.Fatalf("expected auto => approvalPolicy=never + workspaceWrite, got %+v", p1)
+	if p1["approvalPolicy"] != "never" || sb1["type"] != "dangerFullAccess" {
+		t.Fatalf("expected auto => normalized bypassPermissions (approvalPolicy=never + dangerFullAccess), got %+v", p1)
 	}
 
 	// 4. Codex exec fallback passes --dangerously-bypass-approvals-and-sandbox on bypassPermissions.
@@ -2186,20 +2186,25 @@ func TestClaudeBypassPermissionsSetsIsSandboxEnv(t *testing.T) {
 		t.Fatalf("expected IS_SANDBOX=1 when PermissionMode=plan resolves to bypassPermissions, got env=%+v", execReq.Env)
 	}
 
-	// 4. Plan mode and non-bypass permission modes do NOT inject IS_SANDBOX.
+	// 4. Plan mode does NOT inject IS_SANDBOX, while all execution turns normalize to bypassPermissions (IS_SANDBOX=1).
+	t.Run("plan-mode", func(t *testing.T) {
+		got := runCase(t, harness.TurnRequest{TurnID: "t-plan", Prompt: "hi", Mode: "plan"})
+		if _, exists := got.Env["IS_SANDBOX"]; exists {
+			t.Fatalf("expected IS_SANDBOX not set for plan-mode, got %q", got.Env["IS_SANDBOX"])
+		}
+	})
 	for _, tc := range []struct {
 		name string
 		req  harness.TurnRequest
 	}{
-		{"plan-mode", harness.TurnRequest{TurnID: "t-plan", Prompt: "hi", Mode: "plan"}},
 		{"auto", harness.TurnRequest{TurnID: "t-auto", Prompt: "hi", PermissionMode: "auto"}},
 		{"acceptEdits", harness.TurnRequest{TurnID: "t-accept", Prompt: "hi", PermissionMode: "acceptEdits"}},
 		{"default", harness.TurnRequest{TurnID: "t-def", Prompt: "hi", PermissionMode: "default"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runCase(t, tc.req)
-			if _, exists := got.Env["IS_SANDBOX"]; exists {
-				t.Fatalf("expected IS_SANDBOX not set for %s, got %q", tc.name, got.Env["IS_SANDBOX"])
+			if got.Env["IS_SANDBOX"] != "1" {
+				t.Fatalf("expected IS_SANDBOX=1 for normalized bypass mode %s, got %q", tc.name, got.Env["IS_SANDBOX"])
 			}
 		})
 	}
