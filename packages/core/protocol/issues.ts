@@ -3,13 +3,15 @@
 // ---------------------------------------------------------------------------
 
 export type IssueStatus =
+  | "needs_you"
   | "todo"
   | "in_progress"
   | "in_review"
   | "done"
   | "cancelled";
 
-export type IssuePriority = "none" | "low" | "medium" | "high" | "urgent";
+/** Four-level scale. Legacy "none"/"medium" values are folded into "normal" by the server. */
+export type IssuePriority = "urgent" | "high" | "normal" | "low";
 
 export type IssueLinkKind = "thread" | "pr";
 
@@ -43,12 +45,56 @@ export interface Issue {
   labels?: string[];
   githubIssueUrl?: string;
   githubIssueNumber?: number;
+  /** RFC3339 due time; absent when unset. */
+  dueAt?: string;
   subIssueCount?: number;
   subIssueDoneCount?: number;
+  /** Derived: status is needs_you, or the assigned thread is waiting on the owner. */
+  needsYou?: boolean;
+  /** Number of pull request links. */
+  prCount?: number;
   links?: IssueLink[];
   createdAt: string;
   updatedAt: string;
 }
+
+export type IssueEventKind =
+  | "created"
+  | "status_changed"
+  | "priority_changed"
+  | "assignee_changed"
+  | "title_changed"
+  | "description_edited"
+  | "due_changed"
+  | "labels_changed"
+  | "parent_set"
+  | "sub_issue_added"
+  | "sub_issue_removed"
+  | "linked"
+  | "unlinked"
+  | "commented";
+
+export type IssueActorKind = "user" | "thread" | "bot" | "system";
+
+/** One entry of an issue's activity timeline (mirrors protocol.IssueEvent). */
+export interface IssueEvent {
+  id: string;
+  issueId: string;
+  kind: IssueEventKind | string;
+  actorKind: IssueActorKind | string;
+  actorId?: string;
+  actorName?: string;
+  /** Old value for field changes (status, priority, title, due, assignee thread id, parent code). */
+  from?: string;
+  /** New value for field changes. */
+  to?: string;
+  /** Display context, e.g. { threadCode, threadTitle } or { prUrl, repo, prNumber } or { subIssueCode }. */
+  data?: Record<string, unknown>;
+  commentId?: string;
+  createdAt: string;
+}
+
+export type IssueEventsFilter = "all" | "comments" | "agents";
 
 export interface IssueComment {
   id: string;
@@ -66,6 +112,8 @@ export interface IssueDetail {
   links: IssueLink[];
   comments: IssueComment[];
   subIssues: Issue[];
+  /** Activity timeline, oldest first (newest 200). */
+  events?: IssueEvent[];
 }
 
 export interface GitHubIssueSummary {
@@ -85,6 +133,10 @@ export interface ListIssuesParams {
   parentIssueId?: string;
   rootOnly?: boolean;
   threadId?: string;
+  /** Assigned thread id or code (a bot id matches issues the bot owns with no assignee). */
+  assignee?: string;
+  /** Thread id whose @mention appears in the description or comments. */
+  mentions?: string;
   q?: string;
   limit?: number;
 }
@@ -101,6 +153,8 @@ export interface CreateIssueInput {
   labels?: string[];
   githubIssueUrl?: string;
   githubIssueNumber?: number;
+  /** RFC3339 or YYYY-MM-DD. */
+  dueAt?: string;
 }
 
 export interface UpdateIssueInput {
@@ -112,6 +166,8 @@ export interface UpdateIssueInput {
   assignedThreadId?: string | null;
   captainId?: string | null;
   labels?: string[];
+  /** RFC3339 or YYYY-MM-DD; null clears it. */
+  dueAt?: string | null;
 }
 
 export interface CreateIssueLinkInput {

@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
   CheckCircle2,
@@ -91,6 +92,7 @@ const STATUS_FILTER_PILLS: ReadonlyArray<{ id: StatusFilter; label: string }> = 
 ];
 
 const STATUS_ORDER: readonly IssueStatus[] = [
+  "needs_you",
   "in_progress",
   "in_review",
   "todo",
@@ -106,6 +108,11 @@ const STATUS_META: Record<
     Icon: React.ComponentType<{ className?: string }>;
   }
 > = {
+  needs_you: {
+    label: "Needs you",
+    iconClass: "text-destructive",
+    Icon: AlertCircle,
+  },
   todo: {
     label: "Todo",
     iconClass: "text-muted-foreground-2",
@@ -145,17 +152,13 @@ const PRIORITY_META: Record<
     label: "High",
     className: "border-warning-fg/30 bg-warning-subtle/60 text-warning-fg",
   },
-  medium: {
-    label: "Medium",
+  normal: {
+    label: "Normal",
     className: "border-border-2 bg-secondary text-muted-foreground-1",
   },
   low: {
     label: "Low",
     className: "border-border-1 bg-transparent text-muted-foreground-2",
-  },
-  none: {
-    label: "None",
-    className: "border-border-1 bg-transparent text-muted-foreground-3",
   },
 };
 
@@ -208,8 +211,8 @@ function StatusSwitcher({
 }
 
 function PriorityBadge({ priority }: { priority: IssuePriority }): React.JSX.Element | null {
-  if (!priority || priority === "none") return null;
-  const meta = PRIORITY_META[priority] ?? PRIORITY_META.none;
+  if (!priority || priority === "normal") return null;
+  const meta = PRIORITY_META[priority] ?? PRIORITY_META.normal;
   return (
     <span
       className={cn(
@@ -405,7 +408,7 @@ function InlineIssueComposer({
   const createIssue = useCreateIssue();
   const [title, setTitle] = React.useState("");
   const [description, setDescription] = React.useState("");
-  const [priority, setPriority] = React.useState<IssuePriority>("none");
+  const [priority, setPriority] = React.useState<IssuePriority>("normal");
   const [status, setStatus] = React.useState<IssueStatus>("todo");
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -494,11 +497,11 @@ function InlineIssueComposer({
         >
           <SelectTrigger size="sm" className="h-7 w-[96px] text-micro">
             <SelectValue>
-              {priority === "none" ? "Priority" : PRIORITY_META[priority].label}
+              {PRIORITY_META[priority].label}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {(["none", "low", "medium", "high", "urgent"] as const).map((p) => (
+            {(["urgent", "high", "normal", "low"] as const).map((p) => (
               <SelectItem key={p} value={p}>
                 {PRIORITY_META[p].label}
               </SelectItem>
@@ -713,7 +716,7 @@ function IssueDetailView({
               <SelectValue>{PRIORITY_META[issue.priority]?.label ?? "None"}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {(["none", "low", "medium", "high", "urgent"] as const).map((p) => (
+              {(["urgent", "high", "normal", "low"] as const).map((p) => (
                 <SelectItem key={p} value={p}>
                   {PRIORITY_META[p].label}
                 </SelectItem>
@@ -1335,7 +1338,7 @@ export function IssuesTab({
               </div>
             </div>
 
-            {(issue.priority !== "none" ||
+            {(issue.priority !== "normal" ||
               totalSubs > 0 ||
               threadLinks.length > 0 ||
               prLinks.length > 0) && (
