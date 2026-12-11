@@ -17,7 +17,8 @@
 #   cp/repos/<i>/skipped                untracked files over the size limit ("<size>\t<path>\n")
 #   cp/scratch.skipped                  scratch files over the size limit
 #   workspace/...                       untracked (non-ignored) files <= 2 MB, the Claude
-#                                       session directory, and /workspace/scratch files
+#                                       session directory, and every other workspace file outside
+#                                       a checkout (<= 2 MB; dependency/cache dirs skipped)
 #
 # Ignored files (.env, node_modules) never leave the machine. Exits non-zero with a message on
 # stderr when a limit is exceeded or git fails.
@@ -29,7 +30,6 @@ MAX_FILE="${TON618_CP_MAX_FILE:-2097152}"
 MAX_CLAUDE="${TON618_CP_MAX_CLAUDE:-67108864}"
 MAX_TOTAL="${TON618_CP_MAX_TOTAL:-536870912}"
 CLAUDE_DIR="$WS/.ton618/claude"
-SCRATCH_DIR="$WS/scratch"
 
 export GIT_TERMINAL_PROMPT=0
 export LC_ALL=C
@@ -218,22 +218,27 @@ if [ -d "$CLAUDE_DIR" ]; then
 	fi
 fi
 
-# --- scratch (non-repository files) ------------------------------------------------------
-if [ -d "$SCRATCH_DIR" ]; then
+# --- non-repository workspace files ------------------------------------------------------
+# Everything under the workspace that is not inside a checkout (repos carry their own untracked
+# files) and not the Claude session dir: notes, scratch output, downloaded inputs. Dependency
+# and cache directories are rebuilt, not restored, so they are skipped.
+if [ -d "$WS" ]; then
 	: >"$stage/cp/scratch.skipped"
+	prune=()
+	for repo in "${mains[@]+"${mains[@]}"}" "${worktrees[@]+"${worktrees[@]}"}"; do
+		prune+=(-path "$repo" -o)
+	done
 	while IFS= read -r -d '' f; do
-		inrepo=""
-		for repo in "${mains[@]+"${mains[@]}"}" "${worktrees[@]+"${worktrees[@]}"}"; do
-			case "$f" in "$repo"/*) inrepo=1; break ;; esac
-		done
-		[ -z "$inrepo" ] || continue
 		size="$(fsize "$f")"
 		if [ "$size" -gt "$MAX_FILE" ]; then
 			printf '%s\t%s\n' "$size" "$f" >>"$stage/cp/scratch.skipped"
 			continue
 		fi
 		add_file "$f" "$size"
-	done < <(find "$SCRATCH_DIR" \( -type f -o -type l \) -not -path '*/.git/*' -print0 2>/dev/null | sort -z)
+	done < <(find "$WS" \( "${prune[@]+"${prune[@]}"}" -path "$WS/.ton618" -o -name .git -o -name node_modules \
+		-o -name .venv -o -name venv -o -name __pycache__ -o -name .cache -o -name .npm -o -name .pnpm-store \
+		-o -name target -o -name dist -o -name build -o -name .next \) -prune \
+		-o \( -type f -o -type l \) -print0 2>/dev/null | sort -z)
 	[ -s "$stage/cp/scratch.skipped" ] || rm -f "$stage/cp/scratch.skipped"
 fi
 

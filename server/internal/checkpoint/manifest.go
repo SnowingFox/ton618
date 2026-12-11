@@ -2,7 +2,7 @@
 // checkpoint"): a bash script embedded here runs inside the machine through ExecStream and
 // streams a tar of the workspace state (branch, unpushed commits as a git bundle, staged and
 // unstaged binary diffs, untracked non-ignored files up to 2 MB, the Claude session
-// directory and /workspace/scratch). The server stores every file as a content-addressed blob
+// directory and every other non-repository workspace file). The server stores every file as a content-addressed blob
 // and writes a JSON manifest at checkpoints/<machineId>/<checkpointId>.json. Restore streams
 // the reverse tar into the restore script on a fresh instance after clone/prebuild.
 package checkpoint

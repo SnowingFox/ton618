@@ -89,7 +89,7 @@ for p in /workspace/app /workspace/.ton618/worktrees/app/wt; do
 	echo "-- modes"; git ls-files -co --exclude-standard -z | grep -zv 'big.bin' | sort -z | xargs -0 -r stat -c '%a %n'
 done
 echo "== workspace files"
-cd /workspace && find .ton618/claude scratch -type f -print0 | sort -z | xargs -0 -r sha256sum
+cd /workspace && find .ton618/claude scratch notes.txt -type f -print0 | sort -z | xargs -0 -r sha256sum
 `
 
 func TestDockerCheckpointCaptureRestoreRoundTrip(t *testing.T) {
@@ -140,6 +140,9 @@ mkdir -p node_modules/x && printf 'x' > node_modules/x/index.js
 mkdir -p /workspace/.ton618/claude/projects/-workspace-app /workspace/scratch/sub
 printf '{"type":"user"}\n' > /workspace/.ton618/claude/projects/-workspace-app/s1.jsonl
 printf 'scratch\n' > /workspace/scratch/sub/todo.md
+# A top-level workspace file outside any checkout, and a dependency dir that must be skipped
+printf 'top-level note\n' > /workspace/notes.txt
+mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/dep/index.js
 `)
 	before := sh(t, a, fingerprint)
 	if !strings.Contains(before, "## main...origin/main [ahead 1]") || !strings.Contains(before, "D  old.txt") || !strings.Contains(before, "MM a.txt") || !strings.Contains(before, "?? wt-new.txt") {
@@ -180,8 +183,13 @@ printf 'scratch\n' > /workspace/scratch/sub/todo.md
 			t.Fatalf("ignored/oversized file captured: %+v", f)
 		}
 	}
-	if len(man.Claude.Files) != 1 || len(man.Scratch.Files) != 1 {
+	if len(man.Claude.Files) != 1 || len(man.Scratch.Files) != 2 {
 		t.Fatalf("claude/scratch files: %+v %+v", man.Claude, man.Scratch)
+	}
+	for _, f := range man.Scratch.Files {
+		if strings.Contains(f.Path, "node_modules") {
+			t.Fatalf("dependency dir captured: %+v", f)
+		}
 	}
 
 	// Unchanged workspace: no new checkpoint.

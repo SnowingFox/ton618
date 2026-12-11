@@ -202,7 +202,7 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
   - one git bundle of every commit not on a remote (`git bundle create … HEAD --branches --not --remotes`, which also covers unpushed branches and detached worktrees);
   - staged and unstaged binary diffs;
   - untracked non-ignored files of 2 MB or less (larger ones are listed as skipped). Ignored files such as `.env` and `node_modules` never leave the machine.
-- Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and non-repo files under `/workspace/scratch` (≤ 2 MB each). The whole checkpoint is capped at 512 MB; over a limit, capture fails with a clear error.
+- Plus `/workspace/.ton618/claude` (session JSONL, ≤ 64 MB total) and every other non-repo file under `/workspace` (≤ 2 MB each; `node_modules`, virtualenvs, build and cache dirs skipped). The whole checkpoint is capped at 512 MB; over a limit, capture fails with a clear error.
 - Skipped when `content_hash` (the manifest without timestamps, machine id or generation) equals the latest committed checkpoint's: the latest is returned and no row is written.
 - Restore streams the reverse tar into `restore.sh` on a fresh instance after clone/prebuild. It first prepares everything without touching existing checkouts (clone missing repos, fetch bundles into temporary refs, check both patches apply on a throwaway index). Only then does it stash stray local changes, check out the branch at the captured HEAD, apply the staged patch to index and worktree and the unstaged patch to the worktree, and write the files. A failed restore leaves the workspace untouched and records `checkpoint.restore_failed`.
 
