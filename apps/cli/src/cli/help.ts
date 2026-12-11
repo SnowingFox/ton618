@@ -11,6 +11,12 @@ import { BILLING_COMMANDS, BILLING_GROUP_COMMAND } from './help-data/billing';
 import { CAPTAINS_COMMANDS, CAPTAINS_GROUP_COMMAND } from './help-data/captains';
 import { GRANTS_COMMANDS, GRANTS_GROUP_COMMAND } from './help-data/grants';
 import {
+  AUTH_GROUP_COMMAND,
+  GITHUB_APP_GROUP_COMMAND,
+  GITHUB_COMMANDS,
+  GITHUB_GROUP_COMMAND,
+} from './help-data/github';
+import {
   DEVICES_GROUP_COMMAND,
   ENV_GROUP_COMMAND,
   MACHINES_COMMANDS,
@@ -261,6 +267,7 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...BILLING_COMMANDS,
   ...API_KEYS_COMMANDS,
   ...GRANTS_COMMANDS,
+  ...GITHUB_COMMANDS,
   ...ADMIN_COMMANDS,
   ...TELEMETRY_COMMANDS,
 ];
@@ -311,6 +318,9 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   whoami: WHOAMI_HELP_COMMAND,
   grants: GRANTS_GROUP_COMMAND,
   grant: GRANTS_GROUP_COMMAND,
+  'github-app': GITHUB_APP_GROUP_COMMAND,
+  auth: AUTH_GROUP_COMMAND,
+  github: GITHUB_GROUP_COMMAND,
   admin: ADMIN_GROUP_COMMAND,
 };
 

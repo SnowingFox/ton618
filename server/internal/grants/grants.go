@@ -49,6 +49,8 @@ type Credential struct {
 	Secret    string     `json:"-"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	AccountID string     `json:"accountId"`
+	// Source is what minted it when it differs from the account (e.g. "github_app:<id>").
+	Source string `json:"source,omitempty"`
 }
 
 // Account is a connected connector account.
@@ -88,6 +90,8 @@ type Broker interface {
 	Credential(ctx context.Context, req Request) (Credential, error)
 	Check(ctx context.Context, req Request) error
 	RegisterConnector(c Connector)
+	// Identity names the GitHub account commits on a machine are attributed to (W14).
+	Identity(ctx context.Context, req IdentityRequest) (GitIdentity, error)
 }
 
 // NoopBroker denies everything.

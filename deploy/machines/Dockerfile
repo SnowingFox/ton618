@@ -13,7 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates python3 sudo jq ripgrep openssh-client procps less tini \
+ && apt-get install -y --no-install-recommends git curl ca-certificates python3 sudo jq ripgrep openssh-client procps less tini gh \
  && rm -rf /var/lib/apt/lists/*
 
 # The machine user: uid/gid 1000 with passwordless sudo (setup scripts may apt-get install).
@@ -38,9 +38,15 @@ RUN cd /opt/ton618/cli \
  && chmod 0755 /opt/ton618/cli/cli.js /opt/ton618/bin/ton618-daemon \
  && ln -s /opt/ton618/cli/cli.js /opt/ton618/bin/ton \
  && ln -s /opt/ton618/bin/ton /usr/local/bin/ton \
- && ln -s /opt/ton618/bin/ton618-daemon /usr/local/bin/ton618-daemon
+ && ln -s /opt/ton618/bin/ton618-daemon /usr/local/bin/ton618-daemon \
+ && printf '#!/bin/sh\n# ton618 gh shim: short-lived token for the current repo from the control plane (never stored).\nexec /opt/ton618/bin/ton618-daemon gh "$@"\n' > /usr/local/bin/gh \
+ && chmod 0755 /usr/local/bin/gh \
+ && ln -s /usr/local/bin/gh /opt/ton618/bin/gh
 
-# Git: no stored tokens on the machine; credentials come from the control plane on demand.
+# Git and gh: no stored tokens on the machine; credentials come from the control plane on
+# demand. /usr/local/bin/gh (ahead of /usr/bin even in login shells, whose /etc/profile
+# resets PATH) asks the daemon for a token scoped to the repo and execs /usr/bin/gh with
+# GH_TOKEN in that process only.
 # useHttpPath lets the broker scope a credential to one repository.
 RUN git config --system credential.helper "/opt/ton618/bin/ton618-daemon credential" \
  && git config --system credential.useHttpPath true \
@@ -56,6 +62,7 @@ ENV PATH=/opt/ton618/bin:/home/user/.local/bin:$PATH \
     HOME=/home/user \
     CLAUDE_CONFIG_DIR=/workspace/.ton618/claude \
     TON618_DAEMON_SOCK=/var/lib/ton618/daemon.sock \
+    TON618_REAL_GH=/usr/bin/gh \
     IS_SANDBOX=1
 
 VOLUME ["/workspace"]
