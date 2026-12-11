@@ -418,16 +418,19 @@ func main() {
 		logger.Printf("machine provider cloudflare: worker %s (image %q)", cfg.Cloudflare.WorkerURL, cfg.Cloudflare.Image)
 	}
 
-	// W3: blob store (portable checkpoints, local FS at TON618_BLOB_DIR), dev environments +
-	// prebuild builder (docker provider snapshots, hourly input check) and the checkpoint
-	// service. W2's controller consumes both through its deps:
+	// W3: blob store (thread checkpoints: TON618_BLOB_DRIVER=local under TON618_BLOB_DIR, or r2
+	// with TON618_R2_*), dev environments + prebuild builder (docker provider snapshots, hourly
+	// input check) and the checkpoint service. W2's controller consumes both through its deps:
 	//   machines.Deps{Checkpoints: checkpointService, Env: envService}
-	// (checkpointService implements machines.CheckpointService, envService
-	// machines.EnvironmentService).
-	blobStore, err := blobstore.NewLocalFS(cfg.BlobDir)
+	// (checkpointService implements machines.CheckpointService and machines.CheckpointRetention,
+	// envService machines.EnvironmentService).
+	blobCtx, cancelBlob := context.WithTimeout(context.Background(), 10*time.Second)
+	blobStore, err := blobstore.Open(blobCtx, cfg)
+	cancelBlob()
 	if err != nil {
-		logger.Fatalf("failed to open blob store %s: %v", cfg.BlobDir, err)
+		logger.Fatalf("failed to open the %s blob store: %v", cfg.BlobDriver, err)
 	}
+	logger.Printf("checkpoint storage: %s", blobstore.Describe(blobStore))
 	machineExec := machineexec.New(nodeHub)
 	var prebuildRunner envs.BuildRunner
 	if cfg.Machines.Enabled {
@@ -456,6 +459,7 @@ func main() {
 	checkpointService := checkpoint.NewService(store, blobStore, machineExec, checkpoint.Options{
 		Telemetry: telemetryRT.Sink,
 		Tracer:    telemetryRT.Tracer,
+		TTL:       machines.PolicyFromConfig(cfg.Machines).CheckpointTTL,
 	})
 
 	// W2: cloud machine lifecycle controller (create/wake/sleep/hibernate/reclaim, leases,

@@ -10,6 +10,10 @@
 #   cp/repos/<i>/branch                 checked-out branch ("" when detached)
 #   cp/repos/<i>/remote                 origin (or first remote) URL
 #   cp/repos/<i>/upstream               upstream of the branch (origin/main)
+#   cp/repos/<i>/base                   newest commit of HEAD a remote already has (the commit
+#                                       the unpushed work builds on; "" without remote refs)
+#   cp/repos/<i>/unpushed_count         commits in the bundle (main checkouts) or on HEAD and on
+#                                       no remote (worktrees)
 #   cp/repos/<i>/refs                   "<sha> refs/heads/<name>" lines (main checkouts)
 #   cp/repos/<i>/bundle                 unpushed commits (git bundle, main checkouts)
 #   cp/repos/<i>/staged.patch           git diff --cached --binary
@@ -139,6 +143,24 @@ capture_checkout() { # path kind main
 	printf '%s' "$remote" >"$d/remote"
 	printf '%s' "$upstream" >"$d/upstream"
 
+	# The base: HEAD itself when a remote has it, else the first boundary commit of the
+	# unpushed range (what the bundle's prerequisites are). Without remote refs there is none.
+	local base="" has_remote_refs=""
+	has_remote_refs="$(git -C "$repo" for-each-ref --count=1 --format=x refs/remotes 2>/dev/null || true)"
+	if [ -n "$head" ] && [ -n "$has_remote_refs" ]; then
+		if [ -z "$(git -C "$repo" rev-list -n 1 HEAD --not --remotes 2>/dev/null || true)" ]; then
+			base="$head"
+		else
+			base="$( (git -C "$repo" rev-list --boundary HEAD --not --remotes 2>/dev/null || true) | sed -n '/^-/{s/^-//p;q;}')"
+		fi
+	fi
+	printf '%s' "$base" >"$d/base"
+	local unpushed=0
+	if [ "$kind" != main ] && [ -n "$head" ]; then
+		unpushed="$(git -C "$repo" rev-list --count HEAD --not --remotes 2>/dev/null || echo 0)"
+	fi
+	printf '%s' "$unpushed" >"$d/unpushed_count"
+
 	if [ "$kind" = main ]; then
 		git -C "$repo" for-each-ref --format='%(objectname) %(refname)' refs/heads >"$d/refs"
 		if [ -n "$head" ] || [ -s "$d/refs" ]; then
@@ -168,6 +190,7 @@ capture_checkout() { # path kind main
 			rm -f "$d/bundle.err"
 			if [ -f "$d/bundle" ]; then
 				total=$(( total + $(fsize "$d/bundle") ))
+				git -C "$repo" rev-list --count "${revs[@]}" --not --remotes >"$d/unpushed_count" 2>/dev/null || printf '0' >"$d/unpushed_count"
 			fi
 		fi
 	fi

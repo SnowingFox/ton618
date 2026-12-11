@@ -361,11 +361,15 @@ func TestServiceCaptureSkipsUnchangedAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cp1.Status != "committed" || cp1.Generation != 3 || cp1.Reason != "idle" || cp1.ManifestKey != "checkpoints/m1/"+cp1.ID+".json" {
+	if cp1.Status != "committed" || cp1.Generation != 3 || cp1.Reason != "idle" || cp1.Format != 2 || cp1.ManifestKey != "" ||
+		!strings.HasPrefix(cp1.ObjectKey, "ckpt/m1/") || !strings.HasSuffix(cp1.ObjectKey, "-"+cp1.ContentHash[:12]+".tar.zst") {
 		t.Fatalf("cp1 = %+v", cp1)
 	}
-	if ok, _ := blobs.Exists(ctx, cp1.ManifestKey); !ok {
-		t.Fatal("manifest not stored")
+	if ok, _ := blobs.Exists(ctx, cp1.ObjectKey); !ok {
+		t.Fatal("checkpoint object not stored")
+	}
+	if keys, _ := blobs.List(ctx, ""); len(keys) != 1 {
+		t.Fatalf("a v2 checkpoint is one object, store has %v", keys)
 	}
 
 	// Same content (new generation, later time): no new row.
@@ -383,8 +387,15 @@ func TestServiceCaptureSkipsUnchangedAndRestores(t *testing.T) {
 	if latest, ok := svc.Latest(ctx, "m1"); !ok || latest.ID != cp3.ID {
 		t.Fatalf("latest = %+v %v", latest, ok)
 	}
-	if list, _ := svc.List(ctx, "m1", 10); len(list) != 2 {
-		t.Fatalf("list = %d", len(list))
+	if list, _ := svc.List(ctx, "m1", 10); len(list) != 2 || list[1].Status != "superseded" {
+		t.Fatalf("list = %+v", list)
+	}
+	// The superseded checkpoint's object is deleted and its row no longer points at it.
+	if ok, _ := blobs.Exists(ctx, cp1.ObjectKey); ok {
+		t.Fatal("superseded object was not deleted")
+	}
+	if old := store.row(cp1.ID); old.ObjectKey != "" || old.SupersededAt == nil {
+		t.Fatalf("superseded row = %+v", old)
 	}
 	if _, err := svc.Get(ctx, "nope"); !errors.Is(err, machines.ErrCheckpointNotFound) {
 		t.Fatalf("get unknown: %v", err)

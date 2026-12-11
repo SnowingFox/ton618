@@ -2,12 +2,13 @@
 # ton618 portable checkpoint: restore (docs/machines/PLAN.md "Portable checkpoint").
 #
 # Reads a tar on stdin (built by the server from a checkpoint manifest):
-#   cp/version, cp/repos/<i>/{path,kind,worktree_of,head,branch,remote,upstream,refs,
+#   cp/version, cp/repos/<i>/{path,kind,worktree_of,head,branch,remote,upstream,refs,base,
 #   bundle,staged.patch,unstaged.patch}   per checkout (main checkouts before worktrees)
 #   files/<path relative to the workspace> untracked files, Claude sessions, scratch files
 #
 # Phase 1 (prepare) changes nothing in existing checkouts: it clones missing repositories,
-# fetches the bundles into temporary refs and checks that both patches apply. Any failure
+# fetches the base commit from origin when it is missing (best effort), fetches the bundles
+# into temporary refs and checks that both patches apply. Any failure
 # there removes what it created and leaves the workspace as it was. Phase 2 (apply) stashes
 # local changes of an existing checkout, checks out the captured branch/commit, applies the
 # staged patch to index + worktree and the unstaged patch to the worktree, then writes files.
@@ -95,6 +96,17 @@ fetch_bundle() {
 
 has_commit() { git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null; }
 
+# fetch_commit <repo> <sha> <remote url>: best effort, bring one commit from the remote by id
+# (it may sit on no branch anymore). Only objects and FETCH_HEAD change, never a ref or the
+# checkout, so this is safe in phase 1.
+fetch_commit() {
+	local repo="$1" sha="$2" remote="$3"
+	[ -n "$sha" ] && [ -n "$remote" ] || return 0
+	has_commit "$repo" "$sha" && return 0
+	git -C "$repo" fetch -q --no-tags origin "$sha" >/dev/null 2>&1 ||
+		git -C "$repo" fetch -q --no-tags "$remote" "$sha" >/dev/null 2>&1 || true
+}
+
 mapfile -t metas < <(find "$in/cp/repos" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V)
 
 # --- phase 1: prepare ----------------------------------------------------------------------
@@ -122,6 +134,8 @@ for d in "${metas[@]+"${metas[@]}"}"; do
 				git init -q "$p"
 			fi
 		fi
+		# The base the unpushed commits build on (older checkpoints carry none).
+		fetch_commit "$p" "$(field "$d" base)" "$remote"
 		if [ -s "$d/bundle" ]; then
 			fetch_bundle "$p" "$d/bundle" "$remote"
 		fi

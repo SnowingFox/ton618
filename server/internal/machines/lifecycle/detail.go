@@ -201,6 +201,8 @@ type PolicyView struct {
 	ReclaimAfterSeconds    int64 `json:"reclaimAfterSeconds"`
 	ManualKeepAwakeSeconds int64 `json:"manualKeepAwakeSeconds"`
 	RunLeaseMaxSeconds     int64 `json:"runLeaseMaxSeconds"`
+	// CheckpointTTLSeconds: a cloud thread's checkpoint expires this long after its last activity.
+	CheckpointTTLSeconds int64 `json:"checkpointTtlSeconds"`
 }
 
 // MachinesConfigView is GET /api/machines/config (JSON: MachinesConfig).
@@ -235,6 +237,7 @@ func (c *Controller) Config(ctx context.Context, workspaceID string) MachinesCon
 			IdleSleepAfterSeconds: secs(c.policy.IdleSleepAfter), WindDownSeconds: secs(c.policy.WindDown),
 			HibernateAfterSeconds: secs(c.policy.HibernateAfter), ReclaimAfterSeconds: secs(c.policy.ReclaimAfter),
 			ManualKeepAwakeSeconds: secs(c.policy.ManualKeepAwake), RunLeaseMaxSeconds: secs(c.policy.RunLeaseMax),
+			CheckpointTTLSeconds: secs(c.policy.CheckpointTTL),
 		},
 	}
 	for _, p := range provs {

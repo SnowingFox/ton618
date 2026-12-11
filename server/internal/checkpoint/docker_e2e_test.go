@@ -154,15 +154,26 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 		t.Fatal(err)
 	}
 	store := newMemStore()
-	machine := machines.Machine{ID: "m-w3-" + sfx, WorkspaceID: "default", Generation: 1}
+	machine := machines.Machine{ID: "m-w3-" + sfx, ThreadID: "t-w3-" + sfx, WorkspaceID: "default", Generation: 1}
+	pushed := strings.TrimSpace(sh(t, a, `cd /workspace/app && git rev-parse origin/main`))
 
 	svcA := checkpoint.NewService(store, blobs, dockerExec(a), checkpoint.Options{})
 	cp, err := svcA.Capture(ctx, machine, "manual")
 	if err != nil {
 		t.Fatalf("capture: %v", err)
 	}
-	if cp.Status != "committed" || cp.ManifestKey != checkpoint.ManifestKey(machine.ID, cp.ID) || cp.ContentHash == "" || cp.FileCount == 0 {
+	if cp.Status != "committed" || cp.Format != 2 || !strings.HasPrefix(cp.ObjectKey, "ckpt/"+machine.ThreadID+"/") || cp.ContentHash == "" || cp.FileCount == 0 {
 		t.Fatalf("unexpected checkpoint %+v", cp)
+	}
+	if cp.BaseCommit != pushed {
+		t.Fatalf("base commit = %q, want the pushed origin/main %q", cp.BaseCommit, pushed)
+	}
+	// The bundle carries "unpushed on main", "feature work" and wt-branch's "worktree commit";
+	// changed files: a.txt, blob.bin, old.txt (staged) and b.txt (unstaged). The worktree's HEAD
+	// has "unpushed on main" (it branched after it) and its own commit.
+	if s := cp.Summary; s == nil || len(s.Repos) != 2 || s.Repos[0].UnpushedCommits != 3 || s.Repos[0].ChangedFiles != 4 ||
+		s.Repos[1].UnpushedCommits != 2 || s.Repos[1].ChangedFiles != 1 || s.WorkspaceFiles != 2 || s.SkippedFiles != 1 {
+		t.Fatalf("summary = %+v", cp.Summary)
 	}
 	man, err := svcA.LoadManifest(ctx, cp)
 	if err != nil {
@@ -172,7 +183,7 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 		t.Fatalf("unexpected repos in manifest: %+v", man.Repos)
 	}
 	app := man.Repos[0]
-	if app.Branch != "main" || app.Upstream != "origin/main" || app.Remote != "/srv/remote/app.git" || app.BundleBlob == "" || app.StagedPatchBlob == "" || app.UnstagedPatchBlob == "" {
+	if app.Branch != "main" || app.Upstream != "origin/main" || app.Remote != "/srv/remote/app.git" || app.BundleBlob == "" || app.StagedPatchBlob == "" || app.UnstagedPatchBlob == "" || app.Base != pushed {
 		t.Fatalf("unexpected app state: %+v", app)
 	}
 	if len(app.Skipped) != 1 || app.Skipped[0].Path != "big.bin" || app.Skipped[0].Size != 3000000 {
@@ -203,6 +214,9 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 	if rows, _ := store.ListCheckpoints(ctx, machine.ID, 10); len(rows) != 1 {
 		t.Fatalf("want 1 checkpoint row, got %d", len(rows))
 	}
+	if keys, _ := blobs.List(ctx, ""); len(keys) != 1 {
+		t.Fatalf("want one stored object, got %v", keys)
+	}
 
 	// Destroy the machine; a new instance with an empty workspace restores everything.
 	docker(t, "rm", "-f", a)
@@ -210,7 +224,7 @@ mkdir -p /workspace/node_modules/dep && printf 'dep' > /workspace/node_modules/d
 	startContainer(t, b, remoteVol)
 	machine.Generation = 2
 	svcB := checkpoint.NewService(store, blobs, dockerExec(b), checkpoint.Options{})
-	latest, ok := svcB.Latest(ctx, machine.ID)
+	latest, ok := svcB.Latest(ctx, machine.ThreadID)
 	if !ok || latest.ID != cp.ID {
 		t.Fatalf("Latest = %+v %v", latest, ok)
 	}
@@ -279,5 +293,52 @@ printf 'staged\n' >> f.txt && git add f.txt`)
 	}
 	if afterB := sh(t, b, `cd /workspace/app && git status --porcelain=v1 -b && git rev-parse HEAD && cat local.txt`); afterB != beforeB {
 		t.Fatalf("failed restore changed the workspace\n--- before\n%s\n--- after\n%s", beforeB, afterB)
+	}
+}
+
+// The base commit the unpushed work builds on is no longer on any branch of the remote (the
+// branch was force-pushed), but the remote still has the object. A fresh clone lacks it, so the
+// restore fetches it by id before applying the bundle.
+func TestDockerCheckpointRestoreFetchesMissingBase(t *testing.T) {
+	requireDocker(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	sfx := randSuffix()
+	remoteVol := "ton618-w3-remote-" + sfx
+	docker(t, "volume", "create", "--label", "ton618.test=w3", remoteVol)
+	t.Cleanup(func() { _ = exec.Command("docker", "volume", "rm", "-f", remoteVol).Run() })
+
+	a := "ton618-w3-cpb-a-" + sfx
+	startContainer(t, a, remoteVol)
+	sh(t, a, `
+git init -q --bare /srv/remote/app.git
+git -C /srv/remote/app.git config uploadpack.allowAnySHA1InWant true
+git clone -q /srv/remote/app.git /workspace/app 2>/dev/null
+cd /workspace/app && printf 'one\n' > f.txt && git add . && git commit -qm one && git push -q origin HEAD:main 2>/dev/null
+printf 'two\n' >> f.txt && git commit -qam two && git push -q origin HEAD:main 2>/dev/null
+git branch -q --set-upstream-to=origin/main
+printf 'three\n' >> f.txt && git commit -qam "unpushed three"`)
+	base := strings.TrimSpace(sh(t, a, `cd /workspace/app && git rev-parse origin/main`))
+	blobs, _ := blobstore.NewLocalFS(t.TempDir())
+	store := newMemStore()
+	m := machines.Machine{ID: "m-w3b-" + sfx, ThreadID: "t-w3b-" + sfx, Generation: 1}
+	cp, err := checkpoint.NewService(store, blobs, dockerExec(a), checkpoint.Options{}).Capture(ctx, m, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.BaseCommit != base || cp.Summary == nil || cp.Summary.Repos[0].UnpushedCommits != 1 {
+		t.Fatalf("checkpoint base %q (want %q), summary %+v", cp.BaseCommit, base, cp.Summary)
+	}
+	// Force-push main back to "one": "two" (the base) is on no branch anymore.
+	sh(t, a, `cd /workspace/app && git push -q -f origin HEAD~2:main 2>/dev/null`)
+
+	b := "ton618-w3-cpb-b-" + sfx
+	startContainer(t, b, remoteVol)
+	if err := checkpoint.NewService(store, blobs, dockerExec(b), checkpoint.Options{}).Restore(ctx, m, cp); err != nil {
+		t.Fatalf("restore with a base that is on no branch: %v", err)
+	}
+	if got := sh(t, b, `cd /workspace/app && git log --format=%s -n 3 && cat f.txt`); got != "unpushed three\ntwo\none\none\ntwo\nthree\n" {
+		t.Fatalf("restored state:\n%s", got)
 	}
 }
