@@ -65,7 +65,9 @@ export function DurationRoll({
   return (
     <span
       data-slot="duration-roll"
-      className={cn("inline-grid font-sans tabular-nums", className)}
+      // Baseline-align the sizer and the digits so the timer sits on the text line
+      // ("for 10s") whatever the surrounding line height
+      className={cn("inline-grid items-baseline font-sans tabular-nums", className)}
     >
       <span
         aria-hidden="true"
