@@ -30,7 +30,7 @@ export type MachineDisplayStatus =
   | "error"
   | "deleting";
 
-export type MachineProviderId = "docker" | "cloudflare" | "aws";
+export type MachineProviderId = "docker" | "cloudflare" | "aws" | "agent37";
 
 export interface MachineSize {
   id: string;

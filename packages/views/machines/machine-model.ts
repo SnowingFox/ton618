@@ -262,6 +262,7 @@ export const MACHINE_PROVIDER_LABEL: Record<MachineProviderId, string> = {
   docker: "Docker",
   cloudflare: "Cloudflare",
   aws: "AWS",
+  agent37: "agent37",
 };
 
 export function providerLabel(id: string): string {
