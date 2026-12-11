@@ -91,8 +91,8 @@ type MachinesConfig struct {
 	DefaultProvider    string  // TON618_MACHINE_DEFAULT_PROVIDER: docker (default) | cloudflare
 	DockerPoolNodes    string  // TON618_MACHINE_DOCKER_NODES: comma list of node ids with docker; default: embedded node
 	Image              string  // TON618_MACHINE_IMAGE: base image (default ton618/machine:latest)
-	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: clamp docker --cpus (default: half of host docker CPUs)
-	MaxLocalMemoryMB   int     // TON618_MACHINE_MAX_MEMORY_MB: clamp docker --memory (default 1536)
+	MaxLocalCPU        float64 // TON618_MACHINE_MAX_CPU: optional docker --cpus cap (0 = use real size up to host CPUs)
+	MaxLocalMemoryMB   int     // TON618_MACHINE_MAX_MEMORY_MB: optional docker --memory cap in MiB (0 = use real size up to host RAM)
 	ServerWSURL        string  // TON618_MACHINE_SERVER_WS: what daemons inside machines dial (default Config.MachineWSURL: PublicURL, else the machine listener as host.docker.internal)
 	DaemonBinary       string  // TON618_MACHINE_DAEMON_BIN: linux daemon binary baked into the image (build-time)
 	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
@@ -156,7 +156,7 @@ func Load() Config {
 		DockerPoolNodes:    strings.TrimSpace(os.Getenv("TON618_MACHINE_DOCKER_NODES")),
 		Image:              envOr("TON618_MACHINE_IMAGE", "ton618/machine:latest"),
 		MaxLocalCPU:        envFloat("TON618_MACHINE_MAX_CPU", 0),
-		MaxLocalMemoryMB:   envInt("TON618_MACHINE_MAX_MEMORY_MB", 1536),
+		MaxLocalMemoryMB:   envInt("TON618_MACHINE_MAX_MEMORY_MB", 0),
 		ServerWSURL:        strings.TrimSpace(os.Getenv("TON618_MACHINE_SERVER_WS")),
 		DaemonBinary:       strings.TrimSpace(os.Getenv("TON618_MACHINE_DAEMON_BIN")),
 		IdleSleepAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_IDLE_SLEEP")),

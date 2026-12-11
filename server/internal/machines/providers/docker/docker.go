@@ -182,24 +182,20 @@ func ParseContainerName(name string) (machineID string, generation int64, ok boo
 	return rest[:i], g, true
 }
 
-// ClampResources fits a size onto a local Docker host. CPU defaults to at most half the
-// host's CPUs (never below 0.5) unless cfg.MaxLocalCPU is set; memory is capped by
-// cfg.MaxLocalMemoryMB (default 1536), or half the host when that is 0. Neither may exceed
-// the host. Unknown host values (<= 0) skip the host-derived caps.
+// ClampResources computes the docker --cpus and --memory (MiB) for size on a Docker host.
+// It honors the requested size verbatim unless an explicit operator cap (cfg.MaxLocalCPU /
+// cfg.MaxLocalMemoryMB > 0) is set, or the host Docker daemon itself has fewer CPUs / MiB
+// (Docker rejects --cpus above NCPU). Unknown host values (<= 0) skip host-derived caps.
 func ClampResources(size machines.Size, cfg config.MachinesConfig, hostCPUs int, hostMemMB int) (cpu float64, memMB int) {
 	cpu = float64(size.VCPU)
 	if cpu <= 0 {
 		cpu = 1
 	}
-	cpuCap := cfg.MaxLocalCPU
-	if cpuCap <= 0 && hostCPUs > 0 {
-		cpuCap = math.Max(0.5, float64(hostCPUs)/2)
+	if cfg.MaxLocalCPU > 0 && cpu > cfg.MaxLocalCPU {
+		cpu = cfg.MaxLocalCPU
 	}
-	if hostCPUs > 0 && cpuCap > float64(hostCPUs) {
-		cpuCap = float64(hostCPUs)
-	}
-	if cpuCap > 0 && cpu > cpuCap {
-		cpu = cpuCap
+	if hostCPUs > 0 && cpu > float64(hostCPUs) {
+		cpu = float64(hostCPUs)
 	}
 	cpu = math.Round(cpu*100) / 100
 
@@ -207,15 +203,11 @@ func ClampResources(size machines.Size, cfg config.MachinesConfig, hostCPUs int,
 	if memMB <= 0 {
 		memMB = 1024
 	}
-	memCap := cfg.MaxLocalMemoryMB
-	if memCap <= 0 && hostMemMB > 0 {
-		memCap = hostMemMB / 2
+	if cfg.MaxLocalMemoryMB > 0 && memMB > cfg.MaxLocalMemoryMB {
+		memMB = cfg.MaxLocalMemoryMB
 	}
-	if hostMemMB > 0 && memCap > hostMemMB {
-		memCap = hostMemMB
-	}
-	if memCap > 0 && memMB > memCap {
-		memMB = memCap
+	if hostMemMB > 0 && memMB > hostMemMB {
+		memMB = hostMemMB
 	}
 	return cpu, memMB
 }

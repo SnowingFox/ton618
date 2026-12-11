@@ -261,8 +261,8 @@ func TestCreateUsesSnapshotVolumeRefAndClamps(t *testing.T) {
 	if !strings.Contains(run, "-v kept-volume:/workspace") {
 		t.Errorf("VolumeRef must be reused: %s", run)
 	}
-	// Host reports 2 CPUs / ~2.8 GiB: cpu clamps to 1, memory to MaxLocalMemoryMB.
-	if !strings.Contains(run, "--cpus 1 ") || !strings.Contains(run, "--memory 1536m") {
+	// Host reports 2 CPUs / ~2.8 GiB: cpu clamps to host ceiling (2), memory to explicit MaxLocalMemoryMB (1536).
+	if !strings.Contains(run, "--cpus 2 ") || !strings.Contains(run, "--memory 1536m") {
 		t.Errorf("expected clamped resources: %s", run)
 	}
 }
@@ -437,8 +437,9 @@ func TestAvailableAndCapabilities(t *testing.T) {
 func TestClampResources(t *testing.T) {
 	small, _ := machines.SizeByID("small")
 	medium, _ := machines.SizeByID("medium")
+	large, _ := machines.SizeByID("large")
 	ultra, _ := machines.SizeByID("ultra")
-	def := config.MachinesConfig{MaxLocalMemoryMB: 1536}
+	noCap := config.MachinesConfig{}
 
 	cases := []struct {
 		name          string
@@ -448,16 +449,16 @@ func TestClampResources(t *testing.T) {
 		wantCPU       float64
 		wantMem       int
 	}{
-		{"colima small", small, def, 2, 2899, 1, 1536},
-		{"colima medium", medium, def, 2, 2899, 1, 1536},
-		{"single cpu host floors at 0.5", small, def, 1, 2899, 0.5, 1536},
-		{"big host keeps size cpu", medium, def, 16, 65536, 2, 1536},
-		{"big host halves cpu", ultra, def, 8, 65536, 4, 1536},
-		{"explicit cpu cap", ultra, config.MachinesConfig{MaxLocalCPU: 1.5, MaxLocalMemoryMB: 1536}, 8, 65536, 1.5, 1536},
-		{"cpu cap never above host", ultra, config.MachinesConfig{MaxLocalCPU: 32, MaxLocalMemoryMB: 1536}, 4, 65536, 4, 1536},
-		{"memory cap never above host", small, config.MachinesConfig{MaxLocalMemoryMB: 8192}, 2, 2048, 1, 2048},
-		{"no memory cap uses half the host", ultra, config.MachinesConfig{}, 8, 16384, 4, 8192},
-		{"unknown host uses config only", medium, def, 0, 0, 2, 1536},
+		{"big host honors large verbatim", large, noCap, 16, 65536, 4, 16384},
+		{"big host honors ultra verbatim", ultra, noCap, 16, 65536, 8, 32768},
+		{"colima 2c/3g caps only at host ceiling for small", small, noCap, 2, 2899, 1, 2899},
+		{"colima 2c/3g caps only at host ceiling for large", large, noCap, 2, 2899, 2, 2899},
+		{"single cpu host caps at 1", medium, noCap, 1, 2899, 1, 2899},
+		{"explicit cpu and memory caps apply", ultra, config.MachinesConfig{MaxLocalCPU: 1.5, MaxLocalMemoryMB: 1536}, 8, 65536, 1.5, 1536},
+		{"explicit cpu cap never exceeds host", ultra, config.MachinesConfig{MaxLocalCPU: 32, MaxLocalMemoryMB: 1536}, 4, 65536, 4, 1536},
+		{"explicit memory cap never exceeds host", small, config.MachinesConfig{MaxLocalMemoryMB: 8192}, 2, 2048, 1, 2048},
+		{"unknown host uses requested size verbatim", medium, noCap, 0, 0, 2, 8192},
+		{"unknown host respects explicit memory cap", medium, config.MachinesConfig{MaxLocalMemoryMB: 1536}, 0, 0, 2, 1536},
 	}
 	for _, tc := range cases {
 		cpu, mem := ClampResources(tc.size, tc.cfg, tc.hostCPU, tc.host)
