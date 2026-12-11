@@ -523,10 +523,15 @@ func (t *claudeActiveTurn) handleSubagentUserMessage(taskID string, raw, toolUse
 			CompletedAt: nowRFC3339(),
 			Diff:        diffRaw,
 		}
-		// Keep the last concrete tool line as the activity; the next model output replaces it.
-		t.emitSubagentUpdate(taskID, "", step)
+		// The tool is done, so its line ("Bash: go test …") is no longer what the subagent is
+		// doing. It is thinking about the result until its next output or tool replaces this.
+		t.emitSubagentUpdate(taskID, subagentBetweenStepsActivity, step)
 	}
 }
+
+// subagentBetweenStepsActivity is a subagent's activity line after a tool result and before
+// its next output or tool call.
+const subagentBetweenStepsActivity = "Thinking"
 
 func (t *claudeActiveTurn) emitSubagentUpdate(taskID, liveActivity string, step *protocol.ChatBlock) {
 	t.stateMu.Lock()
