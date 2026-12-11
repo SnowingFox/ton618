@@ -310,6 +310,10 @@ var (
 	ErrStateConflict = errors.New("machine state changed concurrently")
 	// ErrDeleted means the machine was deleted.
 	ErrDeleted = errors.New("machine deleted")
+	// ErrCrashLoop means the sandbox crashed Policy.CrashLoopMax times within
+	// Policy.CrashLoopWindow and is left in error (state_reason crash_loop) until a new message
+	// or a manual wake clears it.
+	ErrCrashLoop = errors.New("the sandbox keeps crashing")
 )
 
 // ProgressFunc reports human-readable progress ("Waking machine…", "Restoring checkpoint…").
