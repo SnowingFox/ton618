@@ -18,6 +18,7 @@ import {
   formatCompactTokens,
   toast,
   formatDuration,
+  useKeysAtMount,
   type SubagentTaskStats,
   type SubagentTaskStatus,
 } from "@ton618/ui";
@@ -303,6 +304,7 @@ export function SubagentGroup({
       hasActiveSubagentDescendant(e.block.id, childrenByParent, turnSettledAbnormally),
   );
   const nowMs = useLiveClock(anyRunning);
+  const keysAtMount = useKeysAtMount(entries.map((e) => e.block.id));
 
   const [open, setOpen] = React.useState<boolean>(true);
 
@@ -417,7 +419,9 @@ export function SubagentGroup({
                       <SubagentResumeAction threadId={threadId} task={task} status={entry.status} />
                     ) : undefined
                   }
-                  className={running ? "glass-rise-in" : undefined}
+                  className={
+                    running && !keysAtMount.has(entry.block.id) ? "glass-rise-in" : undefined
+                  }
                 >
                   {entry.children.length > 0
                     ? entry.children.map((child, childIndex) => (

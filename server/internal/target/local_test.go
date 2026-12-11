@@ -70,6 +70,41 @@ func TestLocalTargetExecOnceAndStream(t *testing.T) {
 	}
 }
 
+func TestLocalTargetStripsServerPrivateEnv(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://secret-live-db/ton618")
+	t.Setenv("TON618_INHERITED_LISTENER_FD", "3")
+	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/secret")
+
+	lt := target.NewLocalTarget(t.TempDir(), filepath.Join(t.TempDir(), "wt"), nil)
+	ctx := context.Background()
+
+	res, err := lt.ExecOnce(ctx, target.ExecRequest{
+		Command: "printf '%s|%s|%s' \"$DATABASE_URL\" \"$TON618_INHERITED_LISTENER_FD\" \"$TON618_LOCAL_SECRET_FILE\"",
+		Shell:   true,
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ExecOnce: %v", err)
+	}
+	if res.Stdout != "||" {
+		t.Fatalf("expected server-private env vars stripped, got %q", res.Stdout)
+	}
+
+	// Explicit per-request overrides must still pass through.
+	res2, err := lt.ExecOnce(ctx, target.ExecRequest{
+		Command: "printf '%s' \"$DATABASE_URL\"",
+		Shell:   true,
+		Env:     map[string]string{"DATABASE_URL": "postgres://explicit-test/db"},
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ExecOnce override: %v", err)
+	}
+	if res2.Stdout != "postgres://explicit-test/db" {
+		t.Fatalf("expected explicit override to win, got %q", res2.Stdout)
+	}
+}
+
 func TestLocalTargetGitAndWorktreeAndListFiles(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not installed")

@@ -21,7 +21,10 @@ export function nextPinnedState(params: {
   pinned: boolean;
   distFromBottom: number;
   userScrolling: boolean;
+  /** True when the user explicitly scrolled upward (wheel up / PageUp / ArrowUp). */
+  userScrollingUp?: boolean;
 }): boolean {
+  if (params.userScrollingUp && params.distFromBottom > 4) return false;
   if (params.distFromBottom < PIN_THRESHOLD_PX) return true;
   if (params.userScrolling) return false;
   return params.pinned;
@@ -36,4 +39,11 @@ export const SCROLL_KEYS: ReadonlySet<string> = new Set([
   "Home",
   "End",
   " ",
+]);
+
+/** Keys that scroll the transcript upward. */
+export const SCROLL_UP_KEYS: ReadonlySet<string> = new Set([
+  "ArrowUp",
+  "PageUp",
+  "Home",
 ]);
