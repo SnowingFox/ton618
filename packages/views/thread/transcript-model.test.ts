@@ -1159,3 +1159,54 @@ describe("findFinalTextIndex", () => {
   });
 });
 
+describe("resolveTaskBlocks across resumed turns", () => {
+  test("does not shadow a resumed subagent in a later turn under the earlier turn's stopped block", () => {
+    const earlier: TaskBlock = {
+      kind: "task",
+      id: "task-toolu_W14",
+      turnId: "turn-1",
+      seq: 10,
+      task: {
+        taskId: "toolu_W14",
+        callId: "toolu_W14",
+        kind: "subagent",
+        title: "W14 GitHub App",
+        status: "stopped",
+        interrupted: true,
+        agentId: "afcdf174eb7193715",
+        output: "Async agent launched successfully.\nagentId: afcdf174eb7193715",
+        startedAt: "2026-12-11T03:46:52.000Z",
+      },
+    };
+    const resumed: TaskBlock = {
+      kind: "task",
+      id: "task-afcdf174eb7193715",
+      turnId: "turn-11",
+      seq: 90,
+      task: {
+        taskId: "afcdf174eb7193715",
+        kind: "subagent",
+        title: "W14 GitHub App",
+        status: "running",
+        liveActivity: "Running tests",
+        startedAt: "2026-12-11T06:49:57.000Z",
+      },
+    };
+
+    const resolution = resolveTaskBlocks([earlier, resumed]);
+    expect(resolution.shadowOf.has(resumed.id)).toBe(false);
+
+    const state = createEmptyThreadStreamState("th");
+    state.activeTurnId = "turn-11";
+    for (const block of [earlier, resumed]) {
+      state.blocksById[block.id] = block;
+      state.blockOrder.push(block.id);
+    }
+    const entries = collectThreadTasks(state);
+    expect(entries.map((e) => `${e.turnId}:${e.task.taskId}:${e.task.status}`)).toEqual([
+      "turn-1:toolu_W14:stopped",
+      "turn-11:afcdf174eb7193715:running",
+    ]);
+  });
+});
+

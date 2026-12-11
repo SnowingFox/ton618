@@ -434,7 +434,14 @@ export function resolveTaskBlocks(
     coveredCallIds.add(callId);
     for (const nativeId of extractNativeTaskIds(taskOutputText(block.task))) {
       const native = byTaskId.get(nativeId);
-      if (native && native.id !== block.id && !getTaskCallId(native.task)) {
+      // A native twin shares the launching turn; a block with the same native
+      // agent id in a later turn is a resumed run, not a duplicate shadow.
+      if (
+        native &&
+        native.id !== block.id &&
+        native.turnId === block.turnId &&
+        !getTaskCallId(native.task)
+      ) {
         shadowOf.set(native.id, block.id);
         claimed.add(block.id);
       }
