@@ -75,26 +75,41 @@ export function GitHubSettings(): React.JSX.Element {
         </SettingsCard>
       </SettingsSection>
 
-      {status?.configured && status.app && (
+      {appQuery.isLoading ? (
         <>
           <SettingsSection title="Your GitHub account">
             <SettingsCard>
-              {meQuery.isLoading ? (
-                <AccountRowSkeleton />
-              ) : (
-                <AccountRow login={meQuery.data?.githubLogin} avatarUrl={meQuery.data?.avatarUrl} name={meQuery.data?.name} />
-              )}
+              <AccountRowSkeleton />
             </SettingsCard>
           </SettingsSection>
-          <InstallationsSection
-            app={status.app}
-            workspaceInstallations={status.installations}
-            signedIn={Boolean(meQuery.data?.githubLogin)}
-            refreshing={refresh.isPending}
-            onRefresh={() => refresh.mutate()}
-            error={status.installationsError ?? refresh.error?.message}
-          />
+          <SettingsSection title="Installations">
+            <SettingsCard>
+              <AccountRowSkeleton />
+            </SettingsCard>
+          </SettingsSection>
         </>
+      ) : (
+        status?.configured && status.app && (
+          <>
+            <SettingsSection title="Your GitHub account">
+              <SettingsCard>
+                {meQuery.isLoading ? (
+                  <AccountRowSkeleton />
+                ) : (
+                  <AccountRow login={meQuery.data?.githubLogin} avatarUrl={meQuery.data?.avatarUrl} name={meQuery.data?.name} />
+                )}
+              </SettingsCard>
+            </SettingsSection>
+            <InstallationsSection
+              app={status.app}
+              workspaceInstallations={status.installations}
+              signedIn={Boolean(meQuery.data?.githubLogin)}
+              refreshing={refresh.isPending}
+              onRefresh={() => refresh.mutate()}
+              error={status.installationsError ?? refresh.error?.message}
+            />
+          </>
+        )
       )}
     </div>
   );
@@ -118,19 +133,25 @@ function AppRow({ app }: { app: GitHubAppInfo }): React.JSX.Element {
         Install on repositories
       </a>
       {confirm ? (
-        <Button
-          size="xs"
-          variant="destructive"
-          disabled={del.isPending}
-          onClick={() =>
-            del.mutate(undefined, {
-              onSuccess: (res) => toast.success(res.message),
-              onError: (e) => toast.error(e.message),
-            })
-          }
-        >
-          Remove from ton618
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button size="xs" variant="ghost" disabled={del.isPending} onClick={() => setConfirm(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="xs"
+            variant="destructive"
+            disabled={del.isPending}
+            onClick={() =>
+              del.mutate(undefined, {
+                onSuccess: (res) => toast.success(res.message),
+                onError: (e) => toast.error(e.message),
+                onSettled: () => setConfirm(false),
+              })
+            }
+          >
+            Remove from ton618
+          </Button>
+        </div>
       ) : (
         <Button size="xs" variant="ghost" aria-label="Remove the GitHub App" onClick={() => setConfirm(true)}>
           <Trash2 className="size-3.5" />

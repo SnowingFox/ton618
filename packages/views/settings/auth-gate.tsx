@@ -28,5 +28,6 @@ export function AuthGate({ children }: { children: React.ReactNode }): React.JSX
   }, [signedOut, location.pathname, location.search]);
 
   if (onSignIn) return <SignInPage />;
+  if (signedOut) return <SignInPage />;
   return <>{children}</>;
 }

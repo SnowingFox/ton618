@@ -177,9 +177,12 @@ func (c *Controller) Sleep(ctx context.Context, id, reason string) (MachineDetai
 	if reason == "" {
 		reason = "manual"
 	}
-	c.startFlight(ctx, id, opSleep, func(ctx context.Context, f *flight) error {
+	f, started := c.startFlight(ctx, id, opSleep, func(ctx context.Context, f *flight) error {
 		return c.sleepOp(ctx, id, reason, false)
 	})
+	if !started && f.kind != opSleep {
+		return MachineDetail{}, ErrMachineBusy
+	}
 	return c.Detail(ctx, id, false)
 }
 

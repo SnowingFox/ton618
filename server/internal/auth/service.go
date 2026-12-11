@@ -375,10 +375,16 @@ func (s *Service) Resolve(r *http.Request) (Principal, error) {
 		}
 		return s.ResolveToken(r.Context(), tok)
 	}
-	// W14: a GitHub sign-in session (never on the machine listener).
+	// W14: a GitHub sign-in session (never on the machine listener). A presented session cookie
+	// that is revoked, expired or backed by an unavailable DB is rejected rather than silently
+	// falling back to the local owner.
 	if !OnUntrustedListener(r) {
-		if p, err := s.resolveSession(r); err == nil {
+		p, err := s.resolveSession(r)
+		if err == nil {
 			return p, nil
+		}
+		if !errors.Is(err, ErrNoSession) {
+			return Principal{}, err
 		}
 	}
 	if s.LocalMode() && !OnUntrustedListener(r) && (s.localSecretCookie(r) || s.TrustedPeer(r)) {
