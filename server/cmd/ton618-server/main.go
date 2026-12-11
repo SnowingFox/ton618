@@ -56,20 +56,26 @@ func main() {
 		logger.Printf("warning: failed to prepare hot-reload dir %s: %v", reloadDir, err)
 	}
 
-	// W11/W12: bind the machine listener before anything hands its URL to a machine. The
-	// default is an ephemeral port (remembered across restarts), published as cfg.MachineAddr
-	// and config.PublishMachineAddr. If an explicit port is taken, machines use the main
-	// listener instead (tokens work there too) rather than a URL some other process owns,
-	// which would receive their node and turn tokens.
+	// W11/W12: acquire the machine listener before anything hands its URL to a machine. Across
+	// a hot reload, inherit the parent's listener FD so running and sleeping containers keep
+	// their exact port; on a cold start, bind the remembered ephemeral port (or pick a new one).
 	var machineLn net.Listener
 	if cfg.MachineAddr != "" {
-		ln, bound, err := config.ListenMachine(cfg.MachineAddr, cfg.Addr, cfg.MachineAddrFile)
-		if err != nil {
-			logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
-			cfg.MachineAddr = ""
-		} else {
-			machineLn, cfg.MachineAddr = ln, bound
-			config.PublishMachineAddr(bound)
+		if inhLn, inhAddr, ok, inhErr := hotreload.AcquireMachineListener(); inhErr != nil {
+			logger.Printf("warning: inherited machine listener unavailable (%v); binding fresh", inhErr)
+		} else if ok {
+			machineLn, cfg.MachineAddr = inhLn, inhAddr
+			config.PublishMachineAddr(inhAddr)
+		}
+		if machineLn == nil {
+			ln, bound, err := config.ListenMachine(cfg.MachineAddr, cfg.Addr, cfg.MachineAddrFile)
+			if err != nil {
+				logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
+				cfg.MachineAddr = ""
+			} else {
+				machineLn, cfg.MachineAddr = ln, bound
+				config.PublishMachineAddr(bound)
+			}
 		}
 	}
 
@@ -441,7 +447,7 @@ func main() {
 		activeDrain.Store(drainSrv)
 		relayBroadcaster.SetDrain(drainSrv)
 
-		newPID, err := hotreload.SpawnAndHandoff(execPath, os.Args[1:], ln, nil, 25*time.Second)
+		newPID, err := hotreload.SpawnAndHandoffWithMachine(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, 25*time.Second)
 		if err != nil {
 			relayBroadcaster.SetDrain(nil)
 			activeDrain.Store(nil)

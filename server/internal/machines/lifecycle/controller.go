@@ -123,6 +123,10 @@ const (
 	// metaRunningSize records the size the current instance was created with (a size change
 	// applies on the next boot; metering bills the running size).
 	metaRunningSize = "runningSize"
+	// metaServerWS records the TON618_SERVER_WS URL baked into the current instance's
+	// environment so a wake recreates the instance (keeping its volume) if the machine
+	// listener URL changed.
+	metaServerWS = "serverWS"
 )
 
 // Operation kinds (one in-process flight per machine at a time).

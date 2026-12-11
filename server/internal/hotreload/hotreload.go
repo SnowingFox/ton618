@@ -17,10 +17,12 @@ import (
 )
 
 const (
-	EnvInheritedListenerFD = "TON618_INHERITED_LISTENER_FD"
-	EnvReadyFD             = "TON618_READY_FD"
-	EnvReloadBin           = "TON618_RELOAD_BIN"
-	EnvHotReloadDir        = "TON618_HOTRELOAD_DIR"
+	EnvInheritedListenerFD        = "TON618_INHERITED_LISTENER_FD"
+	EnvInheritedMachineListenerFD = "TON618_INHERITED_MACHINE_LISTENER_FD"
+	EnvInheritedMachineAddr       = "TON618_INHERITED_MACHINE_ADDR"
+	EnvReadyFD                    = "TON618_READY_FD"
+	EnvReloadBin                  = "TON618_RELOAD_BIN"
+	EnvHotReloadDir               = "TON618_HOTRELOAD_DIR"
 
 	readySentinel = "READY"
 )
@@ -116,6 +118,34 @@ func AcquireListener(addr string) (net.Listener, bool, error) {
 	return ln, false, nil
 }
 
+// AcquireMachineListener returns the inherited machine-facing TCP listener and its bound
+// address if the parent server handed one off across a hot reload. Returns (nil, "", false, nil)
+// on a normal cold start.
+func AcquireMachineListener() (net.Listener, string, bool, error) {
+	rawFD := strings.TrimSpace(os.Getenv(EnvInheritedMachineListenerFD))
+	if rawFD == "" {
+		return nil, "", false, nil
+	}
+	fd, err := strconv.Atoi(rawFD)
+	if err != nil || fd < 3 {
+		return nil, "", false, fmt.Errorf("invalid %s=%q", EnvInheritedMachineListenerFD, rawFD)
+	}
+	f := os.NewFile(uintptr(fd), "ton618-inherited-machine-listener")
+	if f == nil {
+		return nil, "", false, fmt.Errorf("failed to wrap inherited machine listener fd %d", fd)
+	}
+	ln, err := net.FileListener(f)
+	_ = f.Close()
+	if err != nil {
+		return nil, "", false, fmt.Errorf("net.FileListener(machine fd=%d): %w", fd, err)
+	}
+	addr := strings.TrimSpace(os.Getenv(EnvInheritedMachineAddr))
+	if addr == "" && ln.Addr() != nil {
+		addr = ln.Addr().String()
+	}
+	return ln, addr, true, nil
+}
+
 // SignalReady notifies the parent process (if any) via TON618_READY_FD that the new server
 // has booted and is actively accepting traffic on the handed-off listener.
 func SignalReady() {
@@ -149,6 +179,21 @@ func SpawnAndHandoff(
 	extraEnv map[string]string,
 	readyTimeout time.Duration,
 ) (int, error) {
+	return SpawnAndHandoffWithMachine(execPath, args, ln, nil, "", extraEnv, readyTimeout)
+}
+
+// SpawnAndHandoffWithMachine is SpawnAndHandoff plus optional handoff of the machine-facing
+// listener (FD 5) so hot reloads preserve the exact machine listener port for running and
+// sleeping cloud machine containers.
+func SpawnAndHandoffWithMachine(
+	execPath string,
+	args []string,
+	ln net.Listener,
+	machineLn net.Listener,
+	machineAddr string,
+	extraEnv map[string]string,
+	readyTimeout time.Duration,
+) (int, error) {
 	if strings.TrimSpace(execPath) == "" {
 		return 0, errors.New("reload executable path is empty")
 	}
@@ -176,6 +221,28 @@ func SpawnAndHandoff(
 	}
 	defer func() { _ = readyR.Close() }()
 
+	extraFiles := []*os.File{lnFile, readyW} // FD 3 = main listener, FD 4 = readyW
+	childExtra := make(map[string]string, len(extraEnv)+2)
+	for k, v := range extraEnv {
+		childExtra[k] = v
+	}
+	var machineLnFile *os.File
+	if machineLn != nil {
+		if mfl, ok := machineLn.(fileListener); ok {
+			if mf, err := mfl.File(); err == nil {
+				machineLnFile = mf
+				defer func() { _ = machineLnFile.Close() }()
+				extraFiles = append(extraFiles, machineLnFile) // FD 5 = machine listener
+				childExtra[EnvInheritedMachineListenerFD] = "5"
+				addr := strings.TrimSpace(machineAddr)
+				if addr == "" && machineLn.Addr() != nil {
+					addr = machineLn.Addr().String()
+				}
+				childExtra[EnvInheritedMachineAddr] = addr
+			}
+		}
+	}
+
 	if readyTimeout <= 0 {
 		readyTimeout = 20 * time.Second
 	}
@@ -183,9 +250,9 @@ func SpawnAndHandoff(
 	cmd := exec.Command(execPath, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.ExtraFiles = []*os.File{lnFile, readyW} // FD 3 = listener, FD 4 = readyW
+	cmd.ExtraFiles = extraFiles
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Env = buildChildEnv(os.Environ(), extraEnv)
+	cmd.Env = buildChildEnv(os.Environ(), childExtra, machineLnFile != nil)
 
 	if err := cmd.Start(); err != nil {
 		_ = readyW.Close()
@@ -242,7 +309,7 @@ func killChildGroup(pid int) {
 	})
 }
 
-func buildChildEnv(base []string, extra map[string]string) []string {
+func buildChildEnv(base []string, extra map[string]string, hasMachineLn bool) []string {
 	merged := make(map[string]string, len(base)+len(extra)+2)
 	for _, kv := range base {
 		k, v, ok := strings.Cut(kv, "=")
@@ -250,6 +317,10 @@ func buildChildEnv(base []string, extra map[string]string) []string {
 			continue
 		}
 		merged[k] = v
+	}
+	if !hasMachineLn {
+		delete(merged, EnvInheritedMachineListenerFD)
+		delete(merged, EnvInheritedMachineAddr)
 	}
 	for k, v := range extra {
 		merged[k] = v

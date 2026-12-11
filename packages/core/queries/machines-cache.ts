@@ -55,8 +55,10 @@ export function mergeMachine(
   next: MachineView,
 ): MachineView {
   if (!prev) return next;
+  // Spread `next` (not `{ ...prev, ...next }`) so server-cleared `omitempty` fields
+  // (`error`, `stateReason`, `keepAwakeUntil`, `sleptAt`, ...) disappear immediately,
+  // while preserving detail-only fields omitted from list rows.
   return {
-    ...prev,
     ...next,
     instances: next.instances ?? prev.instances,
     checkpoints: next.checkpoints ?? prev.checkpoints,
