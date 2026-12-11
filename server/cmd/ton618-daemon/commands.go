@@ -15,9 +15,8 @@ type command struct {
 	run     func(args []string) int
 }
 
-// commands holds every subcommand. Other workstreams add theirs from their own file with
-// registerCommand in an init function (e.g. `checkpoint` in checkpoint.go), so dispatch never
-// needs editing.
+// commands holds every subcommand. Additional subcommands register from their own files with
+// registerCommand in an init function, so dispatch never needs editing.
 var commands = map[string]command{}
 
 func registerCommand(name, summary string, run func(args []string) int) {
@@ -60,12 +59,6 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	}
 	if cmd, ok := commands[name]; ok {
 		return cmd.run(args[1:])
-	}
-	if name == "checkpoint" {
-		// Portable checkpoints are the environment/checkpoint workstream's (W3) subcommand,
-		// registered from its own file once merged.
-		fmt.Fprintln(stderr, "ton618-daemon checkpoint: not implemented in W1")
-		return 2
 	}
 	fmt.Fprintf(stderr, "ton618-daemon: unknown command %q\n\n", name)
 	usage(stderr)

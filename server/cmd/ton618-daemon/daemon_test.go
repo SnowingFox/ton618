@@ -150,12 +150,6 @@ func TestDispatch(t *testing.T) {
 	if code := dispatch([]string{"bogus"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "unknown command") {
 		t.Fatalf("unknown: %d %q", code, errb.String())
 	}
-	if _, ok := commands["checkpoint"]; !ok {
-		errb.Reset()
-		if code := dispatch([]string{"checkpoint", "capture"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "not implemented in W1") {
-			t.Fatalf("checkpoint stub: %d %q", code, errb.String())
-		}
-	}
 	defer func() {
 		if recover() == nil {
 			t.Error("duplicate registration must panic")
