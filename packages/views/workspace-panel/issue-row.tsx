@@ -1,0 +1,328 @@
+import * as React from "react";
+import { GitPullRequest } from "lucide-react";
+import { useIssues, useUpdateIssue, type Issue } from "@ton618/core";
+import { Skeleton, cn, toast } from "@ton618/ui";
+import {
+  ISSUE_STATUS_LABEL,
+  issueNeedsYou,
+  issueOwnerLine,
+  issuePrCount,
+  isIssueAssignedToCrew,
+  isIssueClosed,
+  subIssueProgress,
+  type CrewLookup,
+} from "./issue-model";
+import {
+  AgeLabel,
+  BotAvatar,
+  ExpandChevron,
+  IssueStatusIcon,
+  PriorityBars,
+  StatusPicker,
+  ThreadChip,
+  type BotIdentity,
+} from "./issue-primitives";
+
+export interface IssueRowContext {
+  /** The bot that owns the panel (or the thread's captain), for owner lines and avatars. */
+  bot: BotIdentity | null;
+  /** Other bots by id, for issues owned by a different bot (Mentioned list). */
+  botsById?: ReadonlyMap<string, BotIdentity>;
+  crew: CrewLookup;
+  onOpenIssue: (issue: Issue) => void;
+}
+
+function ownerBot(issue: Issue, ctx: IssueRowContext): BotIdentity | null {
+  if (issue.captainId && ctx.bot && issue.captainId !== ctx.bot.id) {
+    return ctx.botsById?.get(issue.captainId) ?? ctx.bot;
+  }
+  return ctx.bot;
+}
+
+function StatusButton({ issue, size = 14 }: { issue: Issue; size?: number }) {
+  const updateIssue = useUpdateIssue();
+  return (
+    <StatusPicker
+      value={issue.status}
+      ariaLabel={`Status: ${ISSUE_STATUS_LABEL[issue.status] ?? issue.status}`}
+      onSelect={(next) =>
+        updateIssue.mutate(
+          { id: issue.id, patch: { status: next } },
+          { onError: (err) => toast.error(err.message || "Update failed") },
+        )
+      }
+      triggerClassName="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none transition-colors hover:bg-card-hover focus-visible:ring-2 focus-visible:ring-ring/25"
+    >
+      <IssueStatusIcon status={issueNeedsYou(issue) ? "needs_you" : issue.status} size={size} />
+    </StatusPicker>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Overview row (In progress / Needs you)                                     */
+/* -------------------------------------------------------------------------- */
+
+/** Two-line row: title, then `CODE with <thread|bot>`; priority bars over the age on the right. */
+export function IssueOverviewRow({
+  issue,
+  ctx,
+}: {
+  issue: Issue;
+  ctx: IssueRowContext;
+}): React.JSX.Element {
+  const bot = ownerBot(issue, ctx);
+  const owner = issueOwnerLine(issue, {
+    botId: bot?.id,
+    botName: bot?.name ?? "Bot",
+    crew: ctx.crew,
+  });
+  return (
+    <div
+      data-slot="issue-overview-row"
+      className="group/iss flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/60"
+    >
+      <span className="mt-px">
+        <StatusButton issue={issue} />
+      </span>
+      <button
+        type="button"
+        onClick={() => ctx.onOpenIssue(issue)}
+        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
+      >
+        <span
+          className={cn(
+            "truncate text-label text-foreground/90 group-hover/iss:text-foreground",
+            issueNeedsYou(issue) && "font-semibold text-foreground",
+          )}
+        >
+          {issue.title}
+        </span>
+        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+          <span className="shrink-0 font-mono text-[11px] tabular-nums">{issue.code}</span>
+          <span className="shrink-0 px-0.5 text-muted-foreground-3">with</span>
+          {owner.kind === "crew" ? (
+            <>
+              <ThreadChip code={owner.threadCode} title={owner.threadTitle} size={14} />
+              {owner.threadCode && (
+                <span className="shrink-0 font-mono text-[11px] tabular-nums">
+                  {owner.threadCode}
+                </span>
+              )}
+              <span className="min-w-0 truncate">{owner.threadTitle}</span>
+            </>
+          ) : (
+            <>
+              {bot && <BotAvatar bot={bot} size={14} />}
+              <span className="min-w-0 truncate">{owner.botName}</span>
+            </>
+          )}
+        </span>
+      </button>
+      <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
+        <PriorityBars priority={issue.priority} />
+        <AgeLabel iso={issue.updatedAt || issue.createdAt} />
+      </span>
+    </div>
+  );
+}
+
+export function IssueOverviewRowSkeleton(): React.JSX.Element {
+  return (
+    <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
+      <Skeleton className="mt-0.5 size-3.5 rounded-full" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
+        <Skeleton className="h-3 w-3/5 rounded-[3px]" />
+        <Skeleton className="h-2.5 w-2/5 rounded-[3px]" />
+      </div>
+      <div className="flex flex-col items-end gap-1.5 pt-0.5">
+        <Skeleton className="h-3 w-3.5 rounded-[2px]" />
+        <Skeleton className="h-2.5 w-5 rounded-[3px]" />
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Issues-tab list row                                                        */
+/* -------------------------------------------------------------------------- */
+
+const PILL =
+  "inline-flex h-5 shrink-0 items-center gap-1 rounded-full border-[0.5px] border-border-2 px-1.5 text-micro text-muted-foreground-1 tabular-nums";
+
+/** Sub-issues fetched on demand when they are not part of the loaded list. */
+function RemoteSubIssues({
+  parent,
+  ctx,
+  depth,
+}: {
+  parent: Issue;
+  ctx: IssueRowContext;
+  depth: number;
+}): React.JSX.Element {
+  const query = useIssues({ parentIssueId: parent.id, limit: 100 });
+  if (query.isLoading) {
+    return (
+      <div className="flex flex-col" aria-hidden="true">
+        {Array.from({ length: Math.min(parent.subIssueCount ?? 1, 3) }, (_, i) => (
+          <div key={i} className="flex h-8 items-center gap-2 px-1.5" style={{ paddingLeft: 6 + depth * 16 }}>
+            <Skeleton className="size-3.5 rounded-full" />
+            <Skeleton className="h-3 w-1/2 rounded-[3px]" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  const kids = query.data ?? [];
+  if (kids.length === 0) {
+    return (
+      <p className="py-1 text-micro text-muted-foreground-3" style={{ paddingLeft: 6 + depth * 16 }}>
+        No sub-issues.
+      </p>
+    );
+  }
+  return (
+    <>
+      {kids.map((kid) => (
+        <IssueListRow key={kid.id} issue={kid} ctx={ctx} depth={depth} />
+      ))}
+    </>
+  );
+}
+
+export function IssueListRow({
+  issue,
+  ctx,
+  childrenIssues,
+  childrenByParent,
+  depth = 0,
+}: {
+  issue: Issue;
+  ctx: IssueRowContext;
+  /** Sub-issues already loaded in the list (undefined → fetch on expand). */
+  childrenIssues?: readonly Issue[];
+  childrenByParent?: ReadonlyMap<string, Issue[]>;
+  depth?: number;
+}): React.JSX.Element {
+  const [expanded, setExpanded] = React.useState(false);
+  const kids = childrenIssues ?? childrenByParent?.get(issue.id);
+  const progress = subIssueProgress(issue, kids ?? []);
+  const prs = issuePrCount(issue);
+  const bot = ownerBot(issue, ctx);
+  const crewAssigned = isIssueAssignedToCrew(issue);
+  const crewMember = crewAssigned && issue.assignedThreadId ? ctx.crew.get(issue.assignedThreadId) : undefined;
+  const crewLink = crewAssigned
+    ? (issue.links ?? []).find((l) => l.kind === "thread" && l.threadId === issue.assignedThreadId)
+    : undefined;
+  const closed = isIssueClosed(issue);
+  const needsYou = issueNeedsYou(issue);
+
+  return (
+    <div className="flex flex-col">
+      <div
+        data-slot="issue-row"
+        data-issue-code={issue.code}
+        style={depth > 0 ? { paddingLeft: 6 + depth * 16 } : undefined}
+        className="group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-secondary/60"
+      >
+        <StatusButton issue={issue} />
+        <button
+          type="button"
+          onClick={() => ctx.onOpenIssue(issue)}
+          title={`${issue.code} ${issue.title}`}
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center text-left outline-none"
+        >
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-label",
+              needsYou
+                ? "font-semibold text-foreground"
+                : closed
+                  ? "text-muted-foreground-2"
+                  : "text-foreground/90 group-hover/iss:text-foreground",
+            )}
+          >
+            {issue.title}
+          </span>
+        </button>
+
+        {progress.total > 0 && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`${progress.done} of ${progress.total} sub-issues done`}
+            onClick={() => setExpanded((v) => !v)}
+            className={cn(
+              PILL,
+              "cursor-pointer pr-1 transition-colors hover:border-border-3 hover:text-foreground",
+              expanded && "border-border-3 bg-secondary/60 text-foreground",
+            )}
+          >
+            <svg viewBox="0 0 12 12" className="size-3 shrink-0" aria-hidden="true">
+              <circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" strokeWidth="1.2" strokeDasharray="2 1.6" />
+            </svg>
+            <span>
+              {progress.done}/{progress.total}
+            </span>
+            <ExpandChevron open={expanded} className="size-2.5" />
+          </button>
+        )}
+
+        {prs > 0 && (
+          <span className={PILL} title={`${prs} pull request${prs === 1 ? "" : "s"}`}>
+            <GitPullRequest className="size-3 text-purple" aria-hidden="true" />
+            <span>{prs}</span>
+          </span>
+        )}
+
+        <PriorityBars priority={issue.priority} className="mx-0.5" />
+
+        <span className="flex w-[30px] shrink-0 items-center justify-end -space-x-1">
+          {crewAssigned && (
+            <span title={crewMember?.title || crewLink?.threadTitle || "Crew thread"}>
+              <ThreadChip
+                code={crewMember?.code ?? crewLink?.threadCode}
+                title={crewMember?.title ?? crewLink?.threadTitle}
+                size={16}
+                className="ring-2 ring-panel"
+              />
+            </span>
+          )}
+          {bot && (
+            <span title={bot.name}>
+              <BotAvatar bot={bot} size={16} className="ring-2 ring-panel" />
+            </span>
+          )}
+        </span>
+
+        <AgeLabel iso={issue.updatedAt || issue.createdAt} className="w-[3.5ch]" />
+      </div>
+
+      {expanded &&
+        (kids && kids.length > 0 ? (
+          kids.map((kid) => (
+            <IssueListRow
+              key={kid.id}
+              issue={kid}
+              ctx={ctx}
+              childrenByParent={childrenByParent}
+              depth={depth + 1}
+            />
+          ))
+        ) : (
+          <RemoteSubIssues parent={issue} ctx={ctx} depth={depth + 1} />
+        ))}
+    </div>
+  );
+}
+
+export function IssueListRowSkeleton(): React.JSX.Element {
+  return (
+    <div className="flex h-8 items-center gap-2 px-1.5" aria-hidden="true">
+      <Skeleton className="size-3.5 rounded-full" />
+      <Skeleton className="h-3 flex-1 rounded-[3px]" />
+      <Skeleton className="h-3 w-3.5 rounded-[2px]" />
+      <Skeleton className="size-4 rounded-[4px]" />
+      <Skeleton className="h-2.5 w-5 rounded-[3px]" />
+    </div>
+  );
+}
