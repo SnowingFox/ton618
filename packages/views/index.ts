@@ -43,6 +43,7 @@ export { OnboardingPage } from "./onboarding/onboarding-page";
 export { InvitationsPage } from "./onboarding/invitations-page";
 export { BillingSettings } from "./settings/billing-settings";
 export { WorkspaceSettings } from "./settings/workspace-settings";
+export { LarkIntegrationPage } from "./settings/connectors/lark-integration-page";
 export {
   FundingSheet,
   LowCreditsBanner,

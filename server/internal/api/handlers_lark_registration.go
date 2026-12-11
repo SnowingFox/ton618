@@ -1,0 +1,212 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/connectors"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// QR setup of a Feishu/Lark bot (RFC 8628 device flow against accounts.feishu.cn /
+// accounts.larksuite.com). The caller scans the QR in Feishu, Feishu creates a bot app they own,
+// and the server turns its credentials into a lark connector routed to the chosen ton618 bot.
+// Sessions live in this process and are visible only to the user and workspace that opened them.
+
+// larkRegistrarFor returns the server's registrar, building it on first use.
+func (s *Server) larkRegistrarFor() *connectors.LarkRegistrar {
+	s.larkRegOnce.Do(func() {
+		if s.larkRegistrar != nil {
+			return
+		}
+		cfg := connectors.LarkRegistrarConfig{}
+		if s.connectors != nil {
+			cfg.NewLarkAPI = s.connectors.NewLarkAPI
+		}
+		s.larkRegistrar = connectors.NewLarkRegistrar(cfg)
+	})
+	return s.larkRegistrar
+}
+
+// POST /api/connectors/lark/register {region, botId, name?} → LarkRegistrationSession (pending, with qrUrl).
+func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireHumanActor(w, r)
+	if !ok {
+		return
+	}
+	if p.APIKeyID != "" {
+		// The QR is scanned by a person in front of this UI; keys and agents set up bots manually.
+		writeError(w, http.StatusForbidden, "forbidden", "Feishu bot setup by QR needs a signed-in session, not an API key")
+		return
+	}
+	var in protocol.LarkRegistrationInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	region := strings.ToLower(strings.TrimSpace(in.Region))
+	if region == "" {
+		region = connectors.LarkRegionFeishu
+	}
+	if region != connectors.LarkRegionFeishu && region != connectors.LarkRegionLark {
+		writeError(w, http.StatusBadRequest, "validation_error", `region must be "feishu" or "lark"`)
+		return
+	}
+	workspaceID, userID := s.callerWorkspaceID(r), s.callerUserID(r)
+	botID := strings.TrimSpace(in.BotID)
+	if botID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "botId is required")
+		return
+	}
+	bot, err := s.db.GetThread(r.Context(), botID)
+	if err != nil || bot.WorkspaceID != workspaceID {
+		writeError(w, http.StatusBadRequest, "validation_error", "bot "+botID+" not found")
+		return
+	}
+	if !bot.IsCaptain {
+		writeError(w, http.StatusBadRequest, "validation_error", "thread "+botID+" is not a bot")
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	view, err := s.larkRegistrarFor().Begin(ctx, connectors.LarkRegistrationRequest{
+		WorkspaceID: workspaceID,
+		UserID:      userID,
+		BotID:       botID,
+		Region:      region,
+		NamePreset:  connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title)),
+		Finish: func(ctx context.Context, res connectors.LarkRegistrationResult) (string, error) {
+			return s.saveRegisteredLarkConnector(ctx, workspaceID, botID, name, res)
+		},
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "lark_unreachable", "Could not start Feishu bot setup: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, s.larkRegistrationJSON(r.Context(), view))
+}
+
+// GET /api/connectors/lark/register/{sessionId} → LarkRegistrationSession.
+func (s *Server) handleGetLarkRegistration(w http.ResponseWriter, r *http.Request) {
+	view, ok := s.larkRegistrarFor().Get(chi.URLParam(r, "sessionId"), s.callerWorkspaceID(r), s.callerUserID(r))
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", "setup session not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.larkRegistrationJSON(r.Context(), view))
+}
+
+// DELETE /api/connectors/lark/register/{sessionId} stops polling and forgets the session.
+func (s *Server) handleCancelLarkRegistration(w http.ResponseWriter, r *http.Request) {
+	if !s.larkRegistrarFor().Cancel(chi.URLParam(r, "sessionId"), s.callerWorkspaceID(r), s.callerUserID(r)) {
+		writeError(w, http.StatusNotFound, "not_found", "setup session not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegistrationView) protocol.LarkRegistrationSession {
+	out := protocol.LarkRegistrationSession{
+		SessionID:       v.ID,
+		Status:          v.Status,
+		Reason:          v.Reason,
+		Message:         v.Message,
+		Region:          v.Region,
+		BotID:           v.BotID,
+		QRURL:           v.QRURL,
+		ExpiresAt:       v.ExpiresAt.UTC().Format(time.RFC3339),
+		Interval:        int((v.Interval + time.Second - 1) / time.Second),
+		AppID:           v.AppID,
+		BotName:         v.BotName,
+		InstallerOpenID: v.InstallerOpenID,
+	}
+	if v.AppID != "" {
+		out.ConsoleURL = connectors.LarkConsoleURL(v.Region, v.AppID)
+	}
+	if v.ConnectorID != "" {
+		if c, err := s.db.GetConnector(ctx, v.ConnectorID); err == nil && c.WorkspaceID == v.WorkspaceID {
+			masked := c.Masked()
+			out.Connector = &masked
+		}
+	}
+	return out
+}
+
+// saveRegisteredLarkConnector stores the bot Feishu just created as a lark connector, the same way
+// POST /api/connectors does. Allowed users default to the person who scanned, so only they are
+// heard until more are added. Scanning again for an app that already has a connector in this
+// workspace refreshes that connector (Feishu rotates the secret) instead of adding a second one.
+func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
+	if err := s.validateBot(ctx, botID); err != nil {
+		return "", err
+	}
+	existing, err := s.db.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range existing {
+		if c.Kind != protocol.ConnectorKindLark || c.Lark == nil || c.Lark.AppID != res.AppID {
+			continue
+		}
+		users := append([]string{}, c.Lark.AllowedUsers...)
+		if res.InstallerOpenID != "" {
+			users = append(users, res.InstallerOpenID)
+		}
+		c.BotID = botID
+		c.Enabled = true
+		c.Lark.AppSecret = res.AppSecret
+		c.Lark.Domain = res.Region
+		c.Lark.AllowedUsers = trimList(users)
+		c.Lark.InstallerOpenID = firstNonBlank(res.InstallerOpenID, c.Lark.InstallerOpenID)
+		c.Lark.BotName = firstNonBlank(res.BotName, c.Lark.BotName)
+		c.Lark.CreatedVia = "qr"
+		updated, err := s.db.UpdateConnector(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		s.reloadConnector(updated.ID)
+		return updated.ID, nil
+	}
+
+	allowed := []string{}
+	if res.InstallerOpenID != "" {
+		allowed = append(allowed, res.InstallerOpenID)
+	}
+	enabled := true
+	connName := firstNonBlank(name, res.BotName)
+	in := connectorInput{Kind: protocol.ConnectorKindLark, Name: &connName, BotID: &botID, Enabled: &enabled}
+	in.Lark = &struct {
+		AppID        *string   `json:"appId"`
+		AppSecret    *string   `json:"appSecret"`
+		Domain       *string   `json:"domain"`
+		AllowedUsers *[]string `json:"allowedUsers"`
+	}{AppID: &res.AppID, AppSecret: &res.AppSecret, Domain: &res.Region, AllowedUsers: &allowed}
+	c := protocol.Connector{Kind: protocol.ConnectorKindLark, WorkspaceID: workspaceID, Enabled: true}
+	if err := applyConnectorInput(&c, in); err != nil {
+		return "", err
+	}
+	c.Lark.InstallerOpenID = res.InstallerOpenID
+	c.Lark.BotName = res.BotName
+	c.Lark.CreatedVia = "qr"
+	created, err := s.db.CreateConnector(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	s.reloadConnector(created.ID)
+	return created.ID, nil
+}
+
+func firstNonBlank(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
+}
