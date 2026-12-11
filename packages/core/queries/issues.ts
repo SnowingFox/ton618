@@ -22,6 +22,8 @@ import type {
   Issue,
   IssueComment,
   IssueDetail,
+  IssueEvent,
+  IssueEventsFilter,
   IssueLink,
   ListIssuesParams,
   UpdateIssueInput,
@@ -79,6 +81,23 @@ export function useIssue(
     ...options,
     queryKey: queryKeys.issues.detail(idOrCode ?? ""),
     queryFn: ({ signal }) => api.getIssue(idOrCode!, signal),
+    enabled: combineEnabled(Boolean(idOrCode), options?.enabled),
+  });
+}
+
+export function useIssueEvents(
+  idOrCode: string | null | undefined,
+  filter: IssueEventsFilter = "all",
+  options?: QueryOptionOverrides<
+    IssueEvent[],
+    ReturnType<typeof queryKeys.issues.events>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.issues.events(idOrCode ?? "", filter),
+    queryFn: ({ signal }) => api.listIssueEvents(idOrCode!, filter, signal),
     enabled: combineEnabled(Boolean(idOrCode), options?.enabled),
   });
 }

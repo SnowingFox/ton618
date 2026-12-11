@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
   Check,
@@ -60,6 +60,7 @@ import {
   usePresence,
   toast,
 } from "@ton618/ui";
+import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { needsAttention } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
@@ -81,6 +82,7 @@ import {
   getWorkspacePanelStore,
   type PendingNeedsYou,
 } from "../workspace-panel";
+import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
 import {
   ActivityPanel,
   ActivityPills,
@@ -211,9 +213,6 @@ function ThreadPageContent({
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const closeRightPanel = useShellStore((s) => s.closeRightPanel);
-  const workspacePanelOpenByKind = useShellStore((s) => s.workspacePanelOpenByKind);
-  const setWorkspacePanelOpen = useShellStore((s) => s.setWorkspacePanelOpen);
-  const toggleWorkspacePanel = useShellStore((s) => s.toggleWorkspacePanel);
 
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();
@@ -253,7 +252,6 @@ function ThreadPageContent({
     null,
   );
   const [filesInitialDirNonce, setFilesInitialDirNonce] = React.useState(0);
-  const [narrowPanelOpen, setNarrowPanelOpen] = React.useState(false);
   const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
 
   const workspace = useThreadWorkspaceStore((s) =>
@@ -333,57 +331,28 @@ function ThreadPageContent({
 
   const thread = detail?.thread;
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
-  const panelKind: "bot" | "thread" = isBot ? "bot" : "thread";
   const panelDefaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
     [isBot, thread?.projectId],
   );
-  const storedPanelOpen = workspacePanelOpenByKind[panelKind];
 
-  // Reset narrow overlay/fullscreen sheet when changing threads or growing to docked width
-  React.useEffect(() => {
-    setNarrowPanelOpen(false);
-  }, [threadId]);
-  React.useEffect(() => {
-    if (threadLayout.mode === "docked") setNarrowPanelOpen(false);
-  }, [threadLayout.mode]);
-  // Mirror external keyboard toggle (`⌘⇧B`) when viewport is in narrow overlay/fullscreen mode
-  const prevStoredPanelOpenRef = React.useRef(storedPanelOpen);
-  React.useEffect(() => {
-    if (prevStoredPanelOpenRef.current !== storedPanelOpen) {
-      prevStoredPanelOpenRef.current = storedPanelOpen;
-      if (threadLayout.mode !== "docked") {
-        setNarrowPanelOpen((prev) => !prev);
-      }
-    }
-  }, [storedPanelOpen, threadLayout.mode]);
-
-  const effectiveWorkspacePanelOpen =
-    threadLayout.mode === "docked" ? storedPanelOpen : narrowPanelOpen;
-
-  const openWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      setWorkspacePanelOpen(panelKind, true);
-    } else {
-      setNarrowPanelOpen(true);
-    }
-  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
-
-  const closeWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      setWorkspacePanelOpen(panelKind, false);
-    } else {
-      setNarrowPanelOpen(false);
-    }
-  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
-
-  const handleToggleWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      toggleWorkspacePanel(panelKind);
-    } else {
-      setNarrowPanelOpen((v) => !v);
-    }
-  }, [threadLayout.mode, toggleWorkspacePanel, panelKind]);
+  // Bots remember the panel per bot; ordinary threads share one flag (⌘⇧B mirrors both).
+  const workspacePanelOpen = useWorkspacePanelOpenState({
+    isBot,
+    threadId,
+    layoutMode: threadLayout.mode,
+  });
+  const effectiveWorkspacePanelOpen = workspacePanelOpen.open;
+  const setWorkspacePanelOpenState = workspacePanelOpen.setOpen;
+  const openWorkspacePanel = React.useCallback(
+    () => setWorkspacePanelOpenState(true),
+    [setWorkspacePanelOpenState],
+  );
+  const closeWorkspacePanel = React.useCallback(
+    () => setWorkspacePanelOpenState(false),
+    [setWorkspacePanelOpenState],
+  );
+  const handleToggleWorkspacePanel = workspacePanelOpen.toggle;
 
   const targets = targetsQuery.data ?? [];
   const target = React.useMemo(
@@ -1583,11 +1552,28 @@ function ThreadPageContent({
   const handleSelectIssue = React.useCallback(
     (issue: Issue) => {
       if (!threadId) return;
-      getWorkspacePanelStore().openIssue(threadId, issue.id, panelDefaults);
+      getWorkspacePanelStore().openIssueTab(threadId, issue.id, panelDefaults);
       openWorkspacePanel();
     },
     [threadId, panelDefaults, openWorkspacePanel],
   );
+
+  // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const issueParam = searchParams.get("issue");
+  React.useEffect(() => {
+    if (!threadId || !issueParam) return;
+    getWorkspacePanelStore().openIssueTab(threadId, issueParam, panelDefaults);
+    openWorkspacePanel();
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("issue");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
 
   const handleOpenFile = React.useCallback(
     (rawPath: string, opts?: { isDir?: boolean }) => {
@@ -1930,13 +1916,41 @@ function ThreadPageContent({
                     : "hover:bg-secondary",
                 )}
               >
-                <span
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    statusMeta.dotClass,
-                    statusMeta.pulse && "animate-pulse",
-                  )}
-                />
+                {isBot ? (
+                  // Bot: 18px avatar with the status dot as a bottom-right badge. The
+                  // slot is fixed so loading → loaded never shifts the title.
+                  <span
+                    data-slot="bot-header-avatar"
+                    className="relative grid size-[18px] shrink-0 place-items-center"
+                  >
+                    {thread || !isLoading ? (
+                      <CaptainAvatar
+                        avatar={thread?.captainAvatar}
+                        name={thread?.title || "Bot"}
+                        seed={thread?.id ?? threadId}
+                        size={18}
+                      />
+                    ) : (
+                      <Skeleton className="size-[18px] rounded-[4px]" />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute -right-[3px] -bottom-[3px] size-[7px] rounded-full ring-[1.5px] ring-panel",
+                        statusMeta.dotClass,
+                        statusMeta.pulse && "animate-pulse",
+                      )}
+                    />
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      statusMeta.dotClass,
+                      statusMeta.pulse && "animate-pulse",
+                    )}
+                  />
+                )}
                 {thread?.visibility === "private" && (
                   <Lock
                     aria-label="Private thread (only visible to you)"

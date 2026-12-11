@@ -40,6 +40,53 @@ export function clampWorkspacePanelWidth(width: number): number {
 
 export type WorkspacePanelKind = "bot" | "thread";
 
+/** Most bots whose workspace panel open state is remembered (oldest dropped first). */
+export const BOT_WORKSPACE_PANEL_MAX_ENTRIES = 200;
+
+/** A bot's panel is open unless the user closed it on that bot. */
+export function resolveBotWorkspacePanelOpen(
+  map: Readonly<Record<string, boolean>> | undefined,
+  botId: string | null | undefined,
+): boolean {
+  if (!botId || !map) return true;
+  const value = map[botId];
+  return typeof value === "boolean" ? value : true;
+}
+
+function capBotWorkspacePanelOpen(
+  map: Record<string, boolean>,
+): Record<string, boolean> {
+  const keys = Object.keys(map);
+  if (keys.length <= BOT_WORKSPACE_PANEL_MAX_ENTRIES) return map;
+  const out: Record<string, boolean> = {};
+  for (const key of keys.slice(keys.length - BOT_WORKSPACE_PANEL_MAX_ENTRIES)) {
+    out[key] = map[key]!;
+  }
+  return out;
+}
+
+/** Keeps only boolean entries with non-empty keys, capped to the newest 200. */
+export function sanitizeBotWorkspacePanelOpen(
+  value: unknown,
+): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [key, open] of Object.entries(value as Record<string, unknown>)) {
+    if (key && typeof open === "boolean") out[key] = open;
+  }
+  return capBotWorkspacePanelOpen(out);
+}
+
+/** Writes `botId` as the newest entry, then drops the oldest beyond the cap. */
+function writeBotWorkspacePanelOpen(
+  map: Readonly<Record<string, boolean>>,
+  botId: string,
+  open: boolean,
+): Record<string, boolean> {
+  const { [botId]: _previous, ...rest } = map;
+  return capBotWorkspacePanelOpen({ ...rest, [botId]: open });
+}
+
 export interface WorkspacePanelOpenByKind {
   bot: boolean;
   thread: boolean;
@@ -62,6 +109,8 @@ export interface ShellState {
   diffDrawerOpen: boolean;
   diffDrawerWidth: number;
   workspacePanelOpenByKind: WorkspacePanelOpenByKind;
+  /** Per-bot workspace panel open state (absent = open). */
+  workspacePanelOpenByBot: Record<string, boolean>;
   workspacePanelWidth: number;
   commandMenuOpen: boolean;
   welcomeDismissed: boolean;
@@ -78,6 +127,8 @@ export interface ShellActions {
   setDiffDrawerWidth: (width: number) => void;
   setWorkspacePanelOpen: (kind: WorkspacePanelKind, open: boolean) => void;
   toggleWorkspacePanel: (kind: WorkspacePanelKind) => void;
+  setBotWorkspacePanelOpen: (botId: string, open: boolean) => void;
+  toggleBotWorkspacePanel: (botId: string) => void;
   setWorkspacePanelWidth: (width: number) => void;
   setCommandMenuOpen: (open: boolean) => void;
   toggleCommandMenu: () => void;
@@ -94,6 +145,7 @@ export const DEFAULT_SHELL_STATE: ShellState = {
   diffDrawerOpen: false,
   diffDrawerWidth: DIFF_DRAWER_WIDTH_DEFAULT,
   workspacePanelOpenByKind: { bot: true, thread: false },
+  workspacePanelOpenByBot: {},
   workspacePanelWidth: WORKSPACE_PANEL_WIDTH_DEFAULT,
   commandMenuOpen: false,
   welcomeDismissed: false,
@@ -140,6 +192,28 @@ export const useShellStore = create<ShellStore>()(
           },
         })),
 
+      setBotWorkspacePanelOpen: (botId, open) => {
+        if (!botId) return;
+        set((state) => ({
+          workspacePanelOpenByBot: writeBotWorkspacePanelOpen(
+            state.workspacePanelOpenByBot,
+            botId,
+            open,
+          ),
+        }));
+      },
+
+      toggleBotWorkspacePanel: (botId) => {
+        if (!botId) return;
+        set((state) => ({
+          workspacePanelOpenByBot: writeBotWorkspacePanelOpen(
+            state.workspacePanelOpenByBot,
+            botId,
+            !resolveBotWorkspacePanelOpen(state.workspacePanelOpenByBot, botId),
+          ),
+        }));
+      },
+
       setWorkspacePanelWidth: (width) =>
         set({ workspacePanelWidth: clampWorkspacePanelWidth(width) }),
 
@@ -156,6 +230,7 @@ export const useShellStore = create<ShellStore>()(
           workspacePanelOpenByKind: {
             ...DEFAULT_SHELL_STATE.workspacePanelOpenByKind,
           },
+          workspacePanelOpenByBot: {},
         }),
     }),
     {
@@ -166,6 +241,7 @@ export const useShellStore = create<ShellStore>()(
         sidebarWidth: state.sidebarWidth,
         diffDrawerWidth: state.diffDrawerWidth,
         workspacePanelOpenByKind: state.workspacePanelOpenByKind,
+        workspacePanelOpenByBot: state.workspacePanelOpenByBot,
         workspacePanelWidth: state.workspacePanelWidth,
         welcomeDismissed: state.welcomeDismissed,
       }),
@@ -186,6 +262,9 @@ export const useShellStore = create<ShellStore>()(
             typeof p.workspacePanelWidth === "number"
               ? clampWorkspacePanelWidth(p.workspacePanelWidth)
               : current.workspacePanelWidth,
+          workspacePanelOpenByBot: sanitizeBotWorkspacePanelOpen(
+            p.workspacePanelOpenByBot,
+          ),
           workspacePanelOpenByKind: {
             ...current.workspacePanelOpenByKind,
             ...(p.workspacePanelOpenByKind &&

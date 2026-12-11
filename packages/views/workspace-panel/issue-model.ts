@@ -1,0 +1,580 @@
+import type {
+  Issue,
+  IssueComment,
+  IssueEvent,
+  IssueEventsFilter,
+  IssueLink,
+  IssuePriority,
+  IssueStatus,
+  Thread,
+  ThreadStatus,
+} from "@ton618/core";
+
+/* -------------------------------------------------------------------------- */
+/* Status & priority                                                          */
+/* -------------------------------------------------------------------------- */
+
+/** Group order in the Issues tab and the bot Overview. */
+export const ISSUE_STATUS_ORDER: readonly IssueStatus[] = [
+  "needs_you",
+  "in_progress",
+  "todo",
+  "in_review",
+  "done",
+  "cancelled",
+];
+
+/** Order inside the status picker (workflow order). */
+export const ISSUE_STATUS_PICKER_ORDER: readonly IssueStatus[] = [
+  "todo",
+  "in_progress",
+  "in_review",
+  "needs_you",
+  "done",
+  "cancelled",
+];
+
+export const ISSUE_STATUS_LABEL: Record<IssueStatus, string> = {
+  needs_you: "Needs you",
+  todo: "Todo",
+  in_progress: "In progress",
+  in_review: "In review",
+  done: "Done",
+  cancelled: "Canceled",
+};
+
+export const ISSUE_PRIORITY_ORDER: readonly IssuePriority[] = [
+  "urgent",
+  "high",
+  "normal",
+  "low",
+];
+
+export const ISSUE_PRIORITY_LABEL: Record<IssuePriority, string> = {
+  urgent: "Urgent",
+  high: "High",
+  normal: "Normal",
+  low: "Low",
+};
+
+export function normalizeIssueStatus(status: string | undefined | null): IssueStatus {
+  switch (status) {
+    case "needs_you":
+    case "todo":
+    case "in_progress":
+    case "in_review":
+    case "done":
+    case "cancelled":
+      return status;
+    case "canceled":
+      return "cancelled";
+    default:
+      return "todo";
+  }
+}
+
+/** Legacy "none"/"medium" (and anything unknown) read as "normal". */
+export function normalizeIssuePriority(priority: string | undefined | null): IssuePriority {
+  switch (priority) {
+    case "urgent":
+    case "high":
+    case "low":
+      return priority;
+    default:
+      return "normal";
+  }
+}
+
+/** Filled bars (of 4) for the ascending priority glyph. */
+export function priorityBarCount(priority: string | undefined | null): number {
+  switch (normalizeIssuePriority(priority)) {
+    case "urgent":
+      return 4;
+    case "high":
+      return 3;
+    case "low":
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+export function isIssueClosed(issue: Pick<Issue, "status">): boolean {
+  return issue.status === "done" || issue.status === "cancelled";
+}
+
+/** Needs the owner: explicit needs_you status or the server-derived flag (open issues only). */
+export function issueNeedsYou(issue: Pick<Issue, "status" | "needsYou">): boolean {
+  if (isIssueClosed(issue)) return false;
+  return issue.status === "needs_you" || issue.needsYou === true;
+}
+
+/** Status group an issue is listed under: a derived needs-you lifts it into "Needs you". */
+export function issueGroupStatus(issue: Pick<Issue, "status" | "needsYou">): IssueStatus {
+  if (issueNeedsYou(issue)) return "needs_you";
+  return normalizeIssueStatus(issue.status);
+}
+
+/** Canceled starts collapsed; every other group starts open. */
+export function isStatusCollapsedByDefault(status: IssueStatus): boolean {
+  return status === "cancelled";
+}
+
+export interface IssueGroup {
+  status: IssueStatus;
+  issues: Issue[];
+}
+
+/**
+ * Bucket issues into status groups in `ISSUE_STATUS_ORDER`, keeping the input order
+ * inside each group (stable: rows never jump because another issue changed).
+ */
+export function groupIssues(
+  issues: readonly Issue[],
+  opts: { includeEmpty?: boolean } = {},
+): IssueGroup[] {
+  const buckets = new Map<IssueStatus, Issue[]>();
+  for (const st of ISSUE_STATUS_ORDER) buckets.set(st, []);
+  for (const issue of issues) {
+    buckets.get(issueGroupStatus(issue))?.push(issue);
+  }
+  const groups: IssueGroup[] = [];
+  for (const st of ISSUE_STATUS_ORDER) {
+    const list = buckets.get(st) ?? [];
+    if (list.length > 0 || opts.includeEmpty) groups.push({ status: st, issues: list });
+  }
+  return groups;
+}
+
+/** Split a flat list into roots (no parent in the list) and children keyed by parent id. */
+export function splitIssueTree(issues: readonly Issue[]): {
+  roots: Issue[];
+  childrenByParent: Map<string, Issue[]>;
+} {
+  const ids = new Set(issues.map((i) => i.id));
+  const roots: Issue[] = [];
+  const childrenByParent = new Map<string, Issue[]>();
+  for (const issue of issues) {
+    if (issue.parentIssueId && ids.has(issue.parentIssueId)) {
+      const list = childrenByParent.get(issue.parentIssueId) ?? [];
+      list.push(issue);
+      childrenByParent.set(issue.parentIssueId, list);
+    } else {
+      roots.push(issue);
+    }
+  }
+  return { roots, childrenByParent };
+}
+
+/** Sub-issue progress, preferring server counts and falling back to loaded children. */
+export function subIssueProgress(
+  issue: Pick<Issue, "subIssueCount" | "subIssueDoneCount">,
+  children: readonly Issue[] = [],
+): { done: number; total: number } {
+  const total = Math.max(issue.subIssueCount ?? 0, children.length);
+  const done =
+    children.length > 0 && children.length >= (issue.subIssueCount ?? 0)
+      ? children.filter((c) => c.status === "done").length
+      : (issue.subIssueDoneCount ?? 0);
+  return { done: Math.min(done, total), total };
+}
+
+export function issuePrCount(issue: Pick<Issue, "prCount" | "links">): number {
+  if (typeof issue.prCount === "number") return issue.prCount;
+  return (issue.links ?? []).filter((l) => l.kind === "pr").length;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Ownership                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export type CrewLookup = ReadonlyMap<string, Pick<Thread, "id" | "code" | "title">>;
+
+export type IssueOwnerLine =
+  | {
+      kind: "crew";
+      threadId: string;
+      threadCode?: string;
+      threadTitle: string;
+    }
+  | { kind: "bot"; botId?: string; botName: string };
+
+function threadLinkFor(issue: Pick<Issue, "links">, threadId: string): IssueLink | undefined {
+  return (issue.links ?? []).find((l) => l.kind === "thread" && l.threadId === threadId);
+}
+
+/** Issue is assigned to the bot itself: owned by it and unassigned or assigned to the bot thread. */
+export function isIssueAssignedToBot(
+  issue: Pick<Issue, "captainId" | "assignedThreadId">,
+  botId: string,
+): boolean {
+  if (!botId || issue.captainId !== botId) return false;
+  return !issue.assignedThreadId || issue.assignedThreadId === botId;
+}
+
+/** True when the issue is assigned to a crew thread (not the owning bot). */
+export function isIssueAssignedToCrew(
+  issue: Pick<Issue, "captainId" | "assignedThreadId">,
+): boolean {
+  return Boolean(issue.assignedThreadId && issue.assignedThreadId !== issue.captainId);
+}
+
+/**
+ * Second line of an issue row: "with <thread>" when a crew thread works on it,
+ * otherwise "with <bot>" (the bot itself owns it or nobody is assigned yet).
+ */
+export function issueOwnerLine(
+  issue: Pick<Issue, "captainId" | "assignedThreadId" | "links">,
+  ctx: { botId?: string; botName: string; crew?: CrewLookup },
+): IssueOwnerLine {
+  const assigned = issue.assignedThreadId;
+  const ownerBotId = issue.captainId ?? ctx.botId;
+  if (assigned && assigned !== ownerBotId && assigned !== ctx.botId) {
+    const member = ctx.crew?.get(assigned);
+    const link = threadLinkFor(issue, assigned);
+    return {
+      kind: "crew",
+      threadId: assigned,
+      threadCode: member?.code ?? link?.threadCode,
+      threadTitle: member?.title || link?.threadTitle || "Crew thread",
+    };
+  }
+  return { kind: "bot", botId: ownerBotId, botName: ctx.botName };
+}
+
+/** Initials for a thread chip: the code prefix ("TH-12" → "TH") or the title's first letters. */
+export function threadInitials(code: string | undefined, title?: string): string {
+  const prefix = code?.match(/^[A-Za-z]+/)?.[0];
+  if (prefix) return prefix.slice(0, 2).toUpperCase();
+  const words = (title ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
+  return (words[0]?.slice(0, 2) || "TH").toUpperCase();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bot overview                                                               */
+/* -------------------------------------------------------------------------- */
+
+const AWAITING_STATUSES: ReadonlySet<ThreadStatus> = new Set([
+  "awaiting_approval",
+  "awaiting_question",
+  "awaiting_plan",
+]);
+
+export function isThreadAwaitingOwner(status: ThreadStatus): boolean {
+  return AWAITING_STATUSES.has(status);
+}
+
+export interface BotOverviewSections {
+  needsYouIssues: Issue[];
+  /** Crew threads waiting on the owner that no issue tracks. */
+  needsYouThreads: Thread[];
+  inProgress: Issue[];
+}
+
+export function botOverviewSections(
+  issues: readonly Issue[],
+  crew: readonly Thread[],
+): BotOverviewSections {
+  const needsYouIssues = issues.filter(issueNeedsYou);
+  const needsYouIds = new Set(needsYouIssues.map((i) => i.id));
+  const trackedThreads = new Set<string>();
+  for (const issue of issues) {
+    if (isIssueClosed(issue)) continue;
+    if (issue.assignedThreadId) trackedThreads.add(issue.assignedThreadId);
+    for (const link of issue.links ?? []) {
+      if (link.kind === "thread" && link.threadId) trackedThreads.add(link.threadId);
+    }
+  }
+  const needsYouThreads = crew.filter(
+    (t) => isThreadAwaitingOwner(t.status) && !trackedThreads.has(t.id),
+  );
+  const inProgress = issues.filter(
+    (i) =>
+      !needsYouIds.has(i.id) && (i.status === "in_progress" || i.status === "in_review"),
+  );
+  return { needsYouIssues, needsYouThreads, inProgress };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Activity                                                                   */
+/* -------------------------------------------------------------------------- */
+
+export const ACTIVITY_GROUP_WINDOW_MS = 10 * 60 * 1000;
+
+export interface ActivityActor {
+  kind: string;
+  id?: string;
+  name?: string;
+}
+
+export type ActivityEntry =
+  | {
+      kind: "comment";
+      id: string;
+      actor: ActivityActor;
+      createdAt: string;
+      body: string;
+    }
+  | {
+      kind: "events";
+      id: string;
+      actor: ActivityActor;
+      /** Time of the newest event in the group. */
+      createdAt: string;
+      events: IssueEvent[];
+    };
+
+function timeMs(iso: string | undefined): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function sameActor(a: ActivityActor, b: ActivityActor): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.id || b.id) return a.id === b.id;
+  return (a.name ?? "") === (b.name ?? "");
+}
+
+function actorOfEvent(ev: IssueEvent): ActivityActor {
+  return { kind: ev.actorKind || "system", id: ev.actorId, name: ev.actorName };
+}
+
+function actorOfComment(c: IssueComment): ActivityActor {
+  return { kind: c.authorKind || "user", id: c.authorId, name: c.authorName };
+}
+
+export function isAgentActor(kind: string | undefined): boolean {
+  return kind === "thread" || kind === "bot";
+}
+
+/**
+ * Timeline entries, oldest first. Consecutive non-comment events by the same actor
+ * within 10 minutes of the group's first event collapse into one entry; comments
+ * always stand alone and break a group. Comments with no "commented" event (older
+ * data) are merged in by time. Without events, the issue's creation is synthesized.
+ */
+export function groupActivity(input: {
+  events?: readonly IssueEvent[] | null;
+  comments?: readonly IssueComment[] | null;
+  issue?: Pick<Issue, "id" | "createdAt"> | null;
+  filter?: IssueEventsFilter;
+  windowMs?: number;
+}): ActivityEntry[] {
+  const windowMs = input.windowMs ?? ACTIVITY_GROUP_WINDOW_MS;
+  const filter = input.filter ?? "all";
+  const comments = input.comments ?? [];
+  const commentsById = new Map(comments.map((c) => [c.id, c]));
+  const events = [...(input.events ?? [])];
+
+  if (events.length === 0 && input.issue) {
+    events.push({
+      id: `created:${input.issue.id}`,
+      issueId: input.issue.id,
+      kind: "created",
+      actorKind: "system",
+      createdAt: input.issue.createdAt,
+    });
+  }
+
+  type Item =
+    | { type: "event"; at: number; ev: IssueEvent }
+    | { type: "comment"; at: number; comment: IssueComment };
+  const items: Item[] = [];
+  const referenced = new Set<string>();
+  for (const ev of events) {
+    if (ev.kind === "commented") {
+      const comment = ev.commentId ? commentsById.get(ev.commentId) : undefined;
+      if (comment) {
+        referenced.add(comment.id);
+        items.push({ type: "comment", at: timeMs(ev.createdAt), comment });
+        continue;
+      }
+    }
+    items.push({ type: "event", at: timeMs(ev.createdAt), ev });
+  }
+  for (const comment of comments) {
+    if (referenced.has(comment.id)) continue;
+    items.push({ type: "comment", at: timeMs(comment.createdAt), comment });
+  }
+  // Stable sort keeps server order for equal timestamps.
+  items.sort((a, b) => a.at - b.at);
+
+  const entries: ActivityEntry[] = [];
+  let open: { entry: Extract<ActivityEntry, { kind: "events" }>; startAt: number } | null =
+    null;
+
+  for (const item of items) {
+    if (item.type === "comment") {
+      open = null;
+      const actor = actorOfComment(item.comment);
+      if (filter === "agents" && !isAgentActor(actor.kind)) continue;
+      entries.push({
+        kind: "comment",
+        id: `comment:${item.comment.id}`,
+        actor,
+        createdAt: item.comment.createdAt,
+        body: item.comment.body,
+      });
+      continue;
+    }
+    if (filter === "comments") continue;
+    const actor = actorOfEvent(item.ev);
+    if (filter === "agents" && !isAgentActor(actor.kind)) {
+      open = null;
+      continue;
+    }
+    if (open && sameActor(open.entry.actor, actor) && item.at - open.startAt <= windowMs) {
+      open.entry.events.push(item.ev);
+      open.entry.createdAt = item.ev.createdAt;
+      continue;
+    }
+    const entry: Extract<ActivityEntry, { kind: "events" }> = {
+      kind: "events",
+      id: `events:${item.ev.id}`,
+      actor,
+      createdAt: item.ev.createdAt,
+      events: [item.ev],
+    };
+    entries.push(entry);
+    open = { entry, startAt: item.at };
+  }
+  return entries;
+}
+
+function dataString(data: Record<string, unknown> | undefined, key: string): string {
+  const v = data?.[key];
+  if (typeof v === "string") return v;
+  if (typeof v === "number") return String(v);
+  return "";
+}
+
+function dataList(data: Record<string, unknown> | undefined, key: string): string[] {
+  const v = data?.[key];
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+function statusLabel(value: string | undefined): string {
+  if (!value) return "None";
+  return ISSUE_STATUS_LABEL[normalizeIssueStatus(value)] ?? value;
+}
+
+function priorityLabel(value: string | undefined): string {
+  return ISSUE_PRIORITY_LABEL[normalizeIssuePriority(value)];
+}
+
+/** "YYYY-MM-DD" (local calendar date) from a due value, or "". */
+export function dueDateValue(dueAt: string | undefined | null): string {
+  if (!dueAt) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dueAt);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Dec 14" (or "Dec 14, 2027" outside the current year) from a due value. */
+export function formatDueDate(
+  dueAt: string | undefined | null,
+  now: Date = new Date(),
+): string {
+  const value = dueDateValue(dueAt);
+  if (!value) return "";
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const label = `${MONTHS[m - 1] ?? ""} ${d}`;
+  return y === now.getFullYear() ? label : `${label}, ${y}`;
+}
+
+function threadRef(data: Record<string, unknown> | undefined, fallbackId?: string): string {
+  const code = dataString(data, "threadCode");
+  const title = dataString(data, "threadTitle");
+  if (code && title) return `${code} ${title}`;
+  return code || title || (fallbackId ? "a thread" : "");
+}
+
+function prRef(data: Record<string, unknown> | undefined): string {
+  const repo = dataString(data, "repo");
+  const num = dataString(data, "prNumber");
+  if (num) return repo ? `${repo}#${num}` : `#${num}`;
+  return dataString(data, "prUrl") || "a pull request";
+}
+
+/** One human line per event ("changed status from Todo to In progress"). */
+export function describeIssueEvent(ev: IssueEvent): string {
+  const data = ev.data;
+  switch (ev.kind) {
+    case "created":
+      return "created the issue";
+    case "status_changed":
+      return ev.from
+        ? `changed status from ${statusLabel(ev.from)} to ${statusLabel(ev.to)}`
+        : `set status to ${statusLabel(ev.to)}`;
+    case "priority_changed":
+      return ev.from
+        ? `changed priority from ${priorityLabel(ev.from)} to ${priorityLabel(ev.to)}`
+        : `set priority to ${priorityLabel(ev.to)}`;
+    case "assignee_changed": {
+      if (!ev.to) return "removed the assignee";
+      const who = threadRef(data, ev.to);
+      return who ? `assigned ${who}` : "changed the assignee";
+    }
+    case "title_changed":
+      return ev.to ? `renamed the issue to “${ev.to}”` : "changed the title";
+    case "description_edited":
+      return "edited the description";
+    case "due_changed":
+      return ev.to ? `set the due date to ${formatDueDate(ev.to)}` : "cleared the due date";
+    case "labels_changed": {
+      const added = dataList(data, "added");
+      const removed = dataList(data, "removed");
+      const parts: string[] = [];
+      if (added.length) parts.push(`added ${added.join(", ")}`);
+      if (removed.length) parts.push(`removed ${removed.join(", ")}`);
+      return parts.length ? `${parts.join(" and ")} label${added.length + removed.length === 1 ? "" : "s"}` : "updated the labels";
+    }
+    case "parent_set": {
+      const parent = ev.to || dataString(data, "parentCode");
+      return parent ? `set the parent to ${parent}` : "removed the parent";
+    }
+    case "sub_issue_added": {
+      const code = dataString(data, "subIssueCode") || ev.to;
+      return code ? `added sub-issue ${code}` : "added a sub-issue";
+    }
+    case "sub_issue_removed": {
+      const code = dataString(data, "subIssueCode") || ev.from;
+      return code ? `removed sub-issue ${code}` : "removed a sub-issue";
+    }
+    case "linked":
+      if (dataString(data, "prNumber") || dataString(data, "prUrl")) {
+        return `linked PR ${prRef(data)}`;
+      }
+      return `linked ${threadRef(data) || "a thread"}`;
+    case "unlinked":
+      if (dataString(data, "prNumber") || dataString(data, "prUrl")) {
+        return `unlinked PR ${prRef(data)}`;
+      }
+      return `unlinked ${threadRef(data) || "a thread"}`;
+    case "commented":
+      return "commented";
+    default:
+      return String(ev.kind).replace(/_/g, " ");
+  }
+}
+
+/** "TON-1 · Fix login" style label for a thread reference used in pickers. */
+export function threadOptionLabel(t: Pick<Thread, "code" | "title">): string {
+  return t.code ? `${t.code} ${t.title || "Untitled thread"}` : t.title || "Untitled thread";
+}
+
+/** Parse a GitHub PR URL into a link input; null when the text is not a PR URL. */
+export function parsePullRequestUrl(
+  text: string,
+): { repo: string; prNumber: number; prUrl: string } | null {
+  const m = /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/i.exec(text.trim());
+  if (!m) return null;
+  return {
+    repo: `${m[1]}/${m[2]}`,
+    prNumber: Number(m[3]),
+    prUrl: `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}`,
+  };
+}

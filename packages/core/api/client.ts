@@ -45,6 +45,8 @@ import type {
   Issue,
   IssueComment,
   IssueDetail,
+  IssueEvent,
+  IssueEventsFilter,
   IssueLink,
   ListIssuesParams,
   UpdateIssueInput,
@@ -2230,6 +2232,8 @@ export class Ton618ApiClient {
             parentIssueId: params.parentIssueId,
             rootOnly: params.rootOnly,
             threadId: params.threadId,
+            assignee: params.assignee,
+            mentions: params.mentions,
             q: params.q,
             limit: params.limit,
           }
@@ -2237,6 +2241,21 @@ export class Ton618ApiClient {
       signal,
     });
     return asArray<Issue>(data);
+  }
+
+  async listIssueEvents(
+    idOrCode: string,
+    filter?: IssueEventsFilter,
+    signal?: AbortSignal,
+  ): Promise<IssueEvent[]> {
+    const data = await this.request<unknown>(
+      `/api/issues/${enc(idOrCode)}/events`,
+      {
+        query: filter && filter !== "all" ? { filter } : undefined,
+        signal,
+      },
+    );
+    return asArray<IssueEvent>(data);
   }
 
   getIssue(idOrCode: string, signal?: AbortSignal): Promise<IssueDetail> {

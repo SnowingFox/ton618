@@ -147,7 +147,7 @@ func (c *Controller) DeleteThreadSandbox(ctx context.Context, threadID string) s
 }
 
 // EnsureThreadSandboxes gives every thread still running on another thread's machine (left
-// over from shared machines, migration 022) its own sleeping sandbox of the same size,
+// over from shared machines, migration 023) its own sleeping sandbox of the same size,
 // provider and project, and moves the thread onto it. It runs once at server start and
 // reports how many threads moved.
 func (c *Controller) EnsureThreadSandboxes(ctx context.Context) (int, error) {

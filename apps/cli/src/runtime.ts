@@ -301,10 +301,15 @@ export const createTonCommandRuntime = (
           }) as typeof globalThis.fetch
         : globalThis.fetch.bind(globalThis);
 
+      // Inside an agent turn, tell the server which thread is acting so issue activity is
+      // attributed to the bot or crew thread instead of the local owner. The server only
+      // trusts it for local-owner callers and only when the thread exists.
+      const actingThreadId = env.TON618_THREAD_ID?.trim();
       return new Ton618ApiClient({
         baseUrl,
         fetch: fetchImpl,
         getAuthToken: token ? () => token : undefined,
+        headers: actingThreadId ? { 'X-Ton618-Acting-Thread': actingThreadId } : undefined,
       });
     });
 

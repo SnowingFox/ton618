@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,8 +32,8 @@ type prCacheEntry struct {
 }
 
 var (
-	ghPRURLRe        = regexp.MustCompile(`(?i)^https?://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)`)
-	ghRemoteHTTPSRe  = regexp.MustCompile(`(?i)github\.com[:/]([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+	ghPRURLRe       = regexp.MustCompile(`(?i)^https?://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)`)
+	ghRemoteHTTPSRe = regexp.MustCompile(`(?i)github\.com[:/]([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
 )
 
 // parseGitHubRepoFromURL extracts "owner/repo" and "repo" from a GitHub PR or git remote URL.
@@ -533,8 +534,87 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleGetBotPRs aggregates deduplicated GitHub PRs across a bot's project and crew repositories,
-// enriching each PR with the IDs of crew threads working on its head branch.
+// botPRLinkKeys returns the match keys of a PR link: its normalized URL and, when known, the
+// lowercased owner/repo#number.
+func botPRLinkKeys(link db.BotLinkedPR) []string {
+	keys := make([]string, 0, 3)
+	if u := normalizePRURLKey(link.PRURL); u != "" {
+		keys = append(keys, u)
+	}
+	if repo := strings.TrimSpace(link.Repo); strings.Contains(repo, "/") && link.PRNumber > 0 {
+		keys = append(keys, prRepoNumberKey(repo, link.PRNumber))
+	}
+	if m := ghPRURLRe.FindStringSubmatch(strings.TrimSpace(link.PRURL)); len(m) >= 4 {
+		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
+			keys = append(keys, prRepoNumberKey(m[1]+"/"+m[2], n))
+		}
+	}
+	return keys
+}
+
+func normalizePRURLKey(u string) string {
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/"))
+}
+
+func prRepoNumberKey(fullRepo string, number int) string {
+	return strings.ToLower(strings.TrimSpace(fullRepo)) + "#" + strconv.Itoa(number)
+}
+
+// scopeBotPRs keeps the pull requests that belong to a bot: those whose head branch is a crew
+// thread's branch (threadsByBranch, default branches never match) and those linked to one of
+// the bot's issues (matched by URL or owner/repo#number). Kept PRs get MatchedThreadIDs and
+// MatchedIssueCodes filled; input order is preserved and the input slice is not modified.
+func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByBranch map[string][]string, linked []db.BotLinkedPR) []protocol.PullRequestInfo {
+	issuesByKey := make(map[string][]string)
+	for _, link := range linked {
+		code := strings.TrimSpace(link.IssueCode)
+		if code == "" {
+			continue
+		}
+		for _, k := range botPRLinkKeys(link) {
+			if !slices.Contains(issuesByKey[k], code) {
+				issuesByKey[k] = append(issuesByKey[k], code)
+			}
+		}
+	}
+
+	out := make([]protocol.PullRequestInfo, 0, len(prs))
+	for _, pr := range prs {
+		var threadIDs []string
+		if head := strings.TrimSpace(pr.HeadBranch); !isDefaultBranchName(head) {
+			threadIDs = threadsByBranch[head]
+		}
+		var codes []string
+		keys := []string{normalizePRURLKey(pr.URL)}
+		if strings.TrimSpace(pr.FullRepo) != "" && pr.Number > 0 {
+			keys = append(keys, prRepoNumberKey(pr.FullRepo, pr.Number))
+		}
+		for _, k := range keys {
+			if k == "" {
+				continue
+			}
+			for _, code := range issuesByKey[k] {
+				if !slices.Contains(codes, code) {
+					codes = append(codes, code)
+				}
+			}
+		}
+		if len(threadIDs) == 0 && len(codes) == 0 {
+			continue
+		}
+		pr.MatchedThreadIDs = nil
+		if len(threadIDs) > 0 {
+			pr.MatchedThreadIDs = append([]string(nil), threadIDs...)
+		}
+		pr.MatchedIssueCodes = codes
+		out = append(out, pr)
+	}
+	return out
+}
+
+// handleGetBotPRs aggregates deduplicated GitHub PRs across a bot's project and crew repositories
+// and keeps only the bot's own: PRs from a crew thread's branch (archived crew included) and PRs
+// linked to the bot's issues (see scopeBotPRs). Stacks are recomputed over the kept PRs.
 func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
@@ -555,11 +635,16 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{
 		WorkspaceID:     wsID,
 		CaptainID:       bot.ID,
-		IncludeArchived: false,
-		Limit:           200,
+		IncludeArchived: true,
+		Limit:           500,
 	})
 	if err != nil {
 		handleDBError(w, err, "list crew failed")
+		return
+	}
+	linked, err := s.db.ListBotLinkedPRs(ctx, wsID, bot.ID)
+	if err != nil {
+		handleDBError(w, err, "list bot linked prs failed")
 		return
 	}
 
@@ -606,9 +691,20 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		addRoot(proj.TargetID, proj.Cwd)
 	}
 
-	// Collect crew repos and map active crew branches -> thread IDs.
+	// Collect crew repos and map crew branches (archived crew too) -> thread IDs. Archived crew
+	// only contribute their project's repo: their worktrees are usually gone.
 	threadsByBranch := make(map[string][]string)
 	for _, th := range crew {
+		branch := strings.TrimSpace(th.Branch)
+		if !isDefaultBranchName(branch) {
+			threadsByBranch[branch] = append(threadsByBranch[branch], th.ID)
+		}
+		if th.Archived {
+			if proj, ok := getProject(th.ProjectID); ok {
+				addRoot(proj.TargetID, proj.Cwd)
+			}
+			continue
+		}
 		effCwd := strings.TrimSpace(th.WorktreePath)
 		if effCwd == "" {
 			effCwd = strings.TrimSpace(th.Cwd)
@@ -619,11 +715,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		addRoot(th.TargetID, effCwd)
-
-		branch := strings.TrimSpace(th.Branch)
-		if !isDefaultBranchName(branch) {
-			threadsByBranch[branch] = append(threadsByBranch[branch], th.ID)
-		}
 	}
 
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
@@ -641,13 +732,11 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			seenPRs[prKey] = true
-			if matched := threadsByBranch[strings.TrimSpace(pr.HeadBranch)]; len(matched) > 0 {
-				pr.MatchedThreadIDs = append([]string(nil), matched...)
-			}
 			combined = append(combined, pr)
 		}
 	}
 
+	combined = scopeBotPRs(combined, threadsByBranch, linked)
 	sort.SliceStable(combined, func(i, j int) bool {
 		ri, rj := prStateRank(combined[i].State), prStateRank(combined[j].State)
 		if ri != rj {
@@ -655,6 +744,9 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		return combined[i].Number > combined[j].Number
 	})
+	// Stack annotations came from each repo's full PR list; recompute them over the kept PRs
+	// so no stack points at a PR that was scoped out.
+	computePRStacks(combined)
 
 	writeJSON(w, http.StatusOK, protocol.BotPullRequestsResponse{
 		BotID:        bot.ID,

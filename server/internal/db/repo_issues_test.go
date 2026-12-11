@@ -101,6 +101,8 @@ func TestIssueStatusAndPriorityNormalization(t *testing.T) {
 		{"done", protocol.IssueStatusDone, true},
 		{"cancelled", protocol.IssueStatusCancelled, true},
 		{"canceled", protocol.IssueStatusCancelled, true},
+		{"needs_you", protocol.IssueStatusNeedsYou, true},
+		{"Needs You", protocol.IssueStatusNeedsYou, true},
 		{"open", protocol.IssueStatus("open"), false},
 		{"bogus", protocol.IssueStatus("bogus"), false},
 	}
@@ -122,11 +124,12 @@ func TestIssueStatusAndPriorityNormalization(t *testing.T) {
 		want  protocol.IssuePriority
 		valid bool
 	}{
-		{"", protocol.IssuePriorityNone, true},
-		{"none", protocol.IssuePriorityNone, true},
+		{"", protocol.IssuePriorityNormal, true},
+		{"none", protocol.IssuePriorityNormal, true},
+		{"normal", protocol.IssuePriorityNormal, true},
 		{"LOW", protocol.IssuePriorityLow, true},
-		{"medium", protocol.IssuePriorityMedium, true},
-		{"med", protocol.IssuePriorityMedium, true},
+		{"medium", protocol.IssuePriorityNormal, true},
+		{"med", protocol.IssuePriorityNormal, true},
 		{"high", protocol.IssuePriorityHigh, true},
 		{" Urgent ", protocol.IssuePriorityUrgent, true},
 		{"p0", protocol.IssuePriority("p0"), false},
@@ -365,5 +368,387 @@ func TestIssuesRepositoryPostgresIntegration(t *testing.T) {
 	}
 	if gh2.ID != gh1.ID || gh2.Code != gh1.Code || gh2.Title != "Upstream bug (updated)" || gh2.Status != protocol.IssueStatusDone {
 		t.Fatalf("UpsertGitHubIssue mismatch: gh1=%+v gh2=%+v", gh1, gh2)
+	}
+}
+
+func openIssuesTestStore(t *testing.T) *db.DB {
+	t.Helper()
+	dsn := strings.TrimSpace(os.Getenv("TON618_TEST_DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("TON618_TEST_DATABASE_URL not set; skipping Postgres integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	if err := store.SeedLocalDefaults(ctx); err != nil {
+		t.Fatalf("SeedLocalDefaults: %v", err)
+	}
+	return store
+}
+
+// eventsOfKind filters events by kind.
+func eventsOfKind(evs []protocol.IssueEvent, kind protocol.IssueEventKind) []protocol.IssueEvent {
+	var out []protocol.IssueEvent
+	for _, ev := range evs {
+		if ev.Kind == kind {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func kindsOf(evs []protocol.IssueEvent) []protocol.IssueEventKind {
+	out := make([]protocol.IssueEventKind, len(evs))
+	for i, ev := range evs {
+		out[i] = ev.Kind
+	}
+	return out
+}
+
+func TestIssueEventsPostgresIntegration(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:6]
+
+	proj, err := store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Name:        "Events " + suffix,
+		Cwd:         "/tmp/events-" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteProject(context.Background(), proj.ID) })
+
+	mkThread := func(title string, captain bool, captainID string) protocol.Thread {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID,
+			ProjectID:   proj.ID,
+			TargetID:    db.DefaultLocalTargetID,
+			Title:       title,
+			Harness:     protocol.HarnessClaudeCode,
+			IsCaptain:   captain,
+			CaptainID:   captainID,
+		})
+		if err != nil {
+			t.Fatalf("CreateThread %s: %v", title, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th
+	}
+	bot := mkThread("Events Bot "+suffix, true, "")
+	crewA := mkThread("Crew A "+suffix, false, bot.ID)
+	crewB := mkThread("Crew B "+suffix, false, bot.ID)
+
+	botActor := db.IssueActor{Kind: protocol.IssueActorBot, ID: bot.ID, Name: bot.Title}
+	botCtx := db.WithIssueActor(ctx, botActor)
+	userCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID, Name: "Owner"})
+
+	mkIssue := func(c context.Context, iss protocol.Issue) protocol.Issue {
+		t.Helper()
+		iss.WorkspaceID = db.DefaultWorkspaceID
+		iss.ProjectID = proj.ID
+		created, err := store.CreateIssue(c, iss)
+		if err != nil {
+			t.Fatalf("CreateIssue %q: %v", iss.Title, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, created.ID) })
+		return created
+	}
+	events := func(issueID, filter string) []protocol.IssueEvent {
+		t.Helper()
+		evs, err := store.ListIssueEvents(ctx, issueID, filter, 0)
+		if err != nil {
+			t.Fatalf("ListIssueEvents: %v", err)
+		}
+		return evs
+	}
+
+	// Create: created, parent_set + sub_issue_added, assignee_changed. Legacy priority folds.
+	parentA := mkIssue(userCtx, protocol.Issue{Title: "Parent A", CaptainID: bot.ID})
+	parentB := mkIssue(userCtx, protocol.Issue{Title: "Parent B"})
+	child := mkIssue(botCtx, protocol.Issue{
+		Title:            "Child",
+		ParentIssueID:    parentA.ID,
+		AssignedThreadID: crewA.ID,
+		Priority:         "medium",
+		DueAt:            "2027-01-15",
+	})
+	if child.Priority != protocol.IssuePriorityNormal {
+		t.Fatalf("legacy medium priority should fold to normal, got %q", child.Priority)
+	}
+	if child.DueAt != "2027-01-15T00:00:00Z" {
+		t.Fatalf("dueAt YYYY-MM-DD should store start of day UTC, got %q", child.DueAt)
+	}
+
+	childEvs := events(child.ID, "")
+	if got := kindsOf(childEvs); len(got) != 3 || got[0] != protocol.IssueEventCreated ||
+		got[1] != protocol.IssueEventParentSet || got[2] != protocol.IssueEventAssigneeChanged {
+		t.Fatalf("create events = %v", got)
+	}
+	for _, ev := range childEvs {
+		if ev.ActorKind != protocol.IssueActorBot || ev.ActorID != bot.ID || ev.ActorName != bot.Title {
+			t.Fatalf("event %s actor = %s/%s/%s, want bot", ev.Kind, ev.ActorKind, ev.ActorID, ev.ActorName)
+		}
+	}
+	if ps := childEvs[1]; ps.To != parentA.Code || ps.From != "" {
+		t.Fatalf("parent_set on create = %+v", ps)
+	}
+	if as := childEvs[2]; as.To != crewA.ID || as.Data["threadCode"] != crewA.Code || as.Data["threadTitle"] != crewA.Title {
+		t.Fatalf("assignee_changed on create = %+v", as)
+	}
+	if added := eventsOfKind(events(parentA.ID, ""), protocol.IssueEventSubIssueAdded); len(added) != 1 ||
+		added[0].Data["subIssueCode"] != child.Code || added[0].Data["subIssueTitle"] != child.Title {
+		t.Fatalf("sub_issue_added on parent A = %+v", added)
+	}
+	// The assignee link exists but no separate linked event was written for it.
+	if len(child.Links) != 1 || len(eventsOfKind(childEvs, protocol.IssueEventLinked)) != 0 {
+		t.Fatalf("assignee link should exist without a linked event: links=%+v", child.Links)
+	}
+
+	// Update: one event per changed field, actor from ctx.
+	upd := child
+	upd.Title = "Child renamed"
+	upd.Description = "now with a description"
+	upd.Status = protocol.IssueStatusNeedsYou
+	upd.Priority = protocol.IssuePriorityUrgent
+	upd.DueAt = "2027-02-01T12:30:00+02:00"
+	upd.Labels = []string{"backend"}
+	upd.AssignedThreadID = crewB.ID
+	upd.ParentIssueID = parentB.ID
+	updated, err := store.UpdateIssue(userCtx, upd)
+	if err != nil {
+		t.Fatalf("UpdateIssue: %v", err)
+	}
+	if updated.Status != protocol.IssueStatusNeedsYou || !updated.NeedsYou {
+		t.Fatalf("needs_you status not stored/derived: %+v", updated)
+	}
+	if updated.DueAt != "2027-02-01T10:30:00Z" {
+		t.Fatalf("dueAt RFC3339 should be stored as UTC, got %q", updated.DueAt)
+	}
+
+	after := events(child.ID, "")[3:]
+	wantKinds := []protocol.IssueEventKind{
+		protocol.IssueEventTitleChanged, protocol.IssueEventDescriptionEdited, protocol.IssueEventStatusChanged,
+		protocol.IssueEventPriorityChanged, protocol.IssueEventDueChanged, protocol.IssueEventLabelsChanged,
+		protocol.IssueEventAssigneeChanged, protocol.IssueEventParentSet,
+	}
+	if got := kindsOf(after); len(got) != len(wantKinds) {
+		t.Fatalf("update events = %v, want %v", got, wantKinds)
+	}
+	for i, ev := range after {
+		if ev.Kind != wantKinds[i] {
+			t.Fatalf("update event %d = %s, want %s (all: %v)", i, ev.Kind, wantKinds[i], kindsOf(after))
+		}
+		if ev.ActorKind != protocol.IssueActorUser || ev.ActorID != db.DefaultUserID || ev.ActorName != "Owner" {
+			t.Fatalf("update event %s actor = %+v", ev.Kind, ev)
+		}
+	}
+	checks := []struct {
+		kind     protocol.IssueEventKind
+		from, to string
+	}{
+		{protocol.IssueEventTitleChanged, "Child", "Child renamed"},
+		{protocol.IssueEventDescriptionEdited, "", ""},
+		{protocol.IssueEventStatusChanged, "todo", "needs_you"},
+		{protocol.IssueEventPriorityChanged, "normal", "urgent"},
+		{protocol.IssueEventDueChanged, "2027-01-15T00:00:00Z", "2027-02-01T10:30:00Z"},
+		{protocol.IssueEventAssigneeChanged, crewA.ID, crewB.ID},
+		{protocol.IssueEventParentSet, parentA.Code, parentB.Code},
+	}
+	for _, c := range checks {
+		evs := eventsOfKind(after, c.kind)
+		if len(evs) != 1 || evs[0].From != c.from || evs[0].To != c.to {
+			t.Errorf("%s = %+v, want from %q to %q", c.kind, evs, c.from, c.to)
+		}
+	}
+	if lc := eventsOfKind(after, protocol.IssueEventLabelsChanged); len(lc) == 1 {
+		if added, _ := lc[0].Data["added"].([]any); len(added) != 1 || added[0] != "backend" {
+			t.Errorf("labels_changed data = %+v", lc[0].Data)
+		}
+	}
+	if ac := eventsOfKind(after, protocol.IssueEventAssigneeChanged); len(ac) == 1 &&
+		(ac[0].Data["threadCode"] != crewB.Code || ac[0].Data["fromThreadCode"] != crewA.Code) {
+		t.Errorf("assignee_changed data = %+v", ac[0].Data)
+	}
+	if removed := eventsOfKind(events(parentA.ID, ""), protocol.IssueEventSubIssueRemoved); len(removed) != 1 || removed[0].Data["subIssueCode"] != child.Code {
+		t.Errorf("sub_issue_removed on parent A = %+v", removed)
+	}
+	if added := eventsOfKind(events(parentB.ID, ""), protocol.IssueEventSubIssueAdded); len(added) != 1 {
+		t.Errorf("sub_issue_added on parent B = %+v", added)
+	}
+
+	// A no-op update writes nothing.
+	n := len(events(child.ID, ""))
+	if _, err := store.UpdateIssue(userCtx, updated); err != nil {
+		t.Fatalf("UpdateIssue no-op: %v", err)
+	}
+	if got := len(events(child.ID, "")); got != n {
+		t.Fatalf("no-op update wrote %d events", got-n)
+	}
+
+	// Clearing due date: due_changed to "".
+	cleared := updated
+	cleared.DueAt = ""
+	cleared.Status = protocol.IssueStatusInProgress
+	cleared, err = store.UpdateIssue(userCtx, cleared)
+	if err != nil {
+		t.Fatalf("UpdateIssue clear due: %v", err)
+	}
+	if cleared.DueAt != "" {
+		t.Fatalf("dueAt not cleared: %q", cleared.DueAt)
+	}
+	if dc := eventsOfKind(events(child.ID, ""), protocol.IssueEventDueChanged); len(dc) != 2 || dc[1].To != "" || dc[1].From != "2027-02-01T10:30:00Z" {
+		t.Fatalf("due cleared event = %+v", dc)
+	}
+	if _, err := store.UpdateIssue(userCtx, protocol.Issue{ID: child.ID, Title: "x", DueAt: "next week"}); err == nil {
+		t.Fatal("invalid due date should fail")
+	}
+
+	// NeedsYou derived from the assigned thread awaiting the owner; status filter matches it.
+	if cleared.NeedsYou {
+		t.Fatalf("in_progress issue with idle assignee should not need you")
+	}
+	if err := store.UpdateThreadStatus(ctx, crewB.ID, protocol.ThreadStatusAwaitingQuestion); err != nil {
+		t.Fatalf("UpdateThreadStatus: %v", err)
+	}
+	got, err := store.GetIssue(ctx, db.DefaultWorkspaceID, child.ID)
+	if err != nil || !got.NeedsYou || got.Status != protocol.IssueStatusInProgress {
+		t.Fatalf("NeedsYou not derived from awaiting_question: %+v err=%v", got, err)
+	}
+	needsYou, err := store.ListIssues(ctx, db.IssueFilter{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, Status: "needs_you"})
+	if err != nil || len(needsYou) != 1 || needsYou[0].ID != child.ID {
+		t.Fatalf("status=needs_you list = %+v err=%v", needsYou, err)
+	}
+	open, err := store.ListIssues(ctx, db.IssueFilter{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, Status: "open"})
+	if err != nil || len(open) != 3 {
+		t.Fatalf("status=open list = %d issues err=%v", len(open), err)
+	}
+	doneIss := cleared
+	doneIss.Status = protocol.IssueStatusDone
+	if doneIss, err = store.UpdateIssue(ctx, doneIss); err != nil || doneIss.NeedsYou {
+		t.Fatalf("done issue must not need you: %+v err=%v", doneIss, err)
+	}
+
+	// Links: linked / unlinked with data; PRCount; re-adding writes nothing; default actor = system.
+	prLink, err := store.AddIssueLink(botCtx, protocol.IssueLink{
+		IssueID: parentA.ID, Kind: protocol.IssueLinkPR, Repo: "acme/orbit", PRNumber: 7,
+		PRURL: "https://github.com/acme/orbit/pull/7",
+	})
+	if err != nil {
+		t.Fatalf("AddIssueLink pr: %v", err)
+	}
+	if _, err := store.AddIssueLink(botCtx, protocol.IssueLink{IssueID: parentA.ID, Kind: protocol.IssueLinkPR, PRURL: "https://github.com/acme/orbit/pull/7"}); err != nil {
+		t.Fatalf("AddIssueLink pr again: %v", err)
+	}
+	thLink, err := store.AddIssueLink(ctx, protocol.IssueLink{IssueID: parentA.ID, Kind: protocol.IssueLinkThread, ThreadID: crewA.ID})
+	if err != nil {
+		t.Fatalf("AddIssueLink thread: %v", err)
+	}
+	pa, err := store.GetIssue(ctx, db.DefaultWorkspaceID, parentA.ID)
+	if err != nil || pa.PRCount != 1 {
+		t.Fatalf("PRCount = %d err=%v", pa.PRCount, err)
+	}
+	linked := eventsOfKind(events(parentA.ID, ""), protocol.IssueEventLinked)
+	if len(linked) != 2 {
+		t.Fatalf("linked events = %+v", linked)
+	}
+	if l := linked[0]; l.ActorKind != protocol.IssueActorBot || l.Data["prUrl"] != prLink.PRURL || l.Data["repo"] != "acme/orbit" || l.Data["prNumber"] != float64(7) {
+		t.Fatalf("pr linked event = %+v", l)
+	}
+	if l := linked[1]; l.ActorKind != protocol.IssueActorSystem || l.Data["kind"] != "thread" || l.Data["threadCode"] != crewA.Code {
+		t.Fatalf("thread linked event = %+v", l)
+	}
+	if err := store.RemoveIssueLink(userCtx, parentA.ID, thLink.ID); err != nil {
+		t.Fatalf("RemoveIssueLink: %v", err)
+	}
+	if ul := eventsOfKind(events(parentA.ID, ""), protocol.IssueEventUnlinked); len(ul) != 1 ||
+		ul[0].ActorKind != protocol.IssueActorUser || ul[0].Data["threadId"] != crewA.ID || ul[0].Data["threadTitle"] != crewA.Title {
+		t.Fatalf("unlinked event = %+v", ul)
+	}
+
+	// Comments: commented with comment id, actor = author; filters.
+	comment, err := store.AddIssueComment(userCtx, protocol.IssueComment{
+		IssueID: parentA.ID, AuthorKind: "thread", AuthorID: crewA.ID, AuthorName: crewA.Title, Body: "ping @" + bot.Title,
+	})
+	if err != nil {
+		t.Fatalf("AddIssueComment: %v", err)
+	}
+	commented := events(parentA.ID, db.IssueEventFilterComments)
+	if len(commented) != 1 || commented[0].CommentID != comment.ID || commented[0].ActorKind != protocol.IssueActorThread ||
+		commented[0].ActorID != crewA.ID || commented[0].Data["body"] != comment.Body {
+		t.Fatalf("comments filter = %+v", commented)
+	}
+	for _, ev := range events(parentA.ID, db.IssueEventFilterAgents) {
+		if ev.ActorKind == protocol.IssueActorUser {
+			t.Fatalf("agents filter returned a user event: %+v", ev)
+		}
+	}
+	if _, err := store.ListIssueEvents(ctx, parentA.ID, "bogus", 0); err == nil {
+		t.Fatal("bogus filter should fail")
+	}
+
+	// Detail carries the timeline oldest first.
+	detail, err := store.GetIssueDetail(ctx, db.DefaultWorkspaceID, parentA.ID)
+	if err != nil || len(detail.Events) == 0 || detail.Events[0].Kind != protocol.IssueEventCreated {
+		t.Fatalf("detail events = %+v err=%v", detail.Events, err)
+	}
+
+	// Mentions and bot-assignee filters.
+	mentioned, err := store.ListIssues(ctx, db.IssueFilter{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, MentionTokens: []string{bot.Title, bot.Code}})
+	if err != nil || len(mentioned) != 1 || mentioned[0].ID != parentA.ID {
+		t.Fatalf("mentions filter = %+v err=%v", mentioned, err)
+	}
+	byBot, err := store.ListIssues(ctx, db.IssueFilter{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, AssigneeBotID: bot.ID})
+	if err != nil || len(byBot) != 1 || byBot[0].ID != parentA.ID {
+		t.Fatalf("assignee bot filter = %+v err=%v", byBot, err)
+	}
+
+	// Bot linked PRs: via captain_id (parent A) and via crew assignment (child, assigned to crew B).
+	if _, err := store.AddIssueLink(ctx, protocol.IssueLink{IssueID: child.ID, Kind: protocol.IssueLinkPR, Repo: "acme/orbit", PRNumber: 9, PRURL: "https://github.com/acme/orbit/pull/9"}); err != nil {
+		t.Fatalf("AddIssueLink child pr: %v", err)
+	}
+	if _, err := store.AddIssueLink(ctx, protocol.IssueLink{IssueID: parentB.ID, Kind: protocol.IssueLinkPR, PRURL: "https://github.com/acme/orbit/pull/11"}); err != nil {
+		t.Fatalf("AddIssueLink unrelated pr: %v", err)
+	}
+	botPRs, err := store.ListBotLinkedPRs(ctx, db.DefaultWorkspaceID, bot.ID)
+	if err != nil || len(botPRs) != 2 {
+		t.Fatalf("ListBotLinkedPRs = %+v err=%v", botPRs, err)
+	}
+	gotCodes := map[string]int{}
+	for _, p := range botPRs {
+		gotCodes[p.IssueCode] = p.PRNumber
+	}
+	if gotCodes[parentA.Code] != 7 || gotCodes[child.Code] != 9 {
+		t.Fatalf("ListBotLinkedPRs codes = %+v", gotCodes)
+	}
+
+	// GitHub import: created then per-field changes as system.
+	ghURL := "https://github.com/acme/orbit/issues/ev-" + suffix
+	gh, err := store.UpsertGitHubIssue(userCtx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, Title: "Upstream", GitHubIssueURL: ghURL})
+	if err != nil {
+		t.Fatalf("UpsertGitHubIssue: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, gh.ID) })
+	if _, err := store.UpsertGitHubIssue(userCtx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, Title: "Upstream v2", Status: protocol.IssueStatusDone, GitHubIssueURL: ghURL}); err != nil {
+		t.Fatalf("UpsertGitHubIssue update: %v", err)
+	}
+	ghEvs := events(gh.ID, "")
+	if got := kindsOf(ghEvs); len(got) != 3 || got[0] != protocol.IssueEventCreated || got[1] != protocol.IssueEventTitleChanged || got[2] != protocol.IssueEventStatusChanged {
+		t.Fatalf("github import events = %v", got)
+	}
+	for _, ev := range ghEvs {
+		if ev.ActorKind != protocol.IssueActorSystem {
+			t.Fatalf("github import event actor = %+v", ev)
+		}
 	}
 }

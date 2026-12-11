@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -16,42 +17,71 @@ import (
 
 // IssueFilter configures ListIssues filtering.
 type IssueFilter struct {
-	WorkspaceID      string
-	ProjectID        string
-	CaptainID        string
-	Status           string // canonical status or "open" (todo | in_progress | in_review)
+	WorkspaceID string
+	ProjectID   string
+	CaptainID   string
+	// Status is a canonical status or "open" (needs_you | todo | in_progress | in_review).
+	// needs_you also matches open issues whose assigned thread waits on the owner
+	// (awaiting approval, a question or a plan decision), mirroring Issue.NeedsYou.
+	Status           string
 	ParentIssueID    string
 	RootOnly         bool
 	AssignedThreadID string
-	LinkedThreadID   string
-	Query            string
-	Limit            int
-	Offset           int
+	// AssigneeBotID matches issues assigned to the bot itself, or owned by the bot
+	// (captain_id) with no assignee yet.
+	AssigneeBotID  string
+	LinkedThreadID string
+	// MentionTokens match issues whose description or any comment contains "@<token>"
+	// (case-insensitive, not followed by a letter, digit, '_' or '-'); typically a thread's
+	// title and code.
+	MentionTokens []string
+	Query         string
+	Limit         int
+	Offset        int
 }
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
 	title, description, status, priority, parent_issue_id, assigned_thread_id,
-	labels, github_issue_url, github_issue_number, created_at, updated_at`
+	labels, github_issue_url, github_issue_number, due_at, created_at, updated_at`
 
 const issueSelectColsAliased = `i.id, i.workspace_id, i.project_id, i.captain_id, i.code, i.number,
 	i.title, i.description, i.status, i.priority, i.parent_issue_id, i.assigned_thread_id,
-	i.labels, i.github_issue_url, i.github_issue_number, i.created_at, i.updated_at`
+	i.labels, i.github_issue_url, i.github_issue_number, i.due_at, i.created_at, i.updated_at`
+
+// awaitingOwnerThreadStatuses are the thread statuses in which an assigned crew thread waits
+// on the owner, which makes its open issue read as needing you.
+const awaitingOwnerThreadStatusesSQL = `('awaiting_approval', 'awaiting_question', 'awaiting_plan')`
+
+func isAwaitingOwnerThreadStatus(status string) bool {
+	switch protocol.ThreadStatus(status) {
+	case protocol.ThreadStatusAwaitingApproval, protocol.ThreadStatusAwaitingQuestion, protocol.ThreadStatusAwaitingPlan:
+		return true
+	default:
+		return false
+	}
+}
+
+func isClosedIssueStatus(s protocol.IssueStatus) bool {
+	return s == protocol.IssueStatusDone || s == protocol.IssueStatusCancelled
+}
 
 func scanIssue(row pgx.Row) (protocol.Issue, error) {
 	var iss protocol.Issue
 	var projectID, captainID, parentIssueID, assignedThreadID *string
 	var status, priority string
 	var rawLabels []byte
+	var dueAt *time.Time
 	var createdAt, updatedAt time.Time
 
 	err := row.Scan(
 		&iss.ID, &iss.WorkspaceID, &projectID, &captainID, &iss.Code, &iss.Number,
 		&iss.Title, &iss.Description, &status, &priority, &parentIssueID, &assignedThreadID,
-		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &createdAt, &updatedAt,
+		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt,
 	)
 	if err != nil {
 		return protocol.Issue{}, err
 	}
+	iss.DueAt = formatIssueDue(dueAt)
 	iss.ProjectID = derefString(projectID)
 	iss.CaptainID = derefString(captainID)
 	iss.ParentIssueID = derefString(parentIssueID)
@@ -206,6 +236,8 @@ func allocateIssueCodeTx(ctx context.Context, tx pgx.Tx, workspaceID, projectID 
 	}
 }
 
+// upsertAssignedThreadLinkTx makes sure the assignee has a thread link. It writes no linked
+// event: the assignee_changed event that accompanies a new assignee already implies the link.
 func upsertAssignedThreadLinkTx(ctx context.Context, tx pgx.Tx, issueID, threadID string, now time.Time) error {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
@@ -224,7 +256,10 @@ func upsertAssignedThreadLinkTx(ctx context.Context, tx pgx.Tx, issueID, threadI
 
 // CreateIssue atomically allocates the next sequential issue number/code for the target project
 // (or workspace fallback prefix "ISS") and inserts the issue. When AssignedThreadID is set, a
-// thread link row is also upserted inside the same transaction.
+// thread link row is also upserted inside the same transaction. DueAt accepts RFC3339 or
+// YYYY-MM-DD (see ParseIssueDueAt). The transaction also writes the created event, parent_set /
+// sub_issue_added for a parent and assignee_changed for an assignee, attributed to the actor
+// from WithIssueActor.
 func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
 	if issue.ID == "" {
 		issue.ID = uuid.NewString()
@@ -246,12 +281,17 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		}
 	}
 	if issue.Priority == "" {
-		issue.Priority = protocol.IssuePriorityNone
+		issue.Priority = protocol.IssuePriorityNormal
 	} else {
 		issue.Priority = protocol.NormalizeIssuePriority(string(issue.Priority))
 		if !protocol.IsValidIssuePriority(issue.Priority) {
 			return protocol.Issue{}, fmt.Errorf("invalid issue priority %q", issue.Priority)
 		}
+	}
+
+	dueAt, err := ParseIssueDueAt(issue.DueAt)
+	if err != nil {
+		return protocol.Issue{}, err
 	}
 
 	labels := normalizeIssueLabels(issue.Labels)
@@ -279,18 +319,18 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		INSERT INTO issues (
 			id, workspace_id, project_id, captain_id, code, number,
 			title, description, status, priority, parent_issue_id, assigned_thread_id,
-			labels, github_issue_url, github_issue_number, created_at, updated_at
+			labels, github_issue_url, github_issue_number, due_at, created_at, updated_at
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
-			$13, $14, $15, $16, $16
+			$13, $14, $15, $17, $16, $16
 		)
 		RETURNING `+issueSelectCols+`
 	`, issue.ID, issue.WorkspaceID, nullableString(issue.ProjectID), nullableString(issue.CaptainID),
 		issue.Code, issue.Number, issue.Title, issue.Description, string(issue.Status), string(issue.Priority),
 		nullableString(issue.ParentIssueID), nullableString(issue.AssignedThreadID),
-		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now))
+		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now, dueAt))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return protocol.Issue{}, fmt.Errorf("create issue conflict: %w", ErrConflict)
@@ -299,6 +339,9 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 	}
 
 	if err := upsertAssignedThreadLinkTx(ctx, tx, created.ID, created.AssignedThreadID, now); err != nil {
+		return protocol.Issue{}, err
+	}
+	if err := emitIssueCreatedEventsTx(ctx, newIssueEventWriter(tx, issueActorFromContext(ctx), now), created); err != nil {
 		return protocol.Issue{}, err
 	}
 
@@ -342,7 +385,8 @@ func (d *DB) GetIssue(ctx context.Context, workspaceID, idOrCode string) (protoc
 	return batch[0], nil
 }
 
-// GetIssueDetail fetches an issue together with its links, comments, and direct sub-issues.
+// GetIssueDetail fetches an issue together with its links, comments, direct sub-issues and
+// activity timeline (newest 200 events, oldest first).
 func (d *DB) GetIssueDetail(ctx context.Context, workspaceID, idOrCode string) (protocol.IssueDetail, error) {
 	iss, err := d.GetIssue(ctx, workspaceID, idOrCode)
 	if err != nil {
@@ -364,11 +408,17 @@ func (d *DB) GetIssueDetail(ctx context.Context, workspaceID, idOrCode string) (
 		return protocol.IssueDetail{}, err
 	}
 
+	events, err := d.ListIssueEvents(ctx, iss.ID, IssueEventFilterAll, 200)
+	if err != nil {
+		return protocol.IssueDetail{}, err
+	}
+
 	return protocol.IssueDetail{
 		Issue:     iss,
 		Links:     links,
 		Comments:  comments,
 		SubIssues: subIssues,
+		Events:    events,
 	}, nil
 }
 
@@ -454,10 +504,13 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 		conds = append(conds, "i.captain_id = "+addArg(cid))
 	}
 	if st := strings.ToLower(strings.TrimSpace(f.Status)); st != "" {
-		if st == "open" {
-			conds = append(conds, "i.status IN ('todo', 'in_progress', 'in_review')")
-		} else {
-			norm := protocol.NormalizeIssueStatus(st)
+		switch norm := protocol.NormalizeIssueStatus(st); {
+		case st == "open":
+			conds = append(conds, "i.status IN ('needs_you', 'todo', 'in_progress', 'in_review')")
+		case norm == protocol.IssueStatusNeedsYou:
+			conds = append(conds, "(i.status = 'needs_you' OR (i.status NOT IN ('done', 'cancelled') AND EXISTS ("+
+				"SELECT 1 FROM threads ath WHERE ath.id = i.assigned_thread_id AND ath.status IN "+awaitingOwnerThreadStatusesSQL+")))")
+		default:
 			conds = append(conds, "i.status = "+addArg(string(norm)))
 		}
 	}
@@ -469,6 +522,17 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 	}
 	if atid := strings.TrimSpace(f.AssignedThreadID); atid != "" {
 		conds = append(conds, "i.assigned_thread_id = "+addArg(atid))
+	}
+	if botID := strings.TrimSpace(f.AssigneeBotID); botID != "" {
+		p := addArg(botID)
+		conds = append(conds, fmt.Sprintf("(i.assigned_thread_id = %s OR (i.captain_id = %s AND i.assigned_thread_id IS NULL))", p, p))
+	}
+	if re := issueMentionRegex(f.MentionTokens); re != "" {
+		p := addArg(re)
+		conds = append(conds, fmt.Sprintf(
+			"(i.description ~* %s OR EXISTS (SELECT 1 FROM issue_comments ic WHERE ic.issue_id = i.id AND ic.body ~* %s))",
+			p, p,
+		))
 	}
 	if ltid := strings.TrimSpace(f.LinkedThreadID); ltid != "" {
 		p := addArg(ltid)
@@ -515,7 +579,29 @@ func (d *DB) ListIssues(ctx context.Context, f IssueFilter) ([]protocol.Issue, e
 	return out, nil
 }
 
-// hydrateIssues batch-loads links (joined with threads) and direct sub-issue totals/done counts.
+// issueMentionRegex builds a case-insensitive Postgres regex matching "@<token>" for any of
+// tokens, where the token is not followed by a letter, digit, '_' or '-' (so @TH-1 does not
+// match @TH-12). Returns "" when no token is usable.
+func issueMentionRegex(tokens []string) string {
+	alts := make([]string, 0, len(tokens))
+	seen := make(map[string]bool, len(tokens))
+	for _, tok := range tokens {
+		tok = strings.TrimSpace(tok)
+		key := strings.ToLower(tok)
+		if tok == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		alts = append(alts, regexp.QuoteMeta(tok))
+	}
+	if len(alts) == 0 {
+		return ""
+	}
+	return "@(" + strings.Join(alts, "|") + ")($|[^[:alnum:]_-])"
+}
+
+// hydrateIssues batch-loads links (joined with threads), direct sub-issue totals/done counts,
+// PRCount and the derived NeedsYou flag.
 func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 	if len(issues) == 0 {
 		return nil
@@ -581,10 +667,57 @@ func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 	if err := subRows.Err(); err != nil {
 		return fmt.Errorf("iterate sub-issue counts: %w", err)
 	}
+
+	assigned := make([]string, 0, len(issues))
+	for i := range issues {
+		iss := &issues[i]
+		iss.PRCount = 0
+		for _, l := range iss.Links {
+			if l.Kind == protocol.IssueLinkPR {
+				iss.PRCount++
+			}
+		}
+		iss.NeedsYou = iss.Status == protocol.IssueStatusNeedsYou
+		if !iss.NeedsYou && iss.AssignedThreadID != "" && !isClosedIssueStatus(iss.Status) {
+			assigned = append(assigned, iss.AssignedThreadID)
+		}
+	}
+	if len(assigned) == 0 {
+		return nil
+	}
+	statusRows, err := d.pool.Query(ctx, `SELECT id, status FROM threads WHERE id = ANY($1)`, assigned)
+	if err != nil {
+		return fmt.Errorf("batch load assigned thread status: %w", err)
+	}
+	awaiting := make(map[string]bool)
+	for statusRows.Next() {
+		var id, status string
+		if err := statusRows.Scan(&id, &status); err != nil {
+			statusRows.Close()
+			return fmt.Errorf("scan assigned thread status: %w", err)
+		}
+		if isAwaitingOwnerThreadStatus(status) {
+			awaiting[id] = true
+		}
+	}
+	statusRows.Close()
+	if err := statusRows.Err(); err != nil {
+		return fmt.Errorf("iterate assigned thread status: %w", err)
+	}
+	for i := range issues {
+		iss := &issues[i]
+		if !iss.NeedsYou && !isClosedIssueStatus(iss.Status) && awaiting[iss.AssignedThreadID] {
+			iss.NeedsYou = true
+		}
+	}
 	return nil
 }
 
 // UpdateIssue updates an existing issue and ensures any AssignedThreadID is reflected in issue_links.
+// issue carries the full desired state (DueAt as RFC3339 or YYYY-MM-DD, "" clears it). Inside the
+// same transaction it locks the current row, diffs it and writes one event per changed field
+// (parent changes also write sub_issue_added / sub_issue_removed on the parents), attributed to
+// the actor from WithIssueActor.
 func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
 	if strings.TrimSpace(issue.ID) == "" {
 		return protocol.Issue{}, ErrNotFound
@@ -606,12 +739,17 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		}
 	}
 	if issue.Priority == "" {
-		issue.Priority = protocol.IssuePriorityNone
+		issue.Priority = protocol.IssuePriorityNormal
 	} else {
 		issue.Priority = protocol.NormalizeIssuePriority(string(issue.Priority))
 		if !protocol.IsValidIssuePriority(issue.Priority) {
 			return protocol.Issue{}, fmt.Errorf("invalid issue priority %q", issue.Priority)
 		}
+	}
+
+	dueAt, err := ParseIssueDueAt(issue.DueAt)
+	if err != nil {
+		return protocol.Issue{}, err
 	}
 
 	labels := normalizeIssueLabels(issue.Labels)
@@ -625,6 +763,16 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		return protocol.Issue{}, fmt.Errorf("begin update issue tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	before, err := scanIssue(tx.QueryRow(ctx, `
+		SELECT `+issueSelectCols+`
+		FROM issues
+		WHERE id = $1
+		FOR UPDATE
+	`, issue.ID))
+	if err != nil {
+		return protocol.Issue{}, mapNotFound(err)
+	}
 
 	now := time.Now().UTC()
 	updated, err := scanIssue(tx.QueryRow(ctx, `
@@ -640,13 +788,14 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 			labels = $10,
 			github_issue_url = $11,
 			github_issue_number = $12,
+			due_at = $14,
 			updated_at = $13
 		WHERE id = $1
 		RETURNING `+issueSelectCols+`
 	`, issue.ID, nullableString(issue.ProjectID), nullableString(issue.CaptainID),
 		issue.Title, issue.Description, string(issue.Status), string(issue.Priority),
 		nullableString(issue.ParentIssueID), nullableString(issue.AssignedThreadID),
-		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now))
+		labelsJSON, strings.TrimSpace(issue.GitHubIssueURL), issue.GitHubIssueNumber, now, dueAt))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return protocol.Issue{}, fmt.Errorf("update issue conflict: %w", ErrConflict)
@@ -655,6 +804,9 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 	}
 
 	if err := upsertAssignedThreadLinkTx(ctx, tx, updated.ID, updated.AssignedThreadID, now); err != nil {
+		return protocol.Issue{}, err
+	}
+	if err := emitIssueUpdateEventsTx(ctx, newIssueEventWriter(tx, issueActorFromContext(ctx), now), before, updated); err != nil {
 		return protocol.Issue{}, err
 	}
 
@@ -692,6 +844,7 @@ func (d *DB) DeleteIssue(ctx context.Context, workspaceID, idOrCode string) erro
 }
 
 // AddIssueLink attaches a thread or pull request link to an issue (idempotent on duplicate target).
+// A new link writes a linked event (actor from WithIssueActor); re-adding an existing one does not.
 func (d *DB) AddIssueLink(ctx context.Context, link protocol.IssueLink) (protocol.IssueLink, error) {
 	if link.ID == "" {
 		link.ID = uuid.NewString()
@@ -706,38 +859,63 @@ func (d *DB) AddIssueLink(ctx context.Context, link protocol.IssueLink) (protoco
 
 	now := time.Now().UTC()
 	var savedID string
+	var inserted bool
 
 	switch link.Kind {
 	case protocol.IssueLinkThread:
 		if link.ThreadID == "" {
 			return protocol.IssueLink{}, errors.New("threadId is required for thread link")
 		}
-		if err := d.pool.QueryRow(ctx, `
-			INSERT INTO issue_links (id, issue_id, kind, thread_id, repo, pr_number, pr_url, created_at)
-			VALUES ($1, $2, 'thread', $3, '', 0, '', $4)
-			ON CONFLICT (issue_id, thread_id) WHERE thread_id IS NOT NULL
-			DO UPDATE SET kind = EXCLUDED.kind
-			RETURNING id
-		`, link.ID, link.IssueID, link.ThreadID, now).Scan(&savedID); err != nil {
-			return protocol.IssueLink{}, fmt.Errorf("add thread issue link: %w", err)
-		}
 	case protocol.IssueLinkPR:
 		if link.PRURL == "" {
 			return protocol.IssueLink{}, errors.New("prUrl is required for pr link")
 		}
-		if err := d.pool.QueryRow(ctx, `
+	default:
+		return protocol.IssueLink{}, fmt.Errorf("invalid issue link kind %q", link.Kind)
+	}
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.IssueLink{}, fmt.Errorf("begin add issue link tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// (xmax = 0) is true for a freshly inserted row and false when ON CONFLICT updated one.
+	if link.Kind == protocol.IssueLinkThread {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO issue_links (id, issue_id, kind, thread_id, repo, pr_number, pr_url, created_at)
+			VALUES ($1, $2, 'thread', $3, '', 0, '', $4)
+			ON CONFLICT (issue_id, thread_id) WHERE thread_id IS NOT NULL
+			DO UPDATE SET kind = EXCLUDED.kind
+			RETURNING id, (xmax = 0)
+		`, link.ID, link.IssueID, link.ThreadID, now).Scan(&savedID, &inserted); err != nil {
+			return protocol.IssueLink{}, fmt.Errorf("add thread issue link: %w", err)
+		}
+	} else {
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO issue_links (id, issue_id, kind, thread_id, repo, pr_number, pr_url, created_at)
 			VALUES ($1, $2, 'pr', NULL, $3, $4, $5, $6)
 			ON CONFLICT (issue_id, pr_url) WHERE pr_url <> ''
 			DO UPDATE SET
 				repo = CASE WHEN EXCLUDED.repo <> '' THEN EXCLUDED.repo ELSE issue_links.repo END,
 				pr_number = CASE WHEN EXCLUDED.pr_number > 0 THEN EXCLUDED.pr_number ELSE issue_links.pr_number END
-			RETURNING id
-		`, link.ID, link.IssueID, link.Repo, link.PRNumber, link.PRURL, now).Scan(&savedID); err != nil {
+			RETURNING id, (xmax = 0)
+		`, link.ID, link.IssueID, link.Repo, link.PRNumber, link.PRURL, now).Scan(&savedID, &inserted); err != nil {
 			return protocol.IssueLink{}, fmt.Errorf("add pr issue link: %w", err)
 		}
-	default:
-		return protocol.IssueLink{}, fmt.Errorf("invalid issue link kind %q", link.Kind)
+	}
+
+	if inserted {
+		w := newIssueEventWriter(tx, issueActorFromContext(ctx), now)
+		if err := w.emit(ctx, link.IssueID, issueEventRec{
+			Kind: protocol.IssueEventLinked,
+			Data: issueLinkEventData(ctx, tx, link.Kind, link.ThreadID, link.Repo, link.PRNumber, link.PRURL),
+		}); err != nil {
+			return protocol.IssueLink{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.IssueLink{}, fmt.Errorf("commit add issue link tx: %w", err)
 	}
 
 	hydrated, err := scanIssueLink(d.pool.QueryRow(ctx, `
@@ -754,22 +932,45 @@ func (d *DB) AddIssueLink(ctx context.Context, link protocol.IssueLink) (protoco
 	return hydrated, nil
 }
 
-// RemoveIssueLink removes a link row from an issue.
+// RemoveIssueLink removes a link row from an issue and writes an unlinked event (actor from
+// WithIssueActor) in the same transaction.
 func (d *DB) RemoveIssueLink(ctx context.Context, issueID, linkID string) error {
-	ct, err := d.pool.Exec(ctx, `
+	issueID = strings.TrimSpace(issueID)
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("begin remove issue link tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var kind, repo, prURL string
+	var threadID *string
+	var prNumber int
+	if err := tx.QueryRow(ctx, `
 		DELETE FROM issue_links
 		WHERE issue_id = $1 AND id = $2
-	`, strings.TrimSpace(issueID), strings.TrimSpace(linkID))
-	if err != nil {
+		RETURNING kind, thread_id, repo, pr_number, pr_url
+	`, issueID, strings.TrimSpace(linkID)).Scan(&kind, &threadID, &repo, &prNumber, &prURL); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		return fmt.Errorf("remove issue link: %w", err)
 	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
+
+	w := newIssueEventWriter(tx, issueActorFromContext(ctx), time.Now().UTC())
+	if err := w.emit(ctx, issueID, issueEventRec{
+		Kind: protocol.IssueEventUnlinked,
+		Data: issueLinkEventData(ctx, tx, protocol.IssueLinkKind(kind), derefString(threadID), repo, prNumber, prURL),
+	}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit remove issue link tx: %w", err)
 	}
 	return nil
 }
 
-// AddIssueComment appends a comment to an issue.
+// AddIssueComment appends a comment to an issue and writes a commented event attributed to the
+// comment's author in the same transaction.
 func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment) (protocol.IssueComment, error) {
 	if comment.ID == "" {
 		comment.ID = uuid.NewString()
@@ -791,8 +992,14 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 		return protocol.IssueComment{}, fmt.Errorf("invalid comment author kind %q", comment.AuthorKind)
 	}
 
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.IssueComment{}, fmt.Errorf("begin add issue comment tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	now := time.Now().UTC()
-	created, err := scanIssueComment(d.pool.QueryRow(ctx, `
+	created, err := scanIssueComment(tx.QueryRow(ctx, `
 		INSERT INTO issue_comments (id, issue_id, author_kind, author_id, author_name, body, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
 		RETURNING id, issue_id, author_kind, author_id, author_name, body, created_at, updated_at
@@ -800,6 +1007,18 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 		strings.TrimSpace(comment.AuthorName), comment.Body, now))
 	if err != nil {
 		return protocol.IssueComment{}, fmt.Errorf("add issue comment: %w", err)
+	}
+
+	author := IssueActor{Kind: protocol.IssueActorKind(created.AuthorKind), ID: created.AuthorID, Name: created.AuthorName}
+	w := newIssueEventWriter(tx, author, now)
+	if err := w.emit(ctx, created.IssueID, issueEventRec{
+		Kind:      protocol.IssueEventCommented,
+		CommentID: created.ID,
+	}); err != nil {
+		return protocol.IssueComment{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.IssueComment{}, fmt.Errorf("commit add issue comment tx: %w", err)
 	}
 	return created, nil
 }
@@ -821,6 +1040,8 @@ func (d *DB) ListIssuesForThread(ctx context.Context, workspaceID, threadID stri
 }
 
 // UpsertGitHubIssue creates or updates a native issue keyed by (workspace_id, github_issue_url).
+// Events are attributed to the system actor (name "GitHub"): created for a new issue, one event
+// per changed field on re-import.
 func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
 	issue.GitHubIssueURL = strings.TrimSpace(issue.GitHubIssueURL)
 	if issue.GitHubIssueURL == "" {
@@ -934,7 +1155,7 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 			explicitStatus = string(protocol.IssueStatusTodo)
 		}
 		if explicitPriority == "" {
-			explicitPriority = string(protocol.IssuePriorityNone)
+			explicitPriority = string(protocol.IssuePriorityNormal)
 		}
 		labelsJSON, err := json.Marshal(normalizeIssueLabels(issue.Labels))
 		if err != nil {
@@ -984,6 +1205,18 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 		return protocol.Issue{}, err
 	}
 
+	w := newIssueEventWriter(tx, githubIssueActor, now)
+	switch {
+	case lookupErr == nil:
+		err = emitIssueUpdateEventsTx(ctx, w, existing, saved)
+	case saved.ID == issue.ID:
+		// Inserted (not the ON CONFLICT path of a concurrent import).
+		err = emitIssueCreatedEventsTx(ctx, w, saved)
+	}
+	if err != nil {
+		return protocol.Issue{}, err
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.Issue{}, fmt.Errorf("commit upsert github issue tx: %w", err)
 	}
@@ -993,4 +1226,52 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 		return protocol.Issue{}, err
 	}
 	return batch[0], nil
+}
+
+// BotLinkedPR is a pull request linked (issue_links kind=pr) to an issue of a bot.
+type BotLinkedPR struct {
+	IssueCode string
+	PRURL     string
+	Repo      string // owner/repo
+	PRNumber  int
+}
+
+// ListBotLinkedPRs returns the PR links of issues the bot owns (captain_id) or that are
+// assigned to the bot or one of its crew threads (archived crew included), ordered by issue
+// code then PR URL.
+func (d *DB) ListBotLinkedPRs(ctx context.Context, workspaceID, botID string) ([]BotLinkedPR, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	botID = strings.TrimSpace(botID)
+	out := make([]BotLinkedPR, 0)
+	if botID == "" {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT DISTINCT i.code, il.pr_url, il.repo, il.pr_number
+		FROM issue_links il
+		JOIN issues i ON i.id = il.issue_id
+		WHERE i.workspace_id = $1
+			AND il.kind = 'pr'
+			AND il.pr_url <> ''
+			AND (
+				i.captain_id = $2
+				OR i.assigned_thread_id = $2
+				OR i.assigned_thread_id IN (SELECT id FROM threads WHERE captain_id = $2)
+			)
+		ORDER BY i.code, il.pr_url
+	`, workspaceID, botID)
+	if err != nil {
+		return nil, fmt.Errorf("list bot linked prs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pr BotLinkedPR
+		if err := rows.Scan(&pr.IssueCode, &pr.PRURL, &pr.Repo, &pr.PRNumber); err != nil {
+			return nil, fmt.Errorf("scan bot linked pr: %w", err)
+		}
+		out = append(out, pr)
+	}
+	return out, rows.Err()
 }

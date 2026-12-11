@@ -158,7 +158,9 @@ const renderRootHelp = (cli: CAC): string => {
 
 const renderCommandHelp = (cli: CAC, command: HelpCommand): string => {
   const lines = boxHeader(`ton ${command.name}`);
-  lines.push(`${pc.gray('│')}  ${command.description}`);
+  for (const line of command.description.split('\n')) {
+    lines.push(`${pc.gray('│')}  ${line}`);
+  }
 
   if (command.usageText) {
     lines.push(pc.gray('│'));

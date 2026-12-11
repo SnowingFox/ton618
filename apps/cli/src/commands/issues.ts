@@ -2,7 +2,10 @@ import type {
   CreateIssueInput,
   CreateIssueLinkInput,
   Issue,
+  IssueComment,
   IssueDetail,
+  IssueEvent,
+  IssueEventsFilter,
   IssueLink,
   IssuePriority,
   IssueStatus,
@@ -13,7 +16,7 @@ import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { oneOf, optInt, optList, optString } from '../cli/args';
-import { resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
+import { isFullId, resolveIssueRef, resolveIssueUuid } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
   resolveCaptainRef,
@@ -26,9 +29,11 @@ import {
 import {
   formatRelativeTime,
   formatStatus,
+  padVisible,
   renderTable,
   shortId,
   truncate,
+  visibleLength,
 } from '../ui/format';
 
 export type IssuesCommandOptions = GlobalCliOptions & {
@@ -41,6 +46,11 @@ export type IssuesCommandOptions = GlobalCliOptions & {
   root?: boolean;
   thread?: string | number;
   assign?: string | number;
+  assignee?: string | number;
+  mentions?: string | number;
+  all?: boolean;
+  due?: string | number;
+  filter?: string;
   labels?: string | string[];
   query?: string;
   limit?: number | string;
@@ -52,9 +62,10 @@ export type IssuesCommandOptions = GlobalCliOptions & {
 };
 
 const USAGE =
-  'ton issues <list|show|create|update|delete|link|unlink|comment|import-github> [...args]';
+  'ton issues <list|show|events|create|update|delete|link|unlink|comment|import-github> [...args]';
 
 const ISSUE_STATUSES: readonly IssueStatus[] = [
+  'needs_you',
   'todo',
   'in_progress',
   'in_review',
@@ -68,14 +79,18 @@ const ISSUE_LIST_STATUSES: readonly (IssueStatus | 'open')[] = [
 ];
 
 const ISSUE_PRIORITIES: readonly IssuePriority[] = [
-  'none',
-  'low',
-  'medium',
-  'high',
   'urgent',
+  'high',
+  'normal',
+  'low',
 ];
 
 const GITHUB_STATES = ['open', 'closed', 'all'] as const;
+
+const EVENT_FILTERS: readonly IssueEventsFilter[] = ['all', 'comments', 'agents'];
+
+/** How many recent events `ton issues show` prints. */
+const SHOW_RECENT_EVENTS = 5;
 
 const GH_PR_URL_RE =
   /^https?:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)/i;
@@ -99,13 +114,15 @@ const normalizeStatusToken = (raw: string | undefined): string | undefined => {
   if (s === 'canceled') return 'cancelled';
   if (s === 'inprogress') return 'in_progress';
   if (s === 'inreview') return 'in_review';
+  if (s === 'needsyou' || s === 'blocked') return 'needs_you';
   return s;
 };
 
 const normalizePriorityToken = (raw: string | undefined): string | undefined => {
   if (!raw) return undefined;
   const s = raw.trim().toLowerCase();
-  return s === 'med' ? 'medium' : s;
+  // Legacy values fold into the four-level scale (urgent/high/normal/low).
+  return s === 'med' || s === 'medium' || s === 'none' ? 'normal' : s;
 };
 
 const parseIssueStatus = (raw: unknown): IssueStatus | undefined =>
@@ -144,6 +161,7 @@ export const formatIssuePriority = (
       return pc.bold(pc.red(value));
     case 'high':
       return pc.yellow(value);
+    case 'normal':
     case 'medium':
       return pc.cyan(value);
     case 'low':
@@ -151,6 +169,65 @@ export const formatIssuePriority = (
     default:
       return value;
   }
+};
+
+/** Issue status with `needs_you` highlighted (the owner has to act). */
+const formatIssueStatus = (status: string, colorize: boolean): string =>
+  colorize && status === 'needs_you'
+    ? pc.bold(pc.magenta(status))
+    : formatStatus(status, colorize);
+
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DAY_MS = 86_400_000;
+
+/**
+ * Parse `--due`: `YYYY-MM-DD`, an RFC3339 time, or `none` (returns null, which clears the due
+ * date on update). The value is sent as typed; the server stores it.
+ */
+const parseDue = (raw: unknown): string | null | undefined => {
+  if (raw === undefined || raw === null || raw === false) return undefined;
+  if (raw === true) {
+    throw new SilentError('--due needs a value: YYYY-MM-DD, an RFC3339 time, or "none".');
+  }
+  const text = String(raw).trim();
+  if (text === '' || text.toLowerCase() === 'none') return null;
+  const dateOnly = DATE_ONLY_RE.exec(text);
+  if (dateOnly) {
+    const [, y, m, d] = dateOnly;
+    const ts = Date.UTC(Number(y), Number(m) - 1, Number(d));
+    if (new Date(ts).toISOString().slice(0, 10) === text) return text;
+  } else if (/^\d{4}-\d{2}-\d{2}T/.test(text) && !Number.isNaN(Date.parse(text))) {
+    return text;
+  }
+  throw new SilentError(
+    `--due must be YYYY-MM-DD, an RFC3339 time (2026-12-20T17:00:00Z), or "none" (got "${text}").`
+  );
+};
+
+/** The calendar date of a due time, as the server wrote it (`2026-12-20`). */
+const dueDate = (dueAt: string): string => {
+  const head = dueAt.slice(0, 10);
+  if (DATE_ONLY_RE.test(head)) return head;
+  const ts = Date.parse(dueAt);
+  return Number.isNaN(ts) ? dueAt : new Date(ts).toISOString().slice(0, 10);
+};
+
+/** `2026-12-20 (in 10d)`, `2026-12-10 (today)`, `2026-12-08 (2d overdue)`. */
+export const formatIssueDue = (
+  dueAt: string | undefined,
+  now: Date,
+  status?: string
+): string => {
+  if (!dueAt) return '-';
+  const date = dueDate(dueAt);
+  const match = DATE_ONLY_RE.exec(date);
+  if (!match) return date;
+  const dueDay = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const days = Math.round((dueDay - today) / DAY_MS);
+  if (status === 'done' || status === 'cancelled') return date;
+  if (days === 0) return `${date} (today)`;
+  return days > 0 ? `${date} (in ${days}d)` : `${date} (${-days}d overdue)`;
 };
 
 const formatIssueThreadCell = (issue: Issue): string => {
@@ -200,24 +277,25 @@ export const formatIssueListText = (
     return `${bold(title)}\n  (no issues found)`;
   }
 
-  const rows = issues.map((iss) => [
-    iss.code || shortId(iss.id),
-    formatStatus(iss.status, colorize),
-    formatIssuePriority(iss.priority, colorize),
-    truncate(iss.title, 44),
-    formatIssueSubsCell(iss),
-    formatIssueThreadCell(iss),
-    formatIssuePRsCell(iss),
-  ]);
+  // DUE appears only when some issue has a due date, so the common table stays narrow.
+  const withDue = issues.some((iss) => Boolean(iss.dueAt));
+  const rows = issues.map((iss) => {
+    const row = [
+      iss.code || shortId(iss.id),
+      formatIssueStatus(iss.status, colorize),
+      formatIssuePriority(iss.priority, colorize),
+      truncate(iss.title, 44),
+      formatIssueSubsCell(iss),
+      formatIssueThreadCell(iss),
+      formatIssuePRsCell(iss),
+    ];
+    if (withDue) row.push(iss.dueAt ? dueDate(iss.dueAt) : '-');
+    return row;
+  });
+  const headers = ['CODE', 'STATUS', 'PRI', 'TITLE', 'SUBS', 'THREAD', 'PRS'];
+  if (withDue) headers.push('DUE');
 
-  return [
-    bold(title),
-    renderTable(
-      ['CODE', 'STATUS', 'PRI', 'TITLE', 'SUBS', 'THREAD', 'PRS'],
-      rows,
-      colorize
-    ),
-  ].join('\n');
+  return [bold(title), renderTable(headers, rows, colorize)].join('\n');
 };
 
 const formatLinkSummary = (link: IssueLink, colorize: boolean): string => {
@@ -247,6 +325,142 @@ const formatLinkSummary = (link: IssueLink, colorize: boolean): string => {
   return `  [pr] ${prTag}${url}  ${dim(`id=${link.id}`)}`;
 };
 
+const oneLine = (text: string, max: number): string =>
+  truncate(text.replace(/\s+/g, ' ').trim(), max);
+
+const dataString = (event: IssueEvent, key: string): string | undefined => {
+  const value = event.data?.[key];
+  if (typeof value === 'string' && value.trim()) return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+};
+
+/** Who made an event: its actor name, else a short id, else the actor kind. */
+const eventActor = (event: IssueEvent): string => {
+  if (event.actorName?.trim()) return event.actorName.trim();
+  if (event.actorKind === 'system') return 'ton618';
+  if (event.actorId) return shortId(event.actorId);
+  return event.actorKind === 'user' ? 'owner' : event.actorKind || 'someone';
+};
+
+/** The thread an assignee/link event points at: its code, else a short id. */
+const eventThreadRef = (event: IssueEvent, id: string | undefined): string =>
+  dataString(event, 'threadCode') || (id ? shortId(id) : 'a thread');
+
+const eventPRRef = (event: IssueEvent): string | undefined => {
+  const repo = dataString(event, 'repo');
+  const number = dataString(event, 'prNumber');
+  if (repo && number) return `${repo}#${number}`;
+  const url = dataString(event, 'prUrl');
+  if (url) {
+    const parsed = parseGitHubPRUrl(url);
+    if (parsed.repo && parsed.prNumber) return `${parsed.repo}#${parsed.prNumber}`;
+    return url;
+  }
+  return number ? `#${number}` : undefined;
+};
+
+const change = (from: string | undefined, to: string | undefined): string =>
+  `${from || '-'} \u2192 ${to || '-'}`;
+
+/**
+ * What an event did, as a verb phrase: `changed status todo → in_progress`,
+ * `linked PR owner/repo#42`, `commented: "..."`. `comments` maps comment ids to bodies
+ * for events whose data carries no excerpt.
+ */
+export const describeIssueEvent = (
+  event: IssueEvent,
+  comments?: ReadonlyMap<string, string>
+): string => {
+  const { from, to } = event;
+  switch (event.kind) {
+    case 'created':
+      return 'created the issue';
+    case 'status_changed':
+      return `changed status ${change(from, to)}`;
+    case 'priority_changed':
+      return `changed priority ${change(from, to)}`;
+    case 'assignee_changed':
+      return to
+        ? `assigned ${eventThreadRef(event, to)}`
+        : `unassigned ${eventThreadRef(event, from)}`;
+    case 'title_changed':
+      return `renamed to ${JSON.stringify(oneLine(to ?? '', 60))}`;
+    case 'description_edited':
+      return 'edited the description';
+    case 'due_changed':
+      if (!to) return 'cleared the due date';
+      return from
+        ? `changed due ${dueDate(from)} \u2192 ${dueDate(to)}`
+        : `set due ${dueDate(to)}`;
+    case 'labels_changed':
+      return from || to ? `changed labels ${change(from, to)}` : 'changed labels';
+    case 'parent_set':
+      return to ? `set parent ${to}` : `removed parent ${from || ''}`.trimEnd();
+    case 'sub_issue_added':
+      return `added sub-issue ${dataString(event, 'subIssueCode') || to || ''}`.trimEnd();
+    case 'sub_issue_removed':
+      return `removed sub-issue ${dataString(event, 'subIssueCode') || from || ''}`.trimEnd();
+    case 'linked':
+    case 'unlinked': {
+      const pr = eventPRRef(event);
+      const what = pr
+        ? `PR ${pr}`
+        : `thread ${eventThreadRef(event, dataString(event, 'threadId') || to || from)}`;
+      return `${event.kind} ${what}`;
+    }
+    case 'commented': {
+      const body =
+        dataString(event, 'excerpt') ||
+        dataString(event, 'body') ||
+        (event.commentId ? comments?.get(event.commentId) : undefined);
+      return body ? `commented: ${oneLine(body, 80)}` : 'commented';
+    }
+    default:
+      return String(event.kind || 'event').replace(/_/g, ' ');
+  }
+};
+
+/** Comment bodies by id, for `commented` events. */
+const commentBodies = (comments: IssueComment[] | undefined): Map<string, string> =>
+  new Map((comments ?? []).map((c) => [c.id, c.body]));
+
+/** One aligned line per event: `<time>  <actor>  <what happened>`. */
+export const formatIssueEventLines = (
+  events: IssueEvent[],
+  colorize: boolean,
+  now: Date,
+  comments?: ReadonlyMap<string, string>
+): string[] => {
+  const dim = (s: string) => (colorize ? pc.dim(s) : s);
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const rows = events.map((e) => ({
+    time: formatRelativeTime(e.createdAt, now),
+    actor: truncate(eventActor(e), 24),
+    what: describeIssueEvent(e, comments),
+  }));
+  const timeWidth = Math.max(0, ...rows.map((r) => visibleLength(r.time)));
+  const actorWidth = Math.max(0, ...rows.map((r) => visibleLength(r.actor)));
+  return rows.map(
+    (r) =>
+      `  ${dim(padVisible(r.time, timeWidth))}  ${bold(padVisible(r.actor, actorWidth))}  ${r.what}`
+  );
+};
+
+export const formatIssueEventsText = (
+  ref: string,
+  events: IssueEvent[],
+  colorize: boolean,
+  now: Date,
+  options: { filter?: IssueEventsFilter; comments?: ReadonlyMap<string, string> } = {}
+): string => {
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const scope = options.filter && options.filter !== 'all' ? `, ${options.filter}` : '';
+  const heading = bold(`Events for ${ref} (${events.length}${scope}):`);
+  if (events.length === 0) return `${heading}\n  (no events)`;
+  return [heading, ...formatIssueEventLines(events, colorize, now, options.comments)].join('\n');
+};
+
 export const formatIssueDetailText = (
   detail: IssueDetail,
   colorize: boolean,
@@ -263,9 +477,19 @@ export const formatIssueDetailText = (
   const lines: string[] = [
     `${bold(issue.code || shortId(issue.id))}  ${bold(issue.title)}`,
     `${label('ID')}${issue.id}`,
-    `${label('Status')}${formatStatus(issue.status, colorize)}`,
+    `${label('Status')}${formatIssueStatus(issue.status, colorize)}`,
     `${label('Priority')}${formatIssuePriority(issue.priority, colorize)}`,
   ];
+  if (issue.needsYou || issue.status === 'needs_you') {
+    const why =
+      issue.status === 'needs_you'
+        ? 'yes'
+        : 'yes (its thread is waiting on the owner)';
+    lines.push(`${label('Needs you')}${colorize ? pc.bold(pc.magenta(why)) : why}`);
+  }
+  if (issue.dueAt) {
+    lines.push(`${label('Due')}${formatIssueDue(issue.dueAt, now, issue.status)}`);
+  }
 
   if (issue.projectId) lines.push(`${label('Project')}${issue.projectId}`);
   if (issue.captainId) {
@@ -308,7 +532,7 @@ export const formatIssueDetailText = (
         ['CODE', 'STATUS', 'PRI', 'TITLE'],
         subIssues.map((sub) => [
           sub.code || shortId(sub.id),
-          formatStatus(sub.status, colorize),
+          formatIssueStatus(sub.status, colorize),
           formatIssuePriority(sub.priority, colorize),
           truncate(sub.title, 48),
         ]),
@@ -338,7 +562,60 @@ export const formatIssueDetailText = (
     }
   }
 
+  const events = detail.events ?? [];
+  if (events.length > 0) {
+    const recent = events.slice(-SHOW_RECENT_EVENTS);
+    const code = issue.code || shortId(issue.id);
+    const heading =
+      recent.length < events.length
+        ? `Recent activity (last ${recent.length} of ${events.length}; \`ton issues events ${code}\` for all):`
+        : `Recent activity (${events.length}):`;
+    lines.push(
+      '',
+      bold(heading),
+      ...formatIssueEventLines(recent, colorize, now, commentBodies(comments))
+    );
+  }
+
   return lines.join('\n');
+};
+
+/**
+ * The bot this CLI runs as: `$TON618_BOT_ID`, or `$TON618_CAPTAIN_ID` when it names the
+ * calling thread itself. Crew threads (whose `$TON618_CAPTAIN_ID` is their bot) get undefined.
+ */
+const currentBotId = (runtime: TonCommandRuntime): string | undefined => {
+  const botId = runtime.env.TON618_BOT_ID?.trim();
+  if (botId) return botId;
+  const captainId = runtime.env.TON618_CAPTAIN_ID?.trim();
+  const threadId = resolveCurrentThreadId(runtime);
+  return captainId && captainId === threadId ? captainId : undefined;
+};
+
+const THREAD_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+
+/**
+ * Resolve a thread filter (`--assignee`, `--mentions`): `me` is the calling thread (a bot's own
+ * id inside a bot); full ids pass through; short id prefixes and titles resolve via the thread
+ * list. Thread codes (`TH-12`) pass through when the server accepts them (`assignee`), else
+ * they resolve to the thread's id (`mentions` takes an id).
+ */
+const resolveThreadFilter = async (
+  client: ReturnType<TonCommandRuntime['createClient']>,
+  raw: string,
+  runtime: TonCommandRuntime,
+  options: IssuesCommandOptions,
+  codes: 'pass' | 'resolve'
+): Promise<string> => {
+  const trimmed = raw.trim();
+  if (isFullId(trimmed)) return trimmed;
+  if (THREAD_CODE_RE.test(trimmed)) {
+    const code = trimmed.toUpperCase();
+    if (codes === 'pass') return code;
+    const threads = await client.listThreads({ archived: true, limit: 500 });
+    return threads.find((t) => t.code?.toUpperCase() === code)?.id ?? code;
+  }
+  return resolveThreadId(client, trimmed, runtime, options);
 };
 
 export const runIssuesCommand = async (
@@ -362,10 +639,13 @@ export const runIssuesCommand = async (
         ? await resolveProjectId(client, projectRaw)
         : undefined;
 
+      // Inside a bot, list that bot's issues unless the caller scopes it another way.
       const captainRaw = optString(options.captain);
+      const defaultBotId =
+        !captainRaw && !projectRaw && !options.all ? currentBotId(runtime) : undefined;
       const captainId = captainRaw
         ? await resolveCaptainRef(client, captainRaw, runtime, options)
-        : undefined;
+        : defaultBotId;
 
       const parentRaw = optString(options.parent);
       const parentIssueId = parentRaw
@@ -377,6 +657,16 @@ export const runIssuesCommand = async (
         ? await resolveThreadId(client, threadRaw, runtime, options)
         : undefined;
 
+      const assigneeRaw = optString(options.assignee);
+      const assignee = assigneeRaw
+        ? await resolveThreadFilter(client, assigneeRaw, runtime, options, 'pass')
+        : undefined;
+
+      const mentionsRaw = optString(options.mentions);
+      const mentions = mentionsRaw
+        ? await resolveThreadFilter(client, mentionsRaw, runtime, options, 'resolve')
+        : undefined;
+
       const issues = await client.listIssues({
         projectId,
         captainId,
@@ -384,6 +674,8 @@ export const runIssuesCommand = async (
         parentIssueId,
         rootOnly: options.root ? true : undefined,
         threadId,
+        assignee,
+        mentions,
         q: optString(options.query),
         limit,
       });
@@ -392,7 +684,12 @@ export const runIssuesCommand = async (
         writeJson(runtime, issues);
         return 0;
       }
-      writeLine(runtime, formatIssueListText(issues, colorize));
+      const lines = [formatIssueListText(issues, colorize)];
+      if (defaultBotId) {
+        const note = "(this bot's issues; pass --all for every issue)";
+        lines.push(colorize ? pc.dim(note) : note);
+      }
+      writeLine(runtime, lines.join('\n'));
       return 0;
     }
 
@@ -412,6 +709,43 @@ export const runIssuesCommand = async (
       return 0;
     }
 
+    case 'events':
+    case 'activity':
+    case 'timeline': {
+      const rawRef = optString(rest[0]);
+      if (!rawRef) {
+        throw new SilentError(
+          'Usage: ton issues events <code|id> [--filter all|comments|agents]'
+        );
+      }
+      const filter = oneOf(
+        optString(options.filter)?.toLowerCase(),
+        EVENT_FILTERS,
+        '--filter'
+      );
+      const ref = await resolveIssueRef(client, rawRef);
+      const events = await client.listIssueEvents(ref, filter);
+      if (isJsonMode(options)) {
+        writeJson(runtime, events);
+        return 0;
+      }
+      // Comment events may carry only a comment id: fetch the bodies once when needed.
+      const needsBodies = events.some(
+        (e) =>
+          e.kind === 'commented' &&
+          e.commentId &&
+          !(typeof e.data?.excerpt === 'string' || typeof e.data?.body === 'string')
+      );
+      const comments = needsBodies
+        ? commentBodies((await client.getIssue(ref)).comments)
+        : undefined;
+      writeLine(
+        runtime,
+        formatIssueEventsText(ref, events, colorize, runtime.now(), { filter, comments })
+      );
+      return 0;
+    }
+
     case 'create':
     case 'new': {
       const title =
@@ -419,12 +753,13 @@ export const runIssuesCommand = async (
         (rest.length > 0 ? rest.join(' ').trim() : undefined);
       if (!title) {
         throw new SilentError(
-          'Usage: ton issues create --title "..." [--project <id>] [--captain <id|me>] [--description "..."] [--status <s>] [--priority <p>] [--parent <code|id>] [--assign <threadId>] [--labels a,b]'
+          'Usage: ton issues create --title "..." [--project <id>] [--captain <id|me>] [--description "..."] [--status <s>] [--priority urgent|high|normal|low] [--parent <code|id>] [--assign <threadId|me>] [--due YYYY-MM-DD] [--labels a,b]'
         );
       }
 
       const status = parseIssueStatus(options.status);
       const priority = parseIssuePriority(options.priority);
+      const dueAt = parseDue(options.due) ?? undefined;
 
       const explicitProject = optString(options.project);
       const projectId = explicitProject
@@ -461,6 +796,7 @@ export const runIssuesCommand = async (
         parentIssueId,
         assignedThreadId,
         labels: labels && labels.length > 0 ? labels : undefined,
+        dueAt,
       };
 
       const created = await client.createIssue(input);
@@ -472,8 +808,9 @@ export const runIssuesCommand = async (
         runtime,
         [
           `Created issue ${created.code} (${shortId(created.id)})`,
-          `status=${formatStatus(created.status, colorize)}`,
+          `status=${formatIssueStatus(created.status, colorize)}`,
           `priority=${created.priority}`,
+          ...(created.dueAt ? [`due=${dueDate(created.dueAt)}`] : []),
           `title=${JSON.stringify(created.title)}`,
         ].join('  ')
       );
@@ -484,7 +821,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       if (!rawRef) {
         throw new SilentError(
-          'Usage: ton issues update <code|id> [--title "..."] [--description "..."] [--status <s>] [--priority <p>] [--parent <code|id|none>] [--assign <threadId|none>] [--labels a,b]'
+          'Usage: ton issues update <code|id> [--title "..."] [--description "..."] [--status needs_you|todo|in_progress|in_review|done|cancelled] [--priority urgent|high|normal|low] [--parent <code|id|none>] [--assign <threadId|me|none>] [--due <YYYY-MM-DD|none>] [--labels a,b]'
         );
       }
       const ref = await resolveIssueRef(client, rawRef);
@@ -527,6 +864,9 @@ export const runIssuesCommand = async (
             ? null
             : await resolveCaptainRef(client, rawCaptain, runtime, options);
       }
+      if (options.due !== undefined) {
+        patch.dueAt = parseDue(options.due) ?? null;
+      }
       if (options.labels !== undefined) {
         const rawLabels = Array.isArray(options.labels)
           ? options.labels.join(',')
@@ -539,7 +879,7 @@ export const runIssuesCommand = async (
 
       if (Object.keys(patch).length === 0) {
         throw new SilentError(
-          'No update fields specified (pass e.g. --title, --description, --status, --priority, --parent, --assign, or --labels).'
+          'No update fields specified (pass e.g. --title, --description, --status, --priority, --parent, --assign, --due, or --labels).'
         );
       }
 
@@ -552,8 +892,9 @@ export const runIssuesCommand = async (
         runtime,
         [
           `Updated issue ${updated.code} (${shortId(updated.id)})`,
-          `status=${formatStatus(updated.status, colorize)}`,
+          `status=${formatIssueStatus(updated.status, colorize)}`,
           `priority=${updated.priority}`,
+          ...(updated.dueAt ? [`due=${dueDate(updated.dueAt)}`] : []),
           `title=${JSON.stringify(updated.title)}`,
         ].join('  ')
       );
@@ -748,21 +1089,26 @@ export const registerIssuesCommand = (
   cli
     .command(
       'issues [...args]',
-      'Track issues, sub-issues, thread/PR links, comments, and GitHub imports'
+      'Your native ton618 work tracker (not GitHub Issues): issues, sub-issues, links, comments, activity'
     )
     .alias('issue')
     .alias('iss')
     .usage(USAGE)
     .option('--project <id>', 'Project ID, slug, or name (default $TON618_PROJECT_ID on create)')
-    .option('--status <status>', 'Status: todo|in_progress|in_review|done|cancelled (list also accepts open)')
-    .option('--priority <priority>', 'Priority: none|low|medium|high|urgent (create, update)')
+    .option('--status <status>', 'Status: needs_you|todo|in_progress|in_review|done|cancelled (list also accepts open)')
+    .option('--priority <priority>', 'Priority: urgent|high|normal|low (create, update)')
     .option('--title <title>', 'Issue title (create, update)')
     .option('--description <text>', 'Issue description (create, update)')
     .option('--parent <code|id>', 'Parent issue code or ID ("none" clears on update)')
     .option('--root', 'Only root issues without a parent (list)')
+    .option('--all', "List every issue, not just the current bot's (list)")
     .option('--thread <id>', 'Filter by thread ID/prefix/"me" (list) or link a thread (link)')
+    .option('--assignee <thread>', 'Filter by assigned thread ID/code/"me" (list)')
+    .option('--mentions <thread>', 'Filter to issues that @mention a thread ID/"me" (list)')
     .option('--assign <threadId>', 'Assign thread ID/prefix/"me" ("none" clears on update)')
+    .option('--due <date>', 'Due date YYYY-MM-DD or RFC3339 ("none" clears on update)')
     .option('--labels <labels>', 'Comma-separated labels ("none" clears on update)')
+    .option('--filter <filter>', 'Events to show: all|comments|agents (events)')
     .option('-q, --query <text>', 'Search issues by title or code (list)')
     .option('--limit <n>', 'Max issues to return (list)')
     .option('--pr <url>', 'GitHub PR URL to link (link)')

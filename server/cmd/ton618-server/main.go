@@ -659,7 +659,7 @@ func main() {
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
 		// Per-thread sandboxes: threads still on another thread's machine (shared machines
-		// before migration 022) each get their own sleeping sandbox, once at start.
+		// before migration 023) each get their own sleeping sandbox, once at start.
 		go func() {
 			ctx, cancel := context.WithTimeout(watchCtx, 5*time.Minute)
 			defer cancel()
