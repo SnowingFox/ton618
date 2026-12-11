@@ -19,6 +19,7 @@ import {
 import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
   useBotPRs,
+  useIssue,
   useIssues,
   useMachines,
   useProjectPRs,
@@ -27,6 +28,7 @@ import {
   useTargets,
   useThreadPRs,
   useWakeMachine,
+  type Issue,
   type PullRequestInfo,
   type QuestionBlock,
   type Thread,
@@ -56,16 +58,23 @@ import {
 } from "../machines/machine-model";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
+import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
-import { IssuesTab } from "./issues-tab";
+import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
+import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
+import { IssueStatusIcon } from "./issue-primitives";
+import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
 import {
+  isIssueTabId,
+  parseIssueTabId,
   useThreadWorkspacePanelState,
   useWorkspacePanelStore,
   type WorkspacePanelTab,
+  type WorkspacePanelTabId,
 } from "./workspace-panel-store";
 
 export interface WorkspacePanelProps {
@@ -94,6 +103,24 @@ export interface WorkspacePanelProps {
 }
 
 const PANEL_EXIT_MS = 150;
+
+/** Issue tab label: status icon + code, fixed-width skeleton until the issue loads. */
+function IssueTabLabel({ issueIdOrCode }: { issueIdOrCode: string }): React.JSX.Element {
+  const query = useIssue(issueIdOrCode);
+  const issue = query.data?.issue;
+  if (!issue) {
+    if (query.error) {
+      return <span className="whitespace-nowrap text-muted-foreground-3">Issue</span>;
+    }
+    return <IssueTabLabelSkeleton />;
+  }
+  return (
+    <span className="flex items-center gap-1.5" title={`${issue.code} ${issue.title}`}>
+      <IssueStatusIcon status={issue.needsYou && issue.status !== "done" && issue.status !== "cancelled" ? "needs_you" : issue.status} size={12} />
+      <span className="whitespace-nowrap font-mono tabular-nums">{issue.code}</span>
+    </span>
+  );
+}
 
 const TAB_META: Record<
   WorkspacePanelTab,
@@ -154,7 +181,8 @@ export function WorkspacePanel({
   const closeTab = useWorkspacePanelStore((s) => s.closeTab);
   const openBotFile = useWorkspacePanelStore((s) => s.openBotFile);
   const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
-  const setFocusedIssue = useWorkspacePanelStore((s) => s.setFocusedIssue);
+  const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
+  const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -162,12 +190,23 @@ export function WorkspacePanel({
 
   const mounted = presence.value !== null;
 
-  // Lightweight badge counts (only enabled while panel is mounted).
+  // Lightweight badge counts (only enabled while panel is mounted). Bots count only their own issues.
   const issueParams = React.useMemo(() => {
-    if (thread?.projectId) return { projectId: thread.projectId, status: "open" as const };
-    if (isBot) return { captainId: threadId, status: "open" as const };
-    return { threadId, status: "open" as const };
-  }, [thread?.projectId, isBot, threadId]);
+    const { limit: _limit, ...base } = issueListParamsFor(threadId, thread, isBot);
+    return { ...base, status: "open" as const };
+  }, [threadId, thread, isBot]);
+
+  const bot = useBotIdentity(threadId, thread, isBot);
+  const handleOpenIssue = React.useCallback(
+    (issue: Issue) => openIssueTab(threadId, issue.id, defaults),
+    [openIssueTab, threadId, defaults],
+  );
+  const { spawn: spawnCrewForIssue, spawningIssueId } = useSpawnCrewForIssue({
+    threadId,
+    thread,
+    isBot,
+    onNavigateThread,
+  });
 
   const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
   const openIssueCount = openIssuesQuery.data?.length ?? 0;
@@ -307,10 +346,11 @@ export function WorkspacePanel({
   const visibleTabs = panelState.openTabs.filter((tab) =>
     tab === "setup" ? isBot : true,
   );
-  const activeTab: WorkspacePanelTab =
+  const activeTab: WorkspacePanelTabId =
     panelState.activeTab === "setup" && !isBot
       ? "overview"
       : panelState.activeTab;
+  const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
 
   const isFullscreen = presentation === "fullscreen";
   const leaving = presence.leaving;
@@ -349,7 +389,10 @@ export function WorkspacePanel({
           className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {visibleTabs.map((tab) => {
-            const meta = TAB_META[tab];
+            const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
+            const meta = issueRef ? null : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !meta) return null;
+            const label = meta?.label ?? issueRef ?? "Issue";
             const selected = activeTab === tab;
             const pinned = tab === "overview" || tab === "issues";
             const closeable = tab !== "overview";
@@ -374,7 +417,11 @@ export function WorkspacePanel({
                   onClick={() => setActiveTab(threadId, tab, defaults)}
                   className="flex cursor-pointer items-center gap-1.5 outline-none"
                 >
-                  <span className="whitespace-nowrap">{meta.label}</span>
+                  {issueRef ? (
+                    <IssueTabLabel issueIdOrCode={issueRef} />
+                  ) : (
+                    <span className="whitespace-nowrap">{label}</span>
+                  )}
                   {showIssueCount && (
                     <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
                       {openIssueCount}
@@ -384,10 +431,11 @@ export function WorkspacePanel({
                 {closeable && !pinned && (
                   <button
                     type="button"
-                    aria-label={`Close ${meta.label} tab`}
+                    aria-label={`Close ${label} tab`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      closeTab(threadId, tab, defaults);
+                      if (issueRef) closeIssueTab(threadId, issueRef, defaults);
+                      else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
                       "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
@@ -576,6 +624,7 @@ export function WorkspacePanel({
                 onOpenTab={(tab) => openTab(threadId, tab, defaults)}
                 onOpenBotFile={(path) => openBotFile(threadId, path, defaults)}
                 onOpenSubagent={(taskId) => openSubagent(threadId, taskId, defaults)}
+                onOpenIssue={handleOpenIssue}
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
                 onNavigateThread={onNavigateThread}
@@ -589,11 +638,22 @@ export function WorkspacePanel({
                 threadId={threadId}
                 thread={thread}
                 isBot={isBot}
-                focusedIssueId={panelState.focusedIssueId}
-                onFocusIssue={(id) => setFocusedIssue(threadId, id, defaults)}
+                onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />
             </div>
+          )}
+
+          {activeIssueId && (
+            <IssueDetailTab
+              key={activeIssueId}
+              issueIdOrCode={activeIssueId}
+              bot={bot}
+              onOpenIssue={handleOpenIssue}
+              onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
+              onSpawnCrew={spawnCrewForIssue}
+              spawningIssueId={spawningIssueId}
+            />
           )}
 
           {activeTab === "files" && (
