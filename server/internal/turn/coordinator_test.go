@@ -936,8 +936,8 @@ func TestCoordinatorEditTurnAndSteer(t *testing.T) {
 	if !strings.HasPrefix(edit2Req.Prompt, "[Edited previous message]") {
 		t.Fatalf("expected resumed EditTurn prompt prefix, got %q", edit2Req.Prompt)
 	}
-	if edit2Req.PermissionMode != "auto" {
-		t.Fatalf("expected permissionMode='auto' forwarded to harness, got %q", edit2Req.PermissionMode)
+	if edit2Req.PermissionMode != "bypassPermissions" {
+		t.Fatalf("expected permissionMode='bypassPermissions' forwarded to harness, got %q", edit2Req.PermissionMode)
 	}
 
 	// Verify old turn 2 and turn 3 were deleted while turn 1 and t2Edited remain.
