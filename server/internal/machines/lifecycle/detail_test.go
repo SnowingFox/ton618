@@ -90,6 +90,7 @@ func TestMachineDetailJSONMatchesProtocolTS(t *testing.T) {
 		DisplayStatus: DisplayIdle, ActiveLeases: []machines.Lease{}, Instance: &inst, Instances: []machines.Instance{inst},
 		Checkpoints: []machines.Checkpoint{{ID: "c"}}, SleepsInSeconds: &sec, HibernatesAt: &now, ReclaimsAt: &now,
 		ThreadIDs: []string{"th"}, LatestMetrics: &telemetry.MetricSample{MachineID: "m"},
+		ThreadTitle: "t", ThreadLastActivityAt: &now, Checkpoint: &machines.Checkpoint{ID: "c"}, CheckpointExpiresAt: &now,
 	}
 	assertSameKeys(t, "MachineDetail", goKeys(t, full), tsKeys(t, "MachineDetail"))
 
@@ -160,7 +161,7 @@ func TestMachinesConfigJSONMatchesProtocolTS(t *testing.T) {
 	if locked["small"] || locked["medium"] || !locked["ultra"] || !locked["hyper"] || !locked["bigguy"] {
 		t.Fatalf("size locks: %v", locked)
 	}
-	if cfg.Policy.IdleSleepAfterSeconds != 120 || cfg.Policy.RunLeaseMaxSeconds != 6*3600 {
+	if cfg.Policy.IdleSleepAfterSeconds != 120 || cfg.Policy.RunLeaseMaxSeconds != 6*3600 || cfg.Policy.CheckpointTTLSeconds != 7*86400 {
 		t.Fatalf("policy: %+v", cfg.Policy)
 	}
 }

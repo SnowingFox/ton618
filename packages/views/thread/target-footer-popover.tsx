@@ -9,15 +9,12 @@ import {
   Folder,
   GitBranch,
   Laptop,
-  Plus,
   Server,
   Sun,
 } from "lucide-react";
 import {
-  useCreateMachine,
   useMachine,
   useMachineMetrics,
-  useMachines,
   useMachinesConfig,
   useTargetGit,
   useTargets,
@@ -26,7 +23,6 @@ import {
   type ExecutionTarget,
   type MachineMetricSample,
   type MachineSize,
-  type MachineView,
   type Project,
   type PullRequestInfo,
   type Thread,
@@ -53,11 +49,13 @@ import {
 import { compactPath } from "../common/format";
 import { PullRequestBadge } from "../git/pr-badge";
 import {
+  availableProviders,
   isMachineAsleep,
   isMachineAwake,
-  machineStatusMeta,
   percentOf,
+  pickDefaultSize,
   resolveDisplayStatus,
+  resolveSizeOptions,
 } from "../machines/machine-model";
 import { useNow } from "../machines/use-live-ui";
 import {
@@ -69,6 +67,7 @@ import {
   resolveCloudFooterTrigger,
   resolveCloudPopoverStatus,
 } from "./target-footer-model";
+import { isMachineTarget } from "../devboxes/devbox-utils";
 
 const GIB = 1024 ** 3;
 const SPARK_W = 240;
@@ -432,7 +431,6 @@ export function TargetFooterPopover({
 
   const wakeMachine = useWakeMachine();
   const updateThread = useUpdateThread();
-  const createMachine = useCreateMachine();
 
   const runtimeViewOpen = open && view === "runtime";
 
@@ -446,7 +444,6 @@ export function TargetFooterPopover({
   const displayStatus = machine ? resolveDisplayStatus(machine) : undefined;
   const machineAwake = displayStatus ? isMachineAwake(displayStatus) : false;
 
-  const machinesQuery = useMachines(undefined, { enabled: runtimeViewOpen });
   const machinesConfigQuery = useMachinesConfig({
     enabled: Boolean(target?.machineId) || runtimeViewOpen,
   });
@@ -521,40 +518,30 @@ export function TargetFooterPopover({
       <TargetKindIcon kind={targetKind} className={className} />
     );
 
-  const cloudMachines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
   const cloudEnabled = machinesConfigQuery.data?.enabled !== false;
-  const defaultNewSize =
-    sizes.find((s) => s.id === "large" && !s.locked) ??
-    sizes.find((s) => !s.locked);
+  // "Run on Cloud" gives the thread its own sandbox at the default size (Large, or the largest
+  // the provider fits); the project's environment size, when set, is applied by the server.
+  const config = machinesConfigQuery.data;
+  const defaultProvider = config
+    ? (availableProviders(config.providers).find((p) => p.id === config.defaultProvider) ??
+      availableProviders(config.providers)[0])
+    : undefined;
+  const defaultSizeId = config
+    ? pickDefaultSize(resolveSizeOptions(config.sizes, defaultProvider))
+    : undefined;
+  const defaultNewSize = sizes.find((s) => s.id === defaultSizeId);
+  // The thread already runs on its own sandbox (a legacy unbound machine gets it a new one).
+  const onOwnSandbox = Boolean(machine && thread && machine.threadId === thread.id);
   const localAndSshTargets = (targetsQuery.data ?? []).filter(
-    (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
+    (t) => !isMachineTarget(t) && (t.kind === "local" || t.kind === "ssh"),
   );
-  const switching = updateThread.isPending || createMachine.isPending;
+  const switching = updateThread.isPending;
 
   const handleCopyPath = async () => {
     if (!effectiveCwd) return;
     if (await copyText(effectiveCwd)) {
       toast.success("Copied working directory");
     }
-  };
-
-  const handleSwitchToMachine = (nextMachine: MachineView) => {
-    if (isStreaming || switching) return;
-    if (machine?.id === nextMachine.id) {
-      setOpen(false);
-      return;
-    }
-    updateThread.mutate(
-      { id: thread.id, patch: { machineId: nextMachine.id } },
-      {
-        onSuccess: () => {
-          toast.success(`Switched runtime to ${nextMachine.name}`);
-          setOpen(false);
-          setView("summary");
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
   };
 
   const handleSwitchToTarget = (nextTarget: ExecutionTarget) => {
@@ -576,36 +563,20 @@ export function TargetFooterPopover({
     );
   };
 
-  const handleContinueOnNewCloud = () => {
+  const handleRunOnCloud = () => {
     if (isStreaming || switching) return;
-    const defaultSize = defaultNewSize?.id ?? "small";
-    const baseNameSeed = project?.name || thread.title || "cloud";
-    const slug = baseNameSeed
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 18);
-    const machineName = slug ? `${slug}-cloud` : undefined;
-    createMachine.mutate(
+    if (machine && onOwnSandbox) {
+      setOpen(false);
+      setView("summary");
+      return;
+    }
+    updateThread.mutate(
+      { id: thread.id, patch: { runOn: "cloud" } },
       {
-        name: machineName,
-        projectId: thread.projectId || undefined,
-        size: defaultSize,
-        start: true,
-      },
-      {
-        onSuccess: (created) => {
-          updateThread.mutate(
-            { id: thread.id, patch: { machineId: created.id } },
-            {
-              onSuccess: () => {
-                toast.success(`Continuing on cloud (${created.name})`);
-                setOpen(false);
-                setView("summary");
-              },
-              onError: (err) => toast.error(err.message),
-            },
-          );
+        onSuccess: () => {
+          toast.success("Running on Cloud: this thread has its own sandbox");
+          setOpen(false);
+          setView("summary");
         },
         onError: (err) => toast.error(err.message),
       },
@@ -733,75 +704,48 @@ export function TargetFooterPopover({
               {cloudEnabled && (
                 <div className="flex flex-col gap-0.5">
                   <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground-3 uppercase">
-                    Cloud machines
+                    Cloud
                   </div>
                   <button
                     type="button"
-                    data-slot="footer-new-cloud-machine"
+                    data-slot="footer-run-on-cloud"
+                    title="This thread runs on its own cloud sandbox (created on first use, reused after)"
                     disabled={isStreaming || switching}
-                    onClick={handleContinueOnNewCloud}
-                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-secondary/45 px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={handleRunOnCloud}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {createMachine.isPending ? (
+                    {updateThread.isPending && updateThread.variables?.patch.runOn === "cloud" ? (
                       <DotGridLoader shape="sine_3x3" size={14} className="shrink-0 text-foreground" />
                     ) : (
-                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card text-foreground">
-                        <Plus className="size-3" />
-                      </span>
+                      <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                     )}
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className={cn("truncate font-medium", createMachine.isPending && "ton-shimmer")}>
-                        {createMachine.isPending ? "Starting cloud machine…" : "New cloud machine"}
+                      <span
+                        className={cn(
+                          "truncate font-medium",
+                          updateThread.isPending &&
+                            updateThread.variables?.patch.runOn === "cloud" &&
+                            "ton-shimmer",
+                        )}
+                      >
+                        Run on Cloud
                       </span>
-                      <span className="truncate text-[11px] text-muted-foreground-2 tabular-nums">
-                        {defaultNewSize
-                          ? `${formatMachineRowSpec(defaultNewSize)} · sleeps when idle`
-                          : "Isolated Linux runtime · sleeps when idle"}
-                      </span>
+                      {machinesConfigQuery.isLoading ? (
+                        <Skeleton className="my-0.5 h-3 w-40 rounded-[3px]" />
+                      ) : (
+                        <span className="truncate text-[11px] text-muted-foreground-2 tabular-nums">
+                          {machine && onOwnSandbox && currentSize
+                            ? formatMachineRowSpec(currentSize)
+                            : defaultNewSize
+                              ? formatMachineRowSpec(defaultNewSize)
+                              : "Its own Linux sandbox · sleeps when idle"}
+                        </span>
+                      )}
                     </div>
+                    {machine && onOwnSandbox && (
+                      <Check className="size-3.5 shrink-0 text-foreground" />
+                    )}
                   </button>
-
-                  {machinesQuery.isLoading ? (
-                    <div className="flex flex-col gap-1 px-2.5 py-1.5">
-                      <Skeleton className="h-9 w-full rounded-md" />
-                    </div>
-                  ) : (
-                    cloudMachines.map((m) => {
-                      const meta = machineStatusMeta(m);
-                      const isCurrent = machine?.id === m.id;
-                      const sizeObj = sizes.find((s) => s.id === m.size);
-                      const rowDisplay = resolveDisplayStatus(m);
-                      const rowStatusLabel = isMachineAwake(rowDisplay) ? "Awake" : meta.label;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          disabled={isStreaming || switching}
-                          onClick={() => handleSwitchToMachine(m)}
-                          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="truncate font-medium text-foreground">
-                                {m.name}
-                              </span>
-                              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground-2">
-                                <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-                                <span>{rowStatusLabel}</span>
-                              </span>
-                            </div>
-                            <span className="truncate text-[11px] text-muted-foreground-2 tabular-nums">
-                              {formatMachineRowSpec(sizeObj, m.size)}
-                            </span>
-                          </div>
-                          {isCurrent && (
-                            <Check className="size-3.5 shrink-0 text-foreground" />
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
                 </div>
               )}
 

@@ -448,6 +448,7 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "bot not found")
 		return
 	}
+	s.deleteThreadSandbox(ctx, bot.ID)
 	if s.realtimeHub != nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
 			Type:     "thread.deleted",

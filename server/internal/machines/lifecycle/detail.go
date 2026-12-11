@@ -42,6 +42,12 @@ type MachineDetail struct {
 	ReclaimsAt      *time.Time              `json:"reclaimsAt,omitempty"`
 	ThreadIDs       []string                `json:"threadIds"`
 	LatestMetrics   *telemetry.MetricSample `json:"latestMetrics,omitempty"`
+	// Per-thread sandboxes: the thread this sandbox runs, its current checkpoint and when that
+	// checkpoint expires (set for machines bound to a thread).
+	ThreadTitle          string               `json:"threadTitle,omitempty"`
+	ThreadLastActivityAt *time.Time           `json:"threadLastActivityAt,omitempty"`
+	Checkpoint           *machines.Checkpoint `json:"checkpoint,omitempty"`
+	CheckpointExpiresAt  *time.Time           `json:"checkpointExpiresAt,omitempty"`
 }
 
 // DisplayStatus derives the user-facing status: awake machines are active while any lease
@@ -138,7 +144,9 @@ func (c *Controller) Detail(ctx context.Context, id string, full bool) (MachineD
 		}
 		d.Checkpoints = cps
 	}
-	return d, nil
+	one := []MachineDetail{d}
+	c.attachThreads(ctx, one)
+	return one[0], nil
 }
 
 // List returns the non-deleted machines of a workspace ("" = all), optionally one project's,
@@ -172,6 +180,7 @@ func (c *Controller) List(ctx context.Context, workspaceID, projectID string) ([
 		}
 		out = append(out, d)
 	}
+	c.attachThreads(ctx, out)
 	return out, nil
 }
 
@@ -201,6 +210,8 @@ type PolicyView struct {
 	ReclaimAfterSeconds    int64 `json:"reclaimAfterSeconds"`
 	ManualKeepAwakeSeconds int64 `json:"manualKeepAwakeSeconds"`
 	RunLeaseMaxSeconds     int64 `json:"runLeaseMaxSeconds"`
+	// CheckpointTTLSeconds: a cloud thread's checkpoint is kept this long after its last activity.
+	CheckpointTTLSeconds int64 `json:"checkpointTtlSeconds"`
 }
 
 // MachinesConfigView is GET /api/machines/config (JSON: MachinesConfig).
@@ -235,6 +246,7 @@ func (c *Controller) Config(ctx context.Context, workspaceID string) MachinesCon
 			IdleSleepAfterSeconds: secs(c.policy.IdleSleepAfter), WindDownSeconds: secs(c.policy.WindDown),
 			HibernateAfterSeconds: secs(c.policy.HibernateAfter), ReclaimAfterSeconds: secs(c.policy.ReclaimAfter),
 			ManualKeepAwakeSeconds: secs(c.policy.ManualKeepAwake), RunLeaseMaxSeconds: secs(c.policy.RunLeaseMax),
+			CheckpointTTLSeconds: secs(c.policy.CheckpointTTL),
 		},
 	}
 	for _, p := range provs {

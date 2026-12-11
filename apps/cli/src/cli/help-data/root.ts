@@ -48,7 +48,7 @@ export const DETAILED_HELP: [command: string, description: string][] = [
   ['ton help tasks', 'Show background subagent/shell tasks and server jobs'],
   ['ton help targets', 'Show execution targets, git inspection, and projects'],
   ['ton help models', 'Show models, providers, quotas, usage, and gateway commands'],
-  ['ton help machines', 'Show cloud machine lifecycle, sizes, and checkpoints'],
+  ['ton help machines', 'Show cloud sandboxes (one per cloud thread), sizes, and checkpoints'],
   ['ton help devices', 'Show paired devices and pairing approval'],
   ['ton help env', "Show a project's machine environment and prebuilds"],
   ['ton help billing', 'Show plan, credits, usage, ledger, and top-ups'],

@@ -59,6 +59,7 @@ import {
 } from "../machines/machine-model";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation } from "../navigation";
+import { isMachineTarget } from "../devboxes/devbox-utils";
 
 export interface SetupTabProps {
   botId: string;
@@ -71,7 +72,8 @@ export interface SetupTabProps {
 
 const SAME_AS_BOT = "__same__";
 const TARGET_PREFIX = "target:";
-const MACHINE_PREFIX = "machine:";
+/** Runtime value: the bot (or its crew) runs on its own cloud sandbox (one per thread). */
+const CLOUD = "cloud";
 
 type InstructionFile = "SOUL.md" | "CREW.md" | "NOTES.md" | "MEMORY.md";
 const INSTRUCTION_FILES: readonly InstructionFile[] = [
@@ -349,23 +351,31 @@ export function SetupTab({
   );
   const models = modelsQuery.data ?? [];
   const standaloneTargets = React.useMemo(
-    () => targets.filter((t) => !t.machineId),
+    () => targets.filter((t) => !isMachineTarget(t)),
     [targets],
   );
 
-  // Resolve current bot runtime into encoded `target:<id>` or `machine:<id>`
+  // The bot's own cloud sandbox (if it runs on one): its status and Wake show in the header.
+  const botSandbox = React.useMemo(
+    () =>
+      bot
+        ? machines.find((m) => m.targetId && m.targetId === bot.targetId && m.threadId === bot.id) ??
+          machines.find((m) => m.targetId && m.targetId === bot.targetId)
+        : undefined,
+    [bot, machines],
+  );
+
+  // Resolve current bot runtime into encoded `target:<id>` or `cloud`
   const initialBotRuntime = React.useMemo(() => {
     if (!bot) return "";
     const boundTarget = targets.find((t) => t.id === bot.targetId);
-    if (boundTarget?.machineId) return `${MACHINE_PREFIX}${boundTarget.machineId}`;
-    const byMachineTarget = machines.find((m) => m.targetId && m.targetId === bot.targetId);
-    if (byMachineTarget) return `${MACHINE_PREFIX}${byMachineTarget.id}`;
+    if (boundTarget?.machineId || botSandbox) return CLOUD;
     return bot.targetId ? `${TARGET_PREFIX}${bot.targetId}` : "";
-  }, [bot, targets, machines]);
+  }, [bot, targets, botSandbox]);
 
   const initialCrewRuntime = React.useMemo(() => {
     const cfg = bot?.botConfig;
-    if (cfg?.crewMachineId) return `${MACHINE_PREFIX}${cfg.crewMachineId}`;
+    if (cfg?.crewRunOn === "cloud" || cfg?.crewMachineId) return CLOUD;
     if (cfg?.crewTargetId) return `${TARGET_PREFIX}${cfg.crewTargetId}`;
     return SAME_AS_BOT;
   }, [bot?.botConfig]);
@@ -442,9 +452,7 @@ export function SetupTab({
     }
   }, [crewHarness, models, crewModelKey, crewRouteId]);
 
-  const activeBotMachine = botRuntime.startsWith(MACHINE_PREFIX)
-    ? machines.find((m) => m.id === botRuntime.slice(MACHINE_PREFIX.length))
-    : undefined;
+  const activeBotMachine = botRuntime === CLOUD ? botSandbox : undefined;
   const activeBotMachineStatus = activeBotMachine
     ? resolveDisplayStatus(activeBotMachine)
     : undefined;
@@ -454,15 +462,11 @@ export function SetupTab({
 
   const renderRuntimeLabel = (value: string, sameLabel?: string): React.ReactNode => {
     if (value === SAME_AS_BOT) return sameLabel ?? "Same as bot";
-    if (value.startsWith(MACHINE_PREFIX)) {
-      const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
-      if (!m) return "Cloud machine";
-      const meta = machineStatusMeta(m);
+    if (value === CLOUD) {
       return (
         <span className="flex min-w-0 items-center gap-1.5">
           <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-          <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-          <span className="truncate">{m.name}</span>
+          <span className="truncate">Cloud sandbox</span>
         </span>
       );
     }
@@ -484,20 +488,15 @@ export function SetupTab({
     const botTargetId = botRuntime.startsWith(TARGET_PREFIX)
       ? botRuntime.slice(TARGET_PREFIX.length)
       : undefined;
-    const botMachineId = botRuntime.startsWith(MACHINE_PREFIX)
-      ? botRuntime.slice(MACHINE_PREFIX.length)
-      : undefined;
+    const botOnCloud = botRuntime === CLOUD;
 
     const crewTargetId = crewRuntime.startsWith(TARGET_PREFIX)
       ? crewRuntime.slice(TARGET_PREFIX.length)
       : undefined;
-    const crewMachineId = crewRuntime.startsWith(MACHINE_PREFIX)
-      ? crewRuntime.slice(MACHINE_PREFIX.length)
-      : undefined;
 
     const nextConfig: BotConfig = {
       crewTargetId,
-      crewMachineId,
+      crewRunOn: crewRuntime === CLOUD ? "cloud" : undefined,
       crewHarness,
       crewModelKey: crewModelKey || undefined,
       crewRouteId: crewRouteId || undefined,
@@ -514,7 +513,7 @@ export function SetupTab({
         id: botId,
         patch: {
           targetId: botTargetId,
-          machineId: botMachineId,
+          runOn: botOnCloud ? "cloud" : undefined,
           botConfig: nextConfig,
         },
       },
@@ -666,23 +665,15 @@ export function SetupTab({
                       ))}
                     </SelectGroup>
                   )}
-                  {machines.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Cloud machines</SelectLabel>
-                      {machines.map((m) => {
-                        const meta = machineStatusMeta(m);
-                        return (
-                          <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                              <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-                              <span className="truncate">{m.name}</span>
-                            </span>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectGroup>
-                  )}
+                  <SelectGroup>
+                    <SelectLabel>Cloud</SelectLabel>
+                    <SelectItem value={CLOUD}>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                        <span className="truncate">Cloud sandbox</span>
+                      </span>
+                    </SelectItem>
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             </SetupFieldRow>
@@ -716,23 +707,15 @@ export function SetupTab({
                       ))}
                     </SelectGroup>
                   )}
-                  {machines.length > 0 && (
-                    <SelectGroup>
-                      <SelectLabel>Cloud machines</SelectLabel>
-                      {machines.map((m) => {
-                        const meta = machineStatusMeta(m);
-                        return (
-                          <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                              <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
-                              <span className="truncate">{m.name}</span>
-                            </span>
-                          </SelectItem>
-                        );
-                      })}
-                    </SelectGroup>
-                  )}
+                  <SelectGroup>
+                    <SelectLabel>Cloud</SelectLabel>
+                    <SelectItem value={CLOUD}>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                        <span className="truncate">Cloud sandbox per crew thread</span>
+                      </span>
+                    </SelectItem>
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             </SetupFieldRow>

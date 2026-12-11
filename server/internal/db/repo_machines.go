@@ -196,16 +196,9 @@ func (d *DB) SetMachineThread(ctx context.Context, machineID, threadID string) e
 }
 
 // SharedMachineThread is a thread still pointing at a cloud machine another thread owns
-// (left over from shared machines; see migration 022).
-type SharedMachineThread struct {
-	ThreadID    string
-	WorkspaceID string
-	ProjectID   string
-	OwnerUserID string
-	MachineID   string
-	Size        string
-	Provider    string
-}
+// (left over from shared machines; see migration 022). Defined in machines so the lifecycle
+// controller's startup pass can read it without importing db.
+type SharedMachineThread = machines.SharedMachineThread
 
 // ListThreadsOnForeignMachines lists threads whose target or machine_id belongs to a live machine
 // bound to a different thread.

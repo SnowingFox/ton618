@@ -18,7 +18,7 @@ import type {
 export interface MachineView extends MachineDetail {
   /** Client-only: epoch ms when an idle machine goes to sleep (null/undefined: not idle). */
   sleepsAtMs?: number | null;
-  /** Client-only: placeholder inserted by `useCreateMachine` until the server answers. */
+  /** Client-only: placeholder row shown before the server's row arrives. */
   optimistic?: boolean;
 }
 

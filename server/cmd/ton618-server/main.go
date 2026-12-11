@@ -643,6 +643,19 @@ func main() {
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops
+		// Per-thread sandboxes: threads still on another thread's machine (shared machines
+		// before migration 022) each get their own sleeping sandbox, once at start.
+		go func() {
+			ctx, cancel := context.WithTimeout(watchCtx, 5*time.Minute)
+			defer cancel()
+			moved, err := machineController.EnsureThreadSandboxes(ctx)
+			if err != nil {
+				logger.Printf("machines: per-thread sandboxes: %v", err)
+			}
+			if moved > 0 {
+				logger.Printf("machines: moved %d thread(s) onto their own sandbox", moved)
+			}
+		}()
 	}
 	go connectorManager.Start(watchCtx)
 

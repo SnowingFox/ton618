@@ -865,7 +865,7 @@ export function useUpdateThread() {
         (prev) => (prev ? { ...prev, thread: updated } : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
-      if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
+      if (vars.patch.targetId !== undefined || vars.patch.runOn !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
       }
