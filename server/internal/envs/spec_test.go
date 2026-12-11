@@ -25,7 +25,7 @@ func validSpec() machines.EnvironmentSpec {
 
 func TestNormalizeDefaults(t *testing.T) {
 	s := envs.Normalize(machines.EnvironmentSpec{Repositories: []machines.EnvironmentRepo{{URL: "  https://github.com/a/b  "}}})
-	if s.FormatVersion != 1 || s.Size != "small" || s.Repositories[0].URL != "https://github.com/a/b" {
+	if s.FormatVersion != 1 || s.Size != "large" || s.Repositories[0].URL != "https://github.com/a/b" {
 		t.Fatalf("normalize: %+v", s)
 	}
 	if envs.Normalize(machines.EnvironmentSpec{}).Repositories == nil {

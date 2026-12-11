@@ -496,7 +496,7 @@ func (p *fakeProvider) MachineRef(ref string) (string, int64, string, bool) {
 	return name[2:i], gen, pool, true
 }
 
-func (p *fakeProvider) ID() machines.ProviderID            { return p.id }
+func (p *fakeProvider) ID() machines.ProviderID             { return p.id }
 func (p *fakeProvider) Capabilities() machines.Capabilities { return p.caps }
 func (p *fakeProvider) Available(context.Context) error {
 	p.mu.Lock()
@@ -712,7 +712,7 @@ func (f *fakeCheckpoints) Capture(_ context.Context, m machines.Machine, reason 
 	defer f.mu.Unlock()
 	f.n++
 	cp := machines.Checkpoint{
-		ID: fmt.Sprintf("cp-%d", f.n), MachineID: m.ID, Kind: machines.CheckpointPortable, Generation: m.Generation,
+		ID: fmt.Sprintf("cp-%d", f.n), MachineID: m.ID, ThreadID: machines.CheckpointKey(m), Kind: machines.CheckpointPortable, Generation: m.Generation,
 		Reason: reason, Status: "committed", CreatedAt: time.Now().UTC(),
 	}
 	f.all = append(f.all, cp)
@@ -726,23 +726,23 @@ func (f *fakeCheckpoints) Restore(_ context.Context, m machines.Machine, cp mach
 	return nil
 }
 
-func (f *fakeCheckpoints) Latest(_ context.Context, machineID string) (machines.Checkpoint, bool) {
+func (f *fakeCheckpoints) Latest(_ context.Context, threadID string) (machines.Checkpoint, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i := len(f.all) - 1; i >= 0; i-- {
-		if f.all[i].MachineID == machineID {
+		if f.all[i].ThreadID == threadID {
 			return f.all[i], true
 		}
 	}
 	return machines.Checkpoint{}, false
 }
 
-func (f *fakeCheckpoints) List(_ context.Context, machineID string, _ int) ([]machines.Checkpoint, error) {
+func (f *fakeCheckpoints) List(_ context.Context, threadID string, _ int) ([]machines.Checkpoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := []machines.Checkpoint{}
 	for _, cp := range f.all {
-		if cp.MachineID == machineID {
+		if cp.ThreadID == threadID {
 			out = append(out, cp)
 		}
 	}

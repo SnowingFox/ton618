@@ -39,6 +39,8 @@ type Store interface {
 	ListCheckpoints(ctx context.Context, machineID string, limit int) ([]machines.Checkpoint, error)
 	GetCheckpoint(ctx context.Context, id string) (machines.Checkpoint, error)
 	LatestCommittedCheckpoint(ctx context.Context, machineID string, kind machines.CheckpointKind) (machines.Checkpoint, error)
+	ListThreadCheckpoints(ctx context.Context, threadID string, limit int) ([]machines.Checkpoint, error)
+	LatestThreadCheckpoint(ctx context.Context, threadID string) (machines.Checkpoint, error)
 }
 
 // Options configures a Service.
@@ -147,7 +149,7 @@ func (s *Service) Capture(ctx context.Context, m machines.Machine, reason string
 	hash := ContentHash(man)
 	stats := man.Stats()
 
-	if latest, lerr := s.store.LatestCommittedCheckpoint(ctx, m.ID, machines.CheckpointPortable); lerr == nil && latest.ContentHash == hash {
+	if latest, ok := s.Latest(ctx, machines.CheckpointKey(m)); ok && latest.ContentHash == hash {
 		end(nil, map[string]any{"machineId": m.ID, "reason": reason, "skipped": true, "checkpointId": latest.ID})
 		return latest, nil
 	}
@@ -155,6 +157,7 @@ func (s *Service) Capture(ctx context.Context, m machines.Machine, reason string
 	cp, err := s.store.InsertCheckpoint(ctx, machines.Checkpoint{
 		ID:         uuid.NewString(),
 		MachineID:  m.ID,
+		ThreadID:   machines.CheckpointKey(m),
 		Kind:       machines.CheckpointPortable,
 		Generation: m.Generation,
 		Reason:     reason,
@@ -314,18 +317,19 @@ func (s *Service) restore(ctx context.Context, m machines.Machine, cp machines.C
 	return nil
 }
 
-// Latest returns the machine's newest committed portable checkpoint.
-func (s *Service) Latest(ctx context.Context, machineID string) (machines.Checkpoint, bool) {
-	cp, err := s.store.LatestCommittedCheckpoint(ctx, machineID, machines.CheckpointPortable)
+// Latest returns the thread's current (committed) portable checkpoint. threadID is
+// machines.CheckpointKey: the thread id, or a machine id for machines without a thread.
+func (s *Service) Latest(ctx context.Context, threadID string) (machines.Checkpoint, bool) {
+	cp, err := s.store.LatestThreadCheckpoint(ctx, threadID)
 	if err != nil {
 		return machines.Checkpoint{}, false
 	}
 	return cp, true
 }
 
-// List returns a machine's checkpoints, newest first.
-func (s *Service) List(ctx context.Context, machineID string, limit int) ([]machines.Checkpoint, error) {
-	return s.store.ListCheckpoints(ctx, machineID, limit)
+// List returns a thread's checkpoints, newest first (superseded and expired included).
+func (s *Service) List(ctx context.Context, threadID string, limit int) ([]machines.Checkpoint, error) {
+	return s.store.ListThreadCheckpoints(ctx, threadID, limit)
 }
 
 // Get returns one checkpoint (machines.ErrCheckpointNotFound when unknown).

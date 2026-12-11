@@ -46,14 +46,6 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	if ws == "" {
 		ws = defaultWorkspaceID
 	}
-	sizeID := strings.TrimSpace(in.Size)
-	if sizeID == "" {
-		sizeID = machines.DefaultSize
-	}
-	size, ok := machines.SizeByID(sizeID)
-	if !ok {
-		return MachineDetail{}, fmt.Errorf("%w: unknown machine size %q", ErrInvalidInput, sizeID)
-	}
 	provID := machines.ProviderID(strings.TrimSpace(in.Provider))
 	if provID == "" {
 		provID = c.defaultProvider()
@@ -61,6 +53,14 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	prov, err := c.reg.Get(provID)
 	if err != nil {
 		return MachineDetail{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	sizeID := strings.TrimSpace(in.Size)
+	if sizeID == "" {
+		sizeID = DefaultSizeFor(prov.Capabilities())
+	}
+	size, ok := machines.SizeByID(sizeID)
+	if !ok {
+		return MachineDetail{}, fmt.Errorf("%w: unknown machine size %q", ErrInvalidInput, sizeID)
 	}
 	if !prov.Capabilities().Fits(size) {
 		return MachineDetail{}, fmt.Errorf("%w: the %s provider does not offer the %s size", ErrInvalidInput, provID, size.Label)
@@ -99,6 +99,24 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 		c.wakeAsync(ctx, id)
 	}
 	return c.Detail(ctx, id, false)
+}
+
+// DefaultSizeFor returns machines.DefaultSize (Large) when the provider offers it, else the
+// largest size up to it that the provider fits (Cloudflare tops out at Medium).
+func DefaultSizeFor(caps machines.Capabilities) string {
+	best := ""
+	for _, s := range machines.Sizes {
+		if caps.Fits(s) {
+			best = s.ID
+		}
+		if s.ID == machines.DefaultSize {
+			break
+		}
+	}
+	if best == "" {
+		return machines.DefaultSize
+	}
+	return best
 }
 
 // Update renames a machine or changes its size (applied on its next boot).
@@ -561,7 +579,7 @@ func (c *Controller) recreateInstance(ctx context.Context, f *flight, m machines
 			req.NativeSnapshot, prebuildID = plan.NativeSnapshot, plan.PrebuildID
 		}
 		if m.Generation > 0 {
-			if cp, ok := c.cps.Latest(ctx, m.ID); ok {
+			if cp, ok := c.cps.Latest(ctx, machines.CheckpointKey(m)); ok {
 				restore = &cp
 			}
 		}

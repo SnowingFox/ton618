@@ -123,7 +123,7 @@ func TestEnvironmentEndpoints(t *testing.T) {
 		t.Fatalf("rollback: %d %s", rec.Code, rec.Body)
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &env)
-	if env.CurrentVersion != 4 || env.Spec.Size != "small" || env.Source != "app" {
+	if env.CurrentVersion != 4 || env.Spec.Size != "large" || env.Source != "app" {
 		t.Fatalf("rolled back: %s", rec.Body)
 	}
 	if rec := do(http.MethodPost, "/api/environments/"+env.ID+"/rollback", `{"version":0}`); rec.Code != http.StatusBadRequest {

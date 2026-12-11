@@ -31,5 +31,6 @@ func PolicyFromConfig(c config.MachinesConfig) Policy {
 	set(&p.HibernateAfter, c.HibernateAfter, time.Second)
 	set(&p.ReclaimAfter, c.ReclaimAfter, time.Second)
 	set(&p.ReconcileInterval, c.ReconcileEvery, time.Second)
+	set(&p.CheckpointTTL, c.CheckpointTTL, time.Minute)
 	return p
 }

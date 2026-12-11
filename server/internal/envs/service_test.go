@@ -230,7 +230,7 @@ func TestEnvironmentVersionsAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env.CurrentVersion != 1 || len(env.Spec.Repositories) != 1 || env.Spec.Repositories[0].Branch != "trunk" || env.Spec.Size != "small" {
+	if env.CurrentVersion != 1 || len(env.Spec.Repositories) != 1 || env.Spec.Repositories[0].Branch != "trunk" || env.Spec.Size != "large" {
 		t.Fatalf("default env: %+v", env)
 	}
 	again, _ := h.svc.GetForProject(ctx, "p9")
@@ -344,7 +344,7 @@ func TestPrebuildStateMachine(t *testing.T) {
 		t.Fatalf("start: %+v %v", p1, err)
 	}
 	p1 = waitPrebuild(t, h, p1.ID, machines.PrebuildReady, machines.PrebuildFailed)
-	if p1.Status != machines.PrebuildReady || !p1.IsCurrent || p1.NativeRef == "" || p1.DurationMS < 0 || !strings.Contains(p1.Log, "building small") {
+	if p1.Status != machines.PrebuildReady || !p1.IsCurrent || p1.NativeRef == "" || p1.DurationMS < 0 || !strings.Contains(p1.Log, "building large") {
 		t.Fatalf("p1: %+v", p1)
 	}
 	if len(p1.Inputs.Repos) != 2 || p1.Inputs.Repos[0].Commit != "c1" || p1.Inputs.BaseImageID != "sha256:base1" {

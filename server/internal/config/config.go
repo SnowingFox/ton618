@@ -217,7 +217,8 @@ type MachinesConfig struct {
 	IdleSleepAfter     string  // TON618_MACHINE_IDLE_SLEEP (duration, default 2m)
 	WindDown           string  // TON618_MACHINE_WIND_DOWN (default 2m)
 	HibernateAfter     string  // TON618_MACHINE_HIBERNATE_AFTER (default 24h)
-	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 336h)
+	ReclaimAfter       string  // TON618_MACHINE_RECLAIM_AFTER (default 168h: a sandbox disk asleep 7 days is deleted)
+	CheckpointTTL      string  // TON618_CHECKPOINT_TTL (default 168h: a cloud thread's checkpoint expires 7 days after its last activity)
 	ReconcileEvery     string  // TON618_MACHINE_RECONCILE_EVERY (default 30s)
 	PrebuildCheckEvery string  // TON618_PREBUILD_CHECK_EVERY (default 1h)
 }
@@ -282,6 +283,7 @@ func Load() Config {
 		WindDown:           strings.TrimSpace(os.Getenv("TON618_MACHINE_WIND_DOWN")),
 		HibernateAfter:     strings.TrimSpace(os.Getenv("TON618_MACHINE_HIBERNATE_AFTER")),
 		ReclaimAfter:       strings.TrimSpace(os.Getenv("TON618_MACHINE_RECLAIM_AFTER")),
+		CheckpointTTL:      strings.TrimSpace(os.Getenv("TON618_CHECKPOINT_TTL")),
 		ReconcileEvery:     strings.TrimSpace(os.Getenv("TON618_MACHINE_RECONCILE_EVERY")),
 		PrebuildCheckEvery: strings.TrimSpace(os.Getenv("TON618_PREBUILD_CHECK_EVERY")),
 	}

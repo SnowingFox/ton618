@@ -391,6 +391,7 @@ export const MACHINE_STAGE_COPY: Record<MachineStatusStage, string> = {
   setup: "Running setup…",
   ready: "Machine ready",
   failed: "Machine couldn't start",
+  recovering: "Sandbox restarted, recovering…",
 };
 
 export function machineStageCopy(stage: MachineStatusStage | string): string {
