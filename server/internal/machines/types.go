@@ -52,6 +52,7 @@ const (
 	ProviderDocker     ProviderID = "docker"
 	ProviderCloudflare ProviderID = "cloudflare"
 	ProviderAWS        ProviderID = "aws"
+	ProviderAgent37    ProviderID = "agent37"
 )
 
 // Size is a machine size. MachineMinutesPerMinute = 1 per 4 GiB RAM.
