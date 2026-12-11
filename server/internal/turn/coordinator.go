@@ -707,6 +707,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		execTarget = built
 		l.execTarget = built
 		l.tgtCfg = tgtCfg
+		// W14: attribute this turn's commits to the thread creator's GitHub account.
+		idStart := time.Now()
+		_, idErr := refreshMachineGitIdentity(ctx, built, thread)
+		res.addSpan("machine.git_identity", idStart, idErr, map[string]any{"machineId": tgtCfg.MachineID})
 	}
 
 	// Resolve optional project instructions and effective working directory / worktree.

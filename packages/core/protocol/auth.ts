@@ -95,3 +95,88 @@ export interface ConnectorInfo {
   resourceHint: string;
   accounts: ConnectorAccount[];
 }
+
+// ==================== GitHub App & sign-in (W14) ====================
+
+/** The platform GitHub App (GET /api/github-app); never carries secrets. */
+export interface GitHubAppInfo {
+  appId: number;
+  slug: string;
+  name: string;
+  owner: string;
+  ownerType?: string;
+  htmlUrl: string;
+  clientId: string;
+  installUrl: string;
+  settingsUrl: string;
+  permissions: Record<string, string>;
+  createdAt: string;
+}
+
+export interface GitHubInstallation {
+  id: number;
+  account: string;
+  accountId: number;
+  accountType: string;
+  repositorySelection: "all" | "selected" | (string & {});
+  repositories: string[];
+  suspendedAt?: string;
+  htmlUrl?: string;
+}
+
+export interface GitHubAppStatus {
+  configured: boolean;
+  app?: GitHubAppInfo;
+  installations: GitHubInstallation[];
+  installationsError?: string;
+}
+
+export interface GitHubAppManifestInput {
+  org?: string;
+  name?: string;
+  baseUrl?: string;
+}
+
+/** POST /api/github-app/manifest: what a browser POSTs to GitHub. */
+export interface GitHubAppManifestForm {
+  postUrl: string;
+  manifest: string;
+  state: string;
+  baseUrl: string;
+}
+
+export interface DeletedGitHubApp {
+  deleted: boolean;
+  slug: string;
+  settingsUrl: string;
+  message: string;
+}
+
+/** GET /api/auth/providers (public). */
+export interface AuthProviders {
+  github: boolean;
+  appSlug?: string;
+  installUrl?: string;
+  localMode: boolean;
+}
+
+/** GET /api/auth/me: the caller with their GitHub link. */
+export interface AuthMe extends WhoAmI {
+  name?: string;
+  email?: string;
+  avatarUrl?: string;
+  githubLogin?: string;
+  githubId?: number;
+  signedIn: boolean;
+}
+
+export interface WorkspaceUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "owner" | "admin" | "member";
+  avatarUrl?: string;
+  githubLogin?: string;
+  githubId?: number;
+  createdAt: string;
+}

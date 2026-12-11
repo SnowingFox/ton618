@@ -26,6 +26,7 @@ import { ApiKeysSettings } from "./api-keys-settings";
 import { GitSettings, MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
+import { GitHubAppCallback, GitHubSettings } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
@@ -152,6 +153,9 @@ export function SettingsLayout(): React.JSX.Element {
       <Route path="devboxes" element={<Navigate to="/settings/machines" replace />} />
       <Route path="git" element={<GitSettings />} />
       <Route path="api-keys" element={<ApiKeysSettings />} />
+      <Route path="github" element={<GitHubSettings />} />
+      <Route path="github-app/callback" element={<GitHubAppCallback />} />
+      <Route path="github-app" element={<Navigate to="/settings/github" replace />} />
       <Route path="usage" element={<UsageSettings />} />
       <Route path="diagnostics" element={<DiagnosticsSettings />} />
       <Route path="updates" element={<UpdatesSettings />} />

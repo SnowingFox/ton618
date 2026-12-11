@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Ton618ApiClient } from '@ton618/core/api';
@@ -63,6 +63,10 @@ export type TonCommandRuntime = {
   runGit: RunGit;
   /** Yes/no TTY prompt for destructive actions (only called when prompting is allowed). Stubbed in tests. */
   confirm: (message: string) => Promise<boolean>;
+  /** Open a URL or file in the browser (`open` / `xdg-open`). Stubbed in tests. */
+  openUrl: (target: string) => Promise<boolean>;
+  /** Write a local file (mode 0600). Stubbed in tests. */
+  writeFile: (path: string, content: string) => void;
 };
 
 export type TonCommandRuntimeOverrides = Partial<
@@ -187,7 +191,30 @@ export const createTonCommandRuntime = (
     resolveCaptainId,
     runGit: overrides.runGit ?? defaultRunGit,
     confirm: overrides.confirm ?? defaultConfirm,
+    openUrl: overrides.openUrl ?? defaultOpenUrl,
+    writeFile: overrides.writeFile ?? defaultWriteFile,
   };
+};
+
+/** Opens a URL or file with the platform opener; false when none ran. */
+export const defaultOpenUrl = async (target: string): Promise<boolean> => {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(cmd, [target], { stdio: 'ignore', detached: true });
+      child.on('error', () => resolve(false));
+      child.on('spawn', () => {
+        child.unref();
+        resolve(true);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+};
+
+const defaultWriteFile = (path: string, content: string): void => {
+  writeFileSync(path, content, { mode: 0o600 });
 };
 
 /**

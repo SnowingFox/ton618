@@ -52,6 +52,7 @@ func credentialMain(args []string, stdin io.Reader, stdout, stderr io.Writer, so
 		Path:     in.Path,
 		Purpose:  "git-credential",
 		ThreadID: strings.TrimSpace(threadID),
+		Action:   gitOperationAction("/proc", os.Getppid()),
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "ton618: no credential for %s/%s: %v\n", in.Host, in.Path, err)

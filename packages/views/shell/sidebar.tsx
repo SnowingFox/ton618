@@ -25,6 +25,7 @@ import {
   Search,
   Server,
   Settings,
+  LogOut,
   ShieldCheck,
   Sun,
   Trash2,
@@ -50,6 +51,8 @@ import {
   useUpdateThread,
   useWorkspaceWsStatus,
   useWhoAmI,
+  useAuthMe,
+  useLogout,
   isAdminPrincipal,
   type ExecutionTarget,
   type Project,
@@ -84,6 +87,7 @@ import {
   TooltipTrigger,
   cn,
   toast,
+  GitHubLogo,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
@@ -720,6 +724,10 @@ function SidebarAccountFooter({
   const wsStatus = useWorkspaceWsStatus();
   const whoamiQuery = useWhoAmI();
   const isAdmin = isAdminPrincipal(whoamiQuery.data);
+  // W14: the GitHub account behind the session (avatar, login) and sign out.
+  const meQuery = useAuthMe();
+  const logout = useLogout();
+  const me = meQuery.data;
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
   const updatePrefs = useUpdatePreferences();
@@ -730,7 +738,10 @@ function SidebarAccountFooter({
     updateStatus.state === "downloaded" ||
     (updateStatus.state === "available" && Boolean(updateStatus.manualOnly));
 
-  const user = bootstrapQuery.data?.user;
+  const bootUser = bootstrapQuery.data?.user;
+  const user = me?.githubLogin
+    ? { ...bootUser, name: me.name || me.githubLogin, avatarUrl: me.avatarUrl || bootUser?.avatarUrl, email: me.email || bootUser?.email }
+    : bootUser;
   const nodes = nodesQuery.data ?? [];
   const onlineNodeCount = nodes.filter((n) => n.status === "online").length;
   const hasMagpie = React.useMemo(() => {
@@ -841,6 +852,10 @@ function SidebarAccountFooter({
             <Server className="size-3.5" />
             Machines
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => go("/settings/github")}>
+            <GitHubLogo className="size-3.5" />
+            {me?.githubLogin ? `GitHub · @${me.githubLogin}` : "Connect GitHub"}
+          </DropdownMenuItem>
           {isAdmin && (
             <DropdownMenuItem onClick={() => go("/admin/overview")}>
               <ShieldCheck className="size-3.5" />
@@ -896,6 +911,24 @@ function SidebarAccountFooter({
               System
             </DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
+          {me?.signedIn && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() =>
+                  logout.mutate(undefined, {
+                    onSettled: () => {
+                      onCloseMobile?.();
+                      window.location.assign("/signin");
+                    },
+                  })
+                }
+              >
+                <LogOut className="size-3.5" />
+                Sign out
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
 

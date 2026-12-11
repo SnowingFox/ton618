@@ -94,6 +94,8 @@ type Service struct {
 
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
+
+	sessions SessionStore // W14: browser sessions from GitHub sign-in (nil = off)
 }
 
 type turnEntry struct {
@@ -344,6 +346,10 @@ func (s *Service) TrustedPeer(r *http.Request) bool {
 func (s *Service) Resolve(r *http.Request) (Principal, error) {
 	if tok := BearerToken(r); tok != "" {
 		return s.ResolveToken(r.Context(), tok)
+	}
+	// W14: a GitHub sign-in session (never on the machine listener).
+	if p, err := s.resolveSession(r); err == nil && !OnUntrustedListener(r) {
+		return p, nil
 	}
 	if s.LocalMode() && s.TrustedPeer(r) {
 		return s.LocalOwner(), nil

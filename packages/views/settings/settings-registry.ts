@@ -149,6 +149,19 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
+    slug: "github",
+    path: "/settings/github",
+    group: "system",
+    groupLabel: "System",
+    title: "GitHub",
+    description: "The ton618 GitHub App, your GitHub sign-in and the repositories agents may use.",
+    rows: [
+      { title: "ton618 GitHub App", keywords: ["github", "app", "manifest", "create", "install", "permissions"] },
+      { title: "Your GitHub account", keywords: ["sign in", "login", "oauth", "avatar"] },
+      { title: "Installations", keywords: ["repositories", "repos", "organization", "install", "access"] },
+    ],
+  },
+  {
     slug: "usage",
     path: "/settings/usage",
     group: "system",

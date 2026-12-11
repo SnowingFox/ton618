@@ -36,6 +36,8 @@ export { ProjectHoverCard } from "./projects/project-hover-card";
 export { ProjectMonogram } from "./projects/project-ui";
 export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
+export { AuthGate, isUnauthorized } from "./settings/auth-gate";
+export { SignInPage } from "./settings/signin-page";
 export { AdminLayout } from "./admin/admin-layout";
 export { UpdatesSettings } from "./settings/updates-settings";
 export { UpdateNotification } from "./updates/update-notification";

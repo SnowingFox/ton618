@@ -104,6 +104,9 @@ type CredentialRequestPayload struct {
 	Path     string `json:"path"`     // owner/repo(.git)
 	Purpose  string `json:"purpose"`  // git-credential | gh-api
 	ThreadID string `json:"threadId,omitempty"`
+	// Action is the daemon's hint: "read" (clone, fetch, gh reads) asks only for read access
+	// (the narrowest token); "write" or "" asks for write first, then read.
+	Action string `json:"action,omitempty"`
 }
 
 // CredentialResultPayload carries short-lived credential material (never persisted on disk

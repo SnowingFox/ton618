@@ -96,6 +96,15 @@ import type {
   GrantAction,
   PermissionGrant,
   WhoAmI,
+  AuthMe,
+  AuthProviders,
+  DeletedGitHubApp,
+  GitHubAppInfo,
+  GitHubAppManifestForm,
+  GitHubAppManifestInput,
+  GitHubAppStatus,
+  GitHubInstallation,
+  WorkspaceUser,
 } from "../protocol/auth";
 import type {
   AdminOverview,
@@ -1488,6 +1497,65 @@ export class Ton618ApiClient {
   // Auth & API keys
   whoami(signal?: AbortSignal): Promise<WhoAmI> {
     return this.request<WhoAmI>("/api/auth/whoami", { signal });
+  }
+
+  // GitHub App & sign-in (W14)
+  /** The caller with their GitHub link (401 when signed out on a remote server). */
+  authMe(signal?: AbortSignal): Promise<AuthMe> {
+    return this.request<AuthMe>("/api/auth/me", { signal });
+  }
+
+  /** Sign-in options (public). */
+  getAuthProviders(signal?: AbortSignal): Promise<AuthProviders> {
+    return this.request<AuthProviders>("/api/auth/providers", { signal });
+  }
+
+  /** End the browser session. */
+  logout(): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  }
+
+  /** Where the browser goes to sign in with GitHub (server route, then github.com). */
+  githubLoginUrl(returnTo = "/"): string {
+    return this.buildUrl("/api/auth/github/login", { return: returnTo });
+  }
+
+  getGitHubApp(options: { refresh?: boolean } = {}, signal?: AbortSignal): Promise<GitHubAppStatus> {
+    return this.request<GitHubAppStatus>("/api/github-app", {
+      query: { refresh: options.refresh ? "1" : undefined },
+      signal,
+    });
+  }
+
+  createGitHubAppManifest(input: GitHubAppManifestInput = {}): Promise<GitHubAppManifestForm> {
+    return this.request<GitHubAppManifestForm>("/api/github-app/manifest", { method: "POST", body: input });
+  }
+
+  completeGitHubApp(input: { code: string; state: string }): Promise<GitHubAppInfo> {
+    return this.request<GitHubAppInfo>("/api/github-app/conversions", { method: "POST", body: input });
+  }
+
+  deleteGitHubApp(): Promise<DeletedGitHubApp> {
+    return this.request<DeletedGitHubApp>("/api/github-app", { method: "DELETE" });
+  }
+
+  syncGitHubInstallations(): Promise<GitHubInstallation[]> {
+    return this.request<GitHubInstallation[]>("/api/github-app/installations/sync", { method: "POST" });
+  }
+
+  /** Installations the signed-in user can see (their GitHub token). */
+  async listMyGitHubInstallations(signal?: AbortSignal): Promise<GitHubInstallation[]> {
+    const data = await this.request<unknown>("/api/github/installations", { signal });
+    return asArray<GitHubInstallation>(data);
+  }
+
+  async listWorkspaceUsers(signal?: AbortSignal): Promise<WorkspaceUser[]> {
+    const data = await this.request<unknown>("/api/admin/users", { signal });
+    return asArray<WorkspaceUser>(data);
+  }
+
+  setWorkspaceUserRole(id: string, role: WorkspaceUser["role"]): Promise<WorkspaceUser> {
+    return this.request<WorkspaceUser>(`/api/admin/users/${enc(id)}`, { method: "PATCH", body: { role } });
   }
 
   async listApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {

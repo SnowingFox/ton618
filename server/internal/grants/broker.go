@@ -92,7 +92,8 @@ func (b *CredentialBroker) Credential(ctx context.Context, req Request) (Credent
 		return Credential{}, err
 	}
 
-	key := strings.Join([]string{norm.WorkspaceID, string(norm.Connector), acct.ID, norm.Resource, string(norm.Action)}, "\x00")
+	// The creator is part of the key: an unbound GitHub mint may hand out their own token.
+	key := strings.Join([]string{norm.WorkspaceID, string(norm.Connector), acct.ID, norm.Resource, string(norm.Action), creatorUser(norm.Principals)}, "\x00")
 	now := b.now()
 	if b.ttl > 0 {
 		b.mu.Lock()
@@ -104,7 +105,7 @@ func (b *CredentialBroker) Credential(ctx context.Context, req Request) (Credent
 		}
 	}
 
-	cred, err := conn.Mint(ctx, *acct, norm.Resource, norm.Action)
+	cred, err := conn.Mint(withMintRequest(ctx, norm, d.AccountBound), *acct, norm.Resource, norm.Action)
 	if err != nil {
 		b.audit(norm, d, "error", err, acct)
 		return Credential{}, err
@@ -126,7 +127,11 @@ func (b *CredentialBroker) Credential(ctx context.Context, req Request) (Credent
 		b.cache[key] = cachedCredential{cred: cred, expires: expires}
 		b.mu.Unlock()
 	}
-	b.audit(norm, d, "allowed", nil, acct)
+	if cred.Source != "" {
+		b.audit(norm, d, "allowed", nil, acct, "source", cred.Source)
+	} else {
+		b.audit(norm, d, "allowed", nil, acct)
+	}
 	return cred, nil
 }
 
