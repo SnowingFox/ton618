@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -75,6 +77,10 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {
+	if s.db == nil {
+		writeJSON(w, http.StatusOK, []protocol.ProviderConfig{})
+		return
+	}
 	items, err := s.db.ListProviderConfigsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
 	if err != nil {
 		handleDBError(w, err, "providers not found")
@@ -337,6 +343,11 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 	wsID := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
 
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
+	}
+
 	disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, in.NodeID, in.TargetID, true)
 	if disc == nil {
 		writeJSON(w, http.StatusOK, []protocol.DiscoveredProvider{})
@@ -361,6 +372,626 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, disc.Providers)
 }
 
+func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if rawID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "provider id is required")
+		return
+	}
+
+	var in struct {
+		NodeID   string `json:"nodeId"`
+		TargetID string `json:"targetId"`
+	}
+	_ = decodeJSON(r, &in)
+
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	principal := auth.FromContext(ctx)
+
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
+	}
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
+
+	// Case 1: direct DB provider_config UUID (BYOK / custom saved endpoint).
+	if s.db != nil {
+		if existing, err := s.db.GetProviderConfig(ctx, rawID); err == nil && !existing.Discovered {
+			if !s.canAccessProvider(principal, existing) {
+				writeError(w, http.StatusNotFound, "not_found", "provider not found")
+				return
+			}
+			if !s.canModifyProvider(principal, existing) {
+				writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can refresh shared providers")
+				return
+			}
+			res := provider.ProbeProvider(ctx, provider.ProbeProviderRequest{
+				Kind:    existing.Kind,
+				BaseURL: existing.BaseURL,
+				WireAPI: existing.WireAPI,
+				APIKey:  existing.APIKey,
+				Headers: existing.Headers,
+			})
+			if !res.OK {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":         false,
+					"providerId": existing.ID,
+					"models":     []protocol.ModelCatalogEntry{},
+					"modelCount": 0,
+					"latencyMs":  res.LatencyMs,
+					"error":      res.Error,
+				})
+				return
+			}
+			if len(res.Models) > 0 {
+				updated := existing
+				updated.APIKey = "" // preserve stored secret
+				updated.Models = res.Models
+				if saved, uErr := s.db.UpdateProviderConfig(ctx, updated, false); uErr == nil {
+					existing = saved
+				}
+			}
+			s.invalidateDiscoveryCache()
+			if s.modelGateway != nil {
+				s.modelGateway.InvalidateRoutes()
+			}
+			disc := s.getOrDiscoverForCaller(ctx, wsID, uid, in.NodeID, in.TargetID, true)
+			matched := make([]protocol.ModelCatalogEntry, 0, len(res.Models))
+			if disc != nil {
+				for _, m := range disc.Models {
+					if m.RouteID == existing.ID {
+						matched = append(matched, m)
+					}
+				}
+			}
+			if len(matched) == 0 && len(res.Models) > 0 {
+				for _, mid := range res.Models {
+					matched = append(matched, protocol.ModelCatalogEntry{
+						ID:              existing.ID + ":" + mid,
+						Key:             mid,
+						Name:            mid,
+						Provider:        existing.Kind,
+						RouteID:         existing.ID,
+						RouteKind:       protocol.RouteKindBYOK,
+						RouteLabel:      existing.Name,
+						Harnesses:       protocol.AllHarnesses(),
+						ProviderModelID: mid,
+					})
+				}
+			}
+			s.broadcastProvidersUpdated(wsID, existing.Scope, existing.OwnerUserID, existing.ID)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":         true,
+				"providerId": existing.ID,
+				"models":     matched,
+				"modelCount": len(matched),
+				"latencyMs":  res.LatencyMs,
+			})
+			return
+		}
+	}
+
+	// Case 2: discovered provider (magpie, official, claude, codex, opencode, etc.).
+	key := provider.NormalizeProviderKey(rawID)
+	if key == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "invalid provider id")
+		return
+	}
+
+	disabled := s.disconnectedProviderKeys(ctx, wsID, uid)
+	if disabled[key] {
+		name, _, _, _ := provider.DiscoveredProviderMeta(key)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           false,
+			"providerId":   key,
+			"disconnected": true,
+			"models":       []protocol.ModelCatalogEntry{},
+			"modelCount":   0,
+			"error":        name + " is disconnected. Reconnect it to refresh models.",
+		})
+		return
+	}
+
+	// When refreshing Magpie, also refresh any enabled custom DB configs with kind == "magpie".
+	customMagpieIDs := make(map[string]bool)
+	if key == "magpie" && s.db != nil {
+		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
+			for _, cfg := range cfgs {
+				if cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+					continue
+				}
+				customMagpieIDs[cfg.ID] = true
+				if !s.canModifyProvider(principal, cfg) || strings.TrimSpace(cfg.BaseURL) == "" {
+					continue
+				}
+				res := provider.ProbeProvider(ctx, provider.ProbeProviderRequest{
+					Kind:    cfg.Kind,
+					BaseURL: cfg.BaseURL,
+					WireAPI: cfg.WireAPI,
+					APIKey:  cfg.APIKey,
+					Headers: cfg.Headers,
+				})
+				if res.OK && len(res.Models) > 0 {
+					updated := cfg
+					updated.APIKey = ""
+					updated.Models = res.Models
+					_, _ = s.db.UpdateProviderConfig(ctx, updated, false)
+				}
+			}
+		}
+	}
+
+	disc := s.getOrDiscoverForCaller(ctx, wsID, uid, in.NodeID, in.TargetID, true)
+	matchedModels := make([]protocol.ModelCatalogEntry, 0)
+	var matchedProvider *protocol.DiscoveredProvider
+	if disc != nil {
+		for i := range disc.Providers {
+			if provider.NormalizeProviderKey(disc.Providers[i].ID) == key {
+				dp := disc.Providers[i]
+				matchedProvider = &dp
+				break
+			}
+		}
+		for _, m := range disc.Models {
+			switch key {
+			case "magpie":
+				if m.RouteKind == protocol.RouteKindMagpie || m.RouteID == "magpie" || customMagpieIDs[m.RouteID] {
+					matchedModels = append(matchedModels, m)
+				}
+			case provider.OfficialRouteID:
+				if m.RouteKind == protocol.RouteKindOfficial || m.RouteID == provider.OfficialRouteID {
+					matchedModels = append(matchedModels, m)
+				}
+			default:
+				if provider.NormalizeProviderKey(m.RouteID) == key {
+					matchedModels = append(matchedModels, m)
+				}
+			}
+		}
+		if s.realtimeHub != nil {
+			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+				WorkspaceID: wsID,
+				Type:        "providers.updated",
+				ProviderID:  key,
+			})
+			for i := range disc.Quotas {
+				q := disc.Quotas[i]
+				s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+					WorkspaceID: wsID,
+					Type:        "quota.updated",
+					TargetID:    q.TargetID,
+					Provider:    q.Provider,
+					Quota:       &q,
+				})
+			}
+		}
+	}
+
+	ok := len(matchedModels) > 0 || (matchedProvider != nil && matchedProvider.Available)
+	errMsg := ""
+	if !ok {
+		if matchedProvider != nil && matchedProvider.Details != nil {
+			if v, exists := matchedProvider.Details["gatewayError"].(string); exists && v != "" {
+				errMsg = v
+			} else if v, exists := matchedProvider.Details["upstreamError"].(string); exists && v != "" {
+				errMsg = v
+			} else if st, exists := matchedProvider.Details["gatewayStatus"]; exists {
+				errMsg = fmt.Sprintf("gateway returned HTTP %v", st)
+			}
+		}
+		if errMsg == "" {
+			name, _, _, _ := provider.DiscoveredProviderMeta(key)
+			errMsg = name + " is not reachable"
+		}
+	}
+
+	payload := map[string]any{
+		"ok":         ok,
+		"providerId": key,
+		"models":     matchedModels,
+		"modelCount": len(matchedModels),
+	}
+	if matchedProvider != nil {
+		payload["provider"] = matchedProvider
+	}
+	if errMsg != "" {
+		payload["error"] = errMsg
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleDisconnectProvider(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if rawID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "provider id is required")
+		return
+	}
+
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	principal := auth.FromContext(ctx)
+
+	resultID := rawID
+	broadcastScope := "personal"
+	broadcastOwner := uid
+
+	handledDirect := false
+	if s.db != nil {
+		if existing, err := s.db.GetProviderConfig(ctx, rawID); err == nil {
+			if !s.canAccessProvider(principal, existing) {
+				writeError(w, http.StatusNotFound, "not_found", "provider not found")
+				return
+			}
+			if !s.canModifyProvider(principal, existing) {
+				writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can disconnect shared providers")
+				return
+			}
+			updated := existing
+			updated.APIKey = ""
+			updated.Enabled = false
+			if _, uErr := s.db.UpdateProviderConfig(ctx, updated, false); uErr != nil {
+				handleDBError(w, uErr, "provider not found")
+				return
+			}
+			if !existing.Discovered && strings.EqualFold(existing.Kind, "magpie") {
+				_ = s.setDiscoveredProviderDisconnected(ctx, wsID, uid, "magpie", true)
+			}
+			resultID = existing.ID
+			broadcastScope = existing.Scope
+			broadcastOwner = existing.OwnerUserID
+			handledDirect = true
+		}
+	}
+
+	if !handledDirect {
+		key := provider.NormalizeProviderKey(rawID)
+		if key == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "invalid provider id")
+			return
+		}
+		if err := s.setDiscoveredProviderDisconnected(ctx, wsID, uid, key, true); err != nil {
+			handleDBError(w, err, "failed to disconnect provider")
+			return
+		}
+		// When disconnecting Magpie, also disable any enabled custom saved Magpie configs owned by caller.
+		if key == "magpie" && s.db != nil {
+			if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
+				for _, cfg := range cfgs {
+					if cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+						continue
+					}
+					if !s.canModifyProvider(principal, cfg) {
+						continue
+					}
+					updated := cfg
+					updated.APIKey = ""
+					updated.Enabled = false
+					_, _ = s.db.UpdateProviderConfig(ctx, updated, false)
+				}
+			}
+		}
+		resultID = key
+	}
+
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
+	}
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
+	s.broadcastProvidersUpdated(wsID, broadcastScope, broadcastOwner, resultID)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"providerId":   resultID,
+		"disconnected": true,
+	})
+}
+
+func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if rawID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "provider id is required")
+		return
+	}
+
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
+	principal := auth.FromContext(ctx)
+
+	resultID := rawID
+	targetKey := provider.NormalizeProviderKey(rawID)
+	broadcastScope := "personal"
+	broadcastOwner := uid
+
+	handledDirect := false
+	if s.db != nil {
+		if existing, err := s.db.GetProviderConfig(ctx, rawID); err == nil {
+			if !s.canAccessProvider(principal, existing) {
+				writeError(w, http.StatusNotFound, "not_found", "provider not found")
+				return
+			}
+			if !s.canModifyProvider(principal, existing) {
+				writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can reconnect shared providers")
+				return
+			}
+			if existing.Discovered {
+				targetKey = provider.NormalizeProviderKey(existing.Kind)
+				_ = s.db.DeleteProviderConfig(ctx, existing.ID)
+				_ = s.setDiscoveredProviderDisconnected(ctx, wsID, uid, targetKey, false)
+				resultID = targetKey
+			} else {
+				updated := existing
+				updated.APIKey = ""
+				updated.Enabled = true
+				if _, uErr := s.db.UpdateProviderConfig(ctx, updated, false); uErr != nil {
+					handleDBError(w, uErr, "provider not found")
+					return
+				}
+				if strings.EqualFold(existing.Kind, "magpie") {
+					targetKey = "magpie"
+					_ = s.setDiscoveredProviderDisconnected(ctx, wsID, uid, "magpie", false)
+				}
+				resultID = existing.ID
+			}
+			broadcastScope = existing.Scope
+			broadcastOwner = existing.OwnerUserID
+			handledDirect = true
+		}
+	}
+
+	if !handledDirect {
+		if targetKey == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "invalid provider id")
+			return
+		}
+		if err := s.setDiscoveredProviderDisconnected(ctx, wsID, uid, targetKey, false); err != nil {
+			handleDBError(w, err, "failed to reconnect provider")
+			return
+		}
+		if targetKey == "magpie" && s.db != nil {
+			if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
+				for _, cfg := range cfgs {
+					if cfg.Discovered || cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+						continue
+					}
+					if !s.canModifyProvider(principal, cfg) {
+						continue
+					}
+					updated := cfg
+					updated.APIKey = ""
+					updated.Enabled = true
+					_, _ = s.db.UpdateProviderConfig(ctx, updated, false)
+				}
+			}
+		}
+		resultID = targetKey
+	}
+
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
+	}
+	if s.modelGateway != nil {
+		s.modelGateway.InvalidateRoutes()
+	}
+
+	disc := s.getOrDiscoverForCaller(ctx, wsID, uid, "", "", true)
+	providers := []protocol.DiscoveredProvider{}
+	matchedModels := []protocol.ModelCatalogEntry{}
+	if disc != nil {
+		providers = disc.Providers
+		for _, m := range disc.Models {
+			switch targetKey {
+			case "magpie":
+				if m.RouteKind == protocol.RouteKindMagpie || m.RouteID == "magpie" {
+					matchedModels = append(matchedModels, m)
+				}
+			case provider.OfficialRouteID:
+				if m.RouteKind == protocol.RouteKindOfficial || m.RouteID == provider.OfficialRouteID {
+					matchedModels = append(matchedModels, m)
+				}
+			default:
+				if m.RouteID == resultID || provider.NormalizeProviderKey(m.RouteID) == targetKey {
+					matchedModels = append(matchedModels, m)
+				}
+			}
+		}
+		if s.realtimeHub != nil {
+			for i := range disc.Quotas {
+				q := disc.Quotas[i]
+				s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+					WorkspaceID: wsID,
+					Type:        "quota.updated",
+					TargetID:    q.TargetID,
+					Provider:    q.Provider,
+					Quota:       &q,
+				})
+			}
+		}
+	}
+
+	s.broadcastProvidersUpdated(wsID, broadcastScope, broadcastOwner, resultID)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"providerId":   resultID,
+		"disconnected": false,
+		"providers":    providers,
+		"models":       matchedModels,
+		"modelCount":   len(matchedModels),
+	})
+}
+
+func (s *Server) broadcastProvidersUpdated(workspaceID, scope, ownerUserID, providerID string) {
+	if s.realtimeHub == nil {
+		return
+	}
+	ev := protocol.WorkspaceEvent{
+		WorkspaceID: workspaceID,
+		Type:        "providers.updated",
+		ProviderID:  providerID,
+	}
+	if scope == "personal" && ownerUserID != "" {
+		ev.OnlyUserID = ownerUserID
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(ev)
+}
+
+func discoveredStateConfigID(workspaceID, userID, key string) string {
+	norm := provider.NormalizeProviderKey(key)
+	if userID != "" {
+		return fmt.Sprintf("discovered:%s:%s:%s", workspaceID, userID, norm)
+	}
+	return fmt.Sprintf("discovered:%s::%s", workspaceID, norm)
+}
+
+func isDiscoveredRouteID(routeID string) bool {
+	r := strings.ToLower(strings.TrimSpace(routeID))
+	switch {
+	case r == "magpie", r == "claude", r == "codex", r == "opencode":
+		return true
+	case strings.HasPrefix(r, "subscription:"), strings.HasPrefix(r, "discovered:"):
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Server) disconnectedProviderKeys(ctx context.Context, workspaceID, userID string) map[string]bool {
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	if userID == "" && s.cfg.AuthMode != "jwt" {
+		userID = s.userID
+	}
+	disabled := make(map[string]bool)
+	if s.db != nil {
+		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID); err == nil {
+			for _, cfg := range cfgs {
+				if cfg.Discovered && !cfg.Enabled {
+					if key := provider.NormalizeProviderKey(cfg.Kind); key != "" {
+						disabled[key] = true
+					}
+				}
+			}
+		}
+		return disabled
+	}
+	s.disconnectedMu.RLock()
+	prefix := workspaceID + "|" + userID + "|"
+	for k, v := range s.disconnectedProviders {
+		if v && strings.HasPrefix(k, prefix) {
+			if key := provider.NormalizeProviderKey(strings.TrimPrefix(k, prefix)); key != "" {
+				disabled[key] = true
+			}
+		}
+	}
+	s.disconnectedMu.RUnlock()
+	return disabled
+}
+
+func (s *Server) setDiscoveredProviderDisconnected(ctx context.Context, workspaceID, userID, key string, disconnected bool) error {
+	norm := provider.NormalizeProviderKey(key)
+	if norm == "" {
+		return nil
+	}
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	if userID == "" && s.cfg.AuthMode != "jwt" {
+		userID = s.userID
+	}
+
+	if s.db == nil {
+		memKey := workspaceID + "|" + userID + "|" + norm
+		s.disconnectedMu.Lock()
+		if s.disconnectedProviders == nil {
+			s.disconnectedProviders = make(map[string]bool)
+		}
+		if disconnected {
+			s.disconnectedProviders[memKey] = true
+		} else {
+			delete(s.disconnectedProviders, memKey)
+		}
+		s.disconnectedMu.Unlock()
+		return nil
+	}
+
+	stateID := discoveredStateConfigID(workspaceID, userID, norm)
+	if !disconnected {
+		if err := s.db.DeleteProviderConfig(ctx, stateID); err != nil && !errors.Is(err, db.ErrNotFound) {
+			return err
+		}
+		if userID != "" {
+			if err := s.db.DeleteProviderConfig(ctx, discoveredStateConfigID(workspaceID, "", norm)); err != nil && !errors.Is(err, db.ErrNotFound) {
+				return err
+			}
+		}
+		return nil
+	}
+
+	existing, err := s.db.GetProviderConfig(ctx, stateID)
+	if err == nil {
+		existing.APIKey = ""
+		existing.Enabled = false
+		existing.Discovered = true
+		_, uErr := s.db.UpdateProviderConfig(ctx, existing, false)
+		return uErr
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return err
+	}
+
+	name, _, rk, _ := provider.DiscoveredProviderMeta(norm)
+	scope := "workspace"
+	ownerID := ""
+	if userID != "" {
+		scope = "personal"
+		ownerID = userID
+	}
+	_, cErr := s.db.CreateProviderConfig(ctx, protocol.ProviderConfig{
+		ID:          stateID,
+		WorkspaceID: workspaceID,
+		OwnerUserID: ownerID,
+		Scope:       scope,
+		Name:        name,
+		Kind:        norm,
+		RouteKind:   rk,
+		Enabled:     false,
+		Discovered:  true,
+	})
+	return cErr
+}
+
+func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID string, quotas []protocol.QuotaStatus) []protocol.QuotaStatus {
+	if len(quotas) == 0 {
+		return []protocol.QuotaStatus{}
+	}
+	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
+	if len(disabled) == 0 {
+		return quotas
+	}
+	out := make([]protocol.QuotaStatus, 0, len(quotas))
+	for _, q := range quotas {
+		if q.Source == protocol.QuotaSourceMagpie && disabled["magpie"] {
+			continue
+		}
+		if disabled[provider.NormalizeProviderKey(q.Provider)] {
+			continue
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
 func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 	disc := s.getOrDiscoverForCaller(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), "", "", false)
 	if disc == nil || disc.Models == nil {
@@ -373,14 +1004,19 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListQuotas(w http.ResponseWriter, r *http.Request) {
 	wsID := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
-	quotas, err := s.db.ListQuotas(r.Context(), wsID)
-	if err != nil {
-		handleDBError(w, err, "failed to list quotas")
-		return
+	var quotas []protocol.QuotaStatus
+	if s.db != nil {
+		var err error
+		quotas, err = s.db.ListQuotas(r.Context(), wsID)
+		if err != nil {
+			handleDBError(w, err, "failed to list quotas")
+			return
+		}
 	}
+	quotas = s.filterQuotasForCaller(r.Context(), wsID, uid, quotas)
 	if len(quotas) == 0 {
 		if disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, "", "", false); disc != nil && len(disc.Quotas) > 0 {
-			quotas = disc.Quotas
+			quotas = s.filterQuotasForCaller(r.Context(), wsID, uid, disc.Quotas)
 		}
 	}
 	writeJSON(w, http.StatusOK, quotas)
@@ -396,12 +1032,17 @@ func (s *Server) handleProbeQuotas(w http.ResponseWriter, r *http.Request) {
 
 	nodeID := ""
 	targetID := strings.TrimSpace(in.TargetID)
-	if targetID != "" {
+	if targetID != "" && s.db != nil {
 		if tgt, err := s.db.GetTarget(r.Context(), targetID); err == nil && tgt.WorkspaceID == wsID {
 			nodeID = tgt.NodeID
 		}
 	} else {
 		targetID = db.DefaultLocalTargetID
+	}
+
+	s.invalidateDiscoveryCache()
+	if s.aggregator != nil {
+		s.aggregator.InvalidateCaches()
 	}
 
 	disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, nodeID, targetID, true)
@@ -418,14 +1059,23 @@ func (s *Server) handleProbeQuotas(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if s.db == nil {
+		if disc != nil {
+			writeJSON(w, http.StatusOK, s.filterQuotasForCaller(r.Context(), wsID, uid, disc.Quotas))
+			return
+		}
+		writeJSON(w, http.StatusOK, []protocol.QuotaStatus{})
+		return
+	}
+
 	quotas, err := s.db.ListQuotas(r.Context(), wsID)
 	if err != nil {
 		if disc != nil {
-			writeJSON(w, http.StatusOK, disc.Quotas)
+			writeJSON(w, http.StatusOK, s.filterQuotasForCaller(r.Context(), wsID, uid, disc.Quotas))
 			return
 		}
 		handleDBError(w, err, "failed to list quotas")
 		return
 	}
-	writeJSON(w, http.StatusOK, quotas)
+	writeJSON(w, http.StatusOK, s.filterQuotasForCaller(r.Context(), wsID, uid, quotas))
 }

@@ -28,6 +28,49 @@ function sameBlocks(a: readonly ChatBlock[] | undefined, b: readonly ChatBlock[]
   return true;
 }
 
+/**
+ * Rough height estimate for one turn before DOM measurement. A realistic estimate
+ * lets the virtualizer start near the bottom on thread switch without mounting
+ * and Markdown-parsing skipped earlier turns or visibly bouncing across frames.
+ */
+function estimateTurnHeight(
+  turn: TurnRecord | undefined,
+  blocks: readonly ChatBlock[],
+): number {
+  if (!turn) return 220;
+  let px = 84;
+  if (turn.userMessage) {
+    px += Math.min(340, Math.ceil(turn.userMessage.length / 55) * 22 + 28);
+  }
+  if (turn.attachments && turn.attachments.length > 0) {
+    px += 72;
+  }
+  let hasWork = false;
+  let subagentCount = 0;
+  let lastTextLen = 0;
+  for (const blk of blocks) {
+    if (blk.kind === "task" && blk.task.kind === "subagent") {
+      subagentCount += 1;
+    } else if (blk.kind === "text") {
+      lastTextLen = blk.content.length;
+    } else if (blk.kind === "steer") {
+      px += 68;
+    } else if (blk.kind === "error") {
+      px += 74;
+    } else if (blk.kind === "diff") {
+      px += 52;
+    } else {
+      hasWork = true;
+    }
+  }
+  if (hasWork) px += 44;
+  if (subagentCount > 0) px += 32 + subagentCount * 68;
+  if (lastTextLen > 0) {
+    px += Math.min(900, Math.ceil(lastTextLen / 65) * 22 + 24);
+  }
+  return Math.max(120, px);
+}
+
 export interface TranscriptListProps {
   threadId: string;
   targetId?: string;
@@ -124,23 +167,49 @@ export function TranscriptList({
     [hintTurnId, hintSubagents, hintShells],
   );
 
+  // Estimate initial scroll offset near the bottom so virtualizer immediately
+  // renders only the trailing turns on mount instead of mounting top-of-thread turns.
+  const initialEstimatedOffset = React.useMemo(() => {
+    let sum = 0;
+    for (const t of turns) {
+      sum += estimateTurnHeight(t, blocksByTurn.get(t.id) ?? EMPTY_BLOCKS);
+    }
+    return Math.max(0, sum - 600);
+    // Intentionally computed once per mounted TranscriptList (keyed by threadId).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const virtualizer = useVirtualizer({
     count: turns.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 240,
-    overscan: 4,
+    estimateSize: (index) => {
+      const turn = turns[index];
+      return estimateTurnHeight(
+        turn,
+        turn ? (blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS) : EMPTY_BLOCKS,
+      );
+    },
+    initialOffset: initialEstimatedOffset,
+    overscan: 3,
     getItemKey: (index) => turns[index]?.id ?? index,
   });
+
+  // Hide the scroll viewport for the 1–2 frames while initial virtualizer
+  // measurements settle at the bottom, preventing any visible jump/twitch on switch.
+  const [landed, setLanded] = React.useState(turns.length === 0);
+  const landedRef = React.useRef(landed);
+  landedRef.current = landed;
 
   const updatePinned = React.useCallback((next: boolean) => {
     setPinnedToBottom((prev) => (prev === next ? prev : next));
   }, []);
 
-  // Notify the parent after commit — never from inside a setState updater, which
-  // would update ThreadPage while TranscriptList is rendering.
+  // Notify the parent after commit — never from inside a setState updater, and
+  // suppress transient unpinned flips while initial landing is still settling.
   React.useEffect(() => {
+    if (!landed && !pinnedToBottom) return;
     onPinnedChange?.(pinnedToBottom);
-  }, [pinnedToBottom, onPinnedChange]);
+  }, [landed, pinnedToBottom, onPinnedChange]);
 
   const scrollToBottom = React.useCallback(
     (behavior: ScrollBehavior = "smooth") => {
@@ -207,7 +276,7 @@ export function TranscriptList({
     const prevTop = lastScrollTopRef.current;
     lastScrollTopRef.current = el.scrollTop;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (restoringRef.current) return;
+    if (restoringRef.current || !landedRef.current) return;
     const now = Date.now();
     const userScrolling = now < userScrollUntilRef.current;
     const userScrollingUp =
@@ -265,8 +334,8 @@ export function TranscriptList({
   }, []);
 
   // Switching threads (or a cold open): pin and jump straight to the latest message.
-  // Rows are measured over the next frames, so keep landing on the bottom until the
-  // height settles, unless the user starts scrolling first.
+  // Rows are measured over the next 1–2 frames, so keep landing on the bottom until
+  // the height settles before revealing the viewport (zero visible bounce).
   React.useLayoutEffect(() => {
     updatePinned(true);
     pinnedRef.current = true;
@@ -274,33 +343,58 @@ export function TranscriptList({
     userScrollUpUntilRef.current = 0;
     const el = scrollRef.current;
     if (el) {
+      if (turns.length > 0) {
+        virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+      }
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
       lastPinnedHeightRef.current = el.scrollHeight;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, updatePinned]);
 
   const landedForThreadRef = React.useRef<string | null>(null);
   const hasTurns = turns.length > 0;
   React.useEffect(() => {
-    if (!hasTurns || landedForThreadRef.current === threadId) return;
+    if (!hasTurns) {
+      setLanded(true);
+      return;
+    }
+    if (landedForThreadRef.current === threadId) {
+      setLanded(true);
+      return;
+    }
     landedForThreadRef.current = threadId;
+    setLanded(false);
     let raf = 0;
     let frames = 0;
     let lastHeight = -1;
     let stableFrames = 0;
+    // Hard safety cap so content is always visible within ~90ms even if images keep resizing.
+    const revealTimer = window.setTimeout(() => setLanded(true), 90);
     const settle = () => {
       const el = scrollRef.current;
-      if (!el || !pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
+      if (!el || !pinnedRef.current || Date.now() < userScrollUntilRef.current) {
+        setLanded(true);
+        return;
+      }
       el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
       lastPinnedHeightRef.current = el.scrollHeight;
       stableFrames = el.scrollHeight === lastHeight ? stableFrames + 1 : 0;
       lastHeight = el.scrollHeight;
       frames += 1;
-      if (stableFrames < 3 && frames < 60) raf = window.requestAnimationFrame(settle);
+      if (stableFrames >= 2 || frames >= 12) {
+        setLanded(true);
+        return;
+      }
+      raf = window.requestAnimationFrame(settle);
     };
     raf = window.requestAnimationFrame(settle);
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      window.clearTimeout(revealTimer);
+      window.cancelAnimationFrame(raf);
+    };
   }, [threadId, hasTurns]);
 
   // Stick to bottom as new events stream in, only when content actually grew
@@ -377,7 +471,10 @@ export function TranscriptList({
           captureAnchor(event.target as Element);
         }}
         data-slot="transcript-scroll"
-        className="min-h-0 flex-1 overflow-y-auto px-3 sm:px-5"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-3 transition-opacity duration-75 sm:px-5",
+          landed ? "opacity-100" : "opacity-0",
+        )}
       >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
           {turns.length === 0 ? (

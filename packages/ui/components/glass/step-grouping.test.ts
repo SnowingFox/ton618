@@ -85,8 +85,10 @@ describe("classifyExplorationTool", () => {
 })
 
 describe("formatShortShellCommand", () => {
-  test("strips leading cd boilerplate and truncates cleanly", () => {
+  test("strips leading cd boilerplate, joins line continuations, and truncates cleanly", () => {
     expect(formatShortShellCommand("cd /Users/me/repo && git status -s")).toBe("git status -s")
+    expect(formatShortShellCommand("cd /Users/me/repo && \\\n  go test ./...")).toBe("go test ./...")
+    expect(formatShortShellCommand("# comment line\nbun test\necho done")).toBe("bun test")
     expect(formatShortShellCommand("bun test\necho done")).toBe("bun test")
     expect(formatShortShellCommand("   ")).toBeUndefined()
   })

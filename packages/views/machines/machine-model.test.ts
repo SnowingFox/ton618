@@ -237,9 +237,18 @@ describe("copy", () => {
 
   test("machine failure codes get friendly copy and a fix link", () => {
     expect(machineFailureCopy("out_of_credits")?.link.to).toBe("/settings/billing");
+    expect(machineFailureCopy("model_out_of_credits")?.link.to).toBe("/settings/billing");
     expect(machineFailureCopy("machine_capacity")?.title).toBe("Cloud machine couldn't start");
     expect(machineFailureCopy("machine_unavailable")?.link.to).toBe("/machines");
+    expect(machineFailureCopy("machine_disconnected")?.title).toBe("Machine disconnected");
+    expect(machineFailureCopy("machine_error")?.title).toBe("Machine error");
+    expect(machineFailureCopy("machine_error")?.link.to).toBe("/machines");
+    expect(machineFailureCopy("machine_custom_timeout")?.title).toBe("Machine error");
+    expect(machineFailureCopy("machine_custom_timeout")?.link.to).toBe("/machines");
     expect(machineFailureCopy("turn_failed")).toBeUndefined();
+    expect(machineFailureCopy("user_gateway_error")).toBeUndefined();
+    expect(machineFailureCopy("gateway_connection_error")).toBeUndefined();
+    expect(machineFailureCopy("")).toBeUndefined();
     expect(machineFailureCopy(undefined)).toBeUndefined();
   });
 

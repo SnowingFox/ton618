@@ -380,11 +380,12 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 	}
 }
 
-func (t *claudeActiveTurn) handleAssistantMessage(raw json.RawMessage) {
+func (t *claudeActiveTurn) handleAssistantMessage(raw json.RawMessage, envError string, isAPIError bool) {
 	if len(raw) == 0 {
 		return
 	}
 	var msg struct {
+		Model      string `json:"model"`
 		StopReason string `json:"stop_reason"`
 		Content    []struct {
 			Type     string         `json:"type"`
@@ -412,6 +413,38 @@ func (t *claudeActiveTurn) handleAssistantMessage(raw json.RawMessage) {
 		t.stopReason = msg.StopReason
 	}
 	t.stateMu.Unlock()
+
+	// Claude Code CLI emits a synthetic non-streamed `assistant` text frame immediately before
+	// `result` (`is_error: true`) on API/auth/gateway failures (e.g. "Failed to authenticate.
+	// API Error: 401 ..."). Suppress emitting it as an assistant text block so errors are not
+	// displayed twice and managed-gateway internals never leak into the transcript.
+	hasNonTextBlock := false
+	var textParts []string
+	for _, block := range msg.Content {
+		switch block.Type {
+		case "text":
+			if trimmed := strings.TrimSpace(block.Text); trimmed != "" {
+				textParts = append(textParts, trimmed)
+			}
+		case "thinking", "tool_use":
+			hasNonTextBlock = true
+		}
+	}
+	if !hasNonTextBlock && len(textParts) > 0 {
+		combinedText := strings.Join(textParts, "\n")
+		trimmedErr := strings.TrimSpace(envError)
+		isSyntheticErr := isAPIError ||
+			trimmedErr != "" ||
+			(!alreadyStreamedText && strings.EqualFold(strings.TrimSpace(msg.Model), "<synthetic>") && looksLikeClaudeAPIErrorText(combinedText)) ||
+			(!alreadyStreamedText && looksLikeDirectClaudeAPIError(combinedText))
+		if isSyntheticErr {
+			t.stateMu.Lock()
+			t.syntheticAPIErrorCode = trimmedErr
+			t.syntheticAPIErrorText = combinedText
+			t.stateMu.Unlock()
+			return
+		}
+	}
 
 	for _, block := range msg.Content {
 		switch block.Type {

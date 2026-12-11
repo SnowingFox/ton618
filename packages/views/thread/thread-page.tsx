@@ -295,6 +295,16 @@ function ThreadPageContent(): React.JSX.Element {
   // A plan whose pill was dismissed stays out of the dock until a new plan arrives
   const [dismissedPlanId, setDismissedPlanId] = React.useState<string | null>(null);
 
+  // Reset per-thread transient UI state cleanly on thread switch so trays and
+  // scroll-pin pills never carry stale state or flash between threads.
+  React.useLayoutEffect(() => {
+    setMinimizedPlanId(null);
+    setMinimizedQuestionId(null);
+    setMinimizedApprovalId(null);
+    setDismissedPlanId(null);
+    setPinnedToBottom(true);
+  }, [threadId]);
+
   const thread = detail?.thread;
   const targets = targetsQuery.data ?? [];
   const target = React.useMemo(
@@ -1588,9 +1598,21 @@ function ThreadPageContent(): React.JSX.Element {
     (activitySummary.runningCount > 0 ||
       activitySummary.waitingCount > 0 ||
       btwPill.visible);
-  // Keep the strip (and the pills) mounted through their exit transition
-  const jumpPresence = usePresence(showJumpToLatest ? true : null);
-  const activityPillPresence = usePresence(hasActivityPill ? true : null);
+  // Keep the strip (and the pills) mounted through their exit transition within
+  // the same thread, but cut exit animations immediately on thread switch so
+  // old-thread pills never animate over the newly opened thread.
+  const prevThreadForPresenceRef = React.useRef(threadId);
+  const switchingThread = prevThreadForPresenceRef.current !== threadId;
+  prevThreadForPresenceRef.current = threadId;
+  const presenceExitMs = switchingThread ? 0 : undefined;
+  const jumpPresence = usePresence(
+    showJumpToLatest && !switchingThread ? true : null,
+    presenceExitMs,
+  );
+  const activityPillPresence = usePresence(
+    hasActivityPill ? true : null,
+    presenceExitMs,
+  );
   const showOtherPills = Boolean(
     hasMinimizedPill || jumpPresence.value || activityPillPresence.value,
   );
@@ -2085,6 +2107,7 @@ function ThreadPageContent(): React.JSX.Element {
                 </div>
               ) : (
                 <TranscriptList
+                  key={threadId ?? "empty"}
                   threadId={threadId ?? ""}
                   targetId={thread?.targetId}
                   isCloud={Boolean(target?.machineId)}
@@ -2130,6 +2153,7 @@ function ThreadPageContent(): React.JSX.Element {
                       {diffStats.hasChanges && (
                         <div className="pointer-events-auto">
                           <ComposerChangesPill
+                            key={threadId ?? "none"}
                             stats={diffStats}
                             active={
                               showingChangesTab ||
@@ -2147,6 +2171,7 @@ function ThreadPageContent(): React.JSX.Element {
                             fallback={null}
                           >
                             <ActivityPills
+                              key={threadId ?? "none"}
                               summary={activitySummary}
                               btw={btwPill}
                               tab={activityVisible ? activityTab : null}

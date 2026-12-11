@@ -324,12 +324,14 @@ type claudeActiveTurn struct {
 	pendingSteers        map[string]*claudePendingSteer
 	steerAlias           map[string]string
 	lastPendingSteerID   string
-	outcomeUsage         *protocol.TurnUsage
-	stopReason           string
-	errCode              string
-	errMessage           string
-	bypassDowngradedTo   string
-	sawResult            bool
+	outcomeUsage          *protocol.TurnUsage
+	stopReason            string
+	errCode               string
+	errMessage            string
+	syntheticAPIErrorCode string
+	syntheticAPIErrorText string
+	bypassDowngradedTo    string
+	sawResult             bool
 	// waitingOn is the last turn_waiting count emitted since the main agent went idle.
 	waitingOn      int
 	idleCloseTimer *time.Timer
@@ -476,6 +478,8 @@ func (t *claudeActiveTurn) run() {
 		AssistantMessageID: t.lastAssistantUUID,
 	}
 	sawResult := t.sawResult
+	syntheticErrCode := t.syntheticAPIErrorCode
+	syntheticErrText := t.syntheticAPIErrorText
 	t.stateMu.Unlock()
 
 	if out.Cancelled {
@@ -492,6 +496,9 @@ func (t *claudeActiveTurn) run() {
 			out.ErrorCode = "process_exit_error"
 			if stderrStr := t.stderr.String(); stderrStr != "" {
 				out.ErrorMessage = stderrStr
+			} else if syntheticErrText != "" {
+				out.ErrorMessage = syntheticErrText
+				out.ErrorCode = classifyClaudeResultErrorCode("", syntheticErrCode, syntheticErrText)
 			} else {
 				out.ErrorMessage = procErr.Error()
 			}
@@ -499,13 +506,20 @@ func (t *claudeActiveTurn) run() {
 			out.ErrorCode = "process_exited_unexpectedly"
 			if stderrStr := t.stderr.String(); stderrStr != "" {
 				out.ErrorMessage = stderrStr
+			} else if syntheticErrText != "" {
+				out.ErrorMessage = syntheticErrText
+				out.ErrorCode = classifyClaudeResultErrorCode("", syntheticErrCode, syntheticErrText)
 			} else {
 				out.ErrorMessage = "claude exited before emitting a turn result"
 			}
 		}
 	}
-	if out.ErrorMessage != "" && IsBypassPermissionsFailure(out.ErrorMessage+"\n"+t.stderr.String()) {
-		out.ErrorCode = BypassPermissionsErrorCode
+	if out.ErrorMessage != "" {
+		if IsBypassPermissionsFailure(out.ErrorMessage + "\n" + t.stderr.String()) {
+			out.ErrorCode = BypassPermissionsErrorCode
+		} else if out.ErrorCode == "" || strings.EqualFold(strings.TrimSpace(out.ErrorCode), "success") {
+			out.ErrorCode = classifyClaudeResultErrorCode("", syntheticErrCode, out.ErrorMessage)
+		}
 	}
 
 	t.outcome = out
@@ -529,8 +543,10 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		RequestID        string          `json:"request_id"`
 		Request          json.RawMessage `json:"request"`
 		Response         json.RawMessage `json:"response"`
-		RateLimitInfo    json.RawMessage `json:"rate_limit_info"`
-		IsError          bool            `json:"is_error"`
+		RateLimitInfo     json.RawMessage `json:"rate_limit_info"`
+		Error             string          `json:"error"`
+		IsAPIErrorMessage bool            `json:"isApiErrorMessage"`
+		IsError           bool            `json:"is_error"`
 		Result           any             `json:"result"`
 		Errors           []string        `json:"errors"`
 		TotalCostUSD     *float64        `json:"total_cost_usd"`
@@ -610,6 +626,8 @@ func (t *claudeActiveTurn) handleLine(line string) {
 	case "stream_event":
 		t.stateMu.Lock()
 		t.sawResult = false
+		t.syntheticAPIErrorCode = ""
+		t.syntheticAPIErrorText = ""
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
@@ -638,7 +656,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 			t.stateMu.Unlock()
 		}
 		t.markMainAgentActive()
-		t.handleAssistantMessage(env.Message)
+		t.handleAssistantMessage(env.Message, env.Error, env.IsAPIErrorMessage)
 
 	case "user":
 		t.stateMu.Lock()

@@ -11,8 +11,10 @@ import {
   GitFork,
   Laptop,
   Lock,
+  MonitorSmartphone,
   Plus,
   Server,
+  Settings2,
   Sliders,
   Sparkles,
   Users,
@@ -42,6 +44,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
   Popover,
   PopoverContent,
@@ -615,7 +620,7 @@ export function HomePage(): React.JSX.Element {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* TargetSelect */}
+            {/* TargetSelect — compact Machine menu with Cloud & Other devices flyouts */}
             <DropdownMenu open={targetMenuOpen} onOpenChange={setTargetMenuOpen}>
               <DropdownMenuTrigger
                 render={
@@ -629,21 +634,23 @@ export function HomePage(): React.JSX.Element {
                 {machinesConfigQuery.isLoading && !explicitLocalTarget && !selectedMachine ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                    <Skeleton className="h-3.5 w-20" />
+                    <Skeleton className="h-3.5 w-14" />
                   </>
                 ) : isCloudAuto ? (
                   <>
-                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
+                    <Cloud className="size-3.5 shrink-0 text-foreground/80" />
                     <span className="truncate">
                       Cloud
-                      {selectedCloudSizeOption
+                      {selectedCloudSizeOption &&
+                      cloudSizeOptions[0] &&
+                      selectedCloudSizeOption.size.id !== cloudSizeOptions[0].size.id
                         ? ` · ${selectedCloudSizeOption.size.label}`
-                        : " · Starts on first run"}
+                        : ""}
                     </span>
                   </>
                 ) : selectedMachine ? (
                   <>
-                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
+                    <Cloud className="size-3.5 shrink-0 text-foreground/80" />
                     <span className="truncate">{selectedMachine.name}</span>
                     <MachineStatusDot machine={selectedMachine} />
                   </>
@@ -651,7 +658,7 @@ export function HomePage(): React.JSX.Element {
                   <>
                     <TargetKindIcon
                       kind={activeTarget.kind}
-                      className="size-3.5 shrink-0 text-muted-foreground-1"
+                      className="size-3.5 shrink-0 text-foreground/80"
                     />
                     <span className="truncate">{activeTarget.name}</span>
                     <span
@@ -667,168 +674,236 @@ export function HomePage(): React.JSX.Element {
                   <>
                     <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <span className="text-muted-foreground-2">
-                      Select target
+                      Select machine
                     </span>
                   </>
                 )}
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent align="start" className="w-80">
-                {machinesEnabled && (
-                  <>
-                    <DropdownMenuLabel>Cloud</DropdownMenuLabel>
+              <DropdownMenuContent
+                align="start"
+                className="w-60 rounded-xl p-1.5"
+              >
+                <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[11.5px] font-medium text-muted-foreground-2">
+                  Machine
+                </DropdownMenuLabel>
+
+                {machinesEnabled &&
+                  (cloudSizeOptions.length > 0 || machines.length > 0 ? (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger
+                        onClick={() => {
+                          selectCloudAuto();
+                          setTargetMenuOpen(false);
+                        }}
+                        className="h-8 gap-2.5 rounded-lg px-2 text-[13px]"
+                      >
+                        <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
+                        <span className="flex-1 truncate font-medium text-foreground">
+                          Cloud
+                        </span>
+                        {selectedMachine ? (
+                          <span className="max-w-[84px] truncate text-[11.5px] text-muted-foreground-2">
+                            {selectedMachine.name}
+                          </span>
+                        ) : isCloudAuto && selectedCloudSizeOption ? (
+                          <span className="text-[11.5px] text-muted-foreground-2 tabular-nums">
+                            {selectedCloudSizeOption.size.vcpu}c/
+                            {selectedCloudSizeOption.size.memoryGb}G
+                          </span>
+                        ) : null}
+                        {(isCloudAuto || Boolean(selectedMachine)) && (
+                          <Check className="size-3.5 shrink-0 text-foreground" />
+                        )}
+                      </DropdownMenuSubTrigger>
+
+                      <DropdownMenuSubContent
+                        sideOffset={8}
+                        className="w-64 rounded-xl p-1.5"
+                      >
+                        {cloudSizeOptions.length > 0 && (
+                          <>
+                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground-2">
+                              Cloud size
+                            </DropdownMenuLabel>
+                            {cloudSizeOptions.map((opt) => {
+                              const active =
+                                isCloudAuto && selectedCloudSize === opt.size.id;
+                              const lockedOnPaidPlan =
+                                opt.disabled && hasUnlockedCloudSize;
+                              return (
+                                <DropdownMenuItem
+                                  key={opt.size.id}
+                                  onClick={() => {
+                                    if (lockedOnPaidPlan) {
+                                      setTargetMenuOpen(false);
+                                      setFundingNeeds(["machine"]);
+                                      setFundingOpen(true);
+                                      return;
+                                    }
+                                    selectCloudAuto(opt.size.id);
+                                  }}
+                                  className={cn(
+                                    "h-8 gap-2 rounded-lg px-2 text-[12.5px]",
+                                    opt.disabled && "text-muted-foreground-2",
+                                  )}
+                                >
+                                  {opt.disabled ? (
+                                    <Lock className="size-3.5 shrink-0 text-muted-foreground-3" />
+                                  ) : (
+                                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                                  )}
+                                  <span className="font-medium">
+                                    {opt.size.label}
+                                  </span>
+                                  <span className="ml-auto text-[11.5px] text-muted-foreground-2 tabular-nums">
+                                    {opt.size.vcpu} vCPU · {opt.size.memoryGb} GB
+                                  </span>
+                                  {active && (
+                                    <Check className="size-3.5 shrink-0 text-foreground" />
+                                  )}
+                                </DropdownMenuItem>
+                              );
+                            })}
+                          </>
+                        )}
+
+                        {machines.length > 0 && (
+                          <>
+                            {cloudSizeOptions.length > 0 && (
+                              <DropdownMenuSeparator className="my-1" />
+                            )}
+                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground-2">
+                              Existing cloud machines
+                            </DropdownMenuLabel>
+                            {machines.map((machine) => (
+                              <DropdownMenuItem
+                                key={machine.id}
+                                onClick={() => selectMachine(machine)}
+                                className="flex items-start gap-2 rounded-lg px-2 py-1.5"
+                              >
+                                <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                                <div className="flex min-w-0 flex-1 flex-col">
+                                  <span className="truncate text-[12.5px] font-medium text-foreground">
+                                    {machine.name}
+                                  </span>
+                                  <MachineStatusLabel
+                                    machine={machine}
+                                    className="text-[11px] text-muted-foreground-2"
+                                  />
+                                </div>
+                                {selectedMachine?.id === machine.id && (
+                                  <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                                )}
+                              </DropdownMenuItem>
+                            ))}
+                          </>
+                        )}
+
+                        <DropdownMenuSeparator className="my-1" />
+                        <DropdownMenuItem
+                          onClick={() => setNewMachineOpen(true)}
+                          className="h-8 gap-2 rounded-lg px-2 text-[12.5px]"
+                        >
+                          <Plus className="size-3.5 text-muted-foreground-1" />
+                          <span>New cloud machine…</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  ) : (
                     <DropdownMenuItem
                       onClick={() => selectCloudAuto()}
-                      className="flex items-start gap-2"
+                      className="h-8 gap-2.5 rounded-lg px-2 text-[13px]"
                     >
-                      <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium text-foreground">
-                          Cloud · Starts on first run
-                        </span>
-                        <span className="truncate text-[10px] text-muted-foreground-2">
-                          Starts on first run · sleeps when idle
-                        </span>
-                      </div>
+                      <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
+                      <span className="flex-1 font-medium text-foreground">
+                        Cloud
+                      </span>
                       {isCloudAuto && (
-                        <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                        <Check className="size-3.5 shrink-0 text-foreground" />
                       )}
                     </DropdownMenuItem>
+                  ))}
 
-                    {cloudSizeOptions.length > 0 && (
-                      <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
-                        <div className="flex items-center justify-between text-[10px] text-muted-foreground-2">
-                          <span>Size</span>
-                          {selectedCloudSizeOption && (
-                            <span className="tabular-nums">
-                              {selectedCloudSizeOption.size.vcpu} vCPU ·{" "}
-                              {selectedCloudSizeOption.size.memoryGb} GB RAM
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {cloudSizeOptions.map((opt) => {
-                            const active =
-                              isCloudAuto && selectedCloudSize === opt.size.id;
-                            const lockedOnPaidPlan =
-                              opt.disabled && hasUnlockedCloudSize;
-                            return (
-                              <button
-                                key={opt.size.id}
-                                type="button"
-                                title={
-                                  opt.disabled
-                                    ? (opt.reason ?? "Upgrade plan to unlock")
-                                    : `${opt.size.label}: ${opt.size.vcpu} vCPU, ${opt.size.memoryGb} GB RAM`
-                                }
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (lockedOnPaidPlan) {
-                                    setTargetMenuOpen(false);
-                                    setFundingNeeds(["machine"]);
-                                    setFundingOpen(true);
-                                    return;
-                                  }
-                                  selectCloudAuto(opt.size.id);
-                                }}
-                                className={cn(
-                                  "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border-[0.5px] px-1.5 text-[11px] tabular-nums transition-colors",
-                                  active
-                                    ? "border-ring bg-secondary font-medium text-foreground"
-                                    : opt.disabled
-                                      ? "border-border-1 bg-section/60 text-muted-foreground-2 hover:border-border-2 hover:text-foreground"
-                                      : "border-border-2 bg-card text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
-                                )}
-                              >
-                                {opt.disabled && (
-                                  <Lock className="size-2.5 shrink-0 opacity-75" />
-                                )}
-                                <span>{opt.size.label}</span>
-                                <span className="text-[10px] text-muted-foreground-2">
-                                  {opt.size.vcpu}c/{opt.size.memoryGb}G
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="h-8 gap-2.5 rounded-lg px-2 text-[13px]">
+                    <MonitorSmartphone className="size-4 shrink-0 text-muted-foreground-1" />
+                    <span className="flex-1 truncate text-foreground">
+                      Other devices
+                    </span>
+                    {!isCloudAuto && !selectedMachine && activeTarget && (
+                      <Check className="size-3.5 shrink-0 text-foreground" />
+                    )}
+                    <span className="text-[12px] text-muted-foreground-2 tabular-nums">
+                      {targets.length}
+                    </span>
+                  </DropdownMenuSubTrigger>
+
+                  <DropdownMenuSubContent
+                    sideOffset={8}
+                    className="w-64 rounded-xl p-1.5"
+                  >
+                    {targets.length === 0 ? (
+                      <div className="px-2 py-2 text-[12px] text-muted-foreground-2">
+                        No devices yet
                       </div>
+                    ) : (
+                      targets.map((target) => {
+                        const isSelected =
+                          !isCloudAuto &&
+                          !selectedMachine &&
+                          activeTarget?.id === target.id;
+                        const subtitle =
+                          target.kind === "ssh"
+                            ? target.ssh?.hostAlias || target.ssh?.host || "SSH devbox"
+                            : target.kind === "docker"
+                              ? target.docker?.containerName ||
+                                target.docker?.image ||
+                                "Docker"
+                              : compactPath(target.defaultCwd) || "This machine";
+                        return (
+                          <DropdownMenuItem
+                            key={target.id}
+                            onClick={() => selectTarget(target)}
+                            className="flex items-start gap-2.5 rounded-lg px-2 py-1.5"
+                          >
+                            <TargetKindIcon
+                              kind={target.kind}
+                              className="mt-0.5 size-4 shrink-0 text-muted-foreground-2"
+                            />
+                            <div className="flex min-w-0 flex-1 flex-col">
+                              <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                                <span className="truncate">{target.name}</span>
+                                <span
+                                  aria-label={target.status}
+                                  className={cn(
+                                    "size-1.5 shrink-0 rounded-full",
+                                    targetStatusDotClass(target.status),
+                                  )}
+                                />
+                              </span>
+                              <span className="truncate text-[11.5px] text-muted-foreground-2">
+                                {subtitle}
+                              </span>
+                            </div>
+                            {isSelected && (
+                              <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" />
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })
                     )}
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-
-                <DropdownMenuLabel>Existing cloud machines</DropdownMenuLabel>
-                {machines.map((machine) => (
-                  <DropdownMenuItem
-                    key={machine.id}
-                    onClick={() => selectMachine(machine)}
-                    className="flex items-start gap-2"
-                  >
-                    <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center gap-1.5 font-medium text-foreground">
-                        <span className="truncate">{machine.name}</span>
-                        <MachineStatusDot machine={machine} />
-                      </span>
-                      <MachineStatusLabel
-                        machine={machine}
-                        className="text-[10px] text-muted-foreground-2"
-                      />
-                    </div>
-                    {selectedMachine?.id === machine.id && (
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuItem onClick={() => setNewMachineOpen(true)}>
-                  <Plus className="size-3.5 text-muted-foreground-1" />
-                  <span className="text-foreground">New cloud machine…</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuLabel>Local &amp; SSH Devboxes</DropdownMenuLabel>
-                {targets.map((target) => (
-                  <DropdownMenuItem
-                    key={target.id}
-                    onClick={() => selectTarget(target)}
-                    className="flex items-start gap-2"
-                  >
-                    <TargetKindIcon
-                      kind={target.kind}
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1"
-                    />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center gap-1.5 font-medium text-foreground">
-                        <span className="truncate">{target.name}</span>
-                        <span
-                          aria-label={target.status}
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            targetStatusDotClass(target.status),
-                          )}
-                        />
-                      </span>
-                      <span className="truncate font-mono text-[10px] text-muted-foreground-2">
-                        {target.kind === "ssh"
-                          ? target.ssh?.hostAlias || target.ssh?.host
-                          : target.kind === "docker"
-                            ? target.docker?.containerName ||
-                              target.docker?.image
-                            : compactPath(target.defaultCwd) || "Local machine"}
-                      </span>
-                    </div>
-                    {!isCloudAuto && !selectedMachine && activeTarget?.id === target.id && (
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => nav.push("/machines")}>
-                  <Plus className="size-3.5 text-primary" />
-                  <span className="font-medium text-primary-ink">
-                    Manage machines
-                  </span>
-                </DropdownMenuItem>
+                    <DropdownMenuSeparator className="my-1" />
+                    <DropdownMenuItem
+                      onClick={() => nav.push("/machines")}
+                      className="h-8 gap-2 rounded-lg px-2 text-[12.5px] text-muted-foreground-1 hover:text-foreground"
+                    >
+                      <Settings2 className="size-3.5" />
+                      <span>Manage machines</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
               </DropdownMenuContent>
             </DropdownMenu>
 

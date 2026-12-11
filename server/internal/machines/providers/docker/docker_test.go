@@ -375,6 +375,23 @@ func TestListParsesManagedContainers(t *testing.T) {
 	}
 }
 
+func TestUnscopedListIgnoresScopedContainers(t *testing.T) {
+	p, _, _ := newTestProvider(t, func(args []string) *target.ExecResult {
+		if args[0] == "ps" {
+			return &target.ExecResult{Stdout: "ton618-m-a-g1|running|a|ton618-m-a|Up 2m|\n" +
+				"ton618-m-b-g2|running|b|ton618-m-b|Up 1m|srv-deadbeef1234\n"}
+		}
+		return nil
+	})
+	list, err := p.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 1 || list[0].ProviderRef != "local-node/ton618-m-a-g1" {
+		t.Fatalf("unscoped List must skip scoped containers, got %+v", list)
+	}
+}
+
 func TestSnapshotCommitsAndResetsRuntimeEnv(t *testing.T) {
 	p, rec, _ := newTestProvider(t, func(args []string) *target.ExecResult {
 		switch {

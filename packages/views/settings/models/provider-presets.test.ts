@@ -1,4 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import type { ProviderConfig, QuotaStatus } from "@ton618/core";
+import {
+  describeSubscription,
+  extractDisconnectedProviderKeys,
+  mergeSubscriptions,
+  normalizeDiscoveredProviderKey,
+} from "./model-catalog";
 import {
   PROVIDER_PRESETS,
   connectionCheckFingerprint,
@@ -182,5 +189,90 @@ describe("headers and URL helpers", () => {
       "127.0.0.1:3425",
     );
     expect(formatHostFromUrl("")).toBe("");
+  });
+});
+
+describe("disconnected discovered providers", () => {
+  test("normalizes provider aliases consistently", () => {
+    expect(normalizeDiscoveredProviderKey("subscription:codex")).toBe("codex");
+    expect(normalizeDiscoveredProviderKey("claude-code")).toBe("claude");
+    expect(normalizeDiscoveredProviderKey("discovered:magpie")).toBe("magpie");
+    expect(normalizeDiscoveredProviderKey("OpenCode")).toBe("opencode");
+  });
+
+  test("extracts only discovered disabled provider configs", () => {
+    const configs: ProviderConfig[] = [
+      {
+        id: "discovered:default:u1:magpie",
+        name: "Magpie Gateway",
+        kind: "magpie",
+        routeKind: "magpie",
+        enabled: false,
+        discovered: true,
+        createdAt: "2026-12-11T00:00:00Z",
+        updatedAt: "2026-12-11T00:00:00Z",
+      },
+      {
+        id: "discovered:default:u1:codex",
+        name: "OpenAI Codex",
+        kind: "codex",
+        routeKind: "subscription",
+        enabled: false,
+        discovered: true,
+        createdAt: "2026-12-11T00:00:00Z",
+        updatedAt: "2026-12-11T00:00:00Z",
+      },
+      {
+        id: "byok-openai-1",
+        name: "OpenAI",
+        kind: "openai",
+        routeKind: "byok",
+        enabled: false,
+        discovered: false,
+        createdAt: "2026-12-11T00:00:00Z",
+        updatedAt: "2026-12-11T00:00:00Z",
+      },
+    ];
+    const keys = extractDisconnectedProviderKeys(configs);
+    expect([...keys].sort()).toEqual(["codex", "magpie"]);
+  });
+
+  test("mergeSubscriptions marks disconnected providers and suppresses stale quotas", () => {
+    const quotas: QuotaStatus[] = [
+      {
+        targetId: "local",
+        nodeId: "local-node",
+        provider: "codex",
+        source: "cli",
+        authState: "subscription",
+        planTier: "plus",
+        windows: [],
+        updatedAt: "2026-12-11T00:00:00Z",
+      },
+      {
+        targetId: "local",
+        nodeId: "local-node",
+        provider: "claude",
+        source: "cli",
+        authState: "subscription",
+        planTier: "max",
+        windows: [],
+        updatedAt: "2026-12-11T00:00:00Z",
+      },
+    ];
+
+    const subs = mergeSubscriptions(quotas, new Set(["codex", "opencode"]));
+    const codex = subs.find((s) => s.key === "codex");
+    const claude = subs.find((s) => s.key === "claude");
+    const opencode = subs.find((s) => s.key === "opencode");
+
+    expect(codex?.disconnected).toBe(true);
+    expect(codex?.authState).toBe("missing");
+    expect(describeSubscription(codex!)).toBe("Disconnected");
+
+    expect(claude?.disconnected).toBeFalsy();
+    expect(claude?.authState).toBe("subscription");
+
+    expect(opencode?.disconnected).toBe(true);
   });
 });

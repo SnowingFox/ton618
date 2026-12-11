@@ -136,8 +136,10 @@ export function formatCompactToolAction(block: ToolCallBlock): {
   }
 
   if (block.category === "shell") {
+    const input = normalizeToolInput(block.input);
     const cmd =
-      getStringField(block.input, ["command", "cmd", "script"]) ?? block.toolName;
+      getStringField(input, ["command", "cmd", "script", "description"]) ??
+      block.toolName;
     return {
       action: isRunning ? "Running" : "Ran",
       detail: formatShortShellCommand(cmd, 56) ?? cmd,
@@ -431,10 +433,11 @@ export function CompactToolStepRow({
     return <PeerToolStepRow threadId={threadId} block={block} />;
   }
   if (block.category === "shell") {
+    const input = normalizeToolInput(block.input);
     const command =
-      getStringField(block.input, ["command", "cmd", "script"]) ??
+      getStringField(input, ["command", "cmd", "script", "description"]) ??
       block.toolName;
-    const cwd = getStringField(block.input, ["cwd", "workdir"]);
+    const cwd = getStringField(input, ["cwd", "workdir"]);
     const output = block.error || stringifyToolOutput(block.output);
     const exitCode = extractExitCode(block);
     const shellStatus = block.status === "denied" ? "error" : block.status;
@@ -707,7 +710,7 @@ export function TranscriptStepList({
         return (
           <div
             key={block.id}
-            className="text-[13px] leading-relaxed text-muted-foreground-1"
+            className="py-0.5 text-[13.5px] leading-[1.62] text-foreground"
           >
             <StreamingMarkdown
               content={block.content}

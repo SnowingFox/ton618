@@ -122,11 +122,12 @@ export function ThinkingLine({
       action={actionLabel}
       details={detailsLabel}
       loading={loading}
-      tone="secondary"
+      tone="tertiary"
       open={open}
       onOpenChange={setOpen}
       collapsible={Boolean(markdownBody.trim())}
-      className={cn("text-muted-foreground-1", className)}
+      triggerClassName="text-[12.5px]"
+      className={cn("text-muted-foreground-2", className)}
     >
       {markdownBody.trim() ? (
         <div className="border-l border-border-1 pl-3 text-[13px] leading-relaxed text-foreground opacity-50 transition-opacity hover:opacity-75">

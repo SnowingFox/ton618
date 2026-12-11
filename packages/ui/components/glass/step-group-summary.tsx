@@ -245,12 +245,15 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
             action={hasDetailParts ? throttled.action : throttled.label}
             details={
               hasDetailParts ? (
-                <StepDetailPartsInline parts={throttled.detailParts} />
+                <StepDetailPartsInline
+                  parts={throttled.detailParts}
+                  className="text-muted-foreground-3"
+                />
               ) : undefined
             }
             loading={group.isStreaming || live}
             shimmerDetails={false}
-            tone="secondary"
+            tone="tertiary"
             open={expanded}
             onOpenChange={setOpen}
           >

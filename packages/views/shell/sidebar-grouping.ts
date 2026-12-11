@@ -1,7 +1,7 @@
 import type { Project, Thread } from "@ton618/core";
 
 export const NO_PROJECT_GROUP_KEY = "__no_project__";
-export const NO_PROJECT_GROUP_LABEL = "No Project";
+export const NO_PROJECT_GROUP_LABEL = "Conversations";
 
 /** Threads of one project that share a branch (or a non-git folder). */
 export interface SidebarBranchGroup {
