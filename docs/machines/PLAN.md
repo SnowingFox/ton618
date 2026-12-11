@@ -356,3 +356,24 @@ ton618 has one **platform GitHub App** per server. People use it to sign in with
 - Smoke servers: port 8650+N, DB `ton618_smoke_machines_w<N>`. Never restart :8618, never touch `~/dev/ton618`, never `docker rm` containers you didn't create.
 - Commit on your branch (`feat/machines-w<N>-<slug>`) with conventional commits, ending with:
   `Co-Authored-By: Ton618 <noreply@ton618.dev>` and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. No `[TMates]` (GitHub repo).
+
+## Checkpoint storage (R2)
+
+A thread's checkpoint (the portable checkpoint above, now keyed by thread) is **one object**: `ckpt/<threadId>/<unixMillis>-<sha12>.tar.zst`, a zstd tar (level 3) with `manifest.json` (manifest version 2, with `threadId`, per-checkout `base` and `unpushedCommits`/`changedFiles` counts) first and every distinct file, bundle and patch as `blobs/<sha256>` (`internal/checkpoint/archive.go`). Rows record `format=2`, `object_key`, `base_commit`, `env_version`, a JSON `summary` and the compressed size. Format 1 checkpoints (blob manifests) still restore. Superseding one deletes only its manifest, never the shared blobs.
+
+- **Write path:** capture into a local spool → content hash; when it matches the thread's current checkpoint nothing is written → one `PutIfAbsent` (`If-None-Match: *`) → `CommitCheckpoint` supersedes the previous checkpoint and its object is deleted → `threads.checkpoint_expires_at = now + TTL`.
+- **When:** every sleep (reason `idle` or `sleep`) and, debounced per sandbox by `Policy.CheckpointDebounce` (30 s), after every completed turn on a cloud machine (reason `turn`; `turn.Coordinator` → `machines.CheckpointScheduler` → `lifecycle.Controller.ScheduleCheckpoint`; skipped while a turn, boot or capture holds the sandbox). None right before a sleeping disk is reclaimed (7 d): the sandbox is asleep then and the capture at sleep is already its last state.
+- **Restore:** v2 objects are unpacked into a spool (sha256-checked) and streamed to `restore.sh` like v1. In phase 1 the script now fetches the recorded `base` commit by id from origin when the clone lacks it (best effort, objects only), so a base that is on no branch anymore still restores.
+- **Retention** (`checkpoint.Service.RunRetention`, hourly from the lifecycle controller as `machines.CheckpointRetention`): checkpoints of threads inactive for `TON618_CHECKPOINT_TTL` (168h) and of threads deleted over 7 d ago → object deleted, row `expired`, `checkpoint.expired` event. Superseded/failed rows older than 1 h whose object survived → object deleted. At most daily, an orphan sweep lists `ckpt/` and deletes unreferenced objects older than 48 h (object mtime or the time in the key). `GET /api/machines/config` exposes `policy.checkpointTtlSeconds`.
+- **Driver:** `TON618_BLOB_DRIVER=local` (default, `TON618_BLOB_DIR`) or `r2` (`internal/blobstore/r2.go`, aws-sdk-go-v2 S3 client, region `auto`, `https://<account>.r2.cloudflarestorage.com`, checksums only when required). The server logs `checkpoint storage: …` on start.
+
+| Variable | Meaning |
+|---|---|
+| `TON618_BLOB_DRIVER` | `local` (default) or `r2` |
+| `TON618_R2_ACCOUNT_ID` | Cloudflare account id (endpoint `https://<id>.r2.cloudflarestorage.com`) |
+| `TON618_R2_ACCESS_KEY_ID` / `TON618_R2_SECRET_ACCESS_KEY` | R2 S3 API token, Object Read & Write on the bucket only |
+| `TON618_R2_BUCKET` | bucket, `ton618-checkpoints` by convention |
+| `TON618_R2_ENDPOINT` | optional endpoint override (MinIO, a fake), path-style |
+| `TON618_CHECKPOINT_TTL` | checkpoint lifetime after the thread's last activity (default `168h`) |
+
+**Setup:** `scripts/r2-setup.sh` (wrangler via `npx`, after `npx wrangler login` once) creates the bucket, adds the lifecycle rules (`ckpt/` expire after 14 d as a backstop, incomplete multipart uploads aborted after 1 d) and prints the dashboard steps for the S3 token plus the lines for `~/.ton618/server.env` (mode 0600). `TON618_R2_LIVE_TEST=1 go test -run TestR2Live ./internal/blobstore/` checks the credentials with one object under `test/`.

@@ -172,6 +172,9 @@ type Controller struct {
 	keepAliveAt  map[string]time.Time // machine id → last provider KeepAlive
 	metered      map[string]time.Time // machine id → end of the last metered window
 
+	ckptMu     sync.Mutex             // guards ckptTimers (checkpoints.go)
+	ckptTimers map[string]*time.Timer // machine id → debounced post-turn checkpoint
+
 	runCtx  context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -240,6 +243,7 @@ func (c *Controller) Start(ctx context.Context) {
 	c.mu.Unlock()
 	c.loop(c.policy.ReconcileInterval, true, c.reconcile)
 	c.loop(c.meterEvery, false, c.meterTick)
+	c.loop(checkpointRetentionEvery, false, c.checkpointRetention)
 }
 
 func (c *Controller) loop(every time.Duration, now bool, fn func(context.Context)) {
@@ -268,6 +272,7 @@ func (c *Controller) loop(every time.Duration, now bool, fn func(context.Context
 // Stop cancels the loops and in-flight operations and waits for them (bounded by ctx).
 func (c *Controller) Stop(ctx context.Context) {
 	c.cancel()
+	c.stopCheckpointTimers()
 	done := make(chan struct{})
 	go func() { c.wg.Wait(); close(done) }()
 	select {

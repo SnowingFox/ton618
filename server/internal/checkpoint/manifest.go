@@ -1,14 +1,23 @@
-// Package checkpoint implements portable checkpoints (docs/machines/PLAN.md "Portable
-// checkpoint"): a bash script embedded here runs inside the machine through ExecStream and
-// streams a tar of the workspace state (branch, unpushed commits as a git bundle, staged and
-// unstaged binary diffs, untracked non-ignored files up to 2 MB, the Claude session
-// directory and every other non-repository workspace file). The server stores every file as a content-addressed blob
-// and writes a JSON manifest at checkpoints/<machineId>/<checkpointId>.json. Restore streams
-// the reverse tar into the restore script on a fresh instance after clone/prebuild.
+// Package checkpoint implements thread checkpoints (docs/machines/PLAN.md "Portable
+// checkpoint", "Checkpoint storage (R2)"): a bash script embedded here runs inside the machine
+// through ExecStream and streams a tar of the workspace state (branch, unpushed commits as a
+// git bundle, staged and unstaged binary diffs, untracked non-ignored files up to 2 MB, the
+// Claude session directory and every other non-repository workspace file).
+//
+// Format 2 (current): the server writes ONE object per checkpoint,
+// ckpt/<threadId>/<unixMillis>-<sha12>.tar.zst, a zstd tar holding manifest.json followed by
+// every distinct file as blobs/<sha256> (archive.go). One latest checkpoint is kept per thread.
+//
+// Format 1 (read only): every file is a content-addressed blob (blobs/sha256/..) and a JSON
+// manifest sits at checkpoints/<machineId>/<checkpointId>.json.
+//
+// Restore streams the reverse tar into the restore script on a fresh instance after
+// clone/prebuild.
 package checkpoint
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -24,10 +33,15 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 )
 
-// ManifestVersion is the manifest format version.
-const ManifestVersion = 1
+// ManifestVersion is the manifest format version written today (format 2 objects). Format 1
+// manifests (version 1) are still read.
+const ManifestVersion = 2
+
+// ManifestVersionV1 is the version of blob-manifest (format 1) checkpoints.
+const ManifestVersionV1 = 1
 
 // Limits bound what a checkpoint may carry (untracked files ≤ 2 MB each).
 type Limits struct {
@@ -44,6 +58,7 @@ func DefaultLimits() Limits {
 // Manifest describes one portable checkpoint.
 type Manifest struct {
 	Version    int         `json:"version"`
+	ThreadID   string      `json:"threadId,omitempty"` // machines.CheckpointKey of the captured machine
 	MachineID  string      `json:"machineId"`
 	Generation int64       `json:"generation"`
 	CreatedAt  time.Time   `json:"createdAt"`
@@ -55,13 +70,21 @@ type Manifest struct {
 
 // RepoState is one git checkout (a main clone or a linked worktree).
 type RepoState struct {
-	Path              string        `json:"path"`
-	Kind              string        `json:"kind"` // main | worktree
-	WorktreeOf        string        `json:"worktreeOf,omitempty"`
-	Head              string        `json:"head"`
-	Branch            string        `json:"branch"`
-	Remote            string        `json:"remote"`
-	Upstream          string        `json:"upstream"`
+	Path       string `json:"path"`
+	Kind       string `json:"kind"` // main | worktree
+	WorktreeOf string `json:"worktreeOf,omitempty"`
+	Head       string `json:"head"`
+	Branch     string `json:"branch"`
+	Remote     string `json:"remote"`
+	Upstream   string `json:"upstream"`
+	// Base is the newest commit of HEAD that a remote already has (the commit the bundle and
+	// patches build on); restore fetches it from origin when the target lacks it.
+	Base string `json:"base,omitempty"`
+	// UnpushedCommits counts the commits in the bundle (main checkouts) or on HEAD and on no
+	// remote (worktrees).
+	UnpushedCommits int `json:"unpushedCommits,omitempty"`
+	// ChangedFiles counts the distinct files in the staged and unstaged patches.
+	ChangedFiles      int           `json:"changedFiles,omitempty"`
 	Refs              []Ref         `json:"refs,omitempty"`
 	BundleBlob        string        `json:"bundleBlob,omitempty"`
 	BundleSize        int64         `json:"bundleSize,omitempty"`
@@ -128,17 +151,52 @@ func (m Manifest) Stats() Stats {
 }
 
 // ContentHash identifies a checkpoint's content: the manifest without timestamps, machine
-// identity or generation, so an unchanged workspace hashes the same across captures.
+// or thread identity or generation, so an unchanged workspace hashes the same across captures
+// (and across the sandboxes of one thread).
 func ContentHash(m Manifest) string {
 	m.CreatedAt = time.Time{}
 	m.Generation = 0
 	m.MachineID = ""
+	m.ThreadID = ""
 	b, _ := json.Marshal(m)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
 
-// ManifestKey is where a checkpoint's manifest is stored.
+// Summary describes what the checkpoint carries, for the read-only checkpoint view.
+func (m Manifest) Summary() machines.CheckpointSummary {
+	s := machines.CheckpointSummary{Repos: []machines.CheckpointRepoSummary{}}
+	for _, r := range m.Repos {
+		s.Repos = append(s.Repos, machines.CheckpointRepoSummary{
+			Path: r.Path, Branch: r.Branch, Head: r.Head, UnpushedCommits: r.UnpushedCommits,
+			ChangedFiles: r.ChangedFiles, UntrackedFiles: len(r.Untracked),
+		})
+		s.SkippedFiles += len(r.Skipped)
+	}
+	s.WorkspaceFiles = len(m.Scratch.Files)
+	s.SkippedFiles += len(m.Scratch.Skipped) + len(m.Claude.Skipped)
+	for _, f := range m.Claude.Files {
+		s.SessionBytes += f.Size
+	}
+	return s
+}
+
+// BaseCommit is the base of the first main checkout (the commit its unpushed work builds on).
+func (m Manifest) BaseCommit() string {
+	for _, r := range m.Repos {
+		if r.Kind != "worktree" && r.Base != "" {
+			return r.Base
+		}
+	}
+	for _, r := range m.Repos {
+		if r.Base != "" {
+			return r.Base
+		}
+	}
+	return ""
+}
+
+// ManifestKey is where a format-1 checkpoint's manifest is stored (read only today).
 func ManifestKey(machineID, checkpointID string) string {
 	return "checkpoints/" + machineID + "/" + checkpointID + ".json"
 }
@@ -156,6 +214,54 @@ type repoMeta struct {
 	idx    int
 	fields map[string]string
 	blobs  map[string]storedBlob
+	diffs  *diffHeaders
+}
+
+// diffPrefix starts the header of every file in a git patch.
+var diffPrefix = []byte("diff --git ")
+
+// diffHeaders collects the distinct "diff --git a/.. b/.." header lines of patch streams written
+// to it (one per changed file; content lines always start with ' ', '+', '-', '@' or '\').
+type diffHeaders struct {
+	set  map[string]struct{}
+	line []byte
+	skip bool // the current line is not a header
+}
+
+func newDiffHeaders() *diffHeaders { return &diffHeaders{set: map[string]struct{}{}} }
+
+func (d *diffHeaders) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		chunk := p
+		if i >= 0 {
+			chunk = p[:i]
+		}
+		if !d.skip {
+			d.line = append(d.line, chunk...)
+			switch {
+			case len(d.line) < len(diffPrefix) && !bytes.HasPrefix(diffPrefix, d.line),
+				len(d.line) >= len(diffPrefix) && !bytes.HasPrefix(d.line, diffPrefix),
+				len(d.line) > 16<<10:
+				d.skip, d.line = true, d.line[:0]
+			}
+		}
+		if i < 0 {
+			break
+		}
+		d.endLine()
+		p = p[i+1:]
+	}
+	return n, nil
+}
+
+// endLine finishes the current line (also call it at the end of each patch).
+func (d *diffHeaders) endLine() {
+	if !d.skip && bytes.HasPrefix(d.line, diffPrefix) {
+		d.set[string(d.line)] = struct{}{}
+	}
+	d.line, d.skip = d.line[:0], false
 }
 
 type storedBlob struct {
@@ -225,7 +331,7 @@ func ParseCaptureTar(ctx context.Context, r io.Reader, store blobstore.Store, wo
 			}
 			rm := repos[idx]
 			if rm == nil {
-				rm = &repoMeta{idx: idx, fields: map[string]string{}, blobs: map[string]storedBlob{}}
+				rm = &repoMeta{idx: idx, fields: map[string]string{}, blobs: map[string]storedBlob{}, diffs: newDiffHeaders()}
 				repos[idx] = rm
 			}
 			switch field {
@@ -234,10 +340,15 @@ func ParseCaptureTar(ctx context.Context, r io.Reader, store blobstore.Store, wo
 				if lim.MaxTotalBytes > 0 && total > lim.MaxTotalBytes {
 					return Manifest{}, fmt.Errorf("checkpoint exceeds %d MB", lim.MaxTotalBytes>>20)
 				}
-				h, n, err := PutStream(ctx, store, tr)
+				var src io.Reader = tr
+				if field != "bundle" {
+					src = io.TeeReader(tr, rm.diffs)
+				}
+				h, n, err := PutStream(ctx, store, src)
 				if err != nil {
 					return Manifest{}, fmt.Errorf("store %s: %w", name, err)
 				}
+				rm.diffs.endLine()
 				rm.blobs[field] = storedBlob{hash: h, size: n}
 			default:
 				b, err := readSmall(tr)
@@ -290,15 +401,21 @@ func ParseCaptureTar(ctx context.Context, r io.Reader, store blobstore.Store, wo
 			return Manifest{}, &ParseError{Msg: fmt.Sprintf("checkout %q is outside %s", p, ws)}
 		}
 		rs := RepoState{
-			Path:       p,
-			Kind:       rm.fields["kind"],
-			WorktreeOf: rm.fields["worktree_of"],
-			Head:       rm.fields["head"],
-			Branch:     rm.fields["branch"],
-			Remote:     rm.fields["remote"],
-			Upstream:   rm.fields["upstream"],
-			Untracked:  []FileEntry{},
-			Skipped:    parseSkipped(rm.fields["skipped"], p, "untracked file over the size limit"),
+			Path:         p,
+			Kind:         rm.fields["kind"],
+			WorktreeOf:   rm.fields["worktree_of"],
+			Head:         rm.fields["head"],
+			Branch:       rm.fields["branch"],
+			Remote:       rm.fields["remote"],
+			Upstream:     rm.fields["upstream"],
+			Base:         strings.TrimSpace(rm.fields["base"]),
+			ChangedFiles: len(rm.diffs.set),
+			Untracked:    []FileEntry{},
+			Skipped:      parseSkipped(rm.fields["skipped"], p, "untracked file over the size limit"),
+		}
+		// Older capture scripts did not emit the count (0 then).
+		if n, err := strconv.Atoi(strings.TrimSpace(rm.fields["unpushed_count"])); err == nil && n > 0 {
+			rs.UnpushedCommits = n
 		}
 		for _, line := range strings.Split(rm.fields["refs"], "\n") {
 			sha, ref, ok := strings.Cut(strings.TrimSpace(line), " ")
@@ -522,6 +639,7 @@ func WriteRestoreTar(ctx context.Context, w io.Writer, m Manifest, store blobsto
 		for _, f := range []struct{ name, val string }{
 			{"path", r.Path}, {"kind", kind}, {"worktree_of", r.WorktreeOf}, {"head", r.Head},
 			{"branch", r.Branch}, {"remote", r.Remote}, {"upstream", r.Upstream}, {"refs", refs.String()},
+			{"base", r.Base},
 		} {
 			if err := writeBytes(dir+f.name, []byte(f.val)); err != nil {
 				return err

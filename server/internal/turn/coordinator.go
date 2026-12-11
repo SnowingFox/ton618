@@ -1679,6 +1679,7 @@ func (c *Coordinator) finishTurn(
 				go c.autoTitleAsync(latest, execTarget, turnReq, nil, turnRecord.UserMessage)
 			}
 		}
+		c.scheduleTurnCheckpoint(m)
 	}
 
 	c.broadcastThreadSnapshot(ctx, thread.ID)

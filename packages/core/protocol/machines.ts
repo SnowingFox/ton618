@@ -240,6 +240,8 @@ export interface MachinePolicy {
   reclaimAfterSeconds: number;
   manualKeepAwakeSeconds: number;
   runLeaseMaxSeconds: number;
+  /** A cloud thread's checkpoint expires this long after its last activity. */
+  checkpointTtlSeconds?: number;
 }
 
 /** GET /api/machines/config */

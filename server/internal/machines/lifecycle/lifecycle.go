@@ -827,7 +827,7 @@ func (c *Controller) sleepOp(ctx context.Context, id, reason string, idle bool) 
 	if m.State == machines.StateCheckpointing {
 		if c.connected(m) {
 			release := c.holdLease(ctx, m, machines.LeaseCheckpoint, "sleep", 30*time.Minute)
-			cp, cerr := c.cps.Capture(ctx, m, "sleep")
+			cp, cerr := c.cps.Capture(ctx, m, sleepCaptureReason(idle))
 			release()
 			if cerr == nil {
 				c.recordCheckpoint(ctx, id, cp)
@@ -936,7 +936,8 @@ func (c *Controller) hibernateOp(ctx context.Context, id string) (err error) {
 }
 
 // reclaimOp deletes a long-asleep machine's instance and volume (or native snapshot); only
-// the portable checkpoint remains and the next wake starts from it.
+// the portable checkpoint remains and the next wake starts from it. No capture runs here: the
+// sandbox is asleep (no daemon), and the capture at sleep already holds its last state.
 func (c *Controller) reclaimOp(ctx context.Context, id string) (err error) {
 	m, err := c.get(ctx, id)
 	if err != nil || (m.State != machines.StateSleeping && m.State != machines.StateHibernated) {
