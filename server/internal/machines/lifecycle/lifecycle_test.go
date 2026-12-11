@@ -256,3 +256,46 @@ func TestStateConflictIsDetected(t *testing.T) {
 		t.Fatalf("move after a real state change: %v", err)
 	}
 }
+
+func TestWakeRecreatesOnServerWSChangeOrError(t *testing.T) {
+	h := newHarness(t, machines.ProviderDocker, dockerCaps, nil)
+	ctx := context.Background()
+	m := h.createReady()
+	if m.Metadata[metaServerWS] == "" {
+		t.Fatalf("expected %s metadata stamped on ready machine, got %+v", metaServerWS, m.Metadata)
+	}
+
+	// Sleep, then simulate a server restart that moved the machine listener to a new port.
+	h.sleepNow(m.ID)
+	h.c.cfg.MachineAddr = "127.0.0.1:59999"
+	if _, err := h.c.Wake(ctx, m.ID); err != nil {
+		t.Fatalf("Wake after port change: %v", err)
+	}
+	got := h.waitState(m.ID, machines.StateReady)
+	creates, _, _, _, _, _ := h.prov.snapshot()
+	lastReq := creates[len(creates)-1]
+	if got.Generation != 2 || lastReq.VolumeRef != "vol-"+m.ID {
+		t.Fatalf("expected recreate keeping volume on port change: gen=%d req=%+v", got.Generation, lastReq)
+	}
+	if lastReq.Env["TON618_SERVER_WS"] != h.c.cfg.MachineWSURL() || got.Metadata[metaServerWS] != h.c.cfg.MachineWSURL() {
+		t.Fatalf("expected new server WS %q in env/metadata, got env=%q meta=%q", h.c.cfg.MachineWSURL(), lastReq.Env["TON618_SERVER_WS"], got.Metadata[metaServerWS])
+	}
+
+	// Simulate an errored machine with a stopped container: waking must recreate on gen+1
+	// keeping the volume instead of endlessly restarting the failed container.
+	h.sleepNow(m.ID)
+	cur := h.machine(m.ID)
+	if _, err := h.store.TransitionMachine(ctx, m.ID, cur.StateVersion, func(x *machines.Machine) {
+		x.State = machines.StateError
+		x.Error = "the machine's daemon did not connect within 10m0s"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Wake(ctx, m.ID); err != nil {
+		t.Fatalf("Wake from error: %v", err)
+	}
+	got = h.waitState(m.ID, machines.StateReady)
+	if got.Generation != 3 || got.Error != "" {
+		t.Fatalf("expected gen 3 and cleared error after error recovery wake, got gen=%d err=%q", got.Generation, got.Error)
+	}
+}

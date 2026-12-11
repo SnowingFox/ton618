@@ -103,6 +103,18 @@ describe("machine cache reducers", () => {
     assert.equal(merged.checkpoints?.length, 1);
   });
 
+  test("server-cleared omitempty fields such as error disappear on merge", () => {
+    const prev: MachineView = {
+      ...machine("a", { state: "error", displayStatus: "error", error: "the machine's daemon did not connect within 10m0s" }),
+      threadIds: ["t1"],
+    };
+    const next = ingestMachine(machine("a", { state: "booting", displayStatus: "starting" }), NOW);
+    const merged = mergeMachine(prev, next);
+    assert.equal(merged.state, "booting");
+    assert.equal(merged.error, undefined);
+    assert.deepEqual(merged.threadIds, ["t1"]);
+  });
+
   test("upsert keeps positions (stable ordering) and appends new rows", () => {
     const list = [ingestMachine(machine("a")), ingestMachine(machine("b"))];
     const updated = upsertMachineInList(list, ingestMachine(machine("a", { name: "renamed" })))!;

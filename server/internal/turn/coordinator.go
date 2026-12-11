@@ -899,7 +899,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 			if tgtCfg.MachineID != "" {
-				serverBase = MachineServerURL(c.machineServerBase(), tgtCfg)
+				// Live server machine listener URL wins over any older port saved in tgtCfg.Env.
+				if live := c.machineServerBase(); live != "" {
+					serverBase = live
+				} else {
+					serverBase = MachineServerURL(c.serverAPIURLSnapshot(), tgtCfg)
+				}
 			}
 			routeInfo.Meta.BaseURL = MachineGatewayURL(serverBase, routeInfo.RouteKind, routeInfo.Meta.RouteID)
 			routeInfo.Meta.APIKey = tok
@@ -933,6 +938,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	effectiveAPIURL := strings.TrimSpace(extraEnv["TON618_API_URL"])
 	switch {
+	case tgtCfg.MachineID != "" && c.machineServerBase() != "":
+		// Keep cloud machine turns pointed at the server's live machine listener even if the
+		// machine's target row was created before a port change.
+		effectiveAPIURL = c.machineServerBase()
 	case effectiveAPIURL != "":
 	case tgtCfg.MachineID != "":
 		effectiveAPIURL = MachineServerURL(c.machineServerBase(), tgtCfg)

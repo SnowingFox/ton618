@@ -423,10 +423,11 @@ func (c *Controller) wakeOp(ctx context.Context, f *flight, id string) (err erro
 			st.State = cur.State
 		}
 	}
+	wsMatch := m.Metadata[metaServerWS] == c.cfg.MachineWSURL()
 	reusable := caps.StopStart && hasInst && !instanceGone(cur) && cur.Generation == m.Generation &&
 		st.State != machines.InstanceMissing && st.State != machines.InstanceDestroyed && st.State != machines.InstanceFailed &&
-		m.State != machines.StateHibernated && m.State != machines.StateReclaimed &&
-		runningSize(m) == m.Size && c.now().Sub(cur.CreatedAt) < restartTokenAge
+		m.State != machines.StateHibernated && m.State != machines.StateReclaimed && m.State != machines.StateError &&
+		runningSize(m) == m.Size && wsMatch && c.now().Sub(cur.CreatedAt) < restartTokenAge
 	touched = true
 	if reusable {
 		err = c.restartInstance(ctx, f, m, prov, cur, st, plan, from)
@@ -656,10 +657,12 @@ func (c *Controller) bootInstance(ctx context.Context, f *flight, m machines.Mac
 		return fmt.Errorf("boot hooks: %w", err)
 	}
 	sizeID := m.Size
+	serverWS := c.cfg.MachineWSURL()
 	if _, err := c.move(ctx, m, func(x *machines.Machine) {
 		x.State, x.DesiredState, x.Error, x.StateReason = machines.StateReady, machines.StateReady, "", ""
 		x.LastActiveAt = c.now()
 		x.Metadata = withMeta(x.Metadata, metaRunningSize, sizeID)
+		x.Metadata = withMeta(x.Metadata, metaServerWS, serverWS)
 	}); err != nil {
 		return err
 	}
