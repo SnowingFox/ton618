@@ -136,6 +136,77 @@ describe('threads command group', () => {
     });
   });
 
+  test('`ton threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
+    const ISSUE_UUID = 'aaaa1111-0000-4000-8000-000000000012';
+    const MACHINE_UUID = 'dddd4444-0000-4000-8000-000000000001';
+    const { runtime, requests, output } = createTestRuntime(({ method, path, body }) => {
+      if (method === 'GET' && path === '/api/issues/TON-12') {
+        return {
+          body: {
+            issue: { id: ISSUE_UUID, code: 'TON-12', number: 12, title: 'Auth', status: 'todo', priority: 'high', createdAt: '', updatedAt: '' },
+            links: [],
+            comments: [],
+            subIssues: [],
+          },
+        };
+      }
+      if (method === 'GET' && path === '/api/machines') {
+        return {
+          body: [{ id: MACHINE_UUID, name: 'devbox-1', state: 'active', size: 'medium', provider: 'docker', generation: 1 }],
+        };
+      }
+      if (method === 'POST' && path === '/api/threads') {
+        const input = body as Record<string, unknown>;
+        return {
+          status: 201,
+          body: {
+            ...THREAD_A,
+            id: '88888888-8888-4888-8888-888888888888',
+            code: 'TH-12',
+            title: String(input.title ?? 'New Thread'),
+            status: 'idle',
+          },
+        };
+      }
+      return { status: 404, body: { error: 'not found' } };
+    });
+
+    const code = await runCli(
+      [
+        'node',
+        'ton',
+        'threads',
+        'create',
+        '--title',
+        'Build auth',
+        '--branch',
+        'feat/auth',
+        '--base',
+        'release/v2',
+        '--worktree',
+        '--issue',
+        'TON-12',
+        '--machine',
+        'devbox-1',
+      ],
+      '/repo',
+      runtime
+    );
+
+    expect(code).toBe(0);
+    expect(output.stdout).toContain('Created thread 88888888-8888-4888-8888-888888888888 (88888888)');
+    expect(output.stdout).toContain('code=TH-12');
+    const post = requests.find((r) => r.method === 'POST' && r.path === '/api/threads');
+    expect(post?.body).toMatchObject({
+      title: 'Build auth',
+      branch: 'feat/auth',
+      baseBranch: 'release/v2',
+      createWorktree: true,
+      issueId: ISSUE_UUID,
+      machineId: MACHINE_UUID,
+    });
+  });
+
   test('send, steer, cancel, approve, answer, and plan dispatch correct endpoints', async () => {
     const { runtime, requests } = createTestRuntime(({ method, path }) => {
       if (method === 'GET' && path === '/api/threads') {

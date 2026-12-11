@@ -124,4 +124,75 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
+
+	// Turn token may create/update issues but cannot delete them.
+	issRec := call("POST", "/api/issues", map[string]any{"title": "From turn token"})
+	if issRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/issues by turn token: %d %s", issRec.Code, issRec.Body)
+	}
+	var createdIss protocol.Issue
+	_ = json.Unmarshal(issRec.Body.Bytes(), &createdIss)
+	t.Cleanup(func() { _ = srv.db.DeleteIssue(context.Background(), db.DefaultWorkspaceID, createdIss.ID) })
+	if rec := call("PATCH", "/api/issues/"+createdIss.ID, map[string]any{"status": "in_progress"}); rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/issues by turn token: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call("DELETE", "/api/issues/"+createdIss.ID, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("DELETE /api/issues by turn token must be 403, got %d %s", rec.Code, rec.Body)
+	}
+
+	// Bot turn token may spawn crew on its owner-configured CrewMachineID / CrewTargetID,
+	// while still blocked from unconfigured machines.
+	third := mk("w12-third")
+	bot, err := srv.db.CreateThread(ctx, protocol.Thread{
+		WorkspaceID:    db.DefaultWorkspaceID,
+		TargetID:       own.TargetID,
+		Title:          "Deploy Bot",
+		Harness:        protocol.HarnessClaudeCode,
+		Status:         protocol.ThreadStatusIdle,
+		PermissionMode: "default",
+		IsCaptain:      true,
+		BotConfig: &protocol.BotConfig{
+			CrewMachineID: other.ID,
+			CrewHarness:   protocol.HarnessCodex,
+			CrewEffort:    protocol.EffortMedium,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), bot.ID) })
+
+	botTok, err := svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, bot.ID, "tu-bot-w12", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	botCall := func(method, path string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(body)
+		req := httptest.NewRequest(method, path, &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+botTok)
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.Host = "host.docker.internal:8628"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Inherited CrewMachineID + CrewHarness + CrewEffort.
+	botCrewRec := botCall("POST", "/api/threads", map[string]any{"title": "inherited crew"})
+	if botCrewRec.Code != http.StatusCreated {
+		t.Fatalf("bot crew thread inheriting CrewMachineID: %d %s", botCrewRec.Code, botCrewRec.Body)
+	}
+	var botCrew protocol.Thread
+	_ = json.Unmarshal(botCrewRec.Body.Bytes(), &botCrew)
+	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), botCrew.ID) })
+	if botCrew.TargetID != other.TargetID || botCrew.CaptainID != bot.ID || botCrew.Harness != protocol.HarnessCodex || botCrew.Effort != protocol.EffortMedium {
+		t.Fatalf("unexpected inherited bot crew thread: %+v", botCrew)
+	}
+
+	// Unconfigured third machine is still refused.
+	if rec := botCall("POST", "/api/threads", map[string]any{"machineId": third.ID, "title": "blocked"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("bot spawning on unconfigured machine must be 403, got %d %s", rec.Code, rec.Body)
+	}
 }

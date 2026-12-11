@@ -1,5 +1,5 @@
 import type { BackgroundTask, HarnessId } from "./blocks";
-import type { Thread, ThreadStatus } from "./targets";
+import type { PullRequestInfo, Thread, ThreadStatus } from "./targets";
 
 // ---------------------------------------------------------------------------
 // Captains (bot mode) & fleet supervision — mirrors server/internal/protocol
@@ -19,8 +19,23 @@ export interface CaptainCard extends Thread {
   preview?: string;
 }
 
+export interface BotConfig {
+  crewTargetId?: string;
+  crewMachineId?: string;
+  crewHarness?: HarnessId;
+  crewModelKey?: string;
+  crewRouteId?: string;
+  crewEffort?: string;
+  maxConcurrentCrew?: number;
+  branchPrefix?: string;
+  prDefaultDraft?: boolean;
+  autoWakeOnCrewDone?: boolean;
+  envVars?: Record<string, string>;
+}
+
 export interface FleetThreadStatus {
   threadId: string;
+  code?: string;
   title: string;
   status: ThreadStatus;
   harness: HarnessId;
@@ -65,6 +80,7 @@ export interface CreateCaptainInput {
   avatar?: CaptainAvatar;
   projectId?: string;
   targetId?: string;
+  machineId?: string;
   cwd?: string;
   branch?: string;
   harness?: HarnessId;
@@ -77,12 +93,18 @@ export interface CreateCaptainInput {
   initialMessage?: string;
   /** Seeds the bot's SOUL.md (default: a starter built from name + description). */
   soul?: string;
+  botConfig?: BotConfig;
+  crewRules?: string;
+  notes?: string;
 }
 
 export interface UpdateCaptainInput {
   name?: string;
   description?: string;
   avatar?: CaptainAvatar;
+  projectId?: string;
+  targetId?: string;
+  machineId?: string;
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;
@@ -90,6 +112,8 @@ export interface UpdateCaptainInput {
   permissionMode?: string;
   pinned?: boolean;
   archived?: boolean;
+  botConfig?: BotConfig;
+  isCaptain?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,6 +151,45 @@ export interface BotMemory {
   notes: BotMemoryNote[];
   /** Set by addBotMemory: false when the fact was already there. */
   added?: boolean;
+}
+
+export type BotFileCategory =
+  | "rule"
+  | "memory"
+  | "note"
+  | "report"
+  | "render"
+  | "other";
+
+export interface BotFileEntry {
+  path: string;
+  name: string;
+  category: BotFileCategory;
+  size: number;
+  modifiedAt?: string;
+  excerpt?: string;
+  editable: boolean;
+}
+
+export interface BotFilesResponse {
+  botId: string;
+  home: string;
+  files: BotFileEntry[];
+}
+
+export interface BotFileContent {
+  botId: string;
+  home: string;
+  path: string;
+  content: string;
+  size: number;
+  truncated?: boolean;
+  editable: boolean;
+}
+
+export interface BotPullRequestsResponse {
+  botId: string;
+  pullRequests: PullRequestInfo[];
 }
 
 // ---------------------------------------------------------------------------

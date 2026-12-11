@@ -119,7 +119,12 @@ export const formatStatus = (status: string, colorize: boolean): string => {
     case 'completed':
     case 'approved':
     case 'approved_for_session':
+    case 'done':
+    case 'open':
+    case 'passing':
       return pc.green(status);
+    case 'in_progress':
+      return pc.cyan(status);
     case 'awaiting_approval':
     case 'awaiting_question':
     case 'awaiting_plan':
@@ -128,17 +133,24 @@ export const formatStatus = (status: string, colorize: boolean): string => {
     case 'proposed':
     case 'probing':
     case 'degraded':
+    case 'in_review':
       return pc.yellow(status);
+    case 'merged':
+      return pc.magenta(status);
     case 'error':
     case 'failed':
+    case 'failing':
     case 'offline':
     case 'denied':
     case 'stopped':
     case 'cancelled':
+    case 'closed':
       return pc.red(status);
     case 'idle':
     case 'archived':
     case 'unknown':
+    case 'todo':
+    case 'draft':
     default:
       return pc.dim(status);
   }

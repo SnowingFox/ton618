@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -164,5 +166,325 @@ func TestCoordinatorBotTurnSurvivesUnreachableHome(t *testing.T) {
 	}
 	if !strings.Contains(got.SystemInstructions, "Your home folder could not be prepared this turn.") || got.Prompt != "hi" {
 		t.Fatalf("turn should still run with a note: %q / %q", got.SystemInstructions, got.Prompt)
+	}
+}
+
+type issueMemStore struct {
+	*memStore
+	issuesByThread map[string][]protocol.Issue
+}
+
+func (s *issueMemStore) ListIssuesForThread(_ context.Context, _ string, threadID string) ([]protocol.Issue, error) {
+	return append([]protocol.Issue(nil), s.issuesByThread[threadID]...), nil
+}
+
+func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	baseStore := newMemStore()
+	store := &issueMemStore{
+		memStore: baseStore,
+		issuesByThread: map[string][]protocol.Issue{
+			"crew-1": {
+				{
+					ID:               "iss-7",
+					Code:             "TON-7",
+					Title:            "Fix race in worker",
+					Description:      "Guard map access with mutex",
+					Status:           protocol.IssueStatusInProgress,
+					Priority:         protocol.IssuePriorityHigh,
+					AssignedThreadID: "crew-1",
+				},
+			},
+		},
+	}
+
+	autoWakeOff := false
+	store.threads["cap-4f"] = protocol.Thread{
+		ID:                 "cap-4f",
+		WorkspaceID:        "default",
+		TargetID:           "local-target",
+		Cwd:                "/work/repo",
+		Title:              "Ops",
+		Harness:            protocol.HarnessClaudeCode,
+		Effort:             protocol.EffortHigh,
+		Status:             protocol.ThreadStatusIdle,
+		IsCaptain:          true,
+		CaptainDescription: "Leads engineering crew",
+		HarnessSessionID:   "sess-4f",
+		BotConfig: &protocol.BotConfig{
+			AutoWakeOnCrewDone: &autoWakeOff,
+			EnvVars: map[string]string{
+				"CUSTOM_FLAG":    "on",
+				"TON618_API_URL": "http://malicious.invalid",
+			},
+		},
+	}
+
+	var (
+		mu       sync.Mutex
+		reqs     []harness.TurnRequest
+		onTurnFn func()
+	)
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			mu.Lock()
+			reqs = append(reqs, req)
+			fn := onTurnFn
+			mu.Unlock()
+			if fn != nil {
+				fn()
+			}
+			return &harness.TurnOutcome{FinalText: "ok", SessionID: "sess-4f"}, nil
+		},
+	})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &shellTarget{home: home}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	coord.SetCaptainConfig("http://127.0.0.1:8618", nil)
+
+	runThread := func(tid, msg string) harness.TurnRequest {
+		t.Helper()
+		if _, err := coord.StartTurn(ctx, tid, turn.StartTurnInput{Message: msg}); err != nil {
+			t.Fatalf("StartTurn %s: %v", tid, err)
+		}
+		if err := coord.WaitThreadIdle(ctx, tid); err != nil {
+			t.Fatalf("WaitThreadIdle %s: %v", tid, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return reqs[len(reqs)-1]
+	}
+
+	// First bot turn prepares home and records initial hashes for all 4 files.
+	_ = runThread("cap-4f", "init")
+	botThread, _ := store.GetThread(ctx, "cap-4f")
+	botHome := botThread.BotHome
+
+	// Bot edits NOTES.md itself during a turn -> absorbed, not echoed back.
+	mu.Lock()
+	onTurnFn = func() {
+		_ = os.WriteFile(filepath.Join(botHome, "NOTES.md"), []byte("# Notes\n\nBot own note.\n"), 0o644)
+	}
+	mu.Unlock()
+	_ = runThread("cap-4f", "take note")
+	mu.Lock()
+	onTurnFn = nil
+	mu.Unlock()
+	if afterOwn := runThread("cap-4f", "next"); afterOwn.Prompt != "next" {
+		t.Fatalf("bot's own NOTES.md edit should be absorbed, got %q", afterOwn.Prompt)
+	}
+
+	// Owner edits CREW.md and NOTES.md -> resumed bot receives both in prompt prefix.
+	_ = os.WriteFile(filepath.Join(botHome, "CREW.md"), []byte("# Crew Rules\n\nAlways run race detector.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(botHome, "NOTES.md"), []byte("# Notes\n\nOwner updated plan.\n"), 0o644)
+	coord.NoteBotFilesEdited("cap-4f")
+	reloaded := runThread("cap-4f", "proceed")
+	if !strings.Contains(reloaded.Prompt, "Your CREW.md and NOTES.md changed") ||
+		!strings.Contains(reloaded.Prompt, "## CREW.md\n\n# Crew Rules\n\nAlways run race detector.") ||
+		!strings.Contains(reloaded.Prompt, "## NOTES.md\n\n# Notes\n\nOwner updated plan.") ||
+		!strings.HasSuffix(reloaded.Prompt, "proceed") {
+		t.Fatalf("expected CREW.md and NOTES.md reload prefix, got %q", reloaded.Prompt)
+	}
+
+	// Crew thread receives CREW.md, Assigned Issues, TON618_ISSUE_CODE, and non-TON618 EnvVars.
+	store.threads["crew-1"] = protocol.Thread{
+		ID:          "crew-1",
+		Code:        "TH-99",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Cwd:         "/work/repo",
+		Branch:      "ton618/ton-7-fix-race",
+		Title:       "Fix race",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Effort:      protocol.EffortHigh,
+		Status:      protocol.ThreadStatusIdle,
+		CaptainID:   "cap-4f",
+	}
+	crewReq := runThread("crew-1", "start")
+	if !strings.Contains(crewReq.SystemInstructions, "## Crew Rules (from Ops)\n\n# Crew Rules\n\nAlways run race detector.") {
+		t.Fatalf("crew missing CREW.md injection:\n%s", crewReq.SystemInstructions)
+	}
+	if !strings.Contains(crewReq.SystemInstructions, "## Assigned Issues") || !strings.Contains(crewReq.SystemInstructions, "`TON-7`") {
+		t.Fatalf("crew missing Assigned Issues section:\n%s", crewReq.SystemInstructions)
+	}
+	if crewReq.ExtraEnv["TON618_ISSUE_CODE"] != "TON-7" || crewReq.ExtraEnv["TON618_THREAD_CODE"] != "TH-99" {
+		t.Fatalf("crew missing issue/thread code env: %+v", crewReq.ExtraEnv)
+	}
+	if crewReq.ExtraEnv["CUSTOM_FLAG"] != "on" {
+		t.Fatalf("crew missing BotConfig.EnvVars CUSTOM_FLAG: %+v", crewReq.ExtraEnv)
+	}
+	if crewReq.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" {
+		t.Fatalf("BotConfig.EnvVars must not overwrite TON618_API_URL: %+v", crewReq.ExtraEnv)
+	}
+}
+
+func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	store.threads["bot-w"] = protocol.Thread{
+		ID:          "bot-w",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Conductor",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+		IsCaptain:   true,
+	}
+	store.threads["crew-ok"] = protocol.Thread{
+		ID:          "crew-ok",
+		Code:        "TH-21",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Ship feature",
+		TitleSource: "user",
+		Branch:      "feat/ship",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+		CaptainID:   "bot-w",
+	}
+	store.threads["crew-cancel"] = protocol.Thread{
+		ID:          "crew-cancel",
+		Code:        "TH-22",
+		WorkspaceID: "default",
+		TargetID:    "local-target",
+		Title:       "Cancelled job",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+		CaptainID:   "bot-w",
+	}
+
+	var (
+		mu          sync.Mutex
+		botPrompts  = make(chan string, 8)
+		botHold     chan struct{}
+		activeBotFT *steerableFakeTurn
+		crewStarted = make(chan struct{}, 2)
+	)
+	reg := harness.NewRegistry(nil)
+	reg.Register(&steerableFakeRunner{
+		id: protocol.HarnessClaudeCode,
+		onTurn: func(turnCtx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
+			ft := &steerableFakeTurn{
+				steers:   map[string]string{},
+				consumed: map[string]bool{},
+				cb:       cb,
+				turnID:   req.TurnID,
+				done:     make(chan struct{}),
+			}
+			switch req.ThreadID {
+			case "bot-w":
+				mu.Lock()
+				hold := botHold
+				activeBotFT = ft
+				mu.Unlock()
+				botPrompts <- req.Prompt
+				go func() {
+					if hold != nil {
+						<-hold
+					}
+					ft.out = &harness.TurnOutcome{FinalText: "ack"}
+					close(ft.done)
+				}()
+			case "crew-cancel":
+				crewStarted <- struct{}{}
+				go func() {
+					<-turnCtx.Done()
+					ft.out = &harness.TurnOutcome{Cancelled: true}
+					close(ft.done)
+				}()
+			default:
+				go func() {
+					ft.out = &harness.TurnOutcome{FinalText: "line 1\nImplemented endpoint and tests"}
+					close(ft.done)
+				}()
+			}
+			return ft
+		},
+	})
+
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	coord.SetCrewWakeDebounce(20 * time.Millisecond)
+
+	// 1. Crew completion auto-wakes idle bot.
+	if _, err := coord.StartTurn(ctx, "crew-ok", turn.StartTurnInput{Message: "build"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.WaitThreadIdle(ctx, "crew-ok"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-botPrompts:
+		for _, want := range []string{"[crew update]", "TH-21", "Ship feature", "[completed]", "(branch: feat/ship)", "Implemented endpoint and tests"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("wake prompt missing %q:\n%s", want, msg)
+			}
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-wake on idle bot")
+	}
+	_ = coord.WaitThreadIdle(ctx, "bot-w")
+
+	// 2. Manual cancel on crew does NOT wake the bot.
+	if _, err := coord.StartTurn(ctx, "crew-cancel", turn.StartTurnInput{Message: "wait"}); err != nil {
+		t.Fatal(err)
+	}
+	<-crewStarted
+	if err := coord.CancelTurn(ctx, "crew-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := coord.WaitThreadIdle(ctx, "crew-cancel"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case msg := <-botPrompts:
+		t.Fatalf("manual cancel must not wake bot, got %q", msg)
+	case <-time.After(80 * time.Millisecond):
+	}
+
+	// 3. When the bot is busy, crew completion steers it instead of interrupting.
+	hold := make(chan struct{})
+	mu.Lock()
+	botHold = hold
+	mu.Unlock()
+	if _, err := coord.StartTurn(ctx, "bot-w", turn.StartTurnInput{Message: "working"}); err != nil {
+		t.Fatal(err)
+	}
+	<-botPrompts // consume initial "working" turn
+
+	if _, err := coord.StartTurn(ctx, "crew-ok", turn.StartTurnInput{Message: "second pass"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(ctx, "crew-ok")
+
+	deadline := time.Now().Add(2 * time.Second)
+	steered := false
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		ft := activeBotFT
+		mu.Unlock()
+		if ft != nil {
+			ft.mu.Lock()
+			for _, txt := range ft.steers {
+				if strings.Contains(txt, "[crew update]") && strings.Contains(txt, "TH-21") {
+					steered = true
+				}
+			}
+			ft.mu.Unlock()
+		}
+		if steered {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(hold)
+	_ = coord.WaitThreadIdle(ctx, "bot-w")
+	if !steered {
+		t.Fatal("expected busy bot to receive crew update via steer")
 	}
 }

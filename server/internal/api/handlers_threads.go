@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -70,7 +72,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		Visibility         string                    `json:"visibility"`      // "workspace" | "private"
 		Cwd                string                    `json:"cwd"`
 		Branch             string                    `json:"branch"`
+		BaseBranch         string                    `json:"baseBranch"`
 		CreateWorktree     bool                      `json:"createWorktree"`
+		IssueID            string                    `json:"issueId"`
 		Title              string                    `json:"title"`
 		Harness            protocol.HarnessID        `json:"harness"`
 		ModelKey           string                    `json:"modelKey"`
@@ -95,6 +99,54 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	wsID, callerUserID := s.machineWorkspace(r)
 	targetID := strings.TrimSpace(in.TargetID)
 	machineID := strings.TrimSpace(in.MachineID)
+	cwd := strings.TrimSpace(in.Cwd)
+	branch := strings.TrimSpace(in.Branch)
+	baseBranch := strings.TrimSpace(in.BaseBranch)
+	harnessID := in.Harness
+	modelKey := strings.TrimSpace(in.ModelKey)
+	routeID := strings.TrimSpace(in.RouteID)
+
+	// Load owning bot for crew inheritance when spawning under a bot/captain.
+	var owningBot *protocol.Thread
+	botLookupID := strings.TrimSpace(in.CaptainID)
+	if p := auth.FromContext(ctx); p.Kind == auth.PrincipalTurn {
+		if botLookupID == "" && !in.IsCaptain {
+			botLookupID = p.ThreadID
+		} else if botLookupID != p.ThreadID {
+			if s.db == nil {
+				botLookupID = ""
+			} else if own, err := s.db.GetThread(ctx, p.ThreadID); err != nil || own.CaptainID == "" || botLookupID != own.CaptainID {
+				botLookupID = ""
+			}
+		}
+	}
+	if botLookupID != "" && s.db != nil {
+		if b, err := s.db.GetThread(ctx, botLookupID); err == nil && b.IsCaptain && (b.WorkspaceID == "" || b.WorkspaceID == wsID) {
+			owningBot = &b
+		}
+	}
+	if owningBot != nil && owningBot.BotConfig != nil {
+		cfg := owningBot.BotConfig
+		if targetID == "" && machineID == "" {
+			if cm := strings.TrimSpace(cfg.CrewMachineID); cm != "" {
+				machineID = cm
+			} else if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" {
+				targetID = ct
+			}
+		}
+		if harnessID == "" {
+			harnessID = cfg.CrewHarness
+		}
+		if modelKey == "" {
+			modelKey = strings.TrimSpace(cfg.CrewModelKey)
+		}
+		if routeID == "" {
+			routeID = strings.TrimSpace(cfg.CrewRouteID)
+		}
+		if in.Effort == "" {
+			in.Effort = cfg.CrewEffort
+		}
+	}
 
 	// Capy-style lazy cloud machine provisioning: when runOn == "cloud" with no pre-existing
 	// machineId, create a sleeping cloud machine attached to this thread/project (starts on first run).
@@ -146,11 +198,26 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cwd := strings.TrimSpace(in.Cwd)
-	branch := strings.TrimSpace(in.Branch)
-	harnessID := in.Harness
-	modelKey := strings.TrimSpace(in.ModelKey)
-	routeID := strings.TrimSpace(in.RouteID)
+
+	var linkedIssue *protocol.Issue
+	if issueRef := strings.TrimSpace(in.IssueID); issueRef != "" {
+		iss, err := s.db.GetIssue(ctx, wsID, issueRef)
+		if err != nil {
+			handleDBError(w, err, "issue not found")
+			return
+		}
+		linkedIssue = &iss
+		if strings.TrimSpace(in.ProjectID) == "" && iss.ProjectID != "" {
+			in.ProjectID = iss.ProjectID
+		}
+		if branch == "" && in.CreateWorktree {
+			prefix := ""
+			if owningBot != nil && owningBot.BotConfig != nil {
+				prefix = owningBot.BotConfig.BranchPrefix
+			}
+			branch = deriveIssueBranchName(prefix, iss.Code, iss.Title)
+		}
+	}
 
 	if strings.TrimSpace(in.ProjectID) != "" {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID {
@@ -210,7 +277,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Fail loudly: silently running in the main checkout would defeat the isolation the user asked for.
-		wt, _, err := target.Git(execTarget).CreateWorktree(ctx, cwd, branch, "", false)
+		wt, _, err := target.Git(execTarget).CreateWorktree(ctx, cwd, branch, baseBranch, baseBranch != "")
 		if err != nil {
 			writeGitError(w, err)
 			return
@@ -278,6 +345,22 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.
+	if linkedIssue != nil {
+		_, _ = s.db.AddIssueLink(ctx, protocol.IssueLink{
+			IssueID:  linkedIssue.ID,
+			Kind:     protocol.IssueLinkThread,
+			ThreadID: created.ID,
+		})
+		linkedIssue.AssignedThreadID = created.ID
+		if linkedIssue.Status == protocol.IssueStatusTodo {
+			linkedIssue.Status = protocol.IssueStatusInProgress
+		}
+		if updatedIss, issErr := s.db.UpdateIssue(ctx, *linkedIssue); issErr == nil {
+			s.broadcastIssueEvent("issue.updated", updatedIss.ID, &updatedIss)
+		}
+	}
+
 	if s.realtimeHub != nil {
 		cp := created
 		ev := protocol.WorkspaceEvent{
@@ -306,6 +389,49 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, created)
+}
+
+func slugifyBranchSegment(raw string, maxLen int) string {
+	var b strings.Builder
+	dash := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			b.WriteByte(c)
+			dash = false
+		} else if b.Len() > 0 && !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+		if maxLen > 0 && b.Len() >= maxLen {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func deriveIssueBranchName(prefix, code, title string) string {
+	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
+	if prefix == "" {
+		prefix = "ton618"
+	}
+	codeSlug := slugifyBranchSegment(code, 20)
+	titleSlug := slugifyBranchSegment(title, 40)
+	var name string
+	switch {
+	case codeSlug != "" && titleSlug != "":
+		name = codeSlug + "-" + titleSlug
+	case codeSlug != "":
+		name = codeSlug
+	case titleSlug != "":
+		name = titleSlug
+	default:
+		name = "issue"
+	}
+	return prefix + "/" + name
 }
 
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
@@ -1052,12 +1178,38 @@ func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// turnAllowedTarget reports whether a turn token's thread may spawn a crew thread on targetID:
+// always on its own target, and for a Bot (captain) also on its owner-configured BotConfig
+// crew target or crew machine (verified within the same workspace).
+func (s *Server) turnAllowedTarget(ctx context.Context, own protocol.Thread, targetID string) bool {
+	if targetID == own.TargetID {
+		return true
+	}
+	if !own.IsCaptain || own.BotConfig == nil || s.db == nil {
+		return false
+	}
+	if crewTgt := strings.TrimSpace(own.BotConfig.CrewTargetID); crewTgt != "" && targetID == crewTgt {
+		if tgt, err := s.db.GetTarget(ctx, crewTgt); err == nil && (tgt.WorkspaceID == "" || tgt.WorkspaceID == own.WorkspaceID) {
+			return true
+		}
+	}
+	if crewMach := strings.TrimSpace(own.BotConfig.CrewMachineID); crewMach != "" {
+		if m, err := s.db.GetMachine(ctx, crewMach); err == nil &&
+			m.TargetID == targetID &&
+			(m.WorkspaceID == "" || m.WorkspaceID == own.WorkspaceID) &&
+			m.State != machines.StateDeleted && m.State != machines.StateDeleting {
+			return true
+		}
+	}
+	return false
+}
+
 // turnThreadCreate applies the turn-token rules of POST /api/threads (other callers pass):
-// an agent may only start subtask threads on the target it already runs on (so a container
-// can't put work on the host or another machine), in its own permission mode (no escalation to
-// bypassPermissions), never as a captain, and in its own crew (captainId defaults to its thread,
-// so it can drive them) or its captain's. Writes 403 and returns false on refusal; on success
-// it rewrites permissionMode and captainID.
+// an agent may only start subtask threads on the target it already runs on (or, for a Bot, its
+// owner-configured crew target/machine within the same workspace), in its own permission mode (no
+// escalation to bypassPermissions), never as a captain, and in its own crew (captainId defaults
+// to its thread, so it can drive them) or its captain's. Writes 403 and returns false on refusal;
+// on success it rewrites permissionMode and captainID.
 func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, targetID string, permissionMode, captainID *string, isCaptain *bool) bool {
 	p := auth.FromContext(r.Context())
 	if p.Kind != auth.PrincipalTurn {
@@ -1068,7 +1220,7 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 		return false
 	}
 	switch {
-	case targetID != own.TargetID:
+	case !s.turnAllowedTarget(r.Context(), own, targetID):
 		s.auditDenied(r, p, "turn token thread on another target")
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads on their own target")
 		return false

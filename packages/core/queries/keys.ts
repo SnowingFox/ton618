@@ -12,6 +12,7 @@ import type {
 import type { BrowserHostStatus } from "../protocol/browser";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
+import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type {
   DevicePairing,
   Environment,
@@ -79,6 +80,14 @@ export const queryKeys = {
     file: (id: string, filePath: string) =>
       ["projects", "file", id, filePath] as const,
     prs: (id: string) => ["projects", "prs", id] as const,
+    githubIssues: (id: string, state?: string) =>
+      ["projects", "githubIssues", id, state ?? ""] as const,
+  },
+  issues: {
+    all: ["issues"] as const,
+    list: (params?: ListIssuesParams) =>
+      ["issues", "list", params ?? {}] as const,
+    detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
   },
   threads: {
     all: ["threads"] as const,
@@ -206,6 +215,10 @@ export const queryKeys = {
   bots: {
     soul: (botId: string) => ["bots", botId, "soul"] as const,
     memory: (botId: string) => ["bots", botId, "memory"] as const,
+    files: (botId: string) => ["bots", botId, "files"] as const,
+    file: (botId: string, path: string) =>
+      ["bots", botId, "file", path] as const,
+    prs: (botId: string) => ["bots", botId, "prs"] as const,
   },
   connectors: {
     all: ["connectors"] as const,
@@ -303,6 +316,42 @@ function applyPairingEvent(
     void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
     void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
   }
+}
+
+function issueMatchesListParams(
+  issue: Issue,
+  params: ListIssuesParams | undefined,
+): boolean {
+  if (!params) return true;
+  if (params.projectId && issue.projectId !== params.projectId) return false;
+  if (params.captainId && issue.captainId !== params.captainId) return false;
+  if (params.parentIssueId && issue.parentIssueId !== params.parentIssueId) {
+    return false;
+  }
+  if (params.rootOnly && issue.parentIssueId) return false;
+  if (params.status) {
+    if (params.status === "open") {
+      if (issue.status === "done" || issue.status === "cancelled") {
+        return false;
+      }
+    } else if (issue.status !== params.status) {
+      return false;
+    }
+  }
+  if (params.threadId) {
+    const linked =
+      issue.assignedThreadId === params.threadId ||
+      (issue.links ?? []).some((link) => link.threadId === params.threadId);
+    if (!linked) return false;
+  }
+  if (params.q) {
+    const needle = params.q.trim().toLowerCase();
+    if (needle) {
+      const hay = `${issue.code} ${issue.title} ${issue.description ?? ""}`.toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
+  }
+  return true;
 }
 
 export function applyWorkspaceEventToQueryClient(
@@ -569,6 +618,133 @@ export function applyWorkspaceEventToQueryClient(
     case "billing.updated": {
       // Metering tick, top-up or plan change: account, ledger and usage all move.
       void queryClient.invalidateQueries({ queryKey: queryKeys.billing.all });
+      break;
+    }
+
+    case "issue.created": {
+      if (event.issue) {
+        const created = event.issue;
+        for (const [key] of queryClient.getQueriesData<Issue[]>({
+          queryKey: ["issues", "list"],
+        })) {
+          const params = key[2] as ListIssuesParams | undefined;
+          if (!issueMatchesListParams(created, params)) continue;
+          queryClient.setQueryData<Issue[]>(key, (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            if (prev.some((item) => item.id === created.id)) return prev;
+            return [created, ...prev];
+          });
+        }
+        if (created.parentIssueId) {
+          queryClient.setQueriesData<IssueDetail>(
+            { queryKey: ["issues", "detail"] },
+            (prev) => {
+              if (!prev || prev.issue.id !== created.parentIssueId) return prev;
+              if (prev.subIssues.some((sub) => sub.id === created.id)) {
+                return prev;
+              }
+              return {
+                ...prev,
+                subIssues: [...prev.subIssues, created],
+              };
+            },
+          );
+        }
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      break;
+    }
+
+    case "issue.updated": {
+      if (event.issue) {
+        const updated = event.issue;
+        const targetId = event.issueId ?? updated.id;
+        queryClient.setQueriesData<Issue[]>(
+          { queryKey: ["issues", "list"] },
+          (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            return prev.map((item) =>
+              item.id === targetId ? { ...item, ...updated } : item,
+            );
+          },
+        );
+        queryClient.setQueriesData<IssueDetail>(
+          { queryKey: ["issues", "detail"] },
+          (prev) => {
+            if (!prev) return prev;
+            const matchesMain =
+              prev.issue.id === targetId ||
+              Boolean(updated.code && prev.issue.code === updated.code);
+            const hasSub = prev.subIssues.some((sub) => sub.id === targetId);
+            if (!matchesMain && !hasSub) return prev;
+            return {
+              ...prev,
+              issue: matchesMain ? { ...prev.issue, ...updated } : prev.issue,
+              subIssues: hasSub
+                ? prev.subIssues.map((sub) =>
+                    sub.id === targetId ? { ...sub, ...updated } : sub,
+                  )
+                : prev.subIssues,
+            };
+          },
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      break;
+    }
+
+    case "issue.deleted": {
+      const targetId = event.issueId ?? event.issue?.id;
+      const targetCode = event.issue?.code;
+      if (targetId) {
+        queryClient.removeQueries({
+          queryKey: queryKeys.issues.detail(targetId),
+        });
+      }
+      if (targetCode) {
+        queryClient.removeQueries({
+          queryKey: queryKeys.issues.detail(targetCode),
+        });
+      }
+      if (targetId || targetCode) {
+        for (const [key, data] of queryClient.getQueriesData<IssueDetail>({
+          queryKey: ["issues", "detail"],
+        })) {
+          if (!data) continue;
+          if (
+            (targetId && data.issue.id === targetId) ||
+            (targetCode && data.issue.code === targetCode)
+          ) {
+            queryClient.removeQueries({ queryKey: key, exact: true });
+          } else if (
+            targetId &&
+            data.subIssues.some((sub) => sub.id === targetId)
+          ) {
+            queryClient.setQueryData<IssueDetail>(key, (prev) =>
+              prev
+                ? {
+                    ...prev,
+                    subIssues: prev.subIssues.filter(
+                      (sub) => sub.id !== targetId,
+                    ),
+                  }
+                : prev,
+            );
+          }
+        }
+        queryClient.setQueriesData<Issue[]>(
+          { queryKey: ["issues", "list"] },
+          (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            return prev.filter(
+              (item) =>
+                (!targetId || item.id !== targetId) &&
+                (!targetCode || item.code !== targetCode),
+            );
+          },
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
       break;
     }
   }

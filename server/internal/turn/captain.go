@@ -65,6 +65,9 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 				}
 				listed++
 				tags := []string{string(t.Status), string(t.Harness)}
+				if code := strings.TrimSpace(t.Code); code != "" {
+					tags = append(tags, "code:"+code)
+				}
 				if t.Status == protocol.ThreadStatusRunning && !t.LiveActive {
 					tags = append(tags, "STALE_NO_ACTIVE_TURN")
 				}
@@ -129,13 +132,18 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	var sb strings.Builder
 
 	sb.WriteString("## Ton618 Workspace CLI\n")
-	sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`$TON618_THREAD_ID`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, apiURL))
+	if code := strings.TrimSpace(thread.Code); code != "" {
+		sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`%s`, `$TON618_THREAD_ID`, `$TON618_THREAD_CODE`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, code, apiURL))
+	} else {
+		sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`$TON618_THREAD_ID`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, apiURL))
+	}
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
 	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
-	sb.WriteString("- Resources & help: `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
+	sb.WriteString("- Issues, PRs & resources: `ton issues list|show|create|update`, `ton prs list|create|restack`, `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + "\n")
+	sb.WriteString("- Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
 	if strings.TrimSpace(thread.WorktreePath) != "" {
 		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")
 	}

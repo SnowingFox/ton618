@@ -1,4 +1,4 @@
--- 012_environments.sql: per-project dev environment recipes (Capy "Dev environment"),
+-- 012_environments.sql: per-project dev environment recipes,
 -- versioned with rollback, and prebuilt snapshots keyed by build inputs.
 
 CREATE TABLE IF NOT EXISTS environments (

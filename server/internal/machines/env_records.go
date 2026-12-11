@@ -2,7 +2,7 @@ package machines
 
 import "time"
 
-// Environment is a project's dev environment (Capy "Dev environment"): the current version of
+// Environment is a project's dev environment: the current version of
 // its EnvironmentSpec plus prebuild state. Every save is a new EnvironmentVersion.
 type Environment struct {
 	ID              string          `json:"id"`

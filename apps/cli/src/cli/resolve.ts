@@ -124,3 +124,59 @@ export const resolveDeviceNodeId = async (
     { noun: 'device', listCommand: 'ton devices list' }
   );
 };
+
+const ISSUE_CODE_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
+
+/** True when `input` looks like an issue short code such as `TON-12` or `ISS-3`. */
+export const isIssueCode = (input: string): boolean => ISSUE_CODE_RE.test(input.trim());
+
+/**
+ * Resolve an issue reference for `/api/issues/{idOrCode}` endpoints:
+ * - full UUIDs and issue codes (`TON-12`) are returned directly without a list call;
+ * - short UUID prefixes resolve via `listIssues`, returning the input unchanged if unmatched
+ *   so the server answers 404.
+ */
+export const resolveIssueRef = async (
+  client: Ton618ApiClient,
+  input: string
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new SilentError('An issue code or id is required.');
+  }
+  if (isFullId(trimmed)) return trimmed;
+  if (isIssueCode(trimmed)) return trimmed.toUpperCase();
+
+  const issues = await client.listIssues({ limit: 500 });
+  return matchByPrefix(
+    issues.map((i) => ({ id: i.id, names: [i.code], label: `${i.code} ${i.title}` })),
+    trimmed,
+    { noun: 'issue', listCommand: 'ton issues list', strict: false }
+  );
+};
+
+/**
+ * Resolve an issue code, full UUID, or unique short prefix down to the issue's UUID
+ * (needed for FK fields such as `parentIssueId` or `CreateThreadInput.issueId`).
+ */
+export const resolveIssueUuid = async (
+  client: Ton618ApiClient,
+  input: string
+): Promise<string> => {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new SilentError('An issue code or id is required.');
+  }
+  if (isFullId(trimmed)) return trimmed;
+  if (isIssueCode(trimmed)) {
+    const detail = await client.getIssue(trimmed.toUpperCase());
+    return detail.issue.id;
+  }
+
+  const issues = await client.listIssues({ limit: 500 });
+  return matchByPrefix(
+    issues.map((i) => ({ id: i.id, names: [i.code], label: `${i.code} ${i.title}` })),
+    trimmed,
+    { noun: 'issue', listCommand: 'ton issues list', strict: false }
+  );
+};

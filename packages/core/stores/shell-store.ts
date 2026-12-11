@@ -10,6 +10,10 @@ export const DIFF_DRAWER_WIDTH_MIN = 280;
 export const DIFF_DRAWER_WIDTH_MAX = 900;
 export const DIFF_DRAWER_WIDTH_DEFAULT = 420;
 
+export const WORKSPACE_PANEL_WIDTH_MIN = 320;
+export const WORKSPACE_PANEL_WIDTH_MAX = 760;
+export const WORKSPACE_PANEL_WIDTH_DEFAULT = 400;
+
 export function clampSidebarWidth(width: number): number {
   if (!Number.isFinite(width)) return SIDEBAR_WIDTH_DEFAULT;
   return Math.min(
@@ -24,6 +28,21 @@ export function clampDiffDrawerWidth(width: number): number {
     DIFF_DRAWER_WIDTH_MAX,
     Math.max(DIFF_DRAWER_WIDTH_MIN, Math.round(width)),
   );
+}
+
+export function clampWorkspacePanelWidth(width: number): number {
+  if (!Number.isFinite(width)) return WORKSPACE_PANEL_WIDTH_DEFAULT;
+  return Math.min(
+    WORKSPACE_PANEL_WIDTH_MAX,
+    Math.max(WORKSPACE_PANEL_WIDTH_MIN, Math.round(width)),
+  );
+}
+
+export type WorkspacePanelKind = "bot" | "thread";
+
+export interface WorkspacePanelOpenByKind {
+  bot: boolean;
+  thread: boolean;
 }
 
 /**
@@ -42,6 +61,8 @@ export interface ShellState {
   sidebarWidth: number;
   diffDrawerOpen: boolean;
   diffDrawerWidth: number;
+  workspacePanelOpenByKind: WorkspacePanelOpenByKind;
+  workspacePanelWidth: number;
   commandMenuOpen: boolean;
   welcomeDismissed: boolean;
 }
@@ -55,6 +76,9 @@ export interface ShellActions {
   setDiffDrawerOpen: (open: boolean) => void;
   toggleDiffDrawer: () => void;
   setDiffDrawerWidth: (width: number) => void;
+  setWorkspacePanelOpen: (kind: WorkspacePanelKind, open: boolean) => void;
+  toggleWorkspacePanel: (kind: WorkspacePanelKind) => void;
+  setWorkspacePanelWidth: (width: number) => void;
   setCommandMenuOpen: (open: boolean) => void;
   toggleCommandMenu: () => void;
   setWelcomeDismissed: (dismissed: boolean) => void;
@@ -69,6 +93,8 @@ export const DEFAULT_SHELL_STATE: ShellState = {
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   diffDrawerOpen: false,
   diffDrawerWidth: DIFF_DRAWER_WIDTH_DEFAULT,
+  workspacePanelOpenByKind: { bot: true, thread: false },
+  workspacePanelWidth: WORKSPACE_PANEL_WIDTH_DEFAULT,
   commandMenuOpen: false,
   welcomeDismissed: false,
 };
@@ -98,6 +124,25 @@ export const useShellStore = create<ShellStore>()(
       setDiffDrawerWidth: (width) =>
         set({ diffDrawerWidth: clampDiffDrawerWidth(width) }),
 
+      setWorkspacePanelOpen: (kind, open) =>
+        set((state) => ({
+          workspacePanelOpenByKind: {
+            ...state.workspacePanelOpenByKind,
+            [kind]: open,
+          },
+        })),
+
+      toggleWorkspacePanel: (kind) =>
+        set((state) => ({
+          workspacePanelOpenByKind: {
+            ...state.workspacePanelOpenByKind,
+            [kind]: !state.workspacePanelOpenByKind[kind],
+          },
+        })),
+
+      setWorkspacePanelWidth: (width) =>
+        set({ workspacePanelWidth: clampWorkspacePanelWidth(width) }),
+
       setCommandMenuOpen: (commandMenuOpen) => set({ commandMenuOpen }),
 
       toggleCommandMenu: () =>
@@ -105,7 +150,13 @@ export const useShellStore = create<ShellStore>()(
 
       setWelcomeDismissed: (welcomeDismissed) => set({ welcomeDismissed }),
 
-      reset: () => set({ ...DEFAULT_SHELL_STATE }),
+      reset: () =>
+        set({
+          ...DEFAULT_SHELL_STATE,
+          workspacePanelOpenByKind: {
+            ...DEFAULT_SHELL_STATE.workspacePanelOpenByKind,
+          },
+        }),
     }),
     {
       name: "ton618.shell",
@@ -114,8 +165,43 @@ export const useShellStore = create<ShellStore>()(
         sidebarOpen: state.sidebarOpen,
         sidebarWidth: state.sidebarWidth,
         diffDrawerWidth: state.diffDrawerWidth,
+        workspacePanelOpenByKind: state.workspacePanelOpenByKind,
+        workspacePanelWidth: state.workspacePanelWidth,
         welcomeDismissed: state.welcomeDismissed,
       }),
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<ShellState>;
+        return {
+          ...current,
+          ...p,
+          sidebarWidth:
+            typeof p.sidebarWidth === "number"
+              ? clampSidebarWidth(p.sidebarWidth)
+              : current.sidebarWidth,
+          diffDrawerWidth:
+            typeof p.diffDrawerWidth === "number"
+              ? clampDiffDrawerWidth(p.diffDrawerWidth)
+              : current.diffDrawerWidth,
+          workspacePanelWidth:
+            typeof p.workspacePanelWidth === "number"
+              ? clampWorkspacePanelWidth(p.workspacePanelWidth)
+              : current.workspacePanelWidth,
+          workspacePanelOpenByKind: {
+            ...current.workspacePanelOpenByKind,
+            ...(p.workspacePanelOpenByKind &&
+            typeof p.workspacePanelOpenByKind === "object"
+              ? {
+                  ...(typeof p.workspacePanelOpenByKind.bot === "boolean"
+                    ? { bot: p.workspacePanelOpenByKind.bot }
+                    : {}),
+                  ...(typeof p.workspacePanelOpenByKind.thread === "boolean"
+                    ? { thread: p.workspacePanelOpenByKind.thread }
+                    : {}),
+                }
+              : {}),
+          },
+        };
+      },
     },
   ),
 );

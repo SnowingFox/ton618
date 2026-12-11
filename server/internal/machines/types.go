@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// State is a machine's lifecycle state (Capy-aligned; see docs/machines/PLAN.md).
+// State is a machine's lifecycle state (see docs/machines/PLAN.md).
 type State string
 
 const (
@@ -54,7 +54,7 @@ const (
 	ProviderAWS        ProviderID = "aws"
 )
 
-// Size is a machine size (Capy-aligned). MachineMinutesPerMinute = 1 per 4 GiB RAM.
+// Size is a machine size. MachineMinutesPerMinute = 1 per 4 GiB RAM.
 type Size struct {
 	ID                      string `json:"id"`
 	Label                   string `json:"label"`
@@ -205,7 +205,7 @@ type Checkpoint struct {
 	CreatedAt   time.Time      `json:"createdAt"`
 }
 
-// Policy holds lifecycle timers (env TON618_MACHINE_*; defaults are Capy's).
+// Policy holds lifecycle timers (configurable via TON618_MACHINE_* env vars).
 type Policy struct {
 	IdleSleepAfter    time.Duration // 2m: no active lease → checkpoint + sleep
 	WindDown          time.Duration // 2m: billed after every sleep
@@ -220,7 +220,7 @@ type Policy struct {
 	WakeTimeout       time.Duration // how long a turn waits for EnsureReady
 }
 
-// DefaultPolicy returns Capy-aligned lifecycle timers.
+// DefaultPolicy returns the default machine lifecycle timers.
 func DefaultPolicy() Policy {
 	return Policy{
 		IdleSleepAfter:    2 * time.Minute,
@@ -240,7 +240,7 @@ func DefaultPolicy() Policy {
 var (
 	// ErrNotMachine means the target is not a managed cloud machine (persistent devbox): no gate.
 	ErrNotMachine = errors.New("target is not a managed machine")
-	// ErrCapacity means no provider could place the machine (Capy: "Cloud machine couldn't start").
+	// ErrCapacity means no provider could place the machine ("Cloud machine couldn't start").
 	ErrCapacity = errors.New("cloud machine couldn't start: no capacity")
 	// ErrOutOfCredits means billing admission refused awake time.
 	ErrOutOfCredits = errors.New("your workspace is out of credits")

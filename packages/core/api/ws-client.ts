@@ -57,6 +57,10 @@ const workspaceEventEnvelopeSchema = z.object({
     "browser.tabs",
     // Connector runner status (Settings → Connectors follows it live).
     "connectors.updated",
+    // Issues (board / sub-issues / links / comments).
+    "issue.created",
+    "issue.updated",
+    "issue.deleted",
   ]),
 });
 

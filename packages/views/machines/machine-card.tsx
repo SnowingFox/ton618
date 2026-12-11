@@ -52,7 +52,7 @@ import {
   ProviderBadge,
 } from "./machine-status";
 
-/** Hours a manual keep-awake holds the machine (Capy: "Keep awake 4h"). */
+/** Hours a manual keep-awake holds the machine ("Keep awake 4h"). */
 export const KEEP_AWAKE_HOURS = 4;
 
 export interface MachineActions {

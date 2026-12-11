@@ -103,7 +103,7 @@ export function parseUsdToMicros(input: string): number | null {
   return Number.isSafeInteger(micros) ? micros : null;
 }
 
-/** Minimum "Other" top-up (Capy: any amount from $5). */
+/** Minimum "Other" top-up (any amount from $5). */
 export const MIN_TOPUP_MICROS = 5 * MICROS_PER_USD;
 export const TOPUP_PRESETS_MICROS = [20, 100, 500].map((usd) => usd * MICROS_PER_USD);
 

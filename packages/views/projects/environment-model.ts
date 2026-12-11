@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the project Dev environment editor: a form-friendly draft of an
- * `EnvironmentSpec`, conversion back for PUT, validation (Capy limits: phase timeouts
+ * `EnvironmentSpec`, conversion back for PUT, validation (limits: phase timeouts
  * 60..3600 s, startup timeouts 1..3600 s), env var parsing, and prebuild status copy.
  */
 import type {

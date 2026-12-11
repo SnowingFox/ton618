@@ -55,7 +55,7 @@ export interface SubagentTaskCardProps {
   cloud?: boolean
   /** Accessible label / tooltip for the cloud icon. */
   cloudLabel?: string
-  /** Optional inline badge after the role/meta (e.g. clickable PR pill `capy#137`). */
+  /** Optional inline badge after the role/meta (e.g. clickable PR pill `ton618#137`). */
   metaTrailing?: React.ReactNode
   /** Nested child rows (subagents this one launched). */
   children?: React.ReactNode

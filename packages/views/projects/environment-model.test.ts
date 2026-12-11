@@ -58,7 +58,7 @@ describe("environment draft", () => {
     expect(spec.prebuild).toEqual({ enabled: false });
   });
 
-  test("validation enforces required fields and Capy's timeout ranges", () => {
+  test("validation enforces required fields and timeout ranges", () => {
     const draft = specToDraft(SPEC);
     draft.repositories[0] = { ...draft.repositories[0]!, url: "", initializeTimeout: "30" };
     draft.startup.push({ ...emptyTaskDraft(), name: "web", command: "", port: "70000", timeout: "0" });

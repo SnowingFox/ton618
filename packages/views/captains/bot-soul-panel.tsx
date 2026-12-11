@@ -217,20 +217,35 @@ function MemorySection({ botId }: { botId: string }): React.JSX.Element {
         title="memory/"
         meta={memory ? `${memory.notes.length} note${memory.notes.length === 1 ? "" : "s"}` : undefined}
       />
-      {memoryQuery.isLoading || !memory ? (
-        <Skeleton className="h-7 w-full rounded-md" />
-      ) : memory.notes.length === 0 ? (
-        <p className="rounded-md border border-dashed border-border-2 px-2.5 py-2 text-micro text-muted-foreground-2">
-          No notes yet. The bot keeps longer notes here as memory/&lt;topic&gt;.md.
-        </p>
-      ) : (
-        <div className="flex flex-col gap-0.5">
-          {memory.notes.map((note) => (
-            <NoteRow key={note.path} note={note} />
-          ))}
-        </div>
-      )}
+      <BotMemoryNotesList notes={memory?.notes} loading={memoryQuery.isLoading || !memory} />
     </section>
+  );
+}
+
+/** Shared collapsible list of read-only `memory/*.md` topic notes. */
+export function BotMemoryNotesList({
+  notes,
+  loading,
+}: {
+  notes: readonly BotMemoryNote[] | undefined;
+  loading?: boolean;
+}): React.JSX.Element {
+  if (loading || !notes) {
+    return <Skeleton className="h-7 w-full rounded-md" />;
+  }
+  if (notes.length === 0) {
+    return (
+      <p className="rounded-md border border-dashed border-border-2 px-2.5 py-2 text-micro text-muted-foreground-2">
+        No notes yet. The bot keeps longer notes here as memory/&lt;topic&gt;.md.
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      {notes.map((note) => (
+        <NoteRow key={note.path} note={note} />
+      ))}
+    </div>
   );
 }
 
@@ -251,7 +266,7 @@ function NoteRow({ note }: { note: BotMemoryNote }): React.JSX.Element {
           {note.path.replace(/^memory\//, "")}
         </span>
         <span className="shrink-0 text-[10px] text-muted-foreground-3 tabular-nums">
-          {formatBytes(note.size)}
+          {formatBotFileBytes(note.size)}
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
@@ -264,7 +279,7 @@ function NoteRow({ note }: { note: BotMemoryNote }): React.JSX.Element {
   );
 }
 
-function formatBytes(n: number): string {
+export function formatBotFileBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;

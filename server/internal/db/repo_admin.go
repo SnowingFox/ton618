@@ -12,7 +12,7 @@ import (
 // Admin reads over the machines (011) and billing (014) tables for /api/admin. W2/W5 own the
 // write paths; these are plain SQL views so the admin API works before their services exist.
 
-// DisplayStatusFor derives the Capy-like display status of a machine: awake machines split
+// DisplayStatusFor derives the display status of a machine: awake machines split
 // into active (an unexpired lease holds it) and idle.
 func DisplayStatusFor(state machines.State, hasActiveLease bool) string {
 	switch state {

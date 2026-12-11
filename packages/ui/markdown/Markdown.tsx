@@ -6,13 +6,20 @@ import remarkBreaks from "remark-breaks"
 import remarkGfm from "remark-gfm"
 
 import { cn } from "../lib/utils"
+import { ChartBlock } from "./ChartBlock"
 import { CodeBlock, InlineCode } from "./CodeBlock"
 import { DiagramBlock } from "./DiagramBlock"
 import { isFenceClosed, isMermaidLanguage } from "./diagram-utils"
+import { parseEntityHref, parseGitHubPrUrl, remarkInlineEntities } from "./entity-utils"
+import { FileListBlock } from "./FileListBlock"
 import { markdownUrlTransform } from "./image-utils"
+import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { MarkdownImage } from "./MarkdownImage"
+import { SvgBlock } from "./SvgBlock"
 
 export type RenderMode = "terminal" | "minimal" | "full"
+
+export type MarkdownFileClickHandler = (path: string, opts?: { isDir?: boolean }) => void
 
 export interface MarkdownProps {
   children: string
@@ -20,7 +27,7 @@ export interface MarkdownProps {
   className?: string
   id?: string
   onUrlClick?: (url: string) => void
-  onFileClick?: (path: string) => void
+  onFileClick?: MarkdownFileClickHandler
 }
 
 /**
@@ -34,40 +41,86 @@ interface SourcePosition {
   end: { offset?: number | undefined }
 }
 
-/** Fenced code block: Mermaid fences become diagrams, everything else is code. */
+/**
+ * Fenced code block router: routes specialized visual languages (`mermaid`/`mmd`,
+ * `svg`, `chart`/`viz`, `files`/`tree`) to interactive cards once the closing
+ * fence has arrived, and falls back to `CodeBlock` for everything else.
+ */
 function FencedCode({
   code,
   language,
   position,
   className,
+  onFileClick,
 }: {
   code: string
   language: string | undefined
   position: SourcePosition | undefined
   className: string
+  onFileClick?: MarkdownFileClickHandler
 }): React.JSX.Element {
   const source = React.useContext(MarkdownSourceContext)
-  if (isMermaidLanguage(language)) {
+  const lang = (language ?? "").trim().toLowerCase()
+  const isSpecial =
+    isMermaidLanguage(lang) ||
+    lang === "svg" ||
+    lang === "chart" ||
+    lang === "viz" ||
+    lang === "files" ||
+    lang === "tree"
+
+  if (isSpecial) {
     const start = position?.start.offset
     const end = position?.end.offset
     const complete =
       source === null || start === undefined || end === undefined
         ? true
         : isFenceClosed(source.slice(start, end))
-    return (
-      <DiagramBlock code={code} language={language} complete={complete} className={className} />
-    )
+
+    if (isMermaidLanguage(lang)) {
+      return (
+        <DiagramBlock code={code} language={language} complete={complete} className={className} />
+      )
+    }
+    if (lang === "svg") {
+      return <SvgBlock code={code} complete={complete} className={className} />
+    }
+    if (lang === "chart" || lang === "viz") {
+      return <ChartBlock code={code} language={lang} complete={complete} className={className} />
+    }
+    if (lang === "files" || lang === "tree") {
+      return (
+        <FileListBlock
+          code={code}
+          complete={complete}
+          onOpenFile={onFileClick}
+          className={className}
+        />
+      )
+    }
   }
+
   return <CodeBlock code={code} language={language} mode="full" className={className} />
 }
 
-const FILE_PATH_REGEX =
-  /^(?:\/|~\/|\.\/)[\w\-./@]+\.(?:ts|tsx|js|jsx|mjs|cjs|md|json|yaml|yml|py|go|rs|css|scss|less|html|htm|txt|log|sh|bash|zsh|swift|kt|java|c|cpp|h|hpp|rb|php|xml|toml|ini|cfg|conf|env|sql|graphql|vue|svelte|astro|prisma)$/i
+const URL_SCHEME_RE = /^[a-z][a-z\d+.-]*:/i
+
+export const FILE_PATH_REGEX =
+  /^(?:(?:\/|~\/|\.\.?\/)?(?:[\w@.-]+\/)*[\w@.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts|md|mdx|json|jsonc|yaml|yml|py|go|rs|css|scss|less|html|htm|txt|log|sh|bash|zsh|swift|kt|java|c|cpp|cc|h|hpp|rb|php|xml|svg|toml|ini|cfg|conf|env|sql|graphql|gql|vue|svelte|astro|prisma|proto|tf|hcl|lock|csv)|(?:\/|~\/|\.\.?\/)?[\w@.-]+(?:\/[\w@.-]+)*\/)$/i
+
+export function matchFileLink(href: string): { isDir: boolean } | null {
+  const trimmed = href.trim()
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#")) return null
+  if (URL_SCHEME_RE.test(trimmed)) return null
+  if (!FILE_PATH_REGEX.test(trimmed)) return null
+  return { isDir: trimmed.endsWith("/") }
+}
 
 function createComponents(
   mode: RenderMode,
   onUrlClick?: (url: string) => void,
-  onFileClick?: (path: string) => void
+  onFileClick?: MarkdownFileClickHandler,
+  resolveEntity?: MarkdownEntityResolver | null
 ): Partial<Components> {
   const baseComponents: Partial<Components> = {
     img: ({ src, alt, title }) => (
@@ -78,11 +131,35 @@ function createComponents(
       />
     ),
     a: ({ href, children }) => {
+      if (href) {
+        const entityRef = parseEntityHref(href)
+        if (entityRef) {
+          const resolved = resolveEntity?.(entityRef)
+          if (resolved !== null && resolved !== undefined) {
+            return <>{resolved}</>
+          }
+          // Unresolved entity tokens render verbatim as plain text (zero broken links).
+          return <>{children}</>
+        }
+
+        // Also allow resolving bare GFM-autolinked GitHub PR URLs.
+        if (resolveEntity && typeof children === "string" && children === href) {
+          const prUrlRef = parseGitHubPrUrl(href)
+          if (prUrlRef) {
+            const resolved = resolveEntity(prUrlRef)
+            if (resolved !== null && resolved !== undefined) {
+              return <>{resolved}</>
+            }
+          }
+        }
+      }
+
       const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
         if (!href) return
-        if (FILE_PATH_REGEX.test(href) && onFileClick) {
+        const fileMatch = matchFileLink(href)
+        if (fileMatch && onFileClick) {
           e.preventDefault()
-          onFileClick(href)
+          onFileClick(href, { isDir: fileMatch.isDir })
         } else if (onUrlClick) {
           e.preventDefault()
           onUrlClick(href)
@@ -135,6 +212,7 @@ function createComponents(
               language={match?.[1]}
               position={node?.position}
               className="my-2"
+              onFileClick={onFileClick}
             />
           )
         }
@@ -204,6 +282,7 @@ function createComponents(
             language={match?.[1]}
             position={node?.position}
             className="my-3"
+            onFileClick={onFileClick}
           />
         )
       }
@@ -289,6 +368,19 @@ function createComponents(
   }
 }
 
+type RemarkPluginsList = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>
+
+const TERMINAL_REMARK_PLUGINS: RemarkPluginsList = [
+  remarkBreaks,
+  [remarkGfm, { singleTilde: false }],
+]
+
+const RICH_REMARK_PLUGINS: RemarkPluginsList = [
+  remarkBreaks,
+  [remarkGfm, { singleTilde: false }],
+  remarkInlineEntities,
+]
+
 export function Markdown({
   children,
   mode = "minimal",
@@ -296,10 +388,14 @@ export function Markdown({
   onUrlClick,
   onFileClick,
 }: MarkdownProps): React.JSX.Element {
+  const resolveEntity = useMarkdownEntityResolver()
+
   const components = React.useMemo(
-    () => createComponents(mode, onUrlClick, onFileClick),
-    [mode, onUrlClick, onFileClick]
+    () => createComponents(mode, onUrlClick, onFileClick, resolveEntity),
+    [mode, onUrlClick, onFileClick, resolveEntity]
   )
+
+  const remarkPlugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
 
   return (
     <div
@@ -311,7 +407,7 @@ export function Markdown({
     >
       <MarkdownSourceContext.Provider value={children}>
         <ReactMarkdown
-          remarkPlugins={[remarkBreaks, [remarkGfm, { singleTilde: false }]]}
+          remarkPlugins={remarkPlugins}
           components={components}
           urlTransform={markdownUrlTransform}
         >

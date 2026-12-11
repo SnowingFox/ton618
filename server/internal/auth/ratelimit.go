@@ -57,7 +57,7 @@ func (l *RateLimiter) Allow(ctx context.Context, p Principal) (ok bool, retryAft
 	return false, retryAfter
 }
 
-// WriteRateLimited writes the 429 response (Capy style): Retry-After plus a tagged JSON body
+// WriteRateLimited writes the 429 response: Retry-After plus a tagged JSON body
 // that also carries the usual {code,error,message} fields.
 func WriteRateLimited(w http.ResponseWriter, retryAfter int) {
 	msg := "Rate limit exceeded for this API key; retry in " + strconv.Itoa(retryAfter) + "s"

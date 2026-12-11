@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -64,6 +65,11 @@ type BtwStore interface {
 	CreateBtwEntry(ctx context.Context, entry protocol.BtwAnswer) (protocol.BtwAnswer, error)
 }
 
+// IssueStore is an optional Store extension (implemented by *db.DB) for loading issues linked to a thread.
+type IssueStore interface {
+	ListIssuesForThread(ctx context.Context, workspaceID, threadID string) ([]protocol.Issue, error)
+}
+
 // Broadcaster pushes live thread events and workspace updates to realtime WS clients (satisfied by *realtime.Hub).
 type Broadcaster interface {
 	BroadcastThreadEvent(rec protocol.ThreadEventRecord)
@@ -87,6 +93,9 @@ type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey stri
 
 // FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection.
 type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error)
+
+// OpenIssuesProvider returns open issues relevant to a bot or its project for preamble injection.
+type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error)
 
 // GatewayRelayURLResolver resolves a server gateway relay URL when running Magpie on remote SSH/Docker targets.
 type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.TargetKind) string
@@ -119,6 +128,9 @@ type StartTurnInput struct {
 	PermissionMode string
 	UserID         string
 	PromptPrefix   string
+	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
+	// they do not reset the per-bot consecutive auto-wake cap.
+	AutoWake bool
 }
 
 type managedTurn struct {
@@ -183,22 +195,24 @@ type Coordinator struct {
 	routeResolver RouteResolver
 	interactions  *InteractionBroker
 
-	cfgMu          sync.RWMutex
-	serverAPIURL   string
-	machineURL     string // SetMachineServerURL: the machine listener as machines reach it
-	fleetProvider  FleetSnapshotProvider
-	relayResolver  GatewayRelayURLResolver
-	onTurnStarted  func(threadID, turnID string)
-	onTurnFinished func(threadID string)
-	peers          PeerProxy
-	tonProbe       tonCLIProbe
-	botFiles       botFileTracker
-	titleGenFn     func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
-	machineGate    machines.Gate
-	turnTokens     TurnTokenIssuer
-	turnTracer     TurnTracer
-	userRouteFn    UserRouteResolver
-	skillsStore    SkillsStore
+	cfgMu              sync.RWMutex
+	serverAPIURL       string
+	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
+	fleetProvider      FleetSnapshotProvider
+	openIssuesProvider OpenIssuesProvider
+	relayResolver      GatewayRelayURLResolver
+	onTurnStarted      func(threadID, turnID string)
+	onTurnFinished     func(threadID string)
+	peers              PeerProxy
+	tonProbe           tonCLIProbe
+	botFiles           botFileTracker
+	crewWaker          *crewWakeCoalescer
+	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
+	machineGate        machines.Gate
+	turnTokens         TurnTokenIssuer
+	turnTracer         TurnTracer
+	userRouteFn        UserRouteResolver
+	skillsStore        SkillsStore
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
@@ -243,7 +257,7 @@ func NewCoordinator(
 	broadcaster Broadcaster,
 	routeResolver RouteResolver,
 ) *Coordinator {
-	return &Coordinator{
+	c := &Coordinator{
 		store:         store,
 		nodes:         nodes,
 		registry:      registry,
@@ -252,6 +266,8 @@ func NewCoordinator(
 		interactions:  NewInteractionBroker(),
 		active:        make(map[string]*managedTurn),
 	}
+	c.crewWaker = newCrewWakeCoalescer(defaultCrewWakeDebounce, maxConsecutiveAutoWakes, c.deliverCrewWake)
+	return c
 }
 
 // TurnTokenIssuer mints a turn-scoped gateway token (auth.Authenticator.IssueTurnToken) so a
@@ -303,6 +319,13 @@ func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetS
 	c.cfgMu.Lock()
 	c.serverAPIURL = strings.TrimRight(strings.TrimSpace(serverAPIURL), "/")
 	c.fleetProvider = fleetProvider
+	c.cfgMu.Unlock()
+}
+
+// SetOpenIssuesProvider configures an optional provider of open issues injected into bot preambles.
+func (c *Coordinator) SetOpenIssuesProvider(fn OpenIssuesProvider) {
+	c.cfgMu.Lock()
+	c.openIssuesProvider = fn
 	c.cfgMu.Unlock()
 }
 
@@ -534,6 +557,9 @@ func (c *Coordinator) WaitThreadIdle(ctx context.Context, threadID string) error
 
 // Shutdown cancels every in-flight turn and waits up to ctx for clean teardown.
 func (c *Coordinator) Shutdown(ctx context.Context) {
+	if c.crewWaker != nil {
+		c.crewWaker.Stop()
+	}
 	c.mu.RLock()
 	turns := make([]*managedTurn, 0, len(c.active))
 	for _, m := range c.active {
@@ -578,6 +604,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return protocol.TurnRecord{}, err
+	}
+	if !input.AutoWake && thread.IsCaptain && c.crewWaker != nil {
+		c.crewWaker.ResetBot(thread.ID)
 	}
 
 	if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -836,6 +865,13 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	if onFin != nil {
 		onFin(l.thread.ID)
 	}
+	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
+		errText := ""
+		if launchErr != nil {
+			errText = launchErr.Error()
+		}
+		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
+	}
 }
 
 // launchTurn performs the slow part of starting a turn off the request path, then starts the
@@ -1033,9 +1069,33 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
-	extraEnv := make(map[string]string, len(tgtCfg.Env)+3)
+	extraEnv := make(map[string]string, len(tgtCfg.Env)+4)
 	for k, v := range tgtCfg.Env {
 		extraEnv[k] = v
+	}
+
+	// Crew threads inherit non-secret botConfig.EnvVars (never overwriting TON618_*),
+	// the owning bot's CREW.md rules, and any assigned/linked issues.
+	var crewExtras []string
+	if !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+		if bot, bErr := c.store.GetThread(ctx, thread.CaptainID); bErr == nil {
+			if bot.BotConfig != nil && len(bot.BotConfig.EnvVars) > 0 {
+				for k, v := range bot.BotConfig.EnvVars {
+					k = strings.TrimSpace(k)
+					if k == "" || strings.HasPrefix(strings.ToUpper(k), "TON618_") {
+						continue
+					}
+					extraEnv[k] = v
+				}
+			}
+			if rules := c.loadCrewRulesFromBot(ctx, bot, thread.TargetID, execTarget); rules != "" {
+				botName := strings.TrimSpace(bot.Title)
+				if botName == "" {
+					botName = "Bot"
+				}
+				crewExtras = append(crewExtras, fmt.Sprintf("## Crew Rules (from %s)\n\n%s", botName, rules))
+			}
+		}
 	}
 
 	// Self-awareness env for every thread (who/where am I, how to reach the API); target Env wins for the URL.
@@ -1058,6 +1118,42 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	for k, v := range AgentEnv(thread, effectiveAPIURL) {
 		extraEnv[k] = v
+	}
+	if !thread.IsCaptain {
+		if is, ok := c.store.(IssueStore); ok {
+			issCtx, cancelIss := context.WithTimeout(ctx, 4*time.Second)
+			issues, iErr := is.ListIssuesForThread(issCtx, thread.WorkspaceID, thread.ID)
+			cancelIss()
+			if iErr == nil && len(issues) > 0 {
+				primaryCode := ""
+				for _, iss := range issues {
+					if iss.AssignedThreadID == thread.ID && strings.TrimSpace(iss.Code) != "" {
+						primaryCode = strings.TrimSpace(iss.Code)
+						break
+					}
+				}
+				if primaryCode == "" {
+					primaryCode = strings.TrimSpace(issues[0].Code)
+				}
+				if primaryCode != "" {
+					extraEnv["TON618_ISSUE_CODE"] = primaryCode
+				}
+				var isb strings.Builder
+				isb.WriteString("## Assigned Issues")
+				for i, iss := range issues {
+					if i >= 10 {
+						isb.WriteString(fmt.Sprintf("\n- ... and %d more linked issues", len(issues)-i))
+						break
+					}
+					line := fmt.Sprintf("\n- `%s` [%s, %s] %s", iss.Code, iss.Status, iss.Priority, collapseCaptainPreview(iss.Title, 140))
+					if desc := collapseCaptainPreview(iss.Description, 240); desc != "" {
+						line += " — " + desc
+					}
+					isb.WriteString(line)
+				}
+				crewExtras = append(crewExtras, isb.String())
+			}
+		}
 	}
 	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
@@ -1093,6 +1189,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + brief
 		} else {
 			systemInstructions = brief
+		}
+	}
+	for _, extra := range crewExtras {
+		if strings.TrimSpace(extra) != "" {
+			systemInstructions = strings.TrimSpace(systemInstructions) + "\n\n" + strings.TrimSpace(extra)
 		}
 	}
 	systemInstructions = strings.TrimSpace(systemInstructions + "\n\n" + CommitAttributionNote)
@@ -1149,6 +1250,16 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					ev.Message = classified.Message
 				}
 				_, _ = norm.Emit(context.Background(), ev)
+				if ev.Type == "plan_proposed" && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+					sum := strings.TrimSpace(ev.Title)
+					if sum == "" {
+						sum = strings.TrimSpace(ev.Overview)
+					}
+					if sum == "" {
+						sum = "Plan proposed for review"
+					}
+					c.maybeNotifyCaptainCrewEvent(context.Background(), thread, "plan_proposed", sum)
+				}
 			},
 			OnSessionID: func(sessionID string) {
 				c.persistSessionID(context.Background(), thread.ID, sessionID)
@@ -1196,6 +1307,48 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.finishTurn(ctx, l.m, l.runner, makeCallbacks, thread, turnRecord, execTarget, effectiveCwd, turnReq)
 }
 
+func (c *Coordinator) loadCrewRulesFromBot(
+	ctx context.Context,
+	bot protocol.Thread,
+	crewTargetID string,
+	crewExecTarget target.ExecutionTarget,
+) string {
+	home := strings.TrimSpace(bot.BotHome)
+	if home == "" {
+		return ""
+	}
+	botExec := crewExecTarget
+	if bot.TargetID != crewTargetID || botExec == nil {
+		tgtCfg, err := c.store.GetTarget(ctx, bot.TargetID)
+		if err != nil {
+			return ""
+		}
+		rt, ok := c.resolveNode(tgtCfg.NodeID)
+		if !ok {
+			return ""
+		}
+		built, err := rt.Target(tgtCfg)
+		if err != nil {
+			return ""
+		}
+		botExec = built
+	}
+	if botExec == nil {
+		return ""
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	content, found, err := bothome.ReadFile(readCtx, botExec, home, bothome.CrewRulesFile)
+	if err != nil || !found {
+		return ""
+	}
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" || trimmed == strings.TrimSpace(bothome.CrewRulesSeed) {
+		return ""
+	}
+	return trimmed
+}
+
 // SendResult is the outcome of SendOrSteer: either a new turn was started (Turn set) or the
 // message was routed into the already-running turn as a steer (Steer set).
 type SendResult struct {
@@ -1215,6 +1368,9 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 		if c.canSteer(ctx, threadID) {
 			receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
 			if err == nil {
+				if !input.AutoWake && c.crewWaker != nil {
+					c.crewWaker.ResetBot(threadID)
+				}
 				return SendResult{Steer: &receipt}, nil
 			}
 			if !errors.Is(err, ErrNoActiveTurn) {
@@ -1314,6 +1470,7 @@ func (c *Coordinator) finishTurn(
 	turnReq harness.TurnRequest,
 ) {
 	finalStatus, finalErr := "completed", ""
+	wakeStatus, wakeSummary := "", ""
 	defer func() {
 		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
@@ -1328,6 +1485,13 @@ func (c *Coordinator) finishTurn(
 		c.cfgMu.RUnlock()
 		if onFin != nil {
 			onFin(thread.ID)
+		}
+		if wakeStatus != "" && !m.shutdown.Load() && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
+			latestThread := thread
+			if fresh, err := c.store.GetThread(context.Background(), thread.ID); err == nil {
+				latestThread = fresh
+			}
+			c.maybeNotifyCaptainCrewEvent(context.Background(), latestThread, wakeStatus, wakeSummary)
 		}
 	}()
 
@@ -1434,6 +1598,10 @@ func (c *Coordinator) finishTurn(
 
 	case outcome.ErrorMessage != "":
 		finalStatus, finalErr = "failed", outcome.ErrorMessage
+		if !m.shutdown.Load() {
+			wakeStatus = "failed"
+			wakeSummary = outcome.ErrorMessage
+		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
 		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, classified.Code, classified.Message, &durMS)
@@ -1495,6 +1663,18 @@ func (c *Coordinator) finishTurn(
 		}
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, nextThreadStatus)
 
+		if !m.shutdown.Load() {
+			wakeSummary = strings.TrimSpace(outcome.FinalText)
+			if wakeSummary == "" {
+				wakeSummary = strings.TrimSpace(m.normalizer.AccumulatedText())
+			}
+			if hasProposedPlan {
+				wakeStatus = "plan_proposed"
+			} else {
+				wakeStatus = "completed"
+			}
+		}
+
 		// Re-title once more after the first turn completes if the title is still default.
 		if !thread.IsCaptain && turnRecord.TurnIndex <= 1 && strings.TrimSpace(turnRecord.UserMessage) != "" {
 			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && (latest.TitleSource == "" || latest.TitleSource == "default") {
@@ -1533,6 +1713,16 @@ func (c *Coordinator) handleApprovalCallback(
 	})
 	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingApproval)
 	c.broadcastThreadSnapshot(context.Background(), threadID)
+	if th, thErr := c.store.GetThread(context.Background(), threadID); thErr == nil && !th.IsCaptain && strings.TrimSpace(th.CaptainID) != "" {
+		sum := "Approval requested"
+		if tool := strings.TrimSpace(req.ToolName); tool != "" {
+			sum = "Approval requested for " + tool
+		}
+		if reason := strings.TrimSpace(req.Reason); reason != "" {
+			sum += ": " + reason
+		}
+		c.maybeNotifyCaptainCrewEvent(context.Background(), th, "approval_requested", sum)
+	}
 
 	res, err := c.interactions.WaitApproval(ctx, threadID, turnID, approvalID, req.CallID, req.ToolName)
 	if err != nil {
@@ -1583,6 +1773,13 @@ func (c *Coordinator) handleQuestionCallback(
 	})
 	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingQuestion)
 	c.broadcastThreadSnapshot(context.Background(), threadID)
+	if th, thErr := c.store.GetThread(context.Background(), threadID); thErr == nil && !th.IsCaptain && strings.TrimSpace(th.CaptainID) != "" {
+		sum := "Question requested"
+		if len(req.Questions) > 0 && strings.TrimSpace(req.Questions[0].Prompt) != "" {
+			sum = strings.TrimSpace(req.Questions[0].Prompt)
+		}
+		c.maybeNotifyCaptainCrewEvent(context.Background(), th, "question_requested", sum)
+	}
 
 	res, err := c.interactions.WaitQuestion(ctx, threadID, turnID, questionID)
 	if err != nil {

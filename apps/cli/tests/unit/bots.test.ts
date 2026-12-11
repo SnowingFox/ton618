@@ -171,4 +171,98 @@ describe('ton bots / ton bot', () => {
     expect(await runCli(['node', 'ton', 'bot', 'memory'], '/repo', runtime)).toBe(1);
     expect(output.stderr).toContain('$TON618_BOT_ID');
   });
+
+  test('`ton bot crew-rules` and `ton bot notes` read and save CREW.md and NOTES.md via bot file endpoints', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ton-bot-files-'));
+    writeFileSync(join(dir, 'crew.md'), '# Crew Rules\n\nAlways add tests.\n');
+    writeFileSync(join(dir, 'notes.md'), '# Notes\n\nRelease Friday.\n');
+
+    const { runtime, output, requests } = createTestRuntime(
+      ({ method, path, query, body }) => {
+        if (path === `/api/bots/${BOT_ID}/file`) {
+          if (method === 'GET') {
+            const p = query.get('path') ?? '';
+            return {
+              body: {
+                botId: BOT_ID,
+                home: card.botHome,
+                path: p,
+                content: p === 'CREW.md' ? '# Crew Rules\n\nExisting.\n' : '# Notes\n\nExisting.\n',
+                size: 24,
+                editable: true,
+              },
+            };
+          }
+          if (method === 'PUT') {
+            const payload = body as { path: string; content: string; by?: string };
+            return {
+              body: {
+                botId: BOT_ID,
+                home: card.botHome,
+                path: payload.path,
+                content: payload.content,
+                size: payload.content.length,
+                editable: true,
+              },
+            };
+          }
+        }
+        return { status: 404, body: { error: 'nf' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_THREAD_ID: THREAD_ID } }
+    );
+
+    expect(await runCli(['node', 'ton', 'bot', 'crew-rules'], dir, runtime)).toBe(0);
+    expect(output.stdout).toBe('# Crew Rules\n\nExisting.\n');
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'bot', 'crew-rules', '--set-file', join(dir, 'crew.md')], dir, runtime)).toBe(0);
+    expect(output.stdout).toContain(`Saved CREW.md (32 bytes) to ${card.botHome}/CREW.md`);
+    expect(requests.at(-1)).toMatchObject({
+      method: 'PUT',
+      path: `/api/bots/${BOT_ID}/file`,
+      body: { path: 'CREW.md', content: '# Crew Rules\n\nAlways add tests.\n', by: THREAD_ID },
+    });
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'bot', 'notes'], dir, runtime)).toBe(0);
+    expect(output.stdout).toBe('# Notes\n\nExisting.\n');
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'bot', 'notes', '--set-file', join(dir, 'notes.md'), '--json'], dir, runtime)).toBe(0);
+    expect(JSON.parse(output.stdout)).toMatchObject({ path: 'NOTES.md', content: '# Notes\n\nRelease Friday.\n' });
+  });
+
+  test('`ton bot files` renders workspace files table (PATH, CATEGORY, SIZE, EDITABLE)', async () => {
+    const { runtime, output } = createTestRuntime(
+      ({ method, path }) => {
+        if (method === 'GET' && path === `/api/bots/${BOT_ID}/files`) {
+          return {
+            body: {
+              botId: BOT_ID,
+              home: card.botHome,
+              files: [
+                { path: 'SOUL.md', name: 'SOUL.md', category: 'rule', size: 256, editable: true },
+                { path: 'CREW.md', name: 'CREW.md', category: 'rule', size: 512, editable: true },
+                { path: 'reports/weekly.pdf', name: 'weekly.pdf', category: 'report', size: 2048, editable: false },
+              ],
+            },
+          };
+        }
+        return { status: 404, body: { error: 'nf' } };
+      },
+      { env: { TON618_BOT_ID: BOT_ID } }
+    );
+
+    expect(await runCli(['node', 'ton', 'bot', 'files'], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toContain('Bot workspace files (3):');
+    expect(output.stdout).toMatch(/PATH\s+CATEGORY\s+SIZE\s+EDITABLE/);
+    expect(output.stdout).toMatch(/SOUL\.md\s+rule\s+256 B\s+yes/);
+    expect(output.stdout).toMatch(/CREW\.md\s+rule\s+512 B\s+yes/);
+    expect(output.stdout).toMatch(/reports\/weekly\.pdf\s+report\s+2\.0 KB\s+no/);
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'bot', 'files', '--json'], '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout).files).toHaveLength(3);
+  });
 });

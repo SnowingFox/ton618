@@ -346,7 +346,7 @@ const SIZE_GRID =
   "grid grid-cols-[minmax(0,1.3fr)_0.7fr_0.8fr_0.8fr_0.9fr_0.9fr] items-center gap-2";
 
 /**
- * Capy-style size table: vCPU, memory, disk, price per hour and machine minutes per
+ * Machine size table: vCPU, memory, disk, price per hour and machine minutes per
  * minute. Sizes above the plan (or the provider's limits) are locked with the reason.
  */
 export function SizeTable({

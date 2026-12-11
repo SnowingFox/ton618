@@ -147,4 +147,47 @@ func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
 	if rec = do(http.MethodGet, "/api/bots/"+plain.ID+"/memory", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("plain thread memory: %d", rec.Code)
 	}
+
+	// Workspace files: list, read, write, block read-only & traversal.
+	rec = do(http.MethodPut, "/api/bots/"+card.ID+"/file", `{"path":"CREW.md","content":"# Crew Rules\n\nAlways run go test.\n"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT file CREW.md: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = do(http.MethodPut, "/api/bots/"+card.ID+"/file", `{"path":"reports/weekly.md","content":"# Weekly\n"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT file reports/weekly.md: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = do(http.MethodPut, "/api/bots/"+card.ID+"/file", `{"path":"AGENTS.md","content":"nope"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("PUT read-only AGENTS.md should be 403, got %d", rec.Code)
+	}
+	if rec = do(http.MethodGet, "/api/bots/"+card.ID+"/file?path=../etc/passwd", ""); rec.Code != http.StatusBadRequest {
+		t.Fatalf("GET traversal should be 400, got %d", rec.Code)
+	}
+	rec = do(http.MethodGet, "/api/bots/"+card.ID+"/file?path=CREW.md", "")
+	var fc protocol.BotFileContent
+	_ = json.Unmarshal(rec.Body.Bytes(), &fc)
+	if rec.Code != http.StatusOK || fc.Path != "CREW.md" || !strings.Contains(fc.Content, "Always run go test.") || !fc.Editable {
+		t.Fatalf("GET file CREW.md: %d %+v", rec.Code, fc)
+	}
+	rec = do(http.MethodGet, "/api/bots/"+card.ID+"/files", "")
+	var fl protocol.BotFilesResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &fl)
+	if rec.Code != http.StatusOK || len(fl.Files) < 4 {
+		t.Fatalf("GET files: %d %+v", rec.Code, fl)
+	}
+
+	// DELETE /api/bots/{id} releases crew and removes the bot.
+	crewMember, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: tgt.ID, Title: "crew-for-delete", CaptainID: card.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crewMember.ID) })
+	if rec = do(http.MethodDelete, "/api/bots/"+card.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/bots/{id}: %d %s", rec.Code, rec.Body.String())
+	}
+	if refreshed, err := store.GetThread(ctx, crewMember.ID); err != nil || refreshed.CaptainID != "" {
+		t.Fatalf("crew should be released on bot delete: %+v err=%v", refreshed, err)
+	}
 }

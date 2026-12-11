@@ -17,7 +17,7 @@ export type MachineState =
   | "deleting"
   | "deleted";
 
-/** Derived display status (Capy-like): awake machines split into active/idle by leases. */
+/** Derived display status: awake machines split into active/idle by leases. */
 export type MachineDisplayStatus =
   | "starting"
   | "active"
@@ -140,7 +140,7 @@ export interface MachineDetail extends Machine {
   checkpoints?: MachineCheckpoint[];
   /** Seconds until idle sleep when idle; null when a lease holds it awake. */
   sleepsInSeconds?: number | null;
-  /** When sleeping: when it will hibernate / be reclaimed (Capy: deleted after 14 days asleep). */
+  /** When sleeping: when it will hibernate / be reclaimed (reclaimed after 14 days asleep). */
   hibernatesAt?: string;
   reclaimsAt?: string;
   threadIds?: string[];

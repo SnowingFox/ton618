@@ -1,6 +1,8 @@
 import type { CreateThreadInput } from '@ton618/core/api';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
+import { optString } from '../../cli/args';
+import { resolveIssueUuid, resolveMachineId } from '../../cli/resolve';
 import { SilentError } from '../../errors';
 import {
   resolveCaptainRef,
@@ -22,7 +24,7 @@ export const runThreadsCreateCommand = async (
   if (options.captain) {
     captainId = await resolveCaptainRef(
       client,
-      options.captain,
+      optString(options.captain),
       runtime,
       options
     );
@@ -36,15 +38,25 @@ export const runThreadsCreateCommand = async (
     captainId = active;
   }
 
-  let projectId: string | undefined;
-  if (options.project) {
-    projectId = await resolveProjectId(client, options.project);
-  }
+  const projectRaw = optString(options.project);
+  const projectId = projectRaw
+    ? await resolveProjectId(client, projectRaw)
+    : undefined;
 
-  let targetId: string | undefined;
-  if (options.target) {
-    targetId = await resolveTargetId(client, options.target);
-  }
+  const targetRaw = optString(options.target);
+  const targetId = targetRaw
+    ? await resolveTargetId(client, targetRaw)
+    : undefined;
+
+  const machineRaw = optString(options.machine);
+  const machineId = machineRaw
+    ? await resolveMachineId(client, machineRaw)
+    : undefined;
+
+  const issueRaw = optString(options.issue);
+  const issueId = issueRaw
+    ? await resolveIssueUuid(client, issueRaw)
+    : undefined;
 
   const initialMessage = options.message?.trim() || positionalMessage?.trim();
 
@@ -52,9 +64,12 @@ export const runThreadsCreateCommand = async (
     title: options.title?.trim() || undefined,
     projectId,
     targetId,
+    machineId,
     cwd: options.cwd?.trim() || undefined,
-    branch: options.branch?.trim() || undefined,
+    branch: optString(options.branch),
+    baseBranch: optString(options.base),
     createWorktree: options.worktree ? true : undefined,
+    issueId,
     harness: options.harness,
     modelKey: options.model?.trim() || undefined,
     routeId: options.route?.trim() || undefined,
@@ -74,12 +89,15 @@ export const runThreadsCreateCommand = async (
   }
 
   const colorize = shouldColorize(options, runtime);
-  const parts = [
-    `Created thread ${created.id} (${shortId(created.id)})`,
+  const parts = [`Created thread ${created.id} (${shortId(created.id)})`];
+  if (created.code) {
+    parts.push(`code=${created.code}`);
+  }
+  parts.push(
     `title=${JSON.stringify(created.title || 'New Thread')}`,
     `status=${formatStatus(created.status, colorize)}`,
-    `harness=${created.harness}`,
-  ];
+    `harness=${created.harness}`
+  );
   if (created.captainId) {
     parts.push(`bot=${shortId(created.captainId)}`);
   }

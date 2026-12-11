@@ -51,4 +51,18 @@ describe("markdownUrlTransform", () => {
     expect(markdownUrlTransform("javascript:alert(1)", "src", img)).toBe("")
     expect(markdownUrlTransform("/tmp/a.png", "src", img)).toBe("/tmp/a.png")
   })
+
+  test("allows ton-entity:// on anchor href only", () => {
+    expect(markdownUrlTransform("ton-entity://issue/ENG-42", "href", a)).toBe(
+      "ton-entity://issue/ENG-42"
+    )
+    expect(markdownUrlTransform("ton-entity://pr/%23123", "href", a)).toBe(
+      "ton-entity://pr/%23123"
+    )
+    expect(markdownUrlTransform("ton-entity://thread/TH-7", "href", a)).toBe(
+      "ton-entity://thread/TH-7"
+    )
+    expect(markdownUrlTransform("ton-entity://issue/ENG-42", "src", img)).toBe("")
+    expect(markdownUrlTransform("ton-entity://other/foo", "href", a)).toBe("")
+  })
 })

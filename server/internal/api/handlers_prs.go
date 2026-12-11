@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,18 +47,73 @@ func parseGitHubRepoFromURL(raw string) (fullRepo, shortRepo string) {
 	return "", ""
 }
 
+type rawGHCheck struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	State      string `json:"state"`
+}
+
 type rawGHPR struct {
-	Number         int    `json:"number"`
-	Title          string `json:"title"`
-	URL            string `json:"url"`
-	State          string `json:"state"`
-	IsDraft        bool   `json:"isDraft"`
-	HeadRefName    string `json:"headRefName"`
-	BaseRefName    string `json:"baseRefName"`
-	ReviewDecision string `json:"reviewDecision"`
-	Additions      int    `json:"additions"`
-	Deletions      int    `json:"deletions"`
-	UpdatedAt      string `json:"updatedAt"`
+	Number            int          `json:"number"`
+	Title             string       `json:"title"`
+	URL               string       `json:"url"`
+	State             string       `json:"state"`
+	IsDraft           bool         `json:"isDraft"`
+	HeadRefName       string       `json:"headRefName"`
+	BaseRefName       string       `json:"baseRefName"`
+	ReviewDecision    string       `json:"reviewDecision"`
+	Additions         int          `json:"additions"`
+	Deletions         int          `json:"deletions"`
+	UpdatedAt         string       `json:"updatedAt"`
+	StatusCheckRollup []rawGHCheck `json:"statusCheckRollup"`
+}
+
+func deriveChecksState(checks []rawGHCheck) string {
+	if len(checks) == 0 {
+		return "none"
+	}
+	var hasFailing, hasPending, hasPassing bool
+	for _, c := range checks {
+		conclusion := strings.ToUpper(strings.TrimSpace(c.Conclusion))
+		state := strings.ToUpper(strings.TrimSpace(c.State))
+		status := strings.ToUpper(strings.TrimSpace(c.Status))
+
+		switch conclusion {
+		case "FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE":
+			hasFailing = true
+			continue
+		case "SUCCESS", "NEUTRAL", "SKIPPED":
+			hasPassing = true
+			continue
+		}
+
+		switch state {
+		case "FAILURE", "ERROR", "TIMED_OUT", "CANCELLED":
+			hasFailing = true
+			continue
+		case "PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED":
+			hasPending = true
+			continue
+		case "SUCCESS", "NEUTRAL", "SKIPPED":
+			hasPassing = true
+			continue
+		}
+
+		switch status {
+		case "PENDING", "IN_PROGRESS", "QUEUED", "WAITING", "REQUESTED", "EXPECTED":
+			hasPending = true
+		}
+	}
+	switch {
+	case hasFailing:
+		return "failing"
+	case hasPending:
+		return "pending"
+	case hasPassing:
+		return "passing"
+	default:
+		return "none"
+	}
 }
 
 func normalizePullRequestState(rawState string, isDraft bool) protocol.PullRequestState {
@@ -130,6 +187,7 @@ func parseGHPRListJSON(raw []byte, fallbackRepo string) ([]protocol.PullRequestI
 			Additions:      it.Additions,
 			Deletions:      it.Deletions,
 			UpdatedAt:      strings.TrimSpace(it.UpdatedAt),
+			ChecksState:    deriveChecksState(it.StatusCheckRollup),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -139,7 +197,111 @@ func parseGHPRListJSON(raw []byte, fallbackRepo string) ([]protocol.PullRequestI
 		}
 		return out[i].Number > out[j].Number
 	})
+	computePRStacks(out)
 	return out, detectedRepo
+}
+
+func prStackBranchKey(fullRepo, branch string) string {
+	return strings.ToLower(strings.TrimSpace(fullRepo)) + "\x00" + strings.TrimSpace(branch)
+}
+
+// computePRStacks detects stacked pull requests where one PR's baseBranch targets another PR's
+// headBranch, annotating every connected stack of size >= 2 with StackID, 1-based bottom-up
+// StackPosition, StackSize, and StackParentNumber.
+func computePRStacks(prs []protocol.PullRequestInfo) {
+	for i := range prs {
+		prs[i].StackID = ""
+		prs[i].StackPosition = 0
+		prs[i].StackSize = 0
+		prs[i].StackParentNumber = 0
+	}
+	if len(prs) < 2 {
+		return
+	}
+
+	byHead := make(map[string]int, len(prs))
+	for i := range prs {
+		pr := &prs[i]
+		if pr.State == protocol.PullRequestClosed || isDefaultBranchName(pr.HeadBranch) {
+			continue
+		}
+		key := prStackBranchKey(pr.FullRepo, pr.HeadBranch)
+		if prevIdx, exists := byHead[key]; exists {
+			prev := &prs[prevIdx]
+			ri, rj := prStateRank(pr.State), prStateRank(prev.State)
+			if ri < rj || (ri == rj && pr.Number > prev.Number) {
+				byHead[key] = i
+			}
+		} else {
+			byHead[key] = i
+		}
+	}
+
+	canonical := make(map[int]bool, len(byHead))
+	for _, idx := range byHead {
+		canonical[idx] = true
+	}
+
+	parentIdx := make(map[int]int, len(canonical))
+	for idx := range canonical {
+		base := strings.TrimSpace(prs[idx].BaseBranch)
+		if isDefaultBranchName(base) {
+			continue
+		}
+		baseKey := prStackBranchKey(prs[idx].FullRepo, base)
+		if pIdx, ok := byHead[baseKey]; ok && pIdx != idx {
+			parentIdx[idx] = pIdx
+		}
+	}
+
+	type nodeInfo struct {
+		rootIdx int
+		depth   int
+	}
+	resolved := make(map[int]nodeInfo, len(canonical))
+	membersByRoot := make(map[int][]int)
+
+	for idx := range canonical {
+		visited := make(map[int]bool)
+		cur := idx
+		depth := 0
+		cyclic := false
+		for {
+			if visited[cur] {
+				cyclic = true
+				break
+			}
+			visited[cur] = true
+			pIdx, hasParent := parentIdx[cur]
+			if !hasParent {
+				break
+			}
+			cur = pIdx
+			depth++
+		}
+		if cyclic {
+			continue
+		}
+		resolved[idx] = nodeInfo{rootIdx: cur, depth: depth}
+		membersByRoot[cur] = append(membersByRoot[cur], idx)
+	}
+
+	for rootIdx, members := range membersByRoot {
+		if len(members) < 2 {
+			continue
+		}
+		stackID := fmt.Sprintf("stack-%d", prs[rootIdx].Number)
+		stackSize := len(members)
+		for _, idx := range members {
+			info := resolved[idx]
+			prs[idx].StackID = stackID
+			prs[idx].StackPosition = info.depth + 1
+			prs[idx].StackSize = stackSize
+			if pIdx, ok := parentIdx[idx]; ok {
+				prs[idx].StackParentNumber = prs[pIdx].Number
+			}
+		}
+	}
 }
 
 func isDefaultBranchName(branch string) bool {
@@ -239,33 +401,11 @@ func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh
 		fullRepo, _ = parseGitHubRepoFromURL(remRes.Stdout)
 	}
 
-	ghArgs := []string{
-		"pr", "list",
-		"--state", "all",
-		"--limit", "40",
-		"--json", "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt",
-	}
-
-	var stdout string
-	res, execErr := execTarget.ExecOnce(queryCtx, target.ExecRequest{
-		Command: "gh",
-		Args:    ghArgs,
-		Cwd:     cwd,
-		Timeout: 7 * time.Second,
-	})
-	if execErr == nil && res != nil && res.ExitCode == 0 {
-		stdout = res.Stdout
-	} else if fullRepo != "" {
+	stdout := runGHPRList(queryCtx, execTarget, cwd, "")
+	if strings.TrimSpace(stdout) == "" && fullRepo != "" {
 		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
 		if hostTarget, herr := s.resolveHostLocalTarget(""); herr == nil {
-			hostArgs := append([]string{"pr", "list", "-R", fullRepo}, ghArgs[2:]...)
-			if hres, herr2 := hostTarget.ExecOnce(queryCtx, target.ExecRequest{
-				Command: "gh",
-				Args:    hostArgs,
-				Timeout: 7 * time.Second,
-			}); herr2 == nil && hres != nil && hres.ExitCode == 0 {
-				stdout = hres.Stdout
-			}
+			stdout = runGHPRList(queryCtx, hostTarget, "", fullRepo)
 		}
 	}
 
@@ -286,6 +426,44 @@ func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh
 		s.storePRCache(repoKey, detectedRepo, prs, prCacheTTL)
 	}
 	return prs, detectedRepo
+}
+
+const (
+	ghPRFieldsFull   = "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt,statusCheckRollup"
+	ghPRFieldsLegacy = "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt"
+)
+
+func runGHPRList(ctx context.Context, execTarget target.ExecutionTarget, cwd, fullRepo string) string {
+	buildArgs := func(fields string) []string {
+		args := []string{"pr", "list"}
+		if cwd == "" && fullRepo != "" {
+			args = append(args, "-R", fullRepo)
+		}
+		return append(args, "--state", "all", "--limit", "40", "--json", fields)
+	}
+
+	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
+		Command: "gh",
+		Args:    buildArgs(ghPRFieldsFull),
+		Cwd:     cwd,
+		Timeout: 7 * time.Second,
+	})
+	if err == nil && res != nil && res.ExitCode == 0 {
+		return res.Stdout
+	}
+	// Gracefully retry once without statusCheckRollup for older `gh` CLI versions.
+	if res != nil && res.ExitCode != 0 {
+		res2, err2 := execTarget.ExecOnce(ctx, target.ExecRequest{
+			Command: "gh",
+			Args:    buildArgs(ghPRFieldsLegacy),
+			Cwd:     cwd,
+			Timeout: 7 * time.Second,
+		})
+		if err2 == nil && res2 != nil && res2.ExitCode == 0 {
+			return res2.Stdout
+		}
+	}
+	return ""
 }
 
 func (s *Server) storePRCache(key, repo string, prs []protocol.PullRequestInfo, ttl time.Duration) {
@@ -352,5 +530,134 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		Repo:         repo,
 		BranchPR:     matchBranchPR(prs, branch),
 		PullRequests: prs,
+	})
+}
+
+// handleGetBotPRs aggregates deduplicated GitHub PRs across a bot's project and crew repositories,
+// enriching each PR with the IDs of crew threads working on its head branch.
+func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	bot, err := s.db.GetThread(ctx, id)
+	if err != nil {
+		handleDBError(w, err, "bot not found")
+		return
+	}
+	if !bot.IsCaptain {
+		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+		return
+	}
+
+	wsID := bot.WorkspaceID
+	if wsID == "" {
+		wsID = s.workspaceID
+	}
+	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{
+		WorkspaceID:     wsID,
+		CaptainID:       bot.ID,
+		IncludeArchived: false,
+		Limit:           200,
+	})
+	if err != nil {
+		handleDBError(w, err, "list crew failed")
+		return
+	}
+
+	const maxBotPRRoots = 8
+	type repoRoot struct {
+		targetID string
+		cwd      string
+	}
+	roots := make([]repoRoot, 0, maxBotPRRoots)
+	seenRoots := make(map[string]bool, maxBotPRRoots)
+	addRoot := func(targetID, cwd string) {
+		targetID = strings.TrimSpace(targetID)
+		cwd = strings.TrimRight(strings.TrimSpace(cwd), "/")
+		if targetID == "" || cwd == "" || len(roots) >= maxBotPRRoots {
+			return
+		}
+		key := targetID + "\x00" + cwd
+		if seenRoots[key] {
+			return
+		}
+		seenRoots[key] = true
+		roots = append(roots, repoRoot{targetID: targetID, cwd: cwd})
+	}
+
+	projectCache := make(map[string]protocol.Project)
+	getProject := func(projectID string) (protocol.Project, bool) {
+		projectID = strings.TrimSpace(projectID)
+		if projectID == "" {
+			return protocol.Project{}, false
+		}
+		if p, ok := projectCache[projectID]; ok {
+			return p, true
+		}
+		p, pErr := s.db.GetProject(ctx, projectID)
+		if pErr != nil {
+			return protocol.Project{}, false
+		}
+		projectCache[projectID] = p
+		return p, true
+	}
+
+	// Bot's own project comes first.
+	if proj, ok := getProject(bot.ProjectID); ok {
+		addRoot(proj.TargetID, proj.Cwd)
+	}
+
+	// Collect crew repos and map active crew branches -> thread IDs.
+	threadsByBranch := make(map[string][]string)
+	for _, th := range crew {
+		effCwd := strings.TrimSpace(th.WorktreePath)
+		if effCwd == "" {
+			effCwd = strings.TrimSpace(th.Cwd)
+		}
+		if effCwd == "" && th.ProjectID != "" {
+			if proj, ok := getProject(th.ProjectID); ok && (proj.TargetID == "" || proj.TargetID == th.TargetID) {
+				effCwd = strings.TrimSpace(proj.Cwd)
+			}
+		}
+		addRoot(th.TargetID, effCwd)
+
+		branch := strings.TrimSpace(th.Branch)
+		if !isDefaultBranchName(branch) {
+			threadsByBranch[branch] = append(threadsByBranch[branch], th.ID)
+		}
+	}
+
+	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	seenPRs := make(map[string]bool)
+	combined := make([]protocol.PullRequestInfo, 0)
+
+	for _, root := range roots {
+		prs, _ := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
+		for _, pr := range prs {
+			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
+			if strings.TrimSpace(pr.FullRepo) == "" {
+				prKey = strings.TrimSpace(pr.URL)
+			}
+			if seenPRs[prKey] {
+				continue
+			}
+			seenPRs[prKey] = true
+			if matched := threadsByBranch[strings.TrimSpace(pr.HeadBranch)]; len(matched) > 0 {
+				pr.MatchedThreadIDs = append([]string(nil), matched...)
+			}
+			combined = append(combined, pr)
+		}
+	}
+
+	sort.SliceStable(combined, func(i, j int) bool {
+		ri, rj := prStateRank(combined[i].State), prStateRank(combined[j].State)
+		if ri != rj {
+			return ri < rj
+		}
+		return combined[i].Number > combined[j].Number
+	})
+
+	writeJSON(w, http.StatusOK, protocol.BotPullRequestsResponse{
+		BotID:        bot.ID,
+		PullRequests: combined,
 	})
 }

@@ -1,4 +1,4 @@
-/** Billing (Capy-aligned) — mirrors server/internal/billing + api handlers_billing.go. Money is integer micro-USD. */
+/** Billing — mirrors server/internal/billing + api handlers_billing.go. Money is integer micro-USD. */
 
 export interface BillingPlan {
   id: "free" | "lite" | "pro" | "max" | "enterprise";

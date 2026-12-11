@@ -23,6 +23,8 @@ import {
   isSteeredTurnResponse,
   markBtwInFlight,
   useApi,
+  useBotPRs,
+  useCaptainCrew,
   useWorkspaceWsStatus,
   useCancelSteer,
   useCancelTurn,
@@ -41,6 +43,7 @@ import {
   useThreadStreamStore,
   useUpdateThread,
   type ApprovalBlock,
+  type Issue,
   type ModelCatalogEntry,
   type PermissionMode,
   type PullRequestInfo,
@@ -57,6 +60,8 @@ import {
   usePresence,
   toast,
 } from "@ton618/ui";
+import { openEditCaptainDialog } from "../captains/captain-dialog-store";
+import { needsAttention } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
 import { ComposerCard } from "../composer/composer-card";
 import {
@@ -64,12 +69,18 @@ import {
   stripLeadingPlanToken,
   type ComposerSubmitMeta,
 } from "../composer/composer-logic";
+import { ThreadEntityResolverProvider } from "../entities";
 import {
   extractPullRequestRefsFromBlocks,
   resolvePullRequestRefs,
 } from "../git/pr-refs";
 import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
+import {
+  WorkspacePanel,
+  getWorkspacePanelStore,
+  type PendingNeedsYou,
+} from "../workspace-panel";
 import {
   ActivityPanel,
   ActivityPills,
@@ -110,7 +121,6 @@ import {
   shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
-import { SubagentSideView } from "./subagent-side-view";
 import { TargetFooterPopover } from "./target-footer-popover";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
@@ -141,7 +151,14 @@ function newQueueId(): string {
   return `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-export function ThreadPage(): React.JSX.Element {
+export interface ThreadPageProps {
+  /** True when mounted at `/bots/:threadId` so bot panel defaults apply immediately while loading. */
+  isBotRoute?: boolean;
+}
+
+export function ThreadPage({
+  isBotRoute = false,
+}: ThreadPageProps = {}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const api = useApi();
   // Local image paths in agent Markdown (`![shot](/tmp/shot.png)`) load through the thread image endpoint
@@ -162,12 +179,16 @@ export function ThreadPage(): React.JSX.Element {
   }, [wsStatus]);
   return (
     <MarkdownImageResolverProvider resolve={resolveMarkdownImage} retryKey={imageRetryKey}>
-      <ThreadPageContent />
+      <ThreadPageContent isBotRoute={isBotRoute} />
     </MarkdownImageResolverProvider>
   );
 }
 
-function ThreadPageContent(): React.JSX.Element {
+function ThreadPageContent({
+  isBotRoute,
+}: {
+  isBotRoute: boolean;
+}): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useNavigation();
   const { detail, stream, wsStatus, isLoading, error } =
@@ -187,11 +208,12 @@ function ThreadPageContent(): React.JSX.Element {
   const [fundingOpen, setFundingOpen] = React.useState(false);
   const [fundingNeeds, setFundingNeeds] = React.useState<FundingNeed[]>([]);
 
-  const diffDrawerOpen = useShellStore((s) => s.diffDrawerOpen);
-  const setDiffDrawerOpen = useShellStore((s) => s.setDiffDrawerOpen);
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const closeRightPanel = useShellStore((s) => s.closeRightPanel);
+  const workspacePanelOpenByKind = useShellStore((s) => s.workspacePanelOpenByKind);
+  const setWorkspacePanelOpen = useShellStore((s) => s.setWorkspacePanelOpen);
+  const toggleWorkspacePanel = useShellStore((s) => s.toggleWorkspacePanel);
 
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();
@@ -227,7 +249,11 @@ function ThreadPageContent(): React.JSX.Element {
   const [focusedDiffFile, setFocusedDiffFile] = React.useState<string | null>(
     null,
   );
-  const [diffDocked, setDiffDocked] = React.useState(false);
+  const [filesInitialDir, setFilesInitialDir] = React.useState<string | null>(
+    null,
+  );
+  const [filesInitialDirNonce, setFilesInitialDirNonce] = React.useState(0);
+  const [narrowPanelOpen, setNarrowPanelOpen] = React.useState(false);
   const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
 
   const workspace = useThreadWorkspaceStore((s) =>
@@ -306,6 +332,59 @@ function ThreadPageContent(): React.JSX.Element {
   }, [threadId]);
 
   const thread = detail?.thread;
+  const isBot = Boolean(isBotRoute || thread?.isCaptain);
+  const panelKind: "bot" | "thread" = isBot ? "bot" : "thread";
+  const panelDefaults = React.useMemo(
+    () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
+    [isBot, thread?.projectId],
+  );
+  const storedPanelOpen = workspacePanelOpenByKind[panelKind];
+
+  // Reset narrow overlay/fullscreen sheet when changing threads or growing to docked width
+  React.useEffect(() => {
+    setNarrowPanelOpen(false);
+  }, [threadId]);
+  React.useEffect(() => {
+    if (threadLayout.mode === "docked") setNarrowPanelOpen(false);
+  }, [threadLayout.mode]);
+  // Mirror external keyboard toggle (`⌘⇧B`) when viewport is in narrow overlay/fullscreen mode
+  const prevStoredPanelOpenRef = React.useRef(storedPanelOpen);
+  React.useEffect(() => {
+    if (prevStoredPanelOpenRef.current !== storedPanelOpen) {
+      prevStoredPanelOpenRef.current = storedPanelOpen;
+      if (threadLayout.mode !== "docked") {
+        setNarrowPanelOpen((prev) => !prev);
+      }
+    }
+  }, [storedPanelOpen, threadLayout.mode]);
+
+  const effectiveWorkspacePanelOpen =
+    threadLayout.mode === "docked" ? storedPanelOpen : narrowPanelOpen;
+
+  const openWorkspacePanel = React.useCallback(() => {
+    if (threadLayout.mode === "docked") {
+      setWorkspacePanelOpen(panelKind, true);
+    } else {
+      setNarrowPanelOpen(true);
+    }
+  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
+
+  const closeWorkspacePanel = React.useCallback(() => {
+    if (threadLayout.mode === "docked") {
+      setWorkspacePanelOpen(panelKind, false);
+    } else {
+      setNarrowPanelOpen(false);
+    }
+  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
+
+  const handleToggleWorkspacePanel = React.useCallback(() => {
+    if (threadLayout.mode === "docked") {
+      toggleWorkspacePanel(panelKind);
+    } else {
+      setNarrowPanelOpen((v) => !v);
+    }
+  }, [threadLayout.mode, toggleWorkspacePanel, panelKind]);
+
   const targets = targetsQuery.data ?? [];
   const target = React.useMemo(
     () => targets.find((t) => t.id === thread?.targetId),
@@ -319,6 +398,12 @@ function ThreadPageContent(): React.JSX.Element {
         : undefined,
     [projects, thread?.projectId],
   );
+  const crewQuery = useCaptainCrew(isBot ? threadId : undefined, {
+    enabled: Boolean(isBot && threadId),
+  });
+  const botPRsQuery = useBotPRs(isBot ? threadId : undefined, {
+    enabled: Boolean(isBot && threadId),
+  });
   const threadPRsQuery = useThreadPRs(threadId, {
     enabled: Boolean(threadId && thread?.targetId),
   });
@@ -345,6 +430,23 @@ function ThreadPageContent(): React.JSX.Element {
     }
     return out;
   }, [threadPRsQuery.data, stream]);
+
+  const entityPRs = React.useMemo<PullRequestInfo[]>(() => {
+    const seen = new Set<string>();
+    const out: PullRequestInfo[] = [];
+    const add = (list?: readonly PullRequestInfo[]) => {
+      for (const pr of list ?? []) {
+        const key = pr.url.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(pr);
+      }
+    };
+    add(threadPRs);
+    add(threadPRsQuery.data?.pullRequests);
+    add(botPRsQuery.data?.pullRequests);
+    return out;
+  }, [threadPRs, threadPRsQuery.data?.pullRequests, botPRsQuery.data?.pullRequests]);
 
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
@@ -502,6 +604,22 @@ function ThreadPageContent(): React.JSX.Element {
     rightPanel?.kind === "subagent" && rightPanel.threadId === threadId
       ? rightPanel
       : null;
+  React.useEffect(() => {
+    if (!subagentPanel || !threadId) return;
+    getWorkspacePanelStore().openSubagent(
+      threadId,
+      subagentPanel.taskId,
+      panelDefaults,
+    );
+    openWorkspacePanel();
+    closeRightPanel();
+  }, [
+    subagentPanel,
+    threadId,
+    panelDefaults,
+    openWorkspacePanel,
+    closeRightPanel,
+  ]);
   const activityTab: ActivityTab | null =
     rightPanel?.kind === "tasks" && rightPanel.threadId === threadId
       ? rightPanel.tab
@@ -1439,29 +1557,18 @@ function ThreadPageContent(): React.JSX.Element {
       if (useShellStore.getState().rightPanel?.kind === "subagent") {
         closeRightPanel();
       }
-      setDiffDocked(false);
-      setDiffDrawerOpen(false);
       openChangesTab(threadId);
     },
-    [threadId, closeRightPanel, setDiffDrawerOpen, openChangesTab],
+    [threadId, closeRightPanel, openChangesTab],
   );
 
   const handleToggleDiff = () => {
     if (!threadId) return;
     if (subagentPanel) {
       closeRightPanel();
-      setDiffDocked(false);
-      setDiffDrawerOpen(false);
       openChangesTab(threadId);
       return;
     }
-    if (diffDocked && diffDrawerOpen) {
-      setDiffDrawerOpen(false);
-      setDiffDocked(false);
-      return;
-    }
-    setDiffDocked(false);
-    setDiffDrawerOpen(false);
     toggleChangesTab(threadId);
   };
 
@@ -1472,6 +1579,125 @@ function ThreadPageContent(): React.JSX.Element {
     }
     toggleFilesTab(threadId);
   };
+
+  const handleSelectIssue = React.useCallback(
+    (issue: Issue) => {
+      if (!threadId) return;
+      getWorkspacePanelStore().openIssue(threadId, issue.id, panelDefaults);
+      openWorkspacePanel();
+    },
+    [threadId, panelDefaults, openWorkspacePanel],
+  );
+
+  const handleOpenFile = React.useCallback(
+    (rawPath: string, opts?: { isDir?: boolean }) => {
+      if (!threadId) return;
+      let clean = rawPath
+        .trim()
+        .replace(/^file:\/\//i, "")
+        .replace(/\\/g, "/");
+      const botHome = thread?.botHome?.replace(/\/+$/, "");
+      if (isBot && !opts?.isDir) {
+        let botRel: string | null = null;
+        if (botHome && clean.startsWith(`${botHome}/`)) {
+          botRel = clean.slice(botHome.length + 1);
+        } else {
+          const stripped = clean.replace(/^\.\/+/, "");
+          if (
+            /^(?:SOUL\.md|CREW\.md|NOTES\.md|MEMORY\.md|AGENTS\.md|CLAUDE\.md|(?:memory|reports|renders)\/.+)$/i.test(
+              stripped,
+            )
+          ) {
+            botRel = stripped;
+          }
+        }
+        if (botRel) {
+          getWorkspacePanelStore().openBotFile(threadId, botRel, panelDefaults);
+          openWorkspacePanel();
+          return;
+        }
+      }
+      const cwdRoot = effectiveCwd?.replace(/\/+$/, "");
+      if (cwdRoot && clean.startsWith(`${cwdRoot}/`)) {
+        clean = clean.slice(cwdRoot.length + 1);
+      }
+      clean = clean.replace(/^\.\/+/, "");
+      if (!clean) return;
+      if (opts?.isDir || clean.endsWith("/")) {
+        const dirPath = clean.replace(/\/+$/, "");
+        setFilesInitialDir(dirPath);
+        setFilesInitialDirNonce((n) => n + 1);
+        openFilesTab(threadId);
+        return;
+      }
+      openFileTab(threadId, clean);
+    },
+    [
+      threadId,
+      thread?.botHome,
+      isBot,
+      effectiveCwd,
+      panelDefaults,
+      openWorkspacePanel,
+      openFilesTab,
+      openFileTab,
+    ],
+  );
+
+  const workspacePanelAttention = React.useMemo(() => {
+    if (activeApproval || activeQuestion || activePlan) return true;
+    if (isBot) {
+      return (crewQuery.data ?? []).some((t) => needsAttention(t.status));
+    }
+    return false;
+  }, [activeApproval, activeQuestion, activePlan, isBot, crewQuery.data]);
+
+  const pendingNeedsYou = React.useMemo<PendingNeedsYou | null>(() => {
+    if (!threadId) return null;
+    if (activeApproval) {
+      return {
+        kind: "approval",
+        label: activeApproval.toolName
+          ? `Approval required: ${activeApproval.toolName}`
+          : "Approval required",
+        onJump: () => {
+          setMinimizedApprovalId(null);
+          setActiveWorkspaceTab(threadId, { kind: "thread" });
+        },
+      };
+    }
+    if (activeQuestion) {
+      return {
+        kind: "question",
+        label:
+          activeQuestion.questions[0]?.prompt || "Question waiting for you",
+        onJump: () => {
+          setMinimizedQuestionId(null);
+          setActiveWorkspaceTab(threadId, { kind: "thread" });
+        },
+      };
+    }
+    if (activePlan) {
+      return {
+        kind: "plan",
+        label: activePlan.title
+          ? `Plan ready: ${activePlan.title}`
+          : "Plan ready for review",
+        onJump: () => {
+          setMinimizedPlanId(null);
+          setDismissedPlanId(null);
+          setActiveWorkspaceTab(threadId, { kind: "thread" });
+        },
+      };
+    }
+    return null;
+  }, [
+    threadId,
+    activeApproval,
+    activeQuestion,
+    activePlan,
+    setActiveWorkspaceTab,
+  ]);
 
   const handleReferenceInChat = React.useCallback(
     (reference: string) => {
@@ -1582,8 +1808,7 @@ function ThreadPageContent(): React.JSX.Element {
     );
   const showingFilesTab = activeWorkspaceTab.kind === "files";
   const showingFileTab = activeWorkspaceTab.kind === "file";
-  const showingChangesTab =
-    activeWorkspaceTab.kind === "changes" && !diffDocked;
+  const showingChangesTab = activeWorkspaceTab.kind === "changes";
   const isThreadTabActive = activeWorkspaceTab.kind === "thread";
 
   const hasMinimizedPill =
@@ -1619,7 +1844,20 @@ function ThreadPageContent(): React.JSX.Element {
   const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
   return (
-    <div data-slot="thread-page" className="flex min-h-0 flex-1 flex-col">
+    <ThreadEntityResolverProvider
+      projectId={thread?.projectId}
+      captainId={isBot ? threadId : thread?.captainId}
+      threadId={threadId}
+      repoPRs={entityPRs}
+      onSelectIssue={handleSelectIssue}
+    >
+    <div
+      ref={threadLayout.containerRef}
+      data-slot="thread-page"
+      data-side-presentation={threadLayout.mode}
+      className="relative flex min-h-0 flex-1 overflow-hidden"
+    >
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
       {/* Built-in Thread Workspace Tab Bar (shared across Web & Desktop): Thread | Files | <file> | Changes */}
       <TopBar
         bordered={!isThreadTabActive}
@@ -1853,23 +2091,17 @@ function ThreadPageContent(): React.JSX.Element {
                   aria-selected={showingChangesTab}
                   data-slot="workspace-tab-changes"
                   onClick={() => {
-                    setDiffDocked(false);
-                    setDiffDrawerOpen(false);
                     setActiveWorkspaceTab(threadId, { kind: "changes" });
                   }}
                   onAuxClick={(e) => {
                     if (e.button === 1) {
                       e.preventDefault();
-                      setDiffDocked(false);
-                      setDiffDrawerOpen(false);
                       closeWorkspaceTab(threadId, { kind: "changes" });
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      setDiffDocked(false);
-                      setDiffDrawerOpen(false);
                       setActiveWorkspaceTab(threadId, { kind: "changes" });
                     }
                   }}
@@ -1892,8 +2124,6 @@ function ThreadPageContent(): React.JSX.Element {
                     aria-label="Close Changes tab"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setDiffDocked(false);
-                      setDiffDrawerOpen(false);
                       closeWorkspaceTab(threadId, { kind: "changes" });
                     }}
                     className={cn(
@@ -2020,6 +2250,9 @@ function ThreadPageContent(): React.JSX.Element {
             fileTreeOpen={showingFilesTab || showingFileTab}
             hasWorkspaceFiles={Boolean(thread?.targetId && effectiveCwd)}
             onToggleFileTree={handleToggleFileTree}
+            workspacePanelOpen={effectiveWorkspacePanelOpen}
+            workspacePanelAttention={workspacePanelAttention}
+            onToggleWorkspacePanel={handleToggleWorkspacePanel}
             onRename={startTitleEdit}
             onPinToggle={handlePinToggle}
             onPromoteToCaptain={handlePromoteToCaptain}
@@ -2032,11 +2265,7 @@ function ThreadPageContent(): React.JSX.Element {
       />
 
       {/* Main Content: Files tab | Opened File tab | Changes tab | Thread conversation */}
-      <div
-        ref={threadLayout.containerRef}
-        data-side-presentation={threadLayout.mode}
-        className="relative flex min-h-0 flex-1 overflow-hidden"
-      >
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {showingBrowserTab && threadId && activeWorkspaceTab.kind === "browser" ? (
           <BrowserWorkspaceView
             key={activeWorkspaceTab.tabId}
@@ -2053,8 +2282,12 @@ function ThreadPageContent(): React.JSX.Element {
             onClose={() => closeWorkspaceTab(threadId, { kind: "changes" })}
             expanded
             onToggleExpanded={() => {
-              setDiffDocked(true);
-              setDiffDrawerOpen(true);
+              getWorkspacePanelStore().openTab(
+                threadId,
+                "changes",
+                panelDefaults,
+              );
+              openWorkspacePanel();
               setActiveWorkspaceTab(threadId, { kind: "thread" });
             }}
             presentation={threadLayout.mode}
@@ -2064,6 +2297,8 @@ function ThreadPageContent(): React.JSX.Element {
             targetId={thread?.targetId}
             cwd={effectiveCwd}
             focusFilterNonce={workspace.focusFilesFilterNonce}
+            initialDir={filesInitialDir}
+            initialDirNonce={filesInitialDirNonce}
             onOpenFileTab={(path) => openFileTab(threadId, path)}
             onReferenceInChat={handleReferenceInChat}
           />
@@ -2116,6 +2351,7 @@ function ThreadPageContent(): React.JSX.Element {
                   tasks={threadTasks}
                   activeTurnId={activeTurnId}
                   onOpenDiff={handleOpenDiff}
+                  onOpenFile={handleOpenFile}
                   onPinnedChange={setPinnedToBottom}
                   scrollToBottomRef={scrollToBottomRef}
                 />
@@ -2155,10 +2391,7 @@ function ThreadPageContent(): React.JSX.Element {
                           <ComposerChangesPill
                             key={threadId ?? "none"}
                             stats={diffStats}
-                            active={
-                              showingChangesTab ||
-                              (diffDocked && diffDrawerOpen && !subagentPanel)
-                            }
+                            active={showingChangesTab}
                             onClick={handleToggleDiff}
                           />
                         </div>
@@ -2467,54 +2700,34 @@ function ThreadPageContent(): React.JSX.Element {
                 </div>
               </div>
             </div>
-
-            {/* Right side view: subagent transcript side sheet or docked Git diff drawer */}
-            {subagentPanel && threadId ? (
-              <SubagentSideView
-                threadId={threadId}
-                taskId={subagentPanel.taskId}
-                threadTitle={thread?.title}
-                harness={thread?.harness}
-                isCloud={Boolean(target?.machineId)}
-                activeQuestion={activeQuestion}
-                stream={stream}
-                onSelectTask={(nextTaskId) =>
-                  openRightPanel({
-                    kind: "subagent",
-                    threadId,
-                    taskId: nextTaskId,
-                  })
-                }
-                onClose={closeRightPanel}
-                onOpenDiff={handleOpenDiff}
-                presentation={threadLayout.mode}
-              />
-            ) : (
-              diffDocked &&
-              diffDrawerOpen &&
-              threadId && (
-                <GitDiffDrawer
-                  targetId={thread?.targetId}
-                  cwd={effectiveCwd}
-                  focusedFile={focusedDiffFile}
-                  onSelectFile={setFocusedDiffFile}
-                  onClose={() => {
-                    setDiffDrawerOpen(false);
-                    setDiffDocked(false);
-                  }}
-                  expanded={false}
-                  onToggleExpanded={() => {
-                    setDiffDocked(false);
-                    setDiffDrawerOpen(false);
-                    openChangesTab(threadId);
-                  }}
-                  presentation={threadLayout.mode}
-                />
-              )
-            )}
           </>
         )}
       </div>
+      </div>
+
+      {/* Unified Animated Right Workspace Panel (Overview | Issues | Files | Setup | +) */}
+      {threadId && (
+        <WorkspacePanel
+          threadId={threadId}
+          thread={thread}
+          isBot={isBot}
+          open={effectiveWorkspacePanelOpen}
+          onClose={closeWorkspacePanel}
+          presentation={threadLayout.mode}
+          stream={stream}
+          activeQuestion={activeQuestion}
+          pendingNeedsYou={pendingNeedsYou}
+          browserAvailable={canOpenBrowser}
+          onOpenBrowser={handleOpenBrowserTab}
+          onOpenWorkspaceFile={(p) => openFileTab(threadId, p)}
+          onOpenWorkspaceChanges={() => handleOpenDiff()}
+          isCloud={Boolean(target?.machineId)}
+          onNavigateThread={(id) => nav.push(`/threads/${id}`)}
+          onOpenEditBotDialog={
+            isBot ? () => openEditCaptainDialog(threadId) : undefined
+          }
+        />
+      )}
 
       <FundingSheet
         open={fundingOpen}
@@ -2523,5 +2736,6 @@ function ThreadPageContent(): React.JSX.Element {
         onFunded={() => setFundingOpen(false)}
       />
     </div>
+    </ThreadEntityResolverProvider>
   );
 }

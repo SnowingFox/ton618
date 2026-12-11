@@ -12,8 +12,11 @@ export {
   type LineHighlightRange,
 } from "./CodeViewer"
 export {
+  FILE_PATH_REGEX,
   Markdown,
   MemoizedMarkdown,
+  matchFileLink,
+  type MarkdownFileClickHandler,
   type MarkdownProps,
   type RenderMode,
 } from "./Markdown"
@@ -22,6 +25,52 @@ export {
   type StreamingMarkdownProps,
 } from "./StreamingMarkdown"
 export { DiagramBlock, type DiagramBlockProps } from "./DiagramBlock"
+export { ZoomPanLightbox, type ZoomPanLightboxProps } from "./ZoomPanLightbox"
+export { SvgBlock, type SvgBlockProps } from "./SvgBlock"
+export {
+  getSvgTitle,
+  sanitizeSvg,
+  type SanitizeSvgResult,
+} from "./svg-sanitizer"
+export { ChartBlock, type ChartBlockProps } from "./ChartBlock"
+export {
+  CHART_OTHER_COLOR,
+  CHART_PALETTE,
+  formatChartValue,
+  getSeriesColor,
+  parseChartSpec,
+  type ChartSeriesSpec,
+  type ChartSpec,
+  type ChartStat,
+  type ChartType,
+  type ChartViewSpec,
+} from "./chart-spec"
+export { FileListBlock, type FileListBlockProps } from "./FileListBlock"
+export {
+  buildFileTree,
+  parseFileList,
+  type FileListItem,
+  type FileListSpec,
+  type FileTreeNode,
+} from "./file-list-parser"
+export {
+  MarkdownEntityResolverProvider,
+  useMarkdownEntityResolver,
+  type MarkdownEntityResolver,
+  type MarkdownEntityResolverProviderProps,
+} from "./MarkdownEntityResolver"
+export {
+  ENTITY_SCHEME_PREFIX,
+  buildEntityHref,
+  parseEntityHref,
+  parseEntityToken,
+  parseGitHubPrUrl,
+  remarkInlineEntities,
+  tokenizeEntities,
+  type EntityTokenKind,
+  type EntityTokenSegment,
+  type ParsedEntityRef,
+} from "./entity-utils"
 export {
   MarkdownImage,
   MarkdownImageResolverProvider,

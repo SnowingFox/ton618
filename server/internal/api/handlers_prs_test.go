@@ -14,7 +14,7 @@ func TestParseGitHubRepoFromURL(t *testing.T) {
 	}{
 		{"https://github.com/SnowingFox/ton618/pull/137", "SnowingFox/ton618", "ton618"},
 		{"git@github.com:SnowingFox/ton618.git", "SnowingFox/ton618", "ton618"},
-		{"https://github.com/capy-ai/capy.git", "capy-ai/capy", "capy"},
+		{"https://github.com/example-org/demo.git", "example-org/demo", "demo"},
 		{"https://gitlab.example.com/team/repo.git", "", ""},
 	}
 	for _, tc := range cases {
@@ -61,5 +61,196 @@ func TestParseGHPRListAndBranchMatching(t *testing.T) {
 	// Default branches never match a branch PR
 	if mainPR := matchBranchPR(prs, "main"); mainPR != nil {
 		t.Fatalf("expected nil PR for main, got %+v", mainPR)
+	}
+}
+
+func prByNumber(prs []protocol.PullRequestInfo, num int) protocol.PullRequestInfo {
+	for _, pr := range prs {
+		if pr.Number == num {
+			return pr
+		}
+	}
+	return protocol.PullRequestInfo{}
+}
+
+func TestComputePRStacksLinearBranchingCycleAndDuplicates(t *testing.T) {
+	t.Run("linear 3-PR stack plus standalone PR", func(t *testing.T) {
+		prs := []protocol.PullRequestInfo{
+			{Number: 101, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/layer-1", BaseBranch: "main"},
+			{Number: 102, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/layer-2", BaseBranch: "feat/layer-1"},
+			{Number: 103, FullRepo: "example-org/demo", State: protocol.PullRequestDraft, HeadBranch: "feat/layer-3", BaseBranch: "feat/layer-2"},
+			{Number: 104, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "chore/docs", BaseBranch: "main"},
+		}
+		computePRStacks(prs)
+
+		p1 := prByNumber(prs, 101)
+		p2 := prByNumber(prs, 102)
+		p3 := prByNumber(prs, 103)
+		p4 := prByNumber(prs, 104)
+
+		if p1.StackID != "stack-101" || p1.StackPosition != 1 || p1.StackSize != 3 || p1.StackParentNumber != 0 {
+			t.Fatalf("unexpected p1 stack: %+v", p1)
+		}
+		if p2.StackID != "stack-101" || p2.StackPosition != 2 || p2.StackSize != 3 || p2.StackParentNumber != 101 {
+			t.Fatalf("unexpected p2 stack: %+v", p2)
+		}
+		if p3.StackID != "stack-101" || p3.StackPosition != 3 || p3.StackSize != 3 || p3.StackParentNumber != 102 {
+			t.Fatalf("unexpected p3 stack: %+v", p3)
+		}
+		if p4.StackID != "" || p4.StackPosition != 0 || p4.StackSize != 0 || p4.StackParentNumber != 0 {
+			t.Fatalf("standalone PR should not be stacked: %+v", p4)
+		}
+	})
+
+	t.Run("branching stack", func(t *testing.T) {
+		prs := []protocol.PullRequestInfo{
+			{Number: 10, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/base", BaseBranch: "main"},
+			{Number: 11, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/left", BaseBranch: "feat/base"},
+			{Number: 12, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/right", BaseBranch: "feat/base"},
+			{Number: 13, FullRepo: "example-org/demo", State: protocol.PullRequestDraft, HeadBranch: "feat/left-top", BaseBranch: "feat/left"},
+		}
+		computePRStacks(prs)
+
+		p10 := prByNumber(prs, 10)
+		p11 := prByNumber(prs, 11)
+		p12 := prByNumber(prs, 12)
+		p13 := prByNumber(prs, 13)
+
+		if p10.StackID != "stack-10" || p10.StackPosition != 1 || p10.StackSize != 4 || p10.StackParentNumber != 0 {
+			t.Fatalf("unexpected root: %+v", p10)
+		}
+		if p11.StackID != "stack-10" || p11.StackPosition != 2 || p11.StackSize != 4 || p11.StackParentNumber != 10 {
+			t.Fatalf("unexpected left child: %+v", p11)
+		}
+		if p12.StackID != "stack-10" || p12.StackPosition != 2 || p12.StackSize != 4 || p12.StackParentNumber != 10 {
+			t.Fatalf("unexpected right child: %+v", p12)
+		}
+		if p13.StackID != "stack-10" || p13.StackPosition != 3 || p13.StackSize != 4 || p13.StackParentNumber != 11 {
+			t.Fatalf("unexpected left-top grandchild: %+v", p13)
+		}
+	})
+
+	t.Run("cycle safety", func(t *testing.T) {
+		prs := []protocol.PullRequestInfo{
+			{Number: 1, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "cyc/a", BaseBranch: "cyc/b"},
+			{Number: 2, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "cyc/b", BaseBranch: "cyc/a"},
+			{Number: 3, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "cyc/c", BaseBranch: "cyc/a"},
+		}
+		computePRStacks(prs)
+		for _, pr := range prs {
+			if pr.StackID != "" || pr.StackPosition != 0 || pr.StackSize != 0 || pr.StackParentNumber != 0 {
+				t.Fatalf("cyclic PR #%d should not receive bogus stack metadata: %+v", pr.Number, pr)
+			}
+		}
+	})
+
+	t.Run("closed and duplicate head branches prefer active PR", func(t *testing.T) {
+		prs := []protocol.PullRequestInfo{
+			{Number: 20, FullRepo: "example-org/demo", State: protocol.PullRequestClosed, HeadBranch: "feat/a", BaseBranch: "main"},
+			{Number: 21, FullRepo: "example-org/demo", State: protocol.PullRequestMerged, HeadBranch: "feat/a", BaseBranch: "main"},
+			{Number: 22, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/a", BaseBranch: "main"},
+			{Number: 23, FullRepo: "example-org/demo", State: protocol.PullRequestClosed, HeadBranch: "feat/b", BaseBranch: "feat/a"},
+			{Number: 24, FullRepo: "example-org/demo", State: protocol.PullRequestOpen, HeadBranch: "feat/b", BaseBranch: "feat/a"},
+		}
+		computePRStacks(prs)
+
+		p20 := prByNumber(prs, 20)
+		p21 := prByNumber(prs, 21)
+		p22 := prByNumber(prs, 22)
+		p23 := prByNumber(prs, 23)
+		p24 := prByNumber(prs, 24)
+
+		if p20.StackID != "" || p21.StackID != "" || p23.StackID != "" {
+			t.Fatalf("superseded/closed PRs should not join stack: p20=%+v p21=%+v p23=%+v", p20, p21, p23)
+		}
+		if p22.StackID != "stack-22" || p22.StackPosition != 1 || p22.StackSize != 2 {
+			t.Fatalf("open root #22 should win stack: %+v", p22)
+		}
+		if p24.StackID != "stack-22" || p24.StackPosition != 2 || p24.StackSize != 2 || p24.StackParentNumber != 22 {
+			t.Fatalf("open child #24 should link to #22: %+v", p24)
+		}
+	})
+}
+
+func TestParseGHPRListChecksStateAndStacks(t *testing.T) {
+	raw := `[
+		{
+			"number": 50,
+			"title": "[1/2] Base layer",
+			"url": "https://github.com/example-org/demo/pull/50",
+			"state": "OPEN",
+			"headRefName": "stack/base",
+			"baseRefName": "main",
+			"statusCheckRollup": [
+				{"status": "COMPLETED", "conclusion": "SUCCESS"},
+				{"status": "COMPLETED", "conclusion": "SKIPPED"}
+			]
+		},
+		{
+			"number": 51,
+			"title": "[2/2] Top layer",
+			"url": "https://github.com/example-org/demo/pull/51",
+			"state": "OPEN",
+			"headRefName": "stack/top",
+			"baseRefName": "stack/base",
+			"statusCheckRollup": [
+				{"status": "COMPLETED", "conclusion": "SUCCESS"},
+				{"status": "IN_PROGRESS", "conclusion": ""}
+			]
+		},
+		{
+			"number": 52,
+			"title": "Failing checks",
+			"url": "https://github.com/example-org/demo/pull/52",
+			"state": "OPEN",
+			"headRefName": "fix/broken",
+			"baseRefName": "main",
+			"statusCheckRollup": [
+				{"status": "IN_PROGRESS", "conclusion": ""},
+				{"status": "COMPLETED", "conclusion": "FAILURE"}
+			]
+		},
+		{
+			"number": 53,
+			"title": "No checks",
+			"url": "https://github.com/example-org/demo/pull/53",
+			"state": "OPEN",
+			"headRefName": "chore/empty",
+			"baseRefName": "main"
+		}
+	]`
+
+	prs, repo := parseGHPRListJSON([]byte(raw), "")
+	if repo != "example-org/demo" || len(prs) != 4 {
+		t.Fatalf("unexpected parse result: repo=%q len=%d", repo, len(prs))
+	}
+
+	p50 := prByNumber(prs, 50)
+	p51 := prByNumber(prs, 51)
+	p52 := prByNumber(prs, 52)
+	p53 := prByNumber(prs, 53)
+
+	if p50.ChecksState != "passing" || p50.StackID != "stack-50" || p50.StackPosition != 1 || p50.StackSize != 2 {
+		t.Fatalf("unexpected #50: %+v", p50)
+	}
+	if p51.ChecksState != "pending" || p51.StackID != "stack-50" || p51.StackPosition != 2 || p51.StackSize != 2 || p51.StackParentNumber != 50 {
+		t.Fatalf("unexpected #51: %+v", p51)
+	}
+	if p52.ChecksState != "failing" || p52.StackID != "" {
+		t.Fatalf("unexpected #52: %+v", p52)
+	}
+	if p53.ChecksState != "none" {
+		t.Fatalf("unexpected #53: %+v", p53)
+	}
+
+	// Verify StatusContext variants (state field without status/conclusion).
+	if got := deriveChecksState([]rawGHCheck{{State: "EXPECTED"}}); got != "pending" {
+		t.Fatalf("expected pending for EXPECTED state, got %q", got)
+	}
+	if got := deriveChecksState([]rawGHCheck{{Conclusion: "TIMED_OUT"}}); got != "failing" {
+		t.Fatalf("expected failing for TIMED_OUT, got %q", got)
+	}
+	if got := deriveChecksState([]rawGHCheck{{State: "NEUTRAL"}}); got != "passing" {
+		t.Fatalf("expected passing for NEUTRAL, got %q", got)
 	}
 }

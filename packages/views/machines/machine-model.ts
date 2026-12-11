@@ -1,6 +1,6 @@
 import { formatDuration } from "@ton618/ui";
 /**
- * Pure presentation logic for cloud machines (Capy semantics, docs.capy.ai/machines):
+ * Pure presentation logic for cloud machines:
  * display status labels and dots, sleep / keep-awake countdowns, the size table with
  * plan and provider locks, the wake-stage copy shown in the transcript, and friendly
  * copy for machine-related turn failures.
@@ -116,7 +116,7 @@ const STATE_TO_DISPLAY: Record<MachineState, MachineDisplayStatus> = {
   deleted: "deleting",
 };
 
-/** Leases that hold a machine awake (Capy's "active"); boot/checkpoint leases are internal. */
+/** Leases that hold a machine awake ("active"); boot/checkpoint leases are internal. */
 const HOLDING_LEASES: ReadonlySet<LeaseKind> = new Set([
   "agent_run",
   "manual",
@@ -214,7 +214,7 @@ export interface MachineActionState {
 }
 
 /**
- * Which actions a machine offers right now. Capy: "Keep awake 4h" is disabled while the
+ * Which actions a machine offers right now. "Keep awake 4h" is disabled while the
  * agent is working and becomes available after the turn ends; it can be renewed once
  * it has expired.
  */
@@ -335,7 +335,7 @@ export function resolveSizeOptions(
   });
 }
 
-/** Preferred size if it can be picked, else Large (Capy's default), else the first open size. */
+/** Preferred size if it can be picked, else Large (default), else the first open size. */
 export function pickDefaultSize(
   options: readonly MachineSizeOption[],
   preferred?: string,

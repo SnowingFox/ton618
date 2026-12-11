@@ -48,6 +48,8 @@ import {
   TASKS_COMMANDS,
   TASKS_GROUP_COMMAND,
 } from './help-data/tasks';
+import { ISSUES_COMMANDS, ISSUES_GROUP_COMMAND } from './help-data/issues';
+import { PRS_COMMANDS, PRS_GROUP_COMMAND } from './help-data/prs';
 import { THREADS_COMMANDS, THREADS_GROUP_COMMAND } from './help-data/threads';
 import type { HelpCommand } from './help-data/types';
 import {
@@ -269,6 +271,8 @@ const visibleCommands = (_cli: CAC): HelpCommand[] => [
   ...OVERVIEW_COMMANDS,
   ...THREADS_COMMANDS,
   ...WORKTREE_COMMANDS,
+  ...ISSUES_COMMANDS,
+  ...PRS_COMMANDS,
   ...CAPTAINS_COMMANDS,
   ...CONNECTORS_COMMANDS,
   ...AGENT_CONTEXT_COMMANDS,
@@ -294,6 +298,11 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   worktree: WORKTREE_GROUP_COMMAND,
   worktrees: WORKTREE_GROUP_COMMAND,
   wt: WORKTREE_GROUP_COMMAND,
+  issues: ISSUES_GROUP_COMMAND,
+  issue: ISSUES_GROUP_COMMAND,
+  iss: ISSUES_GROUP_COMMAND,
+  prs: PRS_GROUP_COMMAND,
+  pr: PRS_GROUP_COMMAND,
   bots: CAPTAINS_GROUP_COMMAND,
   bot: CAPTAINS_GROUP_COMMAND,
   captains: CAPTAINS_GROUP_COMMAND,

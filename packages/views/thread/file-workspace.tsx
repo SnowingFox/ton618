@@ -39,6 +39,8 @@ import {
   TooltipTrigger,
   cn,
   copyText,
+  getSvgTitle,
+  sanitizeSvg,
   toast,
   type LineHighlightRange,
 } from "@ton618/ui";
@@ -144,6 +146,69 @@ function gitStatusMeta(status: GitFileStatus | string | undefined): {
   }
 }
 
+function normalizeRelativeDirPath(raw: string, cwd?: string): string {
+  let cleaned = raw.trim().replace(/\\/g, "/");
+  if (!cleaned) return "";
+  if (cwd) {
+    const normCwd = cwd.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (normCwd && (cleaned === normCwd || cleaned.startsWith(`${normCwd}/`))) {
+      cleaned = cleaned.slice(normCwd.length);
+    }
+  }
+  return cleaned
+    .replace(/^\.\/+/, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+}
+
+function resolveDirFocus(
+  nodes: readonly FileTreeNode[],
+  targetDir: string,
+): { dirsToExpand: string[]; targetNodePath: string | null } {
+  const dirsToExpand = new Set<string>();
+  const parts = targetDir.split("/").filter(Boolean);
+  for (let i = 0; i < parts.length; i += 1) {
+    dirsToExpand.add(parts.slice(0, i + 1).join("/"));
+  }
+
+  let targetNodePath: string | null = null;
+
+  const walk = (list: readonly FileTreeNode[], ancestors: string[]): boolean => {
+    for (const node of list) {
+      if (!node.isDir) continue;
+      if (node.path === targetDir || node.path.startsWith(`${targetDir}/`)) {
+        for (const anc of ancestors) dirsToExpand.add(anc);
+        dirsToExpand.add(node.path);
+        targetNodePath = node.path;
+        return true;
+      }
+      if (targetDir.startsWith(`${node.path}/`)) {
+        dirsToExpand.add(node.path);
+        if (node.children && walk(node.children, [...ancestors, node.path])) {
+          return true;
+        }
+        // Best-effort fallback if the exact nested dir isn't in the truncated file list.
+        if (!targetNodePath) {
+          for (const anc of ancestors) dirsToExpand.add(anc);
+          targetNodePath = node.path;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  walk(nodes, []);
+  return { dirsToExpand: Array.from(dirsToExpand), targetNodePath };
+}
+
+const SVG_CHECKER_STYLE: React.CSSProperties = {
+  backgroundImage:
+    "linear-gradient(45deg, var(--border-1) 25%, transparent 25%), linear-gradient(-45deg, var(--border-1) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--border-1) 75%), linear-gradient(-45deg, transparent 75%, var(--border-1) 75%)",
+  backgroundSize: "16px 16px",
+  backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
+};
+
 interface WorkspaceTreeListProps {
   targetId?: string;
   cwd?: string;
@@ -151,6 +216,8 @@ interface WorkspaceTreeListProps {
   onSelectFile: (path: string) => void;
   onDoubleClickFile?: (path: string) => void;
   focusFilterNonce?: number;
+  initialDir?: string | null;
+  initialDirNonce?: number;
   compact?: boolean;
 }
 
@@ -165,6 +232,8 @@ function WorkspaceTreeList({
   onSelectFile,
   onDoubleClickFile,
   focusFilterNonce = 0,
+  initialDir,
+  initialDirNonce = 0,
   compact = false,
 }: WorkspaceTreeListProps): React.JSX.Element {
   const [filter, setFilter] = React.useState("");
@@ -173,7 +242,12 @@ function WorkspaceTreeList({
     () => new Set(),
   );
   const [focusedPath, setFocusedPath] = React.useState<string | null>(null);
+  const [pendingScrollTarget, setPendingScrollTarget] = React.useState<{
+    path: string;
+    key: string;
+  } | null>(null);
   const initializedRef = React.useRef<string | null>(null);
+  const appliedDirRequestRef = React.useRef<string | null>(null);
   const filterInputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
 
@@ -209,6 +283,8 @@ function WorkspaceTreeList({
     setFilter("");
     setChangedOnly(false);
     initializedRef.current = null;
+    appliedDirRequestRef.current = null;
+    setPendingScrollTarget(null);
   }, [workspaceKey]);
 
   React.useEffect(() => {
@@ -217,6 +293,49 @@ function WorkspaceTreeList({
     initializedRef.current = workspaceKey;
     setExpandedDirs(pickInitialExpandedDirs(fullTree, 2));
   }, [fullTree, workspaceKey]);
+
+  const normalizedInitialDir = React.useMemo(
+    () => (initialDir ? normalizeRelativeDirPath(initialDir, cwd) : ""),
+    [initialDir, cwd],
+  );
+
+  React.useEffect(() => {
+    if (!normalizedInitialDir) return;
+    const reqKey = `${workspaceKey}::${normalizedInitialDir}::${initialDirNonce}`;
+    if (appliedDirRequestRef.current === reqKey) return;
+    if (filter) {
+      setFilter("");
+    }
+    if (changedOnly) {
+      setChangedOnly(false);
+      return;
+    }
+    if (fullTree.length === 0) return;
+
+    appliedDirRequestRef.current = reqKey;
+    const { dirsToExpand, targetNodePath } = resolveDirFocus(
+      fullTree,
+      normalizedInitialDir,
+    );
+    if (dirsToExpand.length > 0) {
+      setExpandedDirs((prev) => {
+        const next = new Set(prev);
+        for (const dir of dirsToExpand) next.add(dir);
+        return next;
+      });
+    }
+    if (targetNodePath) {
+      setFocusedPath(targetNodePath);
+      setPendingScrollTarget({ path: targetNodePath, key: reqKey });
+    }
+  }, [
+    workspaceKey,
+    normalizedInitialDir,
+    initialDirNonce,
+    fullTree,
+    filter,
+    changedOnly,
+  ]);
 
   React.useEffect(() => {
     if (focusFilterNonce > 0) {
@@ -250,6 +369,16 @@ function WorkspaceTreeList({
     () => flattenVisibleTree(filtered.nodes, activeExpanded),
     [filtered.nodes, activeExpanded],
   );
+
+  React.useEffect(() => {
+    if (!pendingScrollTarget) return;
+    const el = rowRefs.current.get(pendingScrollTarget.path);
+    if (!el) return;
+    setPendingScrollTarget(null);
+    window.requestAnimationFrame(() => {
+      el.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    });
+  }, [pendingScrollTarget, visibleRows]);
 
   const toggleDir = React.useCallback((dirPath: string) => {
     setExpandedDirs((prev) => {
@@ -566,6 +695,8 @@ export interface WorkspaceFilesBrowserProps {
   onOpenFileTab: (path: string) => void;
   onReferenceInChat?: (reference: string) => void;
   focusFilterNonce?: number;
+  initialDir?: string | null;
+  initialDirNonce?: number;
 }
 
 /**
@@ -579,6 +710,8 @@ export function WorkspaceFilesBrowser({
   onOpenFileTab,
   onReferenceInChat,
   focusFilterNonce,
+  initialDir,
+  initialDirNonce,
 }: WorkspaceFilesBrowserProps): React.JSX.Element {
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
   const [treeRailOpen, setTreeRailOpen] = React.useState(true);
@@ -613,6 +746,13 @@ export function WorkspaceFilesBrowser({
       setTreeRailOpen(true);
     }
   }, [focusFilterNonce]);
+
+  // Focusing a directory (e.g. clicking a folder link in chat) ensures the file tree rail is visible.
+  React.useEffect(() => {
+    if (initialDir?.trim()) {
+      setTreeRailOpen(true);
+    }
+  }, [initialDir, initialDirNonce]);
 
   if (!targetId || !cwd) {
     return (
@@ -694,6 +834,8 @@ export function WorkspaceFilesBrowser({
             onSelectFile={setSelectedPath}
             onDoubleClickFile={onOpenFileTab}
             focusFilterNonce={focusFilterNonce}
+            initialDir={initialDir}
+            initialDirNonce={initialDirNonce}
             compact
           />
         </aside>
@@ -779,8 +921,9 @@ function FileViewerColumn({
   onReferenceInChat,
 }: FileViewerColumnProps): React.JSX.Element {
   const platform = usePlatform();
+  const svgIdSeed = React.useId();
   const [wrap, setWrap] = React.useState(false);
-  const [rawMarkdown, setRawMarkdown] = React.useState(false);
+  const [showSource, setShowSource] = React.useState(false);
   const [findOpen, setFindOpen] = React.useState(false);
   const [findQuery, setFindQuery] = React.useState("");
   const [activeMatchIndex, setActiveMatchIndex] = React.useState(0);
@@ -800,15 +943,23 @@ function FileViewerColumn({
   // Reset per-file viewer state when switching between files
   React.useEffect(() => {
     setHighlightRange(null);
-    setRawMarkdown(false);
+    setShowSource(false);
     setFindQuery("");
     setActiveMatchIndex(0);
   }, [filePath]);
 
-  // Cmd/Ctrl+F opens in-file search highlight bar
+  const fileData = fileQuery.data;
+  const isMarkdown = /\.(md|mdx|markdown)$/i.test(filePath);
+  const isSvg = /\.svg$/i.test(filePath);
+  const isHtml = /\.html?$/i.test(filePath);
+  const isPreviewable = isMarkdown || isSvg || isHtml;
+  const isShowingSource = !isPreviewable || showSource;
+  const language = detectCodeLanguage(filePath) ?? (isSvg ? "xml" : undefined);
+
+  // Cmd/Ctrl+F opens in-file search highlight bar when viewing source code
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f" && isShowingSource) {
         e.preventDefault();
         setFindOpen(true);
         window.requestAnimationFrame(() => findInputRef.current?.focus());
@@ -819,11 +970,13 @@ function FileViewerColumn({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [findOpen]);
+  }, [findOpen, isShowingSource]);
 
-  const fileData = fileQuery.data;
-  const isMarkdown = /\.(md|mdx|markdown)$/i.test(filePath);
-  const language = detectCodeLanguage(filePath);
+  const sanitizedSvg = React.useMemo(() => {
+    if (!isSvg || showSource || !fileData || fileData.binary) return null;
+    const prefix = `file-svg-${svgIdSeed.replace(/[^A-Za-z0-9_-]/g, "")}-`;
+    return sanitizeSvg(fileData.content, prefix);
+  }, [isSvg, showSource, fileData, svgIdSeed]);
 
   const fileDiff = React.useMemo(
     () => gitQuery.data?.diffs?.find((d) => d.path === filePath),
@@ -980,7 +1133,7 @@ function FileViewerColumn({
             )}
 
             {/* In-file search toggle */}
-            {(!isMarkdown || rawMarkdown) && fileData && !fileData.binary && (
+            {isShowingSource && fileData && !fileData.binary && (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -1013,18 +1166,19 @@ function FileViewerColumn({
               </Tooltip>
             )}
 
-            {isMarkdown && fileData && !fileData.binary && (
+            {isPreviewable && fileData && !fileData.binary && (
               <Button
                 type="button"
                 variant="ghost"
                 size="xs"
-                onClick={() => setRawMarkdown((v) => !v)}
+                data-slot="file-preview-toggle"
+                onClick={() => setShowSource((v) => !v)}
               >
-                {rawMarkdown ? "Preview" : "Source"}
+                {showSource ? "Preview" : "Source"}
               </Button>
             )}
 
-            {(!isMarkdown || rawMarkdown) && fileData && !fileData.binary && (
+            {isShowingSource && fileData && !fileData.binary && (
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -1150,7 +1304,7 @@ function FileViewerColumn({
         </div>
 
         {/* Inline find bar */}
-        {findOpen && (
+        {findOpen && isShowingSource && (
           <div className="flex items-center gap-2 border-b-[0.5px] border-border-1 px-3 py-1.5">
             <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
             <input
@@ -1193,7 +1347,14 @@ function FileViewerColumn({
         )}
 
         {/* File canvas */}
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div
+          className={cn(
+            "min-h-0 flex-1",
+            isHtml && !showSource && fileData && !fileData.binary
+              ? "flex flex-col overflow-hidden"
+              : "overflow-auto",
+          )}
+        >
           {fileQuery.isLoading ? (
             <div className="flex flex-col gap-2 p-6">
               <Skeleton className="h-4 w-2/3" />
@@ -1233,13 +1394,18 @@ function FileViewerColumn({
               </span>
             </div>
           ) : fileData ? (
-            <div className="flex min-h-full flex-col">
+            <div
+              className={cn(
+                "flex flex-col",
+                isHtml && !showSource ? "min-h-0 flex-1" : "min-h-full",
+              )}
+            >
               {fileData.truncated && (
                 <div className="border-b-[0.5px] border-border-1 px-4 py-1.5 text-micro text-muted-foreground-2">
                   Showing first 256 KB of {formatFileSize(fileData.size)}.
                 </div>
               )}
-              {isMarkdown && !rawMarkdown ? (
+              {isMarkdown && !showSource ? (
                 <div className="mx-auto w-full max-w-3xl px-6 py-5">
                   <Markdown
                     mode="full"
@@ -1247,6 +1413,59 @@ function FileViewerColumn({
                   >
                     {fileData.content}
                   </Markdown>
+                </div>
+              ) : isSvg && !showSource ? (
+                sanitizedSvg && "svg" in sanitizedSvg ? (
+                  <div
+                    data-slot="file-svg-preview"
+                    className="flex flex-1 items-center justify-center p-6"
+                  >
+                    <div
+                      style={SVG_CHECKER_STYLE}
+                      className="flex max-h-full max-w-full items-center justify-center overflow-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1 bg-card p-6 shadow-plate"
+                    >
+                      <div
+                        role="img"
+                        aria-label={getSvgTitle(sanitizedSvg.svg) ?? filePath}
+                        className="flex items-center justify-center [&>svg]:h-auto [&>svg]:max-h-[70dvh] [&>svg]:max-w-full"
+                        dangerouslySetInnerHTML={{ __html: sanitizedSvg.svg }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    data-slot="file-svg-preview-error"
+                    className="mx-auto flex max-w-md flex-1 flex-col items-center justify-center gap-2 px-6 py-16 text-center"
+                  >
+                    <ImageIcon className="size-6 text-muted-foreground-3 opacity-60" />
+                    <p className="text-caption text-muted-foreground-1">
+                      SVG preview unavailable
+                      {sanitizedSvg && "error" in sanitizedSvg
+                        ? ` (${sanitizedSvg.error})`
+                        : ""}
+                      .
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => setShowSource(true)}
+                    >
+                      View source
+                    </Button>
+                  </div>
+                )
+              ) : isHtml && !showSource ? (
+                <div
+                  data-slot="file-html-preview"
+                  className="min-h-0 flex-1"
+                >
+                  <iframe
+                    sandbox=""
+                    title={filePath}
+                    srcDoc={fileData.content}
+                    className="h-full w-full bg-white"
+                  />
                 </div>
               ) : (
                 <CodeViewer

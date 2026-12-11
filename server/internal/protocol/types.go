@@ -498,7 +498,10 @@ type WorkspaceEvent struct {
 	Pairing       any    `json:"pairing,omitempty"`
 	// browser.tabs: the desktop browser host's full tab list (empty when it has none or went offline).
 	Tabs []BrowserTab `json:"tabs,omitempty"`
-	TS   string       `json:"ts,omitempty"`
+	// issue.created | issue.updated | issue.deleted
+	IssueID string `json:"issueId,omitempty"`
+	Issue   *Issue `json:"issue,omitempty"`
+	TS      string `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
@@ -912,19 +915,25 @@ const (
 
 // PullRequestInfo describes a GitHub Pull Request associated with a repo or branch.
 type PullRequestInfo struct {
-	Number         int              `json:"number"`
-	Repo           string           `json:"repo,omitempty"`
-	FullRepo       string           `json:"fullRepo,omitempty"`
-	Title          string           `json:"title,omitempty"`
-	URL            string           `json:"url"`
-	State          PullRequestState `json:"state"`
-	IsDraft        bool             `json:"isDraft,omitempty"`
-	HeadBranch     string           `json:"headBranch,omitempty"`
-	BaseBranch     string           `json:"baseBranch,omitempty"`
-	ReviewDecision string           `json:"reviewDecision,omitempty"`
-	Additions      int              `json:"additions,omitempty"`
-	Deletions      int              `json:"deletions,omitempty"`
-	UpdatedAt      string           `json:"updatedAt,omitempty"`
+	Number            int              `json:"number"`
+	Repo              string           `json:"repo,omitempty"`
+	FullRepo          string           `json:"fullRepo,omitempty"`
+	Title             string           `json:"title,omitempty"`
+	URL               string           `json:"url"`
+	State             PullRequestState `json:"state"`
+	IsDraft           bool             `json:"isDraft,omitempty"`
+	HeadBranch        string           `json:"headBranch,omitempty"`
+	BaseBranch        string           `json:"baseBranch,omitempty"`
+	ReviewDecision    string           `json:"reviewDecision,omitempty"`
+	Additions         int              `json:"additions,omitempty"`
+	Deletions         int              `json:"deletions,omitempty"`
+	UpdatedAt         string           `json:"updatedAt,omitempty"`
+	StackID           string           `json:"stackId,omitempty"`
+	StackPosition     int              `json:"stackPosition,omitempty"`
+	StackSize         int              `json:"stackSize,omitempty"`
+	StackParentNumber int              `json:"stackParentNumber,omitempty"`
+	ChecksState       string           `json:"checksState,omitempty"`
+	MatchedThreadIDs  []string         `json:"matchedThreadIds,omitempty"`
 }
 
 // ProjectPullRequestsResponse lists recent GitHub Pull Requests for a project repository.
@@ -999,6 +1008,7 @@ type Project struct {
 	SetupScript     string    `json:"setupScript,omitempty"`
 	Instructions    string    `json:"instructions,omitempty"`
 	Color           string    `json:"color,omitempty"`
+	IssuePrefix     string    `json:"issuePrefix,omitempty"`
 	Archived        bool      `json:"archived,omitempty"`
 	CreatedAt       string    `json:"createdAt"`
 	UpdatedAt       string    `json:"updatedAt"`
@@ -1091,6 +1101,7 @@ type CaptainAvatar struct {
 // Thread matches @ton618/core/protocol Thread.
 type Thread struct {
 	ID                 string         `json:"id"`
+	Code               string         `json:"code,omitempty"`
 	WorkspaceID        string         `json:"workspaceId,omitempty"`
 	ProjectID          string         `json:"projectId,omitempty"`
 	TargetID           string         `json:"targetId"`
@@ -1123,6 +1134,7 @@ type Thread struct {
 	CaptainDescription string         `json:"captainDescription,omitempty"`
 	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
 	BotHome            string         `json:"botHome,omitempty"` // bot (captain) home folder on its target
+	BotConfig          *BotConfig     `json:"botConfig,omitempty"`
 	LastActivityAt     string         `json:"lastActivityAt"`
 	CreatedAt          string         `json:"createdAt"`
 	UpdatedAt          string         `json:"updatedAt"`
@@ -1140,6 +1152,7 @@ type CaptainCard struct {
 // FleetThreadStatus summarizes a single thread's live operational state for cross-session supervision.
 type FleetThreadStatus struct {
 	ThreadID         string       `json:"threadId"`
+	Code             string       `json:"code,omitempty"`
 	Title            string       `json:"title"`
 	Status           ThreadStatus `json:"status"`
 	Harness          HarnessID    `json:"harness"`
