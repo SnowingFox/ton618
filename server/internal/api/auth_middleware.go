@@ -23,7 +23,7 @@ var publicAPIPaths = map[string]bool{
 	"/api/health":             true,
 	"/api/devices/pair/start": true,
 	"/api/devices/pair/poll":  true,
-	// W14: GitHub sign-in (the handlers check state/PKCE; logout only clears a cookie).
+	// W14: GitHub sign-in (the handlers check state/PKCE; logout checks CSRF itself).
 	"/api/auth/github/login": true, "/api/auth/github/callback": true, "/api/auth/logout": true, "/api/auth/providers": true,
 }
 
@@ -254,7 +254,9 @@ func RequiredAccess(method, path string) Access {
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case strings.HasPrefix(p, "/permissions/connectors/") && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/auth/whoami" || p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
+	case (p == "/github-app" || strings.HasPrefix(p, "/github-app/")) && !read:
+		return Access{Scope: auth.ScopeAdmin, Admin: true}
+	case p == "/auth/whoami" || p == "/auth/me" || p == "/api-keys" || strings.HasPrefix(p, "/api-keys/"):
 		return Access{} // every key; the handlers limit what it may see and mint
 	}
 	if read || p == "/grants/check" {

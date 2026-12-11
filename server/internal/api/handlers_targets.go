@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"path"
 	"strconv"
@@ -203,6 +204,10 @@ func (s *Server) handleProbeTarget(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	updated, err := s.probeAndPersistTarget(r.Context(), id)
 	if err != nil {
+		if errors.Is(err, errMachineAsleep) {
+			writeMachineAsleep(w)
+			return
+		}
 		handleDBError(w, err, "target not found")
 		return
 	}
@@ -213,6 +218,9 @@ func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol
 	tgtCfg, err := s.db.GetTarget(ctx, id)
 	if err != nil {
 		return protocol.ExecutionTarget{}, err
+	}
+	if tgtCfg.MachineID != "" && s.machineAsleep(ctx, tgtCfg.ID) {
+		return tgtCfg, errMachineAsleep
 	}
 
 	rt, ok := s.resolveTargetNode(tgtCfg)

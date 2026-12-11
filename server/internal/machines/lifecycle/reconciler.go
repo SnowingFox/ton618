@@ -117,35 +117,43 @@ func (c *Controller) reconcileReady(ctx context.Context, m machines.Machine, now
 }
 
 // unstick retries an operation left in a transitional state (a crashed server or a lost
-// provider call) once; when it is still stuck the machine moves to error. Deletes are always
-// retried.
+// provider call) once; when it is still stuck on the same state version the machine moves to
+// error. Deletes are always retried.
 func (c *Controller) unstick(ctx context.Context, m machines.Machine) {
 	c.mu.Lock()
-	tries := c.retried[m.ID]
-	if m.State == machines.StateDeleting || tries == 0 {
-		c.retried[m.ID] = tries + 1
-	}
+	retriedVer, alreadyRetried := c.retried[m.ID]
 	c.mu.Unlock()
-	if m.State != machines.StateDeleting && tries > 0 {
-		c.event(evReconcilerStuck, m, "error", map[string]any{"state": string(m.State), "since": m.UpdatedAt})
-		c.startFlight(ctx, m.ID, opRecover, func(ctx context.Context, _ *flight) error {
+	if m.State != machines.StateDeleting && alreadyRetried && retriedVer == m.StateVersion {
+		if _, started := c.startFlight(ctx, m.ID, opRecover, func(ctx context.Context, _ *flight) error {
 			cur, err := c.get(ctx, m.ID)
 			if err != nil || cur.StateVersion != m.StateVersion {
 				return err
 			}
-			c.fail(ctx, m.ID, fmt.Errorf("machine was stuck %s for over %s", m.State, c.policy.BootTimeout))
+			c.event(evReconcilerStuck, cur, "error", map[string]any{"state": string(cur.State), "since": cur.UpdatedAt})
+			c.fail(ctx, m.ID, fmt.Errorf("machine was stuck %s for over %s", cur.State, c.policy.BootTimeout))
 			return nil
-		})
+		}); !started {
+			return
+		}
+		return
+	}
+	var started bool
+	switch m.State {
+	case machines.StateDeleting:
+		_, started = c.startFlight(ctx, m.ID, opDelete, func(ctx context.Context, _ *flight) error { return c.deleteOp(ctx, m.ID) })
+	case machines.StateCheckpointing, machines.StateStopping:
+		_, started = c.startFlight(ctx, m.ID, opSleep, func(ctx context.Context, _ *flight) error { return c.sleepOp(ctx, m.ID, "idle", false) })
+	default:
+		_, started = c.startFlight(ctx, m.ID, opRecover, c.wakeFn(m.ID))
+	}
+	if !started {
 		return
 	}
 	c.event(evReconcilerRetry, m, "warn", map[string]any{"state": string(m.State), "since": m.UpdatedAt})
-	switch m.State {
-	case machines.StateDeleting:
-		c.startFlight(ctx, m.ID, opDelete, func(ctx context.Context, _ *flight) error { return c.deleteOp(ctx, m.ID) })
-	case machines.StateCheckpointing, machines.StateStopping:
-		c.startFlight(ctx, m.ID, opSleep, func(ctx context.Context, _ *flight) error { return c.sleepOp(ctx, m.ID, "idle", false) })
-	default:
-		c.startFlight(ctx, m.ID, opRecover, c.wakeFn(m.ID))
+	if m.State != machines.StateDeleting {
+		c.mu.Lock()
+		c.retried[m.ID] = m.StateVersion
+		c.mu.Unlock()
 	}
 }
 

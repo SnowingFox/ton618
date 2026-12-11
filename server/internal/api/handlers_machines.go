@@ -231,6 +231,9 @@ func (s *Server) handleSleepMachine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleKeepMachineAwake(w http.ResponseWriter, r *http.Request) {
+	if !s.requireMachines(w) {
+		return
+	}
 	var in struct {
 		Hours int `json:"hours"`
 	}

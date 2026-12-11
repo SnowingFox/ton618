@@ -19,16 +19,14 @@ var appOriginPatterns = []string{
 	"file://*",
 }
 
-// AllowedAppOrigin reports whether origin is one of the app's own clients: appOriginPatterns,
-// "null" (file:// renderers send it), or the configured public URL's origin (publicURL may be
-// ""). An empty origin is not a browser and is not judged here.
+// AllowedAppOrigin reports whether origin is one of the app's own clients: appOriginPatterns
+// or the configured public URL's origin (publicURL may be ""). An empty origin is not a browser
+// and is not judged here. Origin "null" (sandboxed iframes, data: URLs) is never allowed:
+// Electron strips Origin on local ws:// upgrades in apps/desktop/src/main/index.ts.
 func AllowedAppOrigin(origin, publicURL string) bool {
 	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
-	if origin == "" {
+	if origin == "" || origin == "null" {
 		return false
-	}
-	if origin == "null" {
-		return true
 	}
 	if pub := strings.TrimSpace(publicURL); pub != "" {
 		if u, err := url.Parse(pub); err == nil && u.Scheme != "" && u.Host != "" && strings.EqualFold(origin, u.Scheme+"://"+u.Host) {

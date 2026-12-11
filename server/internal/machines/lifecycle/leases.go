@@ -115,10 +115,16 @@ func (l *runLease) renew(now time.Time) {
 	l.mu.Unlock()
 	next, err := l.c.store.RenewLease(ctx, cur.ID, now.Add(l.c.policy.RunLeaseTTL), now)
 	if errors.Is(err, machines.ErrLeaseGone) {
-		// Expired under us (a stalled server): take a fresh one so the turn keeps the machine.
+		// Re-acquire only if the machine is still active on the same generation (never
+		// revive a lease on a sleeping, stopped, deleted, or replaced machine).
+		m, gerr := l.c.get(ctx, l.machineID)
+		if gerr != nil || m.State.Asleep() || m.State == machines.StateDeleting || m.State == machines.StateDeleted ||
+			(cur.Generation > 0 && m.Generation > cur.Generation) {
+			return
+		}
 		next, err = l.c.store.AcquireLease(ctx, machines.Lease{
 			ID: uuid.NewString(), MachineID: l.machineID, Kind: machines.LeaseAgentRun, Holder: l.holder,
-			Generation: l.Generation(), ExpiresAt: now.Add(l.c.policy.RunLeaseTTL), MaxUntil: timePtr(l.maxUntil),
+			Generation: m.Generation, ExpiresAt: now.Add(l.c.policy.RunLeaseTTL), MaxUntil: timePtr(l.maxUntil),
 		})
 	}
 	if err != nil {

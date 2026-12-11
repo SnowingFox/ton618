@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -290,18 +291,17 @@ func safeReturn(raw string) string {
 	return raw
 }
 
-// requestOrigin is the browser-facing origin of r: the Host header (Vite's proxy keeps it
-// with changeOrigin off), https when the request (or a proxy) says so.
-func requestOrigin(r *http.Request) string {
+// requestOrigin is the browser-facing origin of r: configured PublicURL when set, else r.Host
+// (client-controlled X-Forwarded-Host headers are not trusted).
+func (s *Server) requestOrigin(r *http.Request) string {
+	if pub := strings.TrimRight(strings.TrimSpace(s.cfg.PublicURL), "/"); pub != "" {
+		return pub
+	}
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r.TLS != nil {
 		scheme = "https"
 	}
-	host := r.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = r.Host
-	}
-	return scheme + "://" + host
+	return scheme + "://" + r.Host
 }
 
 // GET /api/auth/github/login?return=/path → 302 to GitHub's authorize page.
@@ -313,7 +313,7 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 	state, verifier := githubapp.NewState(), githubapp.NewPKCEVerifier()
 	// The redirect_uri must match the callback URL registered in the manifest exactly. The Vite
 	// dev proxy rewrites Host (changeOrigin), so the app's stored base URL wins.
-	redirectURI := requestOrigin(r) + githubapp.OAuthCallbackPath
+	redirectURI := s.requestOrigin(r) + githubapp.OAuthCallbackPath
 	if info, err := s.github.App(ctx); err == nil && info.BaseURL != "" {
 		redirectURI = info.BaseURL + githubapp.OAuthCallbackPath
 	}
@@ -338,9 +338,27 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
-// loginFailed sends the browser back to the sign-in page with an error code.
+// loginFailed sends the browser back to the sign-in page with a safely encoded error code.
 func loginFailed(w http.ResponseWriter, r *http.Request, code string) {
-	http.Redirect(w, r, "/signin?error="+code, http.StatusFound)
+	http.Redirect(w, r, "/signin?error="+url.QueryEscape(sanitizeErrorCode(code)), http.StatusFound)
+}
+
+func sanitizeErrorCode(raw string) string {
+	var b strings.Builder
+	for _, ch := range raw {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			b.WriteRune(ch)
+		} else if ch == ' ' {
+			b.WriteByte('_')
+		}
+		if b.Len() >= 64 {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return "oauth_error"
+	}
+	return b.String()
 }
 
 // GET /api/auth/github/callback?code&state: exchange, admit, link the user, start a session.
@@ -460,6 +478,13 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 
 // POST /api/auth/logout: end the session (cookie) and clear it.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	// /api/auth/logout is in publicAPIPaths so an expired session can still clear its cookie,
+	// so run the browser CSRF check here for cookie-bearing requests.
+	if auth.BearerToken(r) == "" && auth.SessionToken(r) != "" {
+		if !s.checkCSRF(w, r, auth.Principal{Kind: auth.PrincipalUser}) {
+			return
+		}
+	}
 	if tok := auth.SessionToken(r); tok != "" && s.authSvc != nil {
 		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
 	}

@@ -178,11 +178,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		titleSource = "user"
 	}
 
+	wsID, callerUserID := s.machineWorkspace(r)
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
-		WorkspaceID:        s.workspaceID,
+		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
-		CreatedByUserID:    s.userID,
+		CreatedByUserID:    callerUserID,
 		Cwd:                cwd,
 		Branch:             branch,
 		WorktreePath:       worktreePath,
@@ -226,7 +227,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 			Message:     in.InitialMessage,
 			Attachments: in.Attachments,
-			UserID:      s.userID,
+			UserID:      callerUserID,
 		}); err == nil {
 			if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
 				created = refreshed
@@ -420,6 +421,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, callerUserID := s.machineWorkspace(r)
 	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
 		Message:        in.Message,
 		Attachments:    in.Attachments,
@@ -430,7 +432,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		FastMode:       in.FastMode,
 		PlanMode:       in.PlanMode,
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
-		UserID:         s.userID,
+		UserID:         callerUserID,
 	})
 	if err != nil {
 		switch {
@@ -484,6 +486,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, callerUserID := s.machineWorkspace(r)
 	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
 		Attachments:    in.Attachments,
 		Harness:        in.Harness,
@@ -493,7 +496,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		FastMode:       in.FastMode,
 		PlanMode:       in.PlanMode,
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
-		UserID:         s.userID,
+		UserID:         callerUserID,
 	})
 	if err != nil {
 		switch {

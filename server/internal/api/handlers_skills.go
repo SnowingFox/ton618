@@ -17,6 +17,10 @@ func (s *Server) handleListTargetSkills(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "target not found")
 		return
 	}
+	if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
+		writeMachineAsleep(w)
+		return
+	}
 	rt, ok := s.resolveNodeRuntime(tgtCfg.NodeID)
 	if !ok {
 		writeError(w, http.StatusServiceUnavailable, "node_offline", "host node is offline")

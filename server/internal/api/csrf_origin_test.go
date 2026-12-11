@@ -26,7 +26,7 @@ func TestCSRFOnAmbientLocalOwner(t *testing.T) {
 		want    int
 	}{
 		{"app json fetch", map[string]string{"Content-Type": "application/json", "Origin": "http://127.0.0.1:5178", "Sec-Fetch-Site": "same-origin"}, `{"name":"k"}`, false, false, 201},
-		{"electron file origin", map[string]string{"Content-Type": "application/json", "Origin": "null"}, `{"name":"k"}`, false, false, 201},
+		{"sandboxed iframe null origin rejected", map[string]string{"Content-Type": "application/json", "Origin": "null"}, `{"name":"k"}`, false, false, 403},
 		{"curl on host without content type", nil, `{"name":"k"}`, false, false, 201},
 		{"cross-site form", map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, `name=k`, false, false, 403},
 		{"cross-site text/plain", map[string]string{"Content-Type": "text/plain", "Sec-Fetch-Site": "cross-site"}, `{"name":"k"}`, true, false, 403},
@@ -62,7 +62,7 @@ func TestAllowedAppOrigin(t *testing.T) {
 		"https://localhost":           true,
 		"app://ton618":                true,
 		"file://":                     true,
-		"null":                        true,
+		"null":                        false,
 		"https://ton.example.com":     true, // the configured public URL
 		"https://evil.example":        false,
 		"http://127.0.0.1.evil.com":   false,
@@ -88,7 +88,7 @@ func TestWebSocketOriginCheck(t *testing.T) {
 	}{
 		{"events no origin", "/ws/events", "", 101},
 		{"events app origin", "/ws/events", "http://127.0.0.1:5178", 101},
-		{"events electron", "/ws/events", "null", 101},
+		{"events null origin rejected", "/ws/events", "null", 403},
 		{"events foreign origin", "/ws/events", "https://evil.example", 403},
 		{"thread foreign origin", "/ws/threads/th-1", "https://evil.example", 403},
 		{"nodes foreign origin", "/ws/nodes", "https://evil.example", 403},

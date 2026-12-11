@@ -130,9 +130,7 @@ export const runGitHubAppCommand = async (
         const file = `/tmp/ton618-github-app-${form.state}.html`;
         runtime.writeFile(file, manifestFormHtml(form));
         const opened = options.open === false ? false : await runtime.openUrl(file);
-        if (json) {
-          writeJson(runtime, { state: form.state, postUrl: form.postUrl, file, opened, callbackUrl: `${form.baseUrl}/settings/github-app/callback` });
-        } else {
+        if (!json) {
           writeLine(
             runtime,
             [
@@ -142,6 +140,8 @@ export const runGitHubAppCommand = async (
               'Keep that page open; waiting for the app to be registered…',
             ].join('\n')
           );
+        } else {
+          runtime.stderr(`Opened ${file}; waiting for callback at ${form.baseUrl}/settings/github-app/callback…\n`);
         }
         const deadline = runtime.now().getTime() + timeoutMs(options.timeout);
         while (runtime.now().getTime() < deadline) {
@@ -231,7 +231,16 @@ export const runAuthCommand = async (
         const opened = options.open === false ? false : await runtime.openUrl(url);
         if (!json) {
           writeLine(runtime, `${opened ? 'Opened' : 'Open'} ${url} ${opened ? 'in your browser' : 'in a browser'} and continue with GitHub.`);
-          writeLine(runtime, 'Waiting for the sign-in…');
+          if (before?.githubLogin) {
+            writeLine(runtime, `Currently linked to @${before.githubLogin}. Complete the flow in your browser to refresh your token or switch accounts.`);
+          } else {
+            writeLine(runtime, 'Waiting for the sign-in…');
+          }
+        }
+        if (before?.githubLogin) {
+          // Already linked: the browser flow refreshes the OAuth token in-place, so don't spin waiting for a login-name change.
+          if (json) writeJson(runtime, { opened, url, me: before });
+          return 0;
         }
         const deadline = runtime.now().getTime() + timeoutMs(options.timeout);
         while (runtime.now().getTime() < deadline) {
@@ -239,14 +248,9 @@ export const runAuthCommand = async (
           // The browser holds the session cookie; the server links the GitHub account to the
           // user (the local owner for the first sign-in), which this poll sees.
           const me = await client.authMe().catch(() => undefined);
-          if (me?.githubLogin && me.githubLogin !== before?.githubLogin) {
+          if (me?.githubLogin) {
             if (json) writeJson(runtime, me);
             else writeLine(runtime, `${paint('Signed in', 'good', colorize)} as @${me.githubLogin}.`);
-            return 0;
-          }
-          if (me?.githubLogin && before?.githubLogin) {
-            if (json) writeJson(runtime, me);
-            else writeLine(runtime, `Already linked to @${me.githubLogin}.`);
             return 0;
           }
         }
