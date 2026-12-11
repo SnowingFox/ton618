@@ -29,6 +29,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machineexec"
 	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/machines/providers/cloudflare"
 	dockerprovider "github.com/SnowingFox/ton618/server/internal/machines/providers/docker"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -296,7 +297,35 @@ func main() {
 		Telemetry: telemetryRT.Sink,
 		Tracer:    telemetryRT.Tracer,
 	})
-	_ = checkpointService // W2: machines.Deps{Checkpoints: checkpointService, Env: envService}
+
+	// W2: cloud machine lifecycle controller (create/wake/sleep/hibernate/reclaim, leases,
+	// reconciler, metering). The coordinator gates machine turns on it.
+	var machineController *lifecycle.Controller
+	if cfg.Machines.Enabled {
+		machineController = lifecycle.NewController(lifecycle.Deps{
+			Store:       store,
+			Registry:    machineProviders,
+			Nodes:       nodeHub,
+			Tokens:      authSvc,
+			Billing:     billingLedger,
+			Telemetry:   telemetryRT.Sink,
+			Checkpoints: checkpointService,
+			Env:         envService,
+			KV:          kvStore,
+			Broadcast:   realtimeHub.BroadcastWorkspaceEvent,
+			LatestMetrics: func(machineID string) *telemetry.MetricSample {
+				if apiServer == nil { // assigned below; the controller only asks after Start
+					return nil
+				}
+				if m, ok := apiServer.LatestMetrics(machineID); ok {
+					return &m
+				}
+				return nil
+			},
+			Config: cfg,
+			Logger: logger,
+		})
+	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
@@ -304,6 +333,9 @@ func main() {
 	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
 	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
 	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
+	if machineController != nil {
+		coordinator.SetMachineGate(machineController.Gate()) // W2
+	}
 	realtimeHub.SetActions(coordinator)
 
 	apiServer = api.NewServer(api.Dependencies{
@@ -329,6 +361,8 @@ func main() {
 		Auth:         authSvc,
 		KV:           kvStore,
 		ModelGateway: modelGateway,
+		// W2:
+		Machines: machineController,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
@@ -348,6 +382,10 @@ func main() {
 
 	// Reflect git changes made outside ton618 (agents running git, users in a terminal).
 	gitWatcher := gitwatch.New(gitwatch.Config{WorkspaceID: db.DefaultWorkspaceID}, store, nodeHub, realtimeHub, coordinator)
+	if machineController != nil {
+		// W2: never poll (and never wake) a sleeping cloud machine.
+		gitWatcher.SetAsleepChecker(machineController.IsAsleep)
+	}
 	coordinator.SetOnTurnFinished(func(threadID string) {
 		apiServer.InvalidateThreadContextCache(threadID)
 		gitWatcher.CheckThread(threadID)
@@ -355,6 +393,9 @@ func main() {
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
 	gitWatcher.Start(watchCtx)
+	if machineController != nil {
+		machineController.Start(watchCtx) // W2: reconciler + metering loops
+	}
 
 	// W6: trace every turn (spans + runs row) and record the boot.
 	coordinator.SetTurnTracer(telemetryRT.Tracer)
@@ -426,6 +467,9 @@ func main() {
 	gitWatcher.Stop(shutCtx)
 	envService.Stop(shutCtx) // W3: cancel running prebuild builds and the check loop
 	coordinator.Shutdown(shutCtx)
+	if machineController != nil {
+		machineController.Stop(shutCtx)
+	}
 	jobManager.Close()
 	warmPool.CloseAll()
 	realtimeHub.Close()

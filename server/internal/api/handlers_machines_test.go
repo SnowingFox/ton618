@@ -1,0 +1,196 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// apiFakeProvider is a minimal docker-like provider: instances "run" instantly; the daemon
+// never connects (no node), so machines stay in booting — enough for the API surface.
+type apiFakeProvider struct {
+	mu    sync.Mutex
+	insts map[string]machines.InstanceState
+}
+
+func (p *apiFakeProvider) ID() machines.ProviderID { return machines.ProviderDocker }
+func (p *apiFakeProvider) Capabilities() machines.Capabilities {
+	return machines.Capabilities{PersistentDisk: true, StopStart: true, Local: true}
+}
+func (p *apiFakeProvider) Available(context.Context) error { return nil }
+func (p *apiFakeProvider) Create(_ context.Context, req machines.CreateRequest) (machines.InstanceStatus, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ref := req.MachineID
+	p.insts[ref] = machines.InstanceRunning
+	return machines.InstanceStatus{ProviderRef: ref, VolumeRef: "vol-" + req.MachineID, State: machines.InstanceRunning}, nil
+}
+func (p *apiFakeProvider) Start(_ context.Context, inst machines.Instance) (machines.InstanceStatus, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.insts[inst.ProviderRef] = machines.InstanceRunning
+	return machines.InstanceStatus{ProviderRef: inst.ProviderRef, State: machines.InstanceRunning}, nil
+}
+func (p *apiFakeProvider) Stop(_ context.Context, inst machines.Instance) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.insts[inst.ProviderRef] = machines.InstanceStopped
+	return nil
+}
+func (p *apiFakeProvider) Snapshot(context.Context, machines.Instance, string) (machines.NativeSnapshotRef, error) {
+	return machines.NativeSnapshotRef{}, nil
+}
+func (p *apiFakeProvider) DeleteSnapshot(context.Context, string) error { return nil }
+func (p *apiFakeProvider) Destroy(_ context.Context, inst machines.Instance, _ bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.insts, inst.ProviderRef)
+	return nil
+}
+func (p *apiFakeProvider) DeleteVolume(context.Context, string, string) error { return nil }
+func (p *apiFakeProvider) Inspect(_ context.Context, inst machines.Instance) (machines.InstanceStatus, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st, ok := p.insts[inst.ProviderRef]
+	if !ok {
+		st = machines.InstanceMissing
+	}
+	return machines.InstanceStatus{ProviderRef: inst.ProviderRef, State: st}, nil
+}
+func (p *apiFakeProvider) List(context.Context) ([]machines.InstanceStatus, error) { return nil, nil }
+func (p *apiFakeProvider) KeepAlive(context.Context, machines.Instance, time.Time) error {
+	return nil
+}
+
+func newMachinesAPITestServer(t *testing.T) (*Server, *lifecycle.Controller) {
+	t.Helper()
+	store := openAPITestDB(t)
+	cfg := config.Load()
+	cfg.Machines.Enabled = true
+	cfg.Machines.DefaultProvider = "docker"
+	reg := machines.NewRegistry()
+	reg.Register(&apiFakeProvider{insts: map[string]machines.InstanceState{}})
+	hub := node.NewNodeHub("default", nil)
+	ctrl := lifecycle.NewController(lifecycle.Deps{Store: store, Registry: reg, Nodes: hub, Config: cfg})
+	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Machines: ctrl})
+	return srv, ctrl
+}
+
+func machinesDoJSON(t *testing.T, h http.Handler, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Host = "127.0.0.1:8618"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestMachinesAPIRoutes(t *testing.T) {
+	srv, _ := newMachinesAPITestServer(t)
+	h := srv.Router()
+
+	rec := doJSON(t, h, http.MethodGet, "/api/machines/config", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("config: %d %s", rec.Code, rec.Body.String())
+	}
+	var cfgView map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &cfgView)
+	for _, k := range []string{"enabled", "sizes", "providers", "policy", "defaultProvider"} {
+		if _, ok := cfgView[k]; !ok {
+			t.Fatalf("config missing %q: %s", k, rec.Body.String())
+		}
+	}
+
+	// Create without starting: the machine is asleep until its first wake.
+	rec = doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"name": "api-test", "size": "small", "start": false})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	var created lifecycle.MachineDetail
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	if created.ID == "" || created.TargetID == "" {
+		t.Fatalf("create returned %+v", created)
+	}
+	t.Cleanup(func() { _ = srv.machines.Delete(context.Background(), created.ID) })
+
+	if rec = doJSON(t, h, http.MethodGet, "/api/machines/"+created.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("get: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodGet, "/api/machines", nil); rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(created.ID)) {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodPatch, "/api/machines/"+created.ID, map[string]any{"name": "renamed"}); rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("renamed")) {
+		t.Fatalf("patch: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodPost, "/api/machines/"+created.ID+"/keep-awake", map[string]any{"hours": 9}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("keep-awake 9h should be 400, got %d", rec.Code)
+	}
+	if rec = doJSON(t, h, http.MethodGet, "/api/machines/"+created.ID+"/events", nil); rec.Code != http.StatusOK {
+		t.Fatalf("events: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodGet, "/api/machines/"+created.ID+"/metrics?range=1h", nil); rec.Code != http.StatusOK {
+		t.Fatalf("metrics: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodGet, "/api/machines/does-not-exist", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown machine should be 404, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{"size": "galactic"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad size should be 400, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Browsing an asleep machine's target never wakes it.
+	if rec = doJSON(t, h, http.MethodGet, "/api/targets/"+created.TargetID+"/files?cwd=/workspace", nil); rec.Code != http.StatusConflict || !bytes.Contains(rec.Body.Bytes(), []byte("machine_asleep")) {
+		t.Fatalf("files on asleep machine: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doJSON(t, h, http.MethodGet, "/api/targets/"+created.TargetID+"/branches?cwd=/workspace", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("branches on asleep machine: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Threads can be created on a machine by id; they bind to its target.
+	rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"machineId": created.ID, "title": "on a machine"})
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("thread on machine: %d %s", rec.Code, rec.Body.String())
+	}
+	var th protocol.Thread
+	_ = json.Unmarshal(rec.Body.Bytes(), &th)
+	if th.TargetID != created.TargetID {
+		t.Fatalf("thread target %q, want %q", th.TargetID, created.TargetID)
+	}
+	t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
+	if rec = doJSON(t, h, http.MethodPost, "/api/threads", map[string]any{"machineId": created.ID, "targetId": "local-target"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched targetId should be 400, got %d", rec.Code)
+	}
+}
+
+func TestMachinesAPIDisabled(t *testing.T) {
+	store := openAPITestDB(t)
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: node.NewNodeHub("default", nil)})
+	h := srv.Router()
+	if rec := doJSON(t, h, http.MethodGet, "/api/machines", nil); rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
+		t.Fatalf("list when disabled: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := doJSON(t, h, http.MethodPost, "/api/machines", map[string]any{}); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("create when disabled: %d", rec.Code)
+	}
+	rec := doJSON(t, h, http.MethodGet, "/api/machines/config", nil)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"enabled":false`)) {
+		t.Fatalf("config when disabled: %d %s", rec.Code, rec.Body.String())
+	}
+}

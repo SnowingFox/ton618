@@ -60,6 +60,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ProjectID          string                    `json:"projectId"`
 		TargetID           string                    `json:"targetId"`
+		MachineID          string                    `json:"machineId"`
 		Cwd                string                    `json:"cwd"`
 		Branch             string                    `json:"branch"`
 		CreateWorktree     bool                      `json:"createWorktree"`
@@ -85,6 +86,20 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 	targetID := strings.TrimSpace(in.TargetID)
+	machineID := strings.TrimSpace(in.MachineID)
+	if machineID != "" {
+		// A thread on a cloud machine runs on the machine's own target; the machine may be
+		// asleep (it wakes when the first turn starts).
+		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
+		if !ok {
+			return
+		}
+		if targetID != "" && targetID != mt {
+			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+			return
+		}
+		targetID = mt
+	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
 	harnessID := in.Harness
@@ -185,6 +200,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "create thread failed")
 		return
+	}
+	if machineID != "" {
+		if err := s.db.SetThreadMachineID(ctx, created.ID, machineID); err != nil {
+			handleDBError(w, err, "bind thread to machine failed")
+			return
+		}
 	}
 
 	if s.realtimeHub != nil {
