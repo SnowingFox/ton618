@@ -62,11 +62,13 @@ describe("settings registry", () => {
     const personal = SETTINGS_PAGES.filter((p) => p.group === "personal").map((p) => p.slug);
     expect(personal.indexOf("integrations")).toBe(personal.indexOf("workspace") + 1);
     expect(SETTINGS_PAGES.some((p) => p.slug === "github")).toBe(false);
+    // Lark / Feishu now lives under Integrations; there is no separate Connectors entry.
+    expect(SETTINGS_PAGES.some((p) => p.slug === "connectors")).toBe(false);
   });
 
   test("sub-pages light up their parent entry", () => {
     expect(activeSettingsPage("/settings/integrations/github")?.slug).toBe("integrations");
-    expect(activeSettingsPage("/settings/integrations/lark")?.slug).toBe("connectors");
+    expect(activeSettingsPage("/settings/integrations/lark")?.slug).toBe("integrations");
     expect(activeSettingsPage("/settings/integrations")?.slug).toBe("integrations");
   });
 });
