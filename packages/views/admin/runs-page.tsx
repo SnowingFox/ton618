@@ -85,7 +85,7 @@ const COLUMNS: AdminColumn<AdminRun>[] = [
   {
     key: "wake",
     header: "Wake",
-    className: "w-[64px] text-right tabular-nums text-muted-foreground-1",
+    className: "w-[88px] whitespace-nowrap text-right tabular-nums text-muted-foreground-1",
     cell: (r) => (r.wakeMs ? formatLatency(r.wakeMs) : <span className="text-muted-foreground-3">—</span>),
   },
   {
