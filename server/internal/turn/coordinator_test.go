@@ -1478,8 +1478,12 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	if !strings.Contains(captured.SystemInstructions, "ton worktree") || strings.Contains(captured.SystemInstructions, "ton fleet --attention") {
 		t.Fatalf("crew should get the short workspace brief, not the captain brief: %q", captured.SystemInstructions)
 	}
-	if n := strings.Count(captured.SystemInstructions, "\n") + 1; n > 10 {
+	brief := strings.TrimSpace(strings.TrimSuffix(captured.SystemInstructions, turn.CommitAttributionNote))
+	if n := strings.Count(brief, "\n") + 1; n > 10 {
 		t.Fatalf("workspace brief must stay <= 10 lines, got %d", n)
+	}
+	if !strings.HasSuffix(captured.SystemInstructions, turn.CommitCoAuthorTrailer+"`") {
+		t.Fatalf("every agent turn must carry the ton618.dev co-author trailer note: %q", captured.SystemInstructions)
 	}
 }
 
@@ -1608,5 +1612,62 @@ func TestCoordinatorWorkspaceCLIInjectionForAllThreads(t *testing.T) {
 	}
 	if got := turn.ResolveCaptainAPIURL("http://127.0.0.1:8618", protocol.TargetKindDocker); got != "http://host.docker.internal:8618" {
 		t.Fatalf("ResolveCaptainAPIURL docker = %q, want http://host.docker.internal:8618", got)
+	}
+}
+
+// A project lives on one target; a thread on another target (e.g. a Cloud Devbox picked for a
+// local project) must not inherit the project's path, which doesn't exist there (exit 127).
+func TestCoordinatorIgnoresProjectCwdFromAnotherTarget(t *testing.T) {
+	store := newMemStore()
+	store.projects["proj-local"] = protocol.Project{
+		ID:          "proj-local",
+		WorkspaceID: "default",
+		Name:        "ton618",
+		TargetID:    "local-target",
+		Cwd:         "/Users/dev/ton618",
+	}
+	store.targets["docker-devbox"] = protocol.ExecutionTarget{
+		ID:         "docker-devbox",
+		NodeID:     "local-node",
+		Name:       "Cloud Devbox",
+		Kind:       protocol.TargetKindDocker,
+		Status:     protocol.TargetStatusOnline,
+		DefaultCwd: "/workspace",
+	}
+	store.threads["thr-cross"] = protocol.Thread{
+		ID:          "thr-cross",
+		WorkspaceID: "default",
+		ProjectID:   "proj-local",
+		TargetID:    "docker-devbox",
+		Cwd:         "/Users/dev/ton618",
+		Title:       "Cross target",
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		Status:      protocol.ThreadStatusIdle,
+	}
+
+	var mu sync.Mutex
+	var captured harness.TurnRequest
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{
+		id: protocol.HarnessClaudeCode,
+		run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+			mu.Lock()
+			captured = req
+			mu.Unlock()
+			return &harness.TurnOutcome{FinalText: "ok"}, nil
+		},
+	})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	if _, err := coord.StartTurn(context.Background(), "thr-cross", turn.StartTurnInput{Message: "hi"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	if err := coord.WaitThreadIdle(context.Background(), "thr-cross"); err != nil {
+		t.Fatalf("WaitThreadIdle: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if captured.Cwd != "/workspace" {
+		t.Fatalf("cross-target thread cwd = %q, want the target default /workspace", captured.Cwd)
 	}
 }

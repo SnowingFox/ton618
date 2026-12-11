@@ -5,6 +5,8 @@ import {
   describePaneTab,
   findStepChildEntry,
   getPromptPreview,
+  getHiddenTimelineCount,
+  getLiveStepRunKey,
   getStepCallId,
   getSubagentChildren,
   getSubagentPaneActions,
@@ -177,5 +179,38 @@ describe("pane tabs", () => {
       "Fix harness · general-purpose · opus",
     );
     expect(describePaneTab("Fix harness", task("a"))).toBe("Fix harness");
+  });
+});
+
+describe("getHiddenTimelineCount", () => {
+  const base = { running: false, watchedLive: false, expanded: false, itemCount: 6, hasResult: true };
+
+  test("a settled log opened later folds all but the newest items", () => {
+    expect(getHiddenTimelineCount(base)).toBe(4);
+    expect(getHiddenTimelineCount({ ...base, itemCount: 3 })).toBe(0);
+  });
+
+  test("a log the reader watched live never folds when it finishes", () => {
+    expect(getHiddenTimelineCount({ ...base, watchedLive: true })).toBe(0);
+  });
+
+  test("nothing folds while running, once expanded, or without a result", () => {
+    expect(getHiddenTimelineCount({ ...base, running: true })).toBe(0);
+    expect(getHiddenTimelineCount({ ...base, expanded: true })).toBe(0);
+    expect(getHiddenTimelineCount({ ...base, hasResult: false })).toBe(0);
+  });
+});
+
+describe("getLiveStepRunKey", () => {
+  const steps = (key: string) => ({ kind: "steps" as const, key, blocks: [] });
+
+  test("the trailing step run of a running subagent is the live one", () => {
+    expect(getLiveStepRunKey([steps("steps-a"), steps("steps-b")], true)).toBe("steps-b");
+  });
+
+  test("none once a message follows the run, or after it settled", () => {
+    const msg = { kind: "message" as const, key: "msg-1", message: message("m1", undefined) };
+    expect(getLiveStepRunKey([steps("steps-a"), msg], true)).toBeUndefined();
+    expect(getLiveStepRunKey([steps("steps-a")], false)).toBeUndefined();
   });
 });

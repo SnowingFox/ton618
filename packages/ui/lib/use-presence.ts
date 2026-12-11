@@ -43,3 +43,13 @@ export function usePresence<T>(
   if (!mounted || exitMs <= 0 || lastRef.current === null) return { value: null, leaving: false }
   return { value: lastRef.current, leaving: true }
 }
+
+/**
+ * The keys a list rendered with on mount. Rows whose key is missing from it were
+ * added later and may animate in; rows present from the start never do.
+ */
+export function useKeysAtMount(keys: readonly string[]): ReadonlySet<string> {
+  const ref = React.useRef<ReadonlySet<string> | null>(null)
+  if (ref.current === null) ref.current = new Set(keys)
+  return ref.current
+}

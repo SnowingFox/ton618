@@ -3,7 +3,7 @@
 import * as React from "react"
 import { cn } from "../../lib/utils"
 
-export type DotGridLoaderShape = "sine_3x3" | "braille_3x3" | "braille_4x4"
+export type DotGridLoaderShape = "sweep_3x3" | "sine_3x3" | "braille_3x3" | "braille_4x4"
 
 export interface DotGridShapeSpec {
   dimension: number
@@ -31,6 +31,34 @@ function buildOrbitFrames(dimension: number, tailLength: number): readonly numbe
     let mask = 0
     for (let step = 0; step < tailLength; step++) {
       const [r, c] = ring[(start + step) % len]!
+      mask |= cellBit(dimension, r, c)
+    }
+    frames.push(mask)
+  }
+  return frames
+}
+
+/**
+ * Build a clockwise sweep: the center stays lit while an arc of `arcLength` border cells
+ * turns clockwise one cell per frame, like a clock hand with a short trail. Frame 0 lights
+ * the top row (12 o'clock), which is also the static pattern under reduced motion.
+ */
+function buildClockwiseSweepFrames(dimension: number, arcLength: number): readonly number[] {
+  const ring: Array<[number, number]> = []
+  for (let c = 0; c < dimension; c++) ring.push([0, c])
+  for (let r = 1; r < dimension; r++) ring.push([r, dimension - 1])
+  for (let c = dimension - 2; c >= 0; c--) ring.push([dimension - 1, c])
+  for (let r = dimension - 2; r >= 1; r--) ring.push([r, 0])
+
+  const center = Math.floor(dimension / 2)
+  const centerBit = cellBit(dimension, center, center)
+  const len = ring.length
+  const frames: number[] = []
+  for (let step = 0; step < len; step++) {
+    const head = (step + arcLength - 1) % len
+    let mask = centerBit
+    for (let back = 0; back < arcLength; back++) {
+      const [r, c] = ring[(head - back + len) % len]!
       mask |= cellBit(dimension, r, c)
     }
     frames.push(mask)
@@ -66,6 +94,11 @@ function buildDiagonalWaveFrames(dimension: number): readonly number[] {
  * Bits are MSB-first from top-left cell (0,0) to bottom-right cell (n-1,n-1).
  */
 export const DOT_GRID_LOADER_SHAPES: Record<DotGridLoaderShape, DotGridShapeSpec> = {
+  sweep_3x3: {
+    dimension: 3,
+    frames: buildClockwiseSweepFrames(3, 3),
+    defaultIntervalMs: 120,
+  },
   sine_3x3: {
     dimension: 3,
     frames: buildDiagonalWaveFrames(3),
@@ -85,7 +118,7 @@ export const DOT_GRID_LOADER_SHAPES: Record<DotGridLoaderShape, DotGridShapeSpec
 
 export interface DotGridLoaderProps
   extends Omit<React.SVGProps<SVGSVGElement>, "ref"> {
-  /** Animation grid shape & frame sequence. Default: "sine_3x3". */
+  /** Animation grid shape & frame sequence. Default: "sweep_3x3" (clockwise). */
   shape?: DotGridLoaderShape
   /** Rendered width and height in pixels (10–16 typical). Default: 12. */
   size?: number
@@ -101,7 +134,7 @@ export interface DotGridLoaderProps
  * fallback under `prefers-reduced-motion`.
  */
 export function DotGridLoader({
-  shape = "sine_3x3",
+  shape = "sweep_3x3",
   size = 12,
   intervalMs,
   label = "Loading",

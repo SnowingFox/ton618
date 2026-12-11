@@ -40,8 +40,8 @@ export function DevboxesSettings(): React.JSX.Element {
           </p>
         </div>
 
-        <Button size="sm" variant="outline" onClick={() => nav.push("/devboxes")}>
-          <span>Manage Devboxes</span>
+        <Button size="sm" variant="outline" onClick={() => nav.push("/machines")}>
+          <span>Manage Machines</span>
           <ArrowRight className="size-3.5" />
         </Button>
       </div>

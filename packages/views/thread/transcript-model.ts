@@ -624,6 +624,11 @@ export interface TurnSegment {
   blocks: ChatBlock[];
   workBlocks: ChatBlock[];
   finalTextBlock: TextBlock | null;
+  /**
+   * Earlier messages with images, shown in order between the work group and the final
+   * answer once the segment has ended, so screenshots never hide in a collapsed group.
+   */
+  liftedTextBlocks: TextBlock[];
   pureTextBlocks: TextBlock[];
   endDiffBlocks: DiffBlock[];
   errorBlocks: ErrorBlock[];
@@ -634,6 +639,52 @@ export interface TurnSegment {
   startedAtMs?: number;
   endedAtMs?: number;
   durationMs?: number;
+}
+
+/** A text block this long, or one with an image, reads as a report rather than narration. */
+const REPORT_TEXT_MIN_CHARS = 280;
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]+\)/;
+
+function isReportText(block: TextBlock): boolean {
+  const text = block.content.trim();
+  return text.length >= REPORT_TEXT_MIN_CHARS || MARKDOWN_IMAGE_RE.test(text);
+}
+
+/** Indexes of text blocks with a markdown image, other than the final answer (pure). */
+export function findImageTextIndexes(
+  content: readonly ChatBlock[],
+  finalIdx: number,
+): number[] {
+  const out: number[] = [];
+  content.forEach((block, i) => {
+    if (i !== finalIdx && block.kind === "text" && MARKDOWN_IMAGE_RE.test(block.content)) {
+      out.push(i);
+    }
+  });
+  return out;
+}
+
+/**
+ * Index of the text block shown outside the work group as the segment's answer (pure).
+ * A trailing text block always wins. Otherwise the last report-like text block (long, or
+ * with an image) wins even when tool calls follow it, e.g. a turn that summarized, then
+ * restarted a server, then was cancelled. Short narration ("Running the tests.") followed
+ * by more work stays in the group. Returns -1 when there's no answer to lift out.
+ */
+export function findFinalTextIndex(
+  content: readonly ChatBlock[],
+  /** Still producing output: only a trailing text block counts, so nothing jumps mid-turn. */
+  live = false,
+): number {
+  const lastIdx = content.length - 1;
+  const last = content[lastIdx];
+  if (last?.kind === "text" && last.content.trim()) return lastIdx;
+  if (live) return -1;
+  for (let i = lastIdx; i >= 0; i -= 1) {
+    const block = content[i];
+    if (block?.kind === "text" && isReportText(block)) return i;
+  }
+  return -1;
 }
 
 function finalizeTurnSegment(
@@ -684,6 +735,7 @@ function finalizeTurnSegment(
       blocks: rawBlocks,
       workBlocks: [],
       finalTextBlock: null,
+      liftedTextBlocks: [],
       pureTextBlocks: content.filter((b): b is TextBlock => b.kind === "text"),
       endDiffBlocks: diffs,
       errorBlocks: errors,
@@ -696,13 +748,24 @@ function finalizeTurnSegment(
     };
   }
 
-  const last = content[content.length - 1];
-  if (last && last.kind === "text") {
+  // A segment is live while blocks still stream or tools still run; ended segments
+  // (including cancelled turns) may lift an earlier report out of the work group.
+  const segmentLive = content.some(
+    (b) =>
+      ((b.kind === "text" || b.kind === "thinking") && b.streaming) ||
+      (b.kind === "tool_call" && b.status === "running"),
+  ) || endedAtMs === undefined;
+  const finalIdx = findFinalTextIndex(content, segmentLive);
+  const last = finalIdx >= 0 ? (content[finalIdx] as TextBlock) : undefined;
+  if (last) {
+    const liftedIdx = segmentLive ? [] : findImageTextIndexes(content, finalIdx);
+    const lifted = new Set(liftedIdx);
     return {
       id,
       blocks: rawBlocks,
-      workBlocks: content.slice(0, -1),
+      workBlocks: content.filter((_, i) => i !== finalIdx && !lifted.has(i)),
       finalTextBlock: last,
+      liftedTextBlocks: liftedIdx.map((i) => content[i] as TextBlock),
       pureTextBlocks: [],
       endDiffBlocks: diffs,
       errorBlocks: errors,
@@ -720,6 +783,7 @@ function finalizeTurnSegment(
     blocks: rawBlocks,
     workBlocks: content,
     finalTextBlock: null,
+    liftedTextBlocks: [],
     pureTextBlocks: [],
     endDiffBlocks: diffs,
     errorBlocks: errors,
@@ -878,6 +942,8 @@ export interface ThreadTaskEntry {
   nestedForeground?: boolean;
   /** Other ids this task is known by (native ids of de-duplicated twin blocks). */
   aliases?: string[];
+  /** When the task block last changed (any event, including streamed deltas). */
+  updatedAt?: string;
 }
 
 /** All background tasks in a thread (task blocks + synthesized legacy subagents), in order. */
@@ -938,6 +1004,7 @@ export function collectThreadTasks(
         parentBlockId: nestedIn.get(block.id),
         nestedForeground: nestedForeground.has(block.id) || undefined,
         aliases: aliasesByBlockId.get(block.id),
+        updatedAt: block.updatedAt,
       });
     } else if (
       block.kind === "tool_call" &&
@@ -1564,8 +1631,39 @@ export interface SubagentLiveLine {
 export const SUBAGENT_IDLE_AFTER_MS = 60_000;
 
 /**
- * The one live line under a running subagent: the harness's own activity when
- * it is specific, else the newest step ("Bash · grep -n …"), else "Working…".
+ * What a subagent is doing right now, read from its streamed steps: the running
+ * tool call ("Bash · grep -n …"), the thinking or text it is streaming, else
+ * "Thinking" (between steps, a finished command is not the current one).
+ * Undefined when it has no steps.
+ */
+export function describeSubagentCurrentStep(
+  steps: readonly Record<string, unknown>[],
+): string | undefined {
+  if (steps.length === 0) return undefined;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]!;
+    if (str(step.kind) === "tool_call" && str(step.status) === "running") {
+      return describeToolStep(
+        str(step.toolName) ?? "Tool",
+        step.input && typeof step.input === "object"
+          ? (step.input as Record<string, unknown>)
+          : {},
+      );
+    }
+  }
+  const newest = steps[steps.length - 1]!;
+  const kind = str(newest.kind) ?? "text";
+  if (kind === "thinking") return cleanThinkingTitle(str(newest.title)) || "Thinking";
+  if (kind === "text" && newest.streaming === true) return "Writing response";
+  return "Thinking";
+}
+
+/**
+ * The one live line under a running subagent. Its streamed steps win when it has
+ * any: the harness keeps its last tool line ("Bash: cat …") after that tool
+ * finished, so read on its own it would show a finished command as the current
+ * one until the next step. Without steps: the harness's activity when specific,
+ * else "Working…".
  */
 export function deriveSubagentLiveLine(
   task: BackgroundTask,
@@ -1576,40 +1674,87 @@ export function deriveSubagentLiveLine(
     ? (task.steps as unknown as Record<string, unknown>[])
     : [];
   const live = task.liveActivity?.trim();
-  let text: string | undefined = live && !isGenericLiveActivity(live) ? live : undefined;
+  const text =
+    describeSubagentCurrentStep(steps) ??
+    (live && !isGenericLiveActivity(live) ? live : undefined);
 
-  if (!text && steps.length > 0) {
-    const running = [...steps]
-      .reverse()
-      .find((step) => str(step.kind) === "tool_call" && str(step.status) === "running");
-    const newest = running ?? steps[steps.length - 1]!;
-    const kind = str(newest.kind) ?? "text";
-    if (kind === "tool_call") {
-      text = describeToolStep(
-        str(newest.toolName) ?? "Tool",
-        newest.input && typeof newest.input === "object"
-          ? (newest.input as Record<string, unknown>)
-          : {},
-      );
-    } else if (kind === "thinking") {
-      text = cleanThinkingTitle(str(newest.title)) || "Thinking";
-    } else if (kind === "text") {
-      text = "Writing response";
-    }
-  }
-
+  // A step still running or streaming is activity, however long it takes (a slow
+  // build is not "idle"); only a gap with nothing in flight counts
+  const inFlight = steps.some(
+    (step) =>
+      (str(step.kind) === "tool_call" && str(step.status) === "running") ||
+      step.streaming === true,
+  );
   let lastMs = lastEventMs;
   for (const step of steps) {
     const ms = stepTimeMs(step);
     if (ms !== undefined && (lastMs === undefined || ms > lastMs)) lastMs = ms;
   }
   if (lastMs === undefined) lastMs = parseTimeMs(task.startedAt);
-  const idleMs = lastMs !== undefined ? nowMs - lastMs : undefined;
+  const idleMs = !inFlight && lastMs !== undefined ? nowMs - lastMs : undefined;
 
   return {
     text: text || "Working…",
     idleMs: idleMs !== undefined && idleMs > SUBAGENT_IDLE_AFTER_MS ? idleMs : undefined,
   };
+}
+
+/** Every status a running subagent's pane header can show (sizes its fixed slot). */
+export const SUBAGENT_PANE_STATUS_LABELS = [
+  "Starting",
+  "Thinking",
+  "Exploring",
+  "Running",
+  "Editing",
+  "Writing",
+  "Waiting",
+  "Quiet",
+] as const;
+
+export type SubagentPaneStatusLabel = (typeof SUBAGENT_PANE_STATUS_LABELS)[number];
+
+/**
+ * Short status under a running subagent's pane title: what kind of step it is on
+ * ("Thinking", "Exploring", "Running", "Writing"), "Waiting", or "Quiet"
+ * when it has had no step running and no event for over a minute (`quietMs` says
+ * how long). The command itself shows once, as its own row in the step list, so
+ * the header never repeats it, and the label only changes at step boundaries.
+ */
+export function describeSubagentPaneStatus(
+  task: BackgroundTask,
+  status: string,
+  nowMs: number = Date.now(),
+  /** Newest event for this task (its block's `updatedAt`): streamed deltas carry no time. */
+  lastEventMs?: number,
+): { label: SubagentPaneStatusLabel; quietMs?: number } {
+  if (status === "waiting") return { label: "Waiting" };
+  const steps = Array.isArray(task.steps)
+    ? (task.steps as unknown as Record<string, unknown>[])
+    : [];
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i]!;
+    if (str(step.kind) !== "tool_call" || str(step.status) !== "running") continue;
+    const toolName = str(step.toolName) ?? "";
+    const category = (str(step.category) as ToolCategory | undefined) ?? inferToolCategory(toolName);
+    switch (category) {
+      case "read":
+      case "search":
+      case "web":
+        return { label: "Exploring" };
+      case "edit":
+        return { label: "Editing" };
+      default:
+        return { label: "Running" };
+    }
+  }
+  const newest = steps[steps.length - 1];
+  if (newest?.streaming === true) {
+    return { label: str(newest.kind) === "text" ? "Writing" : "Thinking" };
+  }
+  // Nothing in flight: quiet once the last event is over a minute old
+  const quietMs = deriveSubagentLiveLine(task, nowMs, lastEventMs).idleMs;
+  if (quietMs !== undefined) return { label: "Quiet", quietMs };
+  return { label: steps.length === 0 ? "Starting" : "Thinking" };
 }
 
 // ---------------------------------------------------------------------------

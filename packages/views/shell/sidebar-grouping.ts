@@ -96,9 +96,27 @@ const FALLBACK_DEFAULT_BRANCHES = ["main", "master"];
  * main/master), then the other branches by when their first thread was created, then name.
  * Threads inside a branch are ordered by most recent activity.
  */
+function normalizeDir(dir: string | null | undefined): string {
+  return (dir ?? "").trim().replace(/\/+$/, "");
+}
+
+/**
+ * True when the thread runs in a linked worktree. A worktreePath equal to the project's
+ * own checkout is the main checkout (older builds stored it that way), not a worktree.
+ */
+export function isLinkedWorktree(
+  thread: Pick<Thread, "worktreePath">,
+  projectCwd?: string | null,
+): boolean {
+  const wt = normalizeDir(thread.worktreePath);
+  if (!wt) return false;
+  return wt !== normalizeDir(projectCwd);
+}
+
 export function groupThreadsByBranch(
   threads: readonly Thread[],
   defaultBranch?: string | null,
+  projectCwd?: string | null,
 ): SidebarBranchGroup[] {
   const buckets = new Map<string, SidebarBranchGroup>();
   for (const thread of threads) {
@@ -117,7 +135,7 @@ export function groupThreadsByBranch(
       buckets.set(key, bucket);
     }
     bucket.threads.push(thread);
-    if (thread.worktreePath) bucket.inWorktree = true;
+    if (isLinkedWorktree(thread, projectCwd)) bucket.inWorktree = true;
     const created = parseActivityMs(thread.createdAt);
     if (created > 0 && created < bucket.firstCreatedMs) bucket.firstCreatedMs = created;
   }
@@ -239,7 +257,7 @@ export function groupSidebarThreads(
       // "No Project" is a flat list: its threads come from unrelated folders, so a
       // branch split there only adds noise.
       branches: bucket.project
-        ? groupThreadsByBranch(sortedThreads, bucket.project.defaultBranch)
+        ? groupThreadsByBranch(sortedThreads, bucket.project.defaultBranch, bucket.project.cwd)
         : [
             {
               key: "folder",
@@ -287,3 +305,31 @@ export function computeProjectMove(
   if (next < 0 || next >= ordered.length) return null;
   return next + 1;
 }
+
+/** Project and branch/worktree groups with no activity for this long start collapsed. */
+export const SIDEBAR_IDLE_COLLAPSE_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Whether a sidebar group starts collapsed (pure; unit-tested). A group the user toggled
+ * keeps their choice. Otherwise it collapses when nothing in it moved for
+ * `SIDEBAR_IDLE_COLLAPSE_MS`, unless it has a running or waiting thread, or holds the
+ * thread that is open right now. A group with no activity timestamps at all stays open.
+ */
+export function isSidebarGroupCollapsed(params: {
+  explicit: boolean | undefined;
+  latestActivityMs: number;
+  threads: readonly Pick<Thread, "id" | "status">[];
+  activeThreadId?: string | null;
+  now: number;
+}): boolean {
+  if (params.explicit !== undefined) return params.explicit;
+  if (params.latestActivityMs <= 0) return false;
+  if (params.activeThreadId && params.threads.some((t) => t.id === params.activeThreadId)) {
+    return false;
+  }
+  if (params.threads.some((t) => t.status === "running" || isNeedsYouStatus(t.status))) {
+    return false;
+  }
+  return params.now - params.latestActivityMs > SIDEBAR_IDLE_COLLAPSE_MS;
+}
+

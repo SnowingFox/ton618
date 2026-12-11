@@ -21,6 +21,7 @@ import {
   getSubagentDisplayName,
   isAsyncAgentLaunchCall,
   normalizeToolInput,
+  findFinalTextIndex,
   partitionTurnBlocks,
   resolveTaskBlocks,
   splitTurnIntoSegments,
@@ -31,6 +32,7 @@ import {
   computeSubagentStats,
   deriveSubagentLiveLine,
   describePeerToolCall,
+  describeSubagentPaneStatus,
   findTaskByRef,
   formatWaitingLabel,
   isGenericLiveActivity,
@@ -741,12 +743,103 @@ describe("deriveSubagentLiveLine", () => {
     expect(deriveSubagentLiveLine(task, now).text).toBe("Reading coordinator.go");
   });
 
+  test("a finished command is never the live line, even when the harness still reports it", () => {
+    // The harness keeps its last tool line after the tool result ("Bash: cat …")
+    const task = {
+      ...base,
+      liveActivity: "Bash: cat packages/ui/components/glass/work-group.tsx",
+      steps: [
+        { id: "s1", kind: "tool_call", toolName: "Bash", status: "completed", input: { command: "cat packages/ui/components/glass/work-group.tsx" }, completedAt: "2026-12-10T11:59:50.000Z" },
+      ],
+    } as unknown as BackgroundTask;
+    expect(deriveSubagentLiveLine(task, now).text).toBe("Thinking");
+  });
+
+  test("streamed thinking and text read as what the subagent is doing", () => {
+    const thinking = {
+      ...base,
+      steps: [{ id: "t1", kind: "thinking", title: "Checking the config", streaming: true }],
+    } as unknown as BackgroundTask;
+    expect(deriveSubagentLiveLine(thinking, now).text).toBe("Checking the config");
+    const writing = {
+      ...base,
+      steps: [{ id: "x1", kind: "text", content: "So far", streaming: true }],
+    } as unknown as BackgroundTask;
+    expect(deriveSubagentLiveLine(writing, now).text).toBe("Writing response");
+  });
+
+  test("a long-running command is not idle", () => {
+    const task = {
+      ...base,
+      steps: [
+        { id: "s1", kind: "tool_call", toolName: "Bash", status: "running", input: { command: "bun run build" }, startedAt: "2026-12-10T11:50:00.000Z" },
+      ],
+    } as unknown as BackgroundTask;
+    expect(deriveSubagentLiveLine(task, now)).toEqual({ text: "Bash · bun run build", idleMs: undefined });
+  });
+
   test("falls back to Working… and reports idleness after a minute", () => {
     const line = deriveSubagentLiveLine(base, now);
     expect(line.text).toBe("Working…");
     expect(line.idleMs).toBe(3_600_000);
     const fresh = deriveSubagentLiveLine(base, Date.parse(base.startedAt) + SUBAGENT_IDLE_AFTER_MS - 1);
     expect(fresh.idleMs).toBeUndefined();
+  });
+});
+
+describe("describeSubagentPaneStatus", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const recent = "2026-12-10T11:59:58.000Z";
+  const base = {
+    taskId: "a1",
+    kind: "subagent",
+    title: "x",
+    status: "running",
+    startedAt: "2026-12-10T11:58:00.000Z",
+  } as BackgroundTask;
+  const withSteps = (steps: Record<string, unknown>[]) =>
+    ({ ...base, steps }) as unknown as BackgroundTask;
+
+  test("names the kind of step, never the command (that is a row in the list)", () => {
+    const running = withSteps([
+      { id: "s1", kind: "tool_call", toolName: "Bash", status: "running", input: { command: "git show HEAD:config.go" }, startedAt: recent },
+    ]);
+    expect(describeSubagentPaneStatus(running, "running", now)).toEqual({ label: "Running" });
+    const reading = withSteps([
+      { id: "s1", kind: "tool_call", toolName: "Read", status: "running", input: { file_path: "/x/a.ts" }, startedAt: recent },
+    ]);
+    expect(describeSubagentPaneStatus(reading, "running", now).label).toBe("Exploring");
+  });
+
+  test("between steps it is thinking, not the last command", () => {
+    const settled = withSteps([
+      { id: "s1", kind: "tool_call", toolName: "Bash", status: "completed", input: { command: "ls" }, completedAt: recent },
+    ]);
+    expect(describeSubagentPaneStatus(settled, "running", now).label).toBe("Thinking");
+    expect(describeSubagentPaneStatus({ ...base, startedAt: recent }, "running", now).label).toBe("Starting");
+  });
+
+  test("streaming text reads as writing", () => {
+    const writing = withSteps([{ id: "x1", kind: "text", content: "Hi", streaming: true }]);
+    expect(describeSubagentPaneStatus(writing, "running", now).label).toBe("Writing");
+  });
+
+  test("quiet only after a minute with nothing running or streaming", () => {
+    const stale = "2026-12-10T11:56:50.000Z";
+    const idle = withSteps([
+      { id: "s1", kind: "tool_call", toolName: "Bash", status: "completed", input: {}, completedAt: stale },
+    ]);
+    expect(describeSubagentPaneStatus(idle, "running", now)).toEqual({ label: "Quiet", quietMs: 190_000 });
+    // A newer event on the block (a streamed delta) keeps it from reading as quiet
+    expect(describeSubagentPaneStatus(idle, "running", now, Date.parse(recent)).label).toBe("Thinking");
+    const longCommand = withSteps([
+      { id: "s1", kind: "tool_call", toolName: "Bash", status: "running", input: {}, startedAt: stale },
+    ]);
+    expect(describeSubagentPaneStatus(longCommand, "running", now).label).toBe("Running");
+  });
+
+  test("waiting wins", () => {
+    expect(describeSubagentPaneStatus(base, "waiting", now)).toEqual({ label: "Waiting" });
   });
 });
 
@@ -997,3 +1090,72 @@ describe("mergeQueuedSteers", () => {
     expect(merged.attachments?.map((a) => a.id)).toEqual(["a1", "a2"]);
   });
 });
+
+describe("findFinalTextIndex", () => {
+  const text = (id: string, content: string, extra: Partial<ChatBlock> = {}): ChatBlock =>
+    ({ kind: "text", id, turnId: "t1", seq: 1, content, ...extra }) as ChatBlock;
+  const report = `I've built the site.\n\n![Home](/tmp/site/home.png)\n\n${"Details. ".repeat(10)}`;
+
+  test("a trailing text block is the answer", () => {
+    expect(findFinalTextIndex([toolCall("a", "Bash", "shell"), text("x", "Done.")])).toBe(1);
+  });
+
+  test("an ended turn lifts its last report even when tool calls follow it", () => {
+    const blocks = [
+      toolCall("a", "Bash", "shell"),
+      text("report", report),
+      text("note", "Restarting the dev server."),
+      toolCall("b", "Bash", "shell"),
+    ];
+    expect(findFinalTextIndex(blocks)).toBe(1);
+  });
+
+  test("short narration followed by more work stays in the group", () => {
+    expect(
+      findFinalTextIndex([text("n", "Running the tests."), toolCall("a", "Bash", "shell")]),
+    ).toBe(-1);
+  });
+
+  test("a live turn only lifts a trailing text block, so nothing jumps mid-turn", () => {
+    const blocks = [text("report", report), toolCall("b", "Bash", "shell", { status: "running" })];
+    expect(findFinalTextIndex(blocks, true)).toBe(-1);
+  });
+
+  test("splitTurnIntoSegments moves the lifted report out of the work blocks", () => {
+    const blocks = [
+      toolCall("a", "Bash", "shell", { seq: 1 }),
+      text("report", report, { seq: 2 }),
+      toolCall("b", "Bash", "shell", { seq: 3 }),
+    ];
+    const segments = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:05:00.000Z"),
+    );
+    expect(segments[0]?.finalTextBlock?.id).toBe("report");
+    expect(segments[0]?.workBlocks.map((b) => b.id)).toEqual(["tool-a", "tool-b"]);
+  });
+
+  test("an ended segment shows every earlier message with an image, not just the answer", () => {
+    const shot = (id: string, seq: number): ChatBlock =>
+      text(id, "Here it is.\n\n![Shot](/tmp/shot.png)", { seq });
+    const blocks = [
+      toolCall("a", "Bash", "shell", { seq: 1 }),
+      shot("shot-1", 2),
+      toolCall("b", "Bash", "shell", { seq: 3 }),
+      text("answer", "All done.", { seq: 4 }),
+    ];
+    const ended = splitTurnIntoSegments(
+      partitionTurnBlocks(blocks),
+      Date.parse("2026-12-10T10:00:00.000Z"),
+      Date.parse("2026-12-10T10:05:00.000Z"),
+    );
+    expect(ended[0]?.finalTextBlock?.id).toBe("answer");
+    expect(ended[0]?.liftedTextBlocks.map((b) => b.id)).toEqual(["shot-1"]);
+    expect(ended[0]?.workBlocks.map((b) => b.id)).toEqual(["tool-a", "tool-b"]);
+
+    const live = splitTurnIntoSegments(partitionTurnBlocks(blocks), Date.parse("2026-12-10T10:00:00.000Z"));
+    expect(live[0]?.liftedTextBlocks).toEqual([]);
+  });
+});
+
