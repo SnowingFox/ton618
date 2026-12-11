@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import type { Issue, IssueDetail } from '@ton618/core/protocol';
+import type { Issue, IssueDetail, IssueEvent } from '@ton618/core/protocol';
 import { runCli } from '../cli/app';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 import {
+  describeIssueEvent,
   formatIssueDetailText,
+  formatIssueDue,
   formatIssueListText,
   parseGitHubPRUrl,
 } from './issues';
@@ -84,6 +86,69 @@ const DETAIL_1: IssueDetail = {
     },
   ],
 };
+
+const EVENTS_1: IssueEvent[] = [
+  {
+    id: 'ev-1',
+    issueId: ISSUE_1_ID,
+    kind: 'created',
+    actorKind: 'bot',
+    actorId: BOT_ID,
+    actorName: 'Scout',
+    createdAt: '2026-12-09T22:00:00Z',
+  },
+  {
+    id: 'ev-2',
+    issueId: ISSUE_1_ID,
+    kind: 'status_changed',
+    actorKind: 'bot',
+    actorId: BOT_ID,
+    actorName: 'Scout',
+    from: 'todo',
+    to: 'in_progress',
+    createdAt: '2026-12-09T22:05:00Z',
+  },
+  {
+    id: 'ev-3',
+    issueId: ISSUE_1_ID,
+    kind: 'assignee_changed',
+    actorKind: 'bot',
+    actorId: BOT_ID,
+    actorName: 'Scout',
+    to: THREAD_ID,
+    data: { threadCode: 'TH-7', threadTitle: 'Stack worker' },
+    createdAt: '2026-12-09T22:06:00Z',
+  },
+  {
+    id: 'ev-4',
+    issueId: ISSUE_1_ID,
+    kind: 'commented',
+    actorKind: 'thread',
+    actorId: THREAD_ID,
+    actorName: 'TH-7',
+    commentId: 'cmt-1',
+    createdAt: '2026-12-09T23:20:00Z',
+  },
+  {
+    id: 'ev-5',
+    issueId: ISSUE_1_ID,
+    kind: 'linked',
+    actorKind: 'thread',
+    actorId: THREAD_ID,
+    actorName: 'TH-7',
+    data: { prUrl: 'https://github.com/acme/ton618/pull/42', repo: 'acme/ton618', prNumber: 42 },
+    createdAt: '2026-12-09T23:30:00Z',
+  },
+  {
+    id: 'ev-6',
+    issueId: ISSUE_1_ID,
+    kind: 'due_changed',
+    actorKind: 'user',
+    actorName: 'Owner',
+    to: '2026-12-20T00:00:00Z',
+    createdAt: '2026-12-09T23:40:00Z',
+  },
+];
 
 const notFound = { status: 404, body: { error: 'not found' } };
 
@@ -506,5 +571,239 @@ describe('ton issues command', () => {
       await runCli(['node', 'ton', 'issues', 'import-github', '--project', PROJ_ID, '--numbers', '1,abc'], '/repo', runtime)
     ).toBe(1);
     expect(output.stderr).toContain('--numbers must be a comma-separated list');
+  });
+  test('`ton issues list` defaults to the current bot; --all, --captain and --project lift it', async () => {
+    const { runtime, output, requests } = createTestRuntime(
+      ({ path }) => {
+        if (path === '/api/projects') {
+          return {
+            body: [{ id: PROJ_ID, name: 'Ton618', slug: 'ton618', targetId: 'local-target', cwd: '/repo', createdAt: '', updatedAt: '' }],
+          };
+        }
+        if (path === '/api/issues') return { body: [ISSUE_1] };
+        return notFound;
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_CAPTAIN_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    const lastListQuery = () =>
+      new URLSearchParams(requests.filter((r) => r.path === '/api/issues').at(-1)?.query);
+
+    expect(await runCli(['node', 'ton', 'issues', 'list'], '/repo', runtime)).toBe(0);
+    expect(lastListQuery().get('captainId')).toBe(BOT_ID);
+    expect(stripAnsi(output.stdout)).toContain("this bot's issues; pass --all for every issue");
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'issues', 'list', '--all'], '/repo', runtime)).toBe(0);
+    expect(lastListQuery().has('captainId')).toBe(false);
+    expect(output.stdout).not.toContain('pass --all');
+
+    expect(await runCli(['node', 'ton', 'issues', 'list', '--project', 'ton618'], '/repo', runtime)).toBe(0);
+    expect(lastListQuery().has('captainId')).toBe(false);
+    expect(lastListQuery().get('projectId')).toBe(PROJ_ID);
+
+    const OTHER_BOT = '44444444-4444-4444-8444-444444444444';
+    expect(await runCli(['node', 'ton', 'issues', 'list', '--captain', OTHER_BOT], '/repo', runtime)).toBe(0);
+    expect(lastListQuery().get('captainId')).toBe(OTHER_BOT);
+  });
+
+  test('`ton issues list` in a bot that only exports $TON618_CAPTAIN_ID (= its thread) still defaults; crew threads do not', async () => {
+    const bot = createTestRuntime(
+      ({ path }) => (path === '/api/issues' ? { body: [] } : notFound),
+      { env: { TON618_CAPTAIN_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    expect(await runCli(['node', 'ton', 'issues', 'list'], '/repo', bot.runtime)).toBe(0);
+    expect(new URLSearchParams(bot.requests[0]?.query).get('captainId')).toBe(BOT_ID);
+
+    // A crew thread's $TON618_CAPTAIN_ID is its bot, not itself: no default scope.
+    const crew = createTestRuntime(
+      ({ path }) => (path === '/api/issues' ? { body: [] } : notFound),
+      { env: { TON618_CAPTAIN_ID: BOT_ID, TON618_THREAD_ID: THREAD_ID } }
+    );
+    expect(await runCli(['node', 'ton', 'issues', 'list'], '/repo', crew.runtime)).toBe(0);
+    expect(new URLSearchParams(crew.requests[0]?.query).has('captainId')).toBe(false);
+  });
+
+  test('`ton issues list --assignee me --mentions me` sends the calling thread; codes resolve', async () => {
+    const { runtime, requests } = createTestRuntime(
+      ({ path }) => {
+        if (path === '/api/issues') return { body: [ISSUE_1] };
+        if (path === '/api/threads') return { body: [{ id: THREAD_ID, code: 'TH-7', title: 'Stack worker' }] };
+        return notFound;
+      },
+      { env: { TON618_THREAD_ID: THREAD_ID, TON618_CAPTAIN_ID: BOT_ID } }
+    );
+    expect(
+      await runCli(['node', 'ton', 'issues', 'list', '--assignee', 'me', '--mentions', 'me'], '/repo', runtime)
+    ).toBe(0);
+    let q = new URLSearchParams(requests.find((r) => r.path === '/api/issues')?.query);
+    expect(q.get('assignee')).toBe(THREAD_ID);
+    expect(q.get('mentions')).toBe(THREAD_ID);
+    expect(q.has('captainId')).toBe(false);
+
+    // --assignee keeps a thread code for the server; --mentions resolves it to the thread id.
+    requests.length = 0;
+    expect(
+      await runCli(['node', 'ton', 'issues', 'list', '--assignee', 'th-7', '--mentions', 'TH-7'], '/repo', runtime)
+    ).toBe(0);
+    q = new URLSearchParams(requests.find((r) => r.path === '/api/issues')?.query);
+    expect(q.get('assignee')).toBe('TH-7');
+    expect(q.get('mentions')).toBe(THREAD_ID);
+  });
+
+  test('`ton issues create --assign me` inside a bot assigns the bot; --due and needs_you are sent', async () => {
+    const { runtime, output, requests } = createTestRuntime(
+      ({ method, path, body }) => {
+        if (method === 'POST' && path === '/api/issues') {
+          const input = body as Record<string, unknown>;
+          return {
+            status: 201,
+            body: { ...ISSUE_2, status: input.status, priority: input.priority ?? 'normal', dueAt: '2026-12-20T00:00:00Z' },
+          };
+        }
+        return notFound;
+      },
+      { env: { TON618_BOT_ID: BOT_ID, TON618_CAPTAIN_ID: BOT_ID, TON618_THREAD_ID: BOT_ID } }
+    );
+    expect(
+      await runCli(
+        ['node', 'ton', 'issues', 'create', '--title', 'Pick a region', '--assign', 'me', '--status', 'needs-you', '--priority', 'normal', '--due', '2026-12-20'],
+        '/repo',
+        runtime
+      )
+    ).toBe(0);
+    expect(requests[0]?.body).toEqual({
+      title: 'Pick a region',
+      captainId: BOT_ID,
+      status: 'needs_you',
+      priority: 'normal',
+      assignedThreadId: BOT_ID,
+      dueAt: '2026-12-20',
+    });
+    expect(output.stdout).toContain('status=needs_you');
+    expect(output.stdout).toContain('due=2026-12-20');
+
+    // RFC3339 passes through as typed; junk is rejected before any request.
+    expect(
+      await runCli(['node', 'ton', 'issues', 'create', '--title', 'X', '--due', '2026-12-20T17:00:00+08:00'], '/repo', runtime)
+    ).toBe(0);
+    expect((requests[1]?.body as Record<string, unknown>).dueAt).toBe('2026-12-20T17:00:00+08:00');
+    output.stderr = '';
+    expect(await runCli(['node', 'ton', 'issues', 'create', '--title', 'X', '--due', 'friday'], '/repo', runtime)).toBe(1);
+    expect(await runCli(['node', 'ton', 'issues', 'create', '--title', 'X', '--due', '2026-02-30'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('--due must be YYYY-MM-DD');
+    expect(requests).toHaveLength(2);
+  });
+
+  test('`ton issues update` sets and clears --due and accepts needs_you aliases and legacy priorities', async () => {
+    const { runtime, requests } = createTestRuntime(({ method, path, body }) => {
+      if (method === 'PATCH' && path === '/api/issues/TON-12') {
+        return { body: { ...ISSUE_1, ...(body as Partial<Issue>) } };
+      }
+      if (method === 'GET' && path === '/api/issues') return { body: [] };
+      return notFound;
+    });
+    expect(await runCli(['node', 'ton', 'issues', 'update', 'TON-12', '--due', '2026-12-31'], '/repo', runtime)).toBe(0);
+    expect(requests[0]?.body).toEqual({ dueAt: '2026-12-31' });
+
+    expect(await runCli(['node', 'ton', 'issues', 'update', 'TON-12', '--due', 'none'], '/repo', runtime)).toBe(0);
+    expect(requests[1]?.body).toEqual({ dueAt: null });
+
+    expect(
+      await runCli(['node', 'ton', 'issues', 'update', 'TON-12', '--status', 'needs_you', '--priority', 'medium'], '/repo', runtime)
+    ).toBe(0);
+    expect(requests[2]?.body).toEqual({ status: 'needs_you', priority: 'normal' });
+
+    expect(await runCli(['node', 'ton', 'issues', 'update', 'TON-12', '--status', 'blocked'], '/repo', runtime)).toBe(0);
+    expect(requests[3]?.body).toEqual({ status: 'needs_you' });
+
+    expect(await runCli(['node', 'ton', 'issues', 'list', '--status', 'needs-you'], '/repo', runtime)).toBe(0);
+    expect(new URLSearchParams(requests[4]?.query).get('status')).toBe('needs_you');
+  });
+
+  test('`ton issues events` prints a compact timeline and --json passes events through', async () => {
+    const { runtime, output, requests } = createTestRuntime(({ path, query }) => {
+      if (path === '/api/issues/TON-12/events') {
+        return { body: query.get('filter') === 'comments' ? EVENTS_1.filter((e) => e.kind === 'commented') : EVENTS_1 };
+      }
+      if (path === '/api/issues/TON-12') return { body: DETAIL_1 };
+      return notFound;
+    });
+
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'ton-12'], '/repo', runtime)).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('Events for TON-12 (6):');
+    expect(plain).toMatch(/2h ago\s+Scout\s+created the issue/);
+    expect(plain).toMatch(/Scout\s+changed status todo \u2192 in_progress/);
+    expect(plain).toMatch(/Scout\s+assigned TH-7/);
+    // The comment body comes from the issue detail when the event has no excerpt.
+    expect(plain).toMatch(/TH-7\s+commented: Assigned to crew thread TH-7\. Tracking PR #42\./);
+    expect(plain).toMatch(/TH-7\s+linked PR acme\/ton618#42/);
+    expect(plain).toMatch(/Owner\s+set due 2026-12-20/);
+    expect(requests.map((r) => r.path)).toEqual(['/api/issues/TON-12/events', '/api/issues/TON-12']);
+    expect(new URLSearchParams(requests[0]?.query).has('filter')).toBe(false);
+
+    output.stdout = '';
+    requests.length = 0;
+    expect(
+      await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--filter', 'comments', '--json'], '/repo', runtime)
+    ).toBe(0);
+    expect(new URLSearchParams(requests[0]?.query).get('filter')).toBe('comments');
+    expect(JSON.parse(output.stdout)).toEqual(EVENTS_1.filter((e) => e.kind === 'commented'));
+    expect(requests).toHaveLength(1);
+
+    output.stderr = '';
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--filter', 'bots'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('--filter must be one of all, comments, agents');
+  });
+
+  test('`ton issues show` prints due date, needs-you and the last five events', async () => {
+    const detail: IssueDetail = {
+      ...DETAIL_1,
+      issue: { ...ISSUE_1, status: 'needs_you', needsYou: true, dueAt: '2026-12-08T00:00:00Z' },
+      events: EVENTS_1,
+    };
+    const { runtime, output } = createTestRuntime(({ path }) =>
+      path === '/api/issues/TON-12' ? { body: detail } : notFound
+    );
+    expect(await runCli(['node', 'ton', 'issues', 'show', 'TON-12'], '/repo', runtime)).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('Status:    needs_you');
+    expect(plain).toContain('Needs you: yes');
+    expect(plain).toContain('Due:       2026-12-08 (2d overdue)');
+    expect(plain).toContain('Recent activity (last 5 of 6; `ton issues events TON-12` for all):');
+    expect(plain).not.toContain('created the issue');
+    expect(plain).toContain('changed status todo \u2192 in_progress');
+    expect(plain).toContain('set due 2026-12-20');
+
+    // Derived needs-you (its thread waits on the owner) says why.
+    const waiting = formatIssueDetailText(
+      { ...DETAIL_1, issue: { ...ISSUE_1, needsYou: true } },
+      false,
+      new Date('2026-12-10T00:00:00Z')
+    );
+    expect(waiting).toContain('Needs you: yes (its thread is waiting on the owner)');
+    expect(waiting).not.toContain('Recent activity');
+  });
+
+  test('list shows a DUE column only when an issue has a due date; event and due helpers', () => {
+    expect(formatIssueListText([ISSUE_1, ISSUE_2], false)).not.toContain('DUE');
+    const withDue = formatIssueListText([{ ...ISSUE_1, dueAt: '2026-12-20T00:00:00Z' }, ISSUE_2], false);
+    expect(withDue).toMatch(/CODE\s+STATUS\s+PRI\s+TITLE\s+SUBS\s+THREAD\s+PRS\s+DUE/);
+    expect(withDue).toMatch(/TON-12\s+.*#42\s+2026-12-20/);
+    expect(withDue).toMatch(/TON-13\s+.*-\s+-$/m);
+
+    const now = new Date('2026-12-10T12:00:00Z');
+    expect(formatIssueDue('2026-12-10', now)).toBe('2026-12-10 (today)');
+    expect(formatIssueDue('2026-12-20T00:00:00Z', now)).toBe('2026-12-20 (in 10d)');
+    expect(formatIssueDue('2026-12-20T00:00:00Z', now, 'done')).toBe('2026-12-20');
+
+    const base = { id: 'e', issueId: ISSUE_1_ID, actorKind: 'bot', createdAt: '2026-12-10T00:00:00Z' };
+    expect(describeIssueEvent({ ...base, kind: 'unlinked', data: { threadCode: 'TH-3' } })).toBe('unlinked thread TH-3');
+    expect(describeIssueEvent({ ...base, kind: 'commented', data: { excerpt: 'LGTM\nship it' } })).toBe('commented: LGTM ship it');
+    expect(describeIssueEvent({ ...base, kind: 'due_changed', from: '2026-12-20T00:00:00Z' })).toBe('cleared the due date');
+    expect(describeIssueEvent({ ...base, kind: 'priority_changed', from: 'normal', to: 'urgent' })).toBe(
+      'changed priority normal \u2192 urgent'
+    );
+    expect(describeIssueEvent({ ...base, kind: 'something_new' })).toBe('something new');
   });
 });
