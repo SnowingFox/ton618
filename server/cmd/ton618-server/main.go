@@ -372,6 +372,8 @@ func main() {
 		ModelGateway: modelGateway,
 		// W2:
 		Machines: machineController,
+		// W14:
+		GitHub: githubPlatform,
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →

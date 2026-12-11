@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
@@ -79,6 +80,10 @@ type Server struct {
 	authSvc      *auth.Service
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
+	// W14: platform GitHub App + GitHub sign-in; flow state lives in kv (or flowState).
+	github    *githubapp.Platform
+	kv        kv.Store
+	flowState *kv.Memory
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -119,6 +124,8 @@ type Dependencies struct {
 	// /api/api-keys.
 	KV           kv.Store
 	ModelGateway *gateway.ModelGateway
+	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
+	GitHub *githubapp.Platform
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
@@ -168,6 +175,11 @@ func NewServer(deps Dependencies) *Server {
 	s.authSvc, _ = deps.Auth.(*auth.Service)
 	s.rateLimiter = auth.NewRateLimiter(deps.KV)
 	s.modelGateway = deps.ModelGateway
+	// W14: GitHub App + sign-in sessions.
+	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
+	if s.authSvc != nil && deps.DB != nil {
+		s.authSvc.SetSessionStore(deps.DB)
+	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 	}
@@ -479,6 +491,8 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/grants/{id}", s.handleDeleteGrant)
 		// W6: Admin observability (/api/admin/*)
 		s.mountAdminRoutes(api)
+		// W14: GitHub App, GitHub sign-in, users
+		s.mountGitHubAppRoutes(api)
 		// W3: Environments & prebuilds
 		s.mountEnvironmentRoutes(api)
 		// W2: Cloud machines
