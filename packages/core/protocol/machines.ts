@@ -82,20 +82,58 @@ export interface MachineInstance {
   createdAt: string;
 }
 
+export interface MachineCheckpointRepoSummary {
+  path: string;
+  branch?: string;
+  head?: string;
+  unpushedCommits: number;
+  changedFiles: number;
+  untrackedFiles: number;
+}
+
+/** What a thread checkpoint carries (read-only checkpoint view). */
+export interface MachineCheckpointSummary {
+  repos?: MachineCheckpointRepoSummary[];
+  workspaceFiles?: number;
+  sessionBytes?: number;
+  skippedFiles?: number;
+}
+
+export type MachineCheckpointStatus =
+  | "pending"
+  | "committed"
+  | "failed"
+  | "superseded"
+  | "expired";
+
+/**
+ * A thread's portable checkpoint (L3): branch + unpushed commits, staged/unstaged/untracked
+ * changes, small workspace files and the agent session. One is current per thread; older ones
+ * are superseded, and a cloud thread's checkpoint expires 7 days after its last activity.
+ */
 export interface MachineCheckpoint {
   id: string;
   machineId: string;
+  threadId?: string;
   kind: "portable" | "native";
   generation: number;
   reason: string;
+  /** 1: blob manifest, 2: one tar.zst object. */
+  format?: number;
   manifestKey?: string;
+  objectKey?: string;
   nativeRef?: string;
   contentHash?: string;
+  baseCommit?: string;
+  envVersion?: number;
   sizeBytes: number;
   fileCount: number;
-  status: "pending" | "committed" | "failed";
+  summary?: MachineCheckpointSummary;
+  status: MachineCheckpointStatus;
   error?: string;
   expiresAt?: string;
+  supersededAt?: string;
+  expiredAt?: string;
   createdAt: string;
 }
 
@@ -104,6 +142,8 @@ export interface Machine {
   workspaceId: string;
   ownerUserId?: string;
   projectId?: string;
+  /** The one thread this sandbox runs (per-thread sandboxes). */
+  threadId?: string;
   environmentId?: string;
   targetId?: string;
   nodeId: string;
@@ -358,4 +398,6 @@ export type MachineStatusStage =
   | "booting"
   | "setup"
   | "ready"
-  | "failed";
+  | "failed"
+  /** The sandbox died mid-turn; it is being recovered and the turn will continue. */
+  | "recovering";

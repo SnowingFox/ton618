@@ -18,7 +18,7 @@ import (
 // The lifecycle controller (internal/machines/lifecycle) is the only writer. Checkpoint rows
 // live in repo_checkpoints.go.
 
-const machineCols = `id, workspace_id, owner_user_id, COALESCE(project_id, ''), environment_id, COALESCE(target_id, ''), name, provider,
+const machineCols = `id, workspace_id, owner_user_id, COALESCE(project_id, ''), thread_id, environment_id, COALESCE(target_id, ''), name, provider,
 	pool_node_id, size, image, state, state_reason, state_version, generation, desired_state, keep_awake_until,
 	last_active_at, awake_since, slept_at, hibernated_at, reclaimed_at, last_checkpoint_id, prebuild_id, error,
 	metadata, created_at, updated_at`
@@ -38,7 +38,7 @@ func scanMachine(row pgx.Row) (machines.Machine, error) {
 	var m machines.Machine
 	var provider, state, desired string
 	var rawMeta []byte
-	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.OwnerUserID, &m.ProjectID, &m.EnvironmentID, &m.TargetID, &m.Name, &provider,
+	if err := row.Scan(&m.ID, &m.WorkspaceID, &m.OwnerUserID, &m.ProjectID, &m.ThreadID, &m.EnvironmentID, &m.TargetID, &m.Name, &provider,
 		&m.PoolNodeID, &m.Size, &m.Image, &state, &m.StateReason, &m.StateVersion, &m.Generation, &desired, &m.KeepAwakeUntil,
 		&m.LastActiveAt, &m.AwakeSince, &m.SleptAt, &m.HibernatedAt, &m.ReclaimedAt, &m.LastCheckpointID, &m.PrebuildID, &m.Error,
 		&rawMeta, &m.CreatedAt, &m.UpdatedAt); err != nil {
@@ -144,12 +144,12 @@ func (d *DB) CreateMachine(ctx context.Context, m machines.Machine, tgt *protoco
 	out, err := scanMachine(tx.QueryRow(ctx, `
 		INSERT INTO machines (id, workspace_id, owner_user_id, project_id, environment_id, target_id, name, provider,
 			pool_node_id, size, image, state, state_reason, state_version, generation, desired_state, last_active_at,
-			metadata, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $18)
+			metadata, created_at, updated_at, thread_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $18, $19)
 		RETURNING `+machineCols,
 		m.ID, m.WorkspaceID, m.OwnerUserID, nullableString(m.ProjectID), m.EnvironmentID, nullableString(m.TargetID), m.Name,
 		string(m.Provider), m.PoolNodeID, m.Size, m.Image, string(m.State), m.StateReason, m.Generation, string(m.DesiredState),
-		m.LastActiveAt, metadataJSON(m.Metadata), now))
+		m.LastActiveAt, metadataJSON(m.Metadata), now, m.ThreadID))
 	if err != nil {
 		return machines.Machine{}, fmt.Errorf("create machine: %w", err)
 	}
@@ -171,6 +171,65 @@ func (d *DB) GetMachineByTarget(ctx context.Context, targetID string) (machines.
 		return machines.Machine{}, errMachineNotFound
 	}
 	return scanMachine(d.pool.QueryRow(ctx, `SELECT `+machineCols+` FROM machines WHERE target_id = $1 ORDER BY created_at DESC LIMIT 1`, targetID))
+}
+
+// GetMachineByThread returns the live (not deleted) sandbox of a thread.
+func (d *DB) GetMachineByThread(ctx context.Context, threadID string) (machines.Machine, error) {
+	if strings.TrimSpace(threadID) == "" {
+		return machines.Machine{}, errMachineNotFound
+	}
+	return scanMachine(d.pool.QueryRow(ctx, `SELECT `+machineCols+` FROM machines
+		WHERE thread_id = $1 AND deleted_at IS NULL AND state <> 'deleted'
+		ORDER BY created_at DESC LIMIT 1`, threadID))
+}
+
+// SetMachineThread binds a machine to its thread (one live sandbox per thread).
+func (d *DB) SetMachineThread(ctx context.Context, machineID, threadID string) error {
+	ct, err := d.pool.Exec(ctx, `UPDATE machines SET thread_id = $2, updated_at = NOW() WHERE id = $1`, machineID, threadID)
+	if err != nil {
+		return fmt.Errorf("set machine thread: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return errMachineNotFound
+	}
+	return nil
+}
+
+// SharedMachineThread is a thread still pointing at a cloud machine another thread owns
+// (left over from shared machines; see migration 022).
+type SharedMachineThread struct {
+	ThreadID    string
+	WorkspaceID string
+	ProjectID   string
+	OwnerUserID string
+	MachineID   string
+	Size        string
+	Provider    string
+}
+
+// ListThreadsOnForeignMachines lists threads whose target or machine_id belongs to a live machine
+// bound to a different thread.
+func (d *DB) ListThreadsOnForeignMachines(ctx context.Context) ([]SharedMachineThread, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT t.id, t.workspace_id, COALESCE(t.project_id, ''), COALESCE(t.created_by_user_id, ''), m.id, m.size, m.provider
+		FROM threads t
+		JOIN machines m ON (t.machine_id = m.id OR (m.target_id IS NOT NULL AND t.target_id = m.target_id))
+		WHERE m.deleted_at IS NULL AND m.state <> 'deleted' AND m.thread_id <> '' AND m.thread_id <> t.id
+			AND t.archived = FALSE
+		ORDER BY t.created_at, t.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list threads on foreign machines: %w", err)
+	}
+	defer rows.Close()
+	var out []SharedMachineThread
+	for rows.Next() {
+		var r SharedMachineThread
+		if err := rows.Scan(&r.ThreadID, &r.WorkspaceID, &r.ProjectID, &r.OwnerUserID, &r.MachineID, &r.Size, &r.Provider); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // ListMachines lists non-deleted machines in creation order. An empty workspaceID lists every

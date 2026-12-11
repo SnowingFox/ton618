@@ -81,7 +81,7 @@ func TestMachineDetailJSONMatchesProtocolTS(t *testing.T) {
 	inst := machines.Instance{ID: "i", MachineID: "m", Generation: 1, Provider: "docker", ProviderRef: "r", VolumeRef: "v", State: "running", StartedAt: &now, StoppedAt: &now, Error: "e", CreatedAt: now}
 	full := MachineDetail{
 		Machine: machines.Machine{
-			ID: "m", WorkspaceID: "w", OwnerUserID: "u", ProjectID: "p", EnvironmentID: "e", TargetID: "t", NodeID: "n", Name: "n",
+			ID: "m", WorkspaceID: "w", OwnerUserID: "u", ProjectID: "p", ThreadID: "th", EnvironmentID: "e", TargetID: "t", NodeID: "n", Name: "n",
 			Provider: "docker", PoolNodeID: "pool", Size: "small", Image: "img", State: "ready", StateReason: "r", StateVersion: 1,
 			Generation: 1, DesiredState: "ready", KeepAwakeUntil: &now, LastActiveAt: now, AwakeSince: &now, SleptAt: &now,
 			HibernatedAt: &now, ReclaimedAt: &now, LastCheckpointID: "c", PrebuildID: "pb", Error: "e",
@@ -97,7 +97,9 @@ func TestMachineDetailJSONMatchesProtocolTS(t *testing.T) {
 	lease := machines.Lease{ID: "l", MachineID: "m", Kind: "manual", Holder: "h", Generation: 1, ExpiresAt: now, MaxUntil: &maxUntil, ReleasedAt: &now, CreatedAt: now}
 	assertSameKeys(t, "MachineLease", goKeys(t, lease), tsKeys(t, "MachineLease"))
 	assertSameKeys(t, "MachineInstance", goKeys(t, inst), tsKeys(t, "MachineInstance"))
-	cp := machines.Checkpoint{ID: "c", MachineID: "m", Kind: "portable", Generation: 1, Reason: "r", ManifestKey: "k", NativeRef: "n", ContentHash: "h", SizeBytes: 1, FileCount: 1, Status: "committed", Error: "e", ExpiresAt: &now, CreatedAt: now}
+	cp := machines.Checkpoint{ID: "c", MachineID: "m", ThreadID: "th", Kind: "portable", Generation: 1, Reason: "r", Format: 2,
+		ManifestKey: "k", ObjectKey: "o", NativeRef: "n", ContentHash: "h", BaseCommit: "b", EnvVersion: 1, SizeBytes: 1, FileCount: 1,
+		Summary: &machines.CheckpointSummary{}, Status: "committed", Error: "e", ExpiresAt: &now, SupersededAt: &now, ExpiredAt: &now, CreatedAt: now}
 	assertSameKeys(t, "MachineCheckpoint", goKeys(t, cp), tsKeys(t, "MachineCheckpoint"))
 }
 

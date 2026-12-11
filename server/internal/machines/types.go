@@ -77,8 +77,8 @@ var Sizes = []Size{
 	{ID: "bigguy", Label: "Big Guy", VCPU: 16, MemoryGB: 128, DiskGB: 256, MachineMinutesPerMinute: 32, HourlyMicros: 3_200_000, MinPlan: "enterprise", DiskTier: "256"},
 }
 
-// DefaultSize is the size used when none is requested.
-const DefaultSize = "small"
+// DefaultSize is the size used when none is requested (Capy's default: Large, 4 vCPU / 16 GB).
+const DefaultSize = "large"
 
 // SizeByID returns the size definition for id.
 func SizeByID(id string) (Size, bool) {
@@ -96,6 +96,7 @@ type Machine struct {
 	WorkspaceID      string            `json:"workspaceId"`
 	OwnerUserID      string            `json:"ownerUserId,omitempty"`
 	ProjectID        string            `json:"projectId,omitempty"`
+	ThreadID         string            `json:"threadId,omitempty"` // the one thread this sandbox runs (per-thread sandboxes)
 	EnvironmentID    string            `json:"environmentId,omitempty"`
 	TargetID         string            `json:"targetId,omitempty"`
 	NodeID           string            `json:"nodeId"` // always NodeIDFor(ID)
@@ -187,30 +188,70 @@ const (
 	CheckpointNative   CheckpointKind = "native"
 )
 
-// Checkpoint is a recoverable snapshot of a machine's workspace (L2).
+// Checkpoint is a recoverable copy of a thread's work (L3): branch, unpushed commits, staged,
+// unstaged and untracked changes, small workspace files and the agent session. Portable
+// checkpoints are keyed by thread and outlive the thread's sandbox; one is current per thread.
 type Checkpoint struct {
-	ID          string         `json:"id"`
-	MachineID   string         `json:"machineId"`
-	Kind        CheckpointKind `json:"kind"`
-	Generation  int64          `json:"generation"`
-	Reason      string         `json:"reason"`
-	ManifestKey string         `json:"manifestKey,omitempty"`
-	NativeRef   string         `json:"nativeRef,omitempty"`
-	ContentHash string         `json:"contentHash,omitempty"`
-	SizeBytes   int64          `json:"sizeBytes"`
-	FileCount   int            `json:"fileCount"`
-	Status      string         `json:"status"`
-	Error       string         `json:"error,omitempty"`
-	ExpiresAt   *time.Time     `json:"expiresAt,omitempty"`
-	CreatedAt   time.Time      `json:"createdAt"`
+	ID           string             `json:"id"`
+	MachineID    string             `json:"machineId"`
+	ThreadID     string             `json:"threadId,omitempty"`
+	Kind         CheckpointKind     `json:"kind"`
+	Generation   int64              `json:"generation"`
+	Reason       string             `json:"reason"`
+	Format       int                `json:"format"`                // 1: blob manifest, 2: one tar.zst object
+	ManifestKey  string             `json:"manifestKey,omitempty"` // v1
+	ObjectKey    string             `json:"objectKey,omitempty"`   // v2
+	NativeRef    string             `json:"nativeRef,omitempty"`
+	ContentHash  string             `json:"contentHash,omitempty"`
+	BaseCommit   string             `json:"baseCommit,omitempty"` // upstream commit the bundle is relative to
+	EnvVersion   int                `json:"envVersion,omitempty"` // environment version the sandbox ran
+	SizeBytes    int64              `json:"sizeBytes"`
+	FileCount    int                `json:"fileCount"`
+	Summary      *CheckpointSummary `json:"summary,omitempty"`
+	Status       string             `json:"status"` // pending | committed | failed | superseded | expired
+	Error        string             `json:"error,omitempty"`
+	ExpiresAt    *time.Time         `json:"expiresAt,omitempty"`
+	SupersededAt *time.Time         `json:"supersededAt,omitempty"`
+	ExpiredAt    *time.Time         `json:"expiredAt,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
 }
+
+// CheckpointSummary is what a checkpoint carries, for the read-only checkpoint view.
+type CheckpointSummary struct {
+	Repos []CheckpointRepoSummary `json:"repos,omitempty"`
+	// WorkspaceFiles counts non-repository workspace files kept (scratch, notes).
+	WorkspaceFiles int `json:"workspaceFiles,omitempty"`
+	// SessionBytes is the size of the agent session directory kept.
+	SessionBytes int64 `json:"sessionBytes,omitempty"`
+	// SkippedFiles counts files left behind (over the per-file limit).
+	SkippedFiles int `json:"skippedFiles,omitempty"`
+}
+
+// CheckpointRepoSummary describes one checkout in a checkpoint.
+type CheckpointRepoSummary struct {
+	Path            string `json:"path"`
+	Branch          string `json:"branch,omitempty"`
+	Head            string `json:"head,omitempty"`
+	UnpushedCommits int    `json:"unpushedCommits"`
+	ChangedFiles    int    `json:"changedFiles"`
+	UntrackedFiles  int    `json:"untrackedFiles"`
+}
+
+// Checkpoint statuses.
+const (
+	CheckpointStatusPending    = "pending"
+	CheckpointStatusCommitted  = "committed"
+	CheckpointStatusFailed     = "failed"
+	CheckpointStatusSuperseded = "superseded"
+	CheckpointStatusExpired    = "expired"
+)
 
 // Policy holds lifecycle timers (configurable via TON618_MACHINE_* env vars).
 type Policy struct {
 	IdleSleepAfter    time.Duration // 2m: no active lease → checkpoint + sleep
 	WindDown          time.Duration // 2m: billed after every sleep
 	HibernateAfter    time.Duration // 24h asleep → destroy instance, keep volume
-	ReclaimAfter      time.Duration // 14d asleep → delete volume, keep portable checkpoint
+	ReclaimAfter      time.Duration // 7d asleep → delete the sandbox disk; the thread's checkpoint is kept
 	RunLeaseTTL       time.Duration // 90s; renewed every RunLeaseHeartbeat
 	RunLeaseHeartbeat time.Duration // 30s
 	RunLeaseMax       time.Duration // 6h
@@ -218,6 +259,19 @@ type Policy struct {
 	ReconcileInterval time.Duration // 30s
 	BootTimeout       time.Duration // 10m: instance up → daemon connected + boot hooks
 	WakeTimeout       time.Duration // how long a turn waits for EnsureReady
+
+	// CheckpointTTL expires a cloud thread's checkpoint this long after the thread was last
+	// active (7d); the conversation is kept and the next turn starts from the project snapshot.
+	CheckpointTTL time.Duration
+	// CheckpointDebounce delays the post-turn checkpoint so a burst of turns writes one (30s).
+	CheckpointDebounce time.Duration
+	// CrashLoopMax recoveries within CrashLoopWindow move a machine to error (crash_loop)
+	// instead of recovering it again (3 in 10m).
+	CrashLoopMax    int
+	CrashLoopWindow time.Duration
+	// DisconnectGrace is how long a machine whose daemon dropped while its instance still runs
+	// may reconnect on its own before it is recovered (15s). A dead instance recovers at once.
+	DisconnectGrace time.Duration
 }
 
 // DefaultPolicy returns the default machine lifecycle timers.
@@ -226,7 +280,7 @@ func DefaultPolicy() Policy {
 		IdleSleepAfter:    2 * time.Minute,
 		WindDown:          2 * time.Minute,
 		HibernateAfter:    24 * time.Hour,
-		ReclaimAfter:      14 * 24 * time.Hour,
+		ReclaimAfter:      7 * 24 * time.Hour,
 		RunLeaseTTL:       90 * time.Second,
 		RunLeaseHeartbeat: 30 * time.Second,
 		RunLeaseMax:       6 * time.Hour,
@@ -234,6 +288,12 @@ func DefaultPolicy() Policy {
 		ReconcileInterval: 30 * time.Second,
 		BootTimeout:       10 * time.Minute,
 		WakeTimeout:       10 * time.Minute,
+
+		CheckpointTTL:      7 * 24 * time.Hour,
+		CheckpointDebounce: 30 * time.Second,
+		CrashLoopMax:       3,
+		CrashLoopWindow:    10 * time.Minute,
+		DisconnectGrace:    15 * time.Second,
 	}
 }
 

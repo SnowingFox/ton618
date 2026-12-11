@@ -132,7 +132,7 @@ func (c *Controller) Detail(ctx context.Context, id string, full bool) (MachineD
 			insts = []machines.Instance{}
 		}
 		d.Instances = insts
-		cps, err := c.cps.List(ctx, id, 20)
+		cps, err := c.cps.List(ctx, machines.CheckpointKey(m), 20)
 		if err != nil || cps == nil {
 			cps = []machines.Checkpoint{}
 		}

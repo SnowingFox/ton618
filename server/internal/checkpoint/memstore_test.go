@@ -83,3 +83,35 @@ func (m *memStore) LatestCommittedCheckpoint(_ context.Context, machineID string
 	}
 	return machines.Checkpoint{}, db.ErrNotFound
 }
+
+func (m *memStore) sortedThread(threadID string) []machines.Checkpoint {
+	var out []machines.Checkpoint
+	for _, cp := range m.rows {
+		if cp.ThreadID == threadID {
+			out = append(out, cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return m.ord[out[i].ID] > m.ord[out[j].ID] })
+	return out
+}
+
+func (m *memStore) ListThreadCheckpoints(_ context.Context, threadID string, limit int) ([]machines.Checkpoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := m.sortedThread(threadID)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *memStore) LatestThreadCheckpoint(_ context.Context, threadID string) (machines.Checkpoint, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, cp := range m.sortedThread(threadID) {
+		if cp.Kind == machines.CheckpointPortable && cp.Status == db.CheckpointCommitted {
+			return cp, nil
+		}
+	}
+	return machines.Checkpoint{}, db.ErrNotFound
+}
