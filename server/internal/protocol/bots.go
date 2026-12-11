@@ -1,5 +1,7 @@
 package protocol
 
+import "strings"
+
 // BotSoul is a bot's SOUL.md: who it is, how it talks and what it must never do.
 type BotSoul struct {
 	BotID string `json:"botId"`
@@ -34,7 +36,10 @@ type BotMemory struct {
 
 // BotConfig stores per-bot defaults for spawning crew threads and PR workflows.
 type BotConfig struct {
-	CrewTargetID       string            `json:"crewTargetId,omitempty"`
+	CrewTargetID string `json:"crewTargetId,omitempty"`
+	// CrewRunOn "cloud": every crew thread runs on its own new cloud sandbox.
+	CrewRunOn string `json:"crewRunOn,omitempty"`
+	// CrewMachineID is legacy (shared crew machines): any value now means CrewRunOn "cloud".
 	CrewMachineID      string            `json:"crewMachineId,omitempty"`
 	CrewHarness        HarnessID         `json:"crewHarness,omitempty"`
 	CrewModelKey       string            `json:"crewModelKey,omitempty"`
@@ -45,6 +50,14 @@ type BotConfig struct {
 	PRDefaultDraft     *bool             `json:"prDefaultDraft,omitempty"`
 	AutoWakeOnCrewDone *bool             `json:"autoWakeOnCrewDone,omitempty"`
 	EnvVars            map[string]string `json:"envVars,omitempty"`
+}
+
+// CrewOnCloud reports whether the bot's crew threads run on cloud sandboxes (one each).
+func (c *BotConfig) CrewOnCloud() bool {
+	if c == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(c.CrewRunOn), "cloud") || strings.TrimSpace(c.CrewMachineID) != ""
 }
 
 // BotFileCategory classifies a workspace file in a bot's home folder.

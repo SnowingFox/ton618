@@ -180,11 +180,19 @@ export interface MachineDetail extends Machine {
   checkpoints?: MachineCheckpoint[];
   /** Seconds until idle sleep when idle; null when a lease holds it awake. */
   sleepsInSeconds?: number | null;
-  /** When sleeping: when it will hibernate / be reclaimed (reclaimed after 14 days asleep). */
+  /** When sleeping: when it will hibernate / when its disk is deleted (7 days asleep). */
   hibernatesAt?: string;
   reclaimsAt?: string;
   threadIds?: string[];
   latestMetrics?: MachineMetricSample;
+  /** Title of the thread this sandbox runs (per-thread sandboxes). */
+  threadTitle?: string;
+  /** When that thread was last active. */
+  threadLastActivityAt?: string;
+  /** The thread's current checkpoint (committed, not expired), if any. */
+  checkpoint?: MachineCheckpoint;
+  /** When the thread's checkpoint expires (7 days after the thread's last activity). */
+  checkpointExpiresAt?: string;
 }
 
 export interface MachineMetricSample {
@@ -200,16 +208,6 @@ export interface MachineMetricSample {
   oomKills: number;
   netRxBytes: number;
   netTxBytes: number;
-}
-
-export interface CreateMachineInput {
-  name?: string;
-  projectId?: string;
-  environmentId?: string;
-  size?: string;
-  provider?: MachineProviderId;
-  /** Start immediately (default true). */
-  start?: boolean;
 }
 
 export interface MachineProviderInfo {
@@ -240,8 +238,8 @@ export interface MachinePolicy {
   reclaimAfterSeconds: number;
   manualKeepAwakeSeconds: number;
   runLeaseMaxSeconds: number;
-  /** A cloud thread's checkpoint expires this long after its last activity. */
-  checkpointTtlSeconds?: number;
+  /** A cloud thread's checkpoint is kept this long after the thread's last activity. */
+  checkpointTtlSeconds: number;
 }
 
 /** GET /api/machines/config */

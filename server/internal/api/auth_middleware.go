@@ -12,7 +12,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
-	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
@@ -238,18 +237,6 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 		}
 		return th.TargetID
 	}
-	sc.Machine = func() string {
-		th, ok := load()
-		if !ok || th.TargetID == "" {
-			return ""
-		}
-		m, err := s.db.GetMachineByTarget(ctx, th.TargetID)
-		if err != nil || m.TargetID != th.TargetID || m.WorkspaceID != th.WorkspaceID ||
-			m.State == machines.StateDeleted || m.State == machines.StateDeleting {
-			return ""
-		}
-		return m.ID
-	}
 	sc.Controls = func(threadID string) bool {
 		if _, ok := load(); !ok {
 			return false
@@ -312,14 +299,12 @@ func hasSegmentPrefix(p, prefix string) bool {
 }
 
 // TurnScope is what a turn token may touch: the token's own thread, that thread's target and
-// cloud machine, and the threads it controls. Target, Machine and Controls are resolved lazily
-// (they read the database) and only for routes that need them.
+// the threads it controls. Target and Controls are resolved lazily (they read the database) and
+// only for routes that need them.
 type TurnScope struct {
 	ThreadID string
 	// Target is the token thread's execution target ("" when unknown).
 	Target func() string
-	// Machine is the cloud machine whose target is Target ("" when none).
-	Machine func() string
 	// Controls reports whether threadID is the token's thread or one of its crew (a thread whose
 	// captainId is the token's thread).
 	Controls func(threadID string) bool
@@ -330,13 +315,6 @@ func (sc TurnScope) target() string {
 		return ""
 	}
 	return sc.Target()
-}
-
-func (sc TurnScope) machine() string {
-	if sc.Machine == nil {
-		return ""
-	}
-	return sc.Machine()
 }
 
 func (sc TurnScope) controls(threadID string) bool {
@@ -376,10 +354,9 @@ var turnThreadActions = map[string]bool{
 //   - reads: the CLI's read endpoints (turnReadPaths), threads, projects, environments,
 //     prebuilds, machines;
 //   - POST /threads (the handler pins the new thread to the token thread's target and mode,
-//     see turnThreadCreate), and turns/steer/cancel/btw/worktree/task control on its own
-//     thread and its crew;
-//   - the routes of its own target (worktrees, branches, git, files);
-//   - POST /machines/{id}/keep-awake on its own machine only.
+//     or gives a cloud crew thread its own sandbox, see turnThreadCreate), and
+//     turns/steer/cancel/btw/worktree/task control on its own thread and its crew;
+//   - the routes of its own target (worktrees, branches, git, files).
 //
 // Everything else is refused: approval, plan and question decisions on any thread, PATCH and
 // DELETE of threads, captain crew changes, API keys, billing and grant writes, devices,
@@ -433,9 +410,6 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		return method == http.MethodPost || method == http.MethodDelete
 	case seg[0] == "connectors" && len(seg) == 4 && seg[1] == "conversations" && seg[3] == "reply":
 		return method == http.MethodPost
-	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
-		own := sc.machine()
-		return own != "" && seg[1] == own
 	}
 	return false
 }

@@ -109,6 +109,9 @@ describe('help for the machines round groups', () => {
     }
     output.stdout = '';
     expect(await runCli(ton('machines', '-h'), '/repo', runtime)).toBe(0);
-    expect(plain(output.stdout)).toContain('machines keep-awake <id> [--hours 1-4]');
+    const help = plain(output.stdout);
+    expect(help).toContain('machines wake <id> [--wait]');
+    expect(help).not.toContain('keep-awake');
+    expect(help).not.toContain('machines create');
   });
 });

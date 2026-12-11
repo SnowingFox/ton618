@@ -26,7 +26,6 @@ import {
   useBootstrap,
   useComposerStore,
   useCreateThread,
-  useMachines,
   useMachinesConfig,
   useModels,
   useProjects,
@@ -34,7 +33,6 @@ import {
   useTargetGit,
   useTargets,
   type ExecutionTarget,
-  type MachineView,
   type ModelCatalogEntry,
   type Project,
 } from "@ton618/core";
@@ -79,16 +77,10 @@ import {
 } from "../composer/composer-logic";
 import { useNavigation } from "../navigation";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
-import {
-  availableProviders,
-  isMachineAwake,
-  resolveDisplayStatus,
-  resolveSizeOptions,
-} from "../machines/machine-model";
-import { MachineStatusDot, MachineStatusLabel } from "../machines/machine-status";
-import { NewMachineDialog } from "../machines/new-machine-dialog";
+import { availableProviders, resolveSizeOptions } from "../machines/machine-model";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { TopBar } from "../shell/topbar";
+import { isMachineTarget } from "../devboxes/devbox-utils";
 
 const CLOUD_AUTO_TARGET_ID = "__cloud_auto__";
 
@@ -130,7 +122,6 @@ export function HomePage(): React.JSX.Element {
   const bootstrapQuery = useBootstrap();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();
-  const machinesQuery = useMachines();
   const machinesConfigQuery = useMachinesConfig();
   const modelsQuery = useModels();
   const createThread = useCreateThread();
@@ -174,10 +165,7 @@ export function HomePage(): React.JSX.Element {
   const [createWorktree, setCreateWorktree] = React.useState(false);
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
-  const [newMachineOpen, setNewMachineOpen] = React.useState(false);
   const [targetMenuOpen, setTargetMenuOpen] = React.useState(false);
-  // A machine picked before its execution target exists (just created) is tracked by id.
-  const [machineChoice, setMachineChoice] = React.useState<string | null>(null);
   const [cloudSizeChoice, setCloudSizeChoice] = React.useState<string | null>(
     null,
   );
@@ -203,10 +191,9 @@ export function HomePage(): React.JSX.Element {
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const allTargets = targetsQuery.data ?? [];
-  // Cloud machines are listed from /machines (with their lifecycle); devboxes are Local + SSH only.
-  const targets = allTargets.filter((t) => !t.machineId && t.kind !== "docker");
+  // Cloud threads each get their own sandbox; the other runtimes are Local + SSH devboxes.
+  const targets = allTargets.filter((t) => !isMachineTarget(t) && t.kind !== "docker");
   const defaultLocalTarget = targets.find((t) => t.isDefault) ?? targets[0];
-  const machines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
   const models = modelsQuery.data ?? [];
 
   const machinesConfig = machinesConfigQuery.data;
@@ -251,50 +238,25 @@ export function HomePage(): React.JSX.Element {
     (o) => o.size.id === selectedCloudSize,
   );
 
-  const selectedMachine = React.useMemo<MachineView | undefined>(() => {
-    if (machineChoice) {
-      const chosen = machines.find((m) => m.id === machineChoice);
-      if (chosen) return chosen;
-    }
-    if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
-      return undefined;
-    }
-    const target = allTargets.find((t) => t.id === selectedTargetId);
-    return target?.machineId
-      ? machines.find((m) => m.id === target.machineId)
-      : machines.find((m) => m.targetId === selectedTargetId);
-  }, [allTargets, machineChoice, machines, selectedTargetId]);
-
   const explicitLocalTarget = React.useMemo(() => {
-    if (selectedMachine) return undefined;
     if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
       return undefined;
     }
     return targets.find((t) => t.id === selectedTargetId);
-  }, [selectedMachine, selectedTargetId, targets]);
+  }, [selectedTargetId, targets]);
 
-  // Default straight to Cloud auto-provision when cloud machines are enabled and no
-  // local/SSH target or specific machine was explicitly chosen.
-  const isCloudAuto =
-    machinesEnabled && !selectedMachine && !explicitLocalTarget;
-
-  const machineTarget = selectedMachine?.targetId
-    ? allTargets.find((t) => t.id === selectedMachine.targetId)
-    : undefined;
-  // Git on a sleeping machine would wake nothing and just fail: only ask while it is awake.
-  const machineAwake = selectedMachine
-    ? isMachineAwake(resolveDisplayStatus(selectedMachine))
-    : false;
+  // Default to Cloud (the thread gets its own new sandbox) when cloud machines are enabled
+  // and no local/SSH target was explicitly chosen.
+  const isCloudAuto = machinesEnabled && !explicitLocalTarget;
 
   const selectedProject = React.useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId],
   );
 
-  // Auto-resolve target: cloud-auto -> undefined, machine -> machineTarget, explicit local -> project's target -> default local
+  // Auto-resolve target: cloud -> undefined (its own sandbox), explicit local -> project's target -> default local
   const activeTarget = React.useMemo(() => {
     if (isCloudAuto) return undefined;
-    if (selectedMachine) return machineTarget;
     if (explicitLocalTarget) return explicitLocalTarget;
     if (selectedProject) {
       const projTarget = targets.find((t) => t.id === selectedProject.targetId);
@@ -303,8 +265,6 @@ export function HomePage(): React.JSX.Element {
     return defaultLocalTarget;
   }, [
     isCloudAuto,
-    selectedMachine,
-    machineTarget,
     explicitLocalTarget,
     selectedProject,
     targets,
@@ -322,10 +282,7 @@ export function HomePage(): React.JSX.Element {
       activeTarget?.defaultCwd ||
       "";
   const gitQuery = useTargetGit(activeTarget?.id, effectiveCwd, {
-    enabled:
-      !isCloudAuto &&
-      Boolean(activeTarget?.id && effectiveCwd) &&
-      (!selectedMachine || machineAwake),
+    enabled: !isCloudAuto && Boolean(activeTarget?.id && effectiveCwd),
   });
 
   // Plain folders (no git) get no branch and no worktree option at all.
@@ -340,7 +297,7 @@ export function HomePage(): React.JSX.Element {
       selectedProject?.defaultBranch ||
       "main";
 
-  const runsOnCloudSelected = isCloudAuto || Boolean(selectedMachine);
+  const runsOnCloudSelected = isCloudAuto;
   const billingAccount = fundingGate.account;
   const showCloudCreditsHint = Boolean(
     runsOnCloudSelected &&
@@ -357,7 +314,7 @@ export function HomePage(): React.JSX.Element {
       return;
     }
     setSelectedProjectId(project.id);
-    if (!selectedMachine && !isCloudAuto) {
+    if (!isCloudAuto) {
       setSelectedTargetId(project.targetId);
     }
     setSelectedBranch(project.defaultBranch ?? null);
@@ -374,19 +331,12 @@ export function HomePage(): React.JSX.Element {
   };
 
   const selectCloudAuto = (sizeId?: string) => {
-    setMachineChoice(null);
     setSelectedTargetId(CLOUD_AUTO_TARGET_ID);
     if (sizeId) setCloudSizeChoice(sizeId);
   };
 
   const selectTarget = (target: ExecutionTarget) => {
-    setMachineChoice(null);
     setSelectedTargetId(target.id);
-  };
-
-  const selectMachine = (machine: Pick<MachineView, "id" | "targetId">) => {
-    setMachineChoice(machine.id);
-    setSelectedTargetId(machine.targetId ?? null);
   };
 
   const submitThread = React.useCallback(
@@ -395,7 +345,7 @@ export function HomePage(): React.JSX.Element {
       meta?: ComposerSubmitMeta,
       opts?: { skipFundingCheck?: boolean },
     ) => {
-      if (!isCloudAuto && !activeTarget && !selectedMachine) {
+      if (!isCloudAuto && !activeTarget) {
         toast.error("No machine available. Add one on the Machines page first.");
         return;
       }
@@ -419,7 +369,7 @@ export function HomePage(): React.JSX.Element {
         setModel(resolvedModel.key, resolvedModel.routeId);
       }
 
-      const runsOnCloud = isCloudAuto || Boolean(selectedMachine);
+      const runsOnCloud = isCloudAuto;
       const usesOfficialModel =
         resolvedModel?.routeKind === "official" || routeId === "official";
 
@@ -469,9 +419,8 @@ export function HomePage(): React.JSX.Element {
           projectId: selectedProject?.id,
           runOn: isCloudAuto ? "cloud" : "target",
           machineSize: isCloudAuto ? selectedCloudSize : undefined,
+          // Cloud: the thread gets its own sandbox, which wakes when the first turn starts.
           targetId: isCloudAuto ? undefined : activeTarget?.id,
-          // A sleeping machine is fine: it wakes when the first turn starts.
-          machineId: isCloudAuto ? undefined : selectedMachine?.id,
           visibility: threadVisibility,
           cwd: isCloudAuto ? undefined : effectiveCwd || undefined,
           branch: isCloudAuto
@@ -523,7 +472,6 @@ export function HomePage(): React.JSX.Element {
       routeId,
       selectedCloudSize,
       selectedCloudSizeOption?.disabled,
-      selectedMachine,
       selectedProject?.defaultBranch,
       selectedProject?.id,
       setModel,
@@ -631,7 +579,7 @@ export function HomePage(): React.JSX.Element {
                   />
                 }
               >
-                {machinesConfigQuery.isLoading && !explicitLocalTarget && !selectedMachine ? (
+                {machinesConfigQuery.isLoading && !explicitLocalTarget ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <Skeleton className="h-3.5 w-14" />
@@ -647,12 +595,6 @@ export function HomePage(): React.JSX.Element {
                         ? ` · ${selectedCloudSizeOption.size.label}`
                         : ""}
                     </span>
-                  </>
-                ) : selectedMachine ? (
-                  <>
-                    <Cloud className="size-3.5 shrink-0 text-foreground/80" />
-                    <span className="truncate">{selectedMachine.name}</span>
-                    <MachineStatusDot machine={selectedMachine} />
                   </>
                 ) : activeTarget ? (
                   <>
@@ -690,7 +632,7 @@ export function HomePage(): React.JSX.Element {
                 </DropdownMenuLabel>
 
                 {machinesEnabled &&
-                  (cloudSizeOptions.length > 0 || machines.length > 0 ? (
+                  (cloudSizeOptions.length > 0 ? (
                     <DropdownMenuSub>
                       <DropdownMenuSubTrigger
                         onClick={() => {
@@ -703,17 +645,13 @@ export function HomePage(): React.JSX.Element {
                         <span className="flex-1 truncate font-medium text-foreground">
                           Cloud
                         </span>
-                        {selectedMachine ? (
-                          <span className="max-w-[84px] truncate text-[11.5px] text-muted-foreground-2">
-                            {selectedMachine.name}
-                          </span>
-                        ) : isCloudAuto && selectedCloudSizeOption ? (
+                        {isCloudAuto && selectedCloudSizeOption ? (
                           <span className="text-[11.5px] text-muted-foreground-2 tabular-nums">
                             {selectedCloudSizeOption.size.vcpu}c/
                             {selectedCloudSizeOption.size.memoryGb}G
                           </span>
                         ) : null}
-                        {(isCloudAuto || Boolean(selectedMachine)) && (
+                        {isCloudAuto && (
                           <Check className="size-3.5 shrink-0 text-foreground" />
                         )}
                       </DropdownMenuSubTrigger>
@@ -769,46 +707,6 @@ export function HomePage(): React.JSX.Element {
                           </>
                         )}
 
-                        {machines.length > 0 && (
-                          <>
-                            {cloudSizeOptions.length > 0 && (
-                              <DropdownMenuSeparator className="my-1" />
-                            )}
-                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground-2">
-                              Existing cloud machines
-                            </DropdownMenuLabel>
-                            {machines.map((machine) => (
-                              <DropdownMenuItem
-                                key={machine.id}
-                                onClick={() => selectMachine(machine)}
-                                className="flex items-start gap-2 rounded-lg px-2 py-1.5"
-                              >
-                                <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                                <div className="flex min-w-0 flex-1 flex-col">
-                                  <span className="truncate text-[12.5px] font-medium text-foreground">
-                                    {machine.name}
-                                  </span>
-                                  <MachineStatusLabel
-                                    machine={machine}
-                                    className="text-[11px] text-muted-foreground-2"
-                                  />
-                                </div>
-                                {selectedMachine?.id === machine.id && (
-                                  <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" />
-                                )}
-                              </DropdownMenuItem>
-                            ))}
-                          </>
-                        )}
-
-                        <DropdownMenuSeparator className="my-1" />
-                        <DropdownMenuItem
-                          onClick={() => setNewMachineOpen(true)}
-                          className="h-8 gap-2 rounded-lg px-2 text-[12.5px]"
-                        >
-                          <Plus className="size-3.5 text-muted-foreground-1" />
-                          <span>New cloud machine…</span>
-                        </DropdownMenuItem>
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
                   ) : (
@@ -832,7 +730,7 @@ export function HomePage(): React.JSX.Element {
                     <span className="flex-1 truncate text-foreground">
                       Other devices
                     </span>
-                    {!isCloudAuto && !selectedMachine && activeTarget && (
+                    {!isCloudAuto && activeTarget && (
                       <Check className="size-3.5 shrink-0 text-foreground" />
                     )}
                     <span className="text-[12px] text-muted-foreground-2 tabular-nums">
@@ -850,10 +748,7 @@ export function HomePage(): React.JSX.Element {
                       </div>
                     ) : (
                       targets.map((target) => {
-                        const isSelected =
-                          !isCloudAuto &&
-                          !selectedMachine &&
-                          activeTarget?.id === target.id;
+                        const isSelected = !isCloudAuto && activeTarget?.id === target.id;
                         const subtitle =
                           target.kind === "ssh"
                             ? target.ssh?.hostAlias || target.ssh?.host || "SSH devbox"
@@ -1158,12 +1053,6 @@ export function HomePage(): React.JSX.Element {
         </div>
       </div>
 
-      <NewMachineDialog
-        open={newMachineOpen}
-        onOpenChange={setNewMachineOpen}
-        defaultProjectId={selectedProject?.id}
-        onCreated={selectMachine}
-      />
 
       <AddProjectDialog
         open={addProjectOpen}
