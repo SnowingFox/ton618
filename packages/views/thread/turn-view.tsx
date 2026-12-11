@@ -6,7 +6,9 @@ import {
   Copy,
   FileCode2,
   History,
+  ImagePlus,
   Pencil,
+  X,
 } from "lucide-react";
 import {
   useComposerStore,
@@ -40,6 +42,10 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { machineFailureCopy } from "../machines/machine-model";
+import {
+  extractClipboardFiles,
+  processAttachmentFiles,
+} from "../composer/attachments";
 import {
   getSkillNamesFromAttachments,
   tokenizeComposerText,
@@ -437,7 +443,10 @@ export const TurnView = React.memo(function TurnView({
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState(false);
   const [editDraft, setEditDraft] = React.useState(userMessageText);
+  const [editAttachments, setEditAttachments] = React.useState<TurnAttachment[]>([]);
+  const originalAttachmentIdsRef = React.useRef<Set<string>>(new Set());
   const editTextareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const editFileInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (!editingUser) {
@@ -454,6 +463,9 @@ export const TurnView = React.memo(function TurnView({
   }, [editingUser, editDraft]);
 
   const startEditingUser = () => {
+    const existing = turn.attachments ?? [];
+    originalAttachmentIdsRef.current = new Set(existing.map((a) => a.id));
+    setEditAttachments(existing);
     setEditDraft(userMessageText);
     setEditingUser(true);
     window.requestAnimationFrame(() => {
@@ -468,17 +480,63 @@ export const TurnView = React.memo(function TurnView({
   const cancelEditingUser = () => {
     setEditingUser(false);
     setEditDraft(userMessageText);
+    setEditAttachments([]);
+  };
+
+  const addEditFiles = async (files: readonly File[]) => {
+    if (files.length === 0) return;
+    const uploadCount = editAttachments.filter((a) => a.kind !== "skill").length;
+    const { attachments: added, errors } = await processAttachmentFiles(files, uploadCount);
+    for (const msg of errors) toast.error(msg);
+    if (added.length > 0) {
+      setEditAttachments((prev) => [...prev, ...added]);
+    }
+  };
+
+  const handleEditPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = extractClipboardFiles(event.clipboardData);
+    if (files.length === 0) return;
+    const hasText = Boolean(event.clipboardData?.getData("text/plain"));
+    if (!hasText) event.preventDefault();
+    void addEditFiles(files);
+  };
+
+  const handleEditFilePick = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    if (files.length > 0) void addEditFiles(files);
+    editTextareaRef.current?.focus();
   };
 
   const submitEditedUser = () => {
     const trimmed = editDraft.trim();
-    if (!trimmed || editTurn.isPending) return;
+    const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
+    if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
+    // Reuse already-stored images/files by ID without re-uploading their base64 payload;
+    // only newly pasted/picked attachments carry `dataUrl`.
+    const wireAttachments: TurnAttachment[] = editAttachments.map((att) => {
+      if (
+        originalAttachmentIdsRef.current.has(att.id) &&
+        (att.kind === "image" || att.kind === "file")
+      ) {
+        return {
+          id: att.id,
+          kind: att.kind,
+          name: att.name,
+          mimeType: att.mimeType,
+          size: att.size,
+          path: att.path,
+        };
+      }
+      return att;
+    });
     editTurn.mutate(
       {
         threadId,
         turnId: turn.id,
         input: {
           message: trimmed,
+          attachments: wireAttachments,
           harness: harness || turn.harness,
           modelKey: modelKey || turn.modelKey,
           routeId: routeId || turn.routeId,
@@ -491,6 +549,7 @@ export const TurnView = React.memo(function TurnView({
       {
         onSuccess: () => {
           setEditingUser(false);
+          setEditAttachments([]);
         },
         onError: (err) => toast.error(err.message),
       },
@@ -638,11 +697,78 @@ export const TurnView = React.memo(function TurnView({
               data-slot="user-message-editor"
               className="flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border border-border-2 bg-card px-3.5 py-2.5 shadow-card"
             >
+              <input
+                ref={editFileInputRef}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/gif,image/webp,*/*"
+                tabIndex={-1}
+                aria-hidden="true"
+                onChange={handleEditFilePick}
+                className="hidden"
+              />
+              {editAttachments.some((a) => a.kind !== "skill") && (
+                <div
+                  data-slot="edit-message-attachments"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {editAttachments
+                    .filter((a) => a.kind === "image" && a.dataUrl)
+                    .map((image) => (
+                      <div
+                        key={image.id}
+                        className="group/eimg relative size-14 shrink-0 overflow-hidden rounded-md border-[0.5px] border-border-1 bg-background/40"
+                      >
+                        <img
+                          src={image.dataUrl}
+                          alt={image.name}
+                          className="block size-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Remove ${image.name}`}
+                          onClick={() =>
+                            setEditAttachments((prev) =>
+                              prev.filter((item) => item.id !== image.id),
+                            )
+                          }
+                          className="absolute top-0.5 right-0.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-full bg-background/85 text-foreground shadow-xs opacity-0 transition-opacity group-hover/eimg:opacity-100 focus-visible:opacity-100"
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      </div>
+                    ))}
+                  {editAttachments
+                    .filter((a) => !(a.kind === "image" && a.dataUrl) && a.kind !== "skill")
+                    .map((att) => (
+                      <span
+                        key={att.id}
+                        className="inline-flex h-6 items-center gap-1 rounded-full border border-border-1 bg-secondary/70 pr-1 pl-2 font-mono text-[11px] text-muted-foreground-1"
+                      >
+                        <FileCode2 className="size-3 shrink-0" />
+                        <span className="max-w-[160px] truncate">{att.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${att.name}`}
+                          onClick={() =>
+                            setEditAttachments((prev) =>
+                              prev.filter((item) => item.id !== att.id),
+                            )
+                          }
+                          className="inline-flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 hover:bg-secondary hover:text-foreground"
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                </div>
+              )}
               <textarea
                 ref={editTextareaRef}
                 rows={1}
                 value={editDraft}
                 onChange={(e) => setEditDraft(e.target.value)}
+                onPaste={handleEditPaste}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
                     e.preventDefault();
@@ -654,24 +780,39 @@ export const TurnView = React.memo(function TurnView({
                 }}
                 className="max-h-[260px] w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-foreground outline-none"
               />
-              <div className="flex items-center justify-end gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
                 <button
                   type="button"
-                  onClick={cancelEditingUser}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                  onClick={() => editFileInputRef.current?.click()}
+                  title="Attach image or file"
+                  aria-label="Attach image or file"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
-                  <span>Cancel</span>
-                  <span className="text-[10.5px] text-muted-foreground-3">Esc</span>
+                  <ImagePlus className="size-3.5" />
                 </button>
-                <button
-                  type="button"
-                  disabled={!editDraft.trim() || editTurn.isPending}
-                  onClick={submitEditedUser}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
-                >
-                  <span>{editTurn.isPending ? "Saving…" : "Save & Send"}</span>
-                  <span className="text-[10.5px] opacity-80">⌘⏎</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={cancelEditingUser}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[12px] font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+                  >
+                    <span>Cancel</span>
+                    <span className="text-[10.5px] text-muted-foreground-3">Esc</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      (!editDraft.trim() &&
+                        editAttachments.every((a) => a.kind === "skill")) ||
+                      editTurn.isPending
+                    }
+                    onClick={submitEditedUser}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/90 disabled:opacity-45 focus-visible:ring-1 focus-visible:ring-ring/40"
+                  >
+                    <span>{editTurn.isPending ? "Saving…" : "Save & Send"}</span>
+                    <span className="text-[10.5px] opacity-80">⌘⏎</span>
+                  </button>
+                </div>
               </div>
             </div>
           ) : (

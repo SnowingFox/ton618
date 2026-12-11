@@ -174,10 +174,17 @@ func (t *claudeActiveTurn) handleResult(
 		}
 		t.outcomeUsage = usage
 	}
-	if isError && hasActiveTasks && t.mainInterrupted.Swap(false) {
-		// Stopping the main turn while background subagents run emits an interrupted
-		// intermediate result: keep the process, stdin, and subagents alive.
-		isError = false
+	if isError && t.mainInterrupted.Swap(false) {
+		if hasActiveTasks {
+			// Stopping the main turn while background subagents run emits an interrupted
+			// intermediate result: keep the process, stdin, and subagents alive.
+			isError = false
+		} else {
+			// User interrupted the turn and no background tasks remain: finish as a clean
+			// cancellation rather than surfacing Claude's internal error_during_execution.
+			t.cancelled.Store(true)
+			isError = false
+		}
 	} else if !isError {
 		t.mainInterrupted.Store(false)
 		t.errCode = ""

@@ -106,9 +106,10 @@ type PeerProxy interface {
 
 // StartTurnInput holds user-supplied parameters for launching a turn on an existing thread.
 type StartTurnInput struct {
-	Message        string
-	Attachments    []protocol.TurnAttachment
-	Harness        protocol.HarnessID
+	Message             string
+	Attachments         []protocol.TurnAttachment
+	AttachmentsProvided bool
+	Harness             protocol.HarnessID
 	ModelKey       string
 	RouteID        string
 	Effort         protocol.EffortLevel
@@ -2146,6 +2147,57 @@ func (c *Coordinator) buildHistorySummary(ctx context.Context, threadID string) 
 	return sb.String()
 }
 
+// resolveEditAttachments hydrates attachment stubs (existing images/files kept from
+// targetTurn without re-uploading their base64 payload) or preserves all prior attachments
+// when the caller omitted the attachments field.
+func resolveEditAttachments(
+	prior []protocol.TurnAttachment,
+	incoming []protocol.TurnAttachment,
+	provided bool,
+) []protocol.TurnAttachment {
+	if !provided {
+		if len(prior) == 0 {
+			return nil
+		}
+		return append([]protocol.TurnAttachment(nil), prior...)
+	}
+	if len(incoming) == 0 {
+		return nil
+	}
+	priorByID := make(map[string]protocol.TurnAttachment, len(prior))
+	for _, p := range prior {
+		if id := strings.TrimSpace(p.ID); id != "" {
+			priorByID[id] = p
+		}
+	}
+	resolved := make([]protocol.TurnAttachment, 0, len(incoming))
+	for _, att := range incoming {
+		if strings.TrimSpace(att.DataURL) == "" && strings.TrimSpace(att.ID) != "" {
+			if prev, ok := priorByID[strings.TrimSpace(att.ID)]; ok {
+				if att.Kind == "" {
+					att.Kind = prev.Kind
+				}
+				if att.Name == "" {
+					att.Name = prev.Name
+				}
+				if att.MimeType == "" {
+					att.MimeType = prev.MimeType
+				}
+				if att.Path == "" {
+					att.Path = prev.Path
+				}
+				if att.Size == nil && prev.Size != nil {
+					sz := *prev.Size
+					att.Size = &sz
+				}
+				att.DataURL = prev.DataURL
+			}
+		}
+		resolved = append(resolved, att)
+	}
+	return resolved
+}
+
 // EditTurn rewinds a thread back to turnID (cancelling any active turn first),
 // deletes turns/blocks/events from that turn's index onward, resets the session
 // when editing the first turn (or notifies the resumed session for later turns),
@@ -2156,10 +2208,6 @@ func (c *Coordinator) EditTurn(
 	newMessage string,
 	input StartTurnInput,
 ) (protocol.TurnRecord, error) {
-	if strings.TrimSpace(newMessage) == "" && len(input.Attachments) == 0 {
-		return protocol.TurnRecord{}, errors.New("message is required")
-	}
-
 	// 1. Validate the target turn and thread ownership before cancelling any active turn.
 	targetTurn, err := c.store.GetTurn(ctx, turnID)
 	if err != nil {
@@ -2168,6 +2216,15 @@ func (c *Coordinator) EditTurn(
 	if targetTurn.ThreadID != threadID {
 		return protocol.TurnRecord{}, ErrTurnNotFound
 	}
+
+	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)
+	if strings.TrimSpace(newMessage) == "" && len(resolvedAttachments) == 0 {
+		return protocol.TurnRecord{}, errors.New("message or attachments is required")
+	}
+	if err := harness.ValidateAttachments(resolvedAttachments); err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	input.Attachments = resolvedAttachments
 
 	// 2. Cancel any currently running turn and wait for it to settle cleanly.
 	if c.IsTurnActive(threadID) {
