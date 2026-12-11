@@ -58,10 +58,11 @@ type Store interface {
 }
 
 // NodeHub is the part of node.NodeHub the controller needs: is the machine's daemon connected,
-// and drop it when its generation is retired.
+// drop it when its generation is retired, and hear about daemons that drop on their own.
 type NodeHub interface {
 	GetNode(id string) (node.NodeRuntime, bool)
 	Disconnect(id string)
+	AddDisconnectListener(fn func(nodeID string))
 }
 
 // TokenIssuer mints and revokes daemon node tokens (auth.Service).
@@ -172,6 +173,12 @@ type Controller struct {
 	keepAliveAt  map[string]time.Time // machine id → last provider KeepAlive
 	metered      map[string]time.Time // machine id → end of the last metered window
 
+	// Crash recovery (recovery.go).
+	recoveries         map[string][]time.Time // machine id → automatic recoveries in the crash-loop window
+	crashResetBy       map[string]string      // machine id → turn that last reset its crash-loop counter
+	handlingDisconnect map[string]bool        // machine id → a disconnect is being handled
+	recoverBackoff     []time.Duration
+
 	runCtx  context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -187,6 +194,8 @@ func NewController(d Deps) *Controller {
 		poll: 250 * time.Millisecond, meterEvery: time.Minute, reconnectGrace: reconnectGrace,
 		flights: map[string]*flight{}, disconnected: map[string]time.Time{}, sleepFailed: map[string]time.Time{},
 		retried: map[string]int64{}, keepAliveAt: map[string]time.Time{}, metered: map[string]time.Time{},
+		recoveries: map[string][]time.Time{}, crashResetBy: map[string]string{}, handlingDisconnect: map[string]bool{},
+		recoverBackoff: defaultRecoverBackoff,
 	}
 	if c.reg == nil {
 		c.reg = machines.NewRegistry()
@@ -218,6 +227,9 @@ func NewController(d Deps) *Controller {
 	if c.policy.IdleSleepAfter <= 0 {
 		c.policy = machines.PolicyFromConfig(d.Config.Machines)
 	}
+	if c.policy.DisconnectGrace > 0 {
+		c.reconnectGrace = c.policy.DisconnectGrace
+	}
 	if c.log == nil {
 		c.log = log.Default()
 	}
@@ -229,7 +241,7 @@ func NewController(d Deps) *Controller {
 }
 
 // Start runs the reconciler (now and every Policy.ReconcileInterval) and the minute metering
-// tick until Stop.
+// tick until Stop, and recovers machines whose daemon drops (recovery.go).
 func (c *Controller) Start(ctx context.Context) {
 	c.mu.Lock()
 	if c.started {
@@ -238,6 +250,7 @@ func (c *Controller) Start(ctx context.Context) {
 	}
 	c.started = true
 	c.mu.Unlock()
+	c.watchDisconnects()
 	c.loop(c.policy.ReconcileInterval, true, c.reconcile)
 	c.loop(c.meterEvery, false, c.meterTick)
 }
@@ -285,6 +298,9 @@ type flight struct {
 	done   chan struct{}
 	err    error
 	cancel context.CancelFunc
+	// graceSpent: the daemon already had its reconnect grace before this recovery started, so
+	// a still-running instance is restarted without waiting again.
+	graceSpent bool
 
 	mu   sync.Mutex
 	subs map[int]machines.ProgressFunc
@@ -376,6 +392,13 @@ func (c *Controller) startFlight(parent context.Context, id, kind string, op fun
 		f.err = op(ctx, f)
 	}()
 	return f, true
+}
+
+// currentFlight returns the operation in flight on the machine in this process, if any.
+func (c *Controller) currentFlight(id string) *flight {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.flights[id]
 }
 
 // busy reports whether an operation on the machine is in flight in this process.
@@ -554,6 +577,7 @@ type noNodes struct{}
 
 func (noNodes) GetNode(string) (node.NodeRuntime, bool) { return nil, false }
 func (noNodes) Disconnect(string)                       {}
+func (noNodes) AddDisconnectListener(func(string))      {}
 
 type noTokens struct{}
 

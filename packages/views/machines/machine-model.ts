@@ -430,6 +430,11 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
     body: "The connection to the machine dropped before the turn finished. Check it on the Machines page, then send a message to try again.",
     link: { label: "Open machines", to: "/machines" },
   },
+  machine_crash_loop: {
+    title: "Sandbox keeps crashing",
+    body: "The sandbox crashed several times in a few minutes, most likely because it ran out of memory, so it was stopped. Retry to start it again, or pick a larger size if it keeps happening.",
+    link: { label: "Open machines", to: "/machines" },
+  },
   machine_asleep: {
     title: "Machine is asleep",
     body: "This cloud machine is asleep. Wake it on the Machines page or send a message to wake it automatically.",

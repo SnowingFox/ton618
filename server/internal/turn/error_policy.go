@@ -25,6 +25,10 @@ const (
 	// failures so the UI always renders a friendly machine notice instead of a raw error box.
 	ErrorCodeMachineError = "machine_error"
 
+	// ErrorCodeMachineCrashLoop means the turn's sandbox kept crashing and the crash-loop
+	// breaker stopped it (machines.ErrCrashLoop); a new message tries again.
+	ErrorCodeMachineCrashLoop = "machine_crash_loop"
+
 	// ManagedGatewayErrorMessage is the calm user-facing copy emitted when Ton618's managed
 	// gateway fails with an internal auth, relay, upstream, or connection error.
 	ManagedGatewayErrorMessage = "Couldn't connect to the AI gateway. Please try again."
@@ -381,7 +385,9 @@ func isMachineRuntimeFailure(code, msg string) bool {
 		strings.Contains(low, "no such container") ||
 		strings.Contains(low, "container is not running") ||
 		strings.Contains(low, "build execution target") ||
-		strings.Contains(low, "machine node")
+		strings.Contains(low, "machine node") ||
+		// The machine's daemon WebSocket dropped under a running harness (node.RemoteDaemonNode).
+		strings.Contains(low, "daemon disconnected")
 }
 
 func classifyMachineRuntimeCode(msg string) string {

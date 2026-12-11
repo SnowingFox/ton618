@@ -163,6 +163,7 @@ func (c *Controller) Wake(ctx context.Context, id string) (MachineDetail, error)
 	if m.State == machines.StateDeleted || m.State == machines.StateDeleting {
 		return MachineDetail{}, machines.ErrDeleted
 	}
+	c.resetCrashLoop(id, "") // a manual wake clears the crash-loop breaker
 	if !(m.State == machines.StateReady && c.connected(m)) {
 		if !m.State.Awake() {
 			if err := c.admit(ctx, m); err != nil {
@@ -495,7 +496,11 @@ func (c *Controller) restartInstance(ctx context.Context, f *flight, m machines.
 	c.event(telemetry.EventMachineWaking, m, "", map[string]any{"from": string(from), "generation": m.Generation, "mode": "restart"})
 	if st.State == machines.InstanceRunning {
 		// The container runs but its daemon is gone: give it a moment, then restart it.
-		if c.waitNode(ctx, m, c.reconnectGrace) == nil {
+		grace := c.reconnectGrace
+		if f.graceSpent {
+			grace = c.poll
+		}
+		if c.waitNode(ctx, m, grace) == nil {
 			return c.bootInstance(ctx, f, m, prov, cur, plan, false, nil)
 		}
 		if err := prov.Stop(ctx, cur); err != nil {
@@ -548,6 +553,12 @@ func (c *Controller) recreateInstance(ctx context.Context, f *flight, m machines
 		_, _ = c.store.UpdateInstance(ctx, cur)
 	}
 	keep := from != machines.StateReclaimed && hasInst && volume != "" && (caps.PersistentDisk || caps.NativeSnapshot)
+	if keep && caps.PersistentDisk && c.volumeLost(ctx, prov, m, cur, volume) {
+		// The disk is gone (removed, or lost with its host): start over from the project
+		// snapshot (boot plan) plus the thread's latest checkpoint, like a reclaimed machine,
+		// instead of booting an empty volume under the old name.
+		keep, volume = false, ""
+	}
 
 	// Retire the old generation: its token and daemon, then its instance (volume kept).
 	if err := c.tokens.RevokeNodeTokens(ctx, nodeID); err != nil {
@@ -711,6 +722,12 @@ func (c *Controller) daemonEnv(m machines.Machine, plan machines.BootPlan, gen i
 
 // fail moves a machine to error after a failed operation (awake time stops being billed).
 func (c *Controller) fail(ctx context.Context, id string, cause error) {
+	c.failWith(ctx, id, cause, "failed", "")
+}
+
+// failWith is fail with the StateReason to record and the machine.error code (derived from an
+// admission refusal when empty).
+func (c *Controller) failWith(ctx context.Context, id string, cause error, reason, code string) {
 	if errors.Is(cause, context.Canceled) || errors.Is(cause, machines.ErrDeleted) {
 		return
 	}
@@ -721,13 +738,12 @@ func (c *Controller) fail(ctx context.Context, id string, cause error) {
 	now := c.now()
 	c.closeAwake(ctx, m, now)
 	c.stopRunning(ctx, m)
-	code := ""
 	var ae *admissionError
-	if errors.As(cause, &ae) {
+	if code == "" && errors.As(cause, &ae) {
 		code = ae.code
 	}
 	if _, err := c.move(ctx, m, func(x *machines.Machine) {
-		x.State, x.Error, x.StateReason, x.AwakeSince = machines.StateError, cause.Error(), "failed", nil
+		x.State, x.Error, x.StateReason, x.AwakeSince = machines.StateError, cause.Error(), reason, nil
 	}); err != nil {
 		c.log.Printf("machines: mark %s error: %v", id, err)
 	}
@@ -1044,6 +1060,8 @@ func (c *Controller) deleteOp(ctx context.Context, id string) error {
 	delete(c.sleepFailed, id)
 	delete(c.keepAliveAt, id)
 	delete(c.metered, id)
+	delete(c.recoveries, id)
+	delete(c.crashResetBy, id)
 	c.mu.Unlock()
 	c.broadcast(protocol.WorkspaceEvent{Type: "machine.deleted", MachineID: id, TS: c.now().UTC().Format(time.RFC3339Nano)})
 	c.event(evMachineDeleted, m, "", nil)
