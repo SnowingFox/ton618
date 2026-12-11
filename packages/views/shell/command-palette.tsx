@@ -211,7 +211,7 @@ export function CommandPalette(): React.JSX.Element {
                       runAndClose(() => nav.push(`/bots/${c.id}`))
                     }
                   >
-                    <CaptainAvatar avatar={c.captainAvatar} name={c.title} size={16} />
+                    <CaptainAvatar avatar={c.captainAvatar} name={c.title} seed={c.id} size={16} />
                     <span className="truncate">{c.title || "Bot"}</span>
                     {c.needsYou && (
                       <span className="ml-auto text-micro text-muted-foreground-1">

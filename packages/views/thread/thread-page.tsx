@@ -60,6 +60,7 @@ import {
   usePresence,
   toast,
 } from "@ton618/ui";
+import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { needsAttention } from "../captains/fleet-shared";
 import { getThreadStatusMeta } from "../common/format";
@@ -1930,13 +1931,41 @@ function ThreadPageContent({
                     : "hover:bg-secondary",
                 )}
               >
-                <span
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    statusMeta.dotClass,
-                    statusMeta.pulse && "animate-pulse",
-                  )}
-                />
+                {isBot ? (
+                  // Bot: 18px avatar with the status dot as a bottom-right badge. The
+                  // slot is fixed so loading → loaded never shifts the title.
+                  <span
+                    data-slot="bot-header-avatar"
+                    className="relative grid size-[18px] shrink-0 place-items-center"
+                  >
+                    {thread || !isLoading ? (
+                      <CaptainAvatar
+                        avatar={thread?.captainAvatar}
+                        name={thread?.title || "Bot"}
+                        seed={thread?.id ?? threadId}
+                        size={18}
+                      />
+                    ) : (
+                      <Skeleton className="size-[18px] rounded-[4px]" />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "absolute -right-[3px] -bottom-[3px] size-[7px] rounded-full ring-[1.5px] ring-panel",
+                        statusMeta.dotClass,
+                        statusMeta.pulse && "animate-pulse",
+                      )}
+                    />
+                  </span>
+                ) : (
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      statusMeta.dotClass,
+                      statusMeta.pulse && "animate-pulse",
+                    )}
+                  />
+                )}
                 {thread?.visibility === "private" && (
                   <Lock
                     aria-label="Private thread (only visible to you)"
