@@ -24,6 +24,15 @@ const (
 	InitialScannerBufferBytes = 64 * 1024
 	// DefaultStderrCapBytes caps captured stderr output per harness process.
 	DefaultStderrCapBytes = 64 * 1024
+	// DefaultClaudeAutoCompactWindow is the fallback auto-compact ceiling injected into Claude Code
+	// when the catalog has no context window; Claude CLI clamps it down for smaller models while
+	// preventing remote experiments (e.g. 400k window caps) from shrinking 1M models.
+	DefaultClaudeAutoCompactWindow = 1000000
+	// MinClaudeAutoCompactWindow is the minimum CLAUDE_CODE_AUTO_COMPACT_WINDOW accepted by Claude CLI.
+	MinClaudeAutoCompactWindow = 100000
+	// DefaultClaudeAutoCompactPct triggers autocompact at 95% of the effective window while keeping
+	// maxTokens aligned with the model's full context window.
+	DefaultClaudeAutoCompactPct = "95"
 )
 
 // RouteMeta carries resolved provider routing metadata for a turn (never mutated globally).
@@ -33,6 +42,7 @@ type RouteMeta struct {
 	APIKey          string            `json:"apiKey,omitempty"`
 	Provider        string            `json:"provider,omitempty"`
 	ProviderModelID string            `json:"providerModelId,omitempty"`
+	ContextWindow   int               `json:"contextWindow,omitempty"`
 	WireAPI         string            `json:"wireApi,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
 }
@@ -316,9 +326,22 @@ func EffectiveModelID(req TurnRequest) string {
 // BuildRouteEnv constructs a per-process environment map for the given harness and model route
 // without mutating global server environment variables.
 func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]string {
-	env := make(map[string]string, len(req.ExtraEnv)+6)
+	env := make(map[string]string, len(req.ExtraEnv)+8)
 	for k, v := range req.ExtraEnv {
 		env[k] = v
+	}
+
+	if harnessID == protocol.HarnessClaudeCode {
+		if strings.TrimSpace(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"]) == "" {
+			window := req.RouteMeta.ContextWindow
+			if window < MinClaudeAutoCompactWindow {
+				window = DefaultClaudeAutoCompactWindow
+			}
+			env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = strconv.Itoa(window)
+		}
+		if strings.TrimSpace(env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"]) == "" {
+			env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = DefaultClaudeAutoCompactPct
+		}
 	}
 
 	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK {

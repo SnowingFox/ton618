@@ -1865,7 +1865,9 @@ function ThreadPageContent(): React.JSX.Element {
               <div
                 className={cn(
                   "relative z-20 shrink-0 bg-panel sm:px-5 sm:pb-2.5",
-                  threadLayout.isPhone ? "px-0 pb-0" : "px-3 pb-2.5",
+                  threadLayout.isPhone
+                    ? "px-3 pb-[max(0.375rem,var(--safe-bottom))]"
+                    : "px-3 pb-2.5",
                 )}
               >
                 {/* Soft scroll fade directly above the dock — zero extra dead space */}
@@ -1878,10 +1880,7 @@ function ThreadPageContent(): React.JSX.Element {
                 {showPillStrip && (
                   <div
                     data-slot="bottom-dock-pills"
-                    className={cn(
-                      "pointer-events-none absolute inset-x-0 bottom-full z-20 pb-2 sm:px-5",
-                      threadLayout.isPhone ? "px-2.5" : "px-3",
-                    )}
+                    className="pointer-events-none absolute inset-x-0 bottom-full z-20 px-3 pb-2 sm:px-5"
                   >
                     <div
                       className={cn(
@@ -2016,7 +2015,12 @@ function ThreadPageContent(): React.JSX.Element {
                   </div>
                 )}
 
-                <div className="mx-auto flex w-full max-w-[740px] flex-col gap-2">
+                <div
+                  className={cn(
+                    "mx-auto flex w-full max-w-[740px] flex-col",
+                    threadLayout.isPhone ? "gap-1.5" : "gap-2",
+                  )}
+                >
                   {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
                   {activityVisible && activityTab && threadId && (
                     <ErrorBoundary
@@ -2160,12 +2164,7 @@ function ThreadPageContent(): React.JSX.Element {
                   />
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
-                  <div
-                    className={cn(
-                      "flex items-center justify-between gap-2 text-micro text-muted-foreground-2",
-                      threadLayout.isPhone ? "px-2.5 pb-1.5" : "px-0.5",
-                    )}
-                  >
+                  <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
                     <TargetFooterPopover
                       target={target}
                       thread={thread}

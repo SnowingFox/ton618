@@ -768,9 +768,8 @@ export function ComposerCard({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow] duration-150 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
-        docked &&
-          "max-sm:rounded-none max-sm:pb-[var(--safe-bottom)] max-sm:shadow-none",
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
+        "max-sm:rounded-2xl max-sm:border max-sm:border-border-2 max-sm:shadow-[0_2px_10px_oklch(0%_0_0/0.06),0_1px_2px_oklch(0%_0_0/0.05)] max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-2),0_2px_10px_oklch(0%_0_0/0.07)]",
         className,
       )}
     >
@@ -793,10 +792,7 @@ export function ComposerCard({
       {isDraggingFiles && (
         <div
           data-slot="composer-drop-overlay"
-          className={cn(
-            "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border border-dashed border-foreground/30 bg-card/90 backdrop-blur-[2px]",
-            docked && "max-sm:rounded-none",
-          )}
+          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border border-dashed border-foreground/30 bg-card/90 backdrop-blur-[2px]"
         >
           <div className="inline-flex items-center gap-2 rounded-full bg-secondary px-3.5 py-1.5 text-caption font-medium text-foreground shadow-plate">
             <ImagePlus className="size-4 text-muted-foreground-1" />
@@ -1056,7 +1052,7 @@ export function ComposerCard({
               paddingRight:
                 scrollbarGutter > 0 ? `${14 + scrollbarGutter}px` : undefined,
             }}
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] whitespace-pre-wrap break-words text-foreground"
+            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] whitespace-pre-wrap break-words text-foreground max-sm:px-3 max-sm:pt-2 max-sm:pb-1"
           >
             {segments.map((seg, idx) =>
               seg.kind === "text" ? (
@@ -1099,7 +1095,7 @@ export function ComposerCard({
           onKeyDown={handleKeyDown}
           placeholder={effectivePlaceholder}
           className={cn(
-            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none",
+            "relative z-10 block max-h-60 min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] text-foreground placeholder:truncate placeholder:text-muted-foreground-2 outline-none max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
             value ? "whitespace-pre-wrap break-words" : "overflow-hidden whitespace-nowrap text-ellipsis",
             hasHighlightedTokens &&
               "[-webkit-text-fill-color:transparent] caret-foreground [&::placeholder]:[-webkit-text-fill-color:var(--muted-foreground-2)]",
