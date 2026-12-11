@@ -1,12 +1,19 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"mime"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -21,9 +28,10 @@ var publicAPIPaths = map[string]bool{
 }
 
 // authMiddleware resolves the caller of every /api request and enforces who may call what:
-//   - no token: the local owner for local callers in local auth mode (auth.Service.TrustedPeer:
-//     loopback peer with a localhost/loopback Host, or a trusted network; never on the machine
-//     listener), otherwise 401;
+//   - no token: the local owner in local auth mode for the ton618_ls cookie and, with
+//     TON618_LOCAL_TRUST=loopback, local callers (auth.Service.TrustedPeer: loopback peer with
+//     a localhost/loopback Host, or a trusted network; never on the machine listener),
+//     otherwise 401; the local secret as a bearer token (ton_ls_) is the local owner too;
 //   - a bad, revoked or expired token: 401 (never downgraded to the local owner);
 //   - admin routes need Principal.IsAdmin; API keys need the scope of the route's group;
 //   - turn tokens (`ton` CLI inside a machine) may read and drive threads of their workspace;
@@ -53,10 +61,13 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		p = untrustedListenerPrincipal(r, p)
 		if p.Kind == auth.PrincipalAnonymous {
 			s.auditDenied(r, p, "no credentials")
-			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>")
+			writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required: send Authorization: Bearer <API key>, or on this computer open the login link ton618-server prints at startup (the ton CLI reads ~/.ton618/local-secret)")
 			return
 		}
 		if p, ok = s.authorizeAPI(w, r, p); !ok {
+			return
+		}
+		if !s.checkCSRF(w, r, p) {
 			return
 		}
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
@@ -67,6 +78,71 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// checkCSRF guards mutating requests whose credential a browser attaches by itself (the
+// ton618_ls cookie, a trusted loopback peer or network: auth.AmbientLocalOwner). A web page
+// the user visits could otherwise post to 127.0.0.1:8618 as the owner. Such requests must:
+//   - not be `Sec-Fetch-Site: cross-site`;
+//   - carry no Origin, or an app origin (config.AllowedAppOrigin; Electron and the SPA);
+//   - send JSON (`Content-Type: application/json`), which cross-site forms and no-cors fetches
+//     cannot, so they need a CORS preflight the server refuses for foreign origins. Any other
+//     content type is refused; a missing one only from browsers (non-browser local callers
+//     such as curl on the host may omit it), and bodiless mutations skip the check.
+//
+// Bearer-token callers (CLI, desktop main process, API keys) are not ambient and pass. Writes
+// 403 and returns false on refusal.
+func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, p auth.Principal) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	isCookieSession := p.Kind == auth.PrincipalUser && p.APIKeyID == "" && auth.BearerToken(r) == ""
+	if !auth.AmbientLocalOwner(r, p) && !isCookieSession {
+		return true
+	}
+	reason := ""
+	switch {
+	case strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site"):
+		reason = "cross-site request"
+	case r.Header.Get("Origin") != "" && !config.AllowedAppOrigin(r.Header.Get("Origin"), s.cfg.PublicURL):
+		reason = "origin " + r.Header.Get("Origin") + " is not an app origin"
+	case r.Header.Get("Content-Type") != "" && !isJSONContentType(r.Header.Get("Content-Type")):
+		// text/plain, forms and multipart are what cross-site pages can send without a
+		// preflight; this API only takes JSON.
+		reason = "mutating requests must send Content-Type: application/json"
+	case r.Header.Get("Content-Type") == "" && hasBody(r) && fromBrowser(r):
+		// A typeless Blob body is a "simple" request too.
+		reason = "mutating requests must send Content-Type: application/json"
+	}
+	if reason == "" {
+		return true
+	}
+	s.auditDenied(r, p, "csrf: "+reason)
+	writeError(w, http.StatusForbidden, "csrf_rejected", reason)
+	return false
+}
+
+func hasBody(r *http.Request) bool {
+	return r.ContentLength > 0 || len(r.TransferEncoding) > 0
+}
+
+// fromBrowser reports whether r carries headers only browsers add (fetch metadata, Origin,
+// Referer) or the browser login cookie.
+func fromBrowser(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" || r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" {
+		return true
+	}
+	if _, err := r.Cookie(auth.LocalSecretCookie); err == nil {
+		return true
+	}
+	_, err := r.Cookie(auth.SessionCookie)
+	return err == nil
+}
+
+func isJSONContentType(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	return err == nil && (mt == "application/json" || strings.HasSuffix(mt, "+json"))
+}
+
 // authorizeAPI applies role and scope rules; it writes 403 and returns false on refusal.
 func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Principal) (auth.Principal, bool) {
 	need := RequiredAccess(r.Method, r.URL.Path)
@@ -74,11 +150,11 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	case auth.PrincipalLocalOwner:
 		return p, true
 	case auth.PrincipalTurn:
-		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnThreadTarget(r, p)) {
+		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnScope(r.Context(), p)) {
 			return p, true
 		}
 		s.auditDenied(r, p, "turn token outside its API allowlist")
-		writeError(w, http.StatusForbidden, "forbidden", "turn tokens may only read the workspace and drive threads")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens may read the workspace and drive only their own thread and its crew; approvals, plans and questions need a human")
 		return p, false
 	case auth.PrincipalNode:
 		// Daemons talk over /ws/nodes; their tokens open no REST routes.
@@ -102,16 +178,54 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	return p, false
 }
 
-// turnThreadTarget is the execution target of a turn token's thread ("" when unknown).
-func (s *Server) turnThreadTarget(r *http.Request, p auth.Principal) string {
-	if s.db == nil || p.ThreadID == "" || !strings.HasPrefix(r.URL.Path, "/api/targets/") {
-		return ""
+// turnScope resolves what turn token p may touch (see TurnScope). Without a database (tests,
+// misconfiguration) only the token's own thread id is known: target and machine routes are
+// refused, and so are other threads.
+func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
+	sc := TurnScope{ThreadID: p.ThreadID}
+	if s.db == nil || p.ThreadID == "" {
+		return sc
 	}
-	th, err := s.db.GetThread(r.Context(), p.ThreadID)
-	if err != nil || (p.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
-		return ""
+	var (
+		once sync.Once
+		own  protocol.Thread
+		ok   bool
+	)
+	load := func() (protocol.Thread, bool) {
+		once.Do(func() {
+			th, err := s.db.GetThread(ctx, p.ThreadID)
+			ok = err == nil && (p.WorkspaceID == "" || th.WorkspaceID == p.WorkspaceID)
+			own = th
+		})
+		return own, ok
 	}
-	return th.TargetID
+	sc.Target = func() string {
+		th, ok := load()
+		if !ok {
+			return ""
+		}
+		return th.TargetID
+	}
+	sc.Machine = func() string {
+		th, ok := load()
+		if !ok || th.TargetID == "" {
+			return ""
+		}
+		m, err := s.db.GetMachineByTarget(ctx, th.TargetID)
+		if err != nil || m.TargetID != th.TargetID || m.WorkspaceID != th.WorkspaceID ||
+			m.State == machines.StateDeleted || m.State == machines.StateDeleting {
+			return ""
+		}
+		return m.ID
+	}
+	sc.Controls = func(threadID string) bool {
+		if _, ok := load(); !ok {
+			return false
+		}
+		th, err := s.db.GetThread(ctx, threadID)
+		return err == nil && th.WorkspaceID == own.WorkspaceID && th.CaptainID == p.ThreadID
+	}
+	return sc
 }
 
 // Access is what a route requires of an API key. An empty Scope admits every key.
@@ -160,39 +274,115 @@ func hasSegmentPrefix(p, prefix string) bool {
 	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
-// TurnTokenMayCall is the allowlist for turn tokens on /api: the `ton` CLI inside a machine
-// reads its workspace and drives threads, nothing that touches other hosts, credentials or
-// configuration. ownTarget is the turn's thread target: its target routes (worktrees,
-// branches, git, files) are allowed because the agent already works on that target.
-func TurnTokenMayCall(method, path, ownTarget string) bool {
+// TurnScope is what a turn token may touch: the token's own thread, that thread's target and
+// cloud machine, and the threads it controls. Target, Machine and Controls are resolved lazily
+// (they read the database) and only for routes that need them.
+type TurnScope struct {
+	ThreadID string
+	// Target is the token thread's execution target ("" when unknown).
+	Target func() string
+	// Machine is the cloud machine whose target is Target ("" when none).
+	Machine func() string
+	// Controls reports whether threadID is the token's thread or one of its crew (a thread whose
+	// captainId is the token's thread).
+	Controls func(threadID string) bool
+}
+
+func (sc TurnScope) target() string {
+	if sc.Target == nil {
+		return ""
+	}
+	return sc.Target()
+}
+
+func (sc TurnScope) machine() string {
+	if sc.Machine == nil {
+		return ""
+	}
+	return sc.Machine()
+}
+
+func (sc TurnScope) controls(threadID string) bool {
+	if threadID == "" {
+		return false
+	}
+	if threadID == sc.ThreadID {
+		return true
+	}
+	return sc.Controls != nil && sc.Controls(threadID)
+}
+
+// turnReadPaths are the workspace reads the `ton` CLI advertises in agent briefs (fleet,
+// status, threads, tasks, projects, targets, machines, env, billing, models, usage).
+var turnReadPaths = map[string]bool{
+	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
+	"/captains": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true, "/targets": true,
+	"/machines": true, "/machines/config": true, "/billing/account": true, "/billing/usage": true,
+	"/billing/plans": true, "/threads": true,
+}
+
+// turnThreadActions are the thread sub-routes a turn token may call on threads it controls
+// (TurnScope.Controls): send, steer and cancel turns, btw notes, worktree moves, task control.
+// Approvals, plans and questions are never on this list: a human decides those.
+// Keys are "METHOD sub/<segment count>" of /threads/{id}/<sub>/...; edit, rewind and compact
+// are not listed (they rewrite history).
+var turnThreadActions = map[string]bool{
+	"POST turns/3": true, "POST steer/3": true, "POST cancel/3": true, "DELETE steers/4": true,
+	"POST btw/3": true, "DELETE btw/3": true, "DELETE btw/4": true, "POST worktree/3": true,
+	"POST tasks/5": true, // tasks/{taskId}/stop|resume
+}
+
+// TurnTokenMayCall is the /api allowlist for turn tokens (`ton_tt_`, exported to agents inside
+// containers and machines as TON618_TOKEN). An agent may read its workspace, but may only
+// change what belongs to its own turn:
+//   - reads: the CLI's read endpoints (turnReadPaths), threads, projects, environments,
+//     prebuilds, machines;
+//   - POST /threads (the handler pins the new thread to the token thread's target and mode,
+//     see turnThreadCreate), and turns/steer/cancel/btw/worktree/task control on its own
+//     thread and its crew;
+//   - the routes of its own target (worktrees, branches, git, files);
+//   - POST /machines/{id}/keep-awake on its own machine only.
+//
+// Everything else is refused: approval, plan and question decisions on any thread, PATCH and
+// DELETE of threads, captain crew changes, API keys, billing and grant writes, devices,
+// providers, admin, and every other machine or environment write.
+func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	p := strings.TrimPrefix(path, "/api")
 	if id, ok := targetRouteID(p); ok {
 		// Reads, and worktree/branch changes, on the target the agent already runs on.
-		return id != "" && id == ownTarget
+		return id != "" && id == sc.target()
 	}
 	read := method == http.MethodGet || method == http.MethodHead
+	seg := strings.Split(strings.TrimPrefix(p, "/"), "/")
 	if read {
 		switch {
-		case p == "/auth/whoami", p == "/fleet/summary", p == "/models", p == "/jobs", p == "/gateway/status",
-			p == "/captains", p == "/projects", p == "/usage", p == "/nodes", p == "/machines":
+		case turnReadPaths[p]:
 			return true
-		case strings.HasPrefix(p, "/captains/") && strings.HasSuffix(p, "/crew"):
-			return true
-		case hasSegmentPrefix(p, "/threads"):
-			return true
-		case strings.HasPrefix(p, "/projects/") && strings.Count(p, "/") == 2:
+		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
+			return true // thread detail, context, git, images
+		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
+		case seg[0] == "projects" && len(seg) == 3 && seg[2] == "environment":
+			return true // `ton env show`
+		case seg[0] == "environments" && len(seg) == 3 && (seg[2] == "versions" || seg[2] == "prebuilds"):
+			return true
+		case seg[0] == "prebuilds" && len(seg) == 2:
+			return true
+		case seg[0] == "machines" && len(seg) >= 2 && seg[1] != "":
+			return true // machine detail, events, metrics
+		case seg[0] == "captains" && len(seg) == 3 && seg[2] == "crew":
+			return true
 		}
 		return false
 	}
-	switch method {
-	case http.MethodPost, http.MethodPatch:
-		return hasSegmentPrefix(p, "/threads") ||
-			(strings.HasPrefix(p, "/captains/") && strings.Contains(p, "/crew"))
-	case http.MethodDelete:
-		// Steers, btw entries, crew membership; never a whole thread.
-		return (strings.HasPrefix(p, "/threads/") && strings.Count(p, "/") >= 3) ||
-			(strings.HasPrefix(p, "/captains/") && strings.Contains(p, "/crew/"))
+	switch {
+	case method == http.MethodPost && p == "/threads":
+		return true // handler-enforced: own target, own permission mode (turnThreadCreate)
+	case seg[0] == "threads" && len(seg) >= 3:
+		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
+	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
+		own := sc.machine()
+		return own != "" && seg[1] == own
 	}
 	return false
 }

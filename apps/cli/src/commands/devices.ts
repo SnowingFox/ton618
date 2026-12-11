@@ -160,9 +160,10 @@ export const runDevicesCommand = async (
             writeJson(runtime, approved ?? { ok: true, pairingId: pairing.id, action: 'approve' });
             return 0;
           }
+          const nodeId = approved?.device?.nodeId;
           writeLine(
             runtime,
-            `Approved ${pairing.hostname} (code ${pairing.code}) as "${name}"${approved?.nodeId ? ` node ${approved.nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
+            `Approved ${pairing.hostname} (code ${pairing.code}) as "${name}"${nodeId ? ` node ${nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
           );
           return 0;
         }

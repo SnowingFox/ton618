@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -135,6 +136,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
+	}
+	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
+		return
 	}
 	if harnessID == "" {
 		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -410,6 +414,9 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	if !s.turnKeepsPermissionMode(w, r, threadID, in.PermissionMode) {
 		return
 	}
 
@@ -797,4 +804,81 @@ func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// turnThreadCreate applies the turn-token rules of POST /api/threads (other callers pass):
+// an agent may only start subtask threads on the target it already runs on (so a container
+// can't put work on the host or another machine), in its own permission mode (no escalation to
+// bypassPermissions), never as a captain, and in its own crew (captainId defaults to its thread,
+// so it can drive them) or its captain's. Writes 403 and returns false on refusal; on success
+// it rewrites permissionMode and captainID.
+func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, targetID string, permissionMode, captainID *string, isCaptain *bool) bool {
+	p := auth.FromContext(r.Context())
+	if p.Kind != auth.PrincipalTurn {
+		return true
+	}
+	own, ok := s.turnOwnThread(w, r, p)
+	if !ok {
+		return false
+	}
+	switch {
+	case targetID != own.TargetID:
+		s.auditDenied(r, p, "turn token thread on another target")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads on their own target")
+		return false
+	case strings.TrimSpace(*permissionMode) != "" && harness.NormalizePermissionMode(*permissionMode) != own.PermissionMode:
+		s.auditDenied(r, p, "turn token permission mode escalation")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own permission mode ("+own.PermissionMode+")")
+		return false
+	case *isCaptain:
+		s.auditDenied(r, p, "turn token captain thread")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens cannot create captains")
+		return false
+	}
+	switch c := strings.TrimSpace(*captainID); {
+	case c == "":
+		*captainID = own.ID // recorded as its crew, so the agent may drive it
+	case c == own.ID || (own.CaptainID != "" && c == own.CaptainID):
+		// Its own crew, or (`ton threads create --crew` from a crew thread) its captain's.
+	default:
+		s.auditDenied(r, p, "turn token crew for another captain")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own crew")
+		return false
+	}
+	*permissionMode = own.PermissionMode
+	return true
+}
+
+// turnKeepsPermissionMode refuses a turn token's send that would change the thread's permission
+// mode (writes 403 and returns false). Other callers pass.
+func (s *Server) turnKeepsPermissionMode(w http.ResponseWriter, r *http.Request, threadID, mode string) bool {
+	p := auth.FromContext(r.Context())
+	if p.Kind != auth.PrincipalTurn || strings.TrimSpace(mode) == "" {
+		return true
+	}
+	th, err := s.db.GetThread(r.Context(), threadID)
+	if err != nil {
+		handleDBError(w, err, "thread not found")
+		return false
+	}
+	if harness.NormalizePermissionMode(mode) != th.PermissionMode {
+		s.auditDenied(r, p, "turn token permission mode change")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens cannot change a thread's permission mode")
+		return false
+	}
+	return true
+}
+
+// turnOwnThread loads the thread of turn token p (writes 403 when it is gone or in another
+// workspace).
+func (s *Server) turnOwnThread(w http.ResponseWriter, r *http.Request, p auth.Principal) (protocol.Thread, bool) {
+	if s.db != nil && p.ThreadID != "" {
+		th, err := s.db.GetThread(r.Context(), p.ThreadID)
+		if err == nil && (p.WorkspaceID == "" || th.WorkspaceID == p.WorkspaceID) {
+			return th, true
+		}
+	}
+	s.auditDenied(r, p, "turn token thread not found")
+	writeError(w, http.StatusForbidden, "forbidden", "this turn token's thread no longer exists")
+	return protocol.Thread{}, false
 }

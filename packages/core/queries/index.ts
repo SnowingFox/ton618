@@ -618,6 +618,7 @@ export function useThreadStream(
 
     const client = new ThreadWSClient({
       wsBaseUrl: platform.wsBaseUrl,
+      getAuthToken: platform.getAuthToken,
       threadId,
       initialAfterSeq: initialSeq,
       getAfterSeq: () =>
@@ -693,7 +694,7 @@ export function useThreadStream(
         clientRef.current = null;
       }
     };
-  }, [platform.wsBaseUrl, queryClient, readyToStream, threadId]);
+  }, [platform.wsBaseUrl, platform.getAuthToken, queryClient, readyToStream, threadId]);
 
   const send = useCallback((message: WSClientMessage): boolean => {
     return clientRef.current?.send(message) ?? false;

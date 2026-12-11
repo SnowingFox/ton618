@@ -45,24 +45,41 @@ func main() {
 	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
 	cfg := config.Load()
 
-	// W11: bind the machine listener before anything hands its URL to a machine. If the port
-	// is taken, machines use the main listener instead (tokens work there too) rather than a
-	// URL some other process owns, which would receive their node and turn tokens.
+	// W11/W12: bind the machine listener before anything hands its URL to a machine. The
+	// default is an ephemeral port (remembered across restarts), published as cfg.MachineAddr
+	// and config.PublishMachineAddr. If an explicit port is taken, machines use the main
+	// listener instead (tokens work there too) rather than a URL some other process owns,
+	// which would receive their node and turn tokens.
 	var machineLn net.Listener
 	if cfg.MachineAddr != "" {
-		ln, err := net.Listen("tcp", cfg.MachineAddr)
+		ln, bound, err := config.ListenMachine(cfg.MachineAddr, cfg.Addr, cfg.MachineAddrFile)
 		if err != nil {
 			logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
 			cfg.MachineAddr = ""
 		} else {
-			machineLn = ln
+			machineLn, cfg.MachineAddr = ln, bound
+			config.PublishMachineAddr(bound)
 		}
+	}
+
+	// W12: the local owner secret (~/.ton618/local-secret). With TON618_LOCAL_TRUST=secret
+	// (default when machines are enabled) it is the only tokenless-free way to be the local
+	// owner: containers reach loopback ports but cannot read host files.
+	var store *db.DB
+	localSecret, createdSecret, err := auth.LoadOrCreateLocalSecret(cfg.LocalSecretFile)
+	if err != nil {
+		if cfg.AuthMode == config.DefaultAuthMode && cfg.LocalTrust == config.LocalTrustSecret {
+			logger.Fatalf("local owner secret: %v (set TON618_LOCAL_SECRET_FILE to a writable path, or TON618_LOCAL_TRUST=loopback on a computer without machines)", err)
+		}
+		logger.Printf("warning: local owner secret unavailable: %v", err)
+	} else if createdSecret {
+		logger.Printf("created the local owner secret %s (0600)", cfg.LocalSecretFile)
 	}
 
 	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelBoot()
 
-	store, err := db.Open(bootCtx, cfg.DatabaseURL)
+	store, err = db.Open(bootCtx, cfg.DatabaseURL)
 	if err != nil {
 		logger.Fatalf("failed to connect to PostgreSQL: %v", err)
 	}
@@ -82,6 +99,7 @@ func main() {
 	}
 
 	realtimeHub := realtime.NewHub(store)
+	realtimeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/*
 	defer realtimeHub.Close()
 
 	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(info protocol.NodeInfo) {
@@ -99,6 +117,8 @@ func main() {
 			Node:   &cp,
 		})
 	})
+
+	nodeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/nodes
 
 	if cfg.EmbeddedLocalNode {
 		embedded := node.NewEmbeddedLocalNode(
@@ -224,7 +244,7 @@ func main() {
 		logger.Printf("warning: %s", kvWarn)
 	}
 	defer kvStore.Close()
-	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink})
+	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
 	var apiServer *api.Server
@@ -424,9 +444,11 @@ func main() {
 	})
 
 	mainHandler := apiServer.Router()
+	// W12: GET /?ls=<local secret> sets the browser's ton618_ls cookie (main listener only).
+	mainEntry := authSvc.LocalLoginHandler(mainHandler)
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           mainHandler,
+		Handler:           mainEntry,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -447,8 +469,17 @@ func main() {
 
 	errCh := make(chan error, 2)
 	go func() {
-		logger.Printf("listening on http://%s (auth=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
-			cfg.Addr, cfg.AuthMode, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
+		logger.Printf("listening on http://%s (auth=%s localTrust=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
+			cfg.Addr, cfg.AuthMode, cfg.LocalTrust, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
+		if cfg.AuthMode == config.DefaultAuthMode && localSecret != "" {
+			// The one link that makes a browser the local owner (sets the ton618_ls cookie).
+			// The ton CLI, desktop app and Vite dev proxy read the secret file instead.
+			loginBase := strings.TrimSpace(os.Getenv("TON618_LOGIN_BASE_URL"))
+			if loginBase == "" {
+				loginBase = serverBaseURL
+			}
+			logger.Printf("open ton618 in your browser (local owner login, keep it private): %s", auth.LocalLoginURL(loginBase, localSecret))
+		}
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

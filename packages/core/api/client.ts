@@ -572,6 +572,12 @@ function asArray<T>(value: unknown): T[] {
   return [];
 }
 
+/** `POST /api/devices/pairings/{id}/approve` response. */
+export interface ApprovedPairing {
+  pairing: DevicePairing;
+  device: PairedDevice;
+}
+
 export class Ton618ApiClient {
   readonly baseUrl: string;
   private readonly fetchImpl: typeof globalThis.fetch;
@@ -1394,8 +1400,9 @@ export class Ton618ApiClient {
     return asArray<DevicePairing>(data);
   }
 
-  approvePairing(id: string, input: ApprovePairingInput): Promise<DevicePairing> {
-    return this.request<DevicePairing>(
+  /** Approve a pending pairing; the server returns the decided pairing and the new device. */
+  approvePairing(id: string, input: ApprovePairingInput): Promise<ApprovedPairing> {
+    return this.request<ApprovedPairing>(
       `/api/devices/pairings/${enc(id)}/approve`,
       { method: "POST", body: input },
     );

@@ -62,7 +62,8 @@ type Principal struct {
 	Generation   int64         `json:"generation,omitempty"`
 	ThreadID     string        `json:"threadId,omitempty"` // turn tokens
 	TurnID       string        `json:"turnId,omitempty"`
-	RouteID      string        `json:"routeId,omitempty"` // turn tokens: the model route they may use
+	RouteID      string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
+	RouteKind    string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
 	RateLimitRPM int           `json:"rateLimitRpm,omitempty"`
 }
 
@@ -128,8 +129,9 @@ type Authenticator interface {
 	// IssueNodeToken mints a token that may only register as nodeID.
 	IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
-	// IssueTurnToken mints a short-lived gateway token bound to a turn and route.
-	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID string, ttl time.Duration) (string, error)
+	// IssueTurnToken mints a short-lived gateway token bound to a turn and a model route
+	// (routeID and its kind; both empty for the `ton` CLI credential of route-less turns).
+	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error)
 	RevokeTurnToken(ctx context.Context, token string)
 }
 
@@ -146,7 +148,7 @@ func (NoopAuthenticator) IssueNodeToken(context.Context, string, string, string,
 	return NodeTokenPrefix + "noop", nil
 }
 func (NoopAuthenticator) RevokeNodeTokens(context.Context, string) error { return nil }
-func (NoopAuthenticator) IssueTurnToken(context.Context, string, string, string, string, time.Duration) (string, error) {
+func (NoopAuthenticator) IssueTurnToken(context.Context, string, string, string, string, string, time.Duration) (string, error) {
 	return "", nil
 }
 func (NoopAuthenticator) RevokeTurnToken(context.Context, string) {}

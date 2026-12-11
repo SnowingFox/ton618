@@ -129,6 +129,12 @@ export interface PlatformAdapter {
   appVersion?: string;
   apiBaseUrl: string;
   wsBaseUrl: string;
+  /**
+   * Bearer token for the API and WebSockets (an API key for a remote server). Undefined for
+   * the local owner: the browser holds the local-owner cookie, and the desktop main process
+   * and the Vite dev proxy add the local secret themselves.
+   */
+  getAuthToken?(): string | null | undefined;
   pickDirectory?(
     options?: PlatformDirectoryPickerOptions,
   ): Promise<string | null>;

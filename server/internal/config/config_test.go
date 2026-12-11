@@ -1,6 +1,10 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/config"
@@ -8,10 +12,13 @@ import (
 
 func TestResolveMachineAddr(t *testing.T) {
 	for _, tc := range []struct{ raw, main, want string }{
-		{"", "127.0.0.1:8618", "127.0.0.1:8628"},
-		{"", "0.0.0.0:9000", "0.0.0.0:9010"},
-		{"", "[::1]:8618", "[::1]:8628"},
-		{"", "garbage", "127.0.0.1:8628"},
+		// Default: an ephemeral port on the main host, never main port + N (a derived port
+		// can be invalid or owned by another process).
+		{"", "127.0.0.1:8618", "127.0.0.1:0"},
+		{"", "0.0.0.0:9000", "0.0.0.0:0"},
+		{"", "[::1]:8618", "[::1]:0"},
+		{"", "127.0.0.1:65530", "127.0.0.1:0"},
+		{"", "garbage", "127.0.0.1:0"},
 		{"127.0.0.1:8671", "127.0.0.1:8661", "127.0.0.1:8671"},
 		{"off", "127.0.0.1:8618", ""},
 		{" OFF ", "127.0.0.1:8618", ""},
@@ -60,11 +67,110 @@ func TestMachineURLs(t *testing.T) {
 func TestLoadMachineAddr(t *testing.T) {
 	t.Setenv("TON618_ADDR", "127.0.0.1:8661")
 	t.Setenv("TON618_MACHINE_ADDR", "")
-	if got := config.Load().MachineAddr; got != "127.0.0.1:8671" {
+	if got := config.Load().MachineAddr; got != "127.0.0.1:0" {
 		t.Fatalf("default: %q", got)
 	}
 	t.Setenv("TON618_MACHINE_ADDR", "off")
 	if got := config.Load().MachineAddr; got != "" {
 		t.Fatalf("off: %q", got)
+	}
+}
+
+func TestListenMachineRemembersEphemeralPort(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "machine-addr.json")
+	ln, addr, err := config.ListenMachine("127.0.0.1:0", "127.0.0.1:8662", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(addr, "127.0.0.1:") || strings.HasSuffix(addr, ":0") {
+		t.Fatalf("bound address %q", addr)
+	}
+	_ = ln.Close()
+	// The next boot reuses the remembered port (sleeping machines keep their URL).
+	ln2, addr2, err := config.ListenMachine("127.0.0.1:0", "127.0.0.1:8662", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr2 != addr {
+		t.Fatalf("second boot bound %q, want remembered %q", addr2, addr)
+	}
+	// Taken: a fresh ephemeral port, remembered instead.
+	ln3, addr3, err := config.ListenMachine("127.0.0.1:0", "127.0.0.1:8662", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln3.Close()
+	_ = ln2.Close()
+	if addr3 == addr {
+		t.Fatalf("port in use but reused %q", addr3)
+	}
+	raw, _ := os.ReadFile(state)
+	if !strings.Contains(string(raw), addr3) {
+		t.Fatalf("state %s does not remember %s", raw, addr3)
+	}
+	// An explicit port is bound as is.
+	if _, _, err := config.ListenMachine(addr3, "127.0.0.1:8662", state); err == nil {
+		t.Fatal("explicit busy port should fail")
+	}
+}
+
+func TestMachineURLUsesPublishedAddr(t *testing.T) {
+	cfg := config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:0"}
+	config.PublishMachineAddr("")
+	if got := cfg.MachineBaseURL(); got != "http://host.docker.internal:8618" {
+		t.Fatalf("before bind: %q", got)
+	}
+	config.PublishMachineAddr("127.0.0.1:54321")
+	t.Cleanup(func() { config.PublishMachineAddr("") })
+	if got := cfg.MachineBaseURL(); got != "http://host.docker.internal:54321" {
+		t.Fatalf("after bind: %q", got)
+	}
+	if got := cfg.MachineWSURL(); got != "ws://host.docker.internal:54321/ws/nodes" {
+		t.Fatalf("ws after bind: %q", got)
+	}
+}
+
+func TestResolveLocalTrust(t *testing.T) {
+	for _, tc := range []struct {
+		raw      string
+		machines bool
+		want     string
+	}{
+		{"", true, config.LocalTrustSecret},
+		{"", false, config.LocalTrustLoopback},
+		{"loopback", true, config.LocalTrustLoopback},
+		{" Secret ", false, config.LocalTrustSecret},
+		{"lopback", false, config.LocalTrustSecret}, // typos fail closed
+	} {
+		if got := config.ResolveLocalTrust(tc.raw, tc.machines); got != tc.want {
+			t.Fatalf("ResolveLocalTrust(%q, %v) = %q want %q", tc.raw, tc.machines, got, tc.want)
+		}
+	}
+	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/x-secret")
+	if got := config.Load().LocalSecretFile; got != "/tmp/x-secret" {
+		t.Fatalf("secret file: %q", got)
+	}
+}
+
+// docker-compose.yml runs the server in a container where the host's browser arrives from the
+// docker bridge: it must use secret trust with a persisted secret, never trust the bridge.
+func TestDockerComposeLocalTrust(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docker-compose.yml"))
+	if err != nil {
+		t.Skipf("docker-compose.yml: %v", err)
+	}
+	compose := string(raw)
+	for _, want := range []string{"TON618_LOCAL_TRUST: ${TON618_LOCAL_TRUST:-secret}", "TON618_LOCAL_SECRET_FILE: /var/lib/ton618/local-secret", "ton618_state:/var/lib/ton618"} {
+		if !strings.Contains(compose, want) {
+			t.Fatalf("docker-compose.yml lacks %q", want)
+		}
+	}
+	if regexp.MustCompile(`(?m)^\s+TON618_AUTH_TRUSTED_NETWORKS:`).MatchString(compose) {
+		t.Fatal("docker-compose.yml must not trust the bridge network (every container on it would be the owner)")
+	}
+	t.Setenv("TON618_LOCAL_TRUST", "secret")
+	t.Setenv("TON618_LOCAL_SECRET_FILE", "/var/lib/ton618/local-secret")
+	if cfg := config.Load(); cfg.LocalTrust != config.LocalTrustSecret || cfg.LocalSecretFile != "/var/lib/ton618/local-secret" {
+		t.Fatalf("compose env: %q %q", cfg.LocalTrust, cfg.LocalSecretFile)
 	}
 }

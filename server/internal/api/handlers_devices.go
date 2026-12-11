@@ -181,10 +181,14 @@ func normalizeAccess(access string) (string, bool) {
 	return "", false
 }
 
+// clientIP is the TCP peer of r for rate limits: auth.PeerAddr, captured before chi's RealIP
+// rewrites RemoteAddr from client-controlled X-Forwarded-For / X-Real-IP headers (which would
+// let a caller pick a fresh "IP" per request).
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	addr := auth.PeerAddr(r)
+	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return r.RemoteAddr
+		return addr
 	}
 	return host
 }

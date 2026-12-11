@@ -58,47 +58,122 @@ func TestRequiredAccess(t *testing.T) {
 }
 
 func TestTurnTokenMayCall(t *testing.T) {
+	// The token's thread is th-own on target tg1 (machine m1); th-crew is its crew.
+	sc := TurnScope{
+		ThreadID: "th-own",
+		Target:   func() string { return "tg1" },
+		Machine:  func() string { return "m1" },
+		Controls: func(id string) bool { return id == "th-crew" },
+	}
+	noMachine := sc
+	noMachine.Machine = func() string { return "" }
 	for _, tc := range []struct {
-		method, path, own string
-		want              bool
+		method, path string
+		sc           TurnScope
+		want         bool
 	}{
-		{"GET", "/api/threads", "", true},
-		{"GET", "/api/threads/t1", "", true},
-		{"POST", "/api/threads", "", true},
-		{"POST", "/api/threads/t1/turns", "", true},
-		{"PATCH", "/api/threads/t1", "", true},
-		{"POST", "/api/threads/t1/worktree", "", true},
-		{"DELETE", "/api/threads/t1/steers/s1", "", true},
-		{"DELETE", "/api/threads/t1", "", false},
-		{"GET", "/api/fleet/summary", "", true},
-		{"GET", "/api/nodes", "", true},
-		{"GET", "/api/machines", "", true},
-		{"POST", "/api/machines/m1/wake", "", false},
-		{"GET", "/api/auth/whoami", "", true},
-		{"GET", "/api/projects/p1", "", true},
-		{"GET", "/api/captains/c1/crew", "", true},
-		{"POST", "/api/captains/c1/crew", "", true},
-		{"GET", "/api/targets/tg1/worktrees", "tg1", true},
-		{"POST", "/api/targets/tg1/worktrees", "tg1", true},
-		{"GET", "/api/targets/tg1/head", "tg1", true},
-		{"GET", "/api/targets/tg2/worktrees", "tg1", false},
-		{"GET", "/api/targets/tg1/file", "", false},
-		{"POST", "/api/targets/tg1/probe", "tg1", false},
-		{"PATCH", "/api/targets/tg1", "tg1", false},
-		{"GET", "/api/targets", "", false},
-		{"GET", "/api/providers", "", false},
-		{"GET", "/api/mcp-servers", "", false},
-		{"GET", "/api/bootstrap", "", false},
-		{"GET", "/api/projects/p1/file", "", false},
-		{"GET", "/api/api-keys", "", false},
-		{"POST", "/api/api-keys", "", false},
-		{"GET", "/api/admin/overview", "", false},
-		{"POST", "/api/machines", "", false},
-		{"POST", "/api/projects", "", false},
-		{"GET", "/api/billing/account", "", false},
+		// Reads the briefs advertise.
+		{"GET", "/api/threads", sc, true},
+		{"GET", "/api/threads/th-other", sc, true},
+		{"GET", "/api/threads/th-other/git", sc, true},
+		{"GET", "/api/fleet/summary", sc, true},
+		{"GET", "/api/nodes", sc, true},
+		{"GET", "/api/targets", sc, true},
+		{"GET", "/api/projects", sc, true},
+		{"GET", "/api/projects/p1", sc, true},
+		{"GET", "/api/projects/p1/environment", sc, true},
+		{"GET", "/api/environments/e1/versions", sc, true},
+		{"GET", "/api/environments/e1/prebuilds", sc, true},
+		{"GET", "/api/prebuilds/pb1", sc, true},
+		{"GET", "/api/machines", sc, true},
+		{"GET", "/api/machines/config", sc, true},
+		{"GET", "/api/machines/m2", sc, true},
+		{"GET", "/api/machines/m2/events", sc, true},
+		{"GET", "/api/billing/account", sc, true},
+		{"GET", "/api/billing/usage", sc, true},
+		{"GET", "/api/models", sc, true},
+		{"GET", "/api/usage", sc, true},
+		{"GET", "/api/jobs", sc, true},
+		{"GET", "/api/auth/whoami", sc, true},
+		{"GET", "/api/captains/c1/crew", sc, true},
+		// Reads that stay closed.
+		{"GET", "/api/providers", sc, false},
+		{"GET", "/api/mcp-servers", sc, false},
+		{"GET", "/api/bootstrap", sc, false},
+		{"GET", "/api/projects/p1/file", sc, false},
+		{"GET", "/api/api-keys", sc, false},
+		{"GET", "/api/admin/overview", sc, false},
+		{"GET", "/api/billing/ledger", sc, false},
+		{"GET", "/api/devices", sc, false},
+		{"GET", "/api/grants", sc, false},
+		{"GET", "/api/preferences", sc, false},
+		// Threads: create (handler pins target and mode), drive own thread and crew only.
+		{"POST", "/api/threads", sc, true},
+		{"POST", "/api/threads/th-own/turns", sc, true},
+		{"POST", "/api/threads/th-own/steer", sc, true},
+		{"POST", "/api/threads/th-own/cancel", sc, true},
+		{"DELETE", "/api/threads/th-own/steers/s1", sc, true},
+		{"POST", "/api/threads/th-own/worktree", sc, true},
+		{"POST", "/api/threads/th-own/tasks/t1/stop", sc, true},
+		{"POST", "/api/threads/th-crew/turns", sc, true},
+		{"POST", "/api/threads/th-crew/cancel", sc, true},
+		{"POST", "/api/threads/th-other/turns", sc, false},
+		{"POST", "/api/threads/th-other/steer", sc, false},
+		{"POST", "/api/threads/th-other/cancel", sc, false},
+		{"POST", "/api/threads/th-other/worktree", sc, false},
+		{"POST", "/api/threads/th-own/turns/tu1/edit", sc, false},
+		{"POST", "/api/threads/th-own/turns/tu1/rewind", sc, false},
+		{"POST", "/api/threads/th-own/compact", sc, false},
+		// A human decides approvals, plans and questions, on every thread.
+		{"POST", "/api/threads/th-own/approvals/a1/decide", sc, false},
+		{"POST", "/api/threads/th-crew/approvals/a1/decide", sc, false},
+		{"POST", "/api/threads/th-own/plans/p1/decide", sc, false},
+		{"POST", "/api/threads/th-own/questions/q1/answer", sc, false},
+		{"PATCH", "/api/threads/th-own", sc, false},
+		{"PATCH", "/api/threads/th-crew", sc, false},
+		{"DELETE", "/api/threads/th-own", sc, false},
+		{"POST", "/api/captains/c1/crew", sc, false},
+		{"DELETE", "/api/captains/c1/crew/th-x", sc, false},
+		// Target routes: own target only.
+		{"GET", "/api/targets/tg1/worktrees", sc, true},
+		{"POST", "/api/targets/tg1/worktrees", sc, true},
+		{"GET", "/api/targets/tg1/head", sc, true},
+		{"GET", "/api/targets/tg2/worktrees", sc, false},
+		{"POST", "/api/targets/tg1/probe", sc, false},
+		{"PATCH", "/api/targets/tg1", sc, false},
+		{"POST", "/api/targets", sc, false},
+		// Machines: keep its own machine awake, nothing else.
+		{"POST", "/api/machines/m1/keep-awake", sc, true},
+		{"POST", "/api/machines/m2/keep-awake", sc, false},
+		{"POST", "/api/machines/m1/keep-awake", noMachine, false},
+		{"DELETE", "/api/machines/m1/keep-awake", sc, false},
+		{"POST", "/api/machines/m1/wake", sc, false},
+		{"POST", "/api/machines/m1/sleep", sc, false},
+		{"POST", "/api/machines/m1/checkpoint", sc, false},
+		{"PATCH", "/api/machines/m1", sc, false},
+		{"DELETE", "/api/machines/m1", sc, false},
+		{"POST", "/api/machines", sc, false},
+		// Configuration, credentials, billing, devices, environments: never.
+		{"POST", "/api/api-keys", sc, false},
+		{"DELETE", "/api/api-keys/k1", sc, false},
+		{"POST", "/api/billing/topup", sc, false},
+		{"POST", "/api/billing/plan", sc, false},
+		{"POST", "/api/grants", sc, false},
+		{"POST", "/api/grants/check", sc, false},
+		{"POST", "/api/devices/pairings/p1/approve", sc, false},
+		{"DELETE", "/api/devices/n1", sc, false},
+		{"PUT", "/api/projects/p1/environment", sc, false},
+		{"POST", "/api/environments/e1/prebuilds", sc, false},
+		{"POST", "/api/projects", sc, false},
+		{"PATCH", "/api/preferences", sc, false},
+		{"POST", "/api/providers", sc, false},
+		{"POST", "/api/admin/anything", sc, false},
+		// No database: only the own thread id is known.
+		{"POST", "/api/threads/th-own/turns", TurnScope{ThreadID: "th-own"}, true},
+		{"GET", "/api/targets/tg1/worktrees", TurnScope{ThreadID: "th-own"}, false},
 	} {
-		if got := TurnTokenMayCall(tc.method, tc.path, tc.own); got != tc.want {
-			t.Fatalf("%s %s (own %q): got %v", tc.method, tc.path, tc.own, got)
+		if got := TurnTokenMayCall(tc.method, tc.path, tc.sc); got != tc.want {
+			t.Errorf("%s %s: got %v want %v", tc.method, tc.path, got, tc.want)
 		}
 	}
 }
