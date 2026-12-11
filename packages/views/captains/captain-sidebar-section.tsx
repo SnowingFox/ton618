@@ -134,6 +134,7 @@ export function CaptainRow({
             <CaptainAvatar
               avatar={captain.captainAvatar}
               name={name}
+              seed={captain.id}
               size={28}
             />
             {needsYou && (
