@@ -46,9 +46,11 @@ type NodeHub struct {
 	publicURL    atomic.Value // string: TON618_PUBLIC_URL (SetPublicURL)
 	defaultWSID  string
 	onNodeChange func(info protocol.NodeInfo)
-	authn        NodeAuthenticator
-	frameHandler NodeFrameHandler
-	identities   map[string]NodeIdentity
+	// disconnectListeners run when a daemon node goes away for good (AddDisconnectListener).
+	disconnectListeners []func(nodeID string)
+	authn               NodeAuthenticator
+	frameHandler        NodeFrameHandler
+	identities          map[string]NodeIdentity
 }
 
 // SetAuthenticator installs daemon registration auth (nil = accept as before).
@@ -71,6 +73,19 @@ func (h *NodeHub) Identity(nodeID string) (NodeIdentity, bool) {
 	defer h.mu.RUnlock()
 	id, ok := h.identities[nodeID]
 	return id, ok
+}
+
+// AddDisconnectListener registers fn to be called with the node id whenever a connected
+// daemon node goes away: its connection closed and no newer connection replaced it. fn runs on
+// the closing connection's goroutine after node-change callbacks; keep it short (hand slow work
+// to a goroutine).
+func (h *NodeHub) AddDisconnectListener(fn func(nodeID string)) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	h.disconnectListeners = append(h.disconnectListeners, fn)
+	h.mu.Unlock()
 }
 
 // Disconnect closes a connected daemon node (token revoked, machine stopped).
@@ -269,16 +284,24 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 	var remote *RemoteDaemonNode
 	remote = NewRemoteDaemonNode(conn, info, func(disconnectedID string) {
 		h.mu.Lock()
+		removed := false
 		if cur, ok := h.nodes[disconnectedID]; ok && cur == remote {
 			delete(h.nodes, disconnectedID)
 			delete(h.identities, disconnectedID)
+			removed = true
 		}
+		listeners := append([]func(nodeID string){}, h.disconnectListeners...)
 		h.mu.Unlock()
 
 		if h.onNodeChange != nil {
 			offline := remote.Info()
 			offline.Status = protocol.NodeStatusOffline
 			h.onNodeChange(offline)
+		}
+		if removed {
+			for _, fn := range listeners {
+				fn(disconnectedID)
+			}
 		}
 	})
 

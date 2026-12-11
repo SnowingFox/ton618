@@ -84,6 +84,13 @@ type Provider interface {
 	KeepAlive(ctx context.Context, inst Instance, until time.Time) error
 }
 
+// VolumeInspector is implemented by providers whose kept volumes can disappear on their own
+// (removed by hand, lost with a host). VolumeExists reports whether volumeRef still exists, so
+// a wake recreates the sandbox from its snapshot and checkpoint instead of an empty disk.
+type VolumeInspector interface {
+	VolumeExists(ctx context.Context, volumeRef, poolNodeID string) (bool, error)
+}
+
 // Registry holds configured providers.
 type Registry struct {
 	mu        sync.RWMutex

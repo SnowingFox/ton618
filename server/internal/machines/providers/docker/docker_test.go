@@ -334,6 +334,38 @@ func TestLifecycleCommands(t *testing.T) {
 	}
 }
 
+func TestVolumeExists(t *testing.T) {
+	p, rec, _ := newTestProvider(t, func(args []string) *target.ExecResult {
+		if len(args) >= 2 && args[0] == "volume" && args[1] == "inspect" {
+			switch args[len(args)-1] {
+			case "ton618-m-m1":
+				return &target.ExecResult{Stdout: "ton618-m-m1\n"}
+			case "ton618-m-gone":
+				return notFound("volume")
+			default:
+				return &target.ExecResult{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon"}
+			}
+		}
+		return nil
+	})
+	ctx := context.Background()
+	if ok, err := p.VolumeExists(ctx, "ton618-m-m1", ""); err != nil || !ok {
+		t.Fatalf("existing volume = %v, %v", ok, err)
+	}
+	if got := strings.Join(rec.argsOf("volume")[0], " "); got != "volume inspect --format {{.Name}} ton618-m-m1" {
+		t.Errorf("volume inspect args = %q", got)
+	}
+	if ok, err := p.VolumeExists(ctx, "ton618-m-gone", ""); err != nil || ok {
+		t.Fatalf("missing volume = %v, %v", ok, err)
+	}
+	if _, err := p.VolumeExists(ctx, "ton618-m-x", ""); err == nil {
+		t.Fatal("a docker failure must be an error, not a missing volume")
+	}
+	if ok, err := p.VolumeExists(ctx, " ", ""); err != nil || ok {
+		t.Fatalf("empty ref = %v, %v", ok, err)
+	}
+}
+
 func TestInstanceWithoutRefDerivesContainer(t *testing.T) {
 	sim := newScripted()
 	sim.containers["ton618-m-m9-g4"] = "exited"

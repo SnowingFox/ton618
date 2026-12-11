@@ -1,10 +1,11 @@
 import * as React from "react";
-import { AlertCircle, ArrowRight } from "lucide-react";
-import type { TurnRecord } from "@ton618/core";
-import { Button, DotGridLoader, TextShimmer, cn } from "@ton618/ui";
+import { AlertCircle, ArrowRight, RotateCcw } from "lucide-react";
+import { useEditTurn, type TurnRecord } from "@ton618/core";
+import { Button, DotGridLoader, TextShimmer, cn, toast } from "@ton618/ui";
 import { FundingSheet, type FundingNeed } from "../billing/funding-sheet";
 import { machineFailureCopy, machineStageCopy } from "../machines/machine-model";
 import { AppLink } from "../navigation";
+import { buildMachineRetryInput, canRetryMachineFailure } from "./machine-retry";
 
 /**
  * Quiet status line at the top of a running turn while its cloud machine wakes
@@ -39,7 +40,7 @@ export function MachineStatusLine({
           {copy}
         </TextShimmer>
       )}
-      {status.message && (
+      {status.message && status.message !== copy && (
         <span
           className={cn(
             "min-w-0 truncate",
@@ -54,21 +55,55 @@ export function MachineStatusLine({
   );
 }
 
+/** What the failure card needs to replay a turn whose sandbox failed ("Retry"). */
+export interface MachineFailureRetry {
+  threadId: string;
+  turn: TurnRecord;
+  /** Only the thread's latest turn can be replayed. */
+  isLatestTurn: boolean;
+  /** Another turn is running in the thread. */
+  threadBusy: boolean;
+}
+
 /**
  * Friendly card for machine & billing failures (`out_of_credits`, `model_out_of_credits`,
- * `machine_capacity`, `machine_unavailable`) with direct funding actions or a link to fix it.
- * Returns null for other codes.
+ * `machine_capacity`, `machine_unavailable`, `machine_crash_loop`…) with direct funding actions
+ * or a link to fix it. Sandbox failures (`machine_disconnected`, `machine_unavailable`,
+ * `machine_error`, `machine_crash_loop`) of the latest turn also offer "Retry", which replays
+ * the turn with its original message, attachments and settings. Returns null for other codes.
  */
 export function MachineFailureNotice({
   code,
   message,
+  retry,
 }: {
   code?: string;
   message?: string;
+  retry?: MachineFailureRetry;
 }): React.JSX.Element | null {
   const [fundingOpen, setFundingOpen] = React.useState(false);
+  const editTurn = useEditTurn();
   const copy = machineFailureCopy(code);
   if (!copy) return null;
+
+  const canRetry =
+    retry !== undefined &&
+    canRetryMachineFailure(code, {
+      isLatestTurn: retry.isLatestTurn,
+      threadBusy: retry.threadBusy,
+    });
+  const retrying = editTurn.isPending;
+  const onRetry = () => {
+    if (!retry || retrying) return;
+    editTurn.mutate(
+      {
+        threadId: retry.threadId,
+        turnId: retry.turn.id,
+        input: buildMachineRetryInput(retry.turn),
+      },
+      { onError: (err) => toast.error(`Couldn't retry: ${err.message}`) },
+    );
+  };
 
   const isCreditsFailure =
     code === "out_of_credits" || code === "model_out_of_credits";
@@ -114,6 +149,31 @@ export function MachineFailureNotice({
                 className="inline-flex items-center gap-1 px-1 text-micro font-medium text-muted-foreground-1 underline-offset-4 hover:text-foreground hover:underline"
               >
                 <span>Open billing</span>
+                <ArrowRight className="size-3" />
+              </AppLink>
+            </div>
+          ) : canRetry ? (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <Button
+                type="button"
+                size="xs"
+                data-slot="machine-failure-retry"
+                disabled={retrying}
+                aria-busy={retrying}
+                onClick={onRetry}
+              >
+                {retrying ? (
+                  <DotGridLoader size={10} label="Retrying" className="shrink-0" />
+                ) : (
+                  <RotateCcw className="size-3" />
+                )}
+                <span>Retry</span>
+              </Button>
+              <AppLink
+                to={copy.link.to}
+                className="inline-flex items-center gap-1 px-1 text-micro font-medium text-muted-foreground-1 underline-offset-4 hover:text-foreground hover:underline"
+              >
+                <span>{copy.link.label}</span>
                 <ArrowRight className="size-3" />
               </AppLink>
             </div>

@@ -418,6 +418,29 @@ func (p *Provider) DeleteVolume(ctx context.Context, volumeRef string, poolNodeI
 	return nil
 }
 
+var _ machines.VolumeInspector = (*Provider)(nil)
+
+// VolumeExists implements machines.VolumeInspector (`docker volume inspect`): false when Docker
+// no longer knows the volume (removed by hand or lost with its pool node's disk).
+func (p *Provider) VolumeExists(ctx context.Context, volumeRef, poolNodeID string) (bool, error) {
+	volumeRef = strings.TrimSpace(volumeRef)
+	if volumeRef == "" {
+		return false, nil
+	}
+	pool := p.pool(poolNodeID)
+	res, err := p.docker(ctx, pool, quickTimeout, nil, "volume", "inspect", "--format", "{{.Name}}", volumeRef)
+	if err != nil {
+		return false, err
+	}
+	if res.ExitCode != 0 {
+		if isMissing(res) {
+			return false, nil
+		}
+		return false, fmt.Errorf("docker volume inspect %s on %s: %s", volumeRef, pool, firstLine(res.Stderr, res.Stdout))
+	}
+	return true, nil
+}
+
 // Inspect implements machines.Provider. A container Docker doesn't know is InstanceMissing.
 func (p *Provider) Inspect(ctx context.Context, inst machines.Instance) (machines.InstanceStatus, error) {
 	pool, name := p.resolve(inst)

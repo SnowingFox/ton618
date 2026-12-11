@@ -191,6 +191,7 @@ func (c *Controller) KeepAwake(ctx context.Context, id string, hours int) (Machi
 			return MachineDetail{}, err
 		}
 	}
+	c.resetCrashLoop(id, "") // keeping it awake is user intent: clear the crash-loop breaker
 	now := c.now()
 	until := now.Add(d)
 	if _, err := c.store.ReleaseMachineLeases(ctx, id, machines.LeaseManual, now); err != nil {
