@@ -12,3 +12,9 @@ type Layer struct {
 func New(name string) Layer {
 	return Layer{Name: name}
 }
+
+// Describe renders the layer's name with a stable prefix, so callers can log a
+// layer without knowing how it is stored.
+func (l Layer) Describe() string {
+	return "layer: " + l.Name
+}
