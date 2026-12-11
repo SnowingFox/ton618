@@ -179,7 +179,7 @@ func NewCoordinator(
 // TurnTokenIssuer mints a turn-scoped gateway token (auth.Authenticator.IssueTurnToken) so a
 // harness on a cloud machine calls the server gateway without holding provider keys.
 type TurnTokenIssuer interface {
-	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID string, ttl time.Duration) (string, error)
+	IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error)
 	RevokeTurnToken(ctx context.Context, token string)
 }
 
@@ -771,7 +771,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
 	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
-		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeInfo.Meta.RouteID, 8*time.Hour); err == nil && tok != "" {
+		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 8*time.Hour); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 			if tgtCfg.MachineID != "" {
@@ -822,7 +822,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
 		// model route: the turn-token API allowlist, no gateway access.
-		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, "", 8*time.Hour); err == nil && tok != "" {
+		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, "", "", 8*time.Hour); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 		}
 	}

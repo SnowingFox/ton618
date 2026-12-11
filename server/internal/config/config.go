@@ -50,14 +50,31 @@ type Config struct {
 	AuthTrustedNetworks string
 	// MachineAddr (TON618_MACHINE_ADDR) is the listen address of the machine-facing listener:
 	// /ws/nodes, /gateway/* and /api/* with no local-owner shortcut (every request needs a
-	// token). Default: TON618_ADDR's host with port+10 (127.0.0.1:8628); "off" disables it
-	// (empty here). See docs/machines/PLAN.md "Machine listener".
+	// token). Default: TON618_ADDR's host with port 0, an ephemeral port the server remembers
+	// in MachineAddrFile and reuses on the next boot (sleeping machines keep the URL they were
+	// created with). "off" disables it (empty here). main.go rewrites it to the bound address
+	// before anything reads it. See docs/machines/PLAN.md "Machine listener".
 	MachineAddr string
+	// MachineAddrFile (TON618_MACHINE_ADDR_FILE, default ~/.ton618/machine-addr.json) remembers
+	// the ephemeral machine listener address per main address.
+	MachineAddrFile string
+	// LocalTrust (TON618_LOCAL_TRUST) decides which tokenless callers are the local owner in
+	// local auth mode: "secret" requires the local secret (LocalSecretFile) as a bearer token
+	// or the ton618_ls cookie; "loopback" also trusts loopback peers with a local Host header
+	// (the pre-machines behaviour). Default: secret when machines are enabled (docker machines
+	// reach the host's loopback ports), else loopback.
+	LocalTrust string
+	// LocalSecretFile (TON618_LOCAL_SECRET_FILE, default ~/.ton618/local-secret, 0600) holds
+	// the local owner secret (ton_ls_…). The server creates it on first boot; the ton CLI,
+	// the desktop app, its daemon and the Vite dev proxy on this computer read it.
+	LocalSecretFile string
 }
 
-// MachineAddrPortOffset is the default distance between the main and the machine listener
-// ports (8618 → 8628).
-const MachineAddrPortOffset = 10
+// Local trust modes (Config.LocalTrust).
+const (
+	LocalTrustSecret   = "secret"
+	LocalTrustLoopback = "loopback"
+)
 
 // R2Config configures the Cloudflare R2 (S3-compatible) blob driver.
 type R2Config struct {
@@ -168,12 +185,44 @@ func Load() Config {
 	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
 	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
 	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
+	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
+	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"), cfg.Machines.Enabled)
+	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
 	return cfg
 }
 
+// ResolveLocalTrust returns the local trust mode: raw when it is "secret" or "loopback",
+// else secret when machines are enabled (the docker provider is registered with them, and
+// containers reach the host's loopback ports) and loopback otherwise. Unknown values are
+// secret: a typo must not open the owner to containers.
+func ResolveLocalTrust(raw string, machinesEnabled bool) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case LocalTrustLoopback:
+		return LocalTrustLoopback
+	case LocalTrustSecret:
+		return LocalTrustSecret
+	case "":
+		if machinesEnabled {
+			return LocalTrustSecret
+		}
+		return LocalTrustLoopback
+	}
+	return LocalTrustSecret
+}
+
+// DefaultLocalSecretFile is TON618_LOCAL_SECRET_FILE, else ~/.ton618/local-secret (getenv is
+// os.Getenv; the daemon and tests pass their own).
+func DefaultLocalSecretFile(getenv func(string) string) string {
+	if v := strings.TrimSpace(getenv("TON618_LOCAL_SECRET_FILE")); v != "" {
+		return ExpandHome(v)
+	}
+	return ExpandHome("~/.ton618/local-secret")
+}
+
 // ResolveMachineAddr returns the machine listener address: raw (TON618_MACHINE_ADDR) when set,
-// "" when raw disables it (off, none, false, 0, disabled), else mainAddr's host with the port
-// moved up by MachineAddrPortOffset.
+// "" when raw disables it (off, none, false, 0, disabled), else mainAddr's host with port 0:
+// an ephemeral port (see ListenMachine), never a port derived from the main one. An
+// unparsable mainAddr uses 127.0.0.1.
 func ResolveMachineAddr(raw, mainAddr string) string {
 	raw = strings.TrimSpace(raw)
 	switch strings.ToLower(raw) {
@@ -183,15 +232,11 @@ func ResolveMachineAddr(raw, mainAddr string) string {
 	default:
 		return raw
 	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(mainAddr))
+	host, _, err := net.SplitHostPort(strings.TrimSpace(mainAddr))
 	if err != nil {
-		host, port = "127.0.0.1", "8618"
+		host = "127.0.0.1"
 	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n <= 0 || n+MachineAddrPortOffset > 65535 {
-		n = 8618
-	}
-	return net.JoinHostPort(host, strconv.Itoa(n+MachineAddrPortOffset))
+	return net.JoinHostPort(host, "0")
 }
 
 // containerHostAlias is the name docker machines use for the host (docker run --add-host
@@ -200,7 +245,8 @@ const containerHostAlias = "host.docker.internal"
 
 // MachineBaseURL is the http(s) base URL machines use to reach this server (daemon, `ton`
 // CLI, model gateway): TON618_PUBLIC_URL when set (remote and Cloudflare machines), else the
-// machine listener (TON618_MACHINE_ADDR) with loopback and wildcard hosts as
+// machine listener (TON618_MACHINE_ADDR; with port 0, the address published at bind time by
+// PublishMachineAddr) with loopback and wildcard hosts as
 // host.docker.internal, since local machines are docker containers. With the machine listener
 // off it falls back to the main listener (tokens still work there; tokenless calls from
 // containers are refused).
@@ -209,6 +255,11 @@ func (c Config) MachineBaseURL() string {
 		return pub
 	}
 	addr := strings.TrimSpace(c.MachineAddr)
+	if _, p, err := net.SplitHostPort(addr); err == nil && p == "0" {
+		// Ephemeral port: the address bound at listen time (PublishMachineAddr). Before that
+		// there is no machine URL yet; fall back to the main listener (tokens only).
+		addr = PublishedMachineAddr()
+	}
 	if addr == "" {
 		addr = strings.TrimSpace(c.Addr)
 	}

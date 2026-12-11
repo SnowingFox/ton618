@@ -153,7 +153,7 @@ func newGitHubAuthFixture(t *testing.T, allowed string) *githubAuthFixture {
 	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: gh.URL, WebBaseURL: gh.URL, Telemetry: sink})
 
 	cfg := config.Load()
-	cfg.AuthMode, cfg.GitHubAllowed = "local", allowed
+	cfg.AuthMode, cfg.LocalTrust, cfg.GitHubAllowed = "local", config.LocalTrustLoopback, allowed
 	authSvc := auth.NewService(store, kv.NewMemory(), cfg, auth.Options{LocalWorkspaceID: ws, LocalUserID: owner})
 	srv := NewServer(Dependencies{Config: cfg, DB: store, Auth: authSvc, KV: kv.NewMemory(), GitHub: platform, Telemetry: sink})
 	srv.workspaceID, srv.userID = ws, owner
@@ -378,10 +378,21 @@ func TestGitHubSignInAllowlistAndRoles(t *testing.T) {
 	req := func(cookie, id, role string) int {
 		r := httptest.NewRequest("PATCH", "/api/admin/users/"+id, strings.NewReader(`{"role":"`+role+`"}`))
 		r.RemoteAddr, r.Host = "203.0.113.9:1", "ton618.example.com"
+		r.Header.Set("Content-Type", "application/json")
 		r.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: cookie})
 		rec := httptest.NewRecorder()
 		f.router.ServeHTTP(rec, r)
 		return rec.Code
+	}
+	// Session cookies are browser-attached, so CSRF checks apply to mutations.
+	csrfReq := httptest.NewRequest("PATCH", "/api/admin/users/"+alice.UserID, strings.NewReader(`{"role":"admin"}`))
+	csrfReq.RemoteAddr, csrfReq.Host = "203.0.113.9:1", "ton618.example.com"
+	csrfReq.Header.Set("Content-Type", "text/plain")
+	csrfReq.AddCookie(&http.Cookie{Name: auth.SessionCookie, Value: ownerCookie})
+	csrfRec := httptest.NewRecorder()
+	f.router.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != 403 {
+		t.Fatalf("session cookie CSRF text/plain: %d", csrfRec.Code)
 	}
 	if code := req(ownerCookie, alice.UserID, "admin"); code != 200 {
 		t.Fatalf("promote: %d", code)

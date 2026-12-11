@@ -1,0 +1,132 @@
+package auth
+
+import (
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Local owner secret. In local auth mode the person at this computer is the owner; a loopback
+// peer is not proof of that (Docker Desktop and Colima deliver container traffic from
+// 127.0.0.1, and containers can send any Host header). The secret lives in a host file
+// (~/.ton618/local-secret, 0600) that containers cannot read:
+//   - the ton CLI, the desktop app (renderer requests and its daemon) send it as
+//     `Authorization: Bearer ton_ls_…`;
+//   - browsers hold it in the HttpOnly, SameSite=Strict cookie ton618_ls, set by the login URL
+//     `<server>/?ls=<secret>` (printed at startup; cookies are per host, not per port, so the
+//     Vite dev server on 127.0.0.1:5178 sends the same cookie through its proxy).
+const (
+	LocalSecretPrefix = "ton_ls_"
+	LocalSecretCookie = "ton618_ls"
+	// LocalLoginParam is the query parameter of the login URL.
+	LocalLoginParam = "ls"
+	// localCookieMaxAge: the secret survives restarts, so the cookie can too (browsers cap at
+	// 400 days).
+	localCookieMaxAge = 400 * 24 * time.Hour
+)
+
+// LoadOrCreateLocalSecret reads the local owner secret from path, creating it (0600, parent
+// 0700) with a fresh ton_ls_ secret when missing. created reports a new file.
+func LoadOrCreateLocalSecret(path string) (secret string, created bool, err error) {
+	if strings.TrimSpace(path) == "" {
+		return "", false, errors.New("local secret: no file configured")
+	}
+	if s, err := ReadLocalSecret(path); err == nil {
+		return s, false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, err
+	}
+	secret, err = NewSecret(LocalSecretPrefix)
+	if err != nil {
+		return "", false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", false, fmt.Errorf("local secret: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		// Another server created it first: use theirs.
+		s, rerr := ReadLocalSecret(path)
+		return s, false, rerr
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("local secret: %w", err)
+	}
+	if _, err := f.WriteString(secret + "\n"); err != nil {
+		_ = f.Close()
+		return "", false, fmt.Errorf("local secret: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", false, fmt.Errorf("local secret: %w", err)
+	}
+	return secret, true, nil
+}
+
+// ReadLocalSecret reads an existing local secret file (fs.ErrNotExist when missing).
+func ReadLocalSecret(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	s := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(s, LocalSecretPrefix) || len(s) < len(LocalSecretPrefix)+32 {
+		return "", fmt.Errorf("local secret %s: malformed (delete it to regenerate)", path)
+	}
+	return s, nil
+}
+
+// LocalLoginURL is the browser login link for base (the server or Vite origin).
+func LocalLoginURL(base, secret string) string {
+	return strings.TrimRight(base, "/") + "/?" + LocalLoginParam + "=" + url.QueryEscape(secret)
+}
+
+// validLocalSecret compares candidate with the configured secret in constant time.
+func (s *Service) validLocalSecret(candidate string) bool {
+	if s.localSecret == "" || candidate == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(s.localSecret)) == 1
+}
+
+// localSecretCookie reports whether r presents the local secret through the ton618_ls cookie
+// (browsers). Bearer secrets are resolved by Resolve.
+func (s *Service) localSecretCookie(r *http.Request) bool {
+	c, err := r.Cookie(LocalSecretCookie)
+	return err == nil && s.validLocalSecret(c.Value)
+}
+
+// LocalLoginHandler serves the login URL on the main listener: GET <any path>?ls=<secret>
+// sets the ton618_ls cookie and redirects to the same path without the parameter. A wrong
+// secret is 401. Requests without the parameter pass through. Never mount it on the machine
+// listener (it refuses there anyway).
+func (s *Service) LocalLoginHandler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || !q.Has(LocalLoginParam) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if OnUntrustedListener(r) || !s.LocalMode() || !s.validLocalSecret(strings.TrimSpace(q.Get(LocalLoginParam))) {
+			http.Error(w, "invalid ton618 login link: use the one printed by ton618-server at startup", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name: LocalSecretCookie, Value: s.localSecret, Path: "/", HttpOnly: true,
+			SameSite: http.SameSiteStrictMode, MaxAge: int(localCookieMaxAge / time.Second),
+			Secure: r.TLS != nil,
+		})
+		q.Del(LocalLoginParam)
+		u := *r.URL
+		u.RawQuery = q.Encode()
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		http.Redirect(w, r, u.RequestURI(), http.StatusSeeOther)
+	})
+}

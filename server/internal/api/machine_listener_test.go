@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -111,21 +112,35 @@ type listenerFixture struct {
 	threadsKey    string // ton_sk_, threads scope
 	gatewayKey    string // ton_sk_, gateway scope only
 	turnTok       string // ton_tt_, route "official"
+	magpieTurn    string // ton_tt_, route "magpie"
+	byokTurn      string // ton_tt_, a BYOK route
 	routelessTurn string // ton_tt_, no route (ton CLI credential)
 	nodeTok       string // ton_nt_, machine-m1 generation 1
+	localSecret   string // ton_ls_
 }
 
 func newListenerFixture(t *testing.T) *listenerFixture {
 	t.Helper()
-	cfg := config.Config{AuthMode: "local", Addr: "127.0.0.1:8661", MachineAddr: "127.0.0.1:8671"}
-	svc := auth.NewService(newMemAuthStore(), kv.NewMemory(), cfg, auth.Options{})
+	return newListenerFixtureWith(t, config.LocalTrustLoopback)
+}
+
+// newListenerFixtureWith builds the fixture with a local trust mode (config.LocalTrust*) and a
+// local secret.
+func newListenerFixtureWith(t *testing.T, trust string) *listenerFixture {
+	t.Helper()
+	cfg := config.Config{AuthMode: "local", Addr: "127.0.0.1:8661", MachineAddr: "127.0.0.1:8671", LocalTrust: trust}
+	secret, _, err := auth.LoadOrCreateLocalSecret(filepath.Join(t.TempDir(), "local-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := auth.NewService(newMemAuthStore(), kv.NewMemory(), cfg, auth.Options{LocalSecret: secret})
 	hub := realtime.NewHub(fakeHubStore{})
 	t.Cleanup(hub.Close)
 	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(protocol.NodeInfo) {})
 	nodeHub.SetAuthenticator(svc.NodeAuthenticator())
 	srv := NewServer(Dependencies{Config: cfg, Auth: svc, KV: kv.NewMemory(), RealtimeHub: hub, NodeHub: nodeHub,
 		ModelGateway: gateway.NewModelGateway(gateway.ModelGatewayConfig{Auth: svc})})
-	f := &listenerFixture{svc: svc}
+	f := &listenerFixture{svc: svc, localSecret: secret}
 	// No /gateway/v1 relay configured: calls that pass the machine listener's token check get
 	// the router's 503 daemon_offline stand-in.
 	main := srv.Router()
@@ -134,6 +149,7 @@ func newListenerFixture(t *testing.T) *listenerFixture {
 
 	ctx := context.Background()
 	owner := svc.LocalOwner()
+	f.main = svc.LocalLoginHandler(main)
 	mk := func(scopes ...auth.Scope) string {
 		k, err := svc.CreateAPIKey(ctx, owner, auth.CreateAPIKeyInput{Name: "w11", Scopes: scopes})
 		if err != nil {
@@ -142,11 +158,16 @@ func newListenerFixture(t *testing.T) *listenerFixture {
 		return k.Secret
 	}
 	f.readKey, f.threadsKey, f.gatewayKey = mk(auth.ScopeRead), mk(auth.ScopeThreads), mk(auth.ScopeGateway)
-	var err error
-	if f.turnTok, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-1", "official", time.Hour); err != nil {
+	if f.turnTok, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-1", "official", "official", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if f.routelessTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-2", "", time.Hour); err != nil {
+	if f.magpieTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-3", "magpie", "magpie", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if f.byokTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-4", "byok-1", "byok", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if f.routelessTurn, err = svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, "th-1", "tu-2", "", "", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if f.nodeTok, err = svc.IssueNodeToken(ctx, db.DefaultWorkspaceID, "machine-m1", "machine", "m1", 1, 0); err != nil {
@@ -204,10 +225,13 @@ func TestMachineListenerRequiresTokens(t *testing.T) {
 		{"relay routeless turn token", "POST", "/gateway/v1/messages", mhost, "TURN0", 403},
 		{"relay read key", "POST", "/gateway/v1/messages", mhost, "READ", 403},
 		{"relay node token", "POST", "/gateway/v1/messages", mhost, "NODE", 403},
-		{"relay turn token passes", "POST", "/gateway/v1/messages", mhost, "TURN", 503}, // relay offline in tests
+		// The relay is unmetered: only magpie turn tokens; official/BYOK use their gateways.
+		{"relay official turn token", "POST", "/gateway/v1/messages", mhost, "TURN", 403},
+		{"relay byok turn token", "POST", "/gateway/v1/messages", mhost, "BYOK", 403},
+		{"relay magpie turn token passes", "POST", "/gateway/v1/messages", mhost, "MAGPIE", 503}, // relay offline in tests
 		{"relay gateway key passes", "POST", "/gateway/v1/messages", mhost, "GATEWAY", 503},
 	} {
-		tok := map[string]string{"READ": f.readKey, "TURN": f.turnTok, "TURN0": f.routelessTurn, "NODE": f.nodeTok, "GATEWAY": f.gatewayKey}[tc.token]
+		tok := map[string]string{"READ": f.readKey, "TURN": f.turnTok, "TURN0": f.routelessTurn, "NODE": f.nodeTok, "GATEWAY": f.gatewayKey, "MAGPIE": f.magpieTurn, "BYOK": f.byokTurn}[tc.token]
 		if tok == "" {
 			tok = tc.token
 		}
@@ -238,6 +262,42 @@ func TestMainListenerRejectsContainerHosts(t *testing.T) {
 	}
 	if rec := serve(f.main, "GET", "/api/api-keys", "host.docker.internal:8661", ""); rec.Code != 401 {
 		t.Fatalf("api keys via host.docker.internal: %d", rec.Code)
+	}
+}
+
+// TON618_LOCAL_TRUST=secret (default with machines): a container that guesses the main port and
+// forges `Host: 127.0.0.1` gets 401; the local secret (CLI/desktop bearer, browser cookie) is
+// the owner; the secret is refused on the machine listener.
+func TestMainListenerSecretTrust(t *testing.T) {
+	f := newListenerFixtureWith(t, config.LocalTrustSecret)
+	for _, tc := range []struct {
+		name, host, bearer string
+		cookie             bool
+		want               int
+	}{
+		{"forged local host", "127.0.0.1:8661", "", false, 401},
+		{"forged localhost", "localhost:8661", "", false, 401},
+		{"bearer secret", "127.0.0.1:8661", f.localSecret, false, 200},
+		{"cookie secret", "127.0.0.1:5178", "", true, 200},
+		{"wrong secret", "127.0.0.1:8661", "ton_ls_wrong", false, 401},
+	} {
+		req := httptest.NewRequest("GET", "/api/auth/whoami", nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Host = tc.host
+		if tc.bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
+		if tc.cookie {
+			req.AddCookie(&http.Cookie{Name: auth.LocalSecretCookie, Value: f.localSecret})
+		}
+		rec := httptest.NewRecorder()
+		f.main.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: %d want %d (%s)", tc.name, rec.Code, tc.want, rec.Body)
+		}
+	}
+	if rec := serve(f.machine, "GET", "/api/auth/whoami", "127.0.0.1:8671", f.localSecret); rec.Code != 401 {
+		t.Fatalf("local secret on the machine listener: %d", rec.Code)
 	}
 }
 
@@ -283,6 +343,8 @@ func TestClientWebSocketsRequireAuth(t *testing.T) {
 		{"events read key header", "/ws/events", "host.docker.internal:" + port, f.readKey, "", 101},
 		{"events read key query", "/ws/events", "host.docker.internal:" + port, "", f.readKey, 101},
 		{"thread turn token query", "/ws/threads/th-1", "host.docker.internal:" + port, "", f.turnTok, 101},
+		{"other thread turn token", "/ws/threads/th-2", "host.docker.internal:" + port, "", f.turnTok, 403},
+		{"events turn token", "/ws/events", "host.docker.internal:" + port, "", f.turnTok, 101},
 		{"events gateway-only key", "/ws/events", "host.docker.internal:" + port, "", f.gatewayKey, 403},
 		{"events node token", "/ws/events", "host.docker.internal:" + port, "", f.nodeTok, 403},
 		{"events bad token", "/ws/events", "", "", "ton_sk_bogus", 401},
@@ -297,23 +359,26 @@ func TestClientWebSocketsRequireAuth(t *testing.T) {
 		}
 	}
 
-	// A read-only key watches a thread but cannot drive it.
-	conn, _ := dial("/ws/threads/th-1", "", "", f.readKey)
-	if conn == nil {
-		t.Fatal("read key could not open the thread socket")
-	}
-	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var hello protocol.WSServerMessage
-	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
-		t.Fatalf("hello: %+v %v", hello, err)
-	}
-	if err := conn.WriteJSON(protocol.WSClientMessage{Type: "turn.cancel", ThreadID: "th-1"}); err != nil {
-		t.Fatal(err)
-	}
-	var refusal protocol.WSServerMessage
-	if err := conn.ReadJSON(&refusal); err != nil || refusal.Type != "error" || refusal.Code != "forbidden" {
-		t.Fatalf("view-only cancel: %+v %v", refusal, err)
+	// A read-only key, and a turn token on its own thread, watch a thread but cannot drive it
+	// (agents never approve, steer or cancel over the socket).
+	for name, tok := range map[string]string{"read key": f.readKey, "turn token": f.turnTok} {
+		conn, _ := dial("/ws/threads/th-1", "", "", tok)
+		if conn == nil {
+			t.Fatalf("%s could not open the thread socket", name)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var hello protocol.WSServerMessage
+		if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" {
+			t.Fatalf("%s hello: %+v %v", name, hello, err)
+		}
+		if err := conn.WriteJSON(protocol.WSClientMessage{Type: "turn.cancel", ThreadID: "th-1"}); err != nil {
+			t.Fatal(err)
+		}
+		var refusal protocol.WSServerMessage
+		if err := conn.ReadJSON(&refusal); err != nil || refusal.Type != "error" || refusal.Code != "forbidden" {
+			t.Fatalf("%s view-only cancel: %+v %v", name, refusal, err)
+		}
+		_ = conn.Close()
 	}
 }
 

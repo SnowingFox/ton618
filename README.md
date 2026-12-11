@@ -17,7 +17,8 @@ A local-first AI coding workbench for **Claude Code**, **Codex**, and **OpenCode
 
 ```bash
 docker compose up --build -d
-# Open http://localhost:8618
+# Sign in once with the login link the server prints (sets an HttpOnly cookie):
+docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'
 ```
 
 To bridge your local Mac/Linux machine (local repos, `~/.ssh/config`, Magpie gateway, and local agent CLIs) into a containerized or remote server:
@@ -42,6 +43,15 @@ make server
 make dev-web
 make dev-desktop
 ```
+
+### Local owner and the local secret
+
+In the default local auth mode, the person at this computer is the owner. Docker containers (cloud machines, docker targets) reach the host's loopback ports, so with machines enabled (the default) a loopback connection alone is not trusted. The server writes a random secret to `~/.ton618/local-secret` (0600; override with `TON618_LOCAL_SECRET_FILE`), and only callers that present it are the local owner:
+
+- the `ton` CLI, the desktop app (and its daemon) and the Vite dev proxy (`make dev-web`) read the file and send `Authorization: Bearer ton_ls_…`. No setup is needed;
+- a browser on the single-port server signs in once with the login link printed at startup (`http://127.0.0.1:8618/?ls=…`). It sets an HttpOnly, SameSite=Strict cookie.
+
+`TON618_LOCAL_TRUST=loopback` restores the old behaviour, where any loopback caller with a local `Host` is the owner. It is the default when `TON618_MACHINES_ENABLED=false`. Use it only on computers that run no containers. See `docs/machines/PLAN.md` ("Machine listener") for the details.
 
 ## Architecture
 

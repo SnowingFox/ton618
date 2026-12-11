@@ -63,7 +63,13 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
   if (method === 'GET' && path === '/api/devices/pairings') return { body: pairings };
   if (method === 'POST' && path.endsWith('/approve')) {
     const input = body as { name: string; access: 'shared' | 'personal' };
-    return { body: { ...devices[0], nodeId: 'node-new-03', name: input.name, access: input.access } };
+    // Server shape: the decided pairing and the new device.
+    return {
+      body: {
+        pairing: { ...pairings[0], status: 'approved' },
+        device: { ...devices[0], nodeId: 'node-new-03', name: input.name, access: input.access },
+      },
+    };
   }
   if (method === 'POST' && path.endsWith('/reject')) return { status: 204 };
   if (method === 'DELETE' && path.startsWith('/api/devices/')) return { status: 204 };

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 )
 
@@ -46,8 +47,8 @@ func machinePathAllowed(p string) bool {
 	if clean != p {
 		return false
 	}
-	if strings.HasPrefix(p, "/api/devices/pair/") {
-		return false // device pairing is for computers the user adds, never for machines
+	if strings.HasPrefix(p, "/api/devices/pair/") || strings.HasPrefix(p, "/api/auth/github/") || p == "/api/auth/logout" {
+		return false // device pairing and browser sign-in are for users, never for machines
 	}
 	return p == "/ws/nodes" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/gateway/")
 }
@@ -62,9 +63,11 @@ func isRelayPath(p string) bool {
 	return !(rest == "/official" || strings.HasPrefix(rest, "/official/") || strings.HasPrefix(rest, "/r/"))
 }
 
-// allowMachineRelay admits a relay call on the machine listener only with a turn token bound to
-// a model route or an API key with the gateway scope (writes 401/403 otherwise). Route-less
-// turn tokens (the `ton` CLI credential of turns without a server-side route) are refused.
+// allowMachineRelay admits a relay call on the machine listener only with a turn token of a
+// magpie route or an API key with the gateway scope (writes 401/403 otherwise). The relay is
+// not metered, so official and BYOK turn tokens are refused (they use the metered
+// /gateway/official and /gateway/r/{routeId}), and so are route-less turn tokens (the `ton`
+// CLI credential).
 func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool {
 	tok := auth.BearerToken(r)
 	if tok == "" {
@@ -82,11 +85,12 @@ func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool 
 		writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
 		return false
 	}
-	if (p.Kind == auth.PrincipalTurn && p.RouteID != "") || (p.Kind == auth.PrincipalUser && p.HasScope(auth.ScopeGateway)) {
+	if (p.Kind == auth.PrincipalTurn && p.RouteID != "" && p.RouteKind == string(protocol.RouteKindMagpie)) ||
+		(p.Kind == auth.PrincipalUser && p.HasScope(auth.ScopeGateway)) {
 		return true
 	}
-	s.auditDenied(r, p, "machine listener relay needs a turn token or a gateway key")
-	writeError(w, http.StatusForbidden, "forbidden", "the gateway relay needs a turn token or an API key with the gateway scope")
+	s.auditDenied(r, p, "machine listener relay needs a magpie turn token or a gateway key")
+	writeError(w, http.StatusForbidden, "forbidden", "the /gateway/v1 relay needs a turn token of a magpie route or an API key with the gateway scope; official and BYOK routes use /gateway/official and /gateway/r/{routeId}")
 	return false
 }
 
@@ -95,17 +99,21 @@ func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool 
 // `token` query parameter; without one, the local owner rules of auth.Service.Resolve apply
 // (loopback with a local Host in local mode). Callers need read access: the local owner,
 // turn tokens, and API keys with the read or threads scope. Keys without the threads scope
-// get a view-only connection (thread commands such as steer or cancel are refused).
+// get a view-only connection (thread commands such as steer or cancel are refused). Turn
+// tokens are always view-only and may only open their own thread or its crew.
 func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := auth.FromContext(r.Context())
 		if p.Kind == auth.PrincipalAnonymous {
-			var err error
-			if tok := wsToken(r); tok != "" {
-				p, err = s.auth.ResolveToken(r.Context(), tok)
-			} else {
-				p, err = s.auth.Resolve(r)
+			// A `?token=` (browsers cannot set headers on a WebSocket) is resolved like an
+			// Authorization header, so the local secret gets the same listener checks.
+			ar := r
+			if tok := wsToken(r); tok != "" && auth.BearerToken(r) == "" {
+				ar = r.Clone(r.Context())
+				ar.Header.Set("Authorization", "Bearer "+tok)
 			}
+			var err error
+			p, err = s.auth.Resolve(ar)
 			if err != nil {
 				if !errors.Is(err, auth.ErrUnauthorized) {
 					writeError(w, http.StatusServiceUnavailable, "auth_unavailable", "could not verify the token")
@@ -119,7 +127,16 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 		p = untrustedListenerPrincipal(r, p)
 		viewOnly := false
 		switch p.Kind {
-		case auth.PrincipalLocalOwner, auth.PrincipalTurn:
+		case auth.PrincipalLocalOwner:
+		case auth.PrincipalTurn:
+			// Agents watch; a human steers, cancels and decides. Thread sockets only for the
+			// token's own thread and its crew; /ws/events is read-only anyway.
+			viewOnly = true
+			if id, ok := strings.CutPrefix(r.URL.Path, "/ws/threads/"); ok && !s.turnScope(r.Context(), p).controls(strings.Trim(id, "/")) {
+				s.auditDenied(r, p, "turn token on another thread's socket")
+				writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only watch their own thread and its crew")
+				return
+			}
 		case auth.PrincipalUser:
 			if !p.HasScope(auth.ScopeRead) && !p.HasScope(auth.ScopeThreads) {
 				s.auditDenied(r, p, "websocket needs the read or threads scope")

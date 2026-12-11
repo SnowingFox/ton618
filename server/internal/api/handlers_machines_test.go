@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
@@ -75,6 +76,13 @@ func (p *apiFakeProvider) KeepAlive(context.Context, machines.Instance, time.Tim
 
 func newMachinesAPITestServer(t *testing.T) (*Server, *lifecycle.Controller) {
 	t.Helper()
+	return newMachinesAPITestServerWithAuth(t, nil)
+}
+
+// newMachinesAPITestServerWithAuth is newMachinesAPITestServer with an authenticator (nil: the
+// default local-owner one).
+func newMachinesAPITestServerWithAuth(t *testing.T, authn auth.Authenticator) (*Server, *lifecycle.Controller) {
+	t.Helper()
 	store := openAPITestDB(t)
 	cfg := config.Load()
 	cfg.Machines.Enabled = true
@@ -83,7 +91,7 @@ func newMachinesAPITestServer(t *testing.T) (*Server, *lifecycle.Controller) {
 	reg.Register(&apiFakeProvider{insts: map[string]machines.InstanceState{}})
 	hub := node.NewNodeHub("default", nil)
 	ctrl := lifecycle.NewController(lifecycle.Deps{Store: store, Registry: reg, Nodes: hub, Config: cfg})
-	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Machines: ctrl})
+	srv := NewServer(Dependencies{Config: cfg, DB: store, NodeHub: hub, Machines: ctrl, Auth: authn})
 	return srv, ctrl
 }
 

@@ -266,7 +266,7 @@ func TestAPIKeyCreationLimits(t *testing.T) {
 func TestTurnTokens(t *testing.T) {
 	svc, _, clk, mem := newService(t, "local")
 	ctx := context.Background()
-	tok, err := svc.IssueTurnToken(ctx, "default", "th1", "tu1", "official", 30*24*time.Hour)
+	tok, err := svc.IssueTurnToken(ctx, "default", "th1", "tu1", "official", "official", 30*24*time.Hour)
 	if err != nil || !strings.HasPrefix(tok, auth.TurnTokenPrefix) {
 		t.Fatalf("issue: %q %v", tok, err)
 	}
@@ -649,7 +649,7 @@ func TestUntrustedListenerResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turnTok, err := svc.IssueTurnToken(ctx, "default", "th", "tu", "official", time.Hour)
+	turnTok, err := svc.IssueTurnToken(ctx, "default", "th", "tu", "official", "official", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

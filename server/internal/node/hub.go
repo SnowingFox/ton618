@@ -8,12 +8,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -41,6 +43,7 @@ type NodeHub struct {
 	embeddedID   string
 	nodes        map[string]NodeRuntime
 	upgrader     websocket.Upgrader
+	publicURL    atomic.Value // string: TON618_PUBLIC_URL (SetPublicURL)
 	defaultWSID  string
 	onNodeChange func(info protocol.NodeInfo)
 	authn        NodeAuthenticator
@@ -85,7 +88,7 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 	if defaultWorkspaceID == "" {
 		defaultWorkspaceID = "default"
 	}
-	return &NodeHub{
+	h := &NodeHub{
 		nodes:        make(map[string]NodeRuntime),
 		identities:   make(map[string]NodeIdentity),
 		defaultWSID:  defaultWorkspaceID,
@@ -93,9 +96,21 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
 			WriteBufferSize: 32 * 1024,
-			CheckOrigin:     func(r *http.Request) bool { return true },
+			// Browsers must come from an app origin; see SetPublicURL.
 		},
 	}
+	h.upgrader.CheckOrigin = config.WebSocketOriginChecker(h.publicURLValue)
+	return h
+}
+
+// SetPublicURL adds TON618_PUBLIC_URL's origin to the browser origins allowed to open
+// sockets (besides localhost/127.0.0.1 on any port, app:// and file://; an empty Origin,
+// i.e. a non-browser client, always passes).
+func (h *NodeHub) SetPublicURL(publicURL string) { h.publicURL.Store(strings.TrimSpace(publicURL)) }
+
+func (h *NodeHub) publicURLValue() string {
+	v, _ := h.publicURL.Load().(string)
+	return v
 }
 
 // Mount attaches the `/ws/nodes` WebSocket upgrade handler onto a chi.Router.
