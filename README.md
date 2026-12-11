@@ -169,9 +169,15 @@ server/
     db/         PostgreSQL migrations and repositories
 ```
 
-## Quick start
+## Requirements
 
-You need at least one agent CLI (`claude`, `codex` or `opencode`) installed and signed in on the machine where agents will run.
+- **Bun** — the monorepo is a Bun workspace driven by `bun.lock`.
+- **Go 1.25 or newer** — see [`server/go.mod`](server/go.mod).
+- **PostgreSQL 17** — `make db-up` starts one on `:5438`, or point `DATABASE_URL` at a server you already run.
+- **At least one agent CLI** — `claude`, `codex` or `opencode`, installed and signed in on the machine where agents will run. ton618 drives the real binaries over their own protocols, so no models are discovered without one.
+- **Docker** — for `make db-up`, the one-command stack, and Docker sandbox targets. Without it, point `DATABASE_URL` at an external PostgreSQL.
+
+## Quick start
 
 ### Docker (PostgreSQL + server + web UI)
 
@@ -198,6 +204,28 @@ make link-cli     # build `ton` and link it to ~/.local/bin/ton
 ```
 
 `make help` lists every target, including `make test` (Go with `-race`, plus Bun tests) and `make typecheck`.
+
+## Configuration
+
+`ton618-server` reads plain environment variables and does not load a `.env` file itself. Docker Compose reads one next to `docker-compose.yml`; for `make server`, export it first:
+
+```bash
+cp .env.example .env
+set -a; . ./.env; set +a; make server
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TON618_ADDR` | `127.0.0.1:8618` | HTTP and WebSocket listen address |
+| `DATABASE_URL` | `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` | PostgreSQL connection string; migrations and seed data run on boot |
+| `TON618_AUTH_MODE` | `local` | `local` keeps the no-login first-run experience. `jwt` is accepted and reported to clients, but request authentication is not enforced yet |
+| `TON618_EMBEDDED_LOCAL_NODE` | `true` | Run an in-process node that reaches this machine's folders and CLIs. Set `false` when a `ton618-daemon` bridges them instead |
+| `TON618_DEFAULT_HARNESS` | `claude-code` | Harness for new threads: `claude-code`, `codex` or `opencode` |
+| `TON618_WEB_DIST` | unset | Serve a prebuilt web app from this directory, which is how the Docker image serves the UI from the same port |
+| `TON618_MAGPIE_URL` | auto-discovered | Override the Magpie gateway URL, otherwise read from `~/.config/magpie/gateway.json` or `127.0.0.1:3425` |
+| `TON618_SSH_CONTROL_DIR` | `/tmp/ton618-ssh-<uid>` | ControlMaster socket directory for SSH targets, kept short for the macOS `sun_path` limit |
+| `TON618_WORKTREE_ROOT` | `~/.ton618/worktrees` | Where isolated per-thread git worktrees are created |
+| `TON618_CLI_PATH` | auto-discovered | Path to the `ton` CLI that sandbox provisioning installs, when it is not in the default `apps/cli/dist` location |
 
 ## The `ton` CLI
 
