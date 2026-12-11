@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -273,5 +274,203 @@ func TestIssuesCRUDLinksCommentsAndFilters(t *testing.T) {
 	rec = do(http.MethodGet, "/api/issues/"+parent.ID, "")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 after delete, got %d", rec.Code)
+	}
+}
+
+func TestIssueActorsEventsFiltersAndDueAt(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	suffix := strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:4])
+
+	proj, err := store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Name:        "Issue Actors " + suffix,
+		Cwd:         t.TempDir(),
+		IssuePrefix: "A" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteProject(context.Background(), proj.ID) })
+
+	mkThread := func(title string, captain bool, captainID string) protocol.Thread {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, TargetID: db.DefaultLocalTargetID,
+			Title: title, Harness: protocol.HarnessClaudeCode, IsCaptain: captain, CaptainID: captainID,
+		})
+		if err != nil {
+			t.Fatalf("CreateThread %s: %v", title, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th
+	}
+	bot := mkThread("Actor Bot "+suffix, true, "")
+	crew := mkThread("Actor Crew "+suffix, false, bot.ID)
+
+	tokens := map[string]auth.Principal{
+		"ton_tt_bot":  {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: bot.ID, TurnID: "tu-bot"},
+		"ton_tt_crew": {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: crew.ID, TurnID: "tu-crew"},
+	}
+	router := NewServer(Dependencies{Config: config.Config{AuthMode: "local"}, DB: store, Auth: fakeResolver{tokens: tokens}}).Router()
+	// token "" is the loopback local owner (user actor).
+	do := func(token, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token == "" {
+			req.RemoteAddr = "127.0.0.1:50000"
+			req.Host = "127.0.0.1:8618"
+		} else {
+			req.RemoteAddr = "192.168.5.2:1"
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	decode := func(rec *httptest.ResponseRecorder, want int, v any) {
+		t.Helper()
+		if rec.Code != want {
+			t.Fatalf("status %d, want %d: %s", rec.Code, want, rec.Body.String())
+		}
+		if v != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+				t.Fatalf("decode %s: %v", rec.Body.String(), err)
+			}
+		}
+	}
+	lastEvent := func(issueID string) protocol.IssueEvent {
+		t.Helper()
+		var evs []protocol.IssueEvent
+		decode(do("", http.MethodGet, "/api/issues/"+issueID+"/events", ""), http.StatusOK, &evs)
+		if len(evs) == 0 {
+			t.Fatal("no events")
+		}
+		return evs[len(evs)-1]
+	}
+
+	// Create with a YYYY-MM-DD due date: start of that day in UTC. Bad dates are rejected.
+	var owned protocol.Issue
+	decode(do("", http.MethodPost, "/api/issues", `{"projectId":"`+proj.ID+`","captainId":"`+bot.ID+`","title":"Owned by bot","dueAt":"2027-03-04"}`), http.StatusCreated, &owned)
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, owned.ID) })
+	if owned.DueAt != "2027-03-04T00:00:00Z" {
+		t.Fatalf("created dueAt = %q", owned.DueAt)
+	}
+	if ev := lastEvent(owned.ID); ev.Kind != protocol.IssueEventCreated || ev.ActorKind != protocol.IssueActorUser || ev.ActorID != db.DefaultUserID {
+		t.Fatalf("created event = %+v", ev)
+	}
+	decode(do("", http.MethodPost, "/api/issues", `{"title":"bad due","dueAt":"tomorrow"}`), http.StatusBadRequest, nil)
+
+	// PATCH via turn tokens records bot / thread actors.
+	decode(do("ton_tt_bot", http.MethodPatch, "/api/issues/"+owned.Code, `{"status":"in_review"}`), http.StatusOK, nil)
+	if ev := lastEvent(owned.ID); ev.Kind != protocol.IssueEventStatusChanged || ev.ActorKind != protocol.IssueActorBot ||
+		ev.ActorID != bot.ID || ev.ActorName != bot.Title || ev.From != "todo" || ev.To != "in_review" {
+		t.Fatalf("bot PATCH event = %+v", ev)
+	}
+	decode(do("ton_tt_crew", http.MethodPatch, "/api/issues/"+owned.Code, `{"priority":"urgent"}`), http.StatusOK, nil)
+	if ev := lastEvent(owned.ID); ev.Kind != protocol.IssueEventPriorityChanged || ev.ActorKind != protocol.IssueActorThread || ev.ActorID != crew.ID {
+		t.Fatalf("crew PATCH event = %+v", ev)
+	}
+
+	// dueAt: set with YYYY-MM-DD, clear with null, reject garbage.
+	var patched protocol.Issue
+	decode(do("", http.MethodPatch, "/api/issues/"+owned.ID, `{"dueAt":"2027-04-01"}`), http.StatusOK, &patched)
+	if patched.DueAt != "2027-04-01T00:00:00Z" {
+		t.Fatalf("patched dueAt = %q", patched.DueAt)
+	}
+	patched = protocol.Issue{}
+	decode(do("", http.MethodPatch, "/api/issues/"+owned.ID, `{"dueAt":null}`), http.StatusOK, &patched)
+	if patched.DueAt != "" {
+		t.Fatalf("dueAt not cleared: %q", patched.DueAt)
+	}
+	if ev := lastEvent(owned.ID); ev.Kind != protocol.IssueEventDueChanged || ev.From != "2027-04-01T00:00:00Z" || ev.To != "" || ev.ActorKind != protocol.IssueActorUser {
+		t.Fatalf("due cleared event = %+v", ev)
+	}
+	decode(do("", http.MethodPatch, "/api/issues/"+owned.ID, `{"dueAt":"04/01/2027"}`), http.StatusBadRequest, nil)
+
+	// A crew comment defaults its author to the crew thread and mentions the bot by code.
+	var comment protocol.IssueComment
+	decode(do("ton_tt_crew", http.MethodPost, "/api/issues/"+owned.ID+"/comments", `{"body":"blocked, @`+bot.Code+` please decide"}`), http.StatusCreated, &comment)
+	if comment.AuthorKind != "thread" || comment.AuthorID != crew.ID || comment.AuthorName != crew.Title {
+		t.Fatalf("crew comment author = %+v", comment)
+	}
+
+	// /events filters.
+	var commentsOnly, agentsOnly []protocol.IssueEvent
+	decode(do("", http.MethodGet, "/api/issues/"+owned.Code+"/events?filter=comments", ""), http.StatusOK, &commentsOnly)
+	if len(commentsOnly) != 1 || commentsOnly[0].CommentID != comment.ID || commentsOnly[0].ActorKind != protocol.IssueActorThread || commentsOnly[0].Data["body"] != comment.Body {
+		t.Fatalf("comments filter = %+v", commentsOnly)
+	}
+	decode(do("ton_tt_bot", http.MethodGet, "/api/issues/"+owned.Code+"/events?filter=agents", ""), http.StatusOK, &agentsOnly)
+	if len(agentsOnly) != 3 { // bot status, crew priority, crew comment
+		t.Fatalf("agents filter = %+v", agentsOnly)
+	}
+	for _, ev := range agentsOnly {
+		if ev.ActorKind == protocol.IssueActorUser {
+			t.Fatalf("agents filter returned a user event: %+v", ev)
+		}
+	}
+	decode(do("", http.MethodGet, "/api/issues/"+owned.Code+"/events?filter=bogus", ""), http.StatusBadRequest, nil)
+
+	// Issue assigned to the crew thread (created by the bot's token).
+	var assigned protocol.Issue
+	decode(do("ton_tt_bot", http.MethodPost, "/api/issues", `{"projectId":"`+proj.ID+`","title":"Crew task","assignedThreadId":"`+crew.Code+`"}`), http.StatusCreated, &assigned)
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, assigned.ID) })
+	if ev := lastEvent(assigned.ID); ev.Kind != protocol.IssueEventAssigneeChanged || ev.ActorKind != protocol.IssueActorBot || ev.To != crew.ID {
+		t.Fatalf("assignee event on create = %+v", ev)
+	}
+	// Empty filtered timelines are [] (not null).
+	if rec := do("", http.MethodGet, "/api/issues/"+assigned.ID+"/events?filter=comments", ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("empty events body = %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do("", http.MethodGet, "/api/issues/"+assigned.ID, ""); !strings.Contains(rec.Body.String(), `"events":[{`) {
+		t.Fatalf("detail should carry events: %s", rec.Body.String())
+	}
+
+	ids := func(path string) []string {
+		t.Helper()
+		var items []protocol.Issue
+		decode(do("", http.MethodGet, path, ""), http.StatusOK, &items)
+		out := make([]string, len(items))
+		for i, it := range items {
+			out[i] = it.ID
+		}
+		return out
+	}
+	base := "/api/issues?projectId=" + proj.ID
+	cases := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{"assignee crew by code", "&assignee=" + crew.Code, []string{assigned.ID}},
+		{"assignee crew by id", "&assignee=" + crew.ID, []string{assigned.ID}},
+		{"assignee bot = owned and unassigned", "&assignee=" + bot.ID, []string{owned.ID}},
+		{"mentions bot by id", "&mentions=" + bot.ID, []string{owned.ID}},
+		{"mentions crew", "&mentions=" + crew.Code, []string{}},
+		{"open includes all", "&status=open", []string{assigned.ID, owned.ID}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ids(base + c.query)
+			if strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("%s: got %v, want %v", c.query, got, c.want)
+			}
+		})
+	}
+
+	// needs_you: derived from the assigned crew thread awaiting the owner.
+	if got := ids(base + "&status=needs_you"); len(got) != 0 {
+		t.Fatalf("needs_you before awaiting = %v", got)
+	}
+	if err := store.UpdateThreadStatus(ctx, crew.ID, protocol.ThreadStatusAwaitingApproval); err != nil {
+		t.Fatal(err)
+	}
+	var needsYou []protocol.Issue
+	decode(do("", http.MethodGet, base+"&status=needs_you", ""), http.StatusOK, &needsYou)
+	if len(needsYou) != 1 || needsYou[0].ID != assigned.ID || !needsYou[0].NeedsYou {
+		t.Fatalf("needs_you derived = %+v", needsYou)
 	}
 }
