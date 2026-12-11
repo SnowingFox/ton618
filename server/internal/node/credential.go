@@ -111,14 +111,16 @@ func RepoFromCredentialPath(path string) string {
 
 // socketRequest is one newline-delimited JSON request on the daemon socket.
 type socketRequest struct {
-	Op         string                   `json:"op"` // "credential"
-	Credential CredentialRequestPayload `json:"credential"`
+	Op          string                     `json:"op"` // "credential" | "git_identity"
+	Credential  CredentialRequestPayload   `json:"credential"`
+	GitIdentity *GitIdentityRequestPayload `json:"gitIdentity,omitempty"`
 }
 
 // socketResponse answers a socketRequest.
 type socketResponse struct {
-	Credential *CredentialResultPayload `json:"credential,omitempty"`
-	Error      string                   `json:"error,omitempty"`
+	Credential  *CredentialResultPayload `json:"credential,omitempty"`
+	GitIdentity *GitIdentityPayload      `json:"gitIdentity,omitempty"`
+	Error       string                   `json:"error,omitempty"`
 }
 
 // CredentialRequester forwards a credential request to the server.
@@ -127,6 +129,12 @@ type CredentialRequester func(ctx context.Context, req CredentialRequestPayload)
 // ServeDaemonSocket listens on a unix socket (mode 0600) and answers local helper requests
 // until ctx is cancelled. A stale socket file from a previous daemon is replaced.
 func ServeDaemonSocket(ctx context.Context, path string, request CredentialRequester) error {
+	return ServeDaemonSocketHandlers(ctx, path, DaemonSocketHandlers{Credential: request})
+}
+
+// ServeDaemonSocketHandlers is ServeDaemonSocket with every helper op (credential,
+// git_identity). A nil handler answers that op with an error.
+func ServeDaemonSocketHandlers(ctx context.Context, path string, h DaemonSocketHandlers) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create socket dir: %w", err)
 	}
@@ -159,11 +167,11 @@ func ServeDaemonSocket(ctx context.Context, path string, request CredentialReque
 			}
 			continue
 		}
-		go serveSocketConn(ctx, conn, request)
+		go serveSocketConn(ctx, conn, h)
 	}
 }
 
-func serveSocketConn(ctx context.Context, conn net.Conn, request CredentialRequester) {
+func serveSocketConn(ctx context.Context, conn net.Conn, h DaemonSocketHandlers) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
 	var req socketRequest
@@ -174,13 +182,30 @@ func serveSocketConn(ctx context.Context, conn net.Conn, request CredentialReque
 	var resp socketResponse
 	switch req.Op {
 	case "credential":
+		if h.Credential == nil {
+			resp.Error = "credentials are not available on this daemon"
+			break
+		}
 		reqCtx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		cred, err := request(reqCtx, req.Credential)
+		cred, err := h.Credential(reqCtx, req.Credential)
 		cancel()
 		if err != nil {
 			resp.Error = err.Error()
 		} else {
 			resp.Credential = &cred
+		}
+	case "git_identity":
+		if h.GitIdentity == nil || req.GitIdentity == nil {
+			resp.Error = "git identity is not available on this daemon"
+			break
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		id, err := h.GitIdentity(reqCtx, *req.GitIdentity)
+		cancel()
+		if err != nil {
+			resp.Error = err.Error()
+		} else {
+			resp.GitIdentity = &id
 		}
 	default:
 		resp.Error = fmt.Sprintf("unknown op %q", req.Op)
@@ -190,21 +215,9 @@ func serveSocketConn(ctx context.Context, conn net.Conn, request CredentialReque
 
 // RequestCredentialViaSocket asks the local machine daemon (socket at path) for a credential.
 func RequestCredentialViaSocket(ctx context.Context, path string, req CredentialRequestPayload) (CredentialResultPayload, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", path)
-	if err != nil {
-		return CredentialResultPayload{}, fmt.Errorf("ton618 daemon is not reachable at %s: %w", path, err)
-	}
-	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	if err := json.NewEncoder(conn).Encode(socketRequest{Op: "credential", Credential: req}); err != nil {
-		return CredentialResultPayload{}, err
-	}
 	var resp socketResponse
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return CredentialResultPayload{}, fmt.Errorf("read daemon reply: %w", err)
+	if err := socketRoundTrip(ctx, path, socketRequest{Op: "credential", Credential: req}, &resp); err != nil {
+		return CredentialResultPayload{}, err
 	}
 	if resp.Error != "" {
 		return CredentialResultPayload{}, errors.New(resp.Error)
@@ -213,6 +226,25 @@ func RequestCredentialViaSocket(ctx context.Context, path string, req Credential
 		return CredentialResultPayload{}, errors.New("daemon returned no credential")
 	}
 	return *resp.Credential, nil
+}
+
+func socketRoundTrip(ctx context.Context, path string, req socketRequest, resp *socketResponse) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return fmt.Errorf("ton618 daemon is not reachable at %s: %w", path, err)
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return err
+	}
+	if err := json.NewDecoder(conn).Decode(resp); err != nil {
+		return fmt.Errorf("read daemon reply: %w", err)
+	}
+	return nil
 }
 
 // ResolveReadRootPath validates that rawPath is an absolute path inside one of roots

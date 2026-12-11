@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -91,7 +92,10 @@ func runMachineMode(args []string) int {
 		return fatalf("machine mode: %v", err)
 	}
 	logger := newLogger()
-	client := node.NewDaemonClient(node.DaemonConfig{
+	var client *node.DaemonClient
+	client = node.NewDaemonClient(node.DaemonConfig{
+		// W14: set the git commit identity on every (re)registration.
+		OnConnected:   func(ctx context.Context) { refreshGitIdentity(client, logger.Printf)(ctx) },
 		ServerWSURL:   env.ServerWS,
 		NodeID:        env.NodeID,
 		WorkspaceID:   env.WorkspaceID,
@@ -114,7 +118,9 @@ func runMachineMode(args []string) int {
 	defer stop()
 
 	go func() {
-		if err := node.ServeDaemonSocket(ctx, *socketPath, client.RequestCredential); err != nil {
+		if err := node.ServeDaemonSocketHandlers(ctx, *socketPath, node.DaemonSocketHandlers{
+			Credential: client.RequestCredential, GitIdentity: client.RequestGitIdentity,
+		}); err != nil {
 			logger.Printf("credential socket disabled: %v", err)
 		}
 	}()

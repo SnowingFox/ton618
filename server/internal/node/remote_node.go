@@ -179,7 +179,7 @@ func (n *RemoteDaemonNode) handleUnsolicited(f Frame) {
 	}
 	reply, err := fh(f)
 	// Only request/response frames get a reply.
-	if f.Type != FrameCredential {
+	if !isRequestFrame(f.Type) {
 		return
 	}
 	resultType := f.Type + ".result"
@@ -380,7 +380,7 @@ func (n *RemoteDaemonNode) readLoop() {
 				}
 				st.finish(err)
 			}
-		case FrameNodeMetrics, FrameNodeEvent, FrameCredential:
+		case FrameNodeMetrics, FrameNodeEvent, FrameCredential, FrameGitIdentity:
 			go n.handleUnsolicited(f)
 		default:
 			n.deliverPending(f)

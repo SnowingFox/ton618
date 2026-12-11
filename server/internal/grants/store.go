@@ -526,6 +526,7 @@ func (s *Store) Decide(ctx context.Context, req Request) (Decision, Request, *Ac
 	if !d.Allowed {
 		return d, req, nil, ErrDenied
 	}
+	d.AccountBound = d.AccountID != ""
 	acct, err := s.pickAccount(ctx, req, d.AccountID)
 	if err != nil {
 		d.Allowed = false
@@ -564,6 +565,11 @@ func (s *Store) pickAccount(ctx context.Context, req Request, accountID string) 
 	sort.SliceStable(connected, func(i, j int) bool {
 		return strings.EqualFold(connected[i].AccountLabel, owner) && !strings.EqualFold(connected[j].AccountLabel, owner)
 	})
+	if c, ok := s.Connector(req.Connector); ok {
+		if o, ok := c.(AccountOrderer); ok {
+			o.OrderAccounts(connected)
+		}
+	}
 	return connected[0], nil
 }
 
