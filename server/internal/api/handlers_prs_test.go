@@ -1,8 +1,11 @@
 package api
 
 import (
+	"fmt"
+	"strconv"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -252,5 +255,85 @@ func TestParseGHPRListChecksStateAndStacks(t *testing.T) {
 	}
 	if got := deriveChecksState([]rawGHCheck{{State: "NEUTRAL"}}); got != "passing" {
 		t.Fatalf("expected passing for NEUTRAL, got %q", got)
+	}
+}
+
+func TestScopeBotPRs(t *testing.T) {
+	pr := func(num int, head string) protocol.PullRequestInfo {
+		return protocol.PullRequestInfo{
+			Number:     num,
+			FullRepo:   "Acme/Orbit",
+			URL:        "https://github.com/Acme/Orbit/pull/" + strconv.Itoa(num),
+			State:      protocol.PullRequestOpen,
+			HeadBranch: head,
+			BaseBranch: "main",
+			// Stale annotation from the unscoped list must not leak through.
+			MatchedThreadIDs: []string{"stale"},
+		}
+	}
+	threadsByBranch := map[string][]string{
+		"bot/crew-a": {"th-a"},
+		"bot/shared": {"th-b", "th-c"},
+		"main":       {"th-default"}, // defensive: default branches never match
+	}
+	linked := []db.BotLinkedPR{
+		{IssueCode: "ORB-1", PRURL: "https://github.com/acme/orbit/pull/30/", Repo: "acme/orbit", PRNumber: 30}, // URL case + trailing slash
+		{IssueCode: "ORB-2", PRURL: "https://example.com/mirror/31", Repo: "ACME/orbit", PRNumber: 31},          // repo#number only
+		{IssueCode: "ORB-3", PRURL: "https://github.com/acme/orbit/pull/10"},                                    // also branch-matched
+		{IssueCode: "ORB-4", PRURL: "https://github.com/acme/orbit/pull/10"},                                    // two issues, one PR
+		{IssueCode: "ORB-9", PRURL: "https://github.com/other/repo/pull/30"},                                    // same number, other repo
+	}
+
+	cases := []struct {
+		name        string
+		in          protocol.PullRequestInfo
+		keep        bool
+		wantThreads []string
+		wantIssues  []string
+	}{
+		{"crew branch", pr(10, "bot/crew-a"), true, []string{"th-a"}, []string{"ORB-3", "ORB-4"}},
+		{"shared branch", pr(11, "bot/shared"), true, []string{"th-b", "th-c"}, nil},
+		{"unrelated branch", pr(12, "someone/else"), false, nil, nil},
+		{"default branch head", pr(13, "main"), false, nil, nil},
+		{"issue-linked by url", pr(30, "feature/x"), true, nil, []string{"ORB-1"}},
+		{"issue-linked by repo#number", pr(31, "feature/y"), true, nil, []string{"ORB-2"}},
+	}
+	in := make([]protocol.PullRequestInfo, len(cases))
+	for i, c := range cases {
+		in[i] = c.in
+	}
+	out := scopeBotPRs(in, threadsByBranch, linked)
+
+	byNum := make(map[int]protocol.PullRequestInfo, len(out))
+	order := make([]int, 0, len(out))
+	for _, p := range out {
+		byNum[p.Number] = p
+		order = append(order, p.Number)
+	}
+	if got, want := fmt.Sprint(order), "[10 11 30 31]"; got != want {
+		t.Fatalf("kept order = %s, want %s", got, want)
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, kept := byNum[c.in.Number]
+			if kept != c.keep {
+				t.Fatalf("kept = %v, want %v", kept, c.keep)
+			}
+			if !kept {
+				return
+			}
+			if fmt.Sprint(got.MatchedThreadIDs) != fmt.Sprint(c.wantThreads) {
+				t.Fatalf("MatchedThreadIDs = %v, want %v", got.MatchedThreadIDs, c.wantThreads)
+			}
+			if fmt.Sprint(got.MatchedIssueCodes) != fmt.Sprint(c.wantIssues) {
+				t.Fatalf("MatchedIssueCodes = %v, want %v", got.MatchedIssueCodes, c.wantIssues)
+			}
+		})
+	}
+	if in[0].MatchedIssueCodes != nil || fmt.Sprint(in[0].MatchedThreadIDs) != "[stale]" {
+		t.Fatalf("input slice was modified: %+v", in[0])
+	}
+	if got := scopeBotPRs(in, nil, nil); len(got) != 0 {
+		t.Fatalf("no crew branches and no links should keep nothing, got %d", len(got))
 	}
 }
