@@ -96,7 +96,7 @@ func (c *Controller) Create(ctx context.Context, in CreateInput) (MachineDetail,
 	}
 	c.publish(ctx, id)
 	if in.Start {
-		c.startFlight(ctx, id, opWake, c.wakeFn(id))
+		c.wakeAsync(ctx, id)
 	}
 	return c.Detail(ctx, id, false)
 }
@@ -151,7 +151,7 @@ func (c *Controller) Wake(ctx context.Context, id string) (MachineDetail, error)
 				return MachineDetail{}, err
 			}
 		}
-		c.startFlight(ctx, id, opWake, c.wakeFn(id))
+		c.wakeAsync(ctx, id)
 	}
 	return c.Detail(ctx, id, false)
 }
@@ -327,6 +327,23 @@ func (c *Controller) wakeFn(id string) func(context.Context, *flight) error {
 	return func(ctx context.Context, f *flight) error { return c.wakeOp(ctx, f, id) }
 }
 
+// wakeAsync starts a wake in the background. When another operation (a sleep) is in flight,
+// a waiter starts the wake once it finishes.
+func (c *Controller) wakeAsync(ctx context.Context, id string) {
+	f, started := c.startFlight(ctx, id, opWake, c.wakeFn(id))
+	if started || f.kind == opWake || f.kind == opRecover || c.runCtx.Err() != nil {
+		return
+	}
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.policy.BootTimeout)
+		defer cancel()
+		defer context.AfterFunc(c.runCtx, cancel)()
+		_ = c.runExclusive(wctx, id, opWake, c.wakeFn(id))
+	}()
+}
+
 // errRecreate asks wakeOp to create a new generation (the instance vanished).
 var errRecreate = errors.New("instance must be recreated")
 
@@ -409,10 +426,9 @@ func (c *Controller) wakeOp(ctx context.Context, f *flight, id string) (err erro
 		runningSize(m) == m.Size && c.now().Sub(cur.CreatedAt) < restartTokenAge
 	touched = true
 	if reusable {
-		err = c.restartInstance(ctx, f, m, prov, cur, st, plan)
+		err = c.restartInstance(ctx, f, m, prov, cur, st, plan, from)
 		if !errors.Is(err, errRecreate) {
 			if err == nil {
-				c.event(telemetry.EventMachineWaking, m, "", map[string]any{"from": string(from), "generation": m.Generation, "mode": "restart"})
 				c.readyEvent(id, start)
 			}
 			return err
@@ -443,7 +459,7 @@ func runningSize(m machines.Machine) string {
 
 // restartInstance starts the machine's stopped instance again (same generation, same token).
 func (c *Controller) restartInstance(ctx context.Context, f *flight, m machines.Machine, prov machines.Provider,
-	cur machines.Instance, st machines.InstanceStatus, plan machines.BootPlan) error {
+	cur machines.Instance, st machines.InstanceStatus, plan machines.BootPlan, from machines.State) error {
 	m, err := c.move(ctx, m, func(x *machines.Machine) {
 		x.State, x.DesiredState, x.Error, x.StateReason = machines.StateWaking, machines.StateReady, "", ""
 		if x.AwakeSince == nil {
@@ -454,9 +470,10 @@ func (c *Controller) restartInstance(ctx context.Context, f *flight, m machines.
 		return err
 	}
 	f.progress("waking", "Waking machine…")
+	c.event(telemetry.EventMachineWaking, m, "", map[string]any{"from": string(from), "generation": m.Generation, "mode": "restart"})
 	if st.State == machines.InstanceRunning {
 		// The container runs but its daemon is gone: give it a moment, then restart it.
-		if c.waitNode(ctx, m, reconnectGrace) == nil {
+		if c.waitNode(ctx, m, c.reconnectGrace) == nil {
 			return c.bootInstance(ctx, f, m, prov, cur, plan, false, nil)
 		}
 		if err := prov.Stop(ctx, cur); err != nil {
@@ -495,6 +512,18 @@ func (c *Controller) recreateInstance(ctx context.Context, f *flight, m machines
 	volume := strings.TrimSpace(st.VolumeRef)
 	if volume == "" && hasInst {
 		volume = strings.TrimSpace(cur.VolumeRef)
+	}
+	if hasInst && !instanceGone(cur) && cur.State != machines.InstanceStopped && !caps.PersistentDisk && caps.NativeSnapshot {
+		// A live instance whose disk does not survive (Cloudflare): snapshot it on the way
+		// down so the new generation starts from its latest state.
+		if err := prov.Stop(ctx, cur); err != nil {
+			return fmt.Errorf("save generation %d: %w", cur.Generation, err)
+		}
+		cur.State, cur.StoppedAt = machines.InstanceStopped, timePtr(c.now())
+		if s, ierr := prov.Inspect(ctx, cur); ierr == nil && s.VolumeRef != "" {
+			volume, cur.VolumeRef = s.VolumeRef, s.VolumeRef
+		}
+		_, _ = c.store.UpdateInstance(ctx, cur)
 	}
 	keep := from != machines.StateReclaimed && hasInst && volume != "" && (caps.PersistentDisk || caps.NativeSnapshot)
 
@@ -667,6 +696,7 @@ func (c *Controller) fail(ctx context.Context, id string, cause error) {
 	}
 	now := c.now()
 	c.closeAwake(ctx, m, now)
+	c.stopRunning(ctx, m)
 	code := ""
 	var ae *admissionError
 	if errors.As(cause, &ae) {
@@ -678,6 +708,27 @@ func (c *Controller) fail(ctx context.Context, id string, cause error) {
 		c.log.Printf("machines: mark %s error: %v", id, err)
 	}
 	c.event(telemetry.EventMachineError, m, "error", map[string]any{"error": cause.Error(), "code": code})
+}
+
+// stopRunning stops a failed machine's running instance so it does not keep running unbilled.
+func (c *Controller) stopRunning(ctx context.Context, m machines.Machine) {
+	prov, err := c.reg.Get(m.Provider)
+	if err != nil {
+		return
+	}
+	cur, ok := c.currentInstance(ctx, m.ID)
+	if !ok || cur.State != machines.InstanceRunning {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := prov.Stop(sctx, cur); err != nil {
+		c.log.Printf("machines: stop failed machine %s: %v", m.ID, err)
+		return
+	}
+	cur.State, cur.StoppedAt = machines.InstanceStopped, timePtr(c.now())
+	_, _ = c.store.UpdateInstance(ctx, cur)
+	c.nodes.Disconnect(machines.NodeIDFor(m.ID))
 }
 
 // move CAS-transitions m, re-reading after a conflict that left state and generation as they
@@ -893,7 +944,7 @@ func (c *Controller) reclaimOp(ctx context.Context, id string) (err error) {
 // destroyAll destroys an instance with its volume. Errors saying the provider cannot delete
 // (snapshot deletion not configured, 501) are logged and ignored: the data expires on its own.
 func (c *Controller) destroyAll(ctx context.Context, prov machines.Provider, m machines.Machine, cur machines.Instance) error {
-	if !instanceGone(cur) || cur.VolumeRef != "" {
+	if !instanceGone(cur) {
 		if err := prov.Destroy(ctx, cur, false); err != nil {
 			if !unavailable(err) {
 				return err

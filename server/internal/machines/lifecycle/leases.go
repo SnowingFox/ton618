@@ -202,7 +202,7 @@ func (c *Controller) KeepAwake(ctx context.Context, id string, hours int) (Machi
 	}
 	c.event(evLeaseAcquired, m, "", map[string]any{"kind": string(machines.LeaseManual), "leaseId": lease.ID, "until": until})
 	if !(m.State == machines.StateReady && c.connected(m)) && !m.State.Awake() {
-		c.startFlight(ctx, id, opWake, c.wakeFn(id))
+		c.wakeAsync(ctx, id)
 	}
 	c.keepAlive(ctx, m, until)
 	c.publish(ctx, id)
