@@ -61,7 +61,7 @@ const ISSUE_2: Issue = {
   number: 13,
   title: 'Add dry-run output',
   status: 'done',
-  priority: 'medium',
+  priority: 'normal',
   parentIssueId: ISSUE_1_ID,
   createdAt: '2026-12-09T22:30:00Z',
   updatedAt: '2026-12-09T23:15:00Z',
@@ -130,7 +130,7 @@ describe('ton issues command', () => {
     expect(plain).toContain('Issues (2):');
     expect(plain).toMatch(/CODE\s+STATUS\s+PRI\s+TITLE\s+SUBS\s+THREAD\s+PRS/);
     expect(plain).toMatch(/TON-12\s+in_progress\s+high\s+Implement stacked diff restack\s+1\/2\s+TH-7\s+#42/);
-    expect(plain).toMatch(/TON-13\s+done\s+medium\s+Add dry-run output\s+-\s+-\s+-/);
+    expect(plain).toMatch(/TON-13\s+done\s+normal\s+Add dry-run output\s+-\s+-\s+-/);
 
     const listReq = requests.find((r) => r.path === '/api/issues');
     const q = new URLSearchParams(listReq?.query);

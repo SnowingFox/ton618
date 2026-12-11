@@ -101,6 +101,8 @@ func TestIssueStatusAndPriorityNormalization(t *testing.T) {
 		{"done", protocol.IssueStatusDone, true},
 		{"cancelled", protocol.IssueStatusCancelled, true},
 		{"canceled", protocol.IssueStatusCancelled, true},
+		{"needs_you", protocol.IssueStatusNeedsYou, true},
+		{"Needs You", protocol.IssueStatusNeedsYou, true},
 		{"open", protocol.IssueStatus("open"), false},
 		{"bogus", protocol.IssueStatus("bogus"), false},
 	}
@@ -122,11 +124,12 @@ func TestIssueStatusAndPriorityNormalization(t *testing.T) {
 		want  protocol.IssuePriority
 		valid bool
 	}{
-		{"", protocol.IssuePriorityNone, true},
-		{"none", protocol.IssuePriorityNone, true},
+		{"", protocol.IssuePriorityNormal, true},
+		{"none", protocol.IssuePriorityNormal, true},
+		{"normal", protocol.IssuePriorityNormal, true},
 		{"LOW", protocol.IssuePriorityLow, true},
-		{"medium", protocol.IssuePriorityMedium, true},
-		{"med", protocol.IssuePriorityMedium, true},
+		{"medium", protocol.IssuePriorityNormal, true},
+		{"med", protocol.IssuePriorityNormal, true},
 		{"high", protocol.IssuePriorityHigh, true},
 		{" Urgent ", protocol.IssuePriorityUrgent, true},
 		{"p0", protocol.IssuePriority("p0"), false},

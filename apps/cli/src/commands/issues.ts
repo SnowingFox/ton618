@@ -55,6 +55,7 @@ const USAGE =
   'ton issues <list|show|create|update|delete|link|unlink|comment|import-github> [...args]';
 
 const ISSUE_STATUSES: readonly IssueStatus[] = [
+  'needs_you',
   'todo',
   'in_progress',
   'in_review',
@@ -68,11 +69,10 @@ const ISSUE_LIST_STATUSES: readonly (IssueStatus | 'open')[] = [
 ];
 
 const ISSUE_PRIORITIES: readonly IssuePriority[] = [
-  'none',
-  'low',
-  'medium',
-  'high',
   'urgent',
+  'high',
+  'normal',
+  'low',
 ];
 
 const GITHUB_STATES = ['open', 'closed', 'all'] as const;
@@ -99,13 +99,15 @@ const normalizeStatusToken = (raw: string | undefined): string | undefined => {
   if (s === 'canceled') return 'cancelled';
   if (s === 'inprogress') return 'in_progress';
   if (s === 'inreview') return 'in_review';
+  if (s === 'needsyou' || s === 'blocked') return 'needs_you';
   return s;
 };
 
 const normalizePriorityToken = (raw: string | undefined): string | undefined => {
   if (!raw) return undefined;
   const s = raw.trim().toLowerCase();
-  return s === 'med' ? 'medium' : s;
+  // Legacy values fold into the four-level scale (urgent/high/normal/low).
+  return s === 'med' || s === 'medium' || s === 'none' ? 'normal' : s;
 };
 
 const parseIssueStatus = (raw: unknown): IssueStatus | undefined =>

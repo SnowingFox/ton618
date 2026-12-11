@@ -292,6 +292,8 @@ export interface PullRequestInfo {
   stackParentNumber?: number;
   checksState?: "passing" | "failing" | "pending" | "none" | string;
   matchedThreadIds?: string[];
+  /** Bot issues this PR is linked to (bot PR scoping). */
+  matchedIssueCodes?: string[];
 }
 
 export interface ProjectPullRequestsResponse {

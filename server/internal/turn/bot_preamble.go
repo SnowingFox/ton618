@@ -174,7 +174,7 @@ func openIssuesSection(issues []protocol.Issue) string {
 			break
 		}
 		tags := []string{string(iss.Status)}
-		if iss.Priority != "" && iss.Priority != protocol.IssuePriorityNone {
+		if iss.Priority != "" && iss.Priority != protocol.IssuePriorityNormal {
 			tags = append(tags, string(iss.Priority))
 		}
 		if iss.AssignedThreadID != "" {

@@ -113,17 +113,12 @@ function issuePriorityMeta(
         label: "High",
         badgeClass: "bg-warning-subtle text-warning-fg",
       };
-    case "medium":
-      return {
-        label: "Medium",
-        badgeClass: "bg-secondary text-foreground/80",
-      };
     case "low":
       return {
         label: "Low",
         badgeClass: "bg-secondary text-muted-foreground-2",
       };
-    case "none":
+    case "normal":
     default:
       return null;
   }

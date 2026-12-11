@@ -893,7 +893,7 @@ type GitHubStatus struct {
 	// Source is "app" when repositories come from the workspace's GitHub App installations,
 	// empty for the node's gh CLI.
 	Source string `json:"source,omitempty"`
-	Error         string `json:"error,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // EnableBypassPermissionsResult reports the result of enabling dangerous skip-permissions
@@ -937,6 +937,8 @@ type PullRequestInfo struct {
 	StackParentNumber int              `json:"stackParentNumber,omitempty"`
 	ChecksState       string           `json:"checksState,omitempty"`
 	MatchedThreadIDs  []string         `json:"matchedThreadIds,omitempty"`
+	// MatchedIssueCodes lists the bot issues this PR is linked to (bot PR scoping).
+	MatchedIssueCodes []string `json:"matchedIssueCodes,omitempty"`
 }
 
 // ProjectPullRequestsResponse lists recent GitHub Pull Requests for a project repository.

@@ -246,7 +246,7 @@ func (d *DB) CreateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		}
 	}
 	if issue.Priority == "" {
-		issue.Priority = protocol.IssuePriorityNone
+		issue.Priority = protocol.IssuePriorityNormal
 	} else {
 		issue.Priority = protocol.NormalizeIssuePriority(string(issue.Priority))
 		if !protocol.IsValidIssuePriority(issue.Priority) {
@@ -606,7 +606,7 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 		}
 	}
 	if issue.Priority == "" {
-		issue.Priority = protocol.IssuePriorityNone
+		issue.Priority = protocol.IssuePriorityNormal
 	} else {
 		issue.Priority = protocol.NormalizeIssuePriority(string(issue.Priority))
 		if !protocol.IsValidIssuePriority(issue.Priority) {
@@ -934,7 +934,7 @@ func (d *DB) UpsertGitHubIssue(ctx context.Context, issue protocol.Issue) (proto
 			explicitStatus = string(protocol.IssueStatusTodo)
 		}
 		if explicitPriority == "" {
-			explicitPriority = string(protocol.IssuePriorityNone)
+			explicitPriority = string(protocol.IssuePriorityNormal)
 		}
 		labelsJSON, err := json.Marshal(normalizeIssueLabels(issue.Labels))
 		if err != nil {
