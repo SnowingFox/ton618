@@ -78,7 +78,11 @@ export interface ThreadStreamStore {
   applyServerMessage: (threadId: string, message: WSServerMessage) => void;
   setWsStatus: (threadId: string, wsStatus: WSConnectionStatus) => void;
   addOptimisticTurn: (threadId: string, turn: TurnRecord) => void;
-  removeOptimisticTurn: (threadId: string, tempId: string) => void;
+  removeOptimisticTurn: (
+    threadId: string,
+    tempId: string,
+    restoreActiveTurnId?: string | null,
+  ) => void;
   replaceOptimisticTurn: (threadId: string, tempId: string, realTurn: TurnRecord) => void;
   rememberSteerAttachments: (
     threadId: string,
@@ -333,6 +337,16 @@ function hydrateThreadState(
   }
   if (detail.liveActive && detail.activeTurnId) {
     activeTurnId = detail.activeTurnId;
+    // Server confirmed this turn is still live in memory; never let a stale DB status
+    // (e.g. from an earlier race) render it as "Cancelled" while it is still streaming.
+    const liveTurn = turnsById[activeTurnId];
+    if (liveTurn && liveTurn.status !== "running" && liveTurn.status !== "queued") {
+      turnsById[activeTurnId] = {
+        ...liveTurn,
+        status: "running",
+        completedAt: undefined,
+      };
+    }
   } else if (detail.liveActive === false) {
     activeTurnId = null;
   }
@@ -2152,6 +2166,9 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
       const exists = turn.id in prev.turnsById;
+      // Never clobber an already-running real turn's activeTurnId with an optimistic placeholder.
+      const hasRealActive =
+        Boolean(prev.activeTurnId) && !prev.activeTurnId!.startsWith("optimistic-");
       return {
         threads: {
           ...store.threads,
@@ -2162,14 +2179,14 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
               [turn.id]: turn,
             },
             turnOrder: exists ? prev.turnOrder : [...prev.turnOrder, turn.id],
-            activeTurnId: turn.id,
+            activeTurnId: hasRealActive ? prev.activeTurnId : turn.id,
             status: "running",
           },
         },
       };
     }),
 
-  removeOptimisticTurn: (threadId, tempId) =>
+  removeOptimisticTurn: (threadId, tempId, restoreActiveTurnId) =>
     set((store) => {
       const prev = store.threads[threadId];
       if (!prev || !(tempId in prev.turnsById)) return store;
@@ -2177,6 +2194,18 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       delete nextTurns[tempId];
       const nextOrder = prev.turnOrder.filter((id) => id !== tempId);
       const wasActive = prev.activeTurnId === tempId;
+      let fallbackActive: string | null = restoreActiveTurnId ?? null;
+      if (!fallbackActive && wasActive) {
+        for (let i = nextOrder.length - 1; i >= 0; i -= 1) {
+          const id = nextOrder[i]!;
+          const t = nextTurns[id];
+          if (t && (t.status === "running" || t.status === "queued")) {
+            fallbackActive = id;
+            break;
+          }
+        }
+      }
+      const nextActiveTurnId = wasActive ? fallbackActive : prev.activeTurnId;
       return {
         threads: {
           ...store.threads,
@@ -2184,8 +2213,8 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
             ...prev,
             turnsById: nextTurns,
             turnOrder: nextOrder,
-            activeTurnId: wasActive ? null : prev.activeTurnId,
-            status: wasActive ? "idle" : prev.status,
+            activeTurnId: nextActiveTurnId,
+            status: nextActiveTurnId ? "running" : wasActive ? "idle" : prev.status,
           },
         },
       };
