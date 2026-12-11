@@ -579,6 +579,9 @@ func (t *claudeActiveTurn) handleUserMessage(raw json.RawMessage, toolUseResultR
 		if isTask {
 			t.handleTaskToolResult(taskID, b.ToolUseID, b.IsError, outputText, b.Content, bgMeta, toolUseResultRaw)
 		} else if meta != nil && !b.IsError {
+			if isSendMessageTool(meta.toolName) {
+				t.noteSendMessageResult(b.ToolUseID, outputText, toolUseResultRaw)
+			}
 			t.handleAuxiliaryTaskToolResult(meta.toolName, meta.input, outputText)
 		}
 

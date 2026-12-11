@@ -550,8 +550,10 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				return
 			}
 		}
-		if kind == protocol.BackgroundTaskSubagent && t.startResumedSubagent(rawTaskID, callID) {
-			return
+		if kind == protocol.BackgroundTaskSubagent {
+			if _, ok := t.startResumedSubagent(rawTaskID, callID); ok {
+				return
+			}
 		}
 		t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
 
@@ -592,7 +594,15 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			if isTerminal {
 				return
 			}
-			canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
+			if kind == protocol.BackgroundTaskSubagent {
+				if id, ok := t.startResumedSubagent(rawTaskID, callID); ok {
+					canonID = id
+					exists = true
+				}
+			}
+			if !exists {
+				canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, liveAct)
+			}
 		}
 
 		if isTerminal {
@@ -792,9 +802,28 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 				}
 			}
 			if !exists {
+				itemTerminal := st == protocol.BackgroundTaskCompleted || st == protocol.BackgroundTaskError || st == protocol.BackgroundTaskStopped
+				if k == protocol.BackgroundTaskSubagent && tid != "" {
+					if itemTerminal && t.cb.lookupTask(tid, itemTitle) != nil {
+						t.applyTaskNotification(claudeevents.TaskNotification{
+							TaskIDs:   []string{tid},
+							ToolUseID: cid,
+							Status:    item.Status,
+							Summary:   firstNonEmpty(item.Summary, summarizeTaskOutput(item.Output)),
+							Result:    item.Output,
+						}, tid, cid)
+						continue
+					}
+					if !itemTerminal {
+						if id, ok := t.startResumedSubagent(tid, cid); ok {
+							presentCanon[id] = true
+							continue
+						}
+					}
+				}
 				canonID = t.upsertSystemTaskStart(tid, cid, k, itemTitle, "", "", item.Command, item.Activity)
 				presentCanon[canonID] = true
-				if st == protocol.BackgroundTaskCompleted || st == protocol.BackgroundTaskError || st == protocol.BackgroundTaskStopped {
+				if itemTerminal {
 					t.stateMu.Lock()
 					if task, ok := t.activeTasks[canonID]; ok {
 						task.Status = st

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { BackgroundTask, ChatBlock, SubagentMessage, ThreadStreamState } from "@ton618/core";
 import {
   buildSubagentTimeline,
+  collapseSubagentLineages,
   collectSubagentMessages,
   describePaneTab,
   findStepChildEntry,
@@ -287,5 +288,65 @@ describe("collectSubagentMessages", () => {
     expect(merged[1]?.text).toBe("Resume and commit in small steps");
     expect(merged[1]?.direction).toBe("to_subagent");
     expect(merged[1]?.ts).toBe("2026-12-11T14:02:00.000Z");
+  });
+});
+
+describe("collapseSubagentLineages & resolvePaneEntry", () => {
+  test("merges interrupted earlier run with active resumed run and always resolves to running state", () => {
+    const run1 = entry(
+      "toolu_W14",
+      { turnId: "t1", seq: 10 },
+      {
+        title: "W14 GitHub App",
+        agentId: "afcdf174eb7193715",
+        prompt: "You are W14",
+        status: "stopped",
+        interrupted: true,
+        resumable: true,
+        output: "Didn't finish before the session ended",
+        steps: [
+          {
+            id: "s1",
+            kind: "tool_call",
+            toolName: "Read",
+            category: "read",
+            status: "completed",
+            startedAt: "2026-12-11T10:37:00.000Z",
+          },
+        ],
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 213_400 },
+      },
+    );
+    const run2 = entry(
+      "afcdf174eb7193715",
+      { turnId: "t11", seq: 90 },
+      {
+        title: "W14 GitHub App",
+        status: "running",
+        liveActivity: "Seed fake app into smoke DB",
+        startedAt: "2026-12-11T14:49:58.000Z",
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 411_500 },
+      },
+    );
+    const other = entry("toolu_other", { turnId: "t1", seq: 12 }, { status: "completed" });
+
+    // Uncollapsed resolvePaneEntry prefers exact taskId & newer run over older agentId match
+    expect(resolvePaneEntry([run1, run2], "afcdf174eb7193715", new Map())?.entry).toBe(run2);
+
+    const collapsed = collapseSubagentLineages([run1, other, run2]);
+    expect(collapsed).toHaveLength(2);
+    const mergedW14 = collapsed[0]!;
+    expect(mergedW14.blockId).toBe("task-afcdf174eb7193715");
+    expect(mergedW14.task.status).toBe("running");
+    expect(mergedW14.task.interrupted).toBeUndefined();
+    expect(mergedW14.task.prompt).toBe("You are W14");
+    expect(mergedW14.task.agentId).toBe("afcdf174eb7193715");
+    expect(mergedW14.task.usage?.totalTokens).toBe(411_500);
+    expect(mergedW14.task.steps?.map((s) => s.id)).toEqual(["s1"]);
+    expect(mergedW14.task.output).toBeUndefined();
+
+    // Both the original card id and the resumed card id resolve to the same live lineage entry
+    expect(resolvePaneEntry(collapsed, "toolu_W14", new Map())?.entry).toBe(mergedW14);
+    expect(resolvePaneEntry(collapsed, "afcdf174eb7193715", new Map())?.entry).toBe(mergedW14);
   });
 });

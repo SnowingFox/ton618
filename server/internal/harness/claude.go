@@ -584,7 +584,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentStreamEvent(taskID, env.Event)
 				return
 			}
@@ -598,7 +598,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentAssistantMessage(taskID, env.Message)
 				return
 			}
@@ -616,7 +616,7 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		t.cancelIdleCloseLocked()
 		t.stateMu.Unlock()
 		if env.ParentToolUseID != "" {
-			if taskID, ok := t.lookupActiveTask(env.ParentToolUseID); ok {
+			if taskID, ok := t.lookupSubagentParent(env.ParentToolUseID); ok {
 				t.handleSubagentUserMessage(taskID, env.Message, env.ToolUseResult)
 				return
 			}
