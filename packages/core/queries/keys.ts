@@ -154,6 +154,8 @@ export const queryKeys = {
   },
   auth: {
     whoami: () => ["auth", "whoami"] as const,
+    me: () => ["auth", "me"] as const,
+    providers: () => ["auth", "providers"] as const,
   },
   apiKeys: {
     all: ["apiKeys"] as const,
