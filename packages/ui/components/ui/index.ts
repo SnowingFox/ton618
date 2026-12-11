@@ -58,6 +58,19 @@ export { Input } from "./input"
 export { Kbd, KbdGroup } from "./kbd"
 export { Label } from "./label"
 export {
+  OptionCard,
+  SelectionIndicator,
+  IconTile,
+  optionCardClassName,
+  type OptionCardProps,
+} from "./option-card"
+export { Pill, pillVariants, type PillProps } from "./pill"
+export {
+  SegmentedControl,
+  SegmentedControlItem,
+  type SegmentedControlItemProps,
+} from "./segmented-control"
+export {
   Popover,
   PopoverContent,
   PopoverDescription,

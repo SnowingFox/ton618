@@ -28,6 +28,11 @@ import {
   Input,
   Label,
   NumberRoll,
+  OptionCard,
+  Pill as UiPill,
+  SegmentedControl,
+  SegmentedControlItem,
+  SelectionIndicator,
   SettingsCard,
   SettingsRow,
   SettingsSection,
@@ -246,46 +251,24 @@ export function BillingIntervalToggle({
   className?: string;
 }): React.JSX.Element {
   return (
-    <div
-      role="radiogroup"
-      aria-label="Billing interval"
-      className={cn(
-        "inline-flex items-center gap-0.5 rounded-lg bg-secondary p-0.5",
-        className,
-      )}
-    >
-      <button
-        type="button"
-        role="radio"
-        aria-checked={value === "monthly"}
+    <SegmentedControl aria-label="Billing interval" className={className}>
+      <SegmentedControlItem
+        active={value === "monthly"}
         onClick={() => onChange("monthly")}
-        className={cn(
-          "inline-flex h-7 cursor-pointer items-center rounded-md px-2.5 text-caption font-medium transition-colors",
-          value === "monthly"
-            ? "bg-card text-foreground shadow-plate"
-            : "text-muted-foreground-1 hover:text-foreground",
-        )}
       >
         Monthly
-      </button>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={value === "annual"}
+      </SegmentedControlItem>
+      <SegmentedControlItem
+        active={value === "annual"}
         onClick={() => onChange("annual")}
-        className={cn(
-          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-caption font-medium transition-colors",
-          value === "annual"
-            ? "bg-card text-foreground shadow-plate"
-            : "text-muted-foreground-1 hover:text-foreground",
-        )}
+        className="pr-1.5"
       >
         <span>Annual</span>
-        <span className="rounded-sm bg-foreground/10 px-1 py-px text-[10px] font-medium text-foreground tabular-nums">
+        <UiPill tone="neutral" size="sm" className="tabular-nums">
           Save {ANNUAL_DISCOUNT_PERCENT}%
-        </span>
-      </button>
-    </div>
+        </UiPill>
+      </SegmentedControlItem>
+    </SegmentedControl>
   );
 }
 
@@ -357,8 +340,8 @@ export function PlanAllowancesCard({
       }
     >
       {/* Headline plan strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border-1 pb-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-h-11 flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-border-1 pb-3">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-2">
           {loading || !plan ? (
             <Skeleton className="h-7 w-40" />
           ) : (
@@ -366,29 +349,17 @@ export function PlanAllowancesCard({
               <span className="text-title font-semibold tracking-[-0.02em] text-foreground">
                 {plan.name}
               </span>
-              <span className="text-label text-muted-foreground-1 tabular-nums">
+              <span className="text-label text-muted-foreground-2 tabular-nums">
                 {formatPlanPrice(plan, interval)}
               </span>
               {plan.monthlyPriceMicros > 0 && (
-                <Pill tone="neutral">
+                <UiPill tone="neutral" className="self-center">
                   {interval === "annual" ? "Annual" : "Monthly"}
-                </Pill>
+                </UiPill>
               )}
             </>
           )}
         </div>
-        {canManage && onAddCredits && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loading || !account}
-            onClick={onAddCredits}
-          >
-            <Plus className="size-3.5" />
-            <span>Add credits</span>
-          </Button>
-        )}
       </div>
 
       {/* 20-segment meters */}
@@ -529,20 +500,46 @@ export function PlanAllowancesCard({
 // Plan Comparison Grid (Free, Lite, Pro, Max + Monthly / Annual toggle)
 // ---------------------------------------------------------------------------
 
-function planBullets(plan: BillingPlan): string[] {
+/** 30000 → "30k", 150000 → "150k", 1500 → "1.5k". */
+export function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  if (n >= 1_000) return `${Number((n / 1_000).toFixed(1))}k`;
+  return formatCount(n);
+}
+
+/** 128 → "128 GB", 1024 → "1 TB". */
+export function formatMemoryGb(gb: number): string {
+  if (gb >= 1024 && gb % 1024 === 0) return `${gb / 1024} TB`;
+  return `${formatCount(gb)} GB`;
+}
+
+function capitalize(raw: string): string {
+  const v = raw.trim();
+  return v ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+}
+
+/**
+ * Short label/value specs so plan cards stay one line per row even in the
+ * 4-up grid (`30k / mo` instead of `30,000 cloud machine min / mo`).
+ */
+function planSpecs(plan: BillingPlan): { label: string; value: string }[] {
   if (plan.id === "free") {
     return [
-      "Local Desktop & SSH devboxes ($0)",
-      "Personal BYOK & Magpie relay",
-      "Cloud machines via purchased balance",
-      `${formatCount(plan.apiRpm)} req/min API rate`,
+      { label: "Local & SSH", value: "$0" },
+      { label: "BYOK & Magpie", value: "Included" },
+      { label: "Cloud machines", value: "Prepaid" },
+      { label: "API rate", value: `${formatCount(plan.apiRpm)} rpm` },
     ];
   }
   return [
-    `${formatCount(plan.includedMachineMinutes)} cloud machine min / mo`,
-    `${formatMicrosShort(plan.includedModelMicros)} included model credits`,
-    `${formatCount(plan.memoryCapGb)} GB awake memory · up to ${plan.maxSize}`,
-    `${formatCount(plan.apiRpm)} req/min API rate`,
+    {
+      label: "Machine min",
+      value: `${formatCompactCount(plan.includedMachineMinutes)} / mo`,
+    },
+    { label: "Model credits", value: formatMicrosShort(plan.includedModelMicros) },
+    { label: "Awake memory", value: formatMemoryGb(plan.memoryCapGb) },
+    ...(plan.maxSize ? [{ label: "Max size", value: capitalize(plan.maxSize) }] : []),
+    { label: "API rate", value: `${formatCount(plan.apiRpm)} rpm` },
   ];
 }
 
@@ -603,9 +600,11 @@ export function PlanComparisonGrid({
   const currentPlanId = account?.planId;
   const currentSort =
     orderedPlans.find((p) => p.id === currentPlanId)?.sortOrder ?? 0;
+  // Exactly one primary CTA: the next tier up from the current plan.
+  const nextUpgradeId = orderedPlans.find((p) => p.sortOrder > currentSort)?.id;
 
   return (
-    <section className="flex min-w-0 flex-col gap-3">
+    <section className="flex min-w-0 flex-col gap-2.5">
       <div className="flex flex-wrap items-end justify-between gap-2 px-0.5">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-label font-medium text-foreground">Plans</h2>
@@ -621,22 +620,27 @@ export function PlanComparisonGrid({
           ? Array.from({ length: 4 }, (_, i) => (
               <div
                 key={i}
-                className="flex h-[240px] flex-col justify-between rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card"
+                aria-hidden="true"
+                className="flex min-h-[260px] flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card"
               >
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-3">
                   <Skeleton className="h-5 w-16" />
-                  <Skeleton className="h-7 w-24" />
-                  <Skeleton className="mt-2 h-3 w-full" />
-                  <Skeleton className="h-3 w-5/6" />
-                  <Skeleton className="h-3 w-4/6" />
+                  <Skeleton className="h-8 w-24" />
+                  <div className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3">
+                    <Skeleton className="h-3.5 w-full" />
+                    <Skeleton className="h-3.5 w-5/6" />
+                    <Skeleton className="h-3.5 w-full" />
+                    <Skeleton className="h-3.5 w-4/6" />
+                  </div>
                 </div>
-                <Skeleton className="h-8 w-full rounded-md" />
+                <Skeleton className="h-[var(--button-height-sm)] w-full rounded-md" />
               </div>
             ))
           : orderedPlans.map((plan) => {
               const isCurrent = currentPlanId === plan.id;
               const isPending = pendingPlanId === plan.id && checkoutPlan.isPending;
               const isUpgrade = plan.sortOrder > currentSort;
+              const isPrimary = canManage && plan.id === nextUpgradeId;
               const monthlyMicros = effectiveMonthlyPriceMicros(plan, interval);
               const showOriginal =
                 interval === "annual" && plan.monthlyPriceMicros > 0;
@@ -645,50 +649,58 @@ export function PlanComparisonGrid({
                 <div
                   key={plan.id}
                   className={cn(
-                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 shadow-card transition-colors",
-                    isCurrent
-                      ? "border-ring ring-1 ring-ring/25"
-                      : "border-card-hairline",
+                    "flex min-w-0 flex-col justify-between gap-4 rounded-[var(--radius-card)] border-[0.5px] bg-card p-4 shadow-card transition-[border-color,box-shadow]",
+                    isCurrent ? "border-ring/45" : "border-card-hairline",
                   )}
                 >
                   <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex h-5 items-center justify-between gap-2">
                       <span className="text-label font-semibold text-foreground">
                         {plan.name}
                       </span>
-                      {isCurrent && <Pill tone="neutral">Current</Pill>}
+                      {isCurrent && (
+                        <UiPill tone="neutral">
+                          <Check />
+                          <span>Current</span>
+                        </UiPill>
+                      )}
                     </div>
 
-                    <div className="flex items-baseline gap-1.5 tabular-nums">
-                      <span className="text-title font-semibold tracking-[-0.02em] text-foreground">
+                    <div className="flex items-baseline gap-1 tabular-nums">
+                      <span className="text-display-sm font-semibold tracking-[-0.03em] text-foreground">
                         {plan.monthlyPriceMicros === 0
                           ? "$0"
                           : formatMicrosShort(monthlyMicros)}
                       </span>
-                      <span className="text-micro text-muted-foreground-2">
-                        / mo{interval === "annual" && plan.monthlyPriceMicros > 0 ? " · billed yearly" : ""}
-                      </span>
+                      <span className="text-caption text-muted-foreground-2">/ mo</span>
                       {showOriginal && (
-                        <span className="ml-auto text-micro text-muted-foreground-3 line-through">
+                        <span className="ml-auto text-caption text-muted-foreground-3 line-through">
                           {formatMicrosShort(plan.monthlyPriceMicros)}
                         </span>
                       )}
                     </div>
 
-                    <ul className="flex flex-col gap-1.5 text-caption text-muted-foreground-1">
-                      {planBullets(plan).map((line) => (
-                        <li key={line} className="flex items-start gap-1.5">
-                          <Check className="mt-0.5 size-3 shrink-0 text-muted-foreground-2" />
-                          <span className="min-w-0 leading-snug">{line}</span>
-                        </li>
+                    <dl className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption">
+                      {planSpecs(plan).map((spec) => (
+                        <div
+                          key={spec.label}
+                          className="flex min-w-0 items-baseline justify-between gap-3"
+                        >
+                          <dt className="min-w-0 truncate text-muted-foreground-2">
+                            {spec.label}
+                          </dt>
+                          <dd className="shrink-0 font-medium text-foreground tabular-nums">
+                            {spec.value}
+                          </dd>
+                        </div>
                       ))}
-                    </ul>
+                    </dl>
                   </div>
 
                   <Button
                     type="button"
                     size="sm"
-                    variant={isCurrent ? "outline" : isUpgrade ? "default" : "outline"}
+                    variant={isPrimary ? "default" : "outline"}
                     disabled={isCurrent || !canManage || checkoutPlan.isPending}
                     onClick={() => handleSelectPlan(plan)}
                     className="w-full"
@@ -712,6 +724,11 @@ export function PlanComparisonGrid({
               );
             })}
       </div>
+      <p className="px-0.5 text-micro text-muted-foreground-2">
+        {interval === "annual"
+          ? "Annual prices are shown per month and billed yearly."
+          : `Prices are billed monthly. Switch to annual billing to save ${ANNUAL_DISCOUNT_PERCENT}%.`}
+      </p>
     </section>
   );
 }
@@ -800,21 +817,17 @@ export function AddCreditsDialog({
             {[...TOPUP_PRESETS_MICROS, "other" as const].map((opt) => {
               const active = choice === opt;
               return (
-                <button
+                <OptionCard
                   key={String(opt)}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
+                  selected={active}
                   onClick={() => setChoice(opt)}
                   className={cn(
-                    "h-10 cursor-pointer rounded-lg border-[0.5px] text-label font-medium tabular-nums transition-colors",
-                    active
-                      ? "border-ring bg-secondary text-foreground"
-                      : "border-border-2 text-muted-foreground-1 hover:bg-secondary/60",
+                    "h-10 rounded-md text-center text-label font-medium tabular-nums",
+                    active ? "text-foreground" : "text-muted-foreground-1",
                   )}
                 >
                   {opt === "other" ? "Other" : formatMicrosShort(opt)}
-                </button>
+                </OptionCard>
               );
             })}
           </div>
@@ -986,11 +999,9 @@ export function BillingPolicyCard({
               {OUT_OF_CREDITS_OPTIONS.map((opt) => {
                 const active = currentOutOfCredits === opt.value;
                 return (
-                  <button
+                  <OptionCard
                     key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
+                    selected={active}
                     disabled={!canManage || updatePolicy.isPending}
                     onClick={() => {
                       if (active) return;
@@ -999,23 +1010,16 @@ export function BillingPolicyCard({
                         "out-of-credits policy",
                       );
                     }}
-                    className={cn(
-                      "flex min-h-[68px] flex-col gap-1 rounded-lg border-[0.5px] px-3 py-2.5 text-left transition-colors",
-                      active
-                        ? "border-ring bg-secondary"
-                        : "border-border-2 hover:bg-secondary/60",
-                      !canManage && "cursor-not-allowed opacity-70",
-                      canManage && "cursor-pointer",
-                    )}
+                    className="flex min-h-[68px] flex-col gap-1 px-3 py-2.5"
                   >
                     <span className="flex items-center justify-between gap-2 text-caption font-medium text-foreground">
                       <span>{opt.label}</span>
-                      {active && <Check className="size-3.5 shrink-0 text-foreground" />}
+                      <SelectionIndicator checked={active} />
                     </span>
-                    <span className="text-micro leading-snug text-muted-foreground-2">
+                    <span className="pr-6 text-micro leading-snug text-muted-foreground-2">
                       {opt.description}
                     </span>
-                  </button>
+                  </OptionCard>
                 );
               })}
             </div>
@@ -1037,11 +1041,9 @@ export function BillingPolicyCard({
                 {CREDITS_FALLBACK_OPTIONS.map((opt) => {
                   const active = currentFallback === opt.value;
                   return (
-                    <button
+                    <OptionCard
                       key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
+                      selected={active}
                       disabled={!canManage || updatePolicy.isPending}
                       onClick={() => {
                         if (active) return;
@@ -1052,17 +1054,15 @@ export function BillingPolicyCard({
                       }}
                       title={opt.description}
                       className={cn(
-                        "flex items-center justify-between gap-2 rounded-md border-[0.5px] px-2.5 py-1.5 text-left text-caption transition-colors",
+                        "flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-caption",
                         active
-                          ? "border-ring bg-secondary font-medium text-foreground"
-                          : "border-border-2 text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
-                        !canManage && "cursor-not-allowed opacity-70",
-                        canManage && "cursor-pointer",
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground-1 hover:text-foreground",
                       )}
                     >
                       <span className="truncate">{opt.label}</span>
-                      {active && <Check className="size-3.5 shrink-0 text-foreground" />}
-                    </button>
+                      <SelectionIndicator checked={active} className="size-3.5" />
+                    </OptionCard>
                   );
                 })}
               </div>
