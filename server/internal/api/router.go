@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/jobs"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -39,11 +40,13 @@ type Server struct {
 	realtimeHub *realtime.Hub
 	coordinator *turn.Coordinator
 	warmPool    *harness.WarmSessionPool
-	jobs        *jobs.Manager
-	gateway     *gateway.Relay
-	updates     *updateChecker
-	workspaceID string
-	userID      string
+	jobs         *jobs.Manager
+	gateway      *gateway.Relay
+	updates      *updateChecker
+	reloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	healthMetaFn func() map[string]any
+	workspaceID  string
+	userID       string
 
 	discoveryMu   sync.RWMutex
 	lastDiscovery *provider.AggregatedDiscovery
@@ -62,26 +65,30 @@ type Dependencies struct {
 	RealtimeHub *realtime.Hub
 	Coordinator *turn.Coordinator
 	WarmPool    *harness.WarmSessionPool
-	Jobs        *jobs.Manager
-	Gateway     *gateway.Relay
+	Jobs         *jobs.Manager
+	Gateway      *gateway.Relay
+	ReloadFn     func(ctx context.Context) (hotreload.ReloadResult, error)
+	HealthMetaFn func() map[string]any
 }
 
 // NewServer constructs an API Server ready to be mounted onto a chi router.
 func NewServer(deps Dependencies) *Server {
 	s := &Server{
-		cfg:         deps.Config,
-		db:          deps.DB,
-		nodeHub:     deps.NodeHub,
-		aggregator:  deps.Aggregator,
-		realtimeHub: deps.RealtimeHub,
-		coordinator: deps.Coordinator,
-		warmPool:    deps.WarmPool,
-		jobs:        deps.Jobs,
-		gateway:     deps.Gateway,
-		updates:     newUpdateChecker(),
-		workspaceID: db.DefaultWorkspaceID,
-		userID:      db.DefaultUserID,
-		ctxCache:    make(map[string]contextCacheEntry),
+		cfg:          deps.Config,
+		db:           deps.DB,
+		nodeHub:      deps.NodeHub,
+		aggregator:   deps.Aggregator,
+		realtimeHub:  deps.RealtimeHub,
+		coordinator:  deps.Coordinator,
+		warmPool:     deps.WarmPool,
+		jobs:         deps.Jobs,
+		gateway:      deps.Gateway,
+		updates:      newUpdateChecker(),
+		reloadFn:     deps.ReloadFn,
+		healthMetaFn: deps.HealthMetaFn,
+		workspaceID:  db.DefaultWorkspaceID,
+		userID:       db.DefaultUserID,
+		ctxCache:     make(map[string]contextCacheEntry),
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
@@ -210,6 +217,7 @@ func (s *Server) Router() http.Handler {
 	// REST API routes matching packages/core/api/client.ts 1:1
 	r.Route("/api", func(api chi.Router) {
 		api.Get("/health", s.handleHealth)
+		api.Post("/server/reload", s.handleReload)
 		api.Get("/bootstrap", s.handleBootstrap)
 		api.Get("/updates", s.handleGetUpdates)
 		api.Post("/updates/check", s.handleCheckUpdates)

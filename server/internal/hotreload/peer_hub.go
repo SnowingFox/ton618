@@ -1,0 +1,460 @@
+package hotreload
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+type peerConn struct {
+	sockPath string
+	pid      int
+	client   *http.Client
+	streamCl *http.Client
+	cancel   context.CancelFunc
+	threads  map[string]string // threadID -> turnID
+}
+
+// PeerHub discovers draining older ton618-server generations in dir, streams their live
+// ThreadEventRecords and WorkspaceEvents into the active server's Broadcaster, and implements
+// turn.PeerProxy so steer/cancel/approval/question/context requests transparently reach them.
+type PeerHub struct {
+	dir           string
+	selfPID       int
+	broadcaster   turn.Broadcaster
+	onTurnDone    func(threadID string)
+	onPeerDropped func(orphanedThreadIDs []string)
+
+	mu      sync.RWMutex
+	peers   map[string]*peerConn // sockPath -> peerConn
+	threads map[string]*peerConn // threadID -> owning peerConn
+	closed  bool
+}
+
+// PeerHubConfig configures a PeerHub.
+type PeerHubConfig struct {
+	Dir           string
+	Broadcaster   turn.Broadcaster
+	OnTurnDone    func(threadID string)
+	OnPeerDropped func(orphanedThreadIDs []string)
+}
+
+// NewPeerHub constructs a PeerHub.
+func NewPeerHub(cfg PeerHubConfig) *PeerHub {
+	return &PeerHub{
+		dir:           cfg.Dir,
+		selfPID:       os.Getpid(),
+		broadcaster:   cfg.Broadcaster,
+		onTurnDone:    cfg.OnTurnDone,
+		onPeerDropped: cfg.OnPeerDropped,
+		peers:         make(map[string]*peerConn),
+		threads:       make(map[string]*peerConn),
+	}
+}
+
+// DiscoverAndAttach scans dir for live draining peer sockets, removes stale/dead sockets,
+// attaches event-stream readers to each live peer, and returns the list of currently active
+// thread IDs owned by draining peers (so boot reconciliation skips them).
+func (h *PeerHub) DiscoverAndAttach(ctx context.Context) []string {
+	entries, err := os.ReadDir(h.dir)
+	if err != nil {
+		return nil
+	}
+
+	selfSock := filepath.Base(PeerSocketPath(h.dir, h.selfPID))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "p-") || !strings.HasSuffix(name, ".sock") || name == selfSock {
+			continue
+		}
+		sockPath := filepath.Join(h.dir, name)
+		h.attachSocket(ctx, sockPath)
+	}
+
+	return h.ActiveThreadIDs()
+}
+
+func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
+	client := newUnixHTTPClient(sockPath, 10*time.Second)
+	streamClient := newUnixHTTPClient(sockPath, 0)
+
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancelProbe()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, "http://peer/status", nil)
+	if err != nil {
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		// Stale socket from a dead process — remove it cleanly.
+		_ = os.Remove(sockPath)
+		return
+	}
+	var st peerStatusResponse
+	decErr := json.NewDecoder(resp.Body).Decode(&st)
+	_ = resp.Body.Close()
+	if decErr != nil || resp.StatusCode != http.StatusOK {
+		return
+	}
+
+	streamCtx, cancelStream := context.WithCancel(context.Background())
+	pc := &peerConn{
+		sockPath: sockPath,
+		pid:      st.PID,
+		client:   client,
+		streamCl: streamClient,
+		cancel:   cancelStream,
+		threads:  make(map[string]string, len(st.ActiveTurns)),
+	}
+	for tid, turnID := range st.ActiveTurns {
+		pc.threads[tid] = turnID
+	}
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		cancelStream()
+		return
+	}
+	h.peers[sockPath] = pc
+	for tid := range pc.threads {
+		h.threads[tid] = pc
+	}
+	h.mu.Unlock()
+
+	go h.streamLoop(streamCtx, pc)
+}
+
+func (h *PeerHub) streamLoop(ctx context.Context, pc *peerConn) {
+	defer func() {
+		orphans := h.detachPeer(pc)
+		if len(orphans) > 0 && h.onPeerDropped != nil {
+			h.onPeerDropped(orphans)
+		}
+	}()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://peer/events", nil)
+	if err != nil {
+		return
+	}
+	resp, err := pc.streamCl.Do(req)
+	if err != nil {
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var frame peerStreamFrame
+		if err := json.Unmarshal(line, &frame); err != nil {
+			continue
+		}
+		h.handleFrame(pc, frame)
+	}
+}
+
+func (h *PeerHub) handleFrame(pc *peerConn, frame peerStreamFrame) {
+	switch frame.Kind {
+	case "sync":
+		h.mu.Lock()
+		for tid := range pc.threads {
+			if h.threads[tid] == pc {
+				delete(h.threads, tid)
+			}
+		}
+		pc.threads = make(map[string]string, len(frame.ActiveTurns))
+		for tid, turnID := range frame.ActiveTurns {
+			pc.threads[tid] = turnID
+			h.threads[tid] = pc
+		}
+		h.mu.Unlock()
+
+	case "turn_started":
+		if frame.ThreadID != "" {
+			h.mu.Lock()
+			turnID := frame.TurnID
+			if turnID == "" {
+				turnID = "launching"
+			}
+			pc.threads[frame.ThreadID] = turnID
+			h.threads[frame.ThreadID] = pc
+			h.mu.Unlock()
+		}
+
+	case "turn_finished":
+		if frame.ThreadID != "" {
+			h.mu.Lock()
+			delete(pc.threads, frame.ThreadID)
+			if h.threads[frame.ThreadID] == pc {
+				delete(h.threads, frame.ThreadID)
+			}
+			h.mu.Unlock()
+			if h.onTurnDone != nil {
+				h.onTurnDone(frame.ThreadID)
+			}
+		}
+
+	case "thread_event":
+		if frame.ThreadEvent != nil && h.broadcaster != nil {
+			h.broadcaster.BroadcastThreadEvent(*frame.ThreadEvent)
+		}
+
+	case "workspace_event":
+		if frame.WorkspaceEvent != nil && h.broadcaster != nil {
+			h.broadcaster.BroadcastWorkspaceEvent(*frame.WorkspaceEvent)
+		}
+	}
+}
+
+func (h *PeerHub) detachPeer(pc *peerConn) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if cur, ok := h.peers[pc.sockPath]; ok && cur == pc {
+		delete(h.peers, pc.sockPath)
+	}
+	var orphans []string
+	for tid := range pc.threads {
+		if h.threads[tid] == pc {
+			delete(h.threads, tid)
+			if !h.closed {
+				orphans = append(orphans, tid)
+			}
+		}
+	}
+	pc.threads = nil
+	return orphans
+}
+
+// Close detaches all draining peer stream goroutines without disturbing the peers themselves.
+func (h *PeerHub) Close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	peers := make([]*peerConn, 0, len(h.peers))
+	for _, pc := range h.peers {
+		peers = append(peers, pc)
+	}
+	h.peers = make(map[string]*peerConn)
+	h.threads = make(map[string]*peerConn)
+	h.mu.Unlock()
+
+	for _, pc := range peers {
+		pc.cancel()
+	}
+}
+
+// ActiveThreadIDs returns all thread IDs currently owned by draining peers.
+func (h *PeerHub) ActiveThreadIDs() []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]string, 0, len(h.threads))
+	for tid := range h.threads {
+		out = append(out, tid)
+	}
+	return out
+}
+
+// PeerCount returns the number of live draining sibling servers currently attached.
+func (h *PeerHub) PeerCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.peers)
+}
+
+// DrainingTurnCount returns the total number of active turns running across all draining peers.
+func (h *PeerHub) DrainingTurnCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.threads)
+}
+
+// --- turn.PeerProxy implementation ---
+
+func (h *PeerHub) ActiveTurnID(threadID string) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	pc, ok := h.threads[threadID]
+	if !ok || pc == nil {
+		return ""
+	}
+	return pc.threads[threadID]
+}
+
+func (h *PeerHub) peerFor(threadID string) *peerConn {
+	h.mu.RLock()
+	pc := h.threads[threadID]
+	h.mu.RUnlock()
+	return pc
+}
+
+func (h *PeerHub) SteerTurn(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return protocol.SteerReceipt{}, turn.ErrNoActiveTurn
+	}
+	var out protocol.SteerReceipt
+	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/steer", map[string]any{
+		"text":        text,
+		"attachments": attachments,
+	}, &out)
+	return out, err
+}
+
+func (h *PeerHub) CancelSteer(ctx context.Context, threadID, steerID string) error {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return turn.ErrNoActiveTurn
+	}
+	return doPeerJSON(ctx, pc.client, http.MethodDelete, "/threads/"+url.PathEscape(threadID)+"/steers/"+url.PathEscape(steerID), nil, nil)
+}
+
+func (h *PeerHub) CancelTurn(ctx context.Context, threadID string) error {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return turn.ErrNoActiveTurn
+	}
+	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/cancel", nil, nil)
+}
+
+func (h *PeerHub) DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return turn.ErrNoActiveTurn
+	}
+	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/approvals/"+url.PathEscape(approvalID)+"/decide", map[string]any{
+		"decision": decision,
+	}, nil)
+}
+
+func (h *PeerHub) AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return turn.ErrNoActiveTurn
+	}
+	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/questions/"+url.PathEscape(questionID)+"/answer", map[string]any{
+		"answers": answers,
+		"skipped": skipped,
+	}, nil)
+}
+
+func (h *PeerHub) StopTask(ctx context.Context, threadID, taskID string) error {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return turn.ErrNoActiveTurn
+	}
+	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/tasks/"+url.PathEscape(taskID)+"/stop", nil, nil)
+}
+
+func (h *PeerHub) AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return protocol.BtwAnswer{}, turn.ErrNoActiveTurn
+	}
+	var out protocol.BtwAnswer
+	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/btw", map[string]any{
+		"question": question,
+	}, &out)
+	return out, err
+}
+
+func (h *PeerHub) GetContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error) {
+	pc := h.peerFor(threadID)
+	if pc == nil {
+		return nil, turn.ErrNoActiveTurn
+	}
+	var out protocol.ThreadContextUsage
+	if err := doPeerJSON(ctx, pc.client, http.MethodGet, "/threads/"+url.PathEscape(threadID)+"/context", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func newUnixHTTPClient(sockPath string, timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", sockPath)
+		},
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+	}
+}
+
+func doPeerJSON(ctx context.Context, client *http.Client, method, path string, body any, dst any) error {
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://peer"+path, reader)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 400 {
+		var errBody struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		switch errBody.Code {
+		case "no_active_turn":
+			return turn.ErrNoActiveTurn
+		case "steer_not_found":
+			return harness.ErrSteerNotFound
+		case "steer_already_delivered":
+			return harness.ErrSteerAlreadyDelivered
+		default:
+			if errBody.Message != "" {
+				return errors.New(errBody.Message)
+			}
+			return fmt.Errorf("draining peer returned HTTP %d", resp.StatusCode)
+		}
+	}
+	if dst != nil {
+		return json.NewDecoder(resp.Body).Decode(dst)
+	}
+	return nil
+}
