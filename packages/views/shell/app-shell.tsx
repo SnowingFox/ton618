@@ -13,6 +13,17 @@ import { ShellMobileContext } from "./mobile-context";
 import { SectionErrorBoundary } from "./route-error-boundary";
 import { MainSidebar } from "./sidebar";
 
+/** Bot id from `/bots/:id` (or legacy `/captains/:id`), else null. */
+export function botIdFromPathname(pathname: string): string | null {
+  const match = /^\/(?:bots|captains)\/([^/?#]+)/.exec(pathname);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]) || null;
+  } catch {
+    return match[1];
+  }
+}
+
 export interface Ton618ShellProps {
   children: React.ReactNode;
   className?: string;
@@ -26,6 +37,7 @@ export function Ton618Shell({
   const sidebarOpen = useShellStore((s) => s.sidebarOpen);
   const toggleSidebar = useShellStore((s) => s.toggleSidebar);
   const toggleWorkspacePanel = useShellStore((s) => s.toggleWorkspacePanel);
+  const toggleBotWorkspacePanel = useShellStore((s) => s.toggleBotWorkspacePanel);
   const sidebarWidth = useShellStore((s) => s.sidebarWidth);
   const setSidebarWidth = useShellStore((s) => s.setSidebarWidth);
   const toggleCommandMenu = useShellStore((s) => s.toggleCommandMenu);
@@ -59,12 +71,10 @@ export function Ton618Shell({
         event.preventDefault();
         nav.push("/settings/general");
       } else if (key === "b" && event.shiftKey) {
-        if (
-          nav.pathname.startsWith("/bots/") ||
-          nav.pathname.startsWith("/captains/")
-        ) {
+        const botId = botIdFromPathname(nav.pathname);
+        if (botId) {
           event.preventDefault();
-          toggleWorkspacePanel("bot");
+          toggleBotWorkspacePanel(botId);
         } else if (nav.pathname.startsWith("/threads/")) {
           event.preventDefault();
           toggleWorkspacePanel("thread");
@@ -77,7 +87,7 @@ export function Ton618Shell({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [nav, toggleCommandMenu, toggleSidebar, toggleWorkspacePanel]);
+  }, [nav, toggleCommandMenu, toggleSidebar, toggleWorkspacePanel, toggleBotWorkspacePanel]);
 
   // Pointer-captured resize handle
   const handleResizePointerDown = (
