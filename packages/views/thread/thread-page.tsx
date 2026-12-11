@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
   Check,
@@ -1557,6 +1557,23 @@ function ThreadPageContent({
     },
     [threadId, panelDefaults, openWorkspacePanel],
   );
+
+  // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const issueParam = searchParams.get("issue");
+  React.useEffect(() => {
+    if (!threadId || !issueParam) return;
+    getWorkspacePanelStore().openIssueTab(threadId, issueParam, panelDefaults);
+    openWorkspacePanel();
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("issue");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
 
   const handleOpenFile = React.useCallback(
     (rawPath: string, opts?: { isDir?: boolean }) => {
