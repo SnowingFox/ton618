@@ -693,6 +693,19 @@ func (t *claudeActiveTurn) handleSystemTaskEvent(subtype string, rawLine []byte,
 			if wasEmittedAsRegularTool {
 				return
 			}
+			// A subagent of an earlier turn (the restart replay "didn't finish before the previous
+			// session ended"): update its row instead of adding a bare "Subagent" one.
+			if kind == protocol.BackgroundTaskSubagent && rawTaskID != "" && t.cb.lookupTask(rawTaskID, title) != nil {
+				t.applyTaskNotification(claudeevents.TaskNotification{
+					TaskIDs:   []string{rawTaskID},
+					ToolUseID: callID,
+					Status:    frame.Status,
+					Summary:   frame.Summary,
+					Result:    firstNonEmptyPreserveWhitespace(frame.Output, frame.Result, frame.Message),
+					Usage:     sysUsage,
+				}, rawTaskID, callID)
+				return
+			}
 			canonID = t.upsertSystemTaskStart(rawTaskID, callID, kind, title, role, frame.Model, frame.Command, "")
 		}
 		finalStatus := mapBackgroundTaskStatus(frame.Status, frame.IsError)
