@@ -1,12 +1,17 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/machines"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -72,11 +77,11 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	case auth.PrincipalLocalOwner:
 		return p, true
 	case auth.PrincipalTurn:
-		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnThreadTarget(r, p)) {
+		if TurnTokenMayCall(r.Method, r.URL.Path, s.turnScope(r.Context(), p)) {
 			return p, true
 		}
 		s.auditDenied(r, p, "turn token outside its API allowlist")
-		writeError(w, http.StatusForbidden, "forbidden", "turn tokens may only read the workspace and drive threads")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens may read the workspace and drive only their own thread and its crew; approvals, plans and questions need a human")
 		return p, false
 	case auth.PrincipalNode:
 		// Daemons talk over /ws/nodes; their tokens open no REST routes.
@@ -100,16 +105,54 @@ func (s *Server) authorizeAPI(w http.ResponseWriter, r *http.Request, p auth.Pri
 	return p, false
 }
 
-// turnThreadTarget is the execution target of a turn token's thread ("" when unknown).
-func (s *Server) turnThreadTarget(r *http.Request, p auth.Principal) string {
-	if s.db == nil || p.ThreadID == "" || !strings.HasPrefix(r.URL.Path, "/api/targets/") {
-		return ""
+// turnScope resolves what turn token p may touch (see TurnScope). Without a database (tests,
+// misconfiguration) only the token's own thread id is known: target and machine routes are
+// refused, and so are other threads.
+func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
+	sc := TurnScope{ThreadID: p.ThreadID}
+	if s.db == nil || p.ThreadID == "" {
+		return sc
 	}
-	th, err := s.db.GetThread(r.Context(), p.ThreadID)
-	if err != nil || (p.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
-		return ""
+	var (
+		once sync.Once
+		own  protocol.Thread
+		ok   bool
+	)
+	load := func() (protocol.Thread, bool) {
+		once.Do(func() {
+			th, err := s.db.GetThread(ctx, p.ThreadID)
+			ok = err == nil && (p.WorkspaceID == "" || th.WorkspaceID == p.WorkspaceID)
+			own = th
+		})
+		return own, ok
 	}
-	return th.TargetID
+	sc.Target = func() string {
+		th, ok := load()
+		if !ok {
+			return ""
+		}
+		return th.TargetID
+	}
+	sc.Machine = func() string {
+		th, ok := load()
+		if !ok || th.TargetID == "" {
+			return ""
+		}
+		m, err := s.db.GetMachineByTarget(ctx, th.TargetID)
+		if err != nil || m.TargetID != th.TargetID || m.WorkspaceID != th.WorkspaceID ||
+			m.State == machines.StateDeleted || m.State == machines.StateDeleting {
+			return ""
+		}
+		return m.ID
+	}
+	sc.Controls = func(threadID string) bool {
+		if _, ok := load(); !ok {
+			return false
+		}
+		th, err := s.db.GetThread(ctx, threadID)
+		return err == nil && th.WorkspaceID == own.WorkspaceID && th.CaptainID == p.ThreadID
+	}
+	return sc
 }
 
 // Access is what a route requires of an API key. An empty Scope admits every key.
@@ -158,39 +201,115 @@ func hasSegmentPrefix(p, prefix string) bool {
 	return p == prefix || strings.HasPrefix(p, prefix+"/")
 }
 
-// TurnTokenMayCall is the allowlist for turn tokens on /api: the `ton` CLI inside a machine
-// reads its workspace and drives threads, nothing that touches other hosts, credentials or
-// configuration. ownTarget is the turn's thread target: its target routes (worktrees,
-// branches, git, files) are allowed because the agent already works on that target.
-func TurnTokenMayCall(method, path, ownTarget string) bool {
+// TurnScope is what a turn token may touch: the token's own thread, that thread's target and
+// cloud machine, and the threads it controls. Target, Machine and Controls are resolved lazily
+// (they read the database) and only for routes that need them.
+type TurnScope struct {
+	ThreadID string
+	// Target is the token thread's execution target ("" when unknown).
+	Target func() string
+	// Machine is the cloud machine whose target is Target ("" when none).
+	Machine func() string
+	// Controls reports whether threadID is the token's thread or one of its crew (a thread whose
+	// captainId is the token's thread).
+	Controls func(threadID string) bool
+}
+
+func (sc TurnScope) target() string {
+	if sc.Target == nil {
+		return ""
+	}
+	return sc.Target()
+}
+
+func (sc TurnScope) machine() string {
+	if sc.Machine == nil {
+		return ""
+	}
+	return sc.Machine()
+}
+
+func (sc TurnScope) controls(threadID string) bool {
+	if threadID == "" {
+		return false
+	}
+	if threadID == sc.ThreadID {
+		return true
+	}
+	return sc.Controls != nil && sc.Controls(threadID)
+}
+
+// turnReadPaths are the workspace reads the `ton` CLI advertises in agent briefs (fleet,
+// status, threads, tasks, projects, targets, machines, env, billing, models, usage).
+var turnReadPaths = map[string]bool{
+	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
+	"/captains": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true, "/targets": true,
+	"/machines": true, "/machines/config": true, "/billing/account": true, "/billing/usage": true,
+	"/billing/plans": true, "/threads": true,
+}
+
+// turnThreadActions are the thread sub-routes a turn token may call on threads it controls
+// (TurnScope.Controls): send, steer and cancel turns, btw notes, worktree moves, task control.
+// Approvals, plans and questions are never on this list: a human decides those.
+// Keys are "METHOD sub/<segment count>" of /threads/{id}/<sub>/...; edit, rewind and compact
+// are not listed (they rewrite history).
+var turnThreadActions = map[string]bool{
+	"POST turns/3": true, "POST steer/3": true, "POST cancel/3": true, "DELETE steers/4": true,
+	"POST btw/3": true, "DELETE btw/3": true, "DELETE btw/4": true, "POST worktree/3": true,
+	"POST tasks/5": true, // tasks/{taskId}/stop|resume
+}
+
+// TurnTokenMayCall is the /api allowlist for turn tokens (`ton_tt_`, exported to agents inside
+// containers and machines as TON618_TOKEN). An agent may read its workspace, but may only
+// change what belongs to its own turn:
+//   - reads: the CLI's read endpoints (turnReadPaths), threads, projects, environments,
+//     prebuilds, machines;
+//   - POST /threads (the handler pins the new thread to the token thread's target and mode,
+//     see turnThreadCreate), and turns/steer/cancel/btw/worktree/task control on its own
+//     thread and its crew;
+//   - the routes of its own target (worktrees, branches, git, files);
+//   - POST /machines/{id}/keep-awake on its own machine only.
+//
+// Everything else is refused: approval, plan and question decisions on any thread, PATCH and
+// DELETE of threads, captain crew changes, API keys, billing and grant writes, devices,
+// providers, admin, and every other machine or environment write.
+func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	p := strings.TrimPrefix(path, "/api")
 	if id, ok := targetRouteID(p); ok {
 		// Reads, and worktree/branch changes, on the target the agent already runs on.
-		return id != "" && id == ownTarget
+		return id != "" && id == sc.target()
 	}
 	read := method == http.MethodGet || method == http.MethodHead
+	seg := strings.Split(strings.TrimPrefix(p, "/"), "/")
 	if read {
 		switch {
-		case p == "/auth/whoami", p == "/fleet/summary", p == "/models", p == "/jobs", p == "/gateway/status",
-			p == "/captains", p == "/projects", p == "/usage", p == "/nodes", p == "/machines":
+		case turnReadPaths[p]:
 			return true
-		case strings.HasPrefix(p, "/captains/") && strings.HasSuffix(p, "/crew"):
-			return true
-		case hasSegmentPrefix(p, "/threads"):
-			return true
-		case strings.HasPrefix(p, "/projects/") && strings.Count(p, "/") == 2:
+		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
+			return true // thread detail, context, git, images
+		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
 			return true // GET /projects/{id}
+		case seg[0] == "projects" && len(seg) == 3 && seg[2] == "environment":
+			return true // `ton env show`
+		case seg[0] == "environments" && len(seg) == 3 && (seg[2] == "versions" || seg[2] == "prebuilds"):
+			return true
+		case seg[0] == "prebuilds" && len(seg) == 2:
+			return true
+		case seg[0] == "machines" && len(seg) >= 2 && seg[1] != "":
+			return true // machine detail, events, metrics
+		case seg[0] == "captains" && len(seg) == 3 && seg[2] == "crew":
+			return true
 		}
 		return false
 	}
-	switch method {
-	case http.MethodPost, http.MethodPatch:
-		return hasSegmentPrefix(p, "/threads") ||
-			(strings.HasPrefix(p, "/captains/") && strings.Contains(p, "/crew"))
-	case http.MethodDelete:
-		// Steers, btw entries, crew membership; never a whole thread.
-		return (strings.HasPrefix(p, "/threads/") && strings.Count(p, "/") >= 3) ||
-			(strings.HasPrefix(p, "/captains/") && strings.Contains(p, "/crew/"))
+	switch {
+	case method == http.MethodPost && p == "/threads":
+		return true // handler-enforced: own target, own permission mode (turnThreadCreate)
+	case seg[0] == "threads" && len(seg) >= 3:
+		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
+	case method == http.MethodPost && seg[0] == "machines" && len(seg) == 3 && seg[2] == "keep-awake":
+		own := sc.machine()
+		return own != "" && seg[1] == own
 	}
 	return false
 }

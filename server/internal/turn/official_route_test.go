@@ -19,7 +19,7 @@ type recordingIssuer struct {
 	revoked []string
 }
 
-func (r *recordingIssuer) IssueTurnToken(_ context.Context, _, _, turnID, routeID string, _ time.Duration) (string, error) {
+func (r *recordingIssuer) IssueTurnToken(_ context.Context, _, _, turnID, routeID, _ string, _ time.Duration) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.issued = append(r.issued, turnID)
