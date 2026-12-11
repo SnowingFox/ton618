@@ -223,7 +223,7 @@ describe("copy", () => {
         reclaimAfterSeconds: 14 * 86_400,
       }),
     ).toBe(
-      "Sleeps after 2 min idle · hibernates after 24h · deleted after 14 days asleep; your latest checkpoint is kept",
+      "Sleeps after 2m 0s idle · hibernates after 1d 0h 0m 0s · deleted after 14d 0h 0m 0s asleep; your latest checkpoint is kept",
     );
   });
 

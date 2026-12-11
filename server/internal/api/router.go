@@ -312,7 +312,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(auth.CapturePeer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
-	r.Use(config.CORSHandler())
+	r.Use(config.CORSHandler(s.cfg.PublicURL))
 
 	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame
 	// (NodeAuthenticator); the client sockets need a principal like /api (W11).

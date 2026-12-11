@@ -1,3 +1,4 @@
+import { formatDuration } from "@ton618/ui";
 /**
  * Pure presentation logic for cloud machines (Capy semantics, docs.capy.ai/machines):
  * display status labels and dots, sleep / keep-awake countdowns, the size table with
@@ -358,13 +359,9 @@ export function availableProviders(
 // Lifecycle policy
 // ---------------------------------------------------------------------------
 
-/** "2 min", "24h", "14 days" — for policy sentences, not live timers. */
+/** Policy spans in the app's one duration format, seconds included ("2m 0s", "1d 0h 0m 0s"). */
 export function humanizeSpan(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.round(s / 60)} min`;
-  if (s < 2 * 86_400) return `${Math.round(s / 3600)}h`;
-  return `${Math.round(s / 86_400)} days`;
+  return formatDuration(Math.max(0, seconds) * 1000);
 }
 
 export function describeLifecyclePolicy(

@@ -98,6 +98,7 @@ func main() {
 	}
 
 	realtimeHub := realtime.NewHub(store)
+	realtimeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/*
 	defer realtimeHub.Close()
 
 	nodeHub := node.NewNodeHub(db.DefaultWorkspaceID, func(info protocol.NodeInfo) {
@@ -115,6 +116,8 @@ func main() {
 			Node:   &cp,
 		})
 	})
+
+	nodeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/nodes
 
 	if cfg.EmbeddedLocalNode {
 		embedded := node.NewEmbeddedLocalNode(
