@@ -115,6 +115,7 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 					RouteID:         m.RouteID,
 					Provider:        m.Provider,
 					ProviderModelID: m.ProviderModelID,
+					ContextWindow:   m.ContextWindow,
 				}
 				if meta.ProviderModelID == "" {
 					meta.ProviderModelID = m.Key
