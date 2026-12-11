@@ -1,4 +1,4 @@
-.PHONY: help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
+.PHONY: help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image machine-template-agent37
 
 help:
 	@echo "ton618 targets:"
@@ -19,6 +19,7 @@ help:
 	@echo "  make typecheck    Run TypeScript checks across workspace"
 	@echo "  make docker-up    One-click Docker Compose up (Postgres + Server + Web at :8618)"
 	@echo "  make machine-image  Build the cloud machine image ton618/machine:latest (daemon + ton CLI + Claude Code)"
+	@echo "  make machine-template-agent37  Publish the machine image as agent37 template \$$TON618_AGENT37_TEMPLATE (cloud build; needs TON618_AGENT37_API_KEY)"
 
 install:
 	bun install
@@ -130,3 +131,12 @@ machine-daemon:
 machine-image: machine-daemon
 	docker build -t $(MACHINE_IMAGE) deploy/machines
 	docker image prune -f --filter label=org.opencontainers.image.title="ton618 machine" >/dev/null
+
+# Publish the same image context as an agent37 workspace template (docs/machines/PLAN.md
+# "agent37 provider"): agent37 builds the Dockerfile in its cloud (linux/amd64 only), so the
+# daemon is cross-compiled for amd64 whatever this machine is. Costs agent37 storage; needs
+# TON618_AGENT37_API_KEY. DRY_RUN=1 packs the context and prints the requests only.
+AGENT37_TEMPLATE ?= $(or $(TON618_AGENT37_TEMPLATE),ton618-machine)
+machine-template-agent37:
+	$(MAKE) machine-daemon MACHINE_ARCH=amd64
+	scripts/agent37-template-build.sh deploy/machines "$(AGENT37_TEMPLATE)"

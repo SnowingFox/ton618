@@ -377,3 +377,102 @@ A thread's checkpoint (the portable checkpoint above, now keyed by thread) is **
 | `TON618_CHECKPOINT_TTL` | checkpoint lifetime after the thread's last activity (default `168h`) |
 
 **Setup:** `scripts/r2-setup.sh` (wrangler via `npx`, after `npx wrangler login` once) creates the bucket, adds the lifecycle rules (`ckpt/` expire after 14 d as a backstop, incomplete multipart uploads aborted after 1 d) and prints the dashboard steps for the S3 token plus the lines for `~/.ton618/server.env` (mode 0600). `TON618_R2_LIVE_TEST=1 go test -run TestR2Live ./internal/blobstore/` checks the credentials with one object under `test/`.
+
+## agent37 provider
+
+`server/internal/machines/providers/agent37` (`client.go`, `provider.go`, `refs.go`, `webhook.go`) drives [agent37](https://www.agent37.com/docs/agents-api/) sandboxes, the production cloud sandbox pool. Each sandbox is an agent37 instance with a persistent disk; ton618 drives its lifecycle itself.
+
+**Turning it on.** The provider registers only when both of these are set. Otherwise the server logs `agent37 provider disabled: <reason>` and docker stays the default:
+
+- `TON618_AGENT37_API_KEY`;
+- `TON618_PUBLIC_URL`, a public `https` host. Each sandbox's daemon dials `wss://<public host>/ws/nodes` from inside agent37. agent37 blocks private ranges, so loopback, private and `localhost` URLs are refused.
+
+In production also set `TON618_MACHINE_DEFAULT_PROVIDER=agent37`.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `TON618_AGENT37_API_KEY` | (none) | `sk_live_…` workspace key. Sent only as `Authorization: Bearer`; never logged. |
+| `TON618_AGENT37_URL` | `https://api.agent37.com/v1` | Sandbox API base. |
+| `TON618_AGENT37_TEMPLATE` | `ton618-machine` | Workspace template of the machine image; `name@rev` pins a revision. |
+| `TON618_AGENT37_REGION` | `us` | `us`, `eu` or `ap-south`. `eu` and `ap-south` run only `vm` or `performance` instances. |
+| `TON618_AGENT37_TYPE` | `default` | `default`, `vm` (2.5x the rate) or `performance` (4x). |
+| `TON618_AGENT37_WEBHOOK_SECRET` | (none) | `whsec_…` secret of the status webhook. Without it the webhook route is not mounted. |
+| `TON618_MACHINE_DEFAULT_PROVIDER` | `docker` | `agent37` in production. |
+
+**Sizes** (agent37 default-type shapes, `Capabilities.Sizes = [small medium large ultra]`):
+
+| ton618 size | agent37 shape | Disk |
+|---|---|---|
+| small | 2 vCPU / 4 GB | 12 GB (shape max) |
+| medium | 4 vCPU / 8 GB | 20 GB (shape max) |
+| large (default) | 4 vCPU / 16 GB | 40 GB (shape max) |
+| ultra | 4 vCPU / 32 GB | 64 GB (the tier; the shape allows 80) |
+
+`hyper` and `bigguy` need the 8 vCPU / 64 GB shape, which is `vm` only, so agent37 does not offer them this round. The capabilities are `MaxVCPU 4`, `MaxMemoryGB 32` and `MaxDiskGB 64`, with `PersistentDisk`, `StopStart` and `NativeSnapshot` set and no snapshot TTL.
+
+**Mapping.**
+
+- **Refs.** `ProviderRef` and `VolumeRef` are both `agent37/<instanceId>`. agent37 has no detached volumes: the disk belongs to the instance.
+  - When the controller recreates a generation and keeps the disk (`CreateRequest.VolumeRef`), the provider reuses that instance:
+    1. It PATCHes the new env (new node token and generation).
+    2. It rebuilds the container: restart if running, start if stopped, or start then restart if asleep, because a wake restores the old environment. When the size changed it resizes instead, which also rebuilds the container.
+    3. It returns the same ref.
+  - If the instance is gone, a fresh one is created.
+- **Create** is `POST /instances` with:
+  - `template` set to the project snapshot (`CreateRequest.NativeSnapshot`) or the base template;
+  - the size's `resources`, the daemon `env`, `mount_path: /workspace` and `auto_sleep: false`;
+  - `metadata {ton618_machine, ton618_gen, ton618_ws, ton618_scope, ton618_size}`;
+  - an `Idempotency-Key` from `machineID/generation`.
+
+  A snapshot that cannot boot the size (agent37 only grows a snapshot's disk) falls back to the base template; a project snapshot never gates boot.
+- **Start** is `/start`, polled until `running`; a host move answers `202`.
+- **Stop** is `/sleep`, which keeps memory and processes on a best-effort basis. It falls back to `/stop` if the sleep fails.
+- **Destroy.** `Destroy(keepVolume)` calls `/stop`, keeping the disk; otherwise it calls `DELETE`. `DeleteVolume` deletes the instance.
+- **Restart** (`machines.Restarter`) is `/restart`.
+- **Inspect** is `GET /instances/{id}`, mapped as follows:
+  - `provisioning` → creating;
+  - `running`, `starting`, `restarting`, `updating`, `waking` → running;
+  - `sleeping`, `stopped`, `stopping` → stopped;
+  - `failed` → failed;
+  - `deleting`, `deleted` → destroyed;
+  - 404 → missing.
+
+  For running and failed instances the provider also reads the `/logs` health. `oom_suspected`, or `resource_verdict.memory = critical`, adds "out of memory" to `Detail` for the crash-cause classifier.
+- **List** is `GET /instances`, filtered client-side to `metadata.ton618_scope`, which is the same per-database scope as docker's. `MachineRef` answers from what List, Create and Inspect saw.
+- **Available** is `GET /billing`. A workspace that is past due or has a balance ≤ 0 is unavailable. agent37 needs one day of the instance's running rate to create it.
+- **Retries.**
+  - The client retries 429, `try_again`, 5xx and transport errors with exponential backoff, jitter and `Retry-After`.
+  - Create is not retried after `provisioning_failed`.
+  - A snapshot is retried only after 429 or `try_again`, because a repeat would publish another revision.
+
+**Why `auto_sleep` is off.** agent37's auto-sleep counts only inbound traffic to the instance URLs and exec as activity. It never counts the daemon's outbound WebSocket to ton618, so it would sleep sandboxes in the middle of a turn. ton618 sleeps them itself on idle (`/sleep`) and never sets `auto_sleep`. `KeepAlive` is a no-op.
+
+**Project snapshots (L2).**
+
+- `Snapshot(inst, name)` calls `POST /instances/{id}/snapshot {name}`. It publishes a workspace template under the requested name, fitted to `^[a-z][a-z0-9-]{1,62}$`, for example `ton618-p<project>-<tier>-<hash8>`.
+- It polls `GET /templates/{name}` until the status is `ready` and returns `name@revision` together with the revision's `size_bytes`.
+- `DeleteSnapshot` calls `DELETE /templates/{name}` (a 404 counts as deleted). That deletes every revision, so ton618 uses one template name per snapshot.
+- The base template and `agent37-*` system templates are never deleted through this path.
+- Storage costs $0.08/GB-month until the template is deleted.
+
+**Machine template.** `make machine-template-agent37` publishes the machine image as the agent37 template `$TON618_AGENT37_TEMPLATE` (default `ton618-machine`). The run costs money, so ask first. Steps:
+
+1. It builds `deploy/machines/bin` with `make machine-daemon MACHINE_ARCH=amd64`, because agent37 runs linux/amd64 only.
+2. `scripts/agent37-template-build.sh` packs `deploy/machines` (the Dockerfile at its root) into a gzipped context of at most 1 GB.
+3. It calls `POST /template-builds {name, size_bytes}`, `PUT`s the context to the presigned `upload_url`, calls `POST /template-builds/{id}/start` and tails `/template-builds/{id}/logs` until the build reads `succeeded`.
+4. It pins the template `entrypoint` to the Dockerfile's `["/usr/bin/tini","--","/opt/ton618/bin/entrypoint.sh"]`.
+
+`DRY_RUN=1` only packs the context and prints the requests. The disk mounts at `/workspace` (`mount_path`); the image keeps its binaries in `/opt/ton618/bin` and its user home outside the mount, so the mount hides nothing the image ships.
+
+**Webhook (optional).** `POST /api/machines/providers/agent37/webhook` is mounted only when `TON618_AGENT37_WEBHOOK_SECRET` is set.
+
+- **Auth.** The route needs no session; a Standard Webhooks signature authenticates it. The signature is HMAC-SHA256 over `webhook-id.webhook-timestamp.body`, keyed with the base64 secret after `whsec_`. Timestamps more than 5 minutes off are refused. The machine listener never serves the route.
+- **Dispatch.** An `instance.status.updated` event with status `failed`, `stopped`, `sleeping` or `deleted` for an instance with `metadata.ton618_machine` calls `machines.InstanceEventSink.OnInstanceDown`. The lifecycle controller implements it in `lifecycle/instance_events.go`.
+- **Recovery.** The controller starts the same `opRecover` wake flight the reconciler would, if all of these hold:
+  - the machine is `ready` and no other operation is in flight on it;
+  - the event's generation is current;
+  - `Inspect` confirms the instance is not running.
+
+  Events arrive out of order and are retried, so anything else is ignored.
+- **Registration.** Register the webhook once with `POST /v1/webhooks {"url":"<TON618_PUBLIC_URL>/api/machines/providers/agent37/webhook"}` and store the returned secret.
+- **Limits.** agent37 sends no event when a process crashes inside a running instance. Disconnect detection still covers that case.
