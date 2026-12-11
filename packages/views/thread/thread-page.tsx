@@ -2333,8 +2333,6 @@ function ThreadPageContent(): React.JSX.Element {
                       project={project}
                       branch={gitData?.branch || thread?.branch}
                       branchPr={threadPRsQuery.data?.branchPr}
-                      diffStats={diffStats}
-                      onOpenDiff={() => handleOpenDiff()}
                       loading={
                         (isLoading && !thread) ||
                         (Boolean(thread?.targetId) && targetsQuery.isLoading)
