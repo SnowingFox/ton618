@@ -104,7 +104,7 @@ export function BillingSettings(): React.JSX.Element {
       {accountQuery.isError && (
         <div
           role="alert"
-          className="-mt-2 rounded-lg border-[0.5px] border-destructive/30 bg-destructive-soft/35 px-3.5 py-2.5 text-caption text-destructive"
+          className="-mt-2 rounded-[var(--radius-card)] bg-destructive-soft/60 px-3.5 py-2.5 text-caption text-destructive"
         >
           {accountQuery.error.message}
         </div>
@@ -114,15 +114,15 @@ export function BillingSettings(): React.JSX.Element {
         <div
           role="status"
           className={cn(
-            "flex items-center justify-between gap-3 rounded-lg border-[0.5px] px-3.5 py-2.5 text-caption",
+            "flex items-center justify-between gap-3 rounded-[var(--radius-card)] px-3.5 py-2.5 text-caption",
             billingParam === "success"
-              ? "border-border-2 bg-secondary/70 text-foreground"
-              : "border-border-1 bg-card text-muted-foreground-1",
+              ? "bg-section text-foreground"
+              : "bg-section text-muted-foreground-1",
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
             {billingParam === "success" ? (
-              <CheckCircle2 className="size-4 shrink-0 text-success" />
+              <CheckCircle2 className="size-4 shrink-0 text-muted-foreground-1" />
             ) : (
               <Info className="size-4 shrink-0 text-muted-foreground-2" />
             )}
@@ -144,7 +144,7 @@ export function BillingSettings(): React.JSX.Element {
       )}
 
       {showReadOnlyNotice && (
-        <div className="flex items-start gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-secondary/60 px-3.5 py-2.5 text-caption">
+        <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-medium text-foreground">

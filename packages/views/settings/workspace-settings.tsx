@@ -23,11 +23,14 @@ import {
   useWorkspaceStore,
 } from "@ton618/core";
 import {
-  Badge,
   Button,
   DotGridLoader,
+  IconTile,
   Input,
   Label,
+  Pill,
+  SegmentedControl,
+  SegmentedControlItem,
   Select,
   SelectContent,
   SelectItem,
@@ -38,7 +41,6 @@ import {
   SettingsSection,
   Skeleton,
   Switch,
-  cn,
   toast,
 } from "@ton618/ui";
 import { SettingsPageHeader } from "./settings-page-header";
@@ -190,10 +192,10 @@ export function WorkspaceSettings(): React.JSX.Element {
         description="Manage workspace identity, thread privacy defaults, team members, and pending invitations."
         actions={
           !canAdmin && workspace ? (
-            <Badge variant="secondary" className="gap-1">
-              <Shield className="size-3" />
+            <Pill tone="neutral">
+              <Shield />
               <span>Member view</span>
-            </Badge>
+            </Pill>
           ) : undefined
         }
       />
@@ -247,16 +249,16 @@ export function WorkspaceSettings(): React.JSX.Element {
                 description="Team workspaces enable shared threads, member roles, and invitations."
                 icon={currentKind === "team" ? <Users className="size-4" /> : <User className="size-4" />}
                 control={
-                  <div className="inline-flex rounded-md bg-secondary p-0.5">
+                  <SegmentedControl aria-label="Workspace kind">
                     {(
                       [
                         { id: "personal" as const, label: "Personal" },
                         { id: "team" as const, label: "Team" },
                       ] as const
                     ).map((opt) => (
-                      <button
+                      <SegmentedControlItem
                         key={opt.id}
-                        type="button"
+                        active={currentKind === opt.id}
                         disabled={!canAdmin || updateWorkspace.isPending}
                         onClick={() => {
                           if (currentKind !== opt.id) {
@@ -266,17 +268,12 @@ export function WorkspaceSettings(): React.JSX.Element {
                             );
                           }
                         }}
-                        className={cn(
-                          "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                          currentKind === opt.id
-                            ? "bg-card text-foreground shadow-plate"
-                            : "text-muted-foreground-1 hover:text-foreground",
-                        )}
+                        className="px-3"
                       >
                         {opt.label}
-                      </button>
+                      </SegmentedControlItem>
                     ))}
-                  </div>
+                  </SegmentedControl>
                 }
               />
 
@@ -284,16 +281,16 @@ export function WorkspaceSettings(): React.JSX.Element {
                 title="Default thread visibility"
                 description="Private threads are visible only to their creator — hidden even from workspace admins."
                 control={
-                  <div className="inline-flex rounded-md bg-secondary p-0.5">
+                  <SegmentedControl aria-label="Default thread visibility">
                     {(
                       [
                         { id: "workspace" as const, label: "Workspace" },
                         { id: "private" as const, label: "Private" },
                       ] as const
                     ).map((opt) => (
-                      <button
+                      <SegmentedControlItem
                         key={opt.id}
-                        type="button"
+                        active={currentVisibility === opt.id}
                         disabled={!canAdmin || updateWorkspace.isPending}
                         onClick={() => {
                           if (currentVisibility !== opt.id) {
@@ -303,17 +300,12 @@ export function WorkspaceSettings(): React.JSX.Element {
                             );
                           }
                         }}
-                        className={cn(
-                          "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                          currentVisibility === opt.id
-                            ? "bg-card text-foreground shadow-plate"
-                            : "text-muted-foreground-1 hover:text-foreground",
-                        )}
+                        className="px-3"
                       >
                         {opt.label}
-                      </button>
+                      </SegmentedControlItem>
                     ))}
-                  </div>
+                  </SegmentedControl>
                 }
               />
 
@@ -398,9 +390,9 @@ export function WorkspaceSettings(): React.JSX.Element {
                           {member.name || member.email}
                         </span>
                         {isSelf && (
-                          <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                          <Pill tone="outline" size="sm">
                             You
-                          </Badge>
+                          </Pill>
                         )}
                       </div>
                       <span className="truncate text-micro text-muted-foreground-2">
@@ -445,9 +437,9 @@ export function WorkspaceSettings(): React.JSX.Element {
                         </SelectContent>
                       </Select>
                     ) : (
-                      <Badge variant="secondary" className="capitalize">
+                      <Pill tone="neutral" className="capitalize">
                         {member.role}
-                      </Badge>
+                      </Pill>
                     )}
 
                     {canRemove &&
@@ -588,17 +580,17 @@ export function WorkspaceSettings(): React.JSX.Element {
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground-1">
+                  <IconTile className="rounded-full text-muted-foreground-1">
                     <Mail className="size-3.5" />
-                  </span>
+                  </IconTile>
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-label font-medium text-foreground">
                         {inv.email}
                       </span>
-                      <Badge variant="outline" className="capitalize">
+                      <Pill tone="outline" className="capitalize">
                         {inv.role}
-                      </Badge>
+                      </Pill>
                     </div>
                     <span className="truncate text-micro text-muted-foreground-2">
                       {inv.invitedByName ? `Invited by ${inv.invitedByName} · ` : ""}
