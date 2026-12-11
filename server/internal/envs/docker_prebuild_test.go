@@ -159,13 +159,16 @@ type seedErr struct{ out string }
 func (e *seedErr) Error() string { return "seed remote: " + e.out }
 
 func TestMachineServerWS(t *testing.T) {
-	if got := envs.MachineServerWS("", "http://127.0.0.1:8618"); got != "ws://host.docker.internal:8618/ws/nodes" {
-		t.Fatalf("loopback: %q", got)
+	// The machine listener (port+10), loopback → host.docker.internal; never the main port.
+	if got := envs.MachineServerWS(config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628"}); got != "ws://host.docker.internal:8628/ws/nodes" {
+		t.Fatalf("machine listener: %q", got)
 	}
-	if got := envs.MachineServerWS("", "https://ton.example.com/"); got != "wss://ton.example.com/ws/nodes" {
+	if got := envs.MachineServerWS(config.Config{Addr: "127.0.0.1:8618", PublicURL: "https://ton.example.com", MachineAddr: "127.0.0.1:8628"}); got != "wss://ton.example.com/ws/nodes" {
 		t.Fatalf("public: %q", got)
 	}
-	if got := envs.MachineServerWS("ws://custom/ws/nodes", "http://x"); got != "ws://custom/ws/nodes" {
+	cfg := config.Config{Addr: "127.0.0.1:8618", MachineAddr: "127.0.0.1:8628"}
+	cfg.Machines.ServerWSURL = "ws://custom/ws/nodes"
+	if got := envs.MachineServerWS(cfg); got != "ws://custom/ws/nodes" {
 		t.Fatalf("configured: %q", got)
 	}
 }

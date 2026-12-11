@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -41,6 +42,20 @@ import (
 func main() {
 	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
 	cfg := config.Load()
+
+	// W11: bind the machine listener before anything hands its URL to a machine. If the port
+	// is taken, machines use the main listener instead (tokens work there too) rather than a
+	// URL some other process owns, which would receive their node and turn tokens.
+	var machineLn net.Listener
+	if cfg.MachineAddr != "" {
+		ln, err := net.Listen("tcp", cfg.MachineAddr)
+		if err != nil {
+			logger.Printf("warning: machine listener %s unavailable (%v); machines will use the main listener with tokens (set TON618_MACHINE_ADDR to a free address, or off)", cfg.MachineAddr, err)
+			cfg.MachineAddr = ""
+		} else {
+			machineLn = ln
+		}
+	}
 
 	bootCtx, cancelBoot := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelBoot()
@@ -260,7 +275,7 @@ func main() {
 			Exec:        machineExec,
 			WorkspaceID: db.DefaultWorkspaceID,
 			BaseImage:   cfg.Machines.Image,
-			ServerWS:    envs.MachineServerWS(cfg.Machines.ServerWSURL, serverBaseURL),
+			ServerWS:    envs.MachineServerWS(cfg), // W11: machine listener, never the main port
 			Tokens:      authSvc,
 		}
 	}
@@ -286,6 +301,9 @@ func main() {
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, realtimeHub, routeResolver)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
+	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
+	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
+	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
 	realtimeHub.SetActions(coordinator)
 
 	apiServer = api.NewServer(api.Dependencies{
@@ -347,22 +365,35 @@ func main() {
 		Data: map[string]any{
 			"version":           api.ServerVersion,
 			"addr":              cfg.Addr,
+			"machineAddr":       cfg.MachineAddr,
 			"authMode":          cfg.AuthMode,
 			"telemetryDatabase": telemetryRT.Store != nil,
 		},
 	})
 
+	mainHandler := apiServer.Router()
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           apiServer.Router(),
+		Handler:           mainHandler,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
+	}
+	// W11: machine-facing listener (TON618_MACHINE_ADDR, default port+10). Same router, but
+	// only /ws/nodes, /gateway/* and /api/*, and every caller needs a token (no local owner).
+	var machineServer *http.Server
+	if machineLn != nil {
+		machineServer = &http.Server{
+			Addr:              cfg.MachineAddr,
+			Handler:           apiServer.MachineHandler(mainHandler),
+			ReadHeaderTimeout: 15 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		logger.Printf("listening on http://%s (auth=%s embeddedLocalNode=%v defaultHarness=%s webDist=%q)",
 			cfg.Addr, cfg.AuthMode, cfg.EmbeddedLocalNode, cfg.DefaultHarness, cfg.WebDist)
@@ -370,6 +401,16 @@ func main() {
 			errCh <- err
 		}
 	}()
+	if machineServer != nil {
+		go func() {
+			logger.Printf("machine listener on http://%s (tokens only; machines use %s)", cfg.MachineAddr, cfg.MachineBaseURL())
+			if err := machineServer.Serve(machineLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("machine listener %s: %w", cfg.MachineAddr, err)
+			}
+		}()
+	} else {
+		logger.Printf("machine listener disabled; machines use %s (tokens only)", cfg.MachineBaseURL())
+	}
 
 	select {
 	case err := <-errCh:
@@ -390,6 +431,11 @@ func main() {
 	realtimeHub.Close()
 	if err := httpServer.Shutdown(shutCtx); err != nil {
 		logger.Printf("http server shutdown error: %v", err)
+	}
+	if machineServer != nil {
+		if err := machineServer.Shutdown(shutCtx); err != nil {
+			logger.Printf("machine listener shutdown error: %v", err)
+		}
 	}
 	// W6: record the stop, flush queued telemetry and close the telemetry database.
 	telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
