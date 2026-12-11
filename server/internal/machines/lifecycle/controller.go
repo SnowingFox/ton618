@@ -155,8 +155,9 @@ type Controller struct {
 	log           *log.Logger
 	now           func() time.Time
 
-	poll       time.Duration // node / state polling interval
-	meterEvery time.Duration
+	poll           time.Duration // node / state polling interval
+	meterEvery     time.Duration
+	reconnectGrace time.Duration
 
 	meterMu      sync.Mutex // serializes billing windows (tick vs. sleep)
 	mu           sync.Mutex
@@ -179,7 +180,7 @@ func NewController(d Deps) *Controller {
 		store: d.Store, reg: d.Registry, nodes: d.Nodes, tokens: d.Tokens, billing: d.Billing,
 		tel: d.Telemetry, cps: d.Checkpoints, env: d.Env, kv: d.KV, broadcast: d.Broadcast,
 		latestMetrics: d.LatestMetrics, policy: d.Policy, cfg: d.Config, log: d.Logger, now: d.Now,
-		poll: 250 * time.Millisecond, meterEvery: time.Minute,
+		poll: 250 * time.Millisecond, meterEvery: time.Minute, reconnectGrace: reconnectGrace,
 		flights: map[string]*flight{}, disconnected: map[string]time.Time{}, sleepFailed: map[string]time.Time{},
 		retried: map[string]int64{}, keepAliveAt: map[string]time.Time{}, metered: map[string]time.Time{},
 	}
@@ -281,16 +282,17 @@ type flight struct {
 	err    error
 	cancel context.CancelFunc
 
-	mu    sync.Mutex
-	subs  map[int]machines.ProgressFunc
-	next  int
-	stage string
-	msg   string
+	mu   sync.Mutex
+	subs map[int]machines.ProgressFunc
+	next int
+	hist [][2]string // stages so far, replayed to callers that join late
 }
 
 func (f *flight) progress(stage, msg string) {
 	f.mu.Lock()
-	f.stage, f.msg = stage, msg
+	if len(f.hist) < 64 {
+		f.hist = append(f.hist, [2]string{stage, msg})
+	}
 	subs := make([]machines.ProgressFunc, 0, len(f.subs))
 	for _, s := range f.subs {
 		subs = append(subs, s)
@@ -301,7 +303,7 @@ func (f *flight) progress(stage, msg string) {
 	}
 }
 
-// subscribe replays the current stage to p and forwards later ones until the returned
+// subscribe replays the stages so far to p and forwards later ones until the returned
 // function is called.
 func (f *flight) subscribe(p machines.ProgressFunc) func() {
 	if p == nil {
@@ -311,10 +313,10 @@ func (f *flight) subscribe(p machines.ProgressFunc) func() {
 	id := f.next
 	f.next++
 	f.subs[id] = p
-	stage, msg := f.stage, f.msg
+	hist := append([][2]string(nil), f.hist...)
 	f.mu.Unlock()
-	if stage != "" {
-		p(stage, msg)
+	for _, h := range hist {
+		p(h[0], h[1])
 	}
 	return func() {
 		f.mu.Lock()
