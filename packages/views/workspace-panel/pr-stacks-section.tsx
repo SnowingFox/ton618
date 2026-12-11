@@ -31,6 +31,7 @@ import {
   effectivePullRequestState,
   formatStackLayerChip,
   groupPullRequestsWithStacks,
+  type PullRequestSort,
   type PullRequestStackGroup,
 } from "./pr-stacks-model";
 
@@ -43,6 +44,10 @@ export interface PRStacksSectionProps {
   defaultOpen?: boolean;
   defaultLimit?: number;
   emptyMessage?: string;
+  /** "status" (default): open/draft first; "recent": most recently updated first. */
+  sort?: PullRequestSort;
+  /** Hide the built-in header (the caller renders its own). */
+  hideHeader?: boolean;
   className?: string;
 }
 
@@ -303,14 +308,16 @@ export function PRStacksSection({
   defaultOpen = true,
   defaultLimit = 8,
   emptyMessage = "No pull requests linked yet.",
+  sort = "status",
+  hideHeader = false,
   className,
 }: PRStacksSectionProps): React.JSX.Element {
   const [open, setOpen] = React.useState(defaultOpen);
   const [showAll, setShowAll] = React.useState(false);
 
   const entries = React.useMemo(
-    () => groupPullRequestsWithStacks(pullRequests ?? []),
-    [pullRequests],
+    () => groupPullRequestsWithStacks(pullRequests ?? [], sort),
+    [pullRequests, sort],
   );
   const totalCount = pullRequests?.length ?? 0;
   const openCount = React.useMemo(
@@ -385,6 +392,14 @@ export function PRStacksSection({
       )}
     </div>
   );
+
+  if (hideHeader) {
+    return (
+      <section data-slot="pr-stacks-section" className={cn("flex flex-col", className)}>
+        {body}
+      </section>
+    );
+  }
 
   if (!collapsible) {
     return (

@@ -81,6 +81,7 @@ import {
   getWorkspacePanelStore,
   type PendingNeedsYou,
 } from "../workspace-panel";
+import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
 import {
   ActivityPanel,
   ActivityPills,
@@ -211,9 +212,6 @@ function ThreadPageContent({
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const closeRightPanel = useShellStore((s) => s.closeRightPanel);
-  const workspacePanelOpenByKind = useShellStore((s) => s.workspacePanelOpenByKind);
-  const setWorkspacePanelOpen = useShellStore((s) => s.setWorkspacePanelOpen);
-  const toggleWorkspacePanel = useShellStore((s) => s.toggleWorkspacePanel);
 
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();
@@ -253,7 +251,6 @@ function ThreadPageContent({
     null,
   );
   const [filesInitialDirNonce, setFilesInitialDirNonce] = React.useState(0);
-  const [narrowPanelOpen, setNarrowPanelOpen] = React.useState(false);
   const [pinnedToBottom, setPinnedToBottom] = React.useState(true);
 
   const workspace = useThreadWorkspaceStore((s) =>
@@ -333,57 +330,28 @@ function ThreadPageContent({
 
   const thread = detail?.thread;
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
-  const panelKind: "bot" | "thread" = isBot ? "bot" : "thread";
   const panelDefaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
     [isBot, thread?.projectId],
   );
-  const storedPanelOpen = workspacePanelOpenByKind[panelKind];
 
-  // Reset narrow overlay/fullscreen sheet when changing threads or growing to docked width
-  React.useEffect(() => {
-    setNarrowPanelOpen(false);
-  }, [threadId]);
-  React.useEffect(() => {
-    if (threadLayout.mode === "docked") setNarrowPanelOpen(false);
-  }, [threadLayout.mode]);
-  // Mirror external keyboard toggle (`⌘⇧B`) when viewport is in narrow overlay/fullscreen mode
-  const prevStoredPanelOpenRef = React.useRef(storedPanelOpen);
-  React.useEffect(() => {
-    if (prevStoredPanelOpenRef.current !== storedPanelOpen) {
-      prevStoredPanelOpenRef.current = storedPanelOpen;
-      if (threadLayout.mode !== "docked") {
-        setNarrowPanelOpen((prev) => !prev);
-      }
-    }
-  }, [storedPanelOpen, threadLayout.mode]);
-
-  const effectiveWorkspacePanelOpen =
-    threadLayout.mode === "docked" ? storedPanelOpen : narrowPanelOpen;
-
-  const openWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      setWorkspacePanelOpen(panelKind, true);
-    } else {
-      setNarrowPanelOpen(true);
-    }
-  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
-
-  const closeWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      setWorkspacePanelOpen(panelKind, false);
-    } else {
-      setNarrowPanelOpen(false);
-    }
-  }, [threadLayout.mode, setWorkspacePanelOpen, panelKind]);
-
-  const handleToggleWorkspacePanel = React.useCallback(() => {
-    if (threadLayout.mode === "docked") {
-      toggleWorkspacePanel(panelKind);
-    } else {
-      setNarrowPanelOpen((v) => !v);
-    }
-  }, [threadLayout.mode, toggleWorkspacePanel, panelKind]);
+  // Bots remember the panel per bot; ordinary threads share one flag (⌘⇧B mirrors both).
+  const workspacePanelOpen = useWorkspacePanelOpenState({
+    isBot,
+    threadId,
+    layoutMode: threadLayout.mode,
+  });
+  const effectiveWorkspacePanelOpen = workspacePanelOpen.open;
+  const setWorkspacePanelOpenState = workspacePanelOpen.setOpen;
+  const openWorkspacePanel = React.useCallback(
+    () => setWorkspacePanelOpenState(true),
+    [setWorkspacePanelOpenState],
+  );
+  const closeWorkspacePanel = React.useCallback(
+    () => setWorkspacePanelOpenState(false),
+    [setWorkspacePanelOpenState],
+  );
+  const handleToggleWorkspacePanel = workspacePanelOpen.toggle;
 
   const targets = targetsQuery.data ?? [];
   const target = React.useMemo(
@@ -1583,7 +1551,7 @@ function ThreadPageContent({
   const handleSelectIssue = React.useCallback(
     (issue: Issue) => {
       if (!threadId) return;
-      getWorkspacePanelStore().openIssue(threadId, issue.id, panelDefaults);
+      getWorkspacePanelStore().openIssueTab(threadId, issue.id, panelDefaults);
       openWorkspacePanel();
     },
     [threadId, panelDefaults, openWorkspacePanel],
