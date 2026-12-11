@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -42,6 +43,11 @@ type ClientActions interface {
 	DecidePlan(ctx context.Context, threadID, planID string, decision protocol.PlanDecision, editedMarkdown, feedback string) error
 }
 
+// ThreadAuthorizer reports whether a caller (workspaceID, userID) is authorized to access threadID.
+// When configured via SetThreadAuthorizer, it is enforced on `/ws/threads/{id}` upgrades,
+// in-band `subscribe` messages, and thread-targeted commands.
+type ThreadAuthorizer func(ctx context.Context, workspaceID, userID, threadID string) bool
+
 // Hub manages per-thread WebSocket subscribers (`/ws/threads/{id}`) and workspace-wide broadcasts (`/ws/events`).
 type Hub struct {
 	store    EventStore
@@ -51,8 +57,9 @@ type Hub struct {
 	publicURL atomic.Value
 
 	mu             sync.RWMutex
+	threadAuth     ThreadAuthorizer
 	threadClients  map[string]map[*wsClient]struct{}
-	workspaceConns map[*wsClient]struct{}
+	workspaceConns map[string]map[*wsClient]struct{}
 	closed         bool
 }
 
@@ -61,7 +68,7 @@ func NewHub(store EventStore) *Hub {
 	h := &Hub{
 		store:          store,
 		threadClients:  make(map[string]map[*wsClient]struct{}),
-		workspaceConns: make(map[*wsClient]struct{}),
+		workspaceConns: make(map[string]map[*wsClient]struct{}),
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
 			WriteBufferSize: 32 * 1024,
@@ -96,6 +103,21 @@ func (h *Hub) getActions() ClientActions {
 	return a
 }
 
+// SetThreadAuthorizer configures the callback checked before upgrading `/ws/threads/{id}`
+// and before handling in-band `subscribe` or thread-targeted client messages.
+func (h *Hub) SetThreadAuthorizer(fn ThreadAuthorizer) {
+	h.mu.Lock()
+	h.threadAuth = fn
+	h.mu.Unlock()
+}
+
+func (h *Hub) getThreadAuthorizer() ThreadAuthorizer {
+	h.mu.RLock()
+	fn := h.threadAuth
+	h.mu.RUnlock()
+	return fn
+}
+
 type viewOnlyKey struct{}
 
 // WithViewOnly marks a `/ws/threads` upgrade as read-only: the connection receives events but
@@ -108,6 +130,33 @@ func WithViewOnly(ctx context.Context) context.Context {
 func isViewOnly(ctx context.Context) bool {
 	v, _ := ctx.Value(viewOnlyKey{}).(bool)
 	return v
+}
+
+type scopeKey struct{}
+
+type wsScope struct {
+	workspaceID string
+	userID      string
+}
+
+// WithScope attaches an explicit workspace and user scope to a WebSocket upgrade request context.
+// When not set, the Hub falls back to auth.FromContext(ctx).
+func WithScope(ctx context.Context, workspaceID, userID string) context.Context {
+	return context.WithValue(ctx, scopeKey{}, wsScope{
+		workspaceID: strings.TrimSpace(workspaceID),
+		userID:      strings.TrimSpace(userID),
+	})
+}
+
+func scopeFromContext(ctx context.Context) wsScope {
+	if s, ok := ctx.Value(scopeKey{}).(wsScope); ok {
+		return s
+	}
+	p := auth.FromContext(ctx)
+	return wsScope{
+		workspaceID: strings.TrimSpace(p.WorkspaceID),
+		userID:      strings.TrimSpace(p.UserID),
+	}
 }
 
 // Mount attaches `/ws/threads/{id}` and `/ws/events` onto a chi.Router. The hub does no
@@ -150,8 +199,32 @@ func (h *Hub) BroadcastThreadEvent(rec protocol.ThreadEventRecord) {
 	}
 }
 
-// BroadcastWorkspaceEvent fans out a WorkspaceEvent to all connected `/ws/events` clients.
+// BroadcastWorkspaceEvent fans out a WorkspaceEvent to `/ws/events` clients in the event's
+// target workspace (and, when OnlyUserID is set or implied by a private thread, only to that user).
 func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
+	workspaceID := strings.TrimSpace(ev.WorkspaceID)
+	if workspaceID == "" && ev.Thread != nil {
+		workspaceID = strings.TrimSpace(ev.Thread.WorkspaceID)
+	}
+	if workspaceID == "" && ev.Target != nil {
+		workspaceID = strings.TrimSpace(ev.Target.WorkspaceID)
+	}
+	if workspaceID == "" && ev.Node != nil {
+		workspaceID = strings.TrimSpace(ev.Node.WorkspaceID)
+	}
+	if workspaceID == "" && ev.Quota != nil {
+		workspaceID = strings.TrimSpace(ev.Quota.WorkspaceID)
+	}
+
+	onlyUserID := strings.TrimSpace(ev.OnlyUserID)
+	if onlyUserID == "" && ev.Thread != nil && ev.Thread.Visibility == "private" {
+		onlyUserID = strings.TrimSpace(ev.Thread.CreatedByUserID)
+		if onlyUserID == "" {
+			// Private thread with no identifiable owner: fail closed rather than broadcasting workspace-wide.
+			return
+		}
+	}
+
 	if ev.TS == "" {
 		ev.TS = time.Now().UTC().Format(time.RFC3339Nano)
 	}
@@ -165,9 +238,22 @@ func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 		h.mu.RUnlock()
 		return
 	}
-	targets := make([]*wsClient, 0, len(h.workspaceConns))
-	for c := range h.workspaceConns {
-		targets = append(targets, c)
+	var targets []*wsClient
+	collect := func(bucket map[*wsClient]struct{}) {
+		for c := range bucket {
+			if onlyUserID != "" && c.userID != onlyUserID {
+				continue
+			}
+			targets = append(targets, c)
+		}
+	}
+	if workspaceID != "" {
+		collect(h.workspaceConns[workspaceID])
+	} else {
+		// Untagged legacy events only reach the local "default" or unscoped "" buckets,
+		// never arbitrary multi-tenant workspaces.
+		collect(h.workspaceConns["default"])
+		collect(h.workspaceConns[""])
 	}
 	h.mu.RUnlock()
 
@@ -190,11 +276,13 @@ func (h *Hub) Close() {
 			all = append(all, c)
 		}
 	}
-	for c := range h.workspaceConns {
-		all = append(all, c)
+	for _, conns := range h.workspaceConns {
+		for c := range conns {
+			all = append(all, c)
+		}
 	}
 	h.threadClients = make(map[string]map[*wsClient]struct{})
-	h.workspaceConns = make(map[*wsClient]struct{})
+	h.workspaceConns = make(map[string]map[*wsClient]struct{})
 	h.mu.Unlock()
 
 	for _, c := range all {
@@ -208,6 +296,14 @@ func (h *Hub) HandleThreadWS(w http.ResponseWriter, r *http.Request) {
 	if threadID == "" {
 		http.Error(w, "missing thread id", http.StatusBadRequest)
 		return
+	}
+
+	scope := scopeFromContext(r.Context())
+	if authFn := h.getThreadAuthorizer(); authFn != nil {
+		if !authFn(r.Context(), scope.workspaceID, scope.userID, threadID) {
+			http.Error(w, "thread not found", http.StatusNotFound)
+			return
+		}
 	}
 
 	var afterSeq int64
@@ -224,6 +320,8 @@ func (h *Hub) HandleThreadWS(w http.ResponseWriter, r *http.Request) {
 
 	client := newWSClient(conn)
 	client.viewOnly = isViewOnly(r.Context())
+	client.workspaceID = scope.workspaceID
+	client.userID = scope.userID
 	defer client.close()
 
 	go client.writePump()
@@ -232,7 +330,7 @@ func (h *Hub) HandleThreadWS(w http.ResponseWriter, r *http.Request) {
 	h.subscribeAndReplay(r.Context(), client, threadID, afterSeq)
 	defer h.unsubscribeThread(client)
 
-	h.readThreadLoop(client)
+	h.readThreadLoop(r.Context(), client)
 }
 
 func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID string, afterSeq int64) {
@@ -348,7 +446,7 @@ func (h *Hub) unsubscribeThread(client *wsClient) {
 	client.setThreadID("")
 }
 
-func (h *Hub) readThreadLoop(client *wsClient) {
+func (h *Hub) readThreadLoop(ctx context.Context, client *wsClient) {
 	conn := client.conn
 	conn.SetReadLimit(wsReadLimit)
 	_ = conn.SetReadDeadline(time.Now().Add(wsReadDeadline))
@@ -374,12 +472,31 @@ func (h *Hub) readThreadLoop(client *wsClient) {
 			continue
 		}
 
-		h.handleThreadClientMessage(client, msg)
+		h.handleThreadClientMessage(ctx, client, msg)
 	}
 }
 
-func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientMessage) {
-	ctx := context.Background()
+func (h *Hub) authorizeThread(ctx context.Context, client *wsClient, threadID string) bool {
+	authFn := h.getThreadAuthorizer()
+	if authFn == nil {
+		return true
+	}
+	if authFn(ctx, client.workspaceID, client.userID, threadID) {
+		return true
+	}
+	_ = client.sendJSON(protocol.WSServerMessage{
+		Type:     "error",
+		ThreadID: threadID,
+		Code:     "forbidden",
+		Message:  "thread not found",
+	})
+	return false
+}
+
+func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, msg protocol.WSClientMessage) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	actions := h.getActions()
 	threadID := strings.TrimSpace(msg.ThreadID)
 	if threadID == "" {
@@ -405,6 +522,9 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		if threadID == "" {
 			return
 		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
 		var afterSeq int64
 		if msg.AfterSeq != nil && *msg.AfterSeq > 0 {
 			afterSeq = *msg.AfterSeq
@@ -412,7 +532,13 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		h.subscribeAndReplay(ctx, client, threadID, afterSeq)
 
 	case "turn.cancel":
-		if actions == nil || threadID == "" {
+		if threadID == "" {
+			return
+		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if actions == nil {
 			return
 		}
 		if err := actions.CancelTurn(ctx, threadID); err != nil {
@@ -420,7 +546,13 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		}
 
 	case "turn.steer":
-		if actions == nil || threadID == "" || strings.TrimSpace(msg.Text) == "" {
+		if threadID == "" || strings.TrimSpace(msg.Text) == "" {
+			return
+		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if actions == nil {
 			return
 		}
 		if err := actions.SteerTurn(ctx, threadID, msg.Text); err != nil {
@@ -428,7 +560,13 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		}
 
 	case "approval.decide":
-		if actions == nil || threadID == "" || msg.ApprovalID == "" {
+		if threadID == "" || msg.ApprovalID == "" {
+			return
+		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if actions == nil {
 			return
 		}
 		if err := actions.DecideApproval(ctx, threadID, msg.ApprovalID, protocol.ApprovalDecision(msg.Decision)); err != nil {
@@ -436,7 +574,13 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		}
 
 	case "question.answer":
-		if actions == nil || threadID == "" || msg.QuestionID == "" {
+		if threadID == "" || msg.QuestionID == "" {
+			return
+		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if actions == nil {
 			return
 		}
 		if err := actions.AnswerQuestion(ctx, threadID, msg.QuestionID, msg.Answers, msg.Skipped); err != nil {
@@ -444,7 +588,13 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 		}
 
 	case "plan.decide":
-		if actions == nil || threadID == "" || msg.PlanID == "" {
+		if threadID == "" || msg.PlanID == "" {
+			return
+		}
+		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if actions == nil {
 			return
 		}
 		if err := actions.DecidePlan(ctx, threadID, msg.PlanID, protocol.PlanDecision(msg.Decision), msg.Markdown, msg.Feedback); err != nil {
@@ -455,12 +605,16 @@ func (h *Hub) handleThreadClientMessage(client *wsClient, msg protocol.WSClientM
 
 // HandleWorkspaceWS upgrades `/ws/events` for workspace-wide notifications.
 func (h *Hub) HandleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
+	scope := scopeFromContext(r.Context())
+
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 
 	client := newWSClient(conn)
+	client.workspaceID = scope.workspaceID
+	client.userID = scope.userID
 	defer client.close()
 
 	h.mu.Lock()
@@ -468,12 +622,22 @@ func (h *Hub) HandleWorkspaceWS(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		return
 	}
-	h.workspaceConns[client] = struct{}{}
+	conns := h.workspaceConns[client.workspaceID]
+	if conns == nil {
+		conns = make(map[*wsClient]struct{})
+		h.workspaceConns[client.workspaceID] = conns
+	}
+	conns[client] = struct{}{}
 	h.mu.Unlock()
 
 	defer func() {
 		h.mu.Lock()
-		delete(h.workspaceConns, client)
+		if conns, ok := h.workspaceConns[client.workspaceID]; ok {
+			delete(conns, client)
+			if len(conns) == 0 {
+				delete(h.workspaceConns, client.workspaceID)
+			}
+		}
 		h.mu.Unlock()
 	}()
 
@@ -518,7 +682,9 @@ type wsClient struct {
 	done   chan struct{}
 	closed sync.Once
 
-	viewOnly bool // set before the pumps start; see WithViewOnly
+	viewOnly    bool   // set before the pumps start; see WithViewOnly
+	workspaceID string // set before the pumps start; see WithScope / auth.FromContext
+	userID      string // set before the pumps start; see WithScope / auth.FromContext
 
 	mu        sync.Mutex
 	threadID  string

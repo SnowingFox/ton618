@@ -50,6 +50,12 @@ const (
 	PolicyAllowOverdraft = "allow_overdraft"
 )
 
+// Billing intervals (billing_accounts.billing_interval).
+const (
+	IntervalMonthly = "monthly"
+	IntervalAnnual  = "annual"
+)
+
 // Admission codes.
 const (
 	CodeNoPlan         = "no_plan"
@@ -74,11 +80,13 @@ const DefaultBroadcastInterval = 5 * time.Second
 const DefaultWindDown = 2 * time.Minute
 
 var (
-	ErrUnknownPlan   = errors.New("unknown billing plan")
-	ErrUnknownSize   = errors.New("unknown machine size")
-	ErrInvalidAmount = errors.New("invalid amount")
-	ErrInvalidRange  = errors.New("invalid usage range")
-	ErrInvalidGroup  = errors.New("invalid usage grouping")
+	ErrUnknownPlan     = errors.New("unknown billing plan")
+	ErrUnknownSize     = errors.New("unknown machine size")
+	ErrInvalidAmount   = errors.New("invalid amount")
+	ErrInvalidRange    = errors.New("invalid usage range")
+	ErrInvalidGroup    = errors.New("invalid usage grouping")
+	ErrInvalidPolicy   = errors.New("invalid out-of-credits policy")
+	ErrInvalidInterval = errors.New("invalid billing interval")
 )
 
 // planRank orders plans for size eligibility (machines.Size.MinPlan).
@@ -121,6 +129,11 @@ type AccountView struct {
 	ModelMicrosIncluded    int64     `json:"modelMicrosIncluded"`
 	BalanceMicros          int64     `json:"balanceMicros"`
 	OutOfCreditsPolicy     string    `json:"outOfCreditsPolicy"`
+	BillingInterval        string    `json:"billingInterval,omitempty"`
+	StripeConfigured       bool      `json:"stripeConfigured,omitempty"`
+	HasStripeCustomer      bool      `json:"hasStripeCustomer,omitempty"`
+	StripeCustomerID       string    `json:"-"`
+	StripeSubscriptionID   string    `json:"-"`
 	AwakeMemoryGB          int       `json:"awakeMemoryGb"`
 	OutOfCredits           bool      `json:"outOfCredits"`
 	UpdatedAt              time.Time `json:"updatedAt"`
@@ -131,6 +144,7 @@ type UsageBucket struct {
 	Key            string `json:"key"`
 	Label          string `json:"label,omitempty"`
 	MachineMinutes int64  `json:"machineMinutes"`
+	AwakeSeconds   int64  `json:"awakeSeconds"`
 	MachineMicros  int64  `json:"machineMicros"`
 	ModelMicros    int64  `json:"modelMicros"`
 	InputTokens    int64  `json:"inputTokens"`
@@ -163,6 +177,8 @@ type Options struct {
 	Telemetry         telemetry.Sink
 	Now               func() time.Time
 	WindDown          time.Duration // default 2m
+	// StripeConfigured reports whether Stripe Checkout / Billing Portal is enabled.
+	StripeConfigured bool
 }
 
 // Ledger implements Service on the billing tables: lazy monthly periods, Capy's drawdown
@@ -172,13 +188,14 @@ type Options struct {
 // ledger always explains the balance: balance_micros == SUM(amount_micros WHERE source =
 // 'balance').
 type Ledger struct {
-	store       *db.DB
-	sizes       []Size
-	awakeMemory func(ctx context.Context, workspaceID string) int
-	sink        telemetry.Sink
-	now         func() time.Time
-	windDown    time.Duration
-	notifier    *throttle
+	store            *db.DB
+	sizes            []Size
+	awakeMemory      func(ctx context.Context, workspaceID string) int
+	sink             telemetry.Sink
+	now              func() time.Time
+	windDown         time.Duration
+	stripeConfigured bool
+	notifier         *throttle
 }
 
 var _ Service = (*Ledger)(nil)
@@ -186,12 +203,13 @@ var _ Service = (*Ledger)(nil)
 // NewLedger builds the billing service over store.
 func NewLedger(store *db.DB, opts Options) *Ledger {
 	l := &Ledger{
-		store:       store,
-		sizes:       append([]Size(nil), opts.Sizes...),
-		awakeMemory: opts.AwakeMemory,
-		sink:        opts.Telemetry,
-		now:         opts.Now,
-		windDown:    opts.WindDown,
+		store:            store,
+		sizes:            append([]Size(nil), opts.Sizes...),
+		awakeMemory:      opts.AwakeMemory,
+		sink:             opts.Telemetry,
+		now:              opts.Now,
+		windDown:         opts.WindDown,
+		stripeConfigured: opts.StripeConfigured,
 	}
 	if l.sink == nil {
 		l.sink = telemetry.NoopSink{}
@@ -208,8 +226,8 @@ func NewLedger(store *db.DB, opts Options) *Ledger {
 	}
 	if opts.Broadcast != nil {
 		broadcast := opts.Broadcast
-		l.notifier = newThrottle(interval, func(string) {
-			broadcast(protocol.WorkspaceEvent{Type: "billing.updated"})
+		l.notifier = newThrottle(interval, func(wsID string) {
+			broadcast(protocol.WorkspaceEvent{WorkspaceID: wsID, Type: "billing.updated"})
 		})
 	}
 	return l
@@ -409,6 +427,10 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 	if l.awakeMemory != nil {
 		awake = l.awakeMemory(ctx, a.WorkspaceID)
 	}
+	interval := a.BillingInterval
+	if interval == "" {
+		interval = IntervalMonthly
+	}
 	return AccountView{
 		WorkspaceID:            a.WorkspaceID,
 		PlanID:                 a.PlanID,
@@ -421,6 +443,11 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 		ModelMicrosIncluded:    p.IncludedModelMicros,
 		BalanceMicros:          a.BalanceMicros,
 		OutOfCreditsPolicy:     a.OutOfCreditsPolicy,
+		BillingInterval:        interval,
+		StripeConfigured:       l.stripeConfigured,
+		HasStripeCustomer:      a.StripeCustomerID != "",
+		StripeCustomerID:       a.StripeCustomerID,
+		StripeSubscriptionID:   a.StripeSubscriptionID,
 		AwakeMemoryGB:          awake,
 		OutOfCredits:           remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0,
 		UpdatedAt:              a.UpdatedAt,
@@ -589,7 +616,11 @@ func (l *Ledger) RecordMachineUsage(ctx context.Context, u MachineUsage) error {
 			if paid.fromModel > 0 {
 				e := base
 				e.Source, e.AmountMicros, e.MachineMinutes, e.Description = SourceIncludedModel, -paid.fromModel, overMinutes, desc
-				e.Quantity = q
+				e.Quantity = copyQuantity(q)
+				if len(entries) > 0 {
+					// Wall awake time is counted once per tick, on the first row.
+					delete(e.Quantity, "awakeSeconds")
+				}
 				entries = append(entries, e)
 				overMinutes = 0
 			}
@@ -597,6 +628,10 @@ func (l *Ledger) RecordMachineUsage(ctx context.Context, u MachineUsage) error {
 				e := base
 				e.Source, e.AmountMicros, e.MachineMinutes, e.Description = SourceBalance, -paid.fromBalance, overMinutes, desc
 				e.Quantity = copyQuantity(q)
+				if len(entries) > 0 {
+					// Wall awake time is counted once per tick, on the first row.
+					delete(e.Quantity, "awakeSeconds")
+				}
 				if paid.unbilled > 0 {
 					e.Quantity["unbilledMicros"] = paid.unbilled
 					e.Quantity["outOfCredits"] = true
@@ -913,6 +948,120 @@ func (l *Ledger) ChangePlan(ctx context.Context, workspaceID, planID string, act
 	return l.GetAccount(ctx, workspaceID)
 }
 
+// SetOutOfCreditsPolicy updates how a workspace behaves when its credits are exhausted:
+// PolicyBlock ("block") or PolicyAllowOverdraft ("allow_overdraft").
+func (l *Ledger) SetOutOfCreditsPolicy(ctx context.Context, workspaceID, policy string, actor Actor) (AccountView, error) {
+	policy = strings.TrimSpace(policy)
+	if policy != PolicyBlock && policy != PolicyAllowOverdraft {
+		return AccountView{}, fmt.Errorf("%w: %q (use %q or %q)", ErrInvalidPolicy, policy, PolicyBlock, PolicyAllowOverdraft)
+	}
+	var prev string
+	var changed bool
+	err := l.withAccount(ctx, workspaceID, func(_ *db.BillingTx, a *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
+		if a.OutOfCreditsPolicy == policy {
+			return nil
+		}
+		prev = a.OutOfCreditsPolicy
+		a.OutOfCreditsPolicy = policy
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return AccountView{}, err
+	}
+	if changed {
+		l.audit(workspaceID, actor, "billing.policy_change", "workspace:"+workspaceID, map[string]any{"from": prev, "to": policy})
+		l.notify(workspaceID)
+	}
+	return l.GetAccount(ctx, workspaceID)
+}
+
+func normalizeBillingInterval(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case IntervalMonthly, "month":
+		return IntervalMonthly, nil
+	case IntervalAnnual, "year", "yearly":
+		return IntervalAnnual, nil
+	default:
+		return "", fmt.Errorf("%w: %q (use %q or %q)", ErrInvalidInterval, raw, IntervalMonthly, IntervalAnnual)
+	}
+}
+
+// SetStripeLink persists non-empty Stripe customer, subscription, price, and billing interval
+// metadata on the workspace billing account under WithBillingAccountLock. Empty arguments
+// preserve existing values so credits top-ups do not clear an active subscription.
+func (l *Ledger) SetStripeLink(ctx context.Context, workspaceID, customerID, subscriptionID, priceID, interval string) error {
+	if strings.TrimSpace(workspaceID) == "" {
+		return errors.New("billing: workspace id is required")
+	}
+	customerID = strings.TrimSpace(customerID)
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	priceID = strings.TrimSpace(priceID)
+	normInterval, err := normalizeBillingInterval(interval)
+	if err != nil {
+		return err
+	}
+	var changed bool
+	err = l.withAccount(ctx, workspaceID, func(_ *db.BillingTx, a *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
+		if customerID != "" && a.StripeCustomerID != customerID {
+			a.StripeCustomerID = customerID
+			changed = true
+		}
+		if subscriptionID != "" && a.StripeSubscriptionID != subscriptionID {
+			a.StripeSubscriptionID = subscriptionID
+			changed = true
+		}
+		if priceID != "" && a.StripePriceID != priceID {
+			a.StripePriceID = priceID
+			changed = true
+		}
+		if normInterval != "" && a.BillingInterval != normInterval {
+			a.BillingInterval = normInterval
+			changed = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if changed {
+		l.notify(workspaceID)
+	}
+	return nil
+}
+
+// ClearStripeSubscription clears subscription/price metadata when a Stripe subscription ends,
+// preserving StripeCustomerID so past invoices stay accessible in the billing portal. When
+// subscriptionID is non-empty, only clears if it matches the currently stored subscription.
+func (l *Ledger) ClearStripeSubscription(ctx context.Context, workspaceID, subscriptionID string) error {
+	if strings.TrimSpace(workspaceID) == "" {
+		return errors.New("billing: workspace id is required")
+	}
+	subscriptionID = strings.TrimSpace(subscriptionID)
+	var changed bool
+	err := l.withAccount(ctx, workspaceID, func(_ *db.BillingTx, a *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
+		if subscriptionID != "" && a.StripeSubscriptionID != "" && a.StripeSubscriptionID != subscriptionID {
+			return nil
+		}
+		if a.StripeSubscriptionID != "" || a.StripePriceID != "" || a.BillingInterval != IntervalMonthly {
+			a.StripeSubscriptionID = ""
+			a.StripePriceID = ""
+			a.BillingInterval = IntervalMonthly
+			changed = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if changed {
+		l.notify(workspaceID)
+	}
+	return nil
+}
+
 func (l *Ledger) applyPlan(ctx context.Context, tx *db.BillingTx, a *db.BillingAccount, oldPlan, newPlan db.BillingPlan, actor Actor, desc string, now time.Time) error {
 	a.PlanID = newPlan.ID
 	a.PeriodStart, a.PeriodEnd = now, addMonths(now, 1)
@@ -1014,22 +1163,28 @@ func (l *Ledger) UsageReport(ctx context.Context, workspaceID string, from, to t
 	if err != nil {
 		return UsageReport{}, err
 	}
+	return buildUsageReport(from, to, groupBy, rows, labels), nil
+}
+
+func buildUsageReport(from, to time.Time, groupBy string, rows []db.BillingUsageRow, labels map[string]string) UsageReport {
 	report := UsageReport{From: from, To: to, GroupBy: groupBy, Totals: UsageBucket{Key: "total"}, Buckets: make([]UsageBucket, 0, len(rows))}
 	for _, r := range rows {
 		b := UsageBucket{
 			Key: r.Key, Label: labels[r.Key],
-			MachineMinutes: r.MachineMinutes, MachineMicros: r.MachineMicros, ModelMicros: r.ModelMicros,
+			MachineMinutes: r.MachineMinutes, AwakeSeconds: r.AwakeSeconds,
+			MachineMicros: r.MachineMicros, ModelMicros: r.ModelMicros,
 			InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, BYOKTokens: r.BYOKTokens,
 		}
 		report.Buckets = append(report.Buckets, b)
 		report.Totals.MachineMinutes += b.MachineMinutes
+		report.Totals.AwakeSeconds += b.AwakeSeconds
 		report.Totals.MachineMicros += b.MachineMicros
 		report.Totals.ModelMicros += b.ModelMicros
 		report.Totals.InputTokens += b.InputTokens
 		report.Totals.OutputTokens += b.OutputTokens
 		report.Totals.BYOKTokens += b.BYOKTokens
 	}
-	return report, nil
+	return report
 }
 
 // --- helpers ---

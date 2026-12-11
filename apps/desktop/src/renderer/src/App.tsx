@@ -1,10 +1,11 @@
 import * as React from "react";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, useShellStore } from "@ton618/core";
+import { CoreProvider, useCore, useShellStore } from "@ton618/core";
 import { Toaster } from "@ton618/ui";
 import {
   AppErrorBoundary,
   AppearanceSync,
+  AuthGate,
   CommandPalette,
   RouteErrorBoundary,
   SectionErrorBoundary,
@@ -17,6 +18,56 @@ import { DesktopNavigationProvider } from "./platform/desktop-navigation";
 import { createDesktopPlatformAdapter } from "./platform/desktop-platform";
 import { DesktopTabStrip } from "./platform/desktop-tab-strip";
 import { getActiveTab, useTabStore } from "./platform/tab-store";
+
+function DesktopAuthSync({
+  activeNavigateRef,
+}: {
+  activeNavigateRef: React.RefObject<((to: string) => void) | null>;
+}): null {
+  const { platform, queryClient, workspaceWs } = useCore();
+
+  React.useEffect(() => {
+    const desktop = window.ton618Desktop;
+    if (!desktop?.desktopAuth?.onAuthChanged) return;
+
+    return desktop.desktopAuth.onAuthChanged((payload) => {
+      if (
+        payload.apiBaseUrl !== platform.apiBaseUrl ||
+        payload.wsBaseUrl !== platform.wsBaseUrl
+      ) {
+        window.location.reload();
+        return;
+      }
+
+      if (!payload.connection.signedIn && payload.connection.mode === "remote") {
+        queryClient.clear();
+      }
+      void queryClient.invalidateQueries();
+
+      const wsStatus = workspaceWs.getStatus();
+      if (wsStatus !== "idle" && wsStatus !== "closed") {
+        workspaceWs.reconnect();
+      }
+
+      if (payload.connection.signedIn) {
+        const currentTab = getActiveTab(useTabStore.getState());
+        const currentPath =
+          currentTab.history[currentTab.historyIndex] ?? "/";
+        if (currentPath.startsWith("/signin")) {
+          activeNavigateRef.current?.("/");
+        }
+      }
+    });
+  }, [
+    activeNavigateRef,
+    platform.apiBaseUrl,
+    platform.wsBaseUrl,
+    queryClient,
+    workspaceWs,
+  ]);
+
+  return null;
+}
 
 export function App(): React.JSX.Element {
   const platform = React.useMemo(() => createDesktopPlatformAdapter(), []);
@@ -93,6 +144,9 @@ export function App(): React.JSX.Element {
     <CoreProvider platform={platform}>
       {/* Outside the router: errors here must never blank the app */}
       <SilentErrorBoundary>
+        <DesktopAuthSync activeNavigateRef={activeNavigateRef} />
+      </SilentErrorBoundary>
+      <SilentErrorBoundary>
         <AppearanceSync />
       </SilentErrorBoundary>
       <SilentErrorBoundary>
@@ -108,15 +162,18 @@ export function App(): React.JSX.Element {
           navigateRef={activeNavigateRef}
         >
           <AppErrorBoundary>
-            <SectionErrorBoundary>
-              <CommandPalette />
-            </SectionErrorBoundary>
-            <Ton618Shell>
-              {/* Resets on route change; a crashing page never white-screens the app */}
-              <RouteErrorBoundary>
-                <Ton618Routes />
-              </RouteErrorBoundary>
-            </Ton618Shell>
+            {/* Inert in local mode; gates remote servers until signed in */}
+            <AuthGate>
+              <SectionErrorBoundary>
+                <CommandPalette />
+              </SectionErrorBoundary>
+              <Ton618Shell>
+                {/* Resets on route change; a crashing page never white-screens the app */}
+                <RouteErrorBoundary>
+                  <Ton618Routes />
+                </RouteErrorBoundary>
+              </Ton618Shell>
+            </AuthGate>
           </AppErrorBoundary>
         </DesktopNavigationProvider>
       </MemoryRouter>

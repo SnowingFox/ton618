@@ -4,19 +4,22 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  safeStorage,
   screen,
+  session,
   type MenuItemConstructorOptions,
 } from "electron";
 import { electronApp, is, optimizer } from "@electron-toolkit/utils";
 import fixPath from "fix-path";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   IPC_CHANNELS,
   type DesktopShortcutAction,
 } from "../shared/ipc-types";
+import { AuthManager } from "./auth-manager";
 import { BrowserHostBridge } from "./browser/host-bridge";
 import { broadcastTabsToRenderers, registerBrowserIpc } from "./browser/ipc";
 import { BrowserManager } from "./browser/manager";
@@ -75,6 +78,32 @@ let windowStateTimer: ReturnType<typeof setTimeout> | null = null;
 let isQuitting = false;
 let cleanupIpc: (() => void) | null = null;
 let updaterHandle: AutoUpdaterHandle | null = null;
+let authManager: AuthManager | null = null;
+let pendingDeepLinkUrl: string | null = null;
+
+function extractDeepLinkFromArgv(argv: readonly string[]): string | null {
+  for (const arg of argv) {
+    if (typeof arg === "string" && arg.startsWith("ton618://")) {
+      return arg;
+    }
+  }
+  return null;
+}
+
+function handleIncomingDeepLink(rawUrl: string): void {
+  if (!authManager) {
+    pendingDeepLinkUrl = rawUrl;
+    return;
+  }
+  void authManager.handleDeepLink(rawUrl).then((result) => {
+    if (result.handled) {
+      focusMainWindow();
+      if (!result.ok && result.error) {
+        console.warn(`[ton618:auth] deep link failed: ${result.error}`);
+      }
+    }
+  });
+}
 
 const serverManager = new ServerManager();
 
@@ -403,26 +432,6 @@ function createMainWindow(): BrowserWindow {
     win.show();
   });
 
-  // Strip Origin header on WebSocket upgrades so localhost / file:// renderer
-  // origins connect cleanly to ton618-server. Requests to the local server also
-  // carry the local owner secret (~/.ton618/local-secret): with machines enabled
-  // the server only trusts loopback callers that present it, and the renderer
-  // (sandboxed, file://) cannot read it. Remote servers never get it.
-  win.webContents.session.webRequest.onBeforeSendHeaders(
-    { urls: ["ws://*/*", "wss://*/*", "http://*/*", "https://*/*"] },
-    (details, callback) => {
-      const headers = details.requestHeaders;
-      if (/^wss?:/i.test(details.url)) {
-        delete headers["Origin"];
-      }
-      if (isLocalServerRequest(details.url) && !headers["Authorization"]) {
-        const secret = readLocalSecret();
-        if (secret) headers["Authorization"] = `Bearer ${secret}`;
-      }
-      callback({ requestHeaders: headers });
-    },
-  );
-
   // Open external http/https links in the system browser and deny popups.
   win.webContents.setWindowOpenHandler((details) => {
     void openExternalSafely(details.url);
@@ -476,7 +485,29 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
+  // Register ton618:// protocol handler for browser-based desktop sign-in callbacks.
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("ton618", process.execPath, [
+        resolve(process.argv[1]!),
+      ]);
+    }
+  } else {
+    app.setAsDefaultProtocolClient("ton618");
+  }
+
+  // macOS deep links arrive via open-url (potentially before whenReady completes).
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    handleIncomingDeepLink(url);
+  });
+
+  // Windows/Linux deep links pass the URL in argv to a second instance.
+  app.on("second-instance", (_event, argv) => {
+    const deepLink = extractDeepLinkFromArgv(argv);
+    if (deepLink) {
+      handleIncomingDeepLink(deepLink);
+    }
     focusMainWindow();
   });
 
@@ -496,9 +527,59 @@ if (!gotSingleInstanceLock) {
       optimizer.watchWindowShortcuts(window);
     });
 
+    authManager = new AuthManager({
+      userDataDir: app.getPath("userData"),
+      daemonManager,
+      safeStorage,
+      openExternal: openExternalSafely,
+      onModeTransition: async (mode) => {
+        if (mode === "local") {
+          await serverManager.ensureStarted();
+          browserHostBridge?.start();
+        } else {
+          browserHostBridge?.stop();
+        }
+      },
+    });
+
+    // Strip Origin header on WebSocket upgrades so localhost / file:// renderer
+    // origins connect cleanly to ton618-server. Inject the appropriate auth token:
+    // - Remote mode: Bearer <sessionToken> ONLY to the configured remote server
+    //   (never inject local ton_ls_ secret in remote mode or to remote URLs).
+    // - Local mode: local owner secret (~/.ton618/local-secret) ONLY to loopback.
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      { urls: ["ws://*/*", "wss://*/*", "http://*/*", "https://*/*"] },
+      (details, callback) => {
+        const headers = details.requestHeaders;
+        if (/^wss?:/i.test(details.url)) {
+          delete headers["Origin"];
+        }
+        const hasAuthHeader = Object.keys(headers).some(
+          (key) => key.toLowerCase() === "authorization",
+        );
+        if (!hasAuthHeader && authManager) {
+          if (authManager.getMode() === "remote") {
+            if (authManager.isRemoteServerRequest(details.url)) {
+              const sessionToken = authManager.getSessionToken();
+              if (sessionToken) {
+                headers["Authorization"] = `Bearer ${sessionToken}`;
+              }
+            }
+          } else if (isLocalServerRequest(details.url)) {
+            const secret = readLocalSecret();
+            if (secret) {
+              headers["Authorization"] = `Bearer ${secret}`;
+            }
+          }
+        }
+        callback({ requestHeaders: headers });
+      },
+    );
+
     cleanupIpc = registerIpcHandlers({
       serverManager,
       daemonManager,
+      authManager,
       getMainWindow: () => mainWindow,
     });
     cleanupBrowserIpc = registerBrowserIpc(browserManager, browserHostBridge!);
@@ -524,12 +605,24 @@ if (!gotSingleInstanceLock) {
 
     installApplicationMenu();
 
-    // Ensure local server is healthy (or attach to existing one) before opening window.
-    await serverManager.ensureStarted();
-    // Register as the server's browser host (reconnects with backoff until the app quits).
-    browserHostBridge?.start();
+    if (authManager.getMode() === "local") {
+      // Ensure local server is healthy (or attach to existing one) before opening window.
+      await serverManager.ensureStarted();
+      // Register as the server's browser host (reconnects with backoff until the app quits).
+      browserHostBridge?.start();
+    } else if (authManager.isSignedIn()) {
+      void authManager.startSavedRelayOrEnroll();
+    }
 
     createMainWindow();
+
+    // Handle any ton618:// deep link that arrived before app initialization completed.
+    const initialDeepLink =
+      pendingDeepLinkUrl ?? extractDeepLinkFromArgv(process.argv);
+    pendingDeepLinkUrl = null;
+    if (initialDeepLink) {
+      handleIncomingDeepLink(initialDeepLink);
+    }
 
     app.on("activate", () => {
       // Do not reopen the old bundle while Squirrel/ShipIt replaces it.

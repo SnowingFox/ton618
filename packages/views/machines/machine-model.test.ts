@@ -236,7 +236,7 @@ describe("copy", () => {
   });
 
   test("machine failure codes get friendly copy and a fix link", () => {
-    expect(machineFailureCopy("out_of_credits")?.link.to).toBe("/admin/billing");
+    expect(machineFailureCopy("out_of_credits")?.link.to).toBe("/settings/billing");
     expect(machineFailureCopy("machine_capacity")?.title).toBe("Cloud machine couldn't start");
     expect(machineFailureCopy("machine_unavailable")?.link.to).toBe("/machines");
     expect(machineFailureCopy("turn_failed")).toBeUndefined();

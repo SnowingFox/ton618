@@ -4,14 +4,18 @@ import {
   ArrowDownCircle,
   ArrowUp,
   BarChart3,
+  Building2,
+  Check,
   ChevronRight,
   ChevronsUpDown,
   Cloud,
+  CreditCard,
   Folder,
   FolderGit2,
   FolderKanban,
   FolderTree,
   GitBranch,
+  Lock,
   Monitor,
   MoreHorizontal,
   Moon,
@@ -28,9 +32,11 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  Users,
 } from "lucide-react";
 import {
   useCreateTargetWorktree,
+  useCreateWorkspace,
   useBootstrap,
   useComposerStore,
   useDeleteThread,
@@ -42,6 +48,7 @@ import {
   useProviders,
   useQuotas,
   useShellStore,
+  useSwitchWorkspace,
   useTargets,
   useThemeStore,
   useThreads,
@@ -91,6 +98,7 @@ import {
   GitHubLogo,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
+import { LowCreditsPill } from "../billing/funding-sheet";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
@@ -196,6 +204,12 @@ function SidebarThreadRow({
         <span className="flex size-4 shrink-0 items-center justify-center">
           <HarnessLogo harness={thread.harness} size={13} />
         </span>
+        {thread.visibility === "private" && (
+          <Lock
+            aria-label="Private thread"
+            className="size-2.5 shrink-0 text-muted-foreground-2"
+          />
+        )}
         <span className="mask-fade-r min-w-0 flex-1 overflow-hidden whitespace-nowrap">
           {statusMeta.tone === "working" ? (
             <TextShimmer tone="primary" className="font-medium text-clip!">
@@ -893,9 +907,17 @@ function SidebarAccountFooter({
             Settings
             <DropdownMenuShortcut>⌘,</DropdownMenuShortcut>
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => go("/settings/workspace")}>
+            <Users className="size-3.5" />
+            Workspace &amp; Members
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => go("/settings/billing")}>
+            <CreditCard className="size-3.5" />
+            Billing
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => go("/settings/usage")}>
             <BarChart3 className="size-3.5" />
-            Usage
+            Usage &amp; Quotas
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => go("/machines")}>
             <Server className="size-3.5" />
@@ -1214,14 +1236,7 @@ export function MainSidebar({
           isMacDesktop && "pl-[74px]",
         )}
       >
-        <AppLink
-          to="/new"
-          onClick={onCloseMobile}
-          className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
-        >
-          <Ton618Mark size={18} />
-          <span className="truncate">ton618</span>
-        </AppLink>
+        <SidebarWorkspaceBrand onCloseMobile={onCloseMobile} />
 
         <div className="desktop-no-drag flex items-center gap-0.5">
           <Tooltip>
@@ -1415,9 +1430,14 @@ export function MainSidebar({
         )}
       </div>
 
-      {/* Background jobs, directly above the account footer */}
+      {/* Background jobs & low-credit alert, directly above the account footer */}
       <SectionErrorBoundary>
         <SidebarJobsIndicator className="pt-2" />
+      </SectionErrorBoundary>
+      <SectionErrorBoundary>
+        <div className="px-2 pb-1.5 empty:hidden">
+          <LowCreditsPill className="w-full justify-between" />
+        </div>
       </SectionErrorBoundary>
 
       {/* Account footer */}
@@ -1500,5 +1520,185 @@ export function MainSidebar({
         />
       )}
     </aside>
+  );
+}
+
+/**
+ * Brand header with a sleek workspace switcher when the user belongs to multiple workspaces
+ * or is signed in; falls back to the classic `Ton618Mark + ton618` link in single-workspace local mode.
+ */
+function SidebarWorkspaceBrand({
+  onCloseMobile,
+}: {
+  onCloseMobile?: () => void;
+}): React.JSX.Element {
+  const nav = useNavigation();
+  const bootstrapQuery = useBootstrap();
+  const meQuery = useAuthMe();
+  const switchWorkspace = useSwitchWorkspace();
+  const createWorkspace = useCreateWorkspace();
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [newWsName, setNewWsName] = React.useState("");
+  const [newWsKind, setNewWsKind] = React.useState<"team" | "personal">("team");
+
+  const workspaces = meQuery.data?.workspaces ?? [];
+  const activeWs =
+    workspaces.find((w) => w.id === meQuery.data?.activeWorkspaceId) ??
+    bootstrapQuery.data?.workspace;
+  const showSwitcher = Boolean(meQuery.data?.signedIn || workspaces.length > 1);
+
+  if (!showSwitcher) {
+    return (
+      <AppLink
+        to="/new"
+        onClick={onCloseMobile}
+        className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
+      >
+        <Ton618Mark size={18} />
+        <span className="truncate">ton618</span>
+      </AppLink>
+    );
+  }
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newWsName.trim();
+    if (!name) return;
+    createWorkspace.mutate(
+      { name, kind: newWsKind },
+      {
+        onSuccess: (created) => {
+          setCreateOpen(false);
+          setNewWsName("");
+          switchWorkspace.mutate(created.id, {
+            onSuccess: () => {
+              toast.success(`Switched to ${created.name}`);
+              nav.push("/new");
+              onCloseMobile?.();
+            },
+          });
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <button
+              type="button"
+              aria-label="Switch workspace"
+              className="desktop-no-drag flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left text-label font-semibold tracking-[-0.02em] text-foreground transition-colors outline-none hover:bg-secondary aria-expanded:bg-secondary"
+            />
+          }
+        >
+          <Ton618Mark size={18} className="shrink-0" />
+          <span className="truncate">{activeWs?.name || "ton618"}</span>
+          <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="bottom" align="start" className="w-60">
+          <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
+          {workspaces.map((ws) => {
+            const isActive = ws.id === activeWs?.id;
+            return (
+              <DropdownMenuItem
+                key={ws.id}
+                onClick={() => {
+                  if (isActive) return;
+                  switchWorkspace.mutate(ws.id, {
+                    onSuccess: () => {
+                      toast.success(`Switched to ${ws.name}`);
+                      nav.push("/new");
+                      onCloseMobile?.();
+                    },
+                    onError: (err) => toast.error(err.message),
+                  });
+                }}
+              >
+                <Building2 className="size-3.5 text-muted-foreground-2" />
+                <span className="min-w-0 flex-1 truncate">{ws.name}</span>
+                {ws.kind === "team" && (
+                  <span className="text-[10px] text-muted-foreground-2">Team</span>
+                )}
+                {isActive && <Check className="size-3.5 text-foreground" />}
+              </DropdownMenuItem>
+            );
+          })}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => setCreateOpen(true)}>
+            <Plus className="size-3.5" />
+            Create workspace…
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => {
+              nav.push("/settings/workspace");
+              onCloseMobile?.();
+            }}
+          >
+            <Users className="size-3.5" />
+            Workspace &amp; Members
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-[380px]">
+          <DialogHeader>
+            <DialogTitle className="text-[14px]">Create workspace</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Separate repositories, cloud machines, billing, and team members.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreate} className="flex flex-col gap-3">
+            <Input
+              value={newWsName}
+              onChange={(e) => setNewWsName(e.target.value)}
+              placeholder="Acme Engineering"
+              autoFocus
+            />
+            <div className="grid grid-cols-2 gap-2">
+              {(["team", "personal"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setNewWsKind(k)}
+                  className={cn(
+                    "cursor-pointer rounded-md border-[0.5px] px-3 py-2 text-left text-caption transition-colors",
+                    newWsKind === k
+                      ? "border-foreground bg-secondary text-foreground"
+                      : "border-border-2 bg-card text-muted-foreground-1 hover:text-foreground",
+                  )}
+                >
+                  <div className="font-medium capitalize">{k}</div>
+                  <div className="text-micro text-muted-foreground-2">
+                    {k === "team" ? "Shared threads & invites" : "Just for you"}
+                  </div>
+                </button>
+              ))}
+            </div>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setCreateOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={createWorkspace.isPending || !newWsName.trim()}
+              >
+                {createWorkspace.isPending ? "Creating…" : "Create"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

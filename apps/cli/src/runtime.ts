@@ -1,12 +1,19 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Ton618ApiClient } from '@ton618/core/api';
 import { defaultConfirm } from './cli/confirm';
 import { SilentError } from './errors';
 
 export const DEFAULT_API_URL = 'http://127.0.0.1:8618';
+export const DEFAULT_REMOTE_API_URL = 'https://ton618.ai-skills.sh';
 
 export type GlobalCliOptions = {
   ai?: boolean;
@@ -18,9 +25,18 @@ export type GlobalCliOptions = {
   tree?: boolean;
 };
 
+export type TonConfigUser = {
+  id?: string;
+  name?: string;
+  email?: string;
+  githubLogin?: string;
+};
+
 export type TonConfigFile = {
   apiUrl?: string;
   token?: string;
+  workspaceId?: string;
+  user?: TonConfigUser;
 };
 
 /** Result of one local `git` invocation. */
@@ -56,6 +72,7 @@ export type TonCommandRuntime = {
   now: () => Date;
   sleep: (ms: number) => Promise<void>;
   readConfig: () => TonConfigFile;
+  writeConfig: (config: TonConfigFile) => void;
   createClient: (options?: GlobalCliOptions) => Ton618ApiClient;
   resolveApiUrl: (options?: GlobalCliOptions) => string;
   resolveCaptainId: (options?: GlobalCliOptions) => string | undefined;
@@ -80,6 +97,13 @@ export type TonCommandRuntimeOverrides = Partial<
   resolveCaptainId?: (options?: GlobalCliOptions) => string | undefined;
 };
 
+export const tonConfigFilePath = (
+  env: Record<string, string | undefined> = process.env
+): string => {
+  const home = env.HOME || homedir();
+  return join(home, '.ton618', 'config.json');
+};
+
 /**
  * Read optional user defaults from `~/.ton618/config.json`.
  * Never throws on missing or malformed config files.
@@ -87,8 +111,7 @@ export type TonCommandRuntimeOverrides = Partial<
 export const readDefaultTonConfig = (
   env: Record<string, string | undefined> = process.env
 ): TonConfigFile => {
-  const home = env.HOME || homedir();
-  const configPath = join(home, '.ton618', 'config.json');
+  const configPath = tonConfigFilePath(env);
   if (!existsSync(configPath)) {
     return {};
   }
@@ -96,15 +119,57 @@ export const readDefaultTonConfig = (
     const parsed = JSON.parse(readFileSync(configPath, 'utf-8')) as unknown;
     if (parsed && typeof parsed === 'object') {
       const obj = parsed as Record<string, unknown>;
+      const rawUser =
+        obj.user && typeof obj.user === 'object' && !Array.isArray(obj.user)
+          ? (obj.user as Record<string, unknown>)
+          : undefined;
+      const user: TonConfigUser | undefined = rawUser
+        ? {
+            ...(typeof rawUser.id === 'string' ? { id: rawUser.id } : {}),
+            ...(typeof rawUser.name === 'string' ? { name: rawUser.name } : {}),
+            ...(typeof rawUser.email === 'string' ? { email: rawUser.email } : {}),
+            ...(typeof rawUser.githubLogin === 'string'
+              ? { githubLogin: rawUser.githubLogin }
+              : {}),
+          }
+        : undefined;
       return {
         apiUrl: typeof obj.apiUrl === 'string' ? obj.apiUrl : undefined,
         token: typeof obj.token === 'string' ? obj.token : undefined,
+        workspaceId:
+          typeof obj.workspaceId === 'string' ? obj.workspaceId : undefined,
+        ...(user && Object.keys(user).length > 0 ? { user } : {}),
       };
     }
   } catch {
     // Ignore malformed optional config file.
   }
   return {};
+};
+
+/** Persist `~/.ton618/config.json` with strict `0o600` file permissions. */
+export const writeDefaultTonConfig = (
+  config: TonConfigFile,
+  env: Record<string, string | undefined> = process.env
+): void => {
+  const configPath = tonConfigFilePath(env);
+  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
+  const clean: TonConfigFile = {};
+  if (config.apiUrl?.trim()) clean.apiUrl = config.apiUrl.trim();
+  if (config.token?.trim()) clean.token = config.token.trim();
+  if (config.workspaceId?.trim()) clean.workspaceId = config.workspaceId.trim();
+  if (config.user && Object.keys(config.user).length > 0) {
+    clean.user = config.user;
+  }
+  writeFileSync(configPath, `${JSON.stringify(clean, null, 2)}\n`, {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
+  try {
+    chmodSync(configPath, 0o600);
+  } catch {
+    // Windows does not enforce POSIX chmod modes.
+  }
 };
 
 /**
@@ -154,6 +219,8 @@ export const createTonCommandRuntime = (
 ): TonCommandRuntime => {
   const env = overrides.env ?? process.env;
   const readConfig = overrides.readConfig ?? (() => readDefaultTonConfig(env));
+  const writeConfig =
+    overrides.writeConfig ?? ((config: TonConfigFile) => writeDefaultTonConfig(config, env));
 
   const resolveApiUrl =
     overrides.resolveApiUrl ??
@@ -232,6 +299,7 @@ export const createTonCommandRuntime = (
       overrides.sleep ??
       ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))),
     readConfig,
+    writeConfig,
     createClient,
     resolveApiUrl,
     resolveCaptainId,
@@ -244,10 +312,19 @@ export const createTonCommandRuntime = (
 
 /** Opens a URL or file with the platform opener; false when none ran. */
 export const defaultOpenUrl = async (target: string): Promise<boolean> => {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  const [cmd, args] =
+    process.platform === 'darwin'
+      ? (['open', [target]] as const)
+      : process.platform === 'win32'
+        ? (['cmd', ['/c', 'start', '', target]] as const)
+        : (['xdg-open', [target]] as const);
   return new Promise((resolve) => {
     try {
-      const child = spawn(cmd, [target], { stdio: 'ignore', detached: true });
+      const child = spawn(cmd, [...args], {
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+      });
       child.on('error', () => resolve(false));
       child.on('spawn', () => {
         child.unref();

@@ -137,6 +137,30 @@ type managedTurn struct {
 	launchedOnce sync.Once
 	// res holds the machine lease, gateway token and trace for the turn (nil for none).
 	res *turnResources
+	// gatewayErr stores structured admission errors captured from the model gateway mid-turn
+	// (e.g. 402 out_of_credits) so opaque CLI stderr still surfaces a friendly FundingNotice.
+	gwErrMu      sync.Mutex
+	gwErrCode    string
+	gwErrMessage string
+}
+
+// UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID
+// onto turn tokens for owner-only routes (personal local Magpie, personal BYOK keys).
+type UserTurnTokenIssuer interface {
+	IssueTurnTokenForUser(ctx context.Context, workspaceID, userID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error)
+}
+
+// UserRouteResolver is optionally wired when routes can be scoped to the owning user.
+type UserRouteResolver func(ctx context.Context, workspaceID, userID, routeID, modelKey string) RouteInfo
+
+// SkillsStore is optionally satisfied by *db.DB to sync shared/personal SKILL.md files to cloud machines.
+type SkillsStore interface {
+	ListWorkspaceSkillsForUser(ctx context.Context, workspaceID, userID string) ([]protocol.WorkspaceSkill, error)
+}
+
+// UserMCPStore is optionally satisfied by *db.DB to list workspace + owner personal MCP servers.
+type UserMCPStore interface {
+	ListMCPServersForUser(ctx context.Context, workspaceID, userID, projectID string) ([]protocol.MCPServer, error)
 }
 
 func (m *managedTurn) markLaunched() {
@@ -170,9 +194,42 @@ type Coordinator struct {
 	machineGate    machines.Gate
 	turnTokens     TurnTokenIssuer
 	turnTracer     TurnTracer
+	userRouteFn    UserRouteResolver
+	skillsStore    SkillsStore
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
+}
+
+// SetUserRouteResolver wires a user-aware model route resolver (personal BYOK / Magpie).
+func (c *Coordinator) SetUserRouteResolver(fn UserRouteResolver) {
+	c.cfgMu.Lock()
+	c.userRouteFn = fn
+	c.cfgMu.Unlock()
+}
+
+// SetSkillsStore wires workspace/personal skills storage for automatic cloud machine syncing.
+func (c *Coordinator) SetSkillsStore(st SkillsStore) {
+	c.cfgMu.Lock()
+	c.skillsStore = st
+	c.cfgMu.Unlock()
+}
+
+// RecordGatewayError attaches a structured model-gateway refusal (such as 402 out_of_credits)
+// onto the active turn so finishTurn emits the exact errorCode even when the CLI wraps it in stderr.
+func (c *Coordinator) RecordGatewayError(threadID, turnID, code, message string) {
+	c.mu.RLock()
+	m, ok := c.active[threadID]
+	c.mu.RUnlock()
+	if !ok || m == nil || (turnID != "" && m.turnID != turnID) {
+		return
+	}
+	m.gwErrMu.Lock()
+	if m.gwErrCode == "" {
+		m.gwErrCode = code
+		m.gwErrMessage = message
+	}
+	m.gwErrMu.Unlock()
 }
 
 // NewCoordinator constructs a Turn Coordinator.
@@ -848,6 +905,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		idStart := time.Now()
 		_, idErr := refreshMachineGitIdentity(ctx, built, thread)
 		res.addSpan("machine.git_identity", idStart, idErr, map[string]any{"machineId": tgtCfg.MachineID})
+		// Sync shared workspace + user personal SKILL.md files to the cloud machine so Claude Code,
+		// Codex and OpenCode automatically discover them inside the sandbox.
+		c.syncSkillsToMachine(ctx, built, thread)
 	}
 
 	// Resolve optional project instructions and effective working directory / worktree.
@@ -893,7 +953,19 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 
 	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
-	routeInfo := c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
+	if ownerUserID == "" {
+		ownerUserID = strings.TrimSpace(input.UserID)
+	}
+	c.cfgMu.RLock()
+	userRouteFn := c.userRouteFn
+	c.cfgMu.RUnlock()
+	var routeInfo RouteInfo
+	if userRouteFn != nil {
+		routeInfo = userRouteFn(ctx, thread.WorkspaceID, ownerUserID, thread.RouteID, thread.ModelKey)
+	} else {
+		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
 		c.cfgMu.RLock()
 		relayFn := c.relayResolver
@@ -904,11 +976,17 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
+	issueTurnTok := func(routeID, routeKind string) (string, error) {
+		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
+			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
+		}
+		return tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
+	}
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
 	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
-		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 8*time.Hour); err == nil && tok != "" {
+		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 			if tgtCfg.MachineID != "" {
@@ -927,7 +1005,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeInfo.Meta.Provider != "" {
 		l.norm.setProvider(routeInfo.Meta.Provider)
 	}
-	mcpServers, _ := c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
+	var mcpServers []protocol.MCPServer
+	if us, ok := c.store.(UserMCPStore); ok {
+		mcpServers, _ = us.ListMCPServersForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ProjectID)
+	} else {
+		mcpServers, _ = c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
+	}
 
 	mode := "normal"
 	if thread.PlanMode {
@@ -968,7 +1051,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
 		// model route: the turn-token API allowlist, no gateway access.
-		if tok, err := tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, "", "", 8*time.Hour); err == nil && tok != "" {
+		if tok, err := issueTurnTok("", ""); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 		}
 	}
@@ -1245,6 +1328,18 @@ func (c *Coordinator) finishTurn(
 
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+
+	m.gwErrMu.Lock()
+	gwCode, gwMsg := m.gwErrCode, m.gwErrMessage
+	m.gwErrMu.Unlock()
+	if gwCode != "" && !outcome.Cancelled {
+		outcome.ErrorCode = gwCode
+		if gwMsg != "" {
+			outcome.ErrorMessage = gwMsg
+		} else if outcome.ErrorMessage == "" {
+			outcome.ErrorMessage = "Out of credits"
+		}
+	}
 
 	switch {
 	case outcome.Cancelled:

@@ -19,6 +19,8 @@ import (
 
 const (
 	defaultRPCTimeout    = 30 * time.Second
+	proxyHeadTimeout     = 125 * time.Second
+	proxyStreamChanCap   = 128
 	heartbeatInterval    = 20 * time.Second
 	wsWriteTimeout       = 10 * time.Second
 	maxAsyncPipeBufBytes = 16 << 20 // 16 MiB safety cap per stream pipe
@@ -103,6 +105,49 @@ func (s *remoteStream) finish(err error) {
 	})
 }
 
+type proxyStream struct {
+	ch     chan Frame
+	cancel chan struct{}
+	once   sync.Once
+
+	errMu sync.Mutex
+	err   error
+}
+
+func newProxyStream() *proxyStream {
+	return &proxyStream{
+		ch:     make(chan Frame, proxyStreamChanCap),
+		cancel: make(chan struct{}),
+	}
+}
+
+func (ps *proxyStream) abort(err error) {
+	ps.once.Do(func() {
+		ps.errMu.Lock()
+		ps.err = err
+		ps.errMu.Unlock()
+		close(ps.cancel)
+	})
+}
+
+func (ps *proxyStream) abortErr() error {
+	ps.errMu.Lock()
+	defer ps.errMu.Unlock()
+	return ps.err
+}
+
+type proxyPipeReader struct {
+	*io.PipeReader
+	onClose func()
+}
+
+func (r *proxyPipeReader) Close() error {
+	if r.onClose != nil {
+		r.onClose()
+	}
+	return r.PipeReader.Close()
+}
+
 type remoteStdinWriter struct {
 	node     *RemoteDaemonNode
 	streamID string
@@ -150,12 +195,13 @@ type RemoteDaemonNode struct {
 
 	writeMu sync.Mutex
 
-	mu       sync.Mutex
-	pending  map[string]chan Frame
-	streams  map[string]*remoteStream
-	closed   bool
-	doneCh   chan struct{}
-	closeOne sync.Once
+	mu           sync.Mutex
+	pending      map[string]chan Frame
+	streams      map[string]*remoteStream
+	proxyStreams map[string]*proxyStream
+	closed       bool
+	doneCh       chan struct{}
+	closeOne     sync.Once
 
 	onDisconnect func(nodeID string)
 
@@ -205,6 +251,7 @@ func NewRemoteDaemonNode(conn *websocket.Conn, info protocol.NodeInfo, onDisconn
 		info:         info,
 		pending:      make(map[string]chan Frame),
 		streams:      make(map[string]*remoteStream),
+		proxyStreams: make(map[string]*proxyStream),
 		doneCh:       make(chan struct{}),
 		onDisconnect: onDisconnect,
 	}
@@ -238,6 +285,8 @@ func (n *RemoteDaemonNode) Close() error {
 		n.pending = make(map[string]chan Frame)
 		streams := n.streams
 		n.streams = make(map[string]*remoteStream)
+		proxyStreams := n.proxyStreams
+		n.proxyStreams = make(map[string]*proxyStream)
 		n.mu.Unlock()
 
 		for _, ch := range pending {
@@ -249,6 +298,9 @@ func (n *RemoteDaemonNode) Close() error {
 		}
 		for _, st := range streams {
 			st.finish(errors.New("remote daemon disconnected"))
+		}
+		for _, ps := range proxyStreams {
+			ps.abort(errors.New("remote daemon disconnected"))
 		}
 
 		closeErr = n.conn.Close()
@@ -380,15 +432,19 @@ func (n *RemoteDaemonNode) readLoop() {
 				}
 				st.finish(err)
 			}
+		case FrameHTTPProxyHead, FrameHTTPProxyChunk, FrameHTTPProxyEnd, FrameHTTPProxyResult:
+			n.deliverProxyStream(f)
 		case FrameNodeMetrics, FrameNodeEvent, FrameCredential, FrameGitIdentity:
 			go n.handleUnsolicited(f)
 		default:
-			n.deliverPending(f)
+			if !n.deliverPending(f) {
+				n.deliverProxyStream(f)
+			}
 		}
 	}
 }
 
-func (n *RemoteDaemonNode) deliverPending(f Frame) {
+func (n *RemoteDaemonNode) deliverPending(f Frame) bool {
 	n.mu.Lock()
 	ch, ok := n.pending[f.ID]
 	if ok {
@@ -401,6 +457,31 @@ func (n *RemoteDaemonNode) deliverPending(f Frame) {
 		default:
 		}
 	}
+	return ok
+}
+
+func (n *RemoteDaemonNode) deliverProxyStream(f Frame) {
+	n.mu.Lock()
+	ps, ok := n.proxyStreams[f.ID]
+	n.mu.Unlock()
+	if !ok {
+		return
+	}
+	select {
+	case ps.ch <- f:
+		if f.Type == FrameHTTPProxyEnd || f.Type == FrameHTTPProxyResult || f.Type == FrameError {
+			n.removeProxyStream(f.ID)
+		}
+	case <-ps.cancel:
+	case <-n.doneCh:
+		ps.abort(errors.New("remote daemon disconnected"))
+	}
+}
+
+func (n *RemoteDaemonNode) removeProxyStream(id string) {
+	n.mu.Lock()
+	delete(n.proxyStreams, id)
+	n.mu.Unlock()
 }
 
 func (n *RemoteDaemonNode) getStream(id string) *remoteStream {
@@ -487,20 +568,231 @@ func (n *RemoteDaemonNode) ProxyHTTP(ctx context.Context, req ProxyHTTPRequest) 
 	if err := ValidateLocalHTTPURL(req.URL, false); err != nil {
 		return nil, err
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 120*time.Second)
-		defer cancel()
+
+	reqID := uuid.NewString()
+	ps := newProxyStream()
+
+	n.mu.Lock()
+	if n.closed {
+		n.mu.Unlock()
+		return nil, errors.New("remote daemon disconnected")
 	}
-	resp, err := n.callRPC(ctx, FrameHTTPProxy, req)
+	n.proxyStreams[reqID] = ps
+	n.mu.Unlock()
+
+	reqFrame, err := marshalFrame(reqID, FrameHTTPProxy, req, "")
 	if err != nil {
+		n.removeProxyStream(reqID)
+		ps.abort(err)
 		return nil, err
 	}
-	var out ProxyHTTPResponse
-	if err := json.Unmarshal(resp.Payload, &out); err != nil {
-		return nil, fmt.Errorf("decode http_proxy response: %w", err)
+	if err := n.writeFrame(reqFrame); err != nil {
+		n.removeProxyStream(reqID)
+		ps.abort(err)
+		return nil, err
 	}
-	return &out, nil
+
+	// Only bound waiting for the response headers when ctx has no deadline; never impose a hard
+	// total timeout on the subsequent streaming response body.
+	var headTimerC <-chan time.Time
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		headTimer := time.NewTimer(proxyHeadTimeout)
+		headTimerC = headTimer.C
+		defer headTimer.Stop()
+	}
+
+	var first Frame
+	select {
+	case first = <-ps.ch:
+	default:
+		select {
+		case first = <-ps.ch:
+		case <-ps.cancel:
+			n.removeProxyStream(reqID)
+			if err := ps.abortErr(); err != nil {
+				return nil, err
+			}
+			return nil, errors.New("remote daemon disconnected")
+		case <-ctx.Done():
+			n.removeProxyStream(reqID)
+			ps.abort(ctx.Err())
+			go func() {
+				_ = n.writeFrame(Frame{ID: reqID, Type: FrameHTTPProxyCancel})
+			}()
+			return nil, ctx.Err()
+		case <-headTimerC:
+			n.removeProxyStream(reqID)
+			ps.abort(context.DeadlineExceeded)
+			go func() {
+				_ = n.writeFrame(Frame{ID: reqID, Type: FrameHTTPProxyCancel})
+			}()
+			return nil, context.DeadlineExceeded
+		}
+	}
+
+	if first.Type == FrameError || first.Error != "" {
+		n.removeProxyStream(reqID)
+		msg := first.Error
+		if msg == "" {
+			msg = "remote http proxy error"
+		}
+		ps.abort(errors.New(msg))
+		return nil, errors.New(msg)
+	}
+
+	// Backward compatibility: older daemons reply with a single buffered FrameHTTPProxyResult.
+	if first.Type == FrameHTTPProxyResult {
+		n.removeProxyStream(reqID)
+		var out ProxyHTTPResponse
+		if err := json.Unmarshal(first.Payload, &out); err != nil {
+			return nil, fmt.Errorf("decode http_proxy response: %w", err)
+		}
+		return &out, nil
+	}
+
+	if first.Type != FrameHTTPProxyHead {
+		n.removeProxyStream(reqID)
+		err := fmt.Errorf("unexpected http_proxy frame %q", first.Type)
+		ps.abort(err)
+		return nil, err
+	}
+
+	var head HTTPProxyHeadPayload
+	if err := json.Unmarshal(first.Payload, &head); err != nil {
+		n.removeProxyStream(reqID)
+		ps.abort(err)
+		go func() {
+			_ = n.writeFrame(Frame{ID: reqID, Type: FrameHTTPProxyCancel})
+		}()
+		return nil, fmt.Errorf("decode http_proxy head: %w", err)
+	}
+
+	pr, pw := io.Pipe()
+	readerClosed := make(chan struct{})
+	var closeReaderOnce sync.Once
+	pumpDone := make(chan struct{})
+	var cancelOnce sync.Once
+	sendCancel := func() {
+		cancelOnce.Do(func() {
+			_ = n.writeFrame(Frame{ID: reqID, Type: FrameHTTPProxyCancel})
+		})
+	}
+
+	// Pump incoming FrameHTTPProxyChunk frames into pw until FrameHTTPProxyEnd, error, cancel, or disconnect.
+	go func() {
+		defer ps.abort(io.ErrClosedPipe)
+		defer n.removeProxyStream(reqID)
+		defer close(pumpDone)
+
+		for {
+			var f Frame
+			// Drain buffered frames before observing cancel/disconnect so a completed stream
+			// whose End frame already arrived before WS teardown still finishes cleanly.
+			select {
+			case f = <-ps.ch:
+			default:
+				select {
+				case f = <-ps.ch:
+				case <-ps.cancel:
+					err := ps.abortErr()
+					if err == nil {
+						err = errors.New("remote daemon disconnected")
+					}
+					_ = pw.CloseWithError(err)
+					return
+				}
+			}
+
+			switch f.Type {
+			case FrameHTTPProxyChunk:
+				var chunk HTTPProxyChunkPayload
+				if err := json.Unmarshal(f.Payload, &chunk); err != nil {
+					_ = pw.CloseWithError(fmt.Errorf("decode http_proxy chunk: %w", err))
+					sendCancel()
+					return
+				}
+				if len(chunk.Data) > 0 {
+					if _, err := pw.Write(chunk.Data); err != nil {
+						select {
+						case <-ps.cancel:
+						default:
+							n.removeProxyStream(reqID)
+							ps.abort(err)
+							sendCancel()
+						}
+						return
+					}
+				}
+			case FrameHTTPProxyEnd:
+				var end HTTPProxyEndPayload
+				if len(f.Payload) > 0 {
+					_ = json.Unmarshal(f.Payload, &end)
+				}
+				if end.Error != "" {
+					_ = pw.CloseWithError(errors.New(end.Error))
+				} else {
+					_ = pw.Close()
+				}
+				return
+			case FrameError:
+				msg := f.Error
+				if msg == "" {
+					msg = "remote http proxy error"
+				}
+				_ = pw.CloseWithError(errors.New(msg))
+				return
+			}
+		}
+	}()
+
+	// Watch caller context, early reader close, and WS disconnect so blocked writes/reads
+	// always unblock promptly and the daemon aborts the upstream request when cancelled.
+	go func() {
+		select {
+		case <-ctx.Done():
+			n.removeProxyStream(reqID)
+			ps.abort(ctx.Err())
+			_ = pw.CloseWithError(ctx.Err())
+			sendCancel()
+		case <-readerClosed:
+			select {
+			case <-pumpDone:
+				return
+			default:
+			}
+			n.removeProxyStream(reqID)
+			ps.abort(io.ErrClosedPipe)
+			_ = pw.CloseWithError(io.ErrClosedPipe)
+			sendCancel()
+		case <-ps.cancel:
+			select {
+			case <-pumpDone:
+				return
+			default:
+			}
+			err := ps.abortErr()
+			if err == nil {
+				err = errors.New("remote daemon disconnected")
+			}
+			_ = pw.CloseWithError(err)
+		case <-pumpDone:
+		}
+	}()
+
+	stream := &proxyPipeReader{
+		PipeReader: pr,
+		onClose: func() {
+			closeReaderOnce.Do(func() {
+				close(readerClosed)
+			})
+		},
+	}
+
+	return &ProxyHTTPResponse{
+		StatusCode: head.StatusCode,
+		Headers:    head.Headers,
+		Stream:     stream,
+	}, nil
 }
 
 func (n *RemoteDaemonNode) DiscoverSSH(ctx context.Context) ([]protocol.SSHConfigHost, error) {

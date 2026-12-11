@@ -5,6 +5,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { useApi } from "../platform/context";
 import type {
   AuthMe,
@@ -15,6 +16,7 @@ import type {
   GitHubInstallation,
   WorkspaceUser,
 } from "../protocol/auth";
+import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
 
 type Overrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
@@ -29,16 +31,46 @@ export const githubKeys = {
   users: ["workspaceUsers"] as const,
 };
 
+function syncAuthMeToWorkspaceStore(me: AuthMe): void {
+  const store = useWorkspaceStore.getState();
+  if (me.csrfToken && store.csrfToken !== me.csrfToken) {
+    store.setCsrfToken(me.csrfToken);
+  }
+  const hasValidActive =
+    Boolean(store.activeWorkspaceId) &&
+    (!me.workspaces?.length ||
+      me.workspaces.some((w) => w.id === store.activeWorkspaceId));
+  if (!hasValidActive) {
+    const nextWorkspaceId =
+      me.activeWorkspaceId || me.workspaceId || me.workspaces?.[0]?.id || null;
+    if (nextWorkspaceId) {
+      store.setActiveWorkspaceId(nextWorkspaceId);
+    }
+  }
+}
+
 /** The caller with their GitHub link (401 → signed out on a remote server). */
 export function useAuthMe(options?: Overrides<AuthMe, ReturnType<typeof queryKeys.auth.me>>) {
   const api = useApi();
-  return useQuery({
+  const query = useQuery({
     staleTime: 60_000,
     retry: false,
     ...options,
     queryKey: queryKeys.auth.me(),
-    queryFn: ({ signal }) => api.authMe(signal),
+    queryFn: async ({ signal }) => {
+      const me = await api.authMe(signal);
+      syncAuthMeToWorkspaceStore(me);
+      return me;
+    },
   });
+
+  useEffect(() => {
+    if (query.data) {
+      syncAuthMeToWorkspaceStore(query.data);
+    }
+  }, [query.data]);
+
+  return query;
 }
 
 export function useAuthProviders(
@@ -59,6 +91,7 @@ export function useLogout() {
   return useMutation<{ ok: boolean }, Error, void>({
     mutationFn: () => api.logout(),
     onSuccess: () => {
+      useWorkspaceStore.getState().clear();
       void queryClient.invalidateQueries({ queryKey: ["auth"] });
     },
   });

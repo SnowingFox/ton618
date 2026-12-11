@@ -291,6 +291,54 @@ func (d *DB) RevokePairedDevice(ctx context.Context, nodeID string) (PairedDevic
 		RETURNING `+pairedDeviceColumns, nodeID))
 }
 
+// EnrollDesktopDevice idempotently registers or reuses a signed-in user's Desktop device node
+// keyed by (workspace_id, owner_user_id, fingerprint). Returns the node row (always kind='device',
+// access='personal' on fresh enrollment; keeps existing node id on re-enroll).
+func (d *DB) EnrollDesktopDevice(ctx context.Context, workspaceID, ownerUserID, fingerprint, nodeID, name, hostname, osName, arch string) (PairedDeviceRow, error) {
+	if workspaceID == "" || ownerUserID == "" || strings.TrimSpace(fingerprint) == "" {
+		return PairedDeviceRow{}, fmt.Errorf("enroll desktop device requires workspace, owner, and fingerprint")
+	}
+	// Check if an unrevoked node with this fingerprint already exists for this user + workspace.
+	existing, err := scanPairedDevice(d.pool.QueryRow(ctx, `
+		SELECT `+pairedDeviceColumns+`
+		FROM nodes
+		WHERE workspace_id = $1 AND owner_user_id = $2 AND fingerprint = $3 AND revoked_at IS NULL
+		LIMIT 1
+	`, workspaceID, ownerUserID, fingerprint))
+	if err == nil {
+		// Refresh metadata.
+		updated, upErr := scanPairedDevice(d.pool.QueryRow(ctx, `
+			UPDATE nodes SET
+				name = COALESCE(NULLIF($2, ''), name),
+				hostname = COALESCE(NULLIF($3, ''), hostname),
+				os = COALESCE(NULLIF($4, ''), os),
+				arch = COALESCE(NULLIF($5, ''), arch),
+				updated_at = NOW()
+			WHERE id = $1
+			RETURNING `+pairedDeviceColumns, existing.NodeID, name, hostname, osName, arch))
+		if upErr != nil {
+			return existing, nil
+		}
+		return updated, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return PairedDeviceRow{}, err
+	}
+
+	caps := `["local","ssh","docker","magpie","worktrees"]`
+	row := d.pool.QueryRow(ctx, `
+		INSERT INTO nodes (id, workspace_id, name, hostname, os, arch, embedded, status, version,
+			capabilities, kind, owner_user_id, access, fingerprint, revoked_at, last_seen_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, 'device', $8, 'personal', $9, NULL, NOW(), NOW(), NOW())
+		RETURNING `+pairedDeviceColumns,
+		nodeID, workspaceID, name, hostname, osName, arch, caps, ownerUserID, fingerprint)
+	out, err := scanPairedDevice(row)
+	if err != nil {
+		return PairedDeviceRow{}, fmt.Errorf("enroll desktop device: %w", err)
+	}
+	return out, nil
+}
+
 // NodeKinds returns nodes.kind for the given ids (missing ids are absent from the map).
 func (d *DB) NodeKinds(ctx context.Context, ids []string) (map[string]string, error) {
 	out := map[string]string{}

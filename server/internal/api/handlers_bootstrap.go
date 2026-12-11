@@ -56,52 +56,54 @@ func (s *Server) handleReload(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	uid := s.callerUserID(r)
 
-	ws, err := s.db.GetWorkspace(ctx, s.workspaceID)
+	ws, err := s.db.GetWorkspace(ctx, wsID)
 	if err != nil {
 		handleDBError(w, err, "workspace not found")
 		return
 	}
-	user, err := s.db.GetUser(ctx, s.userID)
+	user, err := s.db.GetUser(ctx, uid)
 	if err != nil {
 		handleDBError(w, err, "user not found")
 		return
 	}
-	prefs, err := s.db.GetUserPreferences(ctx, s.userID)
+	prefs, err := s.db.GetUserPreferences(ctx, uid)
 	if err != nil {
 		handleDBError(w, err, "preferences not found")
 		return
 	}
 
-	nodes := s.mergedNodes(ctx)
-	targets, err := s.db.ListTargets(ctx, s.workspaceID)
+	nodes := s.mergedNodesForRequest(r)
+	targets, err := s.db.ListTargets(ctx, wsID)
 	if err != nil {
 		handleDBError(w, err, "list targets failed")
 		return
 	}
-	projects, err := s.db.ListProjects(ctx, s.workspaceID, false)
+	projects, err := s.db.ListProjects(ctx, wsID, false)
 	if err != nil {
 		handleDBError(w, err, "list projects failed")
 		return
 	}
-	providers, err := s.db.ListProviderConfigs(ctx, s.workspaceID)
+	providers, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid)
 	if err != nil {
 		handleDBError(w, err, "list providers failed")
 		return
 	}
 
 	models := []protocol.ModelCatalogEntry{}
-	if disc := s.getOrDiscover(ctx, "", "", false); disc != nil && disc.Models != nil {
+	if disc := s.getOrDiscoverForCaller(ctx, wsID, uid, "", "", false); disc != nil && disc.Models != nil {
 		models = disc.Models
 	}
 
-	quotas, err := s.db.ListQuotas(ctx, s.workspaceID)
+	quotas, err := s.db.ListQuotas(ctx, wsID)
 	if err != nil {
 		quotas = []protocol.QuotaStatus{}
 	}
 
 	captains := []protocol.CaptainCard{}
-	if summary, err := s.BuildFleetSummary(ctx, s.workspaceID); err == nil && summary != nil && summary.Captains != nil {
+	if summary, err := s.BuildFleetSummaryForViewer(ctx, wsID, uid); err == nil && summary != nil && summary.Captains != nil {
 		captains = summary.Captains
 	}
 
@@ -112,7 +114,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 
 	var gwStatus *protocol.GatewayRelayStatus
 	if s.gateway != nil {
-		st := s.gateway.Status(ctx)
+		st := s.gateway.StatusFor(ctx, wsID, uid)
 		st.OfficialAvailable = s.officialAvailable()
 		gwStatus = &st
 	} else {

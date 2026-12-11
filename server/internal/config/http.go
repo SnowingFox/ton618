@@ -20,17 +20,21 @@ var appOriginPatterns = []string{
 }
 
 // AllowedAppOrigin reports whether origin is one of the app's own clients: appOriginPatterns
-// or the configured public URL's origin (publicURL may be ""). An empty origin is not a browser
-// and is not judged here. Origin "null" (sandboxed iframes, data: URLs) is never allowed:
-// Electron strips Origin on local ws:// upgrades in apps/desktop/src/main/index.ts.
-func AllowedAppOrigin(origin, publicURL string) bool {
+// or any configured public/allowed origin (comma-separated URLs accepted). An empty origin is
+// not a browser and is not judged here. Origin "null" (sandboxed iframes, data: URLs) is never
+// allowed: Electron strips Origin on local ws:// upgrades in apps/desktop/src/main/index.ts.
+func AllowedAppOrigin(origin string, allowed ...string) bool {
 	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
 	if origin == "" || origin == "null" {
 		return false
 	}
-	if pub := strings.TrimSpace(publicURL); pub != "" {
-		if u, err := url.Parse(pub); err == nil && u.Scheme != "" && u.Host != "" && strings.EqualFold(origin, u.Scheme+"://"+u.Host) {
-			return true
+	for _, entry := range allowed {
+		for _, part := range strings.Split(entry, ",") {
+			if pub := strings.TrimSpace(part); pub != "" {
+				if u, err := url.Parse(pub); err == nil && u.Scheme != "" && u.Host != "" && strings.EqualFold(origin, u.Scheme+"://"+u.Host) {
+					return true
+				}
+			}
 		}
 	}
 	u, err := url.Parse(origin)
@@ -48,19 +52,21 @@ func AllowedAppOrigin(origin, publicURL string) bool {
 }
 
 // CORSHandler returns chi CORS middleware configured for local Web SPA and Electron Desktop
-// clients, plus the public URL's origin when set.
+// clients, plus any configured public/allowed origins (each entry may be comma-separated).
 func CORSHandler(publicURL ...string) func(http.Handler) http.Handler {
 	origins := append([]string{}, appOriginPatterns...)
-	for _, pub := range publicURL {
-		if u, err := url.Parse(strings.TrimSpace(pub)); err == nil && u.Scheme != "" && u.Host != "" {
-			origins = append(origins, u.Scheme+"://"+u.Host)
+	for _, entry := range publicURL {
+		for _, part := range strings.Split(entry, ",") {
+			if u, err := url.Parse(strings.TrimSpace(part)); err == nil && u.Scheme != "" && u.Host != "" {
+				origins = append(origins, u.Scheme+"://"+u.Host)
+			}
 		}
 	}
 	return cors.Handler(cors.Options{
 		AllowedOrigins:   origins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Requested-With"},
-		ExposedHeaders:   []string{"Link"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Requested-With", "X-Workspace-ID", "X-Ton618-CSRF", "Idempotency-Key"},
+		ExposedHeaders:   []string{"Link", "X-Ton618-Request-Id"},
 		AllowCredentials: true,
 		MaxAge:           300,
 	})

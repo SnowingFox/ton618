@@ -61,8 +61,9 @@ func runDaemonMode(args []string) int {
 	serverURL := fs.String("server", defaultServer, "WebSocket endpoint of ton618-server (/ws/nodes)")
 	name := fs.String("name", defaultName, "Display name for this edge node")
 	nodeID := fs.String("id", os.Getenv("TON618_NODE_ID"), "Stable node identifier (defaults to hostname-derived ID)")
-	workspaceID := fs.String("workspace", "default", "Workspace ID to register under")
+	workspaceID := fs.String("workspace", envOrDefault("TON618_WORKSPACE_ID", "default"), "Workspace ID to register under")
 	token := fs.String("token", os.Getenv("TON618_NODE_TOKEN"), "Node token (also TON618_NODE_TOKEN)")
+	kindFlag := fs.String("kind", envOrDefault("TON618_NODE_KIND", "daemon"), "Node kind (daemon|device)")
 	sshControlDir := fs.String("ssh-control-dir", config.DefaultSSHControlDir(), "Short directory for OpenSSH ControlMaster sockets")
 	worktreeRoot := fs.String("worktree-root", config.ExpandHome("~/.ton618/worktrees"), "Root directory for git worktrees")
 	showVersion := fs.Bool("version", false, "Print the version and exit")
@@ -87,7 +88,7 @@ func runDaemonMode(args []string) int {
 		WorktreeRoot:  *worktreeRoot,
 		Logger:        logger,
 		Token:         daemonToken(*token, *serverURL),
-		Kind:          "daemon",
+		Kind:          *kindFlag,
 		Version:       version,
 		Metrics:       node.NewHostMetrics("", ""),
 	})
@@ -102,6 +103,13 @@ func runDaemonMode(args []string) int {
 	}
 	logger.Printf("daemon stopped cleanly")
 	return 0
+}
+
+func envOrDefault(k, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return fallback
 }
 
 // daemonToken is the node token, else (the desktop app's daemon dialing a server on this

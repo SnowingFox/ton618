@@ -4,6 +4,7 @@ import type {
   PlatformChromeState,
   PlatformDaemonBridge,
   PlatformDaemonStatus,
+  PlatformDesktopAuthBridge,
   PlatformOS,
   PlatformUpdaterBridge,
 } from "@ton618/core";
@@ -113,6 +114,17 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
       }
     : undefined;
 
+  const desktopAuth: PlatformDesktopAuthBridge | undefined =
+    desktop?.desktopAuth
+      ? {
+          getConnection: () => desktop.desktopAuth.getConnection(),
+          setConnection: (input) => desktop.desktopAuth.setConnection(input),
+          startBrowserSignIn: () => desktop.desktopAuth.startBrowserSignIn(),
+          signOut: () => desktop.desktopAuth.signOut(),
+          enrollRelay: () => desktop.desktopAuth.enrollRelay(),
+        }
+      : undefined;
+
   return {
     isDesktop: true,
     os: runtimeConfig?.platform ?? inferBrowserOs(),
@@ -157,5 +169,10 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
     daemon,
     updater,
     browser,
+    probeLocalAuth: desktop ? () => desktop.probeLocalAuth() : undefined,
+    scanLocalSkillsAndMCP: desktop
+      ? () => desktop.scanLocalSkillsAndMCP()
+      : undefined,
+    desktopAuth,
   };
 }

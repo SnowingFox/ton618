@@ -17,6 +17,9 @@ export interface NodeInfo {
   os: string;
   arch: string;
   embedded: boolean;
+  kind?: string;
+  ownerUserId?: string;
+  access?: string;
   status: NodeStatus;
   version?: string;
   capabilities?: string[];
@@ -433,6 +436,8 @@ export interface Thread {
   workspaceId?: string;
   projectId?: string;
   targetId: string;
+  createdByUserId?: string;
+  visibility?: "workspace" | "private";
   cwd: string;
   branch?: string;
   worktreePath?: string;

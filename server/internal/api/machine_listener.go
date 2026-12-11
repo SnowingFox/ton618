@@ -47,8 +47,19 @@ func machinePathAllowed(p string) bool {
 	if clean != p {
 		return false
 	}
-	if strings.HasPrefix(p, "/api/devices/pair/") || strings.HasPrefix(p, "/api/auth/github/") || p == "/api/auth/logout" {
-		return false // device pairing and browser sign-in are for users, never for machines
+	if strings.HasPrefix(p, "/api/devices/pair/") ||
+		p == "/api/devices/enroll" ||
+		strings.HasPrefix(p, "/api/auth/github/") ||
+		strings.HasPrefix(p, "/api/auth/google/") ||
+		strings.HasPrefix(p, "/api/auth/email/") ||
+		strings.HasPrefix(p, "/api/auth/desktop/") ||
+		strings.HasPrefix(p, "/api/auth/cli/") ||
+		p == "/api/auth/onboarding/complete" ||
+		p == "/api/auth/logout" ||
+		p == "/api/workspaces" || strings.HasPrefix(p, "/api/workspaces/") ||
+		strings.HasPrefix(p, "/api/invitations/") ||
+		p == "/api/webhooks/stripe" {
+		return false // device pairing/enrollment, user sign-in, workspace admin and billing webhooks are never for machines
 	}
 	return p == "/ws/nodes" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/gateway/")
 }
@@ -125,6 +136,12 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 			}
 		}
 		p = untrustedListenerPrincipal(r, p)
+		if p.Kind == auth.PrincipalLocalOwner || p.Kind == auth.PrincipalUser || p.Kind == auth.PrincipalTurn {
+			var ok bool
+			if p, ok = s.resolveCallerWorkspace(w, r, p); !ok {
+				return
+			}
+		}
 		viewOnly := false
 		switch p.Kind {
 		case auth.PrincipalLocalOwner:
@@ -158,6 +175,7 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		ctx := auth.WithPrincipal(r.Context(), p)
+		ctx = realtime.WithScope(ctx, p.WorkspaceID, p.UserID)
 		if viewOnly {
 			ctx = realtime.WithViewOnly(ctx)
 		}

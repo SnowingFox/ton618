@@ -18,7 +18,7 @@ import (
 )
 
 func (s *Server) handleListTargets(w http.ResponseWriter, r *http.Request) {
-	items, err := s.db.ListTargets(r.Context(), s.workspaceID)
+	items, err := s.db.ListTargets(r.Context(), s.callerWorkspaceID(r))
 	if err != nil {
 		handleDBError(w, err, "list targets failed")
 		return
@@ -53,7 +53,7 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
-		WorkspaceID: s.workspaceID,
+		WorkspaceID: s.callerWorkspaceID(r),
 		NodeID:      in.NodeID,
 		Name:        strings.TrimSpace(in.Name),
 		Kind:        in.Kind,
@@ -71,10 +71,11 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	if s.realtimeHub != nil {
 		cp := created
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "target.status",
-			TargetID: created.ID,
-			Status:   string(created.Status),
-			Target:   &cp,
+			WorkspaceID: created.WorkspaceID,
+			Type:        "target.status",
+			TargetID:    created.ID,
+			Status:      string(created.Status),
+			Target:      &cp,
 		})
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -83,8 +84,8 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, err := s.db.GetTarget(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
 
@@ -205,8 +206,8 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tgt, err := s.db.GetTarget(ctx, id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
+	if err != nil || tgt.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
 	if tgt.MachineID != "" {
@@ -261,9 +262,10 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 
 	if s.realtimeHub != nil {
 		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "target.status",
-			TargetID: id,
-			Status:   string(protocol.TargetStatusOffline),
+			WorkspaceID: tgt.WorkspaceID,
+			Type:        "target.status",
+			TargetID:    id,
+			Status:      string(protocol.TargetStatusOffline),
 		})
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -271,6 +273,10 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProbeTarget(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if tgt, err := s.db.GetTarget(r.Context(), id); err != nil || tgt.WorkspaceID != s.callerWorkspaceID(r) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
 	updated, err := s.probeAndPersistTarget(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, errMachineAsleep) {
@@ -643,6 +649,10 @@ func (s *Server) handleEnableTargetBypassPermissions(w http.ResponseWriter, r *h
 	tgtCfg, execTarget, err := s.execTargetFor(r.Context(), id)
 	if err != nil {
 		writeTargetResolveError(w, err)
+		return
+	}
+	if ws := s.callerWorkspaceID(r); ws != "" && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != ws {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
 	cwd := strings.TrimSpace(in.Cwd)

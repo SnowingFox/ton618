@@ -54,6 +54,9 @@ type Principal struct {
 	WorkspaceID  string        `json:"workspaceId"`
 	UserID       string        `json:"userId,omitempty"`
 	Role         Role          `json:"role,omitempty"`
+	SessionID    string        `json:"-"` // sessions.id (for workspace switching)
+	SessionSID   string        `json:"-"` // sessions.sid (stable CSRF binding across sliding renewals)
+	ClientKind   string        `json:"-"` // web | desktop | cli
 	APIKeyID     string        `json:"apiKeyId,omitempty"`
 	Scopes       []Scope       `json:"scopes,omitempty"`
 	NodeID       string        `json:"nodeId,omitempty"`

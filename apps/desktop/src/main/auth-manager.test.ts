@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DaemonStatus } from "../shared/ipc-types";
+import {
+  AuthManager,
+  type DaemonControllerLike,
+  type SafeStorageLike,
+} from "./auth-manager";
+
+function createFakeSafeStorage(available = true): SafeStorageLike {
+  return {
+    isEncryptionAvailable: () => available,
+    encryptString: (plainText: string) =>
+      Buffer.from(`sealed:${plainText}`, "utf8"),
+    decryptString: (encrypted: Buffer) => {
+      const s = encrypted.toString("utf8");
+      if (!s.startsWith("sealed:")) {
+        throw new Error("bad ciphertext");
+      }
+      return s.slice("sealed:".length);
+    },
+  };
+}
+
+function createFakeDaemon(): {
+  daemon: DaemonControllerLike;
+  connectCalls: Array<{
+    wsUrl: string;
+    nodeToken: string;
+    options?: { nodeId?: string; workspaceId?: string };
+  }>;
+  stopCount: () => number;
+} {
+  let status: DaemonStatus = { running: false, connected: false };
+  let stops = 0;
+  const connectCalls: Array<{
+    wsUrl: string;
+    nodeToken: string;
+    options?: { nodeId?: string; workspaceId?: string };
+  }> = [];
+
+  return {
+    daemon: {
+      getStatus: () => ({ ...status }),
+      connectRemote: async (wsUrl, nodeToken, options) => {
+        connectCalls.push({ wsUrl, nodeToken, options });
+        status = {
+          running: true,
+          connected: true,
+          nodeId: options?.nodeId ?? "device-1",
+          serverWsUrl: wsUrl,
+        };
+        return { ...status };
+      },
+      stop: async () => {
+        stops += 1;
+        status = { running: false, connected: false };
+        return { ...status };
+      },
+    },
+    connectCalls,
+    stopCount: () => stops,
+  };
+}
+
+describe("AuthManager", () => {
+  const dirs: string[] = [];
+
+  function makeTempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "ton618-auth-mgr-"));
+    dirs.push(dir);
+    return dir;
+  }
+
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("persists a stable fingerprint with 0600 permissions and resolves active URLs", async () => {
+    const dir = makeTempDir();
+    const { daemon } = createFakeDaemon();
+    const mgr1 = new AuthManager({
+      userDataDir: dir,
+      daemonManager: daemon,
+      safeStorage: createFakeSafeStorage(),
+      openExternal: async () => {},
+    });
+
+    const fp1 = mgr1.getFingerprint();
+    assert.match(fp1, /^[0-9a-f]{32}$/);
+    assert.equal(mgr1.activeApiBaseUrl("http://127.0.0.1:8618"), "http://127.0.0.1:8618");
+
+    const filePath = join(dir, "connection.json");
+    if (process.platform !== "win32") {
+      assert.equal(statSync(filePath).mode & 0o777, 0o600);
+    }
+
+    await mgr1.setConnection({
+      mode: "remote",
+      remoteUrl: "https://ton618.ai-skills.sh/",
+    });
+    assert.equal(
+      mgr1.activeApiBaseUrl("http://127.0.0.1:8618"),
+      "https://ton618.ai-skills.sh",
+    );
+    assert.equal(
+      mgr1.isRemoteServerRequest("https://ton618.ai-skills.sh/api/auth/me"),
+      true,
+    );
+    assert.equal(
+      mgr1.isRemoteServerRequest("http://ton618.ai-skills.sh/api/auth/me"),
+      false,
+    );
+    assert.equal(
+      mgr1.isRemoteServerRequest("http://127.0.0.1:8618/api/auth/me"),
+      false,
+    );
+
+    const mgr2 = new AuthManager({
+      userDataDir: dir,
+      daemonManager: daemon,
+      safeStorage: createFakeSafeStorage(),
+      openExternal: async () => {},
+    });
+    assert.equal(mgr2.getFingerprint(), fp1);
+    assert.equal(mgr2.getMode(), "remote");
+  });
+
+  it("keeps pending nonce on mismatch, exchanges valid deep link, encrypts tokens, and enrolls relay", async () => {
+    const dir = makeTempDir();
+    const { daemon, connectCalls, stopCount } = createFakeDaemon();
+    const openedUrls: string[] = [];
+    const requests: Array<{ url: string; auth: string | null; body: unknown }> = [];
+    let authChangedCount = 0;
+
+    const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = new Headers(init?.headers).get("Authorization");
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ url, auth, body });
+
+      if (url.endsWith("/api/auth/desktop/exchange")) {
+        return new Response(
+          JSON.stringify({
+            sessionToken: "ton_ss_secret_session",
+            user: { id: "user-42" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/devices/enroll")) {
+        return new Response(
+          JSON.stringify({
+            nodeId: "device-abc",
+            nodeToken: "ton_nt_secret_node",
+            wsUrl: "wss://ton618.ai-skills.sh/ws/nodes",
+            workspaceId: "ws-1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/auth/logout")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof globalThis.fetch;
+
+    const mgr = new AuthManager({
+      userDataDir: dir,
+      daemonManager: daemon,
+      safeStorage: createFakeSafeStorage(true),
+      openExternal: async (u) => {
+        openedUrls.push(u);
+      },
+      fetchImpl: fakeFetch,
+    });
+    mgr.on("auth-changed", () => {
+      authChangedCount += 1;
+    });
+
+    await mgr.startBrowserSignIn();
+    assert.equal(openedUrls.length, 1);
+    const opened = new URL(openedUrls[0]!);
+    assert.equal(opened.origin, "https://ton618.ai-skills.sh");
+    assert.equal(opened.pathname, "/signin");
+    const nonce = opened.searchParams.get("desktop_nonce");
+    assert.ok(nonce && /^[0-9a-f]{48}$/.test(nonce));
+
+    // Wrong nonce must fail WITHOUT wiping pending nonce.
+    const bad = await mgr.handleDeepLink(
+      `ton618://auth/callback?code=abc&nonce=${"0".repeat(48)}`,
+    );
+    assert.equal(bad.handled, true);
+    assert.equal(bad.ok, false);
+    assert.equal(mgr.isSignedIn(), false);
+
+    // Valid deep link succeeds right after the rejected mismatch.
+    const good = await mgr.handleDeepLink(
+      `ton618://auth/callback?code=goodcode&nonce=${nonce}`,
+    );
+    assert.equal(good.handled, true);
+    assert.equal(good.ok, true);
+    assert.equal(mgr.isSignedIn(), true);
+    assert.equal(mgr.getSessionToken(), "ton_ss_secret_session");
+    assert.equal(mgr.getNodeToken(), "ton_nt_secret_node");
+    assert.equal(authChangedCount, 1);
+    assert.equal(connectCalls.length, 1);
+    assert.equal(connectCalls[0]?.wsUrl, "wss://ton618.ai-skills.sh/ws/nodes");
+    assert.equal(connectCalls[0]?.nodeToken, "ton_nt_secret_node");
+    assert.equal(connectCalls[0]?.options?.nodeId, "device-abc");
+
+    // Tokens on disk are encrypted via safeStorage, not stored in plaintext.
+    const rawOnDisk = readFileSync(join(dir, "connection.json"), "utf8");
+    assert.equal(rawOnDisk.includes("ton_ss_secret_session"), false);
+    assert.equal(rawOnDisk.includes("ton_nt_secret_node"), false);
+
+    // Sign out revokes remote session, clears tokens, stops daemon, and notifies.
+    await mgr.signOut();
+    assert.equal(mgr.isSignedIn(), false);
+    assert.equal(mgr.getSessionToken(), undefined);
+    assert.equal(mgr.getNodeToken(), undefined);
+    assert.equal(stopCount(), 1);
+    assert.equal(authChangedCount, 2);
+    assert.equal(
+      requests.some(
+        (r) =>
+          r.url === "https://ton618.ai-skills.sh/api/auth/logout" &&
+          r.auth === "Bearer ton_ss_secret_session",
+      ),
+      true,
+    );
+  });
+});

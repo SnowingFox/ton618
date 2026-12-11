@@ -245,7 +245,7 @@ func (s *Server) handleRemoveTargetWorktree(w http.ResponseWriter, r *http.Reque
 	// Any idle thread that pointed into the deleted worktree falls back to the main checkout
 	// instead of keeping a dangling path.
 	if mainCheckout != "" && s.db != nil {
-		if affectedIDs, err := s.db.ListThreadIDsInDir(r.Context(), s.workspaceID, tgtCfg.ID, path.Clean(wtPath)); err == nil {
+		if affectedIDs, err := s.db.ListThreadIDsInDir(r.Context(), tgtCfg.WorkspaceID, tgtCfg.ID, path.Clean(wtPath)); err == nil {
 			for _, tid := range affectedIDs {
 				thr, getErr := s.db.GetThread(r.Context(), tid)
 				if getErr != nil {
@@ -274,7 +274,11 @@ func (s *Server) threadsRunningIn(ctx context.Context, targetID, dir string) []s
 	if s.coordinator == nil {
 		return nil
 	}
-	ids, err := s.db.ListThreadIDsInDir(ctx, s.workspaceID, targetID, path.Clean(strings.TrimSpace(dir)))
+	ws := s.workspaceID
+	if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && tgt.WorkspaceID != "" {
+		ws = tgt.WorkspaceID
+	}
+	ids, err := s.db.ListThreadIDsInDir(ctx, ws, targetID, path.Clean(strings.TrimSpace(dir)))
 	if err != nil {
 		return nil
 	}

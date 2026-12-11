@@ -1,10 +1,11 @@
-.PHONY: help install db-up db-down server reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
+.PHONY: help install db-up db-down server dev-auth reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
 
 help:
 	@echo "ton618 targets:"
 	@echo "  make install      Install JS/TS dependencies via Bun and tidy Go modules"
 	@echo "  make db-up        Start PostgreSQL 17 via Docker Compose"
 	@echo "  make server       Build and run Go ton618-server locally (:8618, supports hot reload)"
+	@echo "  make dev-auth     Run ton618-server in full multi-tenant auth mode (TON618_AUTH_MODE=jwt, dev_log OTP)"
 	@echo "  make reload       Atomically rebuild ton618-server and hot-reload without interrupting turns"
 	@echo "  make daemon       Run Go ton618-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
@@ -29,6 +30,9 @@ db-down:
 
 server: build-server
 	cd server && ./bin/ton618-server
+
+dev-auth: build-server
+	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
 
 reload: build-server
 	@ADDR="$${TON618_ADDR:-127.0.0.1:8618}"; \

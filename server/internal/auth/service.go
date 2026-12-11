@@ -77,6 +77,8 @@ type Options struct {
 	// LocalSecret is the local owner secret (LoadOrCreateLocalSecret; "" = none). Presented
 	// as a ton_ls_ bearer token or the ton618_ls cookie it is the local owner in local mode.
 	LocalSecret string
+	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes).
+	CSRFSecret []byte
 }
 
 // Service implements Authenticator over Postgres (API keys, node tokens) and kv + memory (turn
@@ -88,6 +90,7 @@ type Service struct {
 	authMode    string
 	localTrust  string // config.LocalTrustSecret | config.LocalTrustLoopback
 	localSecret string
+	csrfSecret  []byte
 	trusted     []*net.IPNet
 	workspaceID string
 	userID      string
@@ -100,7 +103,7 @@ type Service struct {
 	touchMu   sync.Mutex
 	lastTouch map[string]time.Time
 
-	sessions SessionStore // W14: browser sessions from GitHub sign-in (nil = off)
+	sessions SessionStore // browser/desktop sessions (nil = off)
 }
 
 type turnEntry struct {
@@ -142,7 +145,24 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 	if vs, ok := kvStore.(kv.ValueStore); ok {
 		s.values = vs
 	}
+	if len(opts.CSRFSecret) >= 16 {
+		s.csrfSecret = append([]byte(nil), opts.CSRFSecret...)
+	} else if strings.TrimSpace(cfg.SecretKey) != "" {
+		sum := sha256.Sum256([]byte("ton618-csrf-secret:" + cfg.SecretKey))
+		s.csrfSecret = sum[:]
+	} else {
+		buf := make([]byte, 32)
+		_, _ = rand.Read(buf)
+		s.csrfSecret = buf
+	}
 	return s
+}
+
+func (s *Service) csrfKey() []byte {
+	if len(s.csrfSecret) > 0 {
+		return s.csrfSecret
+	}
+	return []byte("ton618-default-csrf-key")
 }
 
 var _ Authenticator = (*Service)(nil)
@@ -373,6 +393,9 @@ func (s *Service) Resolve(r *http.Request) (Principal, error) {
 			}
 			return Principal{}, ErrInvalidToken
 		}
+		if strings.HasPrefix(tok, SessionPrefix) && OnUntrustedListener(r) {
+			return Principal{}, ErrInvalidToken
+		}
 		return s.ResolveToken(r.Context(), tok)
 	}
 	// W14: a GitHub sign-in session (never on the machine listener). A presented session cookie
@@ -400,12 +423,14 @@ func AmbientLocalOwner(r *http.Request, p Principal) bool {
 	return p.Kind == PrincipalLocalOwner && BearerToken(r) == ""
 }
 
-// ResolveToken resolves a raw bearer token (API key, node token or turn token).
+// ResolveToken resolves a raw bearer token (API key, session token, node token or turn token).
 func (s *Service) ResolveToken(ctx context.Context, token string) (Principal, error) {
 	token = strings.TrimSpace(token)
 	switch {
 	case strings.HasPrefix(token, APIKeyPrefix):
 		return s.resolveAPIKey(ctx, token)
+	case strings.HasPrefix(token, SessionPrefix):
+		return s.resolveSessionToken(ctx, token)
 	case strings.HasPrefix(token, TurnTokenPrefix):
 		return s.resolveTurnToken(ctx, token)
 	case strings.HasPrefix(token, NodeTokenPrefix):
@@ -552,6 +577,12 @@ func (s *Service) RevokeNodeTokens(ctx context.Context, nodeID string) error {
 // IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route and its kind).
 // ttl is capped at 8h; the coordinator revokes it when the turn ends.
 func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error) {
+	return s.IssueTurnTokenForUser(ctx, workspaceID, "", threadID, turnID, routeID, routeKind, ttl)
+}
+
+// IssueTurnTokenForUser mints a turn token that also carries the owning human UserID so
+// owner-only routes (personal local Magpie, personal BYOK keys) strictly verify caller ownership.
+func (s *Service) IssueTurnTokenForUser(ctx context.Context, workspaceID, userID, threadID, turnID, routeID, routeKind string, ttl time.Duration) (string, error) {
 	if ttl <= 0 || ttl > MaxTurnTokenTTL {
 		ttl = MaxTurnTokenTTL
 	}
@@ -559,8 +590,15 @@ func (s *Service) IssueTurnToken(ctx context.Context, workspaceID, threadID, tur
 	if err != nil {
 		return "", err
 	}
-	p := Principal{Kind: PrincipalTurn, WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), ThreadID: threadID,
-		TurnID: turnID, RouteID: routeID, RouteKind: routeKind}
+	p := Principal{
+		Kind:        PrincipalTurn,
+		WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID),
+		UserID:      strings.TrimSpace(userID),
+		ThreadID:    threadID,
+		TurnID:      turnID,
+		RouteID:     routeID,
+		RouteKind:   routeKind,
+	}
 	expires := s.now().Add(ttl)
 	hash := HashSecret(secret)
 	s.turnMu.Lock()

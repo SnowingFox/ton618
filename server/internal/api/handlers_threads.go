@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -19,7 +20,8 @@ import (
 func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := db.ThreadFilter{
-		WorkspaceID:     s.workspaceID,
+		WorkspaceID:     s.callerWorkspaceID(r),
+		ViewerUserID:    s.callerUserID(r),
 		ProjectID:       strings.TrimSpace(q.Get("projectId")),
 		TargetID:        strings.TrimSpace(q.Get("targetId")),
 		Status:          protocol.ThreadStatus(strings.TrimSpace(q.Get("status"))),
@@ -62,6 +64,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		ProjectID          string                    `json:"projectId"`
 		TargetID           string                    `json:"targetId"`
 		MachineID          string                    `json:"machineId"`
+		RunOn              string                    `json:"runOn"`           // "cloud" | "target" (lazy cloud machine when "cloud" & machineId == "")
+		MachineSize        string                    `json:"machineSize"`     // optional size for lazy cloud machine
+		MachineProvider    string                    `json:"machineProvider"` // optional provider for lazy cloud machine
+		Visibility         string                    `json:"visibility"`      // "workspace" | "private"
 		Cwd                string                    `json:"cwd"`
 		Branch             string                    `json:"branch"`
 		CreateWorktree     bool                      `json:"createWorktree"`
@@ -86,9 +92,39 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	wsID, callerUserID := s.machineWorkspace(r)
 	targetID := strings.TrimSpace(in.TargetID)
 	machineID := strings.TrimSpace(in.MachineID)
-	if machineID != "" {
+
+	// Capy-style lazy cloud machine provisioning: when runOn == "cloud" with no pre-existing
+	// machineId, create a sleeping cloud machine attached to this thread/project (starts on first run).
+	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
+		if s.machines == nil {
+			writeError(w, http.StatusServiceUnavailable, "machines_disabled", "cloud machines are not enabled on this server")
+			return
+		}
+		autoName := strings.TrimSpace(in.Title)
+		if autoName == "" || autoName == "New Thread" {
+			autoName = "Cloud machine"
+		}
+		createdMachine, mErr := s.machines.Create(ctx, lifecycle.CreateInput{
+			WorkspaceID: wsID,
+			OwnerUserID: callerUserID,
+			Name:        autoName,
+			ProjectID:   strings.TrimSpace(in.ProjectID),
+			Size:        strings.TrimSpace(in.MachineSize),
+			Provider:    strings.TrimSpace(in.MachineProvider),
+			Start:       false,
+		})
+		if mErr != nil {
+			writeMachineError(w, mErr)
+			return
+		}
+		machineID = createdMachine.ID
+		targetID = createdMachine.TargetID
+	}
+
+	if machineID != "" && targetID == "" {
 		// A thread on a cloud machine runs on the machine's own target; the machine may be
 		// asleep (it wakes when the first turn starts).
 		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
@@ -100,6 +136,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		targetID = mt
+	} else if machineID != "" && strings.TrimSpace(in.TargetID) != "" {
+		mt, ok := s.machineTargetForThread(ctx, w, r, machineID)
+		if !ok {
+			return
+		}
+		if targetID != mt {
+			writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+			return
+		}
 	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
@@ -108,7 +153,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	routeID := strings.TrimSpace(in.RouteID)
 
 	if strings.TrimSpace(in.ProjectID) != "" {
-		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil {
+		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID {
 			if targetID == "" {
 				targetID = proj.TargetID
 			}
@@ -136,6 +181,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
+	}
+	if targetID != "" && machineID == "" {
+		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID {
+			writeError(w, http.StatusNotFound, "not_found", "target not found")
+			return
+		}
 	}
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
@@ -178,12 +229,26 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		titleSource = "user"
 	}
 
-	wsID, callerUserID := s.machineWorkspace(r)
+	visibility := strings.TrimSpace(in.Visibility)
+	if visibility != "private" && visibility != "workspace" {
+		visibility = "workspace"
+		if ws, err := s.db.GetWorkspace(ctx, wsID); err == nil {
+			if ws.DefaultThreadVisibility == "private" && ws.AllowPrivateThreads {
+				visibility = "private"
+			}
+		}
+	} else if visibility == "private" {
+		if ws, err := s.db.GetWorkspace(ctx, wsID); err == nil && !ws.AllowPrivateThreads {
+			visibility = "workspace"
+		}
+	}
+
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
 		TargetID:           targetID,
 		CreatedByUserID:    callerUserID,
+		Visibility:         visibility,
 		Cwd:                cwd,
 		Branch:             branch,
 		WorktreePath:       worktreePath,
@@ -215,11 +280,16 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	if s.realtimeHub != nil {
 		cp := created
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.created",
-			ThreadID: created.ID,
-			Thread:   &cp,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: created.WorkspaceID,
+			Type:        "thread.created",
+			ThreadID:    created.ID,
+			Thread:      &cp,
+		}
+		if created.Visibility == "private" {
+			ev.OnlyUserID = created.CreatedByUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
@@ -240,6 +310,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+		return
+	}
 	detail, err := s.db.GetThreadDetail(r.Context(), id)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
@@ -272,14 +345,14 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetThread(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
+	existing, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
 		return
 	}
 
 	var in struct {
 		Title              *string                 `json:"title"`
+		Visibility         *string                 `json:"visibility"`
 		Harness            *protocol.HarnessID     `json:"harness"`
 		ModelKey           *string                 `json:"modelKey"`
 		RouteID            *string                 `json:"routeId"`
@@ -375,6 +448,15 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			existing.TitleSource = "user"
 		}
 	}
+	if in.Visibility != nil {
+		v := strings.TrimSpace(*in.Visibility)
+		if v == "workspace" || v == "private" {
+			// Only the thread creator can toggle privacy.
+			if existing.CreatedByUserID == "" || existing.CreatedByUserID == s.callerUserID(r) {
+				existing.Visibility = v
+			}
+		}
+	}
 	if in.Harness != nil && *in.Harness != existing.Harness {
 		existing.Harness = *in.Harness
 		existing.HarnessSessionID = ""
@@ -440,17 +522,26 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.realtimeHub != nil {
 		cp := updated
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.updated",
-			ThreadID: updated.ID,
-			Thread:   &cp,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: updated.WorkspaceID,
+			Type:        "thread.updated",
+			ThreadID:    updated.ID,
+			Thread:      &cp,
+		}
+		if updated.Visibility == "private" {
+			ev.OnlyUserID = updated.CreatedByUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	existing, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
+		return
+	}
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 		_ = s.coordinator.CancelTurn(r.Context(), id)
 	}
@@ -459,16 +550,24 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.deleted",
-			ThreadID: id,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: existing.WorkspaceID,
+			Type:        "thread.deleted",
+			ThreadID:    id,
+		}
+		if existing.Visibility == "private" {
+			ev.OnlyUserID = existing.CreatedByUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	var in struct {
 		Message        string                    `json:"message"`
 		Attachments    []protocol.TurnAttachment `json:"attachments"`
@@ -536,6 +635,9 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
 	var in struct {
 		Message        string                     `json:"message"`
@@ -591,6 +693,9 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	if err := s.coordinator.CancelTurn(r.Context(), threadID); err != nil {
 		if errors.Is(err, turn.ErrNoActiveTurn) {
 			w.WriteHeader(http.StatusNoContent)
@@ -604,6 +709,9 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	var in struct {
 		Text        string                    `json:"text"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
@@ -634,6 +742,9 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	steerID := strings.TrimSpace(chi.URLParam(r, "steerId"))
 	if steerID == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "steerId is required")
@@ -658,6 +769,9 @@ func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
 	var in struct {
 		RestoreFiles bool `json:"restoreFiles"`
@@ -683,6 +797,9 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	var in struct {
 		Question string `json:"question"`
 	}
@@ -709,6 +826,9 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	btwID := strings.TrimSpace(chi.URLParam(r, "btwId"))
 	if btwID == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "btwId is required")
@@ -723,6 +843,9 @@ func (s *Server) handleDeleteBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	if err := s.db.ClearBtwEntries(r.Context(), threadID); err != nil {
 		handleDBError(w, err, "clear btw entries failed")
 		return
@@ -732,6 +855,9 @@ func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
@@ -748,6 +874,9 @@ func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	planID := strings.TrimSpace(chi.URLParam(r, "planId"))
 	var in struct {
 		Decision       protocol.PlanDecision `json:"decision"`
@@ -808,6 +937,9 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	approvalID := strings.TrimSpace(chi.URLParam(r, "approvalId"))
 	var in struct {
 		Decision protocol.ApprovalDecision `json:"decision"`
@@ -829,6 +961,9 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	questionID := strings.TrimSpace(chi.URLParam(r, "questionId"))
 	var in struct {
 		Answers protocol.QuestionAnswers `json:"answers"`
@@ -854,6 +989,9 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 // when one accepts input, else a new turn was started.
 func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
 	var in struct {
 		Message string `json:"message"`
@@ -895,6 +1033,9 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
 	if taskID == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "taskId is required")

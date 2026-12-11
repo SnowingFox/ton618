@@ -5,15 +5,19 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Laptop,
   Loader2,
+  Lock,
   Plus,
   Search,
   Terminal,
+  Users,
   X,
 } from "lucide-react";
 import {
   useCreateProvider,
   useDiscoverProviders,
+  usePlatform,
   useProbeProvider,
   useProbeQuotas,
   useUpdateProvider,
@@ -73,6 +77,8 @@ export function AddConnectionSheet({
   subscriptions,
   magpieReachable = false,
 }: AddConnectionSheetProps): React.JSX.Element {
+  const platform = usePlatform();
+  const isDesktop = platform.isDesktop;
   const createProvider = useCreateProvider();
   const updateProvider = useUpdateProvider();
   const probeProvider = useProbeProvider();
@@ -89,6 +95,7 @@ export function AddConnectionSheet({
   // Endpoint configuration fields
   const [name, setName] = React.useState("");
   const [kind, setKind] = React.useState<string>("custom");
+  const [scope, setScope] = React.useState<"personal" | "workspace">("personal");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [wireApi, setWireApi] =
     React.useState<ProviderWireApi>("chat_completions");
@@ -127,6 +134,7 @@ export function AddConnectionSheet({
       setStep("configure");
       setName(editingProvider.name);
       setKind(editingProvider.kind || "custom");
+      setScope(editingProvider.scope === "workspace" ? "workspace" : "personal");
       setBaseUrl(editingProvider.baseUrl ?? "");
       setWireApi(
         (editingProvider.wireApi as ProviderWireApi) || "chat_completions",
@@ -141,6 +149,7 @@ export function AddConnectionSheet({
       setStep("picker");
       setName("");
       setKind("custom");
+      setScope("personal");
       setBaseUrl("");
       setWireApi("chat_completions");
       setApiKey("");
@@ -155,6 +164,7 @@ export function AddConnectionSheet({
     setSelectedPreset(preset);
     setName(preset.defaultName);
     setKind(preset.kind);
+    setScope("personal");
     setBaseUrl(preset.defaultBaseUrl);
     setWireApi(preset.defaultWireApi);
     setApiKey("");
@@ -337,6 +347,7 @@ export function AddConnectionSheet({
           input: {
             name: resolvedName,
             kind,
+            scope,
             baseUrl: trimmedUrl,
             wireApi,
             apiKey: apiKey.trim() ? apiKey.trim() : undefined,
@@ -361,6 +372,7 @@ export function AddConnectionSheet({
         name: resolvedName,
         kind,
         routeKind: "byok",
+        scope,
         baseUrl: trimmedUrl,
         wireApi,
         apiKey: apiKey.trim() || undefined,
@@ -510,8 +522,16 @@ export function AddConnectionSheet({
                 <div className="flex flex-col gap-5">
                   {filteredGroups.map((group) => (
                     <div key={group.id} className="flex flex-col gap-2">
-                      <div className="text-micro font-medium text-muted-foreground-2">
-                        {group.label}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-micro font-medium text-muted-foreground-2">
+                          {group.label}
+                        </div>
+                        {group.id === "subscriptions" && !isDesktop && (
+                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground-2">
+                            <Laptop className="size-2.5" />
+                            <span>Local CLI &amp; Magpie import requires Desktop relay</span>
+                          </span>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {group.items.map((preset) => {
@@ -521,12 +541,16 @@ export function AddConnectionSheet({
                           const isConnected =
                             sub?.authState === "subscription" ||
                             sub?.authState === "api_key";
+                          const isDesktopLocalPreset =
+                            group.id === "subscriptions";
                           const badgeText =
                             preset.mode === "subscription" && isConnected
                               ? "Connected"
                               : preset.id === "magpie" && magpieReachable
                                 ? "Active"
-                                : null;
+                                : !isDesktop && isDesktopLocalPreset
+                                  ? "Desktop only"
+                                  : null;
 
                           return (
                             <button
@@ -601,6 +625,20 @@ export function AddConnectionSheet({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5">
+              {!isDesktop && (
+                <div className="flex items-start gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-secondary/60 px-3.5 py-2.5 text-caption">
+                  <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-medium text-foreground">
+                      Desktop only for local CLI discovery
+                    </span>
+                    <span className="text-micro text-muted-foreground-2">
+                      Importing local {selectedPreset.name} CLI credentials requires the TON 618 Desktop app relay. On the web, open Desktop or switch to an API key below.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Local discovery status */}
               <div className="flex flex-col gap-3 rounded-lg border border-border-1 bg-card p-4">
                 <div className="flex items-start justify-between gap-3">
@@ -763,10 +801,80 @@ export function AddConnectionSheet({
 
             {/* Scrollable Body */}
             <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-5">
+              {!isDesktop && kind === "magpie" && (
+                <div className="flex items-start gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-secondary/60 px-3.5 py-2.5 text-caption">
+                  <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-medium text-foreground">
+                      Desktop only for local Magpie
+                    </span>
+                    <span className="text-micro text-muted-foreground-2">
+                      Local Magpie on 127.0.0.1 requires the TON 618 Desktop app relay and stays strictly private to your account.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Endpoint Section */}
               <div className="flex flex-col gap-3.5">
                 <div className="text-micro font-medium tracking-[0.02em] text-muted-foreground-2 uppercase">
                   Endpoint
+                </div>
+
+                {/* Scope 2-option toggle */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-caption font-medium text-muted-foreground-1">
+                    Scope
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-label="Connection scope"
+                    className="grid grid-cols-2 gap-1.5"
+                  >
+                    {(
+                      [
+                        {
+                          value: "personal" as const,
+                          title: "Personal — only you",
+                          subtitle: "Private to your account",
+                          Icon: Lock,
+                        },
+                        {
+                          value: "workspace" as const,
+                          title: "Workspace — shared with team",
+                          subtitle: "Available to workspace members",
+                          Icon: Users,
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = scope === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setScope(opt.value)}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-2 rounded-lg border-[0.5px] px-2.5 py-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                            active
+                              ? "border-ring bg-secondary text-foreground"
+                              : "border-border-2 bg-card text-muted-foreground-1 hover:bg-secondary/50 hover:text-foreground",
+                          )}
+                        >
+                          <opt.Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                          <span className="flex min-w-0 flex-col gap-0.5">
+                            <span className="truncate text-caption font-medium text-foreground">
+                              {opt.title}
+                            </span>
+                            <span className="truncate text-micro text-muted-foreground-2">
+                              {opt.subtitle}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Name */}

@@ -24,6 +24,9 @@ export interface BillingAccount {
   modelMicrosIncluded: number;
   balanceMicros: number;
   outOfCreditsPolicy: "block" | "allow_overdraft";
+  billingInterval?: "monthly" | "annual";
+  stripeConfigured?: boolean;
+  hasStripeCustomer?: boolean;
   /** Awake machine memory right now vs plan cap. */
   awakeMemoryGb: number;
   /** True when included allowances and balance are exhausted. */
@@ -63,6 +66,7 @@ export interface BillingUsageBucket {
   key: string;
   label?: string;
   machineMinutes: number;
+  awakeSeconds?: number;
   machineMicros: number;
   modelMicros: number;
   inputTokens: number;
@@ -85,4 +89,15 @@ export interface TopUpInput {
 
 export interface ChangePlanInput {
   planId: BillingPlan["id"];
+}
+
+export interface BillingPolicyInput {
+  outOfCreditsPolicy?: "block" | "allow_overdraft";
+  creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
+}
+
+export interface BillingCheckoutResult {
+  mode: "stripe" | "instant";
+  checkoutUrl?: string;
+  account?: BillingAccount;
 }

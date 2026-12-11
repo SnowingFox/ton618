@@ -153,8 +153,19 @@ func TestDaemonTunnelEndToEnd(t *testing.T) {
 		URL:     magpieStub.URL + "/v1/models",
 		Headers: map[string]string{"Accept": "application/json"},
 	})
-	if err != nil || proxyResp.StatusCode != 200 || !strings.Contains(string(proxyResp.Body), "auto/claude-opus-5-5") {
+	if err != nil || proxyResp.StatusCode != 200 {
 		t.Fatalf("remote ProxyHTTP failed: resp=%+v err=%v", proxyResp, err)
+	}
+	proxyBody := proxyResp.Body
+	if proxyResp.Stream != nil {
+		proxyBody, err = io.ReadAll(proxyResp.Stream)
+		_ = proxyResp.Stream.Close()
+		if err != nil {
+			t.Fatalf("read remote ProxyHTTP stream: %v", err)
+		}
+	}
+	if !strings.Contains(string(proxyBody), "auto/claude-opus-5-5") {
+		t.Fatalf("remote ProxyHTTP unexpected body: %q", string(proxyBody))
 	}
 	if _, err := rt.ProxyHTTP(ctx, node.ProxyHTTPRequest{
 		Method: http.MethodGet,

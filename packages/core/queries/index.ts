@@ -114,6 +114,7 @@ export { applyWorkspaceEventToQueryClient, queryKeys };
 export * from "./machines";
 export * from "./admin";
 export * from "./github";
+export * from "./auth";
 
 type QueryOptionOverrides<
   TData,

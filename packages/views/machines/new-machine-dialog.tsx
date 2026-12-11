@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Lock } from "lucide-react";
+import { AlertTriangle, Check, Lock } from "lucide-react";
 import {
   useCreateMachine,
   useMachinesConfig,
@@ -31,6 +31,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { FundingSheet, useFundingGate } from "../billing/funding-sheet";
 import {
   PHONE_SHEET,
   PHONE_SHEET_BODY,
@@ -107,6 +108,8 @@ function NewMachineForm({
 }): React.JSX.Element {
   const configQuery = useMachinesConfig();
   const projectsQuery = useProjects();
+  const fundingGate = useFundingGate();
+  const [fundingOpen, setFundingOpen] = React.useState(false);
 
   const config = configQuery.data;
   const providers = React.useMemo(
@@ -134,18 +137,34 @@ function NewMachineForm({
     ? (sizeId ?? undefined)
     : pickDefaultSize(sizeOptions);
 
-  const disabledReason = !config
+  const fundingNeeds = fundingGate.checkFunding({
+    runsOnCloud: true,
+    usesOfficialModel: false,
+  });
+  const serverUnavailableReason = !config
     ? undefined
     : !config.enabled
       ? "Cloud machines are turned off on this server."
       : providers.length === 0
         ? "No machine provider is available on this server."
-        : !effectiveSize
-          ? "No size is available on your plan."
-          : undefined;
+        : undefined;
+  const needsFunding =
+    Boolean(config && !serverUnavailableReason) &&
+    (!effectiveSize || fundingNeeds.length > 0);
+  const disabledReason =
+    serverUnavailableReason ??
+    (needsFunding
+      ? !effectiveSize
+        ? "Your current plan doesn’t include cloud machines yet."
+        : "Your workspace is out of credits."
+      : undefined);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (needsFunding) {
+      setFundingOpen(true);
+      return;
+    }
     if (disabledReason || !provider || !effectiveSize) return;
     onCreate({
       name: name.trim() || undefined,
@@ -158,125 +177,168 @@ function NewMachineForm({
   const selectedProject = projects.find((p) => p.id === projectId);
 
   return (
-    <form onSubmit={handleSubmit} className="flex min-h-0 flex-col max-sm:flex-1">
-      <DialogHeader className={cn("pb-4", PHONE_SHEET_HEADER)}>
-        <DialogTitle>New cloud machine</DialogTitle>
-        <DialogDescription className="text-caption">
-          A Linux machine for agents. It sleeps when idle and costs nothing
-          while asleep; the next message wakes it.
-        </DialogDescription>
-      </DialogHeader>
+    <>
+      <form onSubmit={handleSubmit} className="flex min-h-0 flex-col max-sm:flex-1">
+        <DialogHeader className={cn("pb-4", PHONE_SHEET_HEADER)}>
+          <DialogTitle>New cloud machine</DialogTitle>
+          <DialogDescription className="text-caption">
+            A Linux machine for agents. It sleeps when idle and costs nothing
+            while asleep; the next message wakes it.
+          </DialogDescription>
+        </DialogHeader>
 
-      <div className={cn("flex min-w-0 flex-col gap-4", PHONE_SHEET_BODY)}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <Label htmlFor="machine-name" className="text-caption text-muted-foreground-1">
-              Name
-            </Label>
-            <Input
-              id="machine-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={selectedProject ? `${selectedProject.name} machine` : "New machine"}
-              autoFocus
-            />
+        <div className={cn("flex min-w-0 flex-col gap-4", PHONE_SHEET_BODY)}>
+          {needsFunding && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border-[0.5px] border-border-2 bg-secondary/70 px-3.5 py-2.5 text-caption">
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                <span className="text-foreground">
+                  {!effectiveSize
+                    ? "Cloud machines unlock with a plan or purchased credit balance."
+                    : "Your workspace is out of credits. Add credits or upgrade to start cloud machines."}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setFundingOpen(true)}
+              >
+                Choose a plan / Add credits
+              </Button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label htmlFor="machine-name" className="text-caption text-muted-foreground-1">
+                Name
+              </Label>
+              <Input
+                id="machine-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={selectedProject ? `${selectedProject.name} machine` : "New machine"}
+                autoFocus
+              />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <Label className="text-caption text-muted-foreground-1">Project</Label>
+              <Select
+                value={projectId}
+                onValueChange={(v) => v && setProjectId(String(v))}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {selectedProject ? selectedProject.name : "No project"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
+          <p className="-mt-2 text-micro text-muted-foreground-2">
+            {selectedProject
+              ? `Uses ${selectedProject.name}'s dev environment: its repositories, setup scripts and startup tasks.`
+              : "Without a project the machine starts empty."}
+          </p>
+
           <div className="flex min-w-0 flex-col gap-1.5">
-            <Label className="text-caption text-muted-foreground-1">Project</Label>
-            <Select
-              value={projectId}
-              onValueChange={(v) => v && setProjectId(String(v))}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue>
-                  {selectedProject ? selectedProject.name : "No project"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                {projects.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex items-center justify-between gap-2">
+              <Label className="text-caption text-muted-foreground-1">Size</Label>
+              {providers.length > 1 && provider && (
+                <div className="inline-flex rounded-md bg-secondary p-0.5" role="radiogroup" aria-label="Provider">
+                  {providers.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={p.id === provider.id}
+                      onClick={() => setProviderId(p.id)}
+                      className={cn(
+                        "h-6 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors",
+                        p.id === provider.id
+                          ? "bg-card text-foreground shadow-plate"
+                          : "text-muted-foreground-1 hover:text-foreground",
+                      )}
+                    >
+                      {providerLabel(p.id)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <SizeTable
+              loading={configQuery.isLoading}
+              options={sizeOptions}
+              value={effectiveSize}
+              onChange={setSizeId}
+            />
+            <p className="text-micro text-muted-foreground-2">
+              You pay only while a machine is awake, plus a 2-minute wind-down each
+              time it sleeps. Machine minutes: 1 per minute for every 4 GB of RAM.
+            </p>
           </div>
         </div>
-        <p className="-mt-2 text-micro text-muted-foreground-2">
-          {selectedProject
-            ? `Uses ${selectedProject.name}'s dev environment: its repositories, setup scripts and startup tasks.`
-            : "Without a project the machine starts empty."}
-        </p>
 
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label className="text-caption text-muted-foreground-1">Size</Label>
-            {providers.length > 1 && provider && (
-              <div className="inline-flex rounded-md bg-secondary p-0.5" role="radiogroup" aria-label="Provider">
-                {providers.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={p.id === provider.id}
-                    onClick={() => setProviderId(p.id)}
-                    className={cn(
-                      "h-6 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors",
-                      p.id === provider.id
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
-                  >
-                    {providerLabel(p.id)}
-                  </button>
-                ))}
-              </div>
+        <DialogFooter
+          className={cn("mt-4 items-center sm:justify-between", PHONE_SHEET_FOOTER)}
+        >
+          <span className="min-w-0 truncate text-micro text-muted-foreground-2">
+            {disabledReason ??
+              (provider
+                ? `${providerLabel(provider.id)}${provider.capabilities.local ? " on this computer" : ""}`
+                : " ")}
+          </span>
+          <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onClose}
+              className="max-sm:h-10 max-sm:flex-1"
+            >
+              Cancel
+            </Button>
+            {needsFunding ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setFundingOpen(true)}
+                className="max-sm:h-10 max-sm:flex-[2]"
+              >
+                Choose a plan / Add credits
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="sm"
+                disabled={Boolean(disabledReason) || !config}
+                className="max-sm:h-10 max-sm:flex-[2]"
+              >
+                Create machine
+              </Button>
             )}
           </div>
-          <SizeTable
-            loading={configQuery.isLoading}
-            options={sizeOptions}
-            value={effectiveSize}
-            onChange={setSizeId}
-          />
-          <p className="text-micro text-muted-foreground-2">
-            You pay only while a machine is awake, plus a 2-minute wind-down each
-            time it sleeps. Machine minutes: 1 per minute for every 4 GB of RAM.
-          </p>
-        </div>
-      </div>
+        </DialogFooter>
+      </form>
 
-      <DialogFooter
-        className={cn("mt-4 items-center sm:justify-between", PHONE_SHEET_FOOTER)}
-      >
-        <span className="min-w-0 truncate text-micro text-muted-foreground-2">
-          {disabledReason ??
-            (provider
-              ? `${providerLabel(provider.id)}${provider.capabilities.local ? " on this computer" : ""}`
-              : " ")}
-        </span>
-        <div className="flex shrink-0 items-center gap-2 max-sm:w-full">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className="max-sm:h-10 max-sm:flex-1"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={Boolean(disabledReason) || !config}
-            className="max-sm:h-10 max-sm:flex-[2]"
-          >
-            Create machine
-          </Button>
-        </div>
-      </DialogFooter>
-    </form>
+      <FundingSheet
+        open={fundingOpen}
+        onOpenChange={setFundingOpen}
+        needs={fundingNeeds.length > 0 ? fundingNeeds : ["machine"]}
+        onFunded={() => {
+          void configQuery.refetch();
+        }}
+      />
+    </>
   );
 }
 

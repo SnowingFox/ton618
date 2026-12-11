@@ -68,7 +68,46 @@ type Config struct {
 	// the local owner secret (ton_ls_…). The server creates it on first boot; the ton CLI,
 	// the desktop app, its daemon and the Vite dev proxy on this computer read it.
 	LocalSecretFile string
+
+	// Productization: multi-provider auth, email sending, Stripe billing, multi-origin CORS.
+	AllowedOrigins     string // TON618_ALLOWED_ORIGINS: comma-separated extra browser origins (e.g. https://ton618.ai-skills.sh,http://localhost:5178)
+	GoogleClientID     string // TON618_GOOGLE_CLIENT_ID
+	GoogleClientSecret string // TON618_GOOGLE_CLIENT_SECRET
+	GitHubClientID     string // TON618_GITHUB_CLIENT_ID (standalone OAuth App fallback when platform GitHub App is not created)
+	GitHubClientSecret string // TON618_GITHUB_CLIENT_SECRET
+	Email              EmailConfig
+	Stripe             StripeConfig
 }
+
+// EmailConfig configures transactional email sending (login OTP codes & workspace invites).
+type EmailConfig struct {
+	Provider    string // TON618_EMAIL_PROVIDER: cf_email | resend | smtp | dev_log (default auto)
+	From        string // TON618_EMAIL_FROM (default noreply@ton618.ai-skills.sh)
+	FromName    string // TON618_EMAIL_FROM_NAME (default TON 618)
+	CFAccountID string // TON618_CF_EMAIL_ACCOUNT_ID (or CLOUDFLARE_ACCOUNT_ID)
+	CFAPIToken  string // TON618_CF_EMAIL_API_TOKEN (or CF_EMAIL_API_TOKEN)
+	ResendKey   string // TON618_RESEND_API_KEY (or RESEND_API_KEY)
+	SMTPHost    string // TON618_SMTP_HOST
+	SMTPPort    int    // TON618_SMTP_PORT (default 587)
+	SMTPUser    string // TON618_SMTP_USER
+	SMTPPass    string // TON618_SMTP_PASS
+	SMTPTLS     bool   // TON618_SMTP_TLS (default true)
+}
+
+// StripeConfig configures optional Stripe Checkout / Billing Portal / Webhooks.
+type StripeConfig struct {
+	SecretKey        string // STRIPE_SECRET_KEY (or TON618_STRIPE_SECRET_KEY)
+	WebhookSecret    string // STRIPE_WEBHOOK_SECRET (or TON618_STRIPE_WEBHOOK_SECRET)
+	PriceLiteMonthly string // STRIPE_PRICE_LITE_MONTHLY
+	PriceLiteAnnual  string // STRIPE_PRICE_LITE_ANNUAL
+	PriceProMonthly  string // STRIPE_PRICE_PRO_MONTHLY
+	PriceProAnnual   string // STRIPE_PRICE_PRO_ANNUAL
+	PriceMaxMonthly  string // STRIPE_PRICE_MAX_MONTHLY
+	PriceMaxAnnual   string // STRIPE_PRICE_MAX_ANNUAL
+}
+
+// Enabled reports whether live Stripe checkout is configured.
+func (s StripeConfig) Enabled() bool { return s.SecretKey != "" }
 
 // Local trust modes (Config.LocalTrust).
 const (
@@ -188,7 +227,57 @@ func Load() Config {
 	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))
 	cfg.LocalTrust = ResolveLocalTrust(os.Getenv("TON618_LOCAL_TRUST"), cfg.Machines.Enabled)
 	cfg.LocalSecretFile = DefaultLocalSecretFile(os.Getenv)
+
+	cfg.AllowedOrigins = strings.TrimSpace(os.Getenv("TON618_ALLOWED_ORIGINS"))
+	cfg.GoogleClientID = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_ID"))
+	cfg.GoogleClientSecret = strings.TrimSpace(os.Getenv("TON618_GOOGLE_CLIENT_SECRET"))
+	cfg.GitHubClientID = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_ID"))
+	cfg.GitHubClientSecret = strings.TrimSpace(os.Getenv("TON618_GITHUB_CLIENT_SECRET"))
+	cfg.Email = EmailConfig{
+		Provider:    strings.ToLower(strings.TrimSpace(os.Getenv("TON618_EMAIL_PROVIDER"))),
+		From:        envOr("TON618_EMAIL_FROM", "noreply@ton618.ai-skills.sh"),
+		FromName:    envOr("TON618_EMAIL_FROM_NAME", "TON 618"),
+		CFAccountID: firstEnv("TON618_CF_EMAIL_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"),
+		CFAPIToken:  firstEnv("TON618_CF_EMAIL_API_TOKEN", "CF_EMAIL_API_TOKEN"),
+		ResendKey:   firstEnv("TON618_RESEND_API_KEY", "RESEND_API_KEY"),
+		SMTPHost:    strings.TrimSpace(os.Getenv("TON618_SMTP_HOST")),
+		SMTPPort:    envInt("TON618_SMTP_PORT", 587),
+		SMTPUser:    strings.TrimSpace(os.Getenv("TON618_SMTP_USER")),
+		SMTPPass:    strings.TrimSpace(os.Getenv("TON618_SMTP_PASS")),
+		SMTPTLS:     envBool("TON618_SMTP_TLS", true),
+	}
+	if cfg.Email.Provider == "" {
+		switch {
+		case cfg.Email.CFAccountID != "" && cfg.Email.CFAPIToken != "":
+			cfg.Email.Provider = "cf_email"
+		case cfg.Email.ResendKey != "":
+			cfg.Email.Provider = "resend"
+		case cfg.Email.SMTPHost != "":
+			cfg.Email.Provider = "smtp"
+		default:
+			cfg.Email.Provider = "dev_log"
+		}
+	}
+	cfg.Stripe = StripeConfig{
+		SecretKey:        firstEnv("TON618_STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY"),
+		WebhookSecret:    firstEnv("TON618_STRIPE_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET"),
+		PriceLiteMonthly: firstEnv("TON618_STRIPE_PRICE_LITE_MONTHLY", "STRIPE_PRICE_LITE_MONTHLY"),
+		PriceLiteAnnual:  firstEnv("TON618_STRIPE_PRICE_LITE_ANNUAL", "STRIPE_PRICE_LITE_ANNUAL"),
+		PriceProMonthly:  firstEnv("TON618_STRIPE_PRICE_PRO_MONTHLY", "STRIPE_PRICE_PRO_MONTHLY"),
+		PriceProAnnual:   firstEnv("TON618_STRIPE_PRICE_PRO_ANNUAL", "STRIPE_PRICE_PRO_ANNUAL"),
+		PriceMaxMonthly:  firstEnv("TON618_STRIPE_PRICE_MAX_MONTHLY", "STRIPE_PRICE_MAX_MONTHLY"),
+		PriceMaxAnnual:   firstEnv("TON618_STRIPE_PRICE_MAX_ANNUAL", "STRIPE_PRICE_MAX_ANNUAL"),
+	}
 	return cfg
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // ResolveLocalTrust returns the local trust mode: raw when it is "secret" or "loopback",

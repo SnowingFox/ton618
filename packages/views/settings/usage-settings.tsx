@@ -1,6 +1,8 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
+  useBillingAccount,
+  useBillingUsage,
   useModels,
   useProbeQuotas,
   useQuotas,
@@ -27,17 +29,48 @@ import {
   RANGE_PRESETS,
   buildUsageQuery,
   describeRange,
+  localDayBounds,
   type UsageRangeState,
 } from "./usage/usage-model";
 import {
   BreakdownCard,
+  CloudMachineAllowanceCard,
   DailyActivityCard,
+  MachineBreakdownCard,
   TokenMixCard,
   UsageStatGrid,
 } from "./usage/usage-sections";
 import { UsageTurnsTable } from "./usage/usage-turns-table";
 
 const TURN_LIMIT_STEPS = [200, 500] as const;
+
+const DAY_MS = 86_400_000;
+
+function billingBoundsForRange(state: UsageRangeState): { from: string; to: string } {
+  if (state.range === "custom" && state.from && state.to) {
+    const custom = localDayBounds(state.from, state.to);
+    if (custom) return custom;
+  }
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  const to = new Date(now.getTime() + 3_600_000);
+  if (state.range === "all") {
+    return {
+      from: "2020-01-01T00:00:00.000Z",
+      to: to.toISOString(),
+    };
+  }
+  const days =
+    state.range === "24h"
+      ? 1
+      : state.range === "7d"
+        ? 7
+        : state.range === "90d"
+          ? 90
+          : 30;
+  const from = new Date(to.getTime() - days * DAY_MS);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
 
 export function UsageSettings(): React.JSX.Element {
   const [range, setRange] = React.useState<UsageRangeState>({ range: "30d" });
@@ -51,6 +84,21 @@ export function UsageSettings(): React.JSX.Element {
   );
   const usageQuery = useUsage(query);
   const data = usageQuery.data;
+
+  const billingBounds = React.useMemo(
+    () => billingBoundsForRange(range),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [range.range, range.from, range.to],
+  );
+  const billingAccountQuery = useBillingAccount();
+  const billingDailyQuery = useBillingUsage({
+    ...billingBounds,
+    groupBy: "day",
+  });
+  const billingMachineQuery = useBillingUsage({
+    ...billingBounds,
+    groupBy: "machine",
+  });
 
   const modelsQuery = useModels({ staleTime: 5 * 60_000 });
   const modelNames = React.useMemo(() => {
@@ -83,7 +131,7 @@ export function UsageSettings(): React.JSX.Element {
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Usage"
-        description="Tokens, spend and turns across Claude Code, Codex and OpenCode."
+        description="Tokens, spend, cloud machine time and turns across Claude Code, Codex and OpenCode."
       />
 
       {/* Filters */}
@@ -151,22 +199,40 @@ export function UsageSettings(): React.JSX.Element {
           usageQuery.isPlaceholderData && "opacity-70",
         )}
       >
-        <UsageStatGrid totals={data?.totals} loading={usageQuery.isLoading} />
+        <UsageStatGrid
+          totals={data?.totals}
+          loading={usageQuery.isLoading}
+          machineTotals={billingDailyQuery.data?.totals}
+          machineLoading={billingDailyQuery.isLoading}
+        />
 
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3">
           <BudgetCard harness={harness} />
+          <CloudMachineAllowanceCard
+            account={billingAccountQuery.data}
+            loading={billingAccountQuery.isLoading}
+          />
           <TokenMixCard totals={data?.totals} />
         </div>
 
-        <DailyActivityCard daily={data?.daily ?? []} rangeState={range} rangeLabel={rangeLabel} />
+        <DailyActivityCard
+          daily={data?.daily ?? []}
+          machineDaily={billingDailyQuery.data?.buckets ?? []}
+          rangeState={range}
+          rangeLabel={rangeLabel}
+        />
 
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3">
           <BreakdownCard title="By harness" kind="harness" rows={data?.byHarness ?? []} />
           <BreakdownCard
             title="By model"
             kind="model"
             rows={data?.byModel ?? []}
             labelFor={modelLabel}
+          />
+          <MachineBreakdownCard
+            buckets={billingMachineQuery.data?.buckets ?? []}
+            loading={billingMachineQuery.isLoading}
           />
         </div>
 

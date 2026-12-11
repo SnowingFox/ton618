@@ -179,7 +179,13 @@ func (d *DB) CreateGitHubUser(ctx context.Context, workspaceID, role string, git
 
 // ListWorkspaceUsers returns the workspace's users with their GitHub links, oldest first.
 func (d *DB) ListWorkspaceUsers(ctx context.Context, workspaceID string) ([]GitHubUserRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+githubUserColumns+` FROM users WHERE workspace_id = $1 ORDER BY created_at ASC, id ASC`, workspaceID)
+	rows, err := d.pool.Query(ctx, `
+		SELECT u.id, $1::text, COALESCE(m.role, u.role), u.name, u.email, u.avatar_url, COALESCE(u.github_id, 0), u.github_login, u.created_at
+		FROM users u
+		LEFT JOIN workspace_members m ON m.user_id = u.id AND m.workspace_id = $1
+		WHERE m.workspace_id = $1 OR u.workspace_id = $1
+		ORDER BY u.created_at ASC, u.id ASC
+	`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
@@ -197,9 +203,22 @@ func (d *DB) ListWorkspaceUsers(ctx context.Context, workspaceID string) ([]GitH
 
 // SetUserRole changes a workspace user's role.
 func (d *DB) SetUserRole(ctx context.Context, workspaceID, userID, role string) (GitHubUserRow, error) {
-	return scanGitHubUser(d.pool.QueryRow(ctx, `
-		UPDATE users SET role = $3, updated_at = NOW() WHERE workspace_id = $1 AND id = $2
-		RETURNING `+githubUserColumns, workspaceID, userID, role))
+	// Upsert into workspace_members when the user belongs to workspaceID (supports legacy users rows too).
+	if err := d.SetWorkspaceMemberRole(ctx, workspaceID, userID, role); errors.Is(err, ErrNotFound) {
+		if _, err := d.pool.Exec(ctx, `UPDATE users SET role = $3, updated_at = NOW() WHERE workspace_id = $1 AND id = $2`, workspaceID, userID, role); err != nil {
+			return GitHubUserRow{}, err
+		}
+		_ = d.AddWorkspaceMember(ctx, workspaceID, userID, role)
+	} else if err != nil {
+		return GitHubUserRow{}, err
+	}
+	row := d.pool.QueryRow(ctx, `
+		SELECT u.id, $1::text, COALESCE(m.role, u.role), u.name, u.email, u.avatar_url, COALESCE(u.github_id, 0), u.github_login, u.created_at
+		FROM users u
+		LEFT JOIN workspace_members m ON m.user_id = u.id AND m.workspace_id = $1
+		WHERE u.id = $2 AND (m.workspace_id = $1 OR u.workspace_id = $1)
+	`, workspaceID, userID)
+	return scanGitHubUser(row)
 }
 
 // UserGitHubTokenRow mirrors user_github_tokens (sealed tokens).
@@ -255,30 +274,42 @@ func (d *DB) DeleteUserGitHubToken(ctx context.Context, userID string) error {
 
 // SessionRow mirrors sessions.
 type SessionRow struct {
-	ID          string
-	UserID      string
-	WorkspaceID string
-	TokenHash   string
-	UserAgent   string
-	CreatedAt   time.Time
-	LastSeenAt  time.Time
-	ExpiresAt   time.Time
-	RevokedAt   *time.Time
+	ID                string
+	SID               string
+	UserID            string
+	WorkspaceID       string
+	ActiveWorkspaceID string
+	ClientKind        string
+	TokenHash         string
+	UserAgent         string
+	CreatedAt         time.Time
+	LastSeenAt        time.Time
+	ExpiresAt         time.Time
+	RevokedAt         *time.Time
 }
 
-// CreateSession stores a session (TokenHash is sha256 of the cookie value).
+// CreateSession stores a session (TokenHash is sha256 of the cookie/token value).
 func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error) {
 	if s.ID == "" {
 		s.ID = uuid.NewString()
+	}
+	if s.SID == "" {
+		s.SID = s.ID
+	}
+	if s.ActiveWorkspaceID == "" {
+		s.ActiveWorkspaceID = s.WorkspaceID
+	}
+	if s.ClientKind == "" {
+		s.ClientKind = "web"
 	}
 	if s.TokenHash == "" || s.UserID == "" || s.WorkspaceID == "" {
 		return SessionRow{}, errors.New("session needs a token hash, user and workspace")
 	}
 	now := time.Now().UTC()
 	_, err := d.pool.Exec(ctx, `
-		INSERT INTO sessions (id, user_id, workspace_id, token_hash, user_agent, created_at, last_seen_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
-	`, s.ID, s.UserID, s.WorkspaceID, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC())
+		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
+	`, s.ID, s.SID, s.UserID, s.WorkspaceID, s.ActiveWorkspaceID, s.ClientKind, s.TokenHash, s.UserAgent, now, s.ExpiresAt.UTC())
 	if err != nil {
 		return SessionRow{}, fmt.Errorf("create session: %w", err)
 	}
@@ -291,9 +322,13 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (SessionRow, error) {
 	var s SessionRow
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, user_id, workspace_id, token_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
+		SELECT id, COALESCE(NULLIF(sid, ''), id), user_id, workspace_id, COALESCE(active_workspace_id, workspace_id),
+			client_kind, token_hash, user_agent, created_at, last_seen_at, expires_at, revoked_at
 		FROM sessions WHERE token_hash = $1
-	`, tokenHash).Scan(&s.ID, &s.UserID, &s.WorkspaceID, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt)
+	`, tokenHash).Scan(
+		&s.ID, &s.SID, &s.UserID, &s.WorkspaceID, &s.ActiveWorkspaceID,
+		&s.ClientKind, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt,
+	)
 	if err != nil {
 		return SessionRow{}, mapNotFound(err)
 	}
@@ -303,6 +338,18 @@ func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (Sessi
 // TouchSession records activity on a session.
 func (d *DB) TouchSession(ctx context.Context, id string, at time.Time) error {
 	_, err := d.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2 WHERE id = $1`, id, at.UTC())
+	return err
+}
+
+// ExtendSession slides a session's expiry forward during active use.
+func (d *DB) ExtendSession(ctx context.Context, id string, lastSeen, expiresAt time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3 WHERE id = $1 AND revoked_at IS NULL`, id, lastSeen.UTC(), expiresAt.UTC())
+	return err
+}
+
+// UpdateSessionActiveWorkspace switches the session's active workspace.
+func (d *DB) UpdateSessionActiveWorkspace(ctx context.Context, id, workspaceID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET active_workspace_id = $2, workspace_id = $2 WHERE id = $1`, id, workspaceID)
 	return err
 }
 
@@ -343,8 +390,8 @@ func (d *DB) UpsertGitHubInstallation(ctx context.Context, in GitHubInstallation
 		INSERT INTO github_installations (installation_id, workspace_id, account_login, account_id, account_type,
 			repository_selection, repositories, installed_by_user_id, suspended_at, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
-		ON CONFLICT (installation_id) DO UPDATE SET
-			workspace_id = EXCLUDED.workspace_id, account_login = EXCLUDED.account_login,
+		ON CONFLICT (workspace_id, installation_id) DO UPDATE SET
+			account_login = EXCLUDED.account_login,
 			account_id = EXCLUDED.account_id, account_type = EXCLUDED.account_type,
 			repository_selection = EXCLUDED.repository_selection, repositories = EXCLUDED.repositories,
 			installed_by_user_id = COALESCE(NULLIF(EXCLUDED.installed_by_user_id, ''), github_installations.installed_by_user_id),

@@ -15,6 +15,8 @@ import {
   GITHUB_APP_GROUP_COMMAND,
   GITHUB_COMMANDS,
   GITHUB_GROUP_COMMAND,
+  LOGIN_HELP_COMMAND,
+  LOGOUT_HELP_COMMAND,
 } from './help-data/github';
 import {
   DEVICES_GROUP_COMMAND,
@@ -332,6 +334,8 @@ const GROUP_LOOKUP: Record<string, HelpCommand> = {
   grant: GRANTS_GROUP_COMMAND,
   'github-app': GITHUB_APP_GROUP_COMMAND,
   auth: AUTH_GROUP_COMMAND,
+  login: LOGIN_HELP_COMMAND,
+  logout: LOGOUT_HELP_COMMAND,
   github: GITHUB_GROUP_COMMAND,
   admin: ADMIN_GROUP_COMMAND,
   connectors: CONNECTORS_GROUP_COMMAND,

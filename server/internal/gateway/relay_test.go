@@ -24,6 +24,7 @@ func TestGatewayRelayOfflineReturns503(t *testing.T) {
 	relay := gateway.NewRelay(gateway.Config{
 		NodeHub:      hub,
 		RelayBaseURL: "http://127.0.0.1:8618/gateway",
+		LocalMode:    true,
 	})
 
 	st := relay.Status(context.Background())
@@ -83,6 +84,7 @@ func TestGatewayRelayEmbeddedSSEAndModels(t *testing.T) {
 	relay := gateway.NewRelay(gateway.Config{
 		NodeHub:      hub,
 		RelayBaseURL: "http://127.0.0.1:8618/gateway",
+		LocalMode:    true,
 	})
 
 	st := relay.Status(context.Background())
@@ -178,6 +180,7 @@ func TestGatewayRelayOverRemoteDaemonAndDisconnect(t *testing.T) {
 	relay := gateway.NewRelay(gateway.Config{
 		NodeHub:      hub,
 		RelayBaseURL: "http://127.0.0.1:8618/gateway",
+		LocalMode:    true,
 	})
 
 	// POST /gateway/v1/chat/completions tunneled via node.http_proxy RPC

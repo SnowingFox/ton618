@@ -2,15 +2,18 @@ import * as React from "react";
 import {
   useBootstrap,
   useComposerStore,
+  usePlatform,
   useShellStore,
   useThemeStore,
   useUpdatePreferences,
   type EffortLevel,
   type HarnessId,
   type ModelGroupingMode,
+  type PlatformDesktopConnection,
 } from "@ton618/core";
 import {
   Button,
+  Input,
   Select,
   SelectContent,
   SelectItem,
@@ -25,8 +28,10 @@ import {
 import { getEffortLabel, HARNESS_META, HARNESS_ORDER } from "../common/format";
 
 const EFFORTS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
 
 export function GeneralSettings(): React.JSX.Element {
+  const platform = usePlatform();
   const bootstrapQuery = useBootstrap();
   const updatePrefs = useUpdatePreferences();
 
@@ -190,6 +195,206 @@ export function GeneralSettings(): React.JSX.Element {
           />
         </SettingsCard>
       </SettingsSection>
+
+      {platform.desktopAuth && (
+        <DesktopServerConnectionSection desktopAuth={platform.desktopAuth} />
+      )}
     </div>
+  );
+}
+
+function DesktopServerConnectionSection({
+  desktopAuth,
+}: {
+  desktopAuth: NonNullable<ReturnType<typeof usePlatform>["desktopAuth"]>;
+}): React.JSX.Element {
+  const [conn, setConn] = React.useState<PlatformDesktopConnection | null>(null);
+  const [mode, setMode] = React.useState<"local" | "remote">("local");
+  const [remoteUrl, setRemoteUrl] = React.useState(DEFAULT_REMOTE_URL);
+  const [busy, setBusy] = React.useState(false);
+
+  const refresh = React.useCallback(async () => {
+    try {
+      const next = await desktopAuth.getConnection();
+      setConn(next);
+      setMode(next.mode);
+      if (next.remoteUrl) setRemoteUrl(next.remoteUrl);
+    } catch {
+      // ignore if IPC unavailable
+    }
+  }, [desktopAuth]);
+
+  React.useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const applyConnection = async (nextMode: "local" | "remote", urlOverride?: string) => {
+    setBusy(true);
+    try {
+      await desktopAuth.setConnection({
+        mode: nextMode,
+        remoteUrl: (urlOverride ?? remoteUrl).trim() || DEFAULT_REMOTE_URL,
+      });
+      toast.success(
+        nextMode === "remote"
+          ? "Switched to remote server — reloading…"
+          : "Switched to local server — reloading…",
+      );
+      window.location.reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update connection");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsSection
+      title="Desktop Server & Magpie Relay"
+      description="Connect TON 618 Desktop to your remote workspace to relay your local Magpie gateway and subscriptions strictly for your account."
+    >
+      <SettingsCard>
+        <SettingsRow
+          title="Connection mode"
+          description={
+            mode === "remote"
+              ? "Signed in to a remote TON 618 server with personal Desktop relay."
+              : "Running standalone against the local server on this computer."
+          }
+          control={
+            <div className="inline-flex rounded-md bg-secondary p-0.5">
+              {(["local", "remote"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setMode(m)}
+                  className={
+                    mode === m
+                      ? "h-6 cursor-pointer rounded-[4px] bg-card px-2.5 text-caption font-medium text-foreground shadow-plate"
+                      : "h-6 cursor-pointer rounded-[4px] px-2.5 text-caption font-medium text-muted-foreground-1 hover:text-foreground"
+                  }
+                >
+                  {m === "local" ? "Local" : "Remote"}
+                </button>
+              ))}
+            </div>
+          }
+        />
+
+        {mode === "remote" && (
+          <SettingsRow
+            title="Server URL"
+            description="Remote TON 618 control plane (e.g. https://ton618.ai-skills.sh or http://127.0.0.1:8618)."
+            control={
+              <div className="flex items-center gap-1.5">
+                <Input
+                  value={remoteUrl}
+                  onChange={(e) => setRemoteUrl(e.target.value)}
+                  placeholder={DEFAULT_REMOTE_URL}
+                  className="h-7 w-56 text-caption"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() => void applyConnection("remote", remoteUrl)}
+                >
+                  Connect
+                </Button>
+              </div>
+            }
+          />
+        )}
+
+        {mode === "local" && conn?.mode === "remote" && (
+          <SettingsRow
+            title="Switch back to local"
+            description="Disconnect from the remote server and return to your local server."
+            control={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={busy}
+                onClick={() => void applyConnection("local")}
+              >
+                Use local server
+              </Button>
+            }
+          />
+        )}
+
+        {conn?.mode === "remote" && (
+          <SettingsRow
+            title="Desktop Magpie relay"
+            description={
+              conn.signedIn
+                ? conn.relayOnline
+                  ? `Connected as ${conn.nodeId ?? "desktop"} — your local Magpie streams privately to your cloud machines.`
+                  : "Signed in; enroll or reconnect to relay your local Magpie."
+                : "Sign in in your browser to link this Desktop app via ton618://."
+            }
+            control={
+              <div className="flex items-center gap-1.5">
+                {conn.signedIn ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          const res = await desktopAuth.enrollRelay();
+                          if (res.ok) {
+                            toast.success("Desktop Magpie relay connected");
+                            await refresh();
+                          } else {
+                            toast.error(res.error || "Relay enrollment failed");
+                          }
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {conn.relayOnline ? "Reconnect relay" : "Connect relay"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await desktopAuth.signOut();
+                          await refresh();
+                          toast.success("Signed out of Desktop");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Sign out
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => void desktopAuth.startBrowserSignIn()}
+                  >
+                    Sign in via browser
+                  </Button>
+                )}
+              </div>
+            }
+          />
+        )}
+      </SettingsCard>
+    </SettingsSection>
   );
 }

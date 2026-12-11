@@ -407,7 +407,12 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   out_of_credits: {
     title: "Out of machine credits",
     body: "This workspace has used its included machine minutes and has no balance left. Top up or change plan, then send a message to run the turn again.",
-    link: { label: "Open billing", to: "/admin/billing" },
+    link: { label: "Open billing", to: "/settings/billing" },
+  },
+  model_out_of_credits: {
+    title: "Out of model credits",
+    body: "This workspace has used its included model credits and has no balance left. Add credits, choose a plan, or switch to your own API key or Desktop Magpie.",
+    link: { label: "Open billing", to: "/settings/billing" },
   },
   machine_capacity: {
     title: "Cloud machine couldn't start",

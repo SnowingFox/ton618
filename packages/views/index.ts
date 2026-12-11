@@ -38,6 +38,18 @@ export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
 export { AuthGate, isUnauthorized } from "./settings/auth-gate";
 export { SignInPage } from "./settings/signin-page";
+export { CliAuthPage } from "./settings/cli-auth-page";
+export { OnboardingPage } from "./onboarding/onboarding-page";
+export { InvitationsPage } from "./onboarding/invitations-page";
+export { BillingSettings } from "./settings/billing-settings";
+export { WorkspaceSettings } from "./settings/workspace-settings";
+export {
+  FundingSheet,
+  LowCreditsBanner,
+  LowCreditsPill,
+  useFundingGate,
+  type FundingNeed,
+} from "./billing/funding-sheet";
 export { AdminLayout } from "./admin/admin-layout";
 export { UpdatesSettings } from "./settings/updates-settings";
 export { UpdateNotification } from "./updates/update-notification";

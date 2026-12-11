@@ -1,10 +1,25 @@
 import * as React from "react";
+import { ArrowRight, Cloud } from "lucide-react";
 import type {
+  BillingAccount,
+  BillingUsageBucket,
   UsageBreakdownRow,
   UsageDailyPoint,
   UsageTotals,
 } from "@ton618/core";
-import { HarnessLogo, ProviderLogo, Skeleton, cn } from "@ton618/ui";
+import {
+  HarnessLogo,
+  ProviderLogo,
+  Skeleton,
+  cn,
+  formatDuration,
+} from "@ton618/ui";
+import {
+  formatCount,
+  formatDate,
+  formatMicros,
+} from "../../admin/admin-format";
+import { AppLink } from "../../navigation";
 import {
   buildHeatmapWeeks,
   cacheHitRate,
@@ -17,6 +32,12 @@ import {
   type MixSegment,
   type UsageRangeState,
 } from "./usage-model";
+
+function formatAwakeSeconds(seconds: number | undefined | null): string {
+  const s = Math.max(0, Math.round(seconds ?? 0));
+  if (s === 0) return "0s";
+  return formatDuration(s * 1000);
+}
 
 // ---------------------------------------------------------------------------
 // Frame
@@ -60,16 +81,34 @@ export function UsageCard({
 export const UsageStatGrid = React.memo(function UsageStatGrid({
   totals,
   loading,
+  machineTotals,
+  machineLoading = false,
 }: {
   totals: UsageTotals | undefined;
   loading: boolean;
+  machineTotals?: BillingUsageBucket;
+  machineLoading?: boolean;
 }): React.JSX.Element {
   const hit = totals ? cacheHitRate(totals) : 0;
-  const stats: { label: string; value: string; sub?: string }[] = [
+  const awakeSecs = machineTotals?.awakeSeconds ?? 0;
+  const overageMicros = machineTotals?.machineMicros ?? 0;
+  const machineSub = machineTotals
+    ? `${formatAwakeSeconds(awakeSecs)} awake${
+        overageMicros > 0 ? ` · ${formatMicros(overageMicros)} overage` : ""
+      }`
+    : undefined;
+
+  const stats: {
+    label: string;
+    value: string;
+    sub?: string;
+    tileLoading: boolean;
+  }[] = [
     {
       label: "Tokens",
       value: formatTokenCount(totals?.totalTokens),
       sub: totals ? `${formatTokenCount(totals.outputTokens)} output` : undefined,
+      tileLoading: loading,
     },
     {
       label: "Cost",
@@ -78,35 +117,172 @@ export const UsageStatGrid = React.memo(function UsageStatGrid({
         totals && totals.turnCount > 0
           ? `${formatUsd(totals.totalCostUsd / totals.turnCount)} / turn`
           : undefined,
+      tileLoading: loading,
     },
-    { label: "Turns", value: String(totals?.turnCount ?? 0) },
-    { label: "Sessions", value: String(totals?.threadCount ?? 0) },
+    {
+      label: "Turns",
+      value: String(totals?.turnCount ?? 0),
+      tileLoading: loading,
+    },
+    {
+      label: "Sessions",
+      value: String(totals?.threadCount ?? 0),
+      tileLoading: loading,
+    },
     {
       label: "Cache hit",
       value: `${Math.round(hit * 100)}%`,
       sub: totals ? `${formatTokenCount(totals.cacheReadTokens)} cached` : undefined,
+      tileLoading: loading,
+    },
+    {
+      label: "Cloud machine time",
+      value: `${formatCount(machineTotals?.machineMinutes ?? 0)} m-min`,
+      sub: machineSub,
+      tileLoading: machineLoading,
     },
   ];
   return (
-    <div className="grid grid-cols-1 divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card @2xs:grid-cols-2 @2xl:grid-cols-5 @2xl:divide-x-[0.5px] @2xl:divide-y-0 @2xs:[&>*:last-child]:col-span-2 @2xl:[&>*:last-child]:col-span-1">
+    <div className="grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-6">
       {stats.map((stat) => (
-        <div key={stat.label} className="flex min-w-0 flex-col gap-1 px-4 py-3">
+        <div key={stat.label} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
           <span className="text-micro text-muted-foreground-2">{stat.label}</span>
-          {loading ? (
-            <Skeleton className="h-6 w-16" />
+          {stat.tileLoading ? (
+            <Skeleton className="h-6 w-20" />
           ) : (
-            <span className="text-title font-semibold tracking-[-0.02em] text-foreground tabular-nums">
+            <span className="truncate text-title font-semibold tracking-[-0.02em] text-foreground tabular-nums">
               {stat.value}
             </span>
           )}
           <span className="h-4 truncate text-micro text-muted-foreground-3 tabular-nums">
-            {loading ? "" : (stat.sub ?? "")}
+            {stat.tileLoading ? "" : (stat.sub ?? "")}
           </span>
         </div>
       ))}
     </div>
   );
 });
+
+// ---------------------------------------------------------------------------
+// Cloud machine allowance (current billing period)
+// ---------------------------------------------------------------------------
+
+export const CloudMachineAllowanceCard = React.memo(
+  function CloudMachineAllowanceCard({
+    account,
+    loading,
+  }: {
+    account: BillingAccount | undefined;
+    loading: boolean;
+  }): React.JSX.Element {
+    const included = account?.machineMinutesIncluded ?? 0;
+    const used = account?.machineMinutesUsed ?? 0;
+    const share = included > 0 ? Math.min(1, Math.max(0, used / included)) : 0;
+    const remaining = Math.max(0, included - used);
+    const memoryCapGb =
+      account?.plan.memoryCapGb && account.plan.memoryCapGb > 0
+        ? account.plan.memoryCapGb
+        : account && account.balanceMicros > 0
+          ? 128
+          : 0;
+    const awakeMemoryGb = account?.awakeMemoryGb ?? 0;
+    const memoryShare =
+      memoryCapGb > 0 ? Math.min(1, Math.max(0, awakeMemoryGb / memoryCapGb)) : 0;
+
+    const barTone =
+      share >= 0.9
+        ? "bg-destructive"
+        : share >= 0.75
+          ? "bg-warning"
+          : "bg-foreground/75";
+
+    return (
+      <UsageCard
+        title="Cloud machine allowance"
+        aside={
+          <AppLink
+            to="/settings/billing"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
+          >
+            <span>Billing</span>
+            <ArrowRight className="size-3 shrink-0" />
+          </AppLink>
+        }
+      >
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-baseline gap-1.5 tabular-nums">
+            {loading ? (
+              <Skeleton className="h-6 w-28" />
+            ) : (
+              <span className="text-title font-semibold tracking-[-0.02em] text-foreground">
+                {formatCount(used)}
+              </span>
+            )}
+            <span className="truncate text-caption text-muted-foreground-2">
+              {loading
+                ? ""
+                : included > 0
+                  ? `of ${formatCount(included)} m-min used`
+                  : "m-min · pay-as-you-go balance"}
+            </span>
+            {!loading && included > 0 && (
+              <span
+                className={cn(
+                  "ml-auto shrink-0 text-caption tabular-nums",
+                  share >= 0.9 ? "text-destructive" : "text-muted-foreground-1",
+                )}
+              >
+                {Math.round(share * 100)}%
+              </span>
+            )}
+          </div>
+
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+            <div
+              className={cn(
+                "h-full rounded-full transition-[width] duration-700 ease-out",
+                loading ? "bg-transparent" : barTone,
+              )}
+              style={{ width: `${included > 0 ? Math.min(100, share * 100) : 0}%` }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground-2 tabular-nums">
+            {loading ? (
+              <Skeleton className="h-3.5 w-44" />
+            ) : (
+              <>
+                <span>
+                  {included > 0
+                    ? `${formatCount(remaining)} m-min left · resets ${formatDate(account?.periodEnd)}`
+                    : account
+                      ? `${account.plan.name} plan · balance ${formatMicros(account.balanceMicros)}`
+                      : "Billing data unavailable"}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1 w-10 overflow-hidden rounded-full bg-secondary">
+                    <span
+                      className={cn(
+                        "block h-full rounded-full",
+                        memoryShare >= 0.9
+                          ? "bg-destructive"
+                          : "bg-foreground/65",
+                      )}
+                      style={{ width: `${memoryShare * 100}%` }}
+                    />
+                  </span>
+                  <span>
+                    {formatCount(awakeMemoryGb)} / {formatCount(memoryCapGb)} GB awake
+                  </span>
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+      </UsageCard>
+    );
+  },
+);
 
 // ---------------------------------------------------------------------------
 // Token mix
@@ -180,17 +356,58 @@ const HEAT_SHADE: Record<HeatCell["intensity"], string> = {
 /** At or below this many days the bars get a fixed width and their own date labels. */
 const SHORT_SERIES_DAYS = 14;
 
+type DailyActivityMode = "tokens" | "machines";
+
 export const DailyActivityCard = React.memo(function DailyActivityCard({
   daily,
+  machineDaily = [],
   rangeState,
   rangeLabel,
 }: {
   daily: readonly UsageDailyPoint[];
+  machineDaily?: readonly BillingUsageBucket[];
   rangeState: UsageRangeState;
   rangeLabel: string;
 }): React.JSX.Element {
+  const [mode, setMode] = React.useState<DailyActivityMode>("tokens");
   const [hovered, setHovered] = React.useState<string | null>(null);
-  const sorted = React.useMemo(() => fillDailySeries(daily, rangeState), [daily, rangeState]);
+
+  const machineByDay = React.useMemo(() => {
+    const map = new Map<string, BillingUsageBucket>();
+    for (const b of machineDaily) {
+      map.set(b.key, b);
+    }
+    return map;
+  }, [machineDaily]);
+
+  const machineSeriesInput = React.useMemo<UsageDailyPoint[]>(() => {
+    const maxMin = machineDaily.reduce(
+      (m, b) => Math.max(m, b.machineMinutes),
+      0,
+    );
+    return machineDaily.map((b) => ({
+      day: b.key,
+      totalTokens: b.machineMinutes,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheTokens: 0,
+      costUsd: b.machineMicros / 1_000_000,
+      turns: b.awakeSeconds ?? 0,
+      intensity:
+        b.machineMinutes <= 0 || maxMin <= 0
+          ? 0
+          : Math.min(4, Math.max(1, Math.ceil((b.machineMinutes / maxMin) * 4))),
+    }));
+  }, [machineDaily]);
+
+  const sorted = React.useMemo(
+    () =>
+      fillDailySeries(
+        mode === "machines" ? machineSeriesInput : daily,
+        rangeState,
+      ),
+    [daily, machineSeriesInput, mode, rangeState],
+  );
   const weeks = React.useMemo(() => buildHeatmapWeeks(sorted), [sorted]);
   const heatRef = React.useRef<HTMLDivElement>(null);
   // Narrow screens scroll the heatmap; start at the most recent week.
@@ -203,7 +420,11 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
     [sorted],
   );
   const best = React.useMemo(
-    () => sorted.reduce<UsageDailyPoint | null>((b, p) => (!b || p.totalTokens > b.totalTokens ? p : b), null),
+    () =>
+      sorted.reduce<UsageDailyPoint | null>(
+        (b, p) => (!b || p.totalTokens > b.totalTokens ? p : b),
+        null,
+      ),
     [sorted],
   );
   const activeDays = sorted.filter((p) => p.totalTokens > 0).length;
@@ -211,17 +432,76 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
   const short = bars.length <= SHORT_SERIES_DAYS;
   const focus = hovered ? sorted.find((p) => p.day === hovered) : null;
 
-  const readout = focus
-    ? `${formatDay(focus.day)} · ${formatTokenCount(focus.totalTokens)} tokens · ${formatUsd(focus.costUsd)} · ${focus.turns} turns`
-    : best && best.totalTokens > 0
-      ? `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)}`
-      : rangeLabel;
+  const readout = React.useMemo(() => {
+    if (mode === "machines") {
+      if (focus) {
+        const bucket = machineByDay.get(focus.day);
+        const mins = bucket?.machineMinutes ?? focus.totalTokens;
+        const awake = formatAwakeSeconds(bucket?.awakeSeconds ?? focus.turns);
+        const micros = bucket?.machineMicros ?? 0;
+        return `${formatDay(focus.day)} · ${formatCount(mins)} m-min · ${awake} awake${
+          micros > 0 ? ` · ${formatMicros(micros)}` : ""
+        }`;
+      }
+      if (best && best.totalTokens > 0) {
+        return `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)} (${formatCount(best.totalTokens)} m-min)`;
+      }
+      return rangeLabel;
+    }
+    if (focus) {
+      return `${formatDay(focus.day)} · ${formatTokenCount(focus.totalTokens)} tokens · ${formatUsd(focus.costUsd)} · ${focus.turns} turns`;
+    }
+    if (best && best.totalTokens > 0) {
+      return `${activeDays} active ${activeDays === 1 ? "day" : "days"} · best ${formatDay(best.day)}`;
+    }
+    return rangeLabel;
+  }, [activeDays, best, focus, machineByDay, mode, rangeLabel]);
 
   return (
-    <UsageCard title="Daily activity" aside={readout}>
+    <UsageCard
+      title={
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span>Daily activity</span>
+          <div
+            role="tablist"
+            aria-label="Daily activity metric"
+            className="inline-flex items-center gap-0.5 rounded-md bg-secondary p-0.5"
+          >
+            {(
+              [
+                { id: "tokens", label: "Tokens" },
+                { id: "machines", label: "Cloud machines" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab.id}
+                onClick={() => {
+                  setMode(tab.id);
+                  setHovered(null);
+                }}
+                className={cn(
+                  "h-6 cursor-pointer rounded-[5px] px-2 text-micro font-medium transition-colors",
+                  mode === tab.id
+                    ? "bg-card text-foreground shadow-plate"
+                    : "text-muted-foreground-1 hover:text-foreground",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      }
+      aside={readout}
+    >
       {activeDays === 0 ? (
         <div className="py-8 text-center text-caption text-muted-foreground-2">
-          No activity in this range.
+          {mode === "machines"
+            ? "No cloud machine activity in this range."
+            : "No activity in this range."}
         </div>
       ) : (
         <div className="flex min-w-0 flex-col gap-4 @2xl:flex-row @2xl:items-end">
@@ -229,7 +509,11 @@ export const DailyActivityCard = React.memo(function DailyActivityCard({
             <div
               ref={heatRef}
               className="no-scrollbar flex gap-[3px] overflow-x-auto overscroll-x-contain"
-              aria-label="Daily token heatmap"
+              aria-label={
+                mode === "machines"
+                  ? "Daily cloud machine heatmap"
+                  : "Daily token heatmap"
+              }
               onMouseLeave={() => setHovered(null)}
             >
               {weeks.slice(-26).map((week, wi) => (
@@ -371,6 +655,111 @@ export const BreakdownCard = React.memo(function BreakdownCard({
                 <span className="text-micro text-muted-foreground-3 tabular-nums">
                   {Math.round(share * 100)}% · {row.turns} turns · {row.sessions}{" "}
                   {row.sessions === 1 ? "session" : "sessions"}
+                </span>
+              </div>
+            );
+          })}
+          {rows.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              className="w-fit cursor-pointer text-caption text-muted-foreground-2 hover:text-foreground"
+            >
+              {showAll ? "Show less" : `Show ${rows.length - 6} more`}
+            </button>
+          )}
+        </div>
+      )}
+    </UsageCard>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Breakdown by cloud machine
+// ---------------------------------------------------------------------------
+
+export const MachineBreakdownCard = React.memo(function MachineBreakdownCard({
+  buckets,
+  loading = false,
+}: {
+  buckets: readonly BillingUsageBucket[];
+  loading?: boolean;
+}): React.JSX.Element {
+  const [showAll, setShowAll] = React.useState(false);
+
+  const rows = React.useMemo(
+    () =>
+      buckets
+        .filter(
+          (b) =>
+            Boolean(b.key) &&
+            (b.machineMinutes > 0 ||
+              b.machineMicros > 0 ||
+              (b.awakeSeconds ?? 0) > 0),
+        )
+        .slice()
+        .sort(
+          (a, b) =>
+            b.machineMinutes - a.machineMinutes ||
+            b.machineMicros - a.machineMicros ||
+            a.key.localeCompare(b.key),
+        ),
+    [buckets],
+  );
+
+  const totalMinutes = rows.reduce((sum, r) => sum + r.machineMinutes, 0);
+  const visible = showAll ? rows : rows.slice(0, 6);
+
+  return (
+    <UsageCard
+      title="By cloud machine"
+      aside={rows.length > 0 ? `${rows.length}` : undefined}
+    >
+      {loading ? (
+        <div className="flex flex-col gap-3">
+          {Array.from({ length: 3 }, (_, i) => (
+            <div key={i} className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-3.5 w-32" />
+                <Skeleton className="h-3.5 w-20" />
+              </div>
+              <Skeleton className="h-1 w-full rounded-full" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="py-6 text-center text-caption text-muted-foreground-2">
+          No cloud machine usage in this range.
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {visible.map((row) => {
+            const share =
+              totalMinutes > 0 ? row.machineMinutes / totalMinutes : 0;
+            const name = row.label || row.key;
+            return (
+              <div key={row.key} className="flex flex-col gap-1.5">
+                <div className="flex min-w-0 items-center gap-2 text-caption">
+                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <span className="min-w-0 truncate text-foreground" title={row.key}>
+                    {name}
+                  </span>
+                  <span className="ml-auto shrink-0 text-muted-foreground-2 tabular-nums">
+                    {formatCount(row.machineMinutes)} m-min
+                  </span>
+                  <span className="w-16 shrink-0 text-right text-foreground tabular-nums">
+                    {formatMicros(row.machineMicros)}
+                  </span>
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-foreground/70 transition-[width] duration-500 ease-out"
+                    style={{ width: `${Math.max(1, share * 100)}%` }}
+                  />
+                </div>
+                <span className="text-micro text-muted-foreground-3 tabular-nums">
+                  {Math.round(share * 100)}% · {formatAwakeSeconds(row.awakeSeconds)} awake
                 </span>
               </div>
             );
