@@ -7,6 +7,7 @@ import {
   Laptop,
   Plus,
   Server,
+  Shuffle,
   X,
 } from "lucide-react";
 import {
@@ -60,11 +61,10 @@ import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import {
   CAPTAIN_BACKGROUNDS,
-  CAPTAIN_EMOJIS,
-  CAPTAIN_PRESET_GLYPHS,
   CaptainAvatar,
   defaultCaptainAvatar,
 } from "./captain-avatar";
+import { PIXEL_FACES } from "./pixel-faces";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
@@ -93,8 +93,14 @@ const STARTER_CREW_RULES = `# Crew Rules
 `;
 
 /* -------------------------------------------------------------------------- */
-/* Avatar editor popover (Presets | Emojis + background swatches)             */
+/* Avatar editor popover (pixel faces + background swatches + shuffle)        */
 /* -------------------------------------------------------------------------- */
+
+function pickOther<T>(items: readonly T[], current: (item: T) => boolean): T {
+  const pool = items.filter((item) => !current(item));
+  const from = pool.length > 0 ? pool : items;
+  return from[Math.floor(Math.random() * from.length)]!;
+}
 
 function AvatarEditor({
   avatar,
@@ -105,9 +111,17 @@ function AvatarEditor({
   name: string;
   onChange: (next: CaptainAvatarValue) => void;
 }): React.JSX.Element {
-  const [tab, setTab] = React.useState<"preset" | "emoji">(
-    avatar.kind === "emoji" ? "emoji" : "preset",
-  );
+  // A legacy preset/emoji avatar stays the preview until a face is picked.
+  const background = avatar.background || CAPTAIN_BACKGROUNDS[0]!.value;
+
+  const shuffle = () => {
+    const face = pickOther(
+      PIXEL_FACES,
+      (f) => avatar.kind === "pixel" && avatar.value === f.id,
+    );
+    const bg = pickOther(CAPTAIN_BACKGROUNDS, (b) => b.value === avatar.background);
+    onChange({ kind: "pixel", value: face.id, background: bg.value });
+  };
 
   return (
     <Popover>
@@ -126,91 +140,65 @@ function AvatarEditor({
         </span>
       </PopoverTrigger>
       <PopoverContent align="center" className="w-80 gap-2 p-2">
-        <div className="flex items-center gap-1 rounded-md bg-secondary p-0.5">
-          {(
-            [
-              { id: "preset", label: "Presets" },
-              { id: "emoji", label: "Emojis" },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={cn(
-                "h-6 flex-1 cursor-pointer rounded-[5px] text-caption font-medium transition-colors",
-                tab === t.id
-                  ? "bg-popover text-foreground shadow-plate"
-                  : "text-muted-foreground-1 hover:text-foreground",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="flex h-6 items-center justify-between gap-2 pl-1">
+          <span className="text-micro text-muted-foreground-2">Face</span>
+          <Button type="button" variant="ghost" size="xs" onClick={shuffle}>
+            <Shuffle aria-hidden="true" />
+            Shuffle
+          </Button>
+        </div>
+        <div role="radiogroup" aria-label="Face" className="grid grid-cols-8 gap-1">
+          {PIXEL_FACES.map((face) => {
+            const selected = avatar.kind === "pixel" && avatar.value === face.id;
+            return (
+              <button
+                key={face.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                title={face.label}
+                onClick={() =>
+                  onChange({ kind: "pixel", value: face.id, background })
+                }
+                className={cn(
+                  "grid aspect-square cursor-pointer place-items-center rounded-md transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40",
+                  selected && "bg-secondary-hover ring-1 ring-ring/45",
+                )}
+              >
+                <CaptainAvatar
+                  avatar={{ kind: "pixel", value: face.id, background }}
+                  name={face.label}
+                  size={28}
+                />
+              </button>
+            );
+          })}
         </div>
 
-        {tab === "preset" ? (
-          <div className="grid grid-cols-8 gap-1">
-            {CAPTAIN_PRESET_GLYPHS.map((g) => {
-              const Icon = g.icon;
-              const selected = avatar.kind !== "emoji" && avatar.value === g.id;
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  title={g.label}
-                  onClick={() =>
-                    onChange({ ...avatar, kind: "preset", value: g.id })
-                  }
-                  className={cn(
-                    "grid aspect-square cursor-pointer place-items-center rounded-md text-foreground/80 transition-colors hover:bg-secondary",
-                    selected && "bg-secondary-hover text-foreground ring-1 ring-border-3",
-                  )}
-                >
-                  <Icon className="size-4" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="grid max-h-44 grid-cols-8 gap-1 overflow-y-auto">
-            {CAPTAIN_EMOJIS.map((e) => {
-              const selected = avatar.kind === "emoji" && avatar.value === e;
-              return (
-                <button
-                  key={e}
-                  type="button"
-                  onClick={() => onChange({ ...avatar, kind: "emoji", value: e })}
-                  className={cn(
-                    "grid aspect-square cursor-pointer place-items-center rounded-md text-[17px] transition-colors hover:bg-secondary",
-                    selected && "bg-secondary-hover ring-1 ring-border-3",
-                  )}
-                >
-                  {e}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 border-t border-border-1 pt-2">
-          <span className="text-micro text-muted-foreground-2">Background</span>
-          <div className="flex items-center gap-1">
+        <div className="flex flex-col gap-1.5 border-t border-border-1 pt-2">
+          <span className="pl-1 text-micro text-muted-foreground-2">Background</span>
+          <div role="radiogroup" aria-label="Background" className="grid grid-cols-8 gap-1">
             {CAPTAIN_BACKGROUNDS.map((bg) => {
               const selected = avatar.background === bg.value;
               return (
                 <button
                   key={bg.id}
                   type="button"
+                  role="radio"
+                  aria-checked={selected}
                   title={bg.label}
                   aria-label={bg.label}
                   onClick={() => onChange({ ...avatar, background: bg.value })}
-                  className={cn(
-                    "grid size-4 cursor-pointer place-items-center rounded-[4px] border border-border-2 transition-transform hover:scale-110",
-                    selected && "ring-2 ring-foreground/60 ring-offset-1 ring-offset-popover",
-                  )}
-                  style={{ background: bg.value }}
-                />
+                  className="grid h-6 cursor-pointer place-items-center rounded-md outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <span
+                    className={cn(
+                      "size-4 rounded-[4px] shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.16)] transition-transform",
+                      selected && "ring-2 ring-foreground/60 ring-offset-1 ring-offset-popover",
+                    )}
+                    style={{ background: bg.value }}
+                  />
+                </button>
               );
             })}
           </div>
@@ -627,7 +615,9 @@ function CaptainForm({
     };
   };
 
-  const previewAvatar = avatar ?? defaultCaptainAvatar(name || "captain");
+  // Edit mode seeds the default with the bot id, like every other avatar of this bot.
+  const previewAvatar =
+    avatar ?? defaultCaptainAvatar((isEdit && captainId) || name || "captain");
   const trimmedName = name.trim();
   const pending =
     createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;

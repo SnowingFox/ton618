@@ -120,14 +120,14 @@ type StartTurnInput struct {
 	Attachments         []protocol.TurnAttachment
 	AttachmentsProvided bool
 	Harness             protocol.HarnessID
-	ModelKey       string
-	RouteID        string
-	Effort         protocol.EffortLevel
-	FastMode       *bool
-	PlanMode       *bool
-	PermissionMode string
-	UserID         string
-	PromptPrefix   string
+	ModelKey            string
+	RouteID             string
+	Effort              protocol.EffortLevel
+	FastMode            *bool
+	PlanMode            *bool
+	PermissionMode      string
+	UserID              string
+	PromptPrefix        string
 	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
 	// they do not reset the per-bot consecutive auto-wake cap.
 	AutoWake bool
@@ -1148,6 +1148,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 						line += " — " + desc
 					}
 					isb.WriteString(line)
+				}
+				if workflow := CrewIssueWorkflow(primaryCode); workflow != "" {
+					isb.WriteString("\n\n" + workflow)
 				}
 				crewExtras = append(crewExtras, isb.String())
 			}

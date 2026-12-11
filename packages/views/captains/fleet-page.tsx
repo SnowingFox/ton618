@@ -351,7 +351,7 @@ function FleetThreadRow({
         </span>
         {captain ? (
           <span className="flex items-center gap-1 text-micro text-muted-foreground-2" title={`Crew of ${captain.title}`}>
-            <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} size={14} />
+            <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={14} />
             <span className="max-w-[90px] truncate">{captain.title}</span>
           </span>
         ) : thread.totalCostUsd > 0 ? (
@@ -372,7 +372,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
       className="group/cap flex min-w-0 items-start gap-3 rounded-xl border border-border-1 bg-card px-3 py-3 transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">
-        <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} size={36} />
+        <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={36} />
         {captain.needsYou && (
           <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-card" />
         )}
