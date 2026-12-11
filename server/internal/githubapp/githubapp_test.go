@@ -96,7 +96,7 @@ func TestBuildManifest(t *testing.T) {
 	want := map[string]any{
 		"name": "ton618-a1b2c3", "url": "http://localhost:5178",
 		"redirect_url": "http://localhost:5178/settings/github-app/callback",
-		"setup_url":    "http://localhost:5178/settings/github?installed=1",
+		"setup_url":    "http://localhost:5178/api/integrations/github/callback",
 		"public":       true, "setup_on_update": true, "request_oauth_on_install": false,
 	}
 	for k, v := range want {
