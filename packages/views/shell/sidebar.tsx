@@ -923,7 +923,7 @@ function SidebarAccountFooter({
             <Server className="size-3.5" />
             Machines
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/settings/github")}>
+          <DropdownMenuItem onClick={() => go("/settings/integrations/github")}>
             <GitHubLogo className="size-3.5" />
             {me?.githubLogin ? `GitHub · @${me.githubLogin}` : "Connect GitHub"}
           </DropdownMenuItem>

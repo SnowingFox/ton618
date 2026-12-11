@@ -887,6 +887,9 @@ type GitHubStatus struct {
 	Authenticated bool   `json:"authenticated"`
 	Login         string `json:"login,omitempty"`
 	Username      string `json:"username,omitempty"`
+	// Source is "app" when repositories come from the workspace's GitHub App installations,
+	// empty for the node's gh CLI.
+	Source string `json:"source,omitempty"`
 	Error         string `json:"error,omitempty"`
 }
 
