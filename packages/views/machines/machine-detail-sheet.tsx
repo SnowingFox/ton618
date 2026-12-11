@@ -55,7 +55,9 @@ import {
   checkpointRepoLines,
   currentCheckpoint,
   shortSha,
+  isTimelineEvent,
   timelineEntryMeta,
+  timelineLabel,
   type TimelineKind,
   type TimelineTone,
 } from "./sandbox-model";
@@ -398,8 +400,8 @@ const TIMELINE_TONE: Record<TimelineTone, { icon: string; text: string }> = {
 const TIMELINE_ROW = "relative flex min-h-7 items-start gap-2.5 pb-2.5 last:pb-0";
 
 function TimelineSection({ machineId }: { machineId: string }): React.JSX.Element {
-  const eventsQuery = useMachineEvents(machineId, 50);
-  const events = eventsQuery.data ?? [];
+  const eventsQuery = useMachineEvents(machineId, 100);
+  const events = (eventsQuery.data ?? []).filter(isTimelineEvent).slice(0, 40);
   return (
     <DetailSection title="Lifecycle">
       {eventsQuery.isLoading ? (
@@ -440,7 +442,7 @@ function TimelineSection({ machineId }: { machineId: string }): React.JSX.Elemen
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col pt-0.5">
                   <span className={cn("truncate text-caption", tone.text)} title={event.type}>
-                    {describeMachineEvent(event)}
+                    {timelineLabel(event) ?? describeMachineEvent(event)}
                   </span>
                   {meta.duration && (
                     <span className="text-micro text-muted-foreground-2 tabular-nums">
