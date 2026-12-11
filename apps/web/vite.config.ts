@@ -39,16 +39,45 @@ function isLocalTarget(target: string): boolean {
 
 const injectSecret = isLocalTarget(apiTarget);
 
-/** Adds `Authorization: Bearer ton_ls_…` unless the request already carries a token. */
+/**
+ * Adds `Authorization: Bearer ton_ls_…` unless the request already carries a token.
+ * Also normalizes same-origin LAN dev requests (e.g. phone browsing `http://192.168.1.x:5178`)
+ * to `apiTarget` Origin so `ton618-server`'s strict WebSocket/CSRF origin check allows them
+ * while still rejecting cross-site origins whose host differs from Vite's own Host header.
+ */
 const withLocalSecret: ProxyOptions["configure"] = (proxy) => {
   if (!injectSecret) return;
-  const add = (proxyReq: { getHeader(name: string): unknown; setHeader(name: string, value: string): void }) => {
-    if (proxyReq.getHeader("authorization")) return;
-    const secret = localSecret();
-    if (secret) proxyReq.setHeader("Authorization", `Bearer ${secret}`);
+  const targetOrigin = (() => {
+    try {
+      const u = new URL(apiTarget);
+      return `${u.protocol}//${u.host}`;
+    } catch {
+      return apiTarget;
+    }
+  })();
+  const rewrite = (
+    proxyReq: { getHeader(name: string): unknown; setHeader(name: string, value: string): void },
+    req: { headers?: Record<string, string | string[] | undefined> },
+  ) => {
+    const incomingHost = typeof req.headers?.host === "string" ? req.headers.host.trim().toLowerCase() : "";
+    const incomingOrigin = typeof req.headers?.origin === "string" ? req.headers.origin.trim() : "";
+    if (incomingHost && incomingOrigin) {
+      try {
+        const parsedOrigin = new URL(incomingOrigin);
+        if (parsedOrigin.host.toLowerCase() === incomingHost) {
+          proxyReq.setHeader("Origin", targetOrigin);
+        }
+      } catch {
+        // leave malformed origin untouched so server rejects it
+      }
+    }
+    if (!proxyReq.getHeader("authorization")) {
+      const secret = localSecret();
+      if (secret) proxyReq.setHeader("Authorization", `Bearer ${secret}`);
+    }
   };
-  proxy.on("proxyReq", add);
-  proxy.on("proxyReqWs", add);
+  proxy.on("proxyReq", rewrite);
+  proxy.on("proxyReqWs", rewrite);
 };
 
 export default defineConfig({

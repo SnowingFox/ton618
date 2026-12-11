@@ -567,17 +567,13 @@ export function ShellToolView({
         <CollapsibleStep
           action={isRunning ? "Running" : "Ran"}
           details={
-            isRunning ? (
-              <span className="font-mono text-[12px] text-muted-foreground-2">
-                {shortCommand}
-              </span>
-            ) : (
-              <TokenizedCommand command={shortCommand} subtle />
-            )
+            <span className="font-mono text-[12px] text-muted-foreground-2">
+              {shortCommand}
+            </span>
           }
           loading={isRunning}
           shimmerDetails={isRunning}
-          tone="secondary"
+          tone="tertiary"
           trailing={trailingStatus}
           open={expanded}
           onOpenChange={setExpanded}

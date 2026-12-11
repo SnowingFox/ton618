@@ -494,7 +494,7 @@ func (p *Provider) missing(pool, name, volume string) machines.InstanceStatus {
 	}
 }
 
-const listFormat = `{{.Names}}|{{.State}}|{{.Label "ton618.machine"}}|{{.Mounts}}|{{.Status}}`
+const listFormat = `{{.Names}}|{{.State}}|{{.Label "ton618.machine"}}|{{.Mounts}}|{{.Status}}|{{.Label "ton618.scope"}}`
 
 // List implements machines.Provider: every managed container (in this provider's scope) on
 // every connected pool node. Pool nodes that are offline are skipped; it errors only when
@@ -521,9 +521,13 @@ func (p *Provider) List(ctx context.Context) ([]machines.InstanceStatus, error) 
 			if line == "" {
 				continue
 			}
-			parts := strings.SplitN(line, "|", 5)
-			for len(parts) < 5 {
+			parts := strings.SplitN(line, "|", 6)
+			for len(parts) < 6 {
 				parts = append(parts, "")
+			}
+			// Never let an unscoped provider adopt or orphan-destroy containers owned by a scoped server.
+			if p.scope == "" && strings.TrimSpace(parts[5]) != "" {
+				continue
 			}
 			name := strings.Split(parts[0], ",")[0]
 			volume := ""

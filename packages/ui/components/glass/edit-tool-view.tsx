@@ -176,29 +176,15 @@ export function EditToolView({
           {actionLabel}
         </TextShimmer>
       ) : (
-        <span
-          className={cn(
-            "shrink-0 font-medium transition-colors",
-            isCreated
-              ? "text-diff-add/90 group-hover/step:text-diff-add"
-              : "text-muted-foreground-2 group-hover/step:text-muted-foreground-1"
-          )}
-        >
+        <span className="shrink-0 font-medium text-muted-foreground-2 transition-colors group-hover/step:text-muted-foreground-1">
           {actionLabel}
         </span>
       )}
-      <span className="inline-flex min-w-0 items-center gap-1 truncate">
-        {isCreated ? (
-          <FilePlus2 aria-hidden="true" className={cn("size-3 shrink-0", fileColorClass)} />
-        ) : (
-          <FileCode2 aria-hidden="true" className={cn("size-3 shrink-0", fileColorClass)} />
-        )}
-        <span
-          title={relPath}
-          className="truncate font-mono text-[12.5px] font-medium text-foreground/90"
-        >
-          {fileName}
-        </span>
+      <span
+        title={relPath}
+        className="truncate font-mono text-[12.5px] font-medium text-foreground/90"
+      >
+        {fileName}
       </span>
       {dirHint && (
         <span className="hidden truncate font-mono text-[11.5px] text-muted-foreground-3 sm:inline">
@@ -206,12 +192,12 @@ export function EditToolView({
         </span>
       )}
       {(counts.add > 0 || counts.del > 0) && (
-        <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono text-[11.5px] font-medium tabular-nums">
+        <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono text-[11.5px] tabular-nums">
           {counts.add > 0 && (
-            <NumberRoll value={counts.add} prefix="+" className="text-diff-add" />
+            <NumberRoll value={counts.add} prefix="+" className="text-diff-add/85" />
           )}
           {counts.del > 0 && (
-            <NumberRoll value={counts.del} prefix="−" className="text-diff-del" />
+            <NumberRoll value={counts.del} prefix="−" className="text-diff-del/85" />
           )}
         </span>
       )}
