@@ -125,6 +125,9 @@ import type {
   WhoAmI,
   AuthMe,
   AuthProviders,
+  DevAuthLoginInput,
+  DevAuthLoginResult,
+  DevPersonasResponse,
   DeletedGitHubApp,
   GitHubAppInfo,
   GitHubAppManifestForm,
@@ -153,6 +156,7 @@ import type {
   OpenBrowserTabInput,
 } from "../protocol/browser";
 import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
+import { notifyApiRequestListeners } from "./request-listeners";
 
 export interface HealthResponse {
   ok: boolean;
@@ -748,11 +752,33 @@ export class Ton618ApiClient {
       bodyStr = JSON.stringify(options.body);
     }
 
-    const response = await this.fetchImpl(this.buildUrl(path, options.query), {
+    const startedAt = Date.now();
+    let response: Response;
+    try {
+      response = await this.fetchImpl(this.buildUrl(path, options.query), {
+        method,
+        headers,
+        body: bodyStr,
+        signal: options.signal,
+      });
+    } catch (error) {
+      notifyApiRequestListeners({
+        method,
+        path,
+        status: null,
+        failure: options.signal?.aborted ? "aborted" : "network",
+        startedAt,
+        durationMs: Date.now() - startedAt,
+      });
+      throw error;
+    }
+    notifyApiRequestListeners({
       method,
-      headers,
-      body: bodyStr,
-      signal: options.signal,
+      path,
+      status: response.status,
+      startedAt,
+      durationMs: Date.now() - startedAt,
+      mockSession: response.headers?.get?.("X-Ton618-Mock-Session") === "1",
     });
 
     if (!response.ok) {
@@ -1685,6 +1711,39 @@ export class Ton618ApiClient {
   /** End the browser session. */
   logout(): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  }
+
+  // Developer mock sign-in (TON618_DEV_AUTH servers only; 404 elsewhere)
+  devAuthPersonas(signal?: AbortSignal): Promise<DevPersonasResponse> {
+    return this.request<DevPersonasResponse>("/api/dev/auth/personas", { signal });
+  }
+
+  devAuthLogin(input: DevAuthLoginInput): Promise<DevAuthLoginResult> {
+    return this.request<DevAuthLoginResult>("/api/dev/auth/login", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  devAuthResetOnboarding(): Promise<{ ok: boolean; user: User }> {
+    return this.request<{ ok: boolean; user: User }>("/api/dev/auth/reset-onboarding", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  devAuthLogoutAllMock(): Promise<{ ok: boolean; revoked: number }> {
+    return this.request<{ ok: boolean; revoked: number }>("/api/dev/auth/logout-all-mock", {
+      method: "POST",
+      body: {},
+    });
+  }
+
+  devAuthDeleteMockData(): Promise<{ ok: boolean; users: number; workspaces: number }> {
+    return this.request<{ ok: boolean; users: number; workspaces: number }>(
+      "/api/dev/auth/mock-data",
+      { method: "DELETE" },
+    );
   }
 
   /** Where the browser goes to sign in with GitHub (server route, then github.com). */

@@ -46,6 +46,9 @@ var (
 	ErrInvalidToken = fmt.Errorf("%w: invalid or unknown token", ErrUnauthorized)
 	ErrRevoked      = fmt.Errorf("%w: token revoked", ErrUnauthorized)
 	ErrExpired      = fmt.Errorf("%w: token expired", ErrUnauthorized)
+	// ErrMockDisabled rejects developer mock sign-in sessions and keys on a server without
+	// TON618_DEV_AUTH (a database that once held mock data never signs anyone in with it).
+	ErrMockDisabled = fmt.Errorf("%w: developer mock sign-in is disabled on this server", ErrUnauthorized)
 	// ErrInvalidInput rejects malformed admin requests (bad scope, empty name).
 	ErrInvalidInput = errors.New("invalid input")
 )
@@ -104,6 +107,9 @@ type Service struct {
 	lastTouch map[string]time.Time
 
 	sessions SessionStore // browser/desktop sessions (nil = off)
+
+	// devAuth is config.DevAuthEnabled: mock sessions and mock users' keys resolve only then.
+	devAuth bool
 }
 
 type turnEntry struct {
@@ -126,6 +132,7 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 		now:         opts.Now,
 		turns:       map[string]turnEntry{},
 		lastTouch:   map[string]time.Time{},
+		devAuth:     cfg.DevAuthEnabled(),
 	}
 	if s.authMode == "" {
 		s.authMode = config.DefaultAuthMode
@@ -172,6 +179,9 @@ func (s *Service) LocalMode() bool { return s.authMode == config.DefaultAuthMode
 
 // LocalTrust is the local trust mode (config.LocalTrustSecret or config.LocalTrustLoopback).
 func (s *Service) LocalTrust() string { return s.localTrust }
+
+// DevAuth reports whether developer mock sign-in is enabled (config.DevAuthEnabled at start).
+func (s *Service) DevAuth() bool { return s.devAuth }
 
 // LocalOwner is the principal of a trusted local caller in local mode.
 func (s *Service) LocalOwner() Principal {
@@ -462,6 +472,9 @@ func (s *Service) resolveAPIKey(ctx context.Context, token string) (Principal, e
 	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) {
 		return Principal{}, ErrExpired
 	}
+	if row.UserIsMock && !s.devAuth {
+		return Principal{}, ErrMockDisabled
+	}
 	s.touch("k:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchAPIKey(ctx, row.ID, now) })
 	role := Role(row.UserRole)
 	if row.Kind == "service" || role == "" {
@@ -483,7 +496,7 @@ func (s *Service) resolveAPIKey(ctx context.Context, token string) (Principal, e
 		scopes = append(scopes, Scope(sc))
 	}
 	return Principal{Kind: PrincipalUser, WorkspaceID: row.WorkspaceID, UserID: row.UserID, Role: role,
-		APIKeyID: row.ID, Scopes: scopes, RateLimitRPM: rpm}, nil
+		APIKeyID: row.ID, Scopes: scopes, RateLimitRPM: rpm, IsMock: row.UserIsMock}, nil
 }
 
 func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTokenRow, error) {

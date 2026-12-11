@@ -68,6 +68,9 @@ type Principal struct {
 	RouteID      string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
 	RouteKind    string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
 	RateLimitRPM int           `json:"rateLimitRpm,omitempty"`
+	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
+	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
+	IsMock bool `json:"-"`
 }
 
 // HasScope reports whether p may use scope s.

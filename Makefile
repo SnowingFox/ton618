@@ -1,4 +1,4 @@
-.PHONY: help install db-up db-down server dev-auth reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
+.PHONY: help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
 
 help:
 	@echo "ton618 targets:"
@@ -6,6 +6,8 @@ help:
 	@echo "  make db-up        Start PostgreSQL 17 via Docker Compose"
 	@echo "  make server       Build and run Go ton618-server locally (:8618, supports hot reload)"
 	@echo "  make dev-auth     Run ton618-server in full multi-tenant auth mode (TON618_AUTH_MODE=jwt, dev_log OTP)"
+	@echo "  make dev-mock     Run a separate jwt server with developer mock sign-in personas (:8628, DB ton618_dev)"
+	@echo "  make dev-mock-web Run Vite against dev-mock (:5179, sign-in required, no local secret)"
 	@echo "  make reload       Atomically rebuild ton618-server and hot-reload without interrupting turns"
 	@echo "  make daemon       Run Go ton618-daemon edge node connecting to ws://127.0.0.1:8618/ws/nodes"
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
@@ -33,6 +35,27 @@ server: build-server
 
 dev-auth: build-server
 	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
+
+# Developer mock sign-in (docs/auth-and-product-setup.md "Developer mock sign-in"): a separate
+# jwt server with /api/dev/auth/* personas on its own port and its own throwaway database
+# (created on first run), so mock users never land in the live `ton618` database. The live
+# :8618 server and `make dev-web` are untouched. Pair with `make dev-mock-web`.
+DEV_MOCK_ADDR ?= 127.0.0.1:8628
+DEV_MOCK_DATABASE_URL ?= postgres://ton618:ton618@127.0.0.1:5438/ton618_dev?sslmode=disable
+DEV_MOCK_WEB_PORT ?= 5179
+
+dev-mock: build-server
+	cd server && TON618_AUTH_MODE=jwt TON618_DEV_AUTH=1 \
+		TON618_ADDR="$(DEV_MOCK_ADDR)" \
+		DATABASE_URL="$${DATABASE_URL:-$(DEV_MOCK_DATABASE_URL)}" \
+		TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} \
+		TON618_EMBEDDED_LOCAL_NODE=$${TON618_EMBEDDED_LOCAL_NODE:-false} \
+		TON618_ALLOWED_ORIGINS="http://localhost:$(DEV_MOCK_WEB_PORT),http://127.0.0.1:$(DEV_MOCK_WEB_PORT)" \
+		./bin/ton618-server
+
+# Vite against the dev-mock server: no local-owner secret injection (the browser must sign in).
+dev-mock-web:
+	cd apps/web && TON618_DEV_MOCK=1 TON618_API_TARGET="$${TON618_API_TARGET:-http://$(DEV_MOCK_ADDR)}" bunx vite --port $(DEV_MOCK_WEB_PORT)
 
 reload: build-server
 	@ADDR="$${TON618_ADDR:-127.0.0.1:8618}"; \

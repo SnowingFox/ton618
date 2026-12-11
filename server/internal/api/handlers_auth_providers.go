@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -103,6 +104,10 @@ func (s *Server) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	if config.IsMockEmail(in.Email) {
+		writeError(w, http.StatusBadRequest, "invalid_email", errMockEmailReserved.Error())
+		return
+	}
 	cooldown, err := s.otpSvc.SendCode(r.Context(), in.Email, "signin")
 	switch {
 	case errors.Is(err, auth.ErrInvalidEmail):
@@ -146,6 +151,10 @@ func (s *Server) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if config.IsMockEmail(in.Email) {
+		writeError(w, http.StatusBadRequest, "invalid_email", errMockEmailReserved.Error())
 		return
 	}
 	email, err := s.otpSvc.VerifyCode(r.Context(), in.Email, "signin", in.Code)
@@ -343,10 +352,17 @@ func (s *Server) findOrProvisionUserByIdentity(
 	githubLogin string,
 ) (protocol.User, string, error) {
 	email := strings.ToLower(strings.TrimSpace(rawEmail))
+	// Real provider flows never sign into, create or link a developer mock user.
+	if config.IsMockEmail(email) || strings.HasPrefix(provider, "mock_") {
+		return protocol.User{}, "", errMockEmailReserved
+	}
 
 	// 1. Lookup by exact external identity (provider + providerUserID).
 	if ident, err := s.db.GetUserIdentity(ctx, provider, providerUserID); err == nil {
 		u, err := s.db.GetUser(ctx, ident.UserID)
+		if err == nil && config.IsMockEmail(u.Email) {
+			return protocol.User{}, "", errMockEmailReserved
+		}
 		if err == nil {
 			_, _ = s.db.UpsertUserIdentity(ctx, db.UserIdentityRow{
 				UserID: u.ID, Provider: provider, ProviderUserID: providerUserID, Email: email,

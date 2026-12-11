@@ -6,6 +6,7 @@ import {
   AppErrorBoundary,
   AppearanceSync,
   CommandPalette,
+  DevTool,
   RouteErrorBoundary,
   SectionErrorBoundary,
   SilentErrorBoundary,
@@ -41,6 +42,10 @@ export function App(): React.JSX.Element {
               </SectionErrorBoundary>
             </AuthGate>
           </AppErrorBoundary>
+          {/* Developer devtool: Vite dev builds and dev-auth servers only; outside AuthGate */}
+          <SilentErrorBoundary>
+            <DevTool kind="web" viteDev={import.meta.env.DEV} apiBaseUrl={platform.apiBaseUrl} />
+          </SilentErrorBoundary>
           <Toaster position="bottom-right" />
         </WebNavigationProvider>
       </BrowserRouter>
