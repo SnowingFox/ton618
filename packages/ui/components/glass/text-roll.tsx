@@ -65,6 +65,30 @@ export function TextRoll({
     return () => window.clearTimeout(clearTimer)
   }, [exiting, generation])
 
+  const rootRef = React.useRef<HTMLSpanElement>(null)
+  const enterRowRef = React.useRef<HTMLSpanElement>(null)
+  const [overflowing, setOverflowing] = React.useState(false)
+
+  React.useLayoutEffect(() => {
+    if (!fadeRight) {
+      setOverflowing(false)
+      return
+    }
+    const measure = () => {
+      const row = enterRowRef.current
+      const labelEl = (row?.firstElementChild as HTMLElement | null) ?? row
+      if (!labelEl) return
+      setOverflowing(labelEl.scrollWidth > labelEl.clientWidth + 1)
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const root = rootRef.current
+    if (!root) return
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [displayed, fadeRight, shimmer])
+
   const renderLabel = (label: string) =>
     shimmer ? (
       <TextShimmer tone={shimmerTone} className="truncate">
@@ -74,12 +98,17 @@ export function TextRoll({
       <span className="truncate">{label}</span>
     )
 
+  const rolling = exiting !== null
+
   return (
     <span
+      ref={rootRef}
       data-slot="text-roll"
+      data-overflowing={overflowing || undefined}
       className={cn(
-        "glass-text-roll-mask-y relative inline-grid h-5 min-w-0 items-center overflow-hidden text-[13px] leading-5",
-        fadeRight && "glass-text-roll-mask-x",
+        "relative inline-grid h-5 min-w-0 items-center overflow-hidden text-[13px] leading-5",
+        rolling && "glass-text-roll-mask-y",
+        !rolling && fadeRight && overflowing && "glass-text-roll-mask-x",
         className
       )}
     >
@@ -93,6 +122,7 @@ export function TextRoll({
         </span>
       )}
       <span
+        ref={enterRowRef}
         key={`enter-${generation}`}
         className={cn(
           "col-start-1 row-start-1 flex min-w-0 items-center whitespace-nowrap",

@@ -17,4 +17,23 @@ describe("nextPinnedState", () => {
     expect(nextPinnedState({ pinned: true, distFromBottom: 500, userScrolling: true })).toBe(false);
     expect(nextPinnedState({ pinned: false, distFromBottom: 500, userScrolling: false })).toBe(false);
   });
+
+  test("scrolling upward unpins immediately even within PIN_THRESHOLD_PX so live updates never yank back", () => {
+    expect(
+      nextPinnedState({
+        pinned: true,
+        distFromBottom: 24,
+        userScrolling: true,
+        userScrollingUp: true,
+      }),
+    ).toBe(false);
+    expect(
+      nextPinnedState({
+        pinned: false,
+        distFromBottom: 0,
+        userScrolling: true,
+        userScrollingUp: true,
+      }),
+    ).toBe(true);
+  });
 });

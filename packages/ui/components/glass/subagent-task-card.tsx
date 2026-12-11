@@ -253,7 +253,7 @@ export function SubagentTaskCard({
       </span>
 
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="flex h-[18px] min-w-0 items-baseline gap-1.5">
           <span className="min-w-0 truncate text-[13px] leading-[18px] font-medium text-foreground">
             {title}
           </span>
@@ -281,6 +281,7 @@ export function SubagentTaskCard({
               shimmer
               shimmerTone="tertiary"
               minHoldMs={1200}
+              fadeRight={false}
               className="h-[18px] min-w-0 text-[12.5px] leading-[18px]"
             />
           ) : (

@@ -86,10 +86,31 @@ func AugmentedPath(basePath string) string {
 	return strings.Join(out, string(os.PathListSeparator))
 }
 
+// serverPrivateEnvVars are ton618-server's own runtime secrets and database/listener
+// settings that must not be inherited from os.Environ() by spawned agents or target commands
+// (otherwise e.g. an agent running `go test` connects to the live server's DATABASE_URL and
+// reconciles active threads/subagents as stale). Explicit BaseEnv / overrides still win.
+var serverPrivateEnvVars = map[string]bool{
+	"DATABASE_URL":                  true,
+	"TON618_TELEMETRY_DATABASE_URL": true,
+	"TON618_ADDR":                   true,
+	"TON618_MACHINE_ADDR":           true,
+	"TON618_INHERITED_LISTENER_FD":  true,
+	"TON618_READY_FD":               true,
+	"TON618_LOCAL_SECRET_FILE":      true,
+	"TON618_LOCAL_TRUST":            true,
+	"TON618_LOGIN_BASE_URL":         true,
+	"TON618_NODE_TOKEN":             true,
+	"TON618_CF_TOKEN":               true,
+}
+
 func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
+			if serverPrivateEnvVars[k] {
+				continue
+			}
 			envMap[k] = v
 		}
 	}
