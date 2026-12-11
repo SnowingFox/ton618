@@ -783,12 +783,16 @@ export function useUpdateThread() {
   const queryClient = useQueryClient();
   return useMutation<Thread, Error, { id: string; patch: UpdateThreadInput }>({
     mutationFn: ({ id, patch }) => api.updateThread(id, patch),
-    onSuccess: (updated) => {
+    onSuccess: (updated, vars) => {
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(updated.id),
         (prev) => (prev ? { ...prev, thread: updated } : prev),
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      }
     },
   });
 }
@@ -1115,6 +1119,8 @@ export function useDeleteTarget() {
     mutationFn: (id) => api.deleteTarget(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
     },
   });

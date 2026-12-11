@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   Check,
-  Container,
   Copy,
   RefreshCw,
   Search,
@@ -9,11 +8,9 @@ import {
 } from "lucide-react";
 import {
   useCreateTarget,
-  useDiscoverDocker,
   useDiscoverSsh,
   usePlatform,
   useTargets,
-  type DockerContainerInfo,
   type SSHConfigHost,
 } from "@ton618/core";
 import {
@@ -42,7 +39,7 @@ import {
 } from "../settings/responsive";
 import { resolvePairCommand } from "./devbox-utils";
 
-type CustomTab = "ssh" | "docker" | "manual";
+type CustomTab = "ssh" | "manual";
 
 export interface AddDevboxDialogProps {
   open: boolean;
@@ -50,7 +47,7 @@ export interface AddDevboxDialogProps {
   defaultNodeId?: string;
 }
 
-/** Add an always-on devbox: an SSH host from ~/.ssh/config, a Docker container, or a manual host. */
+/** Add an always-on SSH devbox from ~/.ssh/config or a manual host entry. */
 export function AddDevboxDialog({
   open,
   onOpenChange,
@@ -84,7 +81,6 @@ function CustomStep({
   const createTarget = useCreateTarget();
   const targetsQuery = useTargets();
   const sshHostsQuery = useDiscoverSsh(defaultNodeId, { enabled: open });
-  const dockerQuery = useDiscoverDocker(defaultNodeId, { enabled: open });
 
   const [tab, setTab] = React.useState<CustomTab>("ssh");
   const [hostFilter, setHostFilter] = React.useState("");
@@ -102,7 +98,6 @@ function CustomStep({
 
   const targets = targetsQuery.data ?? [];
   const sshHosts = sshHostsQuery.data ?? [];
-  const containers = dockerQuery.data ?? [];
   const daemonCmd = resolvePairCommand(platform.apiBaseUrl);
 
   const addedSshAliases = React.useMemo(
@@ -111,16 +106,6 @@ function CustomStep({
         targets
           .filter((t) => t.kind === "ssh")
           .map((t) => t.ssh?.hostAlias || t.ssh?.host || ""),
-      ),
-    [targets],
-  );
-  const addedContainers = React.useMemo(
-    () =>
-      new Set(
-        targets
-          .filter((t) => t.kind === "docker")
-          .flatMap((t) => [t.docker?.containerId, t.docker?.containerName])
-          .filter(Boolean) as string[],
       ),
     [targets],
   );
@@ -157,33 +142,6 @@ function CustomStep({
       {
         onSuccess: (target) => {
           toast.success(`Added ${target.name}`);
-          onDone();
-        },
-        onError: (err) => toast.error(err.message),
-        onSettled: () => setPendingKey(null),
-      },
-    );
-  };
-
-  const handleAttachDocker = (container: DockerContainerInfo) => {
-    const key = `docker:${container.id}`;
-    setPendingKey(key);
-    createTarget.mutate(
-      {
-        nodeId: defaultNodeId,
-        name: container.name || container.id.slice(0, 12),
-        kind: "docker",
-        defaultCwd: container.workdir || "/workspace",
-        docker: {
-          containerId: container.id,
-          containerName: container.name,
-          image: container.image,
-          workdir: container.workdir,
-        },
-      },
-      {
-        onSuccess: (target) => {
-          toast.success(`Attached ${target.name}`);
           onDone();
         },
         onError: (err) => toast.error(err.message),
@@ -242,8 +200,7 @@ function CustomStep({
       <DialogHeader className={cn("pb-3", PHONE_SHEET_HEADER)}>
         <DialogTitle>Add SSH devbox</DialogTitle>
         <DialogDescription className="text-caption">
-          Connect an always-on machine over SSH, or attach a running Docker
-          container on this node.
+          Connect an always-on remote host over SSH. For managed cloud environments, create a cloud machine instead.
         </DialogDescription>
       </DialogHeader>
 
@@ -253,14 +210,10 @@ function CustomStep({
         onValueChange={(v) => setTab(v as CustomTab)}
         className="shrink-0 gap-3"
       >
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="ssh">
             <Server className="size-3.5" />
             <span>SSH hosts</span>
-          </TabsTrigger>
-          <TabsTrigger value="docker">
-            <Container className="size-3.5" />
-            <span>Docker</span>
           </TabsTrigger>
           <TabsTrigger value="manual">Manual</TabsTrigger>
         </TabsList>
@@ -332,70 +285,6 @@ function CustomStep({
                     disabled={createTarget.isPending}
                     actionLabel="Add"
                     onAction={() => handleImportSshHost(host)}
-                  />
-                );
-              })}
-            </ListFrame>
-          </div>
-        )}
-
-        {tab === "docker" && (
-          <div className="flex min-h-0 flex-1 flex-col gap-2">
-            <div className="flex h-8 items-center justify-between">
-              <span className="text-caption text-muted-foreground-2">
-                Containers on this node
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh containers"
-                onClick={() => void dockerQuery.refetch()}
-              >
-                <RefreshCw
-                  className={cn(
-                    "size-3.5",
-                    dockerQuery.isFetching && "animate-spin",
-                  )}
-                />
-              </Button>
-            </div>
-            <ListFrame
-              loading={dockerQuery.isLoading}
-              loadingText="Asking Docker for containers…"
-              empty={containers.length === 0}
-              emptyContent={
-                <span>
-                  No containers found. Make sure Docker is running on this node.
-                </span>
-              }
-            >
-              {containers.map((c) => {
-                const added =
-                  addedContainers.has(c.id) || addedContainers.has(c.name);
-                return (
-                  <PickRow
-                    key={c.id}
-                    icon={
-                      <span className="relative flex">
-                        <Container className="size-3.5" />
-                        <span
-                          className={cn(
-                            "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-2 ring-card",
-                            c.state === "running"
-                              ? "bg-success"
-                              : "bg-muted-foreground-3",
-                          )}
-                        />
-                      </span>
-                    }
-                    title={c.name || c.id.slice(0, 12)}
-                    subtitle={`${c.image} · ${c.status}`}
-                    added={added}
-                    pending={pendingKey === `docker:${c.id}`}
-                    disabled={createTarget.isPending}
-                    actionLabel="Attach"
-                    onAction={() => handleAttachDocker(c)}
                   />
                 );
               })}

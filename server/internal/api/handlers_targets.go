@@ -188,14 +188,82 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func isLegacyCloudDevboxTarget(tgt protocol.ExecutionTarget) bool {
+	if strings.EqualFold(strings.TrimSpace(tgt.Env["TON618_MANAGED_DEVBOX"]), "true") {
+		return true
+	}
+	return tgt.Kind == protocol.TargetKindDocker && tgt.Docker != nil &&
+		strings.HasPrefix(strings.TrimSpace(tgt.Docker.ContainerName), "ton618-devbox-")
+}
+
 func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if id == db.DefaultLocalTargetID {
+		writeError(w, http.StatusBadRequest, "cannot_delete_default", "cannot remove the built-in Local Machine target")
+		return
+	}
+	tgt, err := s.db.GetTarget(ctx, id)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return
+	}
+	if tgt.MachineID != "" {
+		writeError(w, http.StatusConflict, "managed_by_machine", "this target belongs to a cloud machine; delete the cloud machine instead")
+		return
+	}
+	if s.coordinator != nil {
+		if threadIDs, err := s.db.ListThreadIDsByTarget(ctx, id); err == nil {
+			for _, tid := range threadIDs {
+				if s.coordinator.IsTurnActive(tid) {
+					writeError(w, http.StatusConflict, "target_in_use", "stop running turns on this devbox before removing it")
+					return
+				}
+			}
+		}
+	}
 	if s.warmPool != nil {
 		s.warmPool.EvictTarget(id)
 	}
-	if err := s.db.DeleteTarget(r.Context(), id); err != nil {
-		handleDBError(w, err, "target not found")
+	if err := s.db.DeleteTarget(ctx, id); err != nil {
+		switch {
+		case errors.Is(err, db.ErrCannotDeleteDefaultTarget):
+			writeError(w, http.StatusBadRequest, "cannot_delete_default", err.Error())
+		case errors.Is(err, db.ErrTargetHasNoFallback):
+			writeError(w, http.StatusConflict, "target_in_use", err.Error())
+		default:
+			handleDBError(w, err, "target not found")
+		}
 		return
+	}
+
+	// Best-effort cleanup of legacy ton618-managed cloud devbox containers when removed.
+	if isLegacyCloudDevboxTarget(tgt) && tgt.Docker != nil {
+		ctr := strings.TrimSpace(tgt.Docker.ContainerName)
+		if ctr == "" {
+			ctr = strings.TrimSpace(tgt.Docker.ContainerID)
+		}
+		if ctr != "" {
+			if rt, ok := s.resolveNodeRuntime(tgt.NodeID); ok {
+				if hostTarget, err := rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal}); err == nil {
+					rmCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_, _ = hostTarget.ExecOnce(rmCtx, target.ExecRequest{
+						Command: "docker",
+						Args:    []string{"rm", "-f", ctr},
+						Timeout: 12 * time.Second,
+					})
+					cancel()
+				}
+			}
+		}
+	}
+
+	if s.realtimeHub != nil {
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			Type:     "target.status",
+			TargetID: id,
+			Status:   string(protocol.TargetStatusOffline),
+		})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -292,10 +292,66 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		Cwd          *string `json:"cwd"`
 		Branch       *string `json:"branch"`
 		WorktreePath *string `json:"worktreePath"`
+		// Switch the thread's execution runtime (local / SSH devbox / cloud machine).
+		TargetID  *string `json:"targetId"`
+		MachineID *string `json:"machineId"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+
+	var switchedRuntime bool
+	var nextMachineID string
+	if in.TargetID != nil || in.MachineID != nil {
+		if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
+			writeError(w, http.StatusConflict, "thread_running", "wait for the current turn to finish before switching runtime")
+			return
+		}
+		var newTargetID string
+		if in.MachineID != nil && strings.TrimSpace(*in.MachineID) != "" {
+			mid := strings.TrimSpace(*in.MachineID)
+			mt, ok := s.machineTargetForThread(r.Context(), w, r, mid)
+			if !ok {
+				return
+			}
+			if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" && strings.TrimSpace(*in.TargetID) != mt {
+				writeError(w, http.StatusBadRequest, "validation_error", "targetId does not belong to machineId")
+				return
+			}
+			newTargetID = mt
+			nextMachineID = mid
+		} else if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" {
+			tid := strings.TrimSpace(*in.TargetID)
+			tgt, err := s.db.GetTarget(r.Context(), tid)
+			if err != nil {
+				handleDBError(w, err, "target not found")
+				return
+			}
+			ws, _ := s.machineWorkspace(r)
+			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
+				writeError(w, http.StatusNotFound, "not_found", "target not found")
+				return
+			}
+			newTargetID = tgt.ID
+			nextMachineID = tgt.MachineID
+		}
+		if newTargetID != "" && newTargetID != existing.TargetID {
+			switchedRuntime = true
+			existing.TargetID = newTargetID
+			// Target-local paths and harness sessions live on the old machine's filesystem.
+			existing.WorktreePath = ""
+			existing.HarnessSessionID = ""
+			existing.ResumeSessionAt = ""
+			if in.Cwd == nil {
+				existing.Cwd = ""
+				if existing.ProjectID != "" {
+					if proj, err := s.db.GetProject(r.Context(), existing.ProjectID); err == nil && proj.TargetID == newTargetID {
+						existing.Cwd = proj.Cwd
+					}
+				}
+			}
+		}
 	}
 
 	if in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil {
@@ -370,6 +426,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
+	}
+	if switchedRuntime {
+		if err := s.db.SetThreadMachineID(r.Context(), updated.ID, nextMachineID); err != nil {
+			handleDBError(w, err, "bind thread to runtime failed")
+			return
+		}
 	}
 	if s.realtimeHub != nil {
 		cp := updated

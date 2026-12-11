@@ -1,32 +1,38 @@
 import * as React from "react";
 import {
+  ArrowLeftRight,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Cloud,
-  Container,
   Copy,
   FileDiff,
   Folder,
   FolderGit2,
-  FolderTree,
   GitBranch,
   Laptop,
+  Plus,
   Server,
   Sun,
 } from "lucide-react";
 import {
+  useCreateMachine,
   useMachine,
-  useSetThreadWorktree,
+  useMachines,
+  useMachinesConfig,
   useTargetGit,
+  useTargets,
+  useUpdateThread,
   useWakeMachine,
   type ExecutionTarget,
+  type MachineView,
   type Project,
   type PullRequestInfo,
   type Thread,
 } from "@ton618/core";
 import {
+  DotGridLoader,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -36,7 +42,6 @@ import {
   toast,
 } from "@ton618/ui";
 import { compactPath } from "../common/format";
-import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
 import { PullRequestBadge } from "../git/pr-badge";
 import {
   isMachineAsleep,
@@ -62,8 +67,6 @@ function TargetKindIcon({
   switch (kind) {
     case "ssh":
       return <Server className={className} />;
-    case "docker":
-      return <Container className={className} />;
     case "local":
     default:
       return <Laptop className={className} />;
@@ -74,8 +77,6 @@ function targetKindLabel(kind: ExecutionTarget["kind"]): string {
   switch (kind) {
     case "ssh":
       return "SSH Devbox";
-    case "docker":
-      return "Docker";
     case "local":
     default:
       return "Local";
@@ -93,7 +94,7 @@ export interface TargetFooterPopoverProps {
   onOpenDiff: () => void;
   /** Thread detail / targets still loading: render a same-size skeleton, never nothing. */
   loading?: boolean;
-  /** True while a turn is active (disables in-place checkout; worktrees remain available). */
+  /** True while a turn is active (disables runtime switching mid-turn). */
   isStreaming?: boolean;
 }
 
@@ -114,9 +115,9 @@ export function TargetFooterSkeleton(): React.JSX.Element {
 }
 
 /**
- * Environment & branch strip anchored below the composer
- * (`💻 Local Machine · main ● ^`) with a clean upward popover showing
- * target details, branch/worktree, working directory, and quick actions.
+ * Runtime & branch strip anchored below the composer
+ * (`💻 Local Machine · main ● ^` or `☁️ api-backend Active ● ^`) with an upward popover
+ * for Capy-style cloud runtime switching, machine controls, diff review, and workspace info.
  */
 export function TargetFooterPopover({
   target,
@@ -131,10 +132,18 @@ export function TargetFooterPopover({
 }: TargetFooterPopoverProps): React.JSX.Element | null {
   const nav = useNavigation();
   const [open, setOpen] = React.useState(false);
-  const [view, setView] = React.useState<"summary" | "branches">("summary");
+  const [view, setView] = React.useState<"summary" | "runtime">("summary");
   const [copiedPath, setCopiedPath] = React.useState(false);
-  const setThreadWorktree = useSetThreadWorktree();
+
   const wakeMachine = useWakeMachine();
+  const updateThread = useUpdateThread();
+  const createMachine = useCreateMachine();
+
+  const runtimeViewOpen = open && view === "runtime";
+  const machinesQuery = useMachines(undefined, { enabled: runtimeViewOpen });
+  const machinesConfigQuery = useMachinesConfig({ enabled: runtimeViewOpen });
+  const targetsQuery = useTargets({ enabled: runtimeViewOpen });
+
   // Cloud machine targets show the machine (name + Sleeping/Waking/Active), not the target.
   const machineQuery = useMachine(target?.machineId);
   const machine = machineQuery.data;
@@ -181,6 +190,14 @@ export function TargetFooterPopover({
       <TargetKindIcon kind={targetKind} className={className} />
     );
 
+  const cloudMachines = (machinesQuery.data ?? []).filter((m) => !m.optimistic);
+  const sizes = machinesConfigQuery.data?.sizes ?? [];
+  const cloudEnabled = machinesConfigQuery.data?.enabled !== false;
+  const localAndSshTargets = (targetsQuery.data ?? []).filter(
+    (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
+  );
+  const switching = updateThread.isPending || createMachine.isPending;
+
   const handleCopyPath = async () => {
     if (!effectiveCwd) return;
     if (await copyText(effectiveCwd)) {
@@ -190,27 +207,75 @@ export function TargetFooterPopover({
     }
   };
 
-  const handleSelectBranch = (sel: BranchPickerSelection) => {
-    if (!thread) return;
-    setThreadWorktree.mutate(
+  const handleSwitchToMachine = (nextMachine: MachineView) => {
+    if (isStreaming || switching) return;
+    if (machine?.id === nextMachine.id) {
+      setOpen(false);
+      return;
+    }
+    updateThread.mutate(
+      { id: thread.id, patch: { machineId: nextMachine.id } },
       {
-        id: thread.id,
-        input: {
-          branch: sel.branch,
-          base: sel.base,
-          newBranch: sel.newBranch,
-          mode: sel.mode,
-        },
-      },
-      {
-        onSuccess: (res) => {
-          toast.success(
-            res.thread.worktreePath
-              ? `Switched to worktree (${res.thread.branch || sel.branch})`
-              : `Switched to ${res.thread.branch || sel.branch}`,
-          );
+        onSuccess: () => {
+          toast.success(`Switched runtime to ${nextMachine.name}`);
           setOpen(false);
           setView("summary");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleSwitchToTarget = (nextTarget: ExecutionTarget) => {
+    if (isStreaming || switching) return;
+    if (!machine && target?.id === nextTarget.id) {
+      setOpen(false);
+      return;
+    }
+    updateThread.mutate(
+      { id: thread.id, patch: { targetId: nextTarget.id } },
+      {
+        onSuccess: () => {
+          toast.success(`Switched runtime to ${nextTarget.name}`);
+          setOpen(false);
+          setView("summary");
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleContinueOnNewCloud = () => {
+    if (isStreaming || switching) return;
+    const defaultSize =
+      sizes.find((s) => !s.locked)?.id ?? "small";
+    const baseNameSeed = project?.name || thread.title || "cloud";
+    const slug = baseNameSeed
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 18);
+    const machineName = slug ? `${slug}-cloud` : undefined;
+    createMachine.mutate(
+      {
+        name: machineName,
+        projectId: thread.projectId || undefined,
+        size: defaultSize,
+        start: true,
+      },
+      {
+        onSuccess: (created) => {
+          updateThread.mutate(
+            { id: thread.id, patch: { machineId: created.id } },
+            {
+              onSuccess: () => {
+                toast.success(`Continuing on cloud (${created.name})`);
+                setOpen(false);
+                setView("summary");
+              },
+              onError: (err) => toast.error(err.message),
+            },
+          );
         },
         onError: (err) => toast.error(err.message),
       },
@@ -291,10 +356,10 @@ export function TargetFooterPopover({
         sideOffset={8}
         className={cn(
           "gap-0 overflow-hidden p-0 transition-[width] duration-150",
-          view === "branches" ? "w-80" : "w-72",
+          view === "runtime" ? "w-80" : "w-72",
         )}
       >
-        {view === "branches" && !isFolder ? (
+        {view === "runtime" ? (
           <div className="flex flex-col">
             <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 py-2">
               <button
@@ -306,172 +371,294 @@ export function TargetFooterPopover({
                 <ChevronLeft className="size-3.5" />
               </button>
               <span className="text-[12.5px] font-semibold text-foreground">
-                Branch &amp; Worktrees
+                {machine ? "Switch runtime" : "Continue on cloud"}
               </span>
             </div>
-            <BranchPicker
-              targetId={thread.targetId}
-              cwd={project?.cwd || effectiveCwd}
-              currentBranch={effectiveBranch}
-              currentWorktreePath={thread.worktreePath}
-              disableCheckout={isStreaming}
-              busy={setThreadWorktree.isPending}
-              context="thread"
-              onSelect={handleSelectBranch}
-            />
+
+            {isStreaming && (
+              <div className="border-b-[0.5px] border-border-1 bg-secondary/40 px-3 py-2 text-[11.5px] text-muted-foreground-1">
+                Wait for the current turn to finish before switching runtime.
+              </div>
+            )}
+
+            <div className="flex max-h-80 flex-col gap-2 overflow-y-auto p-1.5">
+              {cloudEnabled && (
+                <div className="flex flex-col gap-0.5">
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground-3 uppercase">
+                    Cloud machines
+                  </div>
+                  <button
+                    type="button"
+                    data-slot="footer-new-cloud-machine"
+                    disabled={isStreaming || switching}
+                    onClick={handleContinueOnNewCloud}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-md bg-secondary/45 px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {createMachine.isPending ? (
+                      <DotGridLoader shape="sine_3x3" size={14} className="shrink-0 text-foreground" />
+                    ) : (
+                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card text-foreground">
+                        <Plus className="size-3" />
+                      </span>
+                    )}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <span className={cn("truncate font-medium", createMachine.isPending && "ton-shimmer")}>
+                        {createMachine.isPending ? "Starting cloud machine…" : "New cloud machine"}
+                      </span>
+                      <span className="truncate text-[11px] text-muted-foreground-2">
+                        Isolated Linux runtime · sleeps when idle
+                      </span>
+                    </div>
+                  </button>
+
+                  {machinesQuery.isLoading ? (
+                    <div className="flex flex-col gap-1 px-2.5 py-1.5">
+                      <Skeleton className="h-8 w-full rounded-md" />
+                    </div>
+                  ) : (
+                    cloudMachines.map((m) => {
+                      const meta = machineStatusMeta(m);
+                      const isCurrent = machine?.id === m.id;
+                      const sizeObj = sizes.find((s) => s.id === m.size);
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={isStreaming || switching}
+                          onClick={() => handleSwitchToMachine(m)}
+                          className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate font-medium text-foreground">
+                              {m.name}
+                            </span>
+                            <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground-2">
+                              <span className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass)} />
+                              <span>{meta.label}</span>
+                              {sizeObj && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{sizeObj.label}</span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          {isCurrent && (
+                            <Check className="size-3.5 shrink-0 text-foreground" />
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-0.5 border-t-[0.5px] border-border-1 pt-1.5">
+                <div className="px-2.5 pt-0.5 pb-0.5 text-[10.5px] font-medium tracking-[0.02em] text-muted-foreground-3 uppercase">
+                  Local &amp; SSH
+                </div>
+                {targetsQuery.isLoading ? (
+                  <div className="flex flex-col gap-1 px-2.5 py-1.5">
+                    <Skeleton className="h-7 w-full rounded-md" />
+                  </div>
+                ) : (
+                  localAndSshTargets.map((t) => {
+                    const isCurrent = !machine && target?.id === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={isStreaming || switching}
+                        onClick={() => handleSwitchToTarget(t)}
+                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <TargetKindIcon
+                          kind={t.kind}
+                          className="size-3.5 shrink-0 text-muted-foreground-2"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate font-medium text-foreground">
+                            {t.name}
+                          </span>
+                          <span className="truncate text-[11px] text-muted-foreground-2">
+                            {t.kind === "ssh"
+                              ? t.ssh?.hostAlias || t.ssh?.host || "SSH devbox"
+                              : "This computer"}
+                          </span>
+                        </div>
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            t.status === "online" ? "bg-success" : "bg-muted-foreground-3",
+                          )}
+                        />
+                        {isCurrent && (
+                          <Check className="size-3.5 shrink-0 text-foreground" />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           </div>
         ) : (
-        <>
-        {/* Target summary header */}
-        <div className="flex flex-col gap-1 border-b border-border-1 px-3.5 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-label font-semibold text-foreground">
-              {targetName}
-            </span>
-            <span
-              className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
-              title={statusLabel}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground-2">
-            <span>
-              {machineMeta
-                ? `Cloud machine · ${machineMeta.label}`
-                : isFolder
-                  ? "Folder (not a git repository)"
-                  : isWorktree
-                    ? "Worktree"
-                    : targetKindLabel(targetKind)}
-            </span>
-            {effectiveBranch && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-muted-foreground-1">
-                  <GitBranch className="size-3" />
-                  <span>{effectiveBranch}</span>
+          <>
+            {/* Target summary header */}
+            <div className="flex flex-col gap-1 border-b border-border-1 px-3.5 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate text-label font-semibold text-foreground">
+                  {targetName}
                 </span>
-              </>
-            )}
-            {branchPr && (
-              <>
-                <span aria-hidden="true">·</span>
-                <PullRequestBadge pr={branchPr} />
-              </>
-            )}
-          </div>
-          {effectiveCwd && (
-            <p
-              title={effectiveCwd}
-              className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground-3"
-            >
-              {compactPath(effectiveCwd)}
-            </p>
-          )}
-        </div>
-
-        {/* Action rows */}
-        <div className="flex flex-col p-1.5">
-          {machine && machineAsleep && (
-            <button
-              type="button"
-              data-slot="footer-wake-machine"
-              disabled={wakeMachine.isPending}
-              onClick={() =>
-                wakeMachine.mutate(machine.id, {
-                  onSuccess: () => toast.success(`Waking ${machine.name}`),
-                  onError: (err) => toast.error(err.message),
-                })
-              }
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
-            >
-              <Sun className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <span className="min-w-0 flex-1 truncate">Wake machine</span>
-            </button>
-          )}
-          {!isFolder && (
-            <button
-              type="button"
-              data-slot="footer-switch-worktree"
-              onClick={() => setView("branches")}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-            >
-              <FolderTree className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <span className="min-w-0 flex-1 truncate">
-                Switch or create worktree
-              </span>
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-            </button>
-          )}
-          {project && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                nav.push(`/projects/${project.id}`);
-              }}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-            >
-              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
-              <span className="min-w-0 flex-1 truncate">
-                Open {project.name}
-              </span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              onOpenDiff();
-            }}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-          >
-            <FileDiff className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span className="min-w-0 flex-1 truncate">Review changes</span>
-            {diffStats.hasChanges && (
-              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-                {diffStats.additions > 0 && (
-                  <span className="text-diff-add">+{diffStats.additions}</span>
+                <span
+                  className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
+                  title={statusLabel}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-caption text-muted-foreground-2">
+                <span>
+                  {machineMeta
+                    ? `Cloud machine · ${machineMeta.label}`
+                    : isFolder
+                      ? "Folder (not a git repository)"
+                      : isWorktree
+                        ? "Worktree"
+                        : targetKindLabel(targetKind)}
+                </span>
+                {effectiveBranch && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 font-mono text-[11.5px] text-muted-foreground-1">
+                      <GitBranch className="size-3" />
+                      <span>{effectiveBranch}</span>
+                    </span>
+                  </>
                 )}
-                {diffStats.deletions > 0 && (
-                  <span className="text-diff-del">-{diffStats.deletions}</span>
+                {branchPr && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <PullRequestBadge pr={branchPr} />
+                  </>
                 )}
-              </span>
-            )}
-          </button>
-
-          {effectiveCwd && (
-            <button
-              type="button"
-              onClick={handleCopyPath}
-              className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-            >
-              {copiedPath ? (
-                <Check className="size-3.5 shrink-0 text-success" />
-              ) : (
-                <Copy className="size-3.5 shrink-0 text-muted-foreground-2" />
+              </div>
+              {effectiveCwd && (
+                <p
+                  title={effectiveCwd}
+                  className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground-3"
+                >
+                  {compactPath(effectiveCwd)}
+                </p>
               )}
-              <span className="min-w-0 flex-1 truncate">
-                Copy working directory
-              </span>
-            </button>
-          )}
+            </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              nav.push(machine ? `/machines/${machine.id}` : "/machines");
-            }}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-          >
-            <Server className="size-3.5 shrink-0 text-muted-foreground-2" />
-            <span className="min-w-0 flex-1 truncate">
-              {machine ? "Machine details" : "Manage machines"}
-            </span>
-          </button>
-        </div>
-        </>
+            {/* Action rows */}
+            <div className="flex flex-col p-1.5">
+              {machine && machineAsleep && (
+                <button
+                  type="button"
+                  data-slot="footer-wake-machine"
+                  disabled={wakeMachine.isPending}
+                  onClick={() =>
+                    wakeMachine.mutate(machine.id, {
+                      onSuccess: () => toast.success(`Waking ${machine.name}`),
+                      onError: (err) => toast.error(err.message),
+                    })
+                  }
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary disabled:opacity-50"
+                >
+                  <Sun className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <span className="min-w-0 flex-1 truncate">Wake machine</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-slot="footer-switch-runtime"
+                onClick={() => setView("runtime")}
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+              >
+                {machine ? (
+                  <ArrowLeftRight className="size-3.5 shrink-0 text-muted-foreground-2" />
+                ) : (
+                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                )}
+                <span className="min-w-0 flex-1 truncate">
+                  {machine ? "Switch runtime" : "Continue on cloud"}
+                </span>
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+              </button>
+
+              {project && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    nav.push(`/projects/${project.id}`);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+                >
+                  <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <span className="min-w-0 flex-1 truncate">
+                    Open {project.name}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenDiff();
+                }}
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+              >
+                <FileDiff className="size-3.5 shrink-0 text-muted-foreground-2" />
+                <span className="min-w-0 flex-1 truncate">Review changes</span>
+                {diffStats.hasChanges && (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
+                    {diffStats.additions > 0 && (
+                      <span className="text-diff-add">+{diffStats.additions}</span>
+                    )}
+                    {diffStats.deletions > 0 && (
+                      <span className="text-diff-del">-{diffStats.deletions}</span>
+                    )}
+                  </span>
+                )}
+              </button>
+
+              {effectiveCwd && (
+                <button
+                  type="button"
+                  onClick={handleCopyPath}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+                >
+                  {copiedPath ? (
+                    <Check className="size-3.5 shrink-0 text-success" />
+                  ) : (
+                    <Copy className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">
+                    Copy working directory
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  nav.push(machine ? `/machines/${machine.id}` : "/machines");
+                }}
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-foreground outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+              >
+                <Server className="size-3.5 shrink-0 text-muted-foreground-2" />
+                <span className="min-w-0 flex-1 truncate">
+                  {machine ? "Machine details" : "Manage machines"}
+                </span>
+              </button>
+            </div>
+          </>
         )}
       </PopoverContent>
     </Popover>
