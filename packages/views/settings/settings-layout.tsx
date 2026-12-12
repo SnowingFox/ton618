@@ -133,8 +133,8 @@ export function SettingsLayout(): React.JSX.Element {
   const searchField = (
     <div
       className={cn(
-        "flex items-center gap-2 rounded-md border-[0.5px] border-border-2 bg-field-bg px-2.5 focus-within:border-ring",
-        compact ? "h-10 rounded-lg px-3" : "h-8",
+        "flex items-center gap-2 rounded-md border-[0.5px] border-input bg-field-bg px-2.5 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+        compact ? "h-10 rounded-lg px-3" : "h-[var(--h-control-base)]",
       )}
     >
       <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
@@ -250,13 +250,13 @@ export function SettingsLayout(): React.JSX.Element {
         {/* Back header (h-11, traffic-light safe on macOS desktop) */}
         <div
           className={cn(
-            "desktop-drag-region flex h-11 shrink-0 items-center px-3",
+            "desktop-drag-region flex h-11 shrink-0 items-center px-2",
             isMacDesktop && "pl-[74px]",
           )}
         >
           <AppLink
             to="/new"
-            className="desktop-no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+            className="desktop-no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-row-hover hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
             <span>Back to app</span>
@@ -264,7 +264,7 @@ export function SettingsLayout(): React.JSX.Element {
         </div>
 
         {/* Live Search Settings Input */}
-        <div className="px-3 pb-3">{searchField}</div>
+        <div className="px-2 pb-2.5">{searchField}</div>
 
         {/* 4-Group Navigation + Matching Row Hits */}
         <div className="scroll-fade-y flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-4">
@@ -358,8 +358,8 @@ function SettingsNavList({
                     className={cn(
                       "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
                       active
-                        ? "bg-secondary-hover text-foreground"
-                        : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+                        ? "bg-row-active text-foreground"
+                        : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
                     )}
                   >
                     <Icon className="size-3.5 shrink-0" />

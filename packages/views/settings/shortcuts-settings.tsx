@@ -6,6 +6,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@ton618/ui";
+import { SettingsPageHeader } from "./settings-page-header";
 
 const GLOBAL_SHORTCUTS = [
   { title: "Open Command Palette", description: "Search threads, switch themes, and jump anywhere.", keys: ["⌘", "K"] },
@@ -25,14 +26,10 @@ const COMPOSER_SHORTCUTS = [
 export function ShortcutsSettings(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-          Shortcuts
-        </h1>
-        <p className="text-caption text-muted-foreground-2">
-          Keyboard bindings for fast navigation across web and desktop.
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="Shortcuts"
+        description="Keyboard bindings for fast navigation across web and desktop."
+      />
 
       <SettingsSection title="Global">
         <SettingsCard>

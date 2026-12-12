@@ -14,6 +14,8 @@ import {
 import {
   Button,
   Input,
+  SegmentedControl,
+  SegmentedControlItem,
   Select,
   SelectContent,
   SelectItem,
@@ -26,6 +28,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { getEffortLabel, HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { SettingsPageHeader } from "./settings-page-header";
 
 const EFFORTS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
@@ -52,14 +55,10 @@ export function GeneralSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-          General
-        </h1>
-        <p className="text-caption text-muted-foreground-2">
-          Default agent harness, composer input behavior, and workspace basics.
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="General"
+        description="Default agent harness, composer input behavior, and workspace basics."
+      />
 
       <SettingsSection title="Composer Defaults">
         <SettingsCard>
@@ -262,23 +261,19 @@ function DesktopServerConnectionSection({
               : "Running standalone against the local server on this computer."
           }
           control={
-            <div className="inline-flex rounded-md bg-secondary p-0.5">
+            <SegmentedControl aria-label="Connection mode">
               {(["local", "remote"] as const).map((m) => (
-                <button
+                <SegmentedControlItem
                   key={m}
-                  type="button"
+                  size="sm"
+                  active={mode === m}
                   disabled={busy}
                   onClick={() => setMode(m)}
-                  className={
-                    mode === m
-                      ? "h-6 cursor-pointer rounded-[4px] bg-card px-2.5 text-caption font-medium text-foreground shadow-plate"
-                      : "h-6 cursor-pointer rounded-[4px] px-2.5 text-caption font-medium text-muted-foreground-1 hover:text-foreground"
-                  }
                 >
                   {m === "local" ? "Local" : "Remote"}
-                </button>
+                </SegmentedControlItem>
               ))}
-            </div>
+            </SegmentedControl>
           }
         />
 

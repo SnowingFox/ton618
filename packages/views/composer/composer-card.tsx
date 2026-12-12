@@ -770,7 +770,7 @@ export function ComposerCard({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={cn(
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
         "max-sm:rounded-2xl max-sm:border max-sm:border-border-2 max-sm:shadow-[0_2px_10px_oklch(0%_0_0/0.06),0_1px_2px_oklch(0%_0_0/0.05)] max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-2),0_2px_10px_oklch(0%_0_0/0.07)]",
         className,
       )}

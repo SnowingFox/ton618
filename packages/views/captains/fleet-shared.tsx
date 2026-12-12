@@ -126,11 +126,11 @@ export function FleetStat({
       type={onClick ? "button" : undefined}
       onClick={onClick}
       className={cn(
-        "flex min-w-0 flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors",
+        "flex min-w-0 flex-col gap-1 rounded-[var(--radius-card)] border-[0.5px] bg-card px-4 py-3 text-left shadow-card transition-colors",
         active
-          ? "border-border-3 bg-card shadow-plate"
-          : "border-border-1 bg-card/60",
-        onClick && "cursor-pointer hover:bg-card",
+          ? "border-border-3 ring-1 ring-border-3"
+          : "border-card-hairline",
+        onClick && "cursor-pointer hover:bg-card-hover",
       )}
     >
       <span className="flex items-center gap-1.5 text-micro text-muted-foreground-2">
@@ -139,7 +139,7 @@ export function FleetStat({
       </span>
       <span
         className={cn(
-          "text-[20px] leading-6 font-medium tracking-[-0.01em] tabular-nums",
+          "text-title-lg leading-6 font-medium tracking-[-0.01em] tabular-nums",
           emphasis && value > 0 ? "text-foreground" : "text-foreground/80",
         )}
       >
