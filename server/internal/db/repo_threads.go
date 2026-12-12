@@ -2066,11 +2066,17 @@ func synthesizeSteerBlocks(threadID string, blocks []protocol.ChatBlock, steerEv
 func compactAttachmentList(threadID string, atts []protocol.TurnAttachment) {
 	escapedThread := url.PathEscape(threadID)
 	for i := range atts {
-		if atts[i].Kind == "image" &&
-			atts[i].ID != "" &&
-			strings.HasPrefix(atts[i].DataURL, "data:") &&
-			len(atts[i].DataURL) > inlineAttachmentCompactThreshold {
+		if atts[i].ID == "" ||
+			!strings.HasPrefix(atts[i].DataURL, "data:") ||
+			len(atts[i].DataURL) <= inlineAttachmentCompactThreshold {
+			continue
+		}
+		if atts[i].Kind == "image" {
 			atts[i].DataURL = fmt.Sprintf("/api/threads/%s/attachments/%s", escapedThread, url.PathEscape(atts[i].ID))
+		} else {
+			// Non-image binary blobs (e.g. QuickTime videos attached as kind="file") are never
+			// rendered as <img> thumbnails in the transcript; strip the multi-MB base64 dataUrl.
+			atts[i].DataURL = ""
 		}
 	}
 }
