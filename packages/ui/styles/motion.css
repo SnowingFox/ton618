@@ -530,6 +530,72 @@
   overflow: hidden;
 }
 
+/* ── 10. Flat Issue Groups, Split-Pane Detail & Micro-Transitions ────────── */
+
+.ton-collapse-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 170ms var(--motion-ease-quint),
+    opacity 140ms var(--ease-out, ease-out);
+}
+
+.ton-collapse-grid[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ton-collapse-grid > * {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes ton-pane-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.ton-pane-enter {
+  animation: ton-pane-slide-in 175ms var(--motion-ease-quint) both;
+}
+
+@keyframes ton-tab-crossfade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ton-tab-enter {
+  animation: ton-tab-crossfade 140ms var(--motion-ease-cubic) both;
+}
+
+@keyframes ton-row-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ton-row-enter {
+  animation: ton-row-fade-in 160ms var(--motion-ease-quint) both;
+}
+
 /* ── Reduced Motion & High Contrast Fallbacks ────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
@@ -555,7 +621,10 @@
   .glass-workspace-panel-exit,
   .glass-rise-in,
   .glass-sink-out,
-  .glass-fade-out {
+  .glass-fade-out,
+  .ton-pane-enter,
+  .ton-tab-enter,
+  .ton-row-enter {
     animation: none !important;
   }
 
@@ -565,7 +634,8 @@
 
   .glass-preview-collapse,
   .glass-collapsible-panel,
-  .glass-collapsible-chevron {
+  .glass-collapsible-chevron,
+  .ton-collapse-grid {
     transition: none !important;
   }
 

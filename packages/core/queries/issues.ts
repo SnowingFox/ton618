@@ -1,3 +1,4 @@
+import * as React from "react";
 import {
   useMutation,
   useQuery,
@@ -102,12 +103,63 @@ export function useIssueEvents(
   });
 }
 
+export function usePrefetchIssue() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return React.useCallback(
+    (idOrCode: string | null | undefined) => {
+      const key = idOrCode?.trim();
+      if (!key) return;
+      void queryClient.prefetchQuery({
+        queryKey: queryKeys.issues.detail(key),
+        queryFn: ({ signal }) => api.getIssue(key, signal),
+        staleTime: 15_000,
+      });
+    },
+    [api, queryClient],
+  );
+}
+
+function applyOptimisticIssuePatch(
+  prev: Issue,
+  patch: UpdateIssueInput,
+): Issue {
+  const next: Issue = { ...prev, updatedAt: new Date().toISOString() };
+  if (patch.title !== undefined) next.title = patch.title;
+  if (patch.description !== undefined) next.description = patch.description;
+  if (patch.status !== undefined) {
+    next.status = patch.status;
+    next.needsYou = patch.status === "needs_you";
+  }
+  if (patch.priority !== undefined) next.priority = patch.priority;
+  if (patch.parentIssueId !== undefined) {
+    next.parentIssueId = patch.parentIssueId ?? undefined;
+  }
+  if (patch.assignedThreadId !== undefined) {
+    next.assignedThreadId = patch.assignedThreadId ?? undefined;
+  }
+  if (patch.captainId !== undefined) {
+    next.captainId = patch.captainId ?? undefined;
+  }
+  if (patch.labels !== undefined) next.labels = patch.labels;
+  if (patch.dueAt !== undefined) next.dueAt = patch.dueAt ?? undefined;
+  return next;
+}
+
 export function useCreateIssue() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<Issue, Error, CreateIssueInput>({
     mutationFn: (input) => api.createIssue(input),
-    onSuccess: () => {
+    onSuccess: (created) => {
+      queryClient.setQueriesData<Issue[]>(
+        { queryKey: ["issues", "list"] },
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          if (prev.some((item) => item.id === created.id)) return prev;
+          return [created, ...prev];
+        },
+      );
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
     },
   });
@@ -116,8 +168,72 @@ export function useCreateIssue() {
 export function useUpdateIssue() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<Issue, Error, { id: string; patch: UpdateIssueInput }>({
+  return useMutation<
+    Issue,
+    Error,
+    { id: string; patch: UpdateIssueInput },
+    {
+      prevLists: Array<[QueryKey, Issue[] | undefined]>;
+      prevDetails: Array<[QueryKey, IssueDetail | undefined]>;
+    }
+  >({
     mutationFn: ({ id, patch }) => api.updateIssue(id, patch),
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ["issues", "list"] });
+      await queryClient.cancelQueries({ queryKey: ["issues", "detail"] });
+      const prevLists = queryClient.getQueriesData<Issue[]>({
+        queryKey: ["issues", "list"],
+      });
+      const prevDetails = queryClient.getQueriesData<IssueDetail>({
+        queryKey: ["issues", "detail"],
+      });
+
+      queryClient.setQueriesData<Issue[]>(
+        { queryKey: ["issues", "list"] },
+        (prev) =>
+          Array.isArray(prev)
+            ? prev.map((item) =>
+                item.id === id || item.code === id
+                  ? applyOptimisticIssuePatch(item, patch)
+                  : item,
+              )
+            : prev,
+      );
+      queryClient.setQueriesData<IssueDetail>(
+        { queryKey: ["issues", "detail"] },
+        (prev) => {
+          if (!prev) return prev;
+          const matchesMain = prev.issue.id === id || prev.issue.code === id;
+          const hasSub = prev.subIssues.some(
+            (sub) => sub.id === id || sub.code === id,
+          );
+          if (!matchesMain && !hasSub) return prev;
+          return {
+            ...prev,
+            issue: matchesMain
+              ? applyOptimisticIssuePatch(prev.issue, patch)
+              : prev.issue,
+            subIssues: hasSub
+              ? prev.subIssues.map((sub) =>
+                  sub.id === id || sub.code === id
+                    ? applyOptimisticIssuePatch(sub, patch)
+                    : sub,
+                )
+              : prev.subIssues,
+          };
+        },
+      );
+      return { prevLists, prevDetails };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (!ctx) return;
+      for (const [key, data] of ctx.prevLists) {
+        queryClient.setQueryData(key, data);
+      }
+      for (const [key, data] of ctx.prevDetails) {
+        queryClient.setQueryData(key, data);
+      }
+    },
     onSuccess: (updated, { id }) => {
       queryClient.setQueriesData<IssueDetail>(
         { queryKey: ["issues", "detail"] },
@@ -266,11 +382,85 @@ export function useAddIssueComment() {
   return useMutation<
     IssueComment,
     Error,
-    { issueId: string; body: string; author?: IssueCommentAuthor }
+    { issueId: string; body: string; author?: IssueCommentAuthor },
+    {
+      optimisticId: string;
+      prevDetails: Array<[QueryKey, IssueDetail | undefined]>;
+      prevEvents: Array<[QueryKey, IssueEvent[] | undefined]>;
+    }
   >({
     mutationFn: ({ issueId, body, author }) =>
       api.addIssueComment(issueId, body, author),
-    onSuccess: (comment, { issueId }) => {
+    onMutate: async ({ issueId, body, author }) => {
+      await queryClient.cancelQueries({ queryKey: ["issues", "detail"] });
+      await queryClient.cancelQueries({ queryKey: ["issues", "events"] });
+      const prevDetails = queryClient.getQueriesData<IssueDetail>({
+        queryKey: ["issues", "detail"],
+      });
+      const prevEvents = queryClient.getQueriesData<IssueEvent[]>({
+        queryKey: ["issues", "events"],
+      });
+      const optimisticId = `optimistic-comment-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const now = new Date().toISOString();
+      const optimisticComment: IssueComment = {
+        id: optimisticId,
+        issueId,
+        authorKind: author?.kind ?? "user",
+        authorId: author?.id,
+        authorName: author?.name ?? "You",
+        body,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const optimisticEvent: IssueEvent = {
+        id: `optimistic-ev-${optimisticId}`,
+        issueId,
+        kind: "commented",
+        actorKind: (author?.kind as IssueEvent["actorKind"]) ?? "user",
+        actorId: author?.id,
+        actorName: author?.name ?? "You",
+        data: { body },
+        commentId: optimisticId,
+        createdAt: now,
+      };
+
+      queryClient.setQueriesData<IssueDetail>(
+        { queryKey: ["issues", "detail"] },
+        (prev) => {
+          if (!prev) return prev;
+          const matches =
+            prev.issue.id === issueId || prev.issue.code === issueId;
+          if (!matches) return prev;
+          return {
+            ...prev,
+            comments: [...prev.comments, optimisticComment],
+            events: prev.events
+              ? [...prev.events, optimisticEvent]
+              : [optimisticEvent],
+          };
+        },
+      );
+      queryClient.setQueriesData<IssueEvent[]>(
+        { queryKey: ["issues", "events"] },
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          // Only append when this query belongs to the target issue (checked via existing events or detail match).
+          if (prev.length > 0 && prev[0]!.issueId !== issueId) return prev;
+          return [...prev, optimisticEvent];
+        },
+      );
+      return { optimisticId, prevDetails, prevEvents };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (!ctx) return;
+      for (const [key, data] of ctx.prevDetails) {
+        queryClient.setQueryData(key, data);
+      }
+      for (const [key, data] of ctx.prevEvents) {
+        queryClient.setQueryData(key, data);
+      }
+    },
+    onSuccess: (comment, { issueId }, ctx) => {
       queryClient.setQueriesData<IssueDetail>(
         { queryKey: ["issues", "detail"] },
         (prev) => {
@@ -280,12 +470,15 @@ export function useAddIssueComment() {
             prev.issue.code === issueId ||
             prev.issue.id === comment.issueId;
           if (!matches) return prev;
-          if (prev.comments.some((existing) => existing.id === comment.id)) {
-            return prev;
+          const withoutOptimistic = ctx
+            ? prev.comments.filter((c) => c.id !== ctx.optimisticId)
+            : prev.comments;
+          if (withoutOptimistic.some((existing) => existing.id === comment.id)) {
+            return { ...prev, comments: withoutOptimistic };
           }
           return {
             ...prev,
-            comments: [...prev.comments, comment],
+            comments: [...withoutOptimistic, comment],
           };
         },
       );
