@@ -11,7 +11,8 @@ export interface WorkspacePanelOpenState {
 
 /**
  * Workspace panel open state for a thread page. Bots remember it per bot
- * (`workspacePanelOpenByBot`, absent = open); ordinary threads share one flag.
+ * (`workspacePanelOpenByBot`; absent = the bot-wide `workspacePanelOpenByKind.bot`, open by
+ * default); ordinary threads share one flag.
  * Below docked width the panel is a local overlay/fullscreen sheet that resets on
  * thread switch and mirrors an external ⌘⇧B toggle of the stored value.
  */
@@ -26,7 +27,11 @@ export function useWorkspacePanelOpenState({
 }): WorkspacePanelOpenState {
   const storedPanelOpen = useShellStore((s) =>
     isBot
-      ? resolveBotWorkspacePanelOpen(s.workspacePanelOpenByBot, threadId)
+      ? resolveBotWorkspacePanelOpen(
+          s.workspacePanelOpenByBot,
+          threadId,
+          s.workspacePanelOpenByKind.bot,
+        )
       : s.workspacePanelOpenByKind.thread,
   );
   const setWorkspacePanelOpen = useShellStore((s) => s.setWorkspacePanelOpen);

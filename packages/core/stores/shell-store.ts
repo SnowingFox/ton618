@@ -40,17 +40,25 @@ export function clampWorkspacePanelWidth(width: number): number {
 
 export type WorkspacePanelKind = "bot" | "thread";
 
+/** Bot pages show the workspace panel unless the user closed it. */
+const DEFAULT_BOT_WORKSPACE_PANEL_OPEN = true;
+
 /** Most bots whose workspace panel open state is remembered (oldest dropped first). */
 export const BOT_WORKSPACE_PANEL_MAX_ENTRIES = 200;
 
-/** A bot's panel is open unless the user closed it on that bot. */
+/**
+ * A bot's panel open state: the choice made on that bot, else the bot-wide preference
+ * (`workspacePanelOpenByKind.bot`, itself open by default) so a user who closed the bot
+ * panel before per-bot memory existed keeps it closed on bots they haven't touched.
+ */
 export function resolveBotWorkspacePanelOpen(
   map: Readonly<Record<string, boolean>> | undefined,
   botId: string | null | undefined,
+  fallback: boolean = DEFAULT_BOT_WORKSPACE_PANEL_OPEN,
 ): boolean {
-  if (!botId || !map) return true;
+  if (!botId || !map) return fallback;
   const value = map[botId];
-  return typeof value === "boolean" ? value : true;
+  return typeof value === "boolean" ? value : fallback;
 }
 
 function capBotWorkspacePanelOpen(
@@ -109,7 +117,7 @@ export interface ShellState {
   diffDrawerOpen: boolean;
   diffDrawerWidth: number;
   workspacePanelOpenByKind: WorkspacePanelOpenByKind;
-  /** Per-bot workspace panel open state (absent = open). */
+  /** Per-bot workspace panel open state (absent = `workspacePanelOpenByKind.bot`). */
   workspacePanelOpenByBot: Record<string, boolean>;
   workspacePanelWidth: number;
   commandMenuOpen: boolean;
@@ -144,7 +152,7 @@ export const DEFAULT_SHELL_STATE: ShellState = {
   sidebarWidth: SIDEBAR_WIDTH_DEFAULT,
   diffDrawerOpen: false,
   diffDrawerWidth: DIFF_DRAWER_WIDTH_DEFAULT,
-  workspacePanelOpenByKind: { bot: true, thread: false },
+  workspacePanelOpenByKind: { bot: DEFAULT_BOT_WORKSPACE_PANEL_OPEN, thread: false },
   workspacePanelOpenByBot: {},
   workspacePanelWidth: WORKSPACE_PANEL_WIDTH_DEFAULT,
   commandMenuOpen: false,
@@ -209,7 +217,11 @@ export const useShellStore = create<ShellStore>()(
           workspacePanelOpenByBot: writeBotWorkspacePanelOpen(
             state.workspacePanelOpenByBot,
             botId,
-            !resolveBotWorkspacePanelOpen(state.workspacePanelOpenByBot, botId),
+            !resolveBotWorkspacePanelOpen(
+              state.workspacePanelOpenByBot,
+              botId,
+              state.workspacePanelOpenByKind.bot,
+            ),
           ),
         }));
       },

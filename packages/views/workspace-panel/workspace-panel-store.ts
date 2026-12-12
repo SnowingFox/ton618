@@ -161,19 +161,73 @@ export function closeWorkspacePanelTabState(
 }
 
 /**
+ * What an issue tab is opened with: a bare id or code (`TON-3`), or a resolved issue
+ * `{ id, code }`. Resolved refs canonicalise to `issue:<id>` and also match a tab that was
+ * opened by code, so a deep link (`?issue=TON-3`) and a list click never open two tabs.
+ */
+export type IssueTabRef = string | { id: string; code?: string | null } | null;
+
+function issueTabKeys(ref: IssueTabRef): { canonical: string; aliases: string[] } | null {
+  if (!ref) return null;
+  if (typeof ref === "string") {
+    const clean = ref.trim();
+    return clean ? { canonical: clean, aliases: [] } : null;
+  }
+  const id = ref.id?.trim();
+  const code = ref.code?.trim();
+  if (!id) return code ? { canonical: code, aliases: [] } : null;
+  return { canonical: id, aliases: code && code !== id ? [code] : [] };
+}
+
+/**
+ * Rename the issue tab `issue:<from>` to `issue:<to>` in place (keeping its position and
+ * active state). When `issue:<to>` is already open the `from` tab is dropped instead, and
+ * activation moves to the surviving tab. No-op when `from` is not open or equals `to`.
+ */
+export function replaceIssueTabState(
+  prev: WorkspacePanelThreadState,
+  from: string,
+  to: string,
+): WorkspacePanelThreadState {
+  const fromClean = from.trim();
+  const toClean = to.trim();
+  if (!fromClean || !toClean || fromClean === toClean) return prev;
+  const fromTab = issueTabId(fromClean);
+  const toTab = issueTabId(toClean);
+  const idx = prev.openTabs.indexOf(fromTab);
+  if (idx === -1) return prev;
+  const hasTo = prev.openTabs.includes(toTab);
+  const openTabs = hasTo
+    ? prev.openTabs.filter((tab) => tab !== fromTab)
+    : prev.openTabs.map((tab) => (tab === fromTab ? toTab : tab));
+  const activeTab = prev.activeTab === fromTab ? toTab : prev.activeTab;
+  return { ...prev, openTabs, activeTab };
+}
+
+/**
  * Open an issue as its own tab, placed after "issues" and the issue tabs already
  * following it (so tabs keep their opening order). Empty id opens the Issues list.
+ * A resolved `{ id, code }` reuses a tab opened by code (renaming it to the id).
  */
 export function openIssueTabState(
   prev: WorkspacePanelThreadState,
-  issueIdOrCode: string | null,
+  issue: IssueTabRef,
 ): WorkspacePanelThreadState {
-  const clean = issueIdOrCode?.trim() || null;
-  if (!clean) return openWorkspacePanelTabState(prev, "issues");
-  const tab = issueTabId(clean);
+  const keys = issueTabKeys(issue);
+  if (!keys) return openWorkspacePanelTabState(prev, "issues");
+  const tab = issueTabId(keys.canonical);
   if (prev.openTabs.includes(tab)) {
-    if (prev.activeTab === tab) return prev;
-    return { ...prev, activeTab: tab };
+    // Drop any code-keyed duplicate left over from before the code resolved.
+    let next = prev;
+    for (const alias of keys.aliases) next = replaceIssueTabState(next, alias, keys.canonical);
+    if (next.activeTab === tab) return next;
+    return { ...next, activeTab: tab };
+  }
+  for (const alias of keys.aliases) {
+    if (prev.openTabs.includes(issueTabId(alias))) {
+      const renamed = replaceIssueTabState(prev, alias, keys.canonical);
+      return renamed.activeTab === tab ? renamed : { ...renamed, activeTab: tab };
+    }
   }
 
   const tabs = [...prev.openTabs];
@@ -201,9 +255,9 @@ export function closeIssueTabState(
 /** Kept for callers: opening an issue now opens its own tab. */
 export function openIssuePanelState(
   prev: WorkspacePanelThreadState,
-  issueIdOrCode: string | null,
+  issue: IssueTabRef,
 ): WorkspacePanelThreadState {
-  return openIssueTabState(prev, issueIdOrCode);
+  return openIssueTabState(prev, issue);
 }
 
 export function setFocusedIssueState(
@@ -370,12 +424,19 @@ export interface WorkspacePanelStore {
   /** Alias of `openIssueTab`. */
   openIssue: (
     threadId: string,
-    issueIdOrCode: string | null,
+    issue: IssueTabRef,
     defaults?: WorkspacePanelDefaults,
   ) => void;
   openIssueTab: (
     threadId: string,
-    issueIdOrCode: string | null,
+    issue: IssueTabRef,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  /** Re-key an issue tab opened by code to the issue's id (dedupes; see `replaceIssueTabState`). */
+  replaceIssueTab: (
+    threadId: string,
+    from: string,
+    to: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
   closeIssueTab: (
@@ -444,6 +505,11 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => openIssueTabState(cur, issueIdOrCode), defaults),
         openIssueTab: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => openIssueTabState(cur, issueIdOrCode), defaults),
+        replaceIssueTab: (threadId, from, to, defaults) => {
+          // Only touch threads that already have state: a rename never creates an entry.
+          if (!threadId || !get().byThread[threadId]) return;
+          updateThread(threadId, (cur) => replaceIssueTabState(cur, from, to), defaults);
+        },
         closeIssueTab: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
