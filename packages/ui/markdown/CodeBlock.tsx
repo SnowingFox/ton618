@@ -372,6 +372,17 @@ export function CodeBlock({
   )
 }
 
+/** Short inline code (ids, flags, codes like `SKI-5`) never breaks mid-token, e.g. after a hyphen. */
+const INLINE_CODE_NOWRAP_MAX = 24
+
+function inlineCodeText(children: React.ReactNode): string | null {
+  if (typeof children === "string") return children
+  if (Array.isArray(children) && children.every((c) => typeof c === "string")) {
+    return children.join("")
+  }
+  return null
+}
+
 export function InlineCode({
   children,
   className,
@@ -379,10 +390,13 @@ export function InlineCode({
   children: React.ReactNode
   className?: string
 }): React.JSX.Element {
+  const text = inlineCodeText(children)
+  const nowrap = text !== null && text.length <= INLINE_CODE_NOWRAP_MAX
   return (
     <code
       className={cn(
         "rounded-[4px] bg-secondary/80 px-1.5 py-[1px] font-mono text-[0.87em] text-foreground",
+        nowrap && "whitespace-nowrap",
         className
       )}
     >
