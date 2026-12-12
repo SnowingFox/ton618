@@ -92,6 +92,21 @@ const EVENT_FILTERS: readonly IssueEventsFilter[] = ['all', 'comments', 'agents'
 /** How many recent events `ton issues show` prints. */
 const SHOW_RECENT_EVENTS = 5;
 
+/** Default maximum number of events returned by `ton issues events`. */
+const DEFAULT_EVENTS_LIMIT = 50;
+
+const parseEventsLimit = (raw: unknown): number => {
+  if (raw === undefined || raw === null) return DEFAULT_EVENTS_LIMIT;
+  if (typeof raw === 'string' && raw.trim() === '') {
+    throw new SilentError('--limit must be a whole number (got "").');
+  }
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+  if (!Number.isInteger(n)) {
+    throw new SilentError(`--limit must be a whole number (got "${String(raw)}").`);
+  }
+  return Math.max(1, n);
+};
+
 const GH_PR_URL_RE =
   /^https?:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/pull\/(\d+)/i;
 
@@ -715,7 +730,7 @@ export const runIssuesCommand = async (
       const rawRef = optString(rest[0]);
       if (!rawRef) {
         throw new SilentError(
-          'Usage: ton issues events <code|id> [--filter all|comments|agents]'
+          'Usage: ton issues events <code|id> [--filter all|comments|agents] [--limit <n>]'
         );
       }
       const filter = oneOf(
@@ -723,8 +738,10 @@ export const runIssuesCommand = async (
         EVENT_FILTERS,
         '--filter'
       );
+      const limit = parseEventsLimit(options.limit);
       const ref = await resolveIssueRef(client, rawRef);
-      const events = await client.listIssueEvents(ref, filter);
+      const allEvents = await client.listIssueEvents(ref, filter);
+      const events = allEvents.slice(-limit);
       if (isJsonMode(options)) {
         writeJson(runtime, events);
         return 0;
@@ -1110,7 +1127,7 @@ export const registerIssuesCommand = (
     .option('--labels <labels>', 'Comma-separated labels ("none" clears on update)')
     .option('--filter <filter>', 'Events to show: all|comments|agents (events)')
     .option('-q, --query <text>', 'Search issues by title or code (list)')
-    .option('--limit <n>', 'Max issues to return (list)')
+    .option('--limit <n>', 'Max items to return (list; events default 50)')
     .option('--pr <url>', 'GitHub PR URL to link (link)')
     .option('--repo <owner/repo>', 'GitHub repository owner/repo for PR link (link)')
     .option('--pr-number <n>', 'GitHub PR number for PR link (link)')
