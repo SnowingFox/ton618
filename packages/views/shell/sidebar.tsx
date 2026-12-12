@@ -45,7 +45,7 @@ import {
   useIssues,
   useNodes,
   usePlatform,
-  usePrefetchThread,
+  usePrefetchThreadOnHover,
   useProjectPRs,
   useProjects,
   useProviders,
@@ -174,7 +174,7 @@ function SidebarThreadRow({
   onPinToggle,
   onDelete,
 }: ThreadRowProps): React.JSX.Element {
-  const prefetchThread = usePrefetchThread();
+  const prefetchThread = usePrefetchThreadOnHover();
   const statusMeta = getThreadStatusMeta(thread.status);
   const title = thread.title || "Untitled thread";
 
@@ -209,11 +209,13 @@ function SidebarThreadRow({
         to={`/threads/${thread.id}`}
         onClick={onSelect}
         onMouseEnter={() => {
-          if (!active) prefetchThread(thread.id);
+          if (!active) prefetchThread.start(thread.id);
         }}
+        onMouseLeave={() => prefetchThread.cancel(thread.id)}
         onFocus={() => {
-          if (!active) prefetchThread(thread.id);
+          if (!active) prefetchThread.start(thread.id);
         }}
+        onBlur={() => prefetchThread.cancel(thread.id)}
         title={title}
         className="flex h-full min-w-0 flex-1 items-center gap-2 pl-1.5 text-caption outline-none"
       >

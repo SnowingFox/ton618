@@ -5,7 +5,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnswerQuestionInput,
   CreateBranchInput,
@@ -36,6 +36,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
+import { createHoverIntent, type HoverIntent } from "./hover-intent";
 import type { ApprovalDecision } from "../protocol/blocks";
 import type {
   Connector,
@@ -120,6 +121,7 @@ export * from "./issues";
 export * from "./connectors";
 export * from "./dev-auth";
 export * from "./integrations";
+export * from "./hover-intent";
 
 type QueryOptionOverrides<
   TData,
@@ -346,6 +348,35 @@ export function usePrefetchThread() {
         .catch(() => {});
     },
     [api, queryClient],
+  );
+}
+
+export interface PrefetchThreadOnHover {
+  /** Pointer entered / focus reached a thread row. */
+  start: (threadId: string) => void;
+  /** Pointer left / focus left the row. */
+  cancel: (threadId?: string) => void;
+}
+
+/**
+ * Hover-intent prefetch: the thread detail is only fetched once the pointer rests on a
+ * row for `PREFETCH_HOVER_INTENT_MS`, so sweeping over the sidebar fetches nothing.
+ */
+export function usePrefetchThreadOnHover(): PrefetchThreadOnHover {
+  const prefetch = usePrefetchThread();
+  const prefetchRef = useRef(prefetch);
+  prefetchRef.current = prefetch;
+  const intentRef = useRef<HoverIntent | null>(null);
+  if (intentRef.current === null) {
+    intentRef.current = createHoverIntent((threadId) => prefetchRef.current(threadId));
+  }
+  useEffect(() => () => intentRef.current?.cancel(), []);
+  return useMemo(
+    () => ({
+      start: (threadId: string) => intentRef.current?.enter(threadId),
+      cancel: (threadId?: string) => intentRef.current?.leave(threadId),
+    }),
+    [],
   );
 }
 
