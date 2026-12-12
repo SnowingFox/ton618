@@ -833,6 +833,17 @@ export function useThreadStream(
   );
   const clientRef = useRef<ThreadWSClient | null>(null);
 
+  // The thread on screen is never evicted from memory; opening it bumps its recency.
+  useEffect(() => {
+    if (!threadId) return;
+    useThreadStreamStore.getState().setActiveThread(threadId);
+    return () => {
+      if (useThreadStreamStore.getState().activeThreadId === threadId) {
+        useThreadStreamStore.getState().setActiveThread(null);
+      }
+    };
+  }, [threadId]);
+
   // No in-memory state yet: paint the persisted snapshot while the network loads.
   // The server detail then replaces it whatever its seq (shouldHydrateFromServer).
   useEffect(() => {

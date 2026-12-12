@@ -83,6 +83,12 @@ export interface HydrateOptions {
 
 export interface ThreadStreamStore {
   threads: Record<string, ThreadStreamState>;
+  /** Thread ids, least recently opened first (drives in-memory eviction). */
+  recentThreadIds: string[];
+  /** The thread on screen; never evicted. */
+  activeThreadId: string | null;
+  /** Mark a thread as on screen (or none) and evict beyond `MAX_RETAINED_THREADS`. */
+  setActiveThread: (threadId: string | null) => void;
   hydrate: (threadId: string, detail: ThreadDetail, options?: HydrateOptions) => void;
   prependHistory: (threadId: string, page: ThreadHistoryPage) => void;
   applyEvent: (
@@ -2489,8 +2495,75 @@ function reduceThreadEventInner(
   }
 }
 
+/** Threads kept in memory; older ones are rebuilt from a snapshot or the network. */
+export const MAX_RETAINED_THREADS = 20;
+
+/** A live or streaming turn: its state can't be rebuilt from a snapshot. */
+function isThreadBusy(state: ThreadStreamState): boolean {
+  if (state.activeTurnId) return true;
+  if (state.status === "running") return true;
+  return (
+    Object.keys(state.activeTextBlockIdByTurn).length > 0 ||
+    Object.keys(state.activeThinkingBlockIdByTurn).length > 0
+  );
+}
+
+/** Move `threadId` to the most-recent end. */
+function touchRecent(recent: readonly string[], threadId: string): string[] {
+  const next = recent.filter((id) => id !== threadId);
+  next.push(threadId);
+  return next;
+}
+
+/**
+ * Drop the least recently opened threads beyond `max`, never the active thread, the
+ * most recently touched one, nor one with a live or streaming turn. Pure.
+ */
+export function evictRetainedThreads(
+  threads: Record<string, ThreadStreamState>,
+  recent: readonly string[],
+  activeThreadId: string | null,
+  max: number = MAX_RETAINED_THREADS,
+): { threads: Record<string, ThreadStreamState>; recentThreadIds: string[] } {
+  const ordered = recent.filter((id) => id in threads);
+  for (const id of Object.keys(threads)) {
+    if (!ordered.includes(id)) ordered.unshift(id);
+  }
+  let excess = ordered.length - max;
+  if (excess <= 0) {
+    return { threads, recentThreadIds: ordered.length === recent.length ? [...recent] : ordered };
+  }
+  const evicted = new Set<string>();
+  const newest = ordered[ordered.length - 1];
+  for (const id of ordered) {
+    if (excess <= 0) break;
+    const state = threads[id];
+    if (!state || id === activeThreadId || id === newest || isThreadBusy(state)) continue;
+    evicted.add(id);
+    excess -= 1;
+  }
+  if (evicted.size === 0) return { threads, recentThreadIds: ordered };
+  const nextThreads: Record<string, ThreadStreamState> = {};
+  for (const [id, state] of Object.entries(threads)) {
+    if (!evicted.has(id)) nextThreads[id] = state;
+  }
+  return { threads: nextThreads, recentThreadIds: ordered.filter((id) => !evicted.has(id)) };
+}
+
 export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   threads: {},
+  recentThreadIds: [],
+  activeThreadId: null,
+
+  setActiveThread: (threadId) =>
+    set((store) => {
+      if (!threadId) {
+        return store.activeThreadId === null ? store : { activeThreadId: null };
+      }
+      const recent = touchRecent(store.recentThreadIds, threadId);
+      const evicted = evictRetainedThreads(store.threads, recent, threadId);
+      return { activeThreadId: threadId, ...evicted };
+    }),
 
   hydrate: (threadId, detail, options) =>
     set((store) => {
@@ -2504,12 +2577,14 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         existing?.hydratedFromSnapshot ? snapshotCarryOver(existing) : existing,
       );
       if (fromSnapshot) next.hydratedFromSnapshot = true;
-      return {
-        threads: {
-          ...store.threads,
-          [threadId]: next,
-        },
-      };
+      const threads = { ...store.threads, [threadId]: next };
+      if (existing) return { threads };
+      // A thread new to memory (opened, prefetched): keep the retained set bounded.
+      return evictRetainedThreads(
+        threads,
+        touchRecent(store.recentThreadIds, threadId),
+        store.activeThreadId,
+      );
     }),
 
   prependHistory: (threadId, page) =>
@@ -2719,10 +2794,13 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       if (!(threadId in store.threads)) return store;
       const nextThreads = { ...store.threads };
       delete nextThreads[threadId];
-      return { threads: nextThreads };
+      return {
+        threads: nextThreads,
+        recentThreadIds: store.recentThreadIds.filter((id) => id !== threadId),
+      };
     }),
 
-  reset: () => set({ threads: {} }),
+  reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null }),
 }));
 
 export function getOrderedBlocks(
