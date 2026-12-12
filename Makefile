@@ -34,7 +34,7 @@ server: build-server
 	cd server && ./bin/ton618-server
 
 dev-auth: build-server
-	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
+	cd server && TON618_AUTH_MODE=jwt TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} TON618_EMAIL_ALLOW_DEV_LOG=1 TON618_ALLOWED_ORIGINS="http://localhost:5178,http://127.0.0.1:5178,https://ton618.ai-skills.sh" ./bin/ton618-server
 
 # Developer mock sign-in (docs/auth-and-product-setup.md "Developer mock sign-in"): a separate
 # jwt server with /api/dev/auth/* personas on its own port and its own throwaway database
@@ -49,6 +49,7 @@ dev-mock: build-server
 		TON618_ADDR="$(DEV_MOCK_ADDR)" \
 		DATABASE_URL="$${DATABASE_URL:-$(DEV_MOCK_DATABASE_URL)}" \
 		TON618_EMAIL_PROVIDER=$${TON618_EMAIL_PROVIDER:-dev_log} \
+		TON618_EMAIL_ALLOW_DEV_LOG=1 \
 		TON618_EMBEDDED_LOCAL_NODE=$${TON618_EMBEDDED_LOCAL_NODE:-false} \
 		TON618_ALLOWED_ORIGINS="http://localhost:$(DEV_MOCK_WEB_PORT),http://127.0.0.1:$(DEV_MOCK_WEB_PORT)" \
 		./bin/ton618-server

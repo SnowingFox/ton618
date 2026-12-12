@@ -34,9 +34,10 @@ services:
       # Reach host Magpie gateway if running on macOS/Docker Desktop (or connect ton618-daemon to ws://localhost:8618/ws/nodes)
       TON618_MAGPIE_URL: ${TON618_MAGPIE_URL:-http://host.docker.internal:3425}
       # Local owner: the host's browser reaches the server from the docker bridge, not
-      # loopback, so it signs in with the one-time login link the server prints at startup
-      # (`docker compose logs ton618 | grep ls=`); it sets an HttpOnly cookie. The ton CLI on
-      # the host uses TON618_TOKEN=$(docker compose exec ton618 cat /var/lib/ton618/local-secret).
+      # loopback, so it signs in with a login link built from the local secret file
+      # (`docker compose exec -T ton618 cat /var/lib/ton618/local-secret`); it sets an HttpOnly
+      # cookie. The ton CLI on the host uses TON618_TOKEN=$(...) too. The startup log names the
+      # file but never prints the secret.
       # Don't put the bridge in TON618_AUTH_TRUSTED_NETWORKS: every container on it would be
       # the owner.
       TON618_LOCAL_TRUST: ${TON618_LOCAL_TRUST:-secret}

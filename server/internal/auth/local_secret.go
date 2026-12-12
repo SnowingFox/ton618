@@ -20,8 +20,9 @@ import (
 //   - the ton CLI, the desktop app (renderer requests and its daemon) send it as
 //     `Authorization: Bearer ton_ls_…`;
 //   - browsers hold it in the HttpOnly, SameSite=Strict cookie ton618_ls, set by the login URL
-//     `<server>/?ls=<secret>` (printed at startup; cookies are per host, not per port, so the
-//     Vite dev server on 127.0.0.1:5178 sends the same cookie through its proxy).
+//     `<server>/?ls=<secret>` (built from the 0600 file, never printed in full to the server log;
+//     cookies are per host, not per port, so the Vite dev server on 127.0.0.1:5178 sends the
+//     same cookie through its proxy).
 const (
 	LocalSecretPrefix = "ton_ls_"
 	LocalSecretCookie = "ton618_ls"

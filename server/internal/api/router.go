@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -221,7 +222,13 @@ func NewServer(deps Dependencies) *Server {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
 	s.mailer = auth.NewMailer(deps.Config.Email)
-	if deps.DB != nil && s.authSvc != nil {
+	if s.mailer.ProviderName() == "dev_log" && !deps.Config.EmailDevLogAllowed() {
+		// The dev_log mailer prints OTP codes and invite links to the server log. Never do
+		// that in a production/jwt deployment unless the operator explicitly opted in.
+		log.Printf("[api] email auth disabled: the dev_log mailer may not log secrets (auth=%q env=%q); configure cf_email, resend or smtp (or set TON618_EMAIL_ALLOW_DEV_LOG=1 for a local dev server)", deps.Config.AuthMode, deps.Config.Env)
+		s.mailer = nil
+	}
+	if deps.DB != nil && s.authSvc != nil && s.mailer != nil {
 		s.otpSvc = auth.NewOTPService(deps.DB, s.authSvc, s.mailer, s.kvValues())
 	}
 	if deps.Config.GoogleClientID != "" && deps.Config.GoogleClientSecret != "" {
