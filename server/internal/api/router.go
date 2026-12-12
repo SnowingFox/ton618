@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -754,7 +755,9 @@ func decodeJSON(r *http.Request, dst any) error {
 	// Allow up to 150 MiB JSON bodies to accommodate up to 10 base64-encoded 10 MB image attachments.
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 150<<20))
 	if err := dec.Decode(dst); err != nil {
-		if strings.Contains(err.Error(), "EOF") {
+		// Only a genuinely empty body means "no input"; io.ErrUnexpectedEOF from a
+		// truncated payload must surface as a 400 rather than silently succeeding.
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		return err
