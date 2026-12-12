@@ -289,6 +289,59 @@ describe("subagent extraction and sorting", () => {
       status: "completed",
     });
   });
+
+  test("extractSubagentSummaries gives the same rows with or without the tasks list", () => {
+    const base = {
+      threadId: "t1",
+      turnId: "turn-1",
+      kind: "task" as const,
+      createdAt: "2026-12-12T00:00:00Z",
+      updatedAt: "2026-12-12T00:01:00Z",
+    };
+    const blocks = [
+      {
+        ...base,
+        id: "task-owner",
+        seq: 1,
+        task: {
+          taskId: "toolu_owner",
+          callId: "toolu_owner",
+          kind: "subagent",
+          title: "Review the parser",
+          status: "completed",
+          output: "Async agent launched successfully.\nagentId: nativetwin1",
+          startedAt: "2026-12-12T00:00:00Z",
+          completedAt: "2026-12-12T00:01:00Z",
+        },
+      },
+      {
+        ...base,
+        id: "task-twin",
+        seq: 2,
+        task: {
+          taskId: "nativetwin1",
+          kind: "subagent",
+          title: "Review the parser",
+          status: "running",
+          startedAt: "2026-12-12T00:00:01Z",
+        },
+      },
+    ] as unknown as ThreadDetail["blocks"];
+    const withoutList: ThreadDetail = {
+      thread: makeThread({ modelKey: "anthropic/claude-opus-4-6" }),
+      turns: [],
+      blocks,
+      liveActive: false,
+      latestSeq: 2,
+    };
+    const withList: ThreadDetail = {
+      ...withoutList,
+      tasks: blocks.flatMap((b) => (b.kind === "task" ? [b.task] : [])),
+    };
+    const rows = extractSubagentSummaries(withoutList);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows).toEqual(extractSubagentSummaries(withList));
+  });
 });
 
 describe("flat inline entity triggers", () => {

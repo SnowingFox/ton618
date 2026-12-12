@@ -514,6 +514,8 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	opts.CompactAttachments = parseBoolQuery(q, "compactAttachments")
+	// The top-level tasks list duplicates every task block; only send it on request.
+	opts.IncludeTasks = parseBoolQuery(q, "includeTasks")
 
 	detail, err := s.db.GetThreadDetailWindow(r.Context(), id, opts)
 	if err != nil {

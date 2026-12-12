@@ -276,7 +276,11 @@ export function useThreads(
   });
 }
 
-export const DEFAULT_THREAD_WINDOW_TURNS = 12;
+/**
+ * Turns fetched when a thread opens and per "load earlier turns" page. Kept small: one
+ * big turn can carry megabytes of tool output and subagent steps.
+ */
+export const DEFAULT_THREAD_WINDOW_TURNS = 6;
 
 export type UseThreadOptions = QueryOptionOverrides<ThreadDetail, QueryKey> &
   GetThreadOptions;

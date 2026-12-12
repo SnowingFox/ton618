@@ -369,6 +369,11 @@ export interface SetThreadWorktreeInput {
 export interface GetThreadOptions {
   limitTurns?: number;
   compactAttachments?: boolean;
+  /**
+   * Also return the top-level `tasks` list. It repeats the task carried by each task
+   * block (a large share of a big window), so the web app derives tasks from blocks.
+   */
+  includeTasks?: boolean;
 }
 
 export interface GetThreadHistoryParams {
@@ -1384,6 +1389,9 @@ export class Ton618ApiClient {
     }
     if (opts?.compactAttachments) {
       query.compactAttachments = "1";
+    }
+    if (opts?.includeTasks) {
+      query.includeTasks = "1";
     }
     const detail = await this.request<ThreadDetail>(`/api/threads/${enc(id)}`, {
       signal,

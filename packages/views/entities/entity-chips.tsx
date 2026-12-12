@@ -912,7 +912,12 @@ export function extractSubagentSummaries(
     walkBlock(block.id);
   }
 
-  for (const task of detail.tasks ?? []) {
+  // The server only sends the top-level `tasks` list on request; the task blocks carry
+  // the same tasks.
+  const listedTasks =
+    detail.tasks ??
+    (detail.blocks ?? []).flatMap((block) => (block.kind === "task" ? [block.task] : []));
+  for (const task of listedTasks) {
     if (getTaskFamily(task) !== "subagent") continue;
     if (isPhantomSubagentTask(task)) continue;
     pushTask(task);
