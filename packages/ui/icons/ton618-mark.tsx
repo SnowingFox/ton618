@@ -1,69 +1,113 @@
-import type * as React from "react"
+import * as React from "react"
 import { cn } from "../lib/utils"
 
 export interface Ton618MarkProps extends React.SVGProps<SVGSVGElement> {
   /** Pixel size shortcut (applies to width and height unless overridden by className). */
   size?: number | string
+  /** Visual variant: monochrome UI mark (`"mark"`) or dark rounded-square badge (`"app-icon"`). */
+  variant?: "mark" | "app-icon"
 }
 
 /**
- * 16x16 pixel-art supermassive black hole & tilted accretion ring emblem.
- * Integer-aligned crisp edges (`shapeRendering="crispEdges"`), monochrome `currentColor`.
+ * 16x16 "Einstein Horizon" pixel black-hole mark:
+ * two symmetrical gravitationally lensed photon arcs framing a dark event-horizon
+ * void and a full-width equatorial accretion disk.
+ *
+ * Pure 2px module geometry on an integer 16x16 grid (7 rects, 4-way mirror symmetric)
+ * so every stroke stays crisp from 11px tab icons up to 1024px desktop artwork.
  */
-const PIXEL_RECTS: ReadonlyArray<readonly [x: number, y: number, w: number, h: number]> = [
-  // Top gravitational-lensed photon arch
-  [5, 0, 6, 1],
-  [3, 1, 3, 1],
-  [10, 1, 3, 1],
-  [2, 2, 2, 1],
-  [12, 2, 2, 1],
-  [2, 3, 1, 1],
-  [13, 3, 1, 1],
+export const TON618_MARK_RECTS: ReadonlyArray<
+  readonly [x: number, y: number, w: number, h: number]
+> = [
+  // Top gravitational-lensed photon arc
+  [4, 1, 8, 2],
+  [2, 3, 2, 2],
+  [12, 3, 2, 2],
 
-  // Side lensed ring + tilted accretion disk sweeping bottom-left to top-right
-  [1, 4, 1, 1],
-  [14, 4, 2, 1],
+  // Full-width equatorial accretion disk
+  [0, 7, 16, 2],
 
-  [1, 5, 1, 1],
-  [11, 5, 4, 1],
-
-  [1, 6, 1, 1],
-  [9, 6, 4, 1],
-  [14, 6, 1, 1],
-
-  [1, 7, 1, 1],
-  [7, 7, 4, 1],
-  [14, 7, 1, 1],
-
-  [1, 8, 1, 1],
-  [5, 8, 4, 1],
-  [14, 8, 1, 1],
-
-  [1, 9, 1, 1],
-  [3, 9, 4, 1],
-  [14, 9, 1, 1],
-
-  [1, 10, 4, 1],
-  [14, 10, 1, 1],
-
-  [0, 11, 2, 1],
-  [14, 11, 1, 1],
-
-  // Bottom gravitational-lensed photon arch
-  [2, 12, 1, 1],
-  [13, 12, 1, 1],
-  [2, 13, 2, 1],
-  [12, 13, 2, 1],
-  [3, 14, 3, 1],
-  [10, 14, 3, 1],
-  [5, 15, 6, 1],
+  // Bottom gravitational-lensed photon arc
+  [2, 11, 2, 2],
+  [12, 11, 2, 2],
+  [4, 13, 8, 2],
 ]
+
+export interface Ton618AppIconProps extends React.SVGProps<SVGSVGElement> {
+  /** Pixel size shortcut (applies to width and height unless overridden by className). */
+  size?: number | string
+}
+
+/**
+ * Dark rounded-square app-icon variant of the TON 618 mark.
+ */
+export function Ton618AppIcon({
+  size = 32,
+  className,
+  ...props
+}: Ton618AppIconProps): React.JSX.Element {
+  const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "")
+  const bgId = `ton618-bg-${uid}`
+  const sheenId = `ton618-sheen-${uid}`
+  const rimId = `ton618-rim-${uid}`
+
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      aria-hidden="true"
+      className={cn("shrink-0", className)}
+      {...props}
+    >
+      <defs>
+        <linearGradient id={bgId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#222120" />
+          <stop offset="100%" stopColor="#0b0b0c" />
+        </linearGradient>
+        <radialGradient id={sheenId} cx="50%" cy="44%" r="54%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.08" />
+          <stop offset="60%" stopColor="#ffffff" stopOpacity="0.015" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id={rimId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.2" />
+          <stop offset="45%" stopColor="#ffffff" stopOpacity="0.06" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+      <rect width="24" height="24" rx="5.5" fill={`url(#${bgId})`} />
+      <rect width="24" height="24" rx="5.5" fill={`url(#${sheenId})`} />
+      <rect
+        x="0.375"
+        y="0.375"
+        width="23.25"
+        height="23.25"
+        rx="5.125"
+        fill="none"
+        stroke={`url(#${rimId})`}
+        strokeWidth="0.75"
+      />
+      <g transform="translate(4 4)" fill="#f4f4f2" shapeRendering="crispEdges">
+        {TON618_MARK_RECTS.map(([x, y, w, h]) => (
+          <rect key={`${x}-${y}`} x={x} y={y} width={w} height={h} />
+        ))}
+      </g>
+    </svg>
+  )
+}
 
 export function Ton618Mark({
   size = 16,
+  variant = "mark",
   className,
   ...props
 }: Ton618MarkProps): React.JSX.Element {
+  if (variant === "app-icon") {
+    return <Ton618AppIcon size={size} className={className} {...props} />
+  }
+
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -76,7 +120,7 @@ export function Ton618Mark({
       className={cn("shrink-0", className)}
       {...props}
     >
-      {PIXEL_RECTS.map(([x, y, w, h]) => (
+      {TON618_MARK_RECTS.map(([x, y, w, h]) => (
         <rect key={`${x}-${y}`} x={x} y={y} width={w} height={h} />
       ))}
     </svg>
@@ -110,6 +154,7 @@ export function Ton618Wordmark({
 }
 
 /**
- * Self-contained adaptive SVG favicon string with embedded light/dark preference media query.
+ * Self-contained dark rounded-square SVG favicon matching `apps/web/public/favicon.svg`
+ * and `apps/site/app/icon.svg`.
  */
-export const TON618_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><style>rect{fill:#18181b}@media(prefers-color-scheme:dark){rect{fill:#f4f4f5}}</style>${PIXEL_RECTS.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`).join("")}</svg>`
+export const TON618_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22"><rect width="22" height="22" rx="5" fill="#141413"/><rect x="0.5" y="0.5" width="21" height="21" rx="4.5" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="1"/><g transform="translate(3 3)" fill="#f4f4f2" shape-rendering="crispEdges">${TON618_MARK_RECTS.map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}"/>`).join("")}</g></svg>`
