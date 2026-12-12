@@ -4,11 +4,13 @@ import {
   ChevronLeft,
   CircleDot,
   Cloud,
+  CornerDownRight,
   FileDiff,
   FolderTree,
   GitPullRequest,
   Globe,
   LayoutGrid,
+  MessageSquarePlus,
   PanelRightClose,
   Play,
   Plus,
@@ -68,9 +70,13 @@ import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import { effectivePullRequestState } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 import { SetupTab } from "./setup-tab";
+import { getSideChatStore, useSideChat } from "./side-chat-store";
+import { SideChatTab } from "./side-chat-tab";
 import {
   isIssueTabId,
+  isSideTabId,
   parseIssueTabId,
+  parseSideTabId,
   useThreadWorkspacePanelState,
   useWorkspacePanelStore,
   type WorkspacePanelTab,
@@ -140,6 +146,28 @@ function IssueTabLabel({
   );
 }
 
+function SideTabLabel({
+  threadId,
+  sideId,
+}: {
+  threadId: string;
+  sideId: string;
+}): React.JSX.Element {
+  const chat = useSideChat(threadId, sideId);
+  const title = chat?.title || "Side chat";
+  const pending = chat?.messages.some((m) => m.status === "pending") ?? false;
+  return (
+    <span className="flex max-w-[130px] items-center gap-1" title={title}>
+      {pending ? (
+        <DotGridLoader size={9} label="Thinking" className="shrink-0 text-foreground/75" />
+      ) : (
+        <CornerDownRight className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+      )}
+      <span className="truncate whitespace-nowrap">{title}</span>
+    </span>
+  );
+}
+
 const TAB_META: Record<
   WorkspacePanelTab,
   {
@@ -157,7 +185,7 @@ const TAB_META: Record<
 };
 
 interface AddMenuViewItem {
-  id: WorkspacePanelTab | "browser";
+  id: WorkspacePanelTab | "browser" | "new-side-chat";
   label: string;
   description: string;
   Icon: React.ComponentType<{ className?: string }>;
@@ -204,6 +232,8 @@ export function WorkspacePanel({
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
+  const openSideTab = useWorkspacePanelStore((s) => s.openSideTab);
+  const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
 
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -295,9 +325,15 @@ export function WorkspacePanel({
   const menuItems = React.useMemo<AddMenuViewItem[]>(() => {
     const items: AddMenuViewItem[] = [
       {
+        id: "new-side-chat",
+        label: "New side chat",
+        description: "Ask on the side without interrupting (/side)",
+        Icon: MessageSquarePlus,
+      },
+      {
         id: "overview",
         label: "Overview",
-        description: isBot ? "Crew, PRs, files, and captain artifacts" : "Subagents, PRs, files, and changes",
+        description: isBot ? "Issues, crew threads, and pull requests" : "Subagents, PRs, files, and changes",
         Icon: LayoutGrid,
       },
       {
@@ -376,6 +412,7 @@ export function WorkspacePanel({
       ? "overview"
       : panelState.activeTab;
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
+  const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
 
   const isFullscreen = presentation === "fullscreen";
   const leaving = presence.leaving;
@@ -415,9 +452,11 @@ export function WorkspacePanel({
         >
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
-            const meta = issueRef ? null : TAB_META[tab as WorkspacePanelTab];
-            if (!issueRef && !meta) return null;
-            const label = meta?.label ?? issueRef ?? "Issue";
+            const sideRef = isSideTabId(tab) ? parseSideTabId(tab) : null;
+            const meta =
+              issueRef || sideRef ? null : TAB_META[tab as WorkspacePanelTab];
+            if (!issueRef && !sideRef && !meta) return null;
+            const label = meta?.label ?? issueRef ?? (sideRef ? "Side chat" : "Tab");
             const selected = activeTab === tab;
             const pinned = tab === "overview" || tab === "issues";
             const closeable = tab !== "overview";
@@ -444,6 +483,8 @@ export function WorkspacePanel({
                 >
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
+                  ) : sideRef ? (
+                    <SideTabLabel threadId={threadId} sideId={sideRef} />
                   ) : (
                     <span className="whitespace-nowrap">{label}</span>
                   )}
@@ -460,6 +501,7 @@ export function WorkspacePanel({
                     onClick={(e) => {
                       e.stopPropagation();
                       if (issueRef) closeIssueTab(threadId, issueRef, defaults);
+                      else if (sideRef) closeSideTab(threadId, sideRef, defaults);
                       else closeTab(threadId, tab, defaults);
                     }}
                     className={cn(
@@ -523,7 +565,10 @@ export function WorkspacePanel({
               ) : (
                 filteredMenuItems.map((item) => {
                   const Icon = item.Icon;
-                  const isCurrent = item.id !== "browser" && activeTab === item.id;
+                  const isCurrent =
+                    item.id !== "browser" &&
+                    item.id !== "new-side-chat" &&
+                    activeTab === item.id;
                   return (
                     <DropdownMenuItem
                       key={item.id}
@@ -532,6 +577,9 @@ export function WorkspacePanel({
                         setMenuSearch("");
                         if (item.id === "browser") {
                           onOpenBrowser?.();
+                        } else if (item.id === "new-side-chat") {
+                          const chat = getSideChatStore().createSideChat(threadId);
+                          openSideTab(threadId, chat.id, defaults);
                         } else {
                           openTab(threadId, item.id, defaults);
                         }
@@ -637,7 +685,7 @@ export function WorkspacePanel({
         title="Couldn't render panel view"
         description="Something went wrong displaying this tab."
       >
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div key={activeTab} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === "overview" && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <OverviewTab
@@ -681,6 +729,15 @@ export function WorkspacePanel({
               onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}
+            />
+          )}
+
+          {activeSideId && (
+            <SideChatTab
+              key={activeSideId}
+              threadId={threadId}
+              sideId={activeSideId}
+              onClose={() => closeSideTab(threadId, activeSideId, defaults)}
             />
           )}
 

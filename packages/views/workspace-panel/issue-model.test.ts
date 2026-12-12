@@ -7,13 +7,17 @@ import {
   formatDueDate,
   groupActivity,
   groupIssues,
+  guessModelBrandLogo,
   isIssueAssignedToBot,
   isStatusCollapsedByDefault,
   issueGroupStatus,
   issueOwnerLine,
   normalizeIssuePriority,
   parsePullRequestUrl,
+  partitionOverviewSubagents,
+  partitionOverviewThreads,
   priorityBarCount,
+  shortModelLabel,
   subIssueProgress,
   threadInitials,
 } from "./issue-model";
@@ -352,5 +356,60 @@ describe("event descriptions", () => {
       prUrl: "https://github.com/acme/repo/pull/42",
     });
     expect(parsePullRequestUrl("not a url")).toBeNull();
+  });
+});
+
+describe("overview active-first sorting & model label helpers", () => {
+  test("partitionOverviewThreads puts awaiting & running threads before idle/error threads by recency", () => {
+    const threads = [
+      makeThread({ id: "idle-new", status: "idle", lastActivityAt: "2026-12-10T12:00:00Z" }),
+      makeThread({ id: "run-old", status: "running", lastActivityAt: "2026-12-10T10:00:00Z" }),
+      makeThread({ id: "err-mid", status: "error", lastActivityAt: "2026-12-10T11:00:00Z" }),
+      makeThread({ id: "await-1", status: "awaiting_approval", lastActivityAt: "2026-12-10T09:00:00Z" }),
+      makeThread({ id: "run-new", status: "running", lastActivityAt: "2026-12-10T11:30:00Z" }),
+    ];
+    const part = partitionOverviewThreads(threads);
+    expect(part.active.map((t) => t.id)).toEqual(["await-1", "run-new", "run-old"]);
+    expect(part.completed.map((t) => t.id)).toEqual(["idle-new", "err-mid"]);
+    expect(part.ordered.map((t) => t.id)).toEqual([
+      "await-1",
+      "run-new",
+      "run-old",
+      "idle-new",
+      "err-mid",
+    ]);
+  });
+
+  test("partitionOverviewSubagents puts running subagents first and completed newest-first behind", () => {
+    const entries = [
+      { id: "done-old", active: false, ts: 100 },
+      { id: "run-1", active: true, ts: 200 },
+      { id: "done-new", active: false, ts: 300 },
+      { id: "run-2", active: true, ts: 400 },
+    ];
+    const part = partitionOverviewSubagents(entries, (e) => ({
+      active: e.active,
+      timestampMs: e.ts,
+    }));
+    expect(part.active.map((e) => e.id)).toEqual(["run-2", "run-1"]);
+    expect(part.completed.map((e) => e.id)).toEqual(["done-new", "done-old"]);
+    expect(part.ordered.map((e) => e.id)).toEqual([
+      "run-2",
+      "run-1",
+      "done-new",
+      "done-old",
+    ]);
+  });
+
+  test("guessModelBrandLogo and shortModelLabel clean route prefixes and infer provider logos", () => {
+    expect(guessModelBrandLogo("anthropic/claude-sonnet-5-5")).toBe("anthropic");
+    expect(guessModelBrandLogo("ttadk-llmbox/deepseek-v4.1-flash")).toBe("deepseek");
+    expect(guessModelBrandLogo("openai/gpt-5.3-codex")).toBe("openai");
+    expect(guessModelBrandLogo("google/gemini-3-pro")).toBe("google");
+    expect(guessModelBrandLogo(undefined)).toBe("custom");
+
+    expect(shortModelLabel("claude-sonnet-5-5")).toBe("sonnet-5-5");
+    expect(shortModelLabel("ttadk-llmbox/deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
+    expect(shortModelLabel("anthropic/claude-opus-4-6-20260401")).toBe("opus-4-6");
   });
 });

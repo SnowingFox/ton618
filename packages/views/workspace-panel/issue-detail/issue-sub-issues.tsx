@@ -1,11 +1,12 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
-import type { Issue, Thread } from "@ton618/core";
+import { usePrefetchIssue, type Issue, type Thread } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { InlineIssueComposer } from "../issue-composer";
 import { isIssueAssignedToCrew, isIssueClosed } from "../issue-model";
 import {
   BotAvatar,
+  CollapsibleGroup,
   IssueStatusIcon,
   PanelIconButton,
   SectionHeader,
@@ -30,6 +31,7 @@ export function IssueSubIssues({
   onAddingChange: (adding: boolean) => void;
   onOpenIssue: (issue: Issue) => void;
 }): React.JSX.Element {
+  const prefetchIssue = usePrefetchIssue();
   const [open, setOpen] = React.useState(true);
   const closed = subIssues.filter(isIssueClosed).length;
   const crewById = React.useMemo(() => new Map(crew.map((t) => [t.id, t])), [crew]);
@@ -60,18 +62,21 @@ export function IssueSubIssues({
           </>
         }
       />
-      {open && (
-        <div className="flex flex-col">
+      <CollapsibleGroup open={open}>
+        <div className="flex flex-col pt-0.5">
           {subIssues.map((sub) => {
             const crewAssigned = isIssueAssignedToCrew(sub);
-            const member = crewAssigned && sub.assignedThreadId ? crewById.get(sub.assignedThreadId) : undefined;
+            const member =
+              crewAssigned && sub.assignedThreadId ? crewById.get(sub.assignedThreadId) : undefined;
             const botAssigned = Boolean(bot && sub.assignedThreadId === bot.id);
             return (
               <button
                 key={sub.id}
                 type="button"
+                onMouseEnter={() => prefetchIssue(sub.id)}
+                onFocus={() => prefetchIssue(sub.id)}
                 onClick={() => onOpenIssue(sub)}
-                className="group/sub flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-secondary/60 focus-visible:bg-secondary/60"
+                className="group/sub flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
               >
                 <IssueStatusIcon status={sub.status} size={13} />
                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
@@ -88,7 +93,9 @@ export function IssueSubIssues({
                 {crewAssigned ? (
                   <span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground-2">
                     <ThreadChip code={member?.code} title={member?.title} size={14} />
-                    <span className="max-w-[7rem] truncate">{member?.code ?? member?.title ?? "Crew"}</span>
+                    <span className="max-w-[7rem] truncate">
+                      {member?.code ?? member?.title ?? "Crew"}
+                    </span>
                   </span>
                 ) : botAssigned && bot ? (
                   <span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground-2">
@@ -96,7 +103,9 @@ export function IssueSubIssues({
                     <span className="max-w-[7rem] truncate">{bot.name}</span>
                   </span>
                 ) : (
-                  <span className="shrink-0 text-caption text-muted-foreground-3">No assignee</span>
+                  <span className="shrink-0 text-caption text-muted-foreground-3">
+                    No assignee
+                  </span>
                 )}
               </button>
             );
@@ -122,7 +131,7 @@ export function IssueSubIssues({
             </div>
           )}
         </div>
-      )}
+      </CollapsibleGroup>
     </section>
   );
 }

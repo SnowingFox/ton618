@@ -554,6 +554,9 @@ export function ComposerCard({
       case "plan":
         replaceActiveSlashWithText("/plan");
         return;
+      case "side":
+        replaceActiveSlashWithText("/side");
+        return;
       case "btw":
         replaceActiveSlashWithText("/btw");
         return;
@@ -834,7 +837,9 @@ export function ComposerCard({
                 >
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
                     {item.id === "plan" && <ListTodo className="size-3" />}
-                    {item.id === "btw" && <MessageCircleQuestion className="size-3" />}
+                    {(item.id === "side" || item.id === "btw") && (
+                      <MessageCircleQuestion className="size-3" />
+                    )}
                     {item.id === "compact" && <Minimize2 className="size-3" />}
                     {item.id === "fast" && <Zap className="size-3" />}
                     {item.id === "clear" && <Trash2 className="size-3" />}
@@ -844,7 +849,7 @@ export function ComposerCard({
                       "shrink-0 font-medium",
                       item.id === "plan"
                         ? "text-token-plan"
-                        : item.id === "btw"
+                        : item.id === "side" || item.id === "btw"
                           ? "text-token-btw"
                           : "font-mono text-foreground",
                     )}

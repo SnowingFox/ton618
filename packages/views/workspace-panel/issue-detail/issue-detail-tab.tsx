@@ -195,9 +195,9 @@ export function IssueDetailTab({
                 render={
                   <button
                     type="button"
-                    aria-label="Owning bot"
-                    title="Owning bot"
-                    className="inline-flex h-7 max-w-[12rem] cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card pr-1.5 pl-1 text-caption font-medium text-foreground/90 shadow-plate transition-colors hover:border-border-3 hover:text-foreground"
+                    aria-label="Owning captain"
+                    title="Owning captain"
+                    className="inline-flex h-7 max-w-[12rem] cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card pr-1.5 pl-1 text-caption font-medium text-foreground/90 transition-colors hover:border-border-3 hover:text-foreground"
                   />
                 }
               >
@@ -206,11 +206,11 @@ export function IssueDetailTab({
                 ) : (
                   <span className="size-[18px] rounded-[5px] bg-secondary" />
                 )}
-                <span className="truncate">{ownerBot?.name ?? "No bot"}</span>
+                <span className="truncate">{ownerBot?.name ?? "No captain"}</span>
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuLabel className="text-micro">Owning bot</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-micro">Owning captain</DropdownMenuLabel>
                 {bots.length === 0 && ownerBot && (
                   <DropdownMenuItem className="text-caption">
                     <BotAvatar bot={ownerBot} size={14} />
@@ -335,7 +335,7 @@ export function IssueDetailTab({
         </div>
       </div>
 
-      <IssueCommentComposer issue={issue} />
+      <IssueCommentComposer issue={issue} bots={bots} crew={crew} />
     </div>
   );
 }
