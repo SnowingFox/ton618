@@ -101,7 +101,7 @@ export function useBotIdentity(
     if (isBot) {
       return {
         id: threadId,
-        name: thread?.title || "Bot",
+        name: thread?.title || "Captain",
         avatar: thread?.captainAvatar,
       };
     }
@@ -152,7 +152,7 @@ export function IssuesTab({
       new Map(
         (captainsQuery.data ?? []).map((c) => [
           c.id,
-          { id: c.id, name: c.title || "Bot", avatar: c.captainAvatar },
+          { id: c.id, name: c.title || "Captain", avatar: c.captainAvatar },
         ]),
       ),
     [captainsQuery.data],

@@ -237,9 +237,9 @@ function SidebarThreadRow({
         </span>
       </AppLink>
 
-      <div className="relative flex h-full shrink-0 items-center justify-end">
+      <div className="flex h-full shrink-0 items-center justify-end">
         {/* At rest: optional cloud icon + status glyph + relative time (compact, no awkward gap) */}
-        <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/thread-row:opacity-0 group-has-[:focus-visible]/thread-row:opacity-0">
+        <span className="pointer-events-none flex items-center gap-1.5 pr-1 text-micro text-muted-foreground-3 tabular-nums group-hover/thread-row:hidden group-has-[:focus-visible]/thread-row:hidden">
           {isCloud && (
             <span
               data-slot="sidebar-thread-cloud"
@@ -254,8 +254,8 @@ function SidebarThreadRow({
           <span>{formatRelativeTime(thread.lastActivityAt)}</span>
         </span>
 
-        {/* Hover / keyboard focus only: actions overlap the right metadata cleanly */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-md pl-2 opacity-0 transition-opacity duration-100 group-hover/thread-row:pointer-events-auto group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100">
+        {/* Hover / keyboard focus only: occupies its own flex slot so it never overlaps the title */}
+        <div className="flex w-0 items-center gap-0.5 overflow-hidden opacity-0 group-hover/thread-row:w-auto group-hover/thread-row:overflow-visible group-hover/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:w-auto group-has-[:focus-visible]/thread-row:overflow-visible group-has-[:focus-visible]/thread-row:opacity-100">
           <button
             type="button"
             onClick={(e) => {
@@ -413,7 +413,7 @@ function SidebarBranchSection({
           >
             {name}
           </span>
-          <span className="flex h-4 shrink-0 items-center justify-end gap-1 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0">
+          <span className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
             {collapsed && (
               <span className="text-micro text-muted-foreground-3 tabular-nums">
                 {branch.threads.length}
@@ -433,19 +433,19 @@ function SidebarBranchSection({
           <PullRequestBadge
             pr={branchPr}
             compact
-            className="text-[10.5px] transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-0 group-hover/branch-header:opacity-0"
+            className="text-[10.5px] group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden"
           />
         )}
 
-        {/* Smooth hover actions: quick + new thread on branch, and Trash for linked worktrees */}
-        <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:opacity-100">
+        {/* Hover actions in flex flow so they never overlap long branch names */}
+        <div className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 group-has-[:focus-visible]/branch-header:w-auto group-has-[:focus-visible]/branch-header:overflow-visible group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:w-auto group-hover/branch-header:overflow-visible group-hover/branch-header:opacity-100">
           {onNewThreadOnBranch && (
             <button
               type="button"
               aria-label={`New thread on ${name}`}
               title={`New thread on ${name}`}
               onClick={() => onNewThreadOnBranch(name)}
-              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
             >
               <Plus className="size-3" />
             </button>
@@ -458,7 +458,7 @@ function SidebarBranchSection({
               onClick={() =>
                 onRemoveWorktree(worktreePath, name, branch.threads.length, hasRunning)
               }
-              className="pointer-events-auto inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
+              className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="size-3" />
             </button>
@@ -599,7 +599,10 @@ function SidebarProjectGroupSection({
       {projectPinned && (
         <Pin className="size-2.5 shrink-0 text-muted-foreground-3" />
       )}
-      <span className="flex shrink-0 items-center gap-1 pl-1 text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-0 group-hover/project-header:opacity-0 data-[menu-open=true]:opacity-0" data-menu-open={menuOpen ? "true" : undefined}>
+      <span
+        data-menu-open={menuOpen ? "true" : undefined}
+        className="flex shrink-0 items-center gap-1 pl-1 text-micro text-muted-foreground-3 tabular-nums group-has-[:focus-visible]/project-header:hidden group-hover/project-header:hidden data-[menu-open=true]:hidden"
+      >
         {collapsed && collapsedStatusGlyph}
         {collapsed && <span>{group.threads.length}</span>}
         <span className="inline-flex size-4 items-center justify-center">
@@ -637,10 +640,10 @@ function SidebarProjectGroupSection({
           headerButton
         )}
 
-        {/* Hover / keyboard-focus actions overlaid cleanly on the right edge */}
+        {/* Hover / keyboard-focus actions in flex flow so they never overlap the project name */}
         <div
           data-menu-open={menuOpen ? "true" : undefined}
-          className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0.5 pl-1 opacity-0 transition-opacity duration-100 group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:opacity-100 data-[menu-open=true]:opacity-100"
+          className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 group-has-[:focus-visible]/project-header:w-auto group-has-[:focus-visible]/project-header:overflow-visible group-has-[:focus-visible]/project-header:opacity-100 group-hover/project-header:w-auto group-hover/project-header:overflow-visible group-hover/project-header:opacity-100 data-[menu-open=true]:w-auto data-[menu-open=true]:overflow-visible data-[menu-open=true]:opacity-100"
         >
           {group.project && onMoveProject && (
             <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>

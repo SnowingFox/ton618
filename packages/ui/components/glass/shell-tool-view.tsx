@@ -162,35 +162,23 @@ function tokenizeCommandLine(line: string): CommandToken[] {
 function commandTokenClass(kind: CommandTokenKind, subtle = false): string | undefined {
   switch (kind) {
     case "cmd":
-      return subtle
-        ? "font-medium text-sky-700/90 dark:text-sky-300/90"
-        : "font-medium text-sky-700 dark:text-sky-300"
+      return subtle ? "font-medium text-foreground/85" : "font-medium text-foreground"
     case "subcmd":
-      return subtle
-        ? "text-indigo-700/85 dark:text-indigo-300/85"
-        : "text-indigo-700 dark:text-indigo-300"
+      return subtle ? "text-muted-foreground-1" : "text-foreground/90"
     case "flag":
-      return subtle
-        ? "text-violet-700/85 dark:text-violet-300/85"
-        : "text-violet-700 dark:text-violet-300"
+      return "text-muted-foreground-1"
     case "env":
-      return subtle
-        ? "text-amber-700/85 dark:text-amber-300/85"
-        : "text-amber-700 dark:text-amber-300"
+      return "text-muted-foreground-1"
     case "string":
-      return subtle
-        ? "text-emerald-700/85 dark:text-emerald-300/85"
-        : "text-emerald-700 dark:text-emerald-300"
+      return subtle ? "text-muted-foreground-1" : "text-foreground/85"
     case "path":
-      return subtle
-        ? "text-teal-700/85 dark:text-teal-300/85"
-        : "text-teal-700 dark:text-teal-300"
+      return subtle ? "text-muted-foreground-1" : "text-foreground/85"
     case "operator":
-      return "font-medium text-amber-600/90 dark:text-amber-400/90"
+      return "text-muted-foreground-2"
     case "comment":
       return "italic text-muted-foreground-3"
     case "arg":
-      return subtle ? "text-muted-foreground-1" : "text-foreground/85"
+      return "text-muted-foreground-1"
     case "space":
       return undefined
   }
@@ -543,9 +531,7 @@ export function ShellToolView({
 
   const promptColor = isError
     ? "text-destructive"
-    : isRunning
-      ? "text-sky-600 dark:text-sky-400"
-      : "text-emerald-600 dark:text-emerald-400"
+    : "text-muted-foreground-3"
 
   if (variant === "compact") {
     const trailingStatus =

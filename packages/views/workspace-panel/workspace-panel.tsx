@@ -80,6 +80,8 @@ import {
 export interface WorkspacePanelProps {
   threadId: string;
   thread?: Thread;
+  /** Target-validated working directory for workspace files & git status. */
+  cwd?: string;
   isBot: boolean;
   open: boolean;
   onClose: () => void;
@@ -149,6 +151,7 @@ interface AddMenuViewItem {
 export function WorkspacePanel({
   threadId,
   thread,
+  cwd,
   isBot,
   open,
   onClose,
@@ -272,7 +275,7 @@ export function WorkspacePanel({
       {
         id: "overview",
         label: "Overview",
-        description: isBot ? "Crew, PRs, and bot artifacts" : "Subagents, PRs, and changes",
+        description: isBot ? "Crew, PRs, files, and captain artifacts" : "Subagents, PRs, files, and changes",
         Icon: LayoutGrid,
       },
       {
@@ -285,7 +288,7 @@ export function WorkspacePanel({
       {
         id: "files",
         label: "Files",
-        description: isBot ? "Bot home files and project files" : "Browse workspace files",
+        description: isBot ? "Captain home files and project files" : "Browse workspace files",
         Icon: FolderTree,
       },
     ];
@@ -363,7 +366,7 @@ export function WorkspacePanel({
       defaultWidth={WORKSPACE_PANEL_WIDTH_DEFAULT}
       onWidthChange={setWorkspacePanelWidth}
       exiting={leaving}
-      label={isBot ? "Bot workspace panel" : "Workspace panel"}
+      label={isBot ? "Captain workspace panel" : "Workspace panel"}
       data-slot="workspace-panel"
       className={cn(!leaving && "glass-workspace-panel-enter", className)}
     >
@@ -618,6 +621,7 @@ export function WorkspacePanel({
               <OverviewTab
                 threadId={threadId}
                 thread={thread}
+                cwd={cwd}
                 isBot={isBot}
                 stream={stream}
                 pendingNeedsYou={pendingNeedsYou}
@@ -625,6 +629,7 @@ export function WorkspacePanel({
                 onOpenBotFile={(path) => openBotFile(threadId, path, defaults)}
                 onOpenSubagent={(taskId) => openSubagent(threadId, taskId, defaults)}
                 onOpenIssue={handleOpenIssue}
+                onOpenWorkspaceFile={onOpenWorkspaceFile}
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
                 onNavigateThread={onNavigateThread}
@@ -657,10 +662,11 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "files" && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <FilesTab
                 threadId={threadId}
                 thread={thread}
+                cwd={cwd}
                 isBot={isBot}
                 focusedBotFilePath={panelState.focusedBotFilePath}
                 onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
