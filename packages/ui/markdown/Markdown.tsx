@@ -10,7 +10,12 @@ import { ChartBlock } from "./ChartBlock"
 import { CodeBlock, InlineCode } from "./CodeBlock"
 import { DiagramBlock } from "./DiagramBlock"
 import { isFenceClosed, isMermaidLanguage } from "./diagram-utils"
-import { parseEntityHref, parseGitHubPrUrl, remarkInlineEntities } from "./entity-utils"
+import {
+  ENTITY_FROM_CODE_ATTR,
+  parseEntityHref,
+  parseGitHubPrUrl,
+  remarkInlineEntities,
+} from "./entity-utils"
 import { FileListBlock } from "./FileListBlock"
 import { markdownUrlTransform } from "./image-utils"
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
@@ -130,7 +135,7 @@ function createComponents(
         title={title}
       />
     ),
-    a: ({ href, children }) => {
+    a: ({ href, children, ...rest }) => {
       if (href) {
         const entityRef = parseEntityHref(href)
         if (entityRef) {
@@ -138,7 +143,11 @@ function createComponents(
           if (resolved !== null && resolved !== undefined) {
             return <>{resolved}</>
           }
-          // Unresolved entity tokens render verbatim as plain text (zero broken links).
+          // Unresolved entity tokens render verbatim (zero broken links): as inline code when
+          // the agent wrote them in backticks, otherwise as plain text.
+          if ((rest as Record<string, unknown>)[ENTITY_FROM_CODE_ATTR] !== undefined) {
+            return <InlineCode>{children}</InlineCode>
+          }
           return <>{children}</>
         }
 

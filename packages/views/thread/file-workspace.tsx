@@ -12,10 +12,10 @@ import {
   FileText,
   Folder,
   FolderOpen,
-  FolderTree,
   Image as ImageIcon,
   MessageSquarePlus,
   PanelRight,
+  Play,
   RefreshCw,
   Search,
   Terminal,
@@ -23,17 +23,26 @@ import {
   X,
 } from "lucide-react";
 import {
+  useMachines,
   usePlatform,
   useTargetFile,
   useTargetFiles,
   useTargetGit,
+  useTargets,
+  useWakeMachine,
+  type ExecutionTarget,
   type GitFileStatus,
+  type MachineDisplayStatus,
+  type MachineView,
 } from "@ton618/core";
 import {
   Button,
   CodeViewer,
+  DotGridLoader,
+  EmptyState,
   Markdown,
   Skeleton,
+  TextShimmer,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -44,6 +53,7 @@ import {
   toast,
   type LineHighlightRange,
 } from "@ton618/ui";
+import { isMachineAsleep, resolveDisplayStatus } from "../machines/machine-model";
 import { detectCodeLanguage, formatFileSize } from "../projects/project-ui";
 import {
   buildFileTree,
@@ -54,6 +64,11 @@ import {
   type FlatTreeRow,
 } from "./file-tree-model";
 import { extractFileLineChanges } from "./workspace-tabs";
+import {
+  isMissingPathError,
+  resolveWorkspaceFilesState,
+  type WorkspaceFilesUnavailable,
+} from "./workspace-files-state";
 
 export function fileIconForName(name: string, sizeClass = "size-3.5"): React.JSX.Element {
   const lower = name.toLowerCase();
@@ -209,6 +224,231 @@ const SVG_CHECKER_STYLE: React.CSSProperties = {
   backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
 };
 
+/* ── Availability: machine asleep / waking / workspace missing ─────────────── */
+
+interface WorkspaceMachineInfo {
+  /** The target is a cloud machine (its files need the machine awake). */
+  isCloud: boolean;
+  machine?: MachineView;
+  machineStatus?: MachineDisplayStatus;
+  /** The target's node is connected (`undefined` while targets load). */
+  targetOnline?: boolean;
+  /** Wake the machine (no-op when there is none); `pending` while the request is in flight. */
+  wake: () => void;
+  wakePending: boolean;
+}
+
+function findTargetMachine(
+  targetId: string | undefined,
+  targets: readonly ExecutionTarget[] | undefined,
+  machines: readonly MachineView[] | undefined,
+): { target?: ExecutionTarget; machine?: MachineView } {
+  if (!targetId) return {};
+  const target = targets?.find((t) => t.id === targetId);
+  const machine = target?.machineId
+    ? machines?.find((m) => m.id === target.machineId)
+    : machines?.find((m) => m.targetId === targetId);
+  return { target, machine };
+}
+
+/**
+ * Resolve the cloud machine behind a target (thread → target.machineId → machine) and expose
+ * a wake action. Both lists are shared, already-cached queries.
+ */
+function useWorkspaceMachine(targetId: string | undefined): WorkspaceMachineInfo {
+  const targetsQuery = useTargets({ enabled: Boolean(targetId) });
+  const machinesQuery = useMachines(undefined, { enabled: Boolean(targetId) });
+  const wakeMachine = useWakeMachine();
+  const { target, machine } = findTargetMachine(
+    targetId,
+    targetsQuery.data,
+    machinesQuery.data,
+  );
+  const isCloud = Boolean(target?.machineId || machine);
+  const machineId = machine?.id;
+  const wake = React.useCallback(() => {
+    if (!machineId) return;
+    wakeMachine.mutate(machineId, {
+      onError: (err) => toast.error(err.message || "Couldn't wake the machine"),
+    });
+  }, [machineId, wakeMachine]);
+  return {
+    isCloud,
+    machine,
+    machineStatus: machine ? resolveDisplayStatus(machine) : undefined,
+    targetOnline: target ? target.status === "online" : undefined,
+    wake,
+    wakePending: wakeMachine.isPending,
+  };
+}
+
+/**
+ * Files state for a target + cwd: gates the request on the machine being awake, refetches a
+ * failed listing once the machine / host comes back, and classifies what to show instead.
+ */
+function useWorkspaceFilesState(
+  targetId: string | undefined,
+  cwd: string | undefined,
+  options: { limit: number; staleTime: number },
+) {
+  const machine = useWorkspaceMachine(targetId);
+  const queryable = canQueryTargetFiles(machine);
+  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
+    limit: options.limit,
+    staleTime: options.staleTime,
+    enabled: Boolean(targetId && cwd) && queryable,
+  });
+  // Shares its cache entry with the tree's git decorations, so this adds no request. A
+  // missing cwd never fails the listing itself (local targets list nothing, and the server
+  // may fall back to the target's default folder), but git reports it reliably.
+  const gitQuery = useTargetGit(targetId, cwd, {
+    enabled: Boolean(targetId && cwd) && queryable,
+  });
+  const gitMissing = Boolean(gitQuery.error && isMissingPathError(gitQuery.error));
+  const unavailable = resolveWorkspaceFilesState({
+    isCloud: machine.isCloud,
+    machineStatus: machine.machineStatus,
+    wakePending: machine.wakePending,
+    error: filesQuery.error ?? (gitMissing ? gitQuery.error : undefined),
+  });
+  // An empty listing could still turn out to be a missing folder; wait for git to tell.
+  const isLoading =
+    filesQuery.isLoading ||
+    (filesQuery.data?.length === 0 && gitQuery.isLoading);
+
+  // A listing that failed while the machine slept or the host was away is retried as soon
+  // as it is back (the machine/target events update those lists live).
+  const hasError = Boolean(filesQuery.error);
+  const gitHasError = Boolean(gitQuery.error);
+  const { refetch } = filesQuery;
+  const { refetch: refetchGit } = gitQuery;
+  const backKey = `${queryable}:${machine.targetOnline ?? ""}:${machine.machineStatus ?? ""}`;
+  const prevBackKey = React.useRef(backKey);
+  React.useEffect(() => {
+    if (prevBackKey.current === backKey) return;
+    prevBackKey.current = backKey;
+    if (!queryable || machine.targetOnline === false) return;
+    if (hasError) void refetch();
+    if (gitHasError) void refetchGit();
+  }, [backKey, hasError, gitHasError, queryable, machine.targetOnline, refetch, refetchGit]);
+
+  const retry = React.useCallback(() => {
+    void refetch();
+    if (gitHasError) void refetchGit();
+  }, [refetch, refetchGit, gitHasError]);
+
+  return { filesQuery, gitQuery, machine, unavailable, queryable, isLoading, retry };
+}
+
+/** Files can be requested: not a cloud machine, or one that is awake. */
+function canQueryTargetFiles(machine: WorkspaceMachineInfo): boolean {
+  if (!machine.isCloud) return true;
+  const status = machine.machineStatus;
+  if (!status) return true;
+  return !isMachineAsleep(status) && status !== "starting" && status !== "waking";
+}
+
+interface WorkspaceFilesStateViewProps {
+  state: WorkspaceFilesUnavailable;
+  machine: WorkspaceMachineInfo;
+  onRetry?: () => void;
+  size?: "default" | "sm";
+  className?: string;
+}
+
+/** The illustrated state shown in place of the file list / viewer. */
+function WorkspaceFilesStateView({
+  state,
+  machine,
+  onRetry,
+  size = "default",
+  className,
+}: WorkspaceFilesStateViewProps): React.JSX.Element {
+  const retryButton = onRetry ? (
+    <Button type="button" variant="outline" size="xs" onClick={onRetry}>
+      <RefreshCw className="size-3" />
+      Retry
+    </Button>
+  ) : null;
+
+  switch (state.kind) {
+    case "waking":
+      return (
+        <EmptyState
+          size={size}
+          className={className}
+          illustration="machine-waking"
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              <DotGridLoader size={11} label="Waking machine" />
+              <TextShimmer tone="primary">Waking…</TextShimmer>
+            </span>
+          }
+          description="Files appear once the machine is up."
+        />
+      );
+    case "asleep":
+      return (
+        <EmptyState
+          size={size}
+          className={className}
+          illustration="machine-asleep"
+          title="Machine is asleep"
+          description="Files appear once it wakes. Send a message or wake it now."
+          action={
+            machine.machine ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={machine.wakePending}
+                onClick={machine.wake}
+              >
+                <Play className="size-2.5 fill-current" />
+                Wake machine
+              </Button>
+            ) : (
+              retryButton
+            )
+          }
+        />
+      );
+    case "offline":
+      return (
+        <EmptyState
+          size={size}
+          className={className}
+          illustration="machine-offline"
+          title="Host is offline"
+          description="Files appear when this machine reconnects."
+          action={retryButton}
+        />
+      );
+    case "missing":
+      return (
+        <EmptyState
+          size={size}
+          className={className}
+          illustration="folder-pending"
+          title="Workspace not ready"
+          description="The project checkout is created when the first turn starts."
+          action={retryButton}
+        />
+      );
+    case "error":
+      return (
+        <EmptyState
+          size={size}
+          className={className}
+          illustration="error"
+          title="Couldn't load files"
+          detail={state.message}
+          action={retryButton}
+        />
+      );
+  }
+}
+
 interface WorkspaceTreeListProps {
   targetId?: string;
   cwd?: string;
@@ -251,13 +491,8 @@ function WorkspaceTreeList({
   const filterInputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
-    limit: 2000,
-    staleTime: 30_000,
-  });
-  const gitQuery = useTargetGit(targetId, cwd, {
-    enabled: Boolean(targetId && cwd),
-  });
+  const { filesQuery, gitQuery, machine, unavailable, isLoading, retry } =
+    useWorkspaceFilesState(targetId, cwd, { limit: 2000, staleTime: 30_000 });
 
   const gitStatusByPath = React.useMemo(() => {
     const map = new Map<string, GitFileStatus | string>();
@@ -561,29 +796,53 @@ function WorkspaceTreeList({
         role="tree"
         aria-label="Workspace files"
         className={cn(
-          "min-h-0 flex-1 overflow-y-auto",
+          "flex min-h-0 flex-1 flex-col overflow-y-auto",
           compact ? "px-1.5 py-1.5" : "px-3 py-2",
         )}
       >
-        {filesQuery.isLoading ? (
+        {!targetId || !cwd ? (
+          <EmptyState
+            size="sm"
+            illustration="folder-empty"
+            title="No working directory"
+            description="This thread has no folder to browse yet."
+          />
+        ) : unavailable ? (
+          <WorkspaceFilesStateView
+            size="sm"
+            state={unavailable}
+            machine={machine}
+            onRetry={retry}
+          />
+        ) : isLoading ? (
           <div className="flex flex-col gap-2 p-2">
             <Skeleton className="h-5 w-3/4" />
             <Skeleton className="h-5 w-2/3" />
             <Skeleton className="h-5 w-4/5" />
             <Skeleton className="h-5 w-1/2" />
           </div>
-        ) : filesQuery.error ? (
-          <div className="p-4 text-caption text-destructive">
-            {filesQuery.error.message}
-          </div>
         ) : visibleRows.length === 0 ? (
-          <div className="py-10 text-center text-caption text-muted-foreground-3">
-            {filter
-              ? `No files match "${filter}"`
-              : changedOnly
-                ? "No modified files"
-                : "No files found"}
-          </div>
+          filter ? (
+            <EmptyState
+              size="sm"
+              illustration="magnifier"
+              title="No matches"
+              description={`No files match "${filter}".`}
+            />
+          ) : changedOnly ? (
+            <EmptyState
+              size="sm"
+              illustration="folder-empty"
+              title="No modified files"
+            />
+          ) : (
+            <EmptyState
+              size="sm"
+              illustration="folder-empty"
+              title="This folder is empty"
+              description="Files the agent creates show up here."
+            />
+          )
         ) : (
           <div className="flex flex-col gap-px">
             {visibleRows.map((row, idx) => {
@@ -716,11 +975,11 @@ export function WorkspaceFilesBrowser({
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
   const [treeRailOpen, setTreeRailOpen] = React.useState(true);
 
-  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
-    limit: 2000,
-    staleTime: 30_000,
-    enabled: Boolean(targetId && cwd),
-  });
+  const { filesQuery, machine, unavailable, isLoading, retry } = useWorkspaceFilesState(
+    targetId,
+    cwd,
+    { limit: 2000, staleTime: 30_000 },
+  );
 
   const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
   const prevWorkspaceRef = React.useRef(workspaceKey);
@@ -756,9 +1015,29 @@ export function WorkspaceFilesBrowser({
 
   if (!targetId || !cwd) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-2">
-        <FolderTree className="size-7 opacity-40" />
-        <span>No working directory associated with this thread.</span>
+      <div
+        data-slot="workspace-files-browser"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
+      >
+        <EmptyState
+          illustration="folder-empty"
+          title="No working directory"
+          description="This thread isn't attached to a folder yet. Pick a project when you start a thread."
+        />
+      </div>
+    );
+  }
+
+  // Machine asleep / waking / checkout missing / failed listing: one illustrated state
+  // across the whole pane (the tree rail would only repeat it).
+  if (unavailable) {
+    return (
+      <div
+        data-slot="workspace-files-browser"
+        data-state={unavailable.kind}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
+      >
+        <WorkspaceFilesStateView state={unavailable} machine={machine} onRetry={retry} />
       </div>
     );
   }
@@ -805,12 +1084,19 @@ export function WorkspaceFilesBrowser({
             </Tooltip>
           </div>
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-caption text-muted-foreground-3">
-            {filesQuery.isLoading ? (
+            {isLoading ? (
               <div className="flex w-full max-w-md flex-col gap-2">
                 <Skeleton className="h-4 w-2/3" />
                 <Skeleton className="h-4 w-full" />
                 <Skeleton className="h-4 w-4/5" />
               </div>
+            ) : filesQuery.data && filesQuery.data.length === 0 ? (
+              <EmptyState
+                illustration="folder-empty"
+                title="This folder is empty"
+                description="Files the agent creates show up here."
+                detail={cwd}
+              />
             ) : (
               <>
                 <FileText className="size-6 opacity-40" />
@@ -933,12 +1219,38 @@ function FileViewerColumn({
   const [copiedContent, setCopiedContent] = React.useState(false);
   const findInputRef = React.useRef<HTMLInputElement>(null);
 
+  const machine = useWorkspaceMachine(targetId);
+  const queryable = canQueryTargetFiles(machine);
   const fileQuery = useTargetFile(targetId, cwd, filePath, {
-    enabled: Boolean(targetId && cwd && filePath),
+    enabled: Boolean(targetId && cwd && filePath) && queryable,
   });
   const gitQuery = useTargetGit(targetId, cwd, {
-    enabled: Boolean(targetId && cwd),
+    enabled: Boolean(targetId && cwd) && queryable,
   });
+  const fileError = fileQuery.error;
+  // When git says the folder itself is missing, the whole workspace is not ready; a single
+  // missing file is its own state below. Asleep / waking / offline / other errors share the
+  // Files panel's illustrated states.
+  const cwdMissing = Boolean(
+    fileError && gitQuery.error && isMissingPathError(gitQuery.error),
+  );
+  const fileMissing = Boolean(fileError && isMissingPathError(fileError)) && !cwdMissing;
+  const fileUnavailable = fileMissing
+    ? null
+    : resolveWorkspaceFilesState({
+        isCloud: machine.isCloud,
+        machineStatus: machine.machineStatus,
+        wakePending: machine.wakePending,
+        error: cwdMissing ? gitQuery.error : fileError,
+      });
+  const { refetch: refetchFile } = fileQuery;
+  const fileBackKey = `${queryable}:${machine.targetOnline ?? ""}`;
+  const prevFileBackKey = React.useRef(fileBackKey);
+  React.useEffect(() => {
+    if (prevFileBackKey.current === fileBackKey) return;
+    prevFileBackKey.current = fileBackKey;
+    if (fileError && queryable && machine.targetOnline !== false) void refetchFile();
+  }, [fileBackKey, fileError, queryable, machine.targetOnline, refetchFile]);
 
   // Reset per-file viewer state when switching between files
   React.useEffect(() => {
@@ -1063,10 +1375,6 @@ function FileViewerColumn({
       window.setTimeout(() => setCopiedContent(false), 1400);
     }
   };
-
-  const is404 = Boolean(
-    fileQuery.error && /404|not found/i.test(fileQuery.error.message),
-  );
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -1355,35 +1663,40 @@ function FileViewerColumn({
               : "overflow-auto",
           )}
         >
-          {fileQuery.isLoading ? (
+          {fileUnavailable ? (
+            <div className="flex h-full min-h-[240px] flex-col">
+              <WorkspaceFilesStateView
+                state={fileUnavailable}
+                machine={machine}
+                onRetry={() => void fileQuery.refetch()}
+              />
+            </div>
+          ) : fileMissing ? (
+            <div className="flex h-full min-h-[240px] flex-col">
+              <EmptyState
+                illustration="magnifier"
+                title="File not found"
+                description="It may have been moved or deleted, or not been written yet."
+                detail={filePath}
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => void fileQuery.refetch()}
+                  >
+                    <RefreshCw className="size-3" />
+                    Retry
+                  </Button>
+                }
+              />
+            </div>
+          ) : fileQuery.isLoading ? (
             <div className="flex flex-col gap-2 p-6">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-4 w-5/6" />
               <Skeleton className="h-4 w-3/4" />
               <Skeleton className="h-4 w-4/5" />
-            </div>
-          ) : fileQuery.error ? (
-            <div className="mx-auto flex max-w-md flex-col items-center justify-center gap-2 px-6 py-16 text-center">
-              <FileCode2 className="size-7 text-muted-foreground-3 opacity-60" />
-              <p className="text-caption font-medium text-destructive">
-                {fileQuery.error.message}
-              </p>
-              {is404 && (
-                <p className="text-micro text-muted-foreground-2">
-                  If you recently updated ton618, restart{" "}
-                  <code className="font-mono">ton618-server</code> so the new{" "}
-                  <code className="font-mono">/api/targets/:id/file</code>{" "}
-                  endpoint is active.
-                </p>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void fileQuery.refetch()}
-              >
-                Retry
-              </Button>
             </div>
           ) : fileData?.binary ? (
             <div className="flex h-full flex-col items-center justify-center gap-1.5 px-6 text-center text-caption text-muted-foreground-2">
