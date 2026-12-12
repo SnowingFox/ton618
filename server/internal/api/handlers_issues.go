@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // nullableStringField distinguishes an omitted JSON field from an explicit null or string value.
@@ -651,10 +652,70 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	targetIssue := iss
 	if refreshed, rErr := s.db.GetIssue(ctx, wsID, iss.ID); rErr == nil {
+		targetIssue = refreshed
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
 	writeJSON(w, http.StatusCreated, comment)
+	s.maybeWakeOnIssueComment(wsID, s.callerUserID(r), targetIssue, comment)
+}
+
+func (s *Server) maybeWakeOnIssueComment(wsID, viewerUserID string, iss protocol.Issue, comment protocol.IssueComment) {
+	if s.coordinator == nil || s.db == nil {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser)) {
+		return
+	}
+	go func() {
+		wakeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		candidates := s.issueCommentWakeCandidates(wakeCtx, wsID, viewerUserID, iss)
+		targets := turn.ResolveIssueCommentWakeTargets(iss, comment, candidates)
+		for _, targetID := range targets {
+			_ = s.coordinator.NotifyIssueComment(wakeCtx, targetID, iss, comment)
+		}
+	}()
+}
+
+func (s *Server) issueCommentWakeCandidates(ctx context.Context, wsID, viewerUserID string, iss protocol.Issue) []protocol.Thread {
+	if s.db == nil {
+		return nil
+	}
+	isCap := true
+	captains, _ := s.db.ListThreads(ctx, db.ThreadFilter{
+		WorkspaceID:  wsID,
+		ViewerUserID: viewerUserID,
+		IsCaptain:    &isCap,
+		Limit:        200,
+	})
+	seen := make(map[string]bool, len(captains)+len(iss.Links)+2)
+	out := make([]protocol.Thread, 0, len(captains)+len(iss.Links)+2)
+	for _, th := range captains {
+		if id := strings.TrimSpace(th.ID); id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, th)
+		}
+	}
+	addByID := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		if th, err := s.db.GetThread(ctx, id); err == nil {
+			out = append(out, th)
+		}
+	}
+	addByID(iss.AssignedThreadID)
+	addByID(iss.CaptainID)
+	for _, lk := range iss.Links {
+		if lk.Kind == protocol.IssueLinkThread {
+			addByID(lk.ThreadID)
+		}
+	}
+	return out
 }
 
 type rawGHIssue struct {

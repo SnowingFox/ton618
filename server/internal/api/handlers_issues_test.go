@@ -6,15 +6,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 func TestParseGHIssueListJSON(t *testing.T) {
@@ -499,5 +505,193 @@ func TestIssueActorsEventsFiltersAndDueAt(t *testing.T) {
 	decode(do("", http.MethodGet, base+"&status=needs_you", ""), http.StatusOK, &needsYou)
 	if len(needsYou) != 1 || needsYou[0].ID != assigned.ID || !needsYou[0].NeedsYou {
 		t.Fatalf("needs_you derived = %+v", needsYou)
+	}
+}
+
+type issueWakeCall struct {
+	threadID string
+	prompt   string
+}
+
+type issueWakeFakeRunner struct {
+	id    protocol.HarnessID
+	calls chan issueWakeCall
+}
+
+func (r *issueWakeFakeRunner) ID() protocol.HarnessID { return r.id }
+
+func (r *issueWakeFakeRunner) StartTurn(_ context.Context, _ target.ExecutionTarget, req harness.TurnRequest, _ harness.Callbacks) (harness.ActiveTurn, error) {
+	r.calls <- issueWakeCall{threadID: req.ThreadID, prompt: req.Prompt}
+	return &issueWakeFakeTurn{}, nil
+}
+
+type issueWakeFakeTurn struct{}
+
+func (*issueWakeFakeTurn) Steer(context.Context, string) error { return nil }
+func (*issueWakeFakeTurn) Cancel(context.Context) error        { return nil }
+func (*issueWakeFakeTurn) Wait() (*harness.TurnOutcome, error) {
+	return &harness.TurnOutcome{FinalText: "acknowledged"}, nil
+}
+
+func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	suffix := strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:4])
+	base := t.TempDir()
+
+	proj, err := store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: db.DefaultWorkspaceID,
+		TargetID:    db.DefaultLocalTargetID,
+		Name:        "Issue Wake " + suffix,
+		Cwd:         base,
+		IssuePrefix: "W" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteProject(context.Background(), proj.ID) })
+
+	botName := "WakeBot" + suffix
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		ProjectID:   proj.ID,
+		TargetID:    db.DefaultLocalTargetID,
+		Cwd:         base,
+		BotHome:     filepath.Join(base, "bot-home"),
+		Title:       botName,
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		IsCaptain:   true,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread bot: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+
+	crew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID,
+		ProjectID:   proj.ID,
+		TargetID:    db.DefaultLocalTargetID,
+		Cwd:         base,
+		Title:       "Wake Crew " + suffix,
+		TitleSource: "user",
+		Harness:     protocol.HarnessClaudeCode,
+		CaptainID:   bot.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread crew: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crew.ID) })
+
+	iss, err := store.CreateIssue(ctx, protocol.Issue{
+		WorkspaceID:      db.DefaultWorkspaceID,
+		ProjectID:        proj.ID,
+		CaptainID:        bot.ID,
+		AssignedThreadID: crew.ID,
+		Title:            "Fix reconnect loop",
+		Status:           protocol.IssueStatusInProgress,
+	})
+	if err != nil {
+		t.Fatalf("CreateIssue: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, iss.ID) })
+
+	calls := make(chan issueWakeCall, 10)
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", filepath.Join(base, "wt")))
+	reg := harness.NewRegistry(nil)
+	reg.Register(&issueWakeFakeRunner{id: protocol.HarnessClaudeCode, calls: calls})
+	coord := turn.NewCoordinator(store, hub, reg, nil, nil)
+	// Disable crew-completion coalescer wakes so only [issue comment] wakes are observed.
+	coord.SetCrewWakeDebounce(10 * time.Second)
+	t.Cleanup(func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		coord.Shutdown(shutCtx)
+	})
+
+	tokens := map[string]auth.Principal{
+		"ton_tt_bot":  {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: bot.ID, TurnID: "tu-b"},
+		"ton_tt_crew": {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: crew.ID, TurnID: "tu-c"},
+	}
+	router := NewServer(Dependencies{
+		Config:      config.Config{AuthMode: "local"},
+		DB:          store,
+		NodeHub:     hub,
+		Coordinator: coord,
+		Auth:        fakeResolver{tokens: tokens},
+	}).Router()
+
+	postComment := func(token, body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/issues/"+iss.Code+"/comments", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token == "" {
+			req.RemoteAddr = "127.0.0.1:50000"
+			req.Host = "127.0.0.1:8618"
+		} else {
+			req.RemoteAddr = "192.168.5.2:1"
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST comment: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	waitWake := func(wantThreadID string) issueWakeCall {
+		t.Helper()
+		select {
+		case c := <-calls:
+			if c.threadID != wantThreadID {
+				t.Fatalf("woke thread %s, want %s (prompt=%q)", c.threadID, wantThreadID, c.prompt)
+			}
+			_ = coord.WaitThreadIdle(ctx, c.threadID)
+			return c
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for wake on thread %s", wantThreadID)
+			return issueWakeCall{}
+		}
+	}
+
+	// 1. User comment with no mention wakes assigned crew thread (not captain).
+	postComment("", `{"body":"Please add jitter to backoff","authorName":"Alice"}`)
+	got := waitWake(crew.ID)
+	for _, want := range []string{
+		"[issue comment] " + iss.Code + ` "Fix reconnect loop" (status: in_progress) — Alice commented:`,
+		"Please add jitter to backoff",
+		"ton issues comment " + iss.Code,
+	} {
+		if !strings.Contains(got.prompt, want) {
+			t.Fatalf("crew wake prompt missing %q:\n%s", want, got.prompt)
+		}
+	}
+
+	// 2. User comment explicitly mentioning @<CaptainTitle> wakes the captain instead of crew.
+	postComment("", `{"body":"Hey @`+botName+`, can we split this into two PRs?","authorName":"Alice"}`)
+	got = waitWake(bot.ID)
+	if !strings.Contains(got.prompt, "can we split this into two PRs?") {
+		t.Fatalf("captain wake prompt unexpected:\n%s", got.prompt)
+	}
+
+	// 3. Bot and crew thread comments must NEVER trigger wakes (even with @mentions).
+	postComment("ton_tt_bot", `{"body":"@`+crew.Code+` acknowledged from bot"}`)
+	postComment("ton_tt_crew", `{"body":"@`+botName+` acknowledged from crew"}`)
+	select {
+	case c := <-calls:
+		t.Fatalf("bot/thread comment must not wake any thread, woke %s: %q", c.threadID, c.prompt)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// 4. Archived assigned crew falls back cleanly to the owning captain.
+	crew.Archived = true
+	if _, err := store.UpdateThread(ctx, crew); err != nil {
+		t.Fatalf("archive crew: %v", err)
+	}
+	postComment("", `{"body":"Following up after crew archived","authorName":"Alice"}`)
+	got = waitWake(bot.ID)
+	if !strings.Contains(got.prompt, "Following up after crew archived") {
+		t.Fatalf("fallback captain wake prompt unexpected:\n%s", got.prompt)
 	}
 }

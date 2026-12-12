@@ -166,6 +166,7 @@ func CrewIssueWorkflow(code string) string {
 	sb.WriteString("- At each milestone: `ton issues comment $TON618_ISSUE_CODE \"...\"` with what is done and what is next.\n")
 	sb.WriteString("- Blocked on the owner (a decision, approval or access): `ton issues update $TON618_ISSUE_CODE --status needs_you`, then `ton issues comment $TON618_ISSUE_CODE \"...\"` saying exactly what you need.\n")
 	sb.WriteString("- When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`, then carry on.\n")
+	sb.WriteString("- When you receive an `[issue comment]` message, read the issue if needed (`ton issues show $TON618_ISSUE_CODE`), act on the feedback, and reply directly on the issue with `ton issues comment $TON618_ISSUE_CODE \"...\"` (citing canonical codes like `" + code + "` or `$TON618_THREAD_CODE`).\n")
 	sb.WriteString("- Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.")
 	return sb.String()
 }
