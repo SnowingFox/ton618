@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  FolderGit2,
   GitBranch,
   MessageSquare,
   MessageSquarePlus,
@@ -24,6 +23,8 @@ import {
 import {
   Button,
   DotGridLoader,
+  EmptyState,
+  SettingsSection,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -150,7 +151,8 @@ function ProjectCard({
   onDelete,
 }: ProjectCardProps): React.JSX.Element {
   const activeLabel = formatActiveAgo(stats.lastActivityAt);
-  const subtitle = project.description?.trim() || compactPath(project.cwd);
+  const description = project.description?.trim();
+  const pathLabel = compactPath(project.cwd);
 
   return (
     <div
@@ -171,12 +173,9 @@ function ProjectCard({
         <ProjectMonogram name={project.name} color={project.color} size="md" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h3 className="truncate text-label font-semibold text-foreground">
-                {project.name}
-              </h3>
-              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-3" />
-            </div>
+            <h3 className="min-w-0 truncate text-label font-medium text-foreground">
+              {project.name}
+            </h3>
 
             {/* Subtle hover actions */}
             <div
@@ -238,9 +237,15 @@ function ProjectCard({
             </div>
           </div>
 
-          <p className="mt-1 line-clamp-2 text-caption leading-snug text-muted-foreground-2">
-            {subtitle}
-          </p>
+          {description ? (
+            <p className="mt-0.5 line-clamp-2 text-caption leading-snug text-muted-foreground-2">
+              {description}
+            </p>
+          ) : (
+            <p className="mt-0.5 truncate font-mono text-micro text-muted-foreground-2">
+              {pathLabel}
+            </p>
+          )}
         </div>
       </div>
 
@@ -360,26 +365,26 @@ export function ProjectsPage(): React.JSX.Element {
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Full-width project search bar */}
           {projects.length > 0 && (
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground-3" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search all projects..."
+                placeholder="Search all projects…"
                 aria-label="Search all projects"
-                className="h-9 w-full rounded-lg border-[0.5px] border-border-2 bg-card pr-8 pl-9 text-caption text-foreground shadow-plate transition-colors outline-none placeholder:text-muted-foreground-3 focus:border-ring focus:ring-2 focus:ring-ring/20"
+                className="h-9 w-full rounded-[var(--radius-card)] border-[0.5px] border-input bg-field-bg pr-8 pl-9 text-caption text-foreground shadow-plate transition-colors outline-none placeholder:text-muted-foreground-2 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
               />
               {search && (
                 <button
                   type="button"
                   aria-label="Clear search"
                   onClick={() => setSearch("")}
-                  className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
+                  className="absolute top-1/2 right-2 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:bg-secondary hover:text-foreground"
                 >
                   <X className="size-3" />
                 </button>
@@ -388,44 +393,41 @@ export function ProjectsPage(): React.JSX.Element {
           )}
 
           {projects.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border-2 bg-card/50 py-16 text-center">
-              <FolderGit2 className="size-8 text-muted-foreground-3" />
-              <div className="flex flex-col gap-0.5">
-                <p className="text-label font-medium text-foreground">
-                  No projects yet
-                </p>
-                <p className="text-caption text-muted-foreground-2">
-                  Register repositories across Local, SSH Devbox, or Docker
-                  targets to browse READMEs, commits, files, and threads.
-                </p>
-              </div>
-              <Button size="sm" onClick={() => setAddOpen(true)}>
-                <Plus className="size-3.5" />
-                <span>New Project</span>
-              </Button>
+            <div className="rounded-[var(--radius-card)] border border-dashed border-border-2 bg-card/40">
+              <EmptyState
+                illustration="folder-empty"
+                title="No projects yet"
+                description="Register repositories across Local, SSH Devbox, or Cloud targets to browse READMEs, commits, files, and threads."
+                action={
+                  <Button size="sm" onClick={() => setAddOpen(true)}>
+                    <Plus className="size-3.5" />
+                    <span>New Project</span>
+                  </Button>
+                }
+              />
             </div>
           ) : sections.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border-1 py-12 text-center">
-              <p className="text-caption text-muted-foreground-2">
-                No projects match &ldquo;{search}&rdquo;.
-              </p>
-              <Button variant="ghost" size="xs" onClick={() => setSearch("")}>
-                Clear search
-              </Button>
+            <div className="rounded-[var(--radius-card)] border border-dashed border-border-2 bg-card/40">
+              <EmptyState
+                size="sm"
+                illustration="magnifier"
+                title={`No projects match "${search}"`}
+                action={
+                  <Button variant="outline" size="xs" onClick={() => setSearch("")}>
+                    Clear search
+                  </Button>
+                }
+              />
             </div>
           ) : (
             <div className="flex flex-col gap-6">
               {sections.map((section) => (
-                <section key={section.key} className="flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between border-b border-border-1 pb-1.5">
-                    <h2 className="text-caption font-medium text-muted-foreground-2">
-                      {section.label}
-                    </h2>
-                    <span className="text-micro text-muted-foreground-3 tabular-nums">
-                      {section.projects.length}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                <SettingsSection
+                  key={section.key}
+                  title={section.label}
+                  count={section.projects.length}
+                >
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
                     {section.projects.map((project) => (
                       <ProjectCard
                         key={project.id}
@@ -446,7 +448,7 @@ export function ProjectsPage(): React.JSX.Element {
                       />
                     ))}
                   </div>
-                </section>
+                </SettingsSection>
               ))}
             </div>
           )}

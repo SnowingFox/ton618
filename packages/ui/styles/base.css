@@ -2,6 +2,7 @@
  * @ton618/ui — Layer 4: Shared Base Styles & Layout Utilities
  * ============================================================================= */
 
+@custom-variant dark (&:is(.dark *));
 @custom-variant cjk (&:is(:lang(zh), :lang(ja), :lang(ko)));
 
 /* Shiki dual themes: CSS-only light/dark switching via CSS variables */

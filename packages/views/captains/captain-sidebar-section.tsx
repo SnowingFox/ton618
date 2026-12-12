@@ -189,7 +189,7 @@ export function CaptainRow({
               }}
               aria-expanded={expanded}
               aria-label={expanded ? "Hide crew threads" : "Show crew threads"}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-card-hover hover:text-foreground"
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
             >
               <ChevronRight
                 className={cn(
@@ -207,7 +207,7 @@ export function CaptainRow({
               openEditCaptainDialog(captain.id);
             }}
             aria-label="Edit Captain"
-            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-card-hover hover:text-foreground"
+            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
           >
             <Pencil className="size-3" />
           </button>
@@ -325,7 +325,7 @@ export function SidebarCaptainsSection({
         <span className="flex items-center gap-1.5">
           Captains
           {needsYouCount > 0 && (
-            <span className="rounded-full bg-foreground px-1.5 text-[10px] leading-4 font-medium text-background tabular-nums">
+            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-[10px] leading-none font-medium text-background tabular-nums">
               {needsYouCount}
             </span>
           )}

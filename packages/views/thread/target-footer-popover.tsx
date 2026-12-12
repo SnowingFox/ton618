@@ -630,7 +630,7 @@ export function TargetFooterPopover({
           <button
             type="button"
             data-slot="composer-target-footer"
-            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[12px] text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
+            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
           />
         }
       >
@@ -684,7 +684,7 @@ export function TargetFooterPopover({
               <span className="shrink-0 text-muted-foreground-1">Worktree</span>
             )}
             {effectiveBranch && (
-              <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-[11.5px] text-muted-foreground-1">
+              <span className="inline-flex max-w-[160px] items-center gap-0.5 truncate font-mono text-micro text-muted-foreground-1">
                 <GitBranch className="size-3 shrink-0 text-muted-foreground-3" />
                 <span className="truncate">{effectiveBranch}</span>
               </span>
