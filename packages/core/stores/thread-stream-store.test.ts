@@ -1132,4 +1132,321 @@ describe("optimistic turns & merged steers", () => {
     assert.equal(after.turnsById["turn-1"], turnRef);
     assert.equal(after.blocksById["txt-1"], blockRef);
   });
+
+  it("prependHistory prepends older turns/blocks deduplicated without mutating active turn or pending gates", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr_history_prepend";
+
+    // Hydrate tail window (turns 4..5 of 5) with an active turn and a pending approval.
+    store.hydrate(tid, {
+      thread: {
+        id: tid,
+        workspaceId: "default",
+        targetId: "local-target",
+        cwd: "/tmp/repo",
+        title: "Paged",
+        harness: "claude-code",
+        modelKey: "claude-opus-4-6",
+        routeId: "magpie",
+        effort: "high",
+        status: "awaiting_approval",
+        lastActivityAt: "2026-12-12T10:05:00Z",
+        createdAt: "2026-12-12T10:00:00Z",
+        updatedAt: "2026-12-12T10:05:00Z",
+      },
+      turns: [
+        {
+          id: "turn-4",
+          threadId: tid,
+          turnIndex: 4,
+          userMessage: "m4",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:04:00Z",
+          completedAt: "2026-12-12T10:04:30Z",
+        },
+        {
+          id: "turn-5",
+          threadId: tid,
+          turnIndex: 5,
+          userMessage: "m5",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "running",
+          startedAt: "2026-12-12T10:05:00Z",
+        },
+      ],
+      blocks: [
+        {
+          id: "blk-4",
+          turnId: "turn-4",
+          seq: 40,
+          kind: "text",
+          content: "reply 4",
+          streaming: false,
+        },
+        {
+          id: "blk-app-5",
+          turnId: "turn-5",
+          seq: 50,
+          kind: "approval",
+          approvalId: "appr-5",
+          toolName: "Bash",
+          input: { command: "ls" },
+          status: "pending",
+        },
+      ],
+      liveActive: true,
+      activeTurnId: "turn-5",
+      latestSeq: 50,
+      totalTurns: 5,
+      hasMoreTurns: true,
+      oldestTurnIndex: 4,
+    });
+
+    let state = useThreadStreamStore.getState().threads[tid]!;
+    assert.equal(state.hasMoreTurns, true);
+    assert.equal(state.oldestTurnIndex, 4);
+    assert.equal(state.totalTurns, 5);
+    assert.equal(state.activeTurnId, "turn-5");
+    assert.ok(state.pendingApprovals["appr-5"]);
+
+    // Prepend turns 2..3 (intentionally including duplicate turn-4 & blk-4 to verify dedup).
+    store.prependHistory(tid, {
+      turns: [
+        {
+          id: "turn-2",
+          threadId: tid,
+          turnIndex: 2,
+          userMessage: "m2",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:02:00Z",
+        },
+        {
+          id: "turn-3",
+          threadId: tid,
+          turnIndex: 3,
+          userMessage: "m3",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:03:00Z",
+        },
+        {
+          id: "turn-4",
+          threadId: tid,
+          turnIndex: 4,
+          userMessage: "m4-dup",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:04:00Z",
+        },
+      ],
+      blocks: [
+        {
+          id: "blk-3",
+          turnId: "turn-3",
+          seq: 30,
+          kind: "text",
+          content: "reply 3",
+          streaming: true,
+        },
+        {
+          id: "blk-2",
+          turnId: "turn-2",
+          seq: 20,
+          kind: "text",
+          content: "reply 2",
+          streaming: false,
+        },
+        {
+          id: "blk-4",
+          turnId: "turn-4",
+          seq: 40,
+          kind: "text",
+          content: "reply 4 dup",
+          streaming: false,
+        },
+      ],
+      totalTurns: 5,
+      hasMoreTurns: true,
+      oldestTurnIndex: 2,
+    });
+
+    state = useThreadStreamStore.getState().threads[tid]!;
+    assert.deepEqual(state.turnOrder, ["turn-2", "turn-3", "turn-4", "turn-5"]);
+    assert.deepEqual(state.blockOrder, ["blk-2", "blk-3", "blk-4", "blk-app-5"]);
+    assert.equal(state.turnsById["turn-4"]!.userMessage, "m4");
+    assert.equal(
+      state.blocksById["blk-3"]!.kind === "text" && state.blocksById["blk-3"]!.streaming,
+      false,
+    );
+    assert.equal(state.hasMoreTurns, true);
+    assert.equal(state.oldestTurnIndex, 2);
+    assert.equal(state.totalTurns, 5);
+    assert.equal(state.activeTurnId, "turn-5");
+    assert.equal(state.lastAppliedSeq, 50);
+    assert.ok(state.pendingApprovals["appr-5"]);
+  });
+
+  it("hydrate preserves already-prepended older history turns on reconnect/refetch", () => {
+    const store = useThreadStreamStore.getState();
+    const tid = "thr_history_preserve";
+
+    const baseThread = {
+      id: tid,
+      workspaceId: "default",
+      targetId: "local-target",
+      cwd: "/tmp/repo",
+      title: "Preserved",
+      harness: "claude-code" as const,
+      modelKey: "claude-opus-4-6",
+      routeId: "magpie",
+      effort: "high" as const,
+      status: "idle" as const,
+      lastActivityAt: "2026-12-12T10:05:00Z",
+      createdAt: "2026-12-12T10:00:00Z",
+      updatedAt: "2026-12-12T10:05:00Z",
+    };
+
+    // Initial tail window: turns 4..5 of 5.
+    store.hydrate(tid, {
+      thread: baseThread,
+      turns: [
+        {
+          id: "turn-4",
+          threadId: tid,
+          turnIndex: 4,
+          userMessage: "m4",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:04:00Z",
+        },
+        {
+          id: "turn-5",
+          threadId: tid,
+          turnIndex: 5,
+          userMessage: "m5",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:05:00Z",
+        },
+      ],
+      blocks: [
+        { id: "blk-4", turnId: "turn-4", seq: 40, kind: "text", content: "r4", streaming: false },
+        { id: "blk-5", turnId: "turn-5", seq: 50, kind: "text", content: "r5", streaming: false },
+      ],
+      liveActive: false,
+      latestSeq: 50,
+      totalTurns: 5,
+      hasMoreTurns: true,
+      oldestTurnIndex: 4,
+    });
+
+    // User scrolled up and loaded turns 1..3 (all remaining history).
+    store.prependHistory(tid, {
+      turns: [
+        {
+          id: "turn-1",
+          threadId: tid,
+          turnIndex: 1,
+          userMessage: "m1",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:01:00Z",
+        },
+        {
+          id: "turn-2",
+          threadId: tid,
+          turnIndex: 2,
+          userMessage: "m2",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:02:00Z",
+        },
+        {
+          id: "turn-3",
+          threadId: tid,
+          turnIndex: 3,
+          userMessage: "m3",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:03:00Z",
+        },
+      ],
+      blocks: [
+        { id: "blk-1", turnId: "turn-1", seq: 10, kind: "text", content: "r1", streaming: false },
+        { id: "blk-2", turnId: "turn-2", seq: 20, kind: "text", content: "r2", streaming: false },
+        { id: "blk-3", turnId: "turn-3", seq: 30, kind: "text", content: "r3", streaming: false },
+      ],
+      totalTurns: 5,
+      hasMoreTurns: false,
+      oldestTurnIndex: 1,
+    });
+
+    // Background refetch / reconnect arrives with a newer tail window (turns 5..6 of 6).
+    store.hydrate(tid, {
+      thread: baseThread,
+      turns: [
+        {
+          id: "turn-5",
+          threadId: tid,
+          turnIndex: 5,
+          userMessage: "m5",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:05:00Z",
+        },
+        {
+          id: "turn-6",
+          threadId: tid,
+          turnIndex: 6,
+          userMessage: "m6",
+          harness: "claude-code",
+          modelKey: "claude-opus-4-6",
+          routeId: "magpie",
+          status: "completed",
+          startedAt: "2026-12-12T10:06:00Z",
+        },
+      ],
+      blocks: [
+        { id: "blk-5", turnId: "turn-5", seq: 50, kind: "text", content: "r5", streaming: false },
+        { id: "blk-6", turnId: "turn-6", seq: 60, kind: "text", content: "r6", streaming: false },
+      ],
+      liveActive: false,
+      latestSeq: 60,
+      totalTurns: 6,
+      hasMoreTurns: true,
+      oldestTurnIndex: 5,
+    });
+
+    const after = useThreadStreamStore.getState().threads[tid]!;
+    assert.deepEqual(after.turnOrder, ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6"]);
+    assert.deepEqual(after.blockOrder, ["blk-1", "blk-2", "blk-3", "blk-4", "blk-5", "blk-6"]);
+    assert.equal(after.oldestTurnIndex, 1);
+    assert.equal(after.hasMoreTurns, false);
+    assert.equal(after.totalTurns, 6);
+    assert.equal(after.lastAppliedSeq, 60);
+  });
 });

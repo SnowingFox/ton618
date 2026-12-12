@@ -24,6 +24,7 @@ import type {
 import type { QuotaStatus, QuotaWindow } from "../protocol/models";
 import type {
   ThreadDetail,
+  ThreadHistoryPage,
   ThreadStatus,
   TurnAttachment,
   TurnRecord,
@@ -64,11 +65,16 @@ export interface ThreadStreamState {
   taskBlockIdByTaskId: Record<string, string>;
   /** Client-cached attachments for mid-turn steers (fallback when older servers omit them). */
   steerAttachmentsByKey: Record<string, TurnAttachment[]>;
+  /** Server-side turn pagination metadata for top-scroll history backfill. */
+  hasMoreTurns: boolean;
+  oldestTurnIndex: number | null;
+  totalTurns: number;
 }
 
 export interface ThreadStreamStore {
   threads: Record<string, ThreadStreamState>;
   hydrate: (threadId: string, detail: ThreadDetail) => void;
+  prependHistory: (threadId: string, page: ThreadHistoryPage) => void;
   applyEvent: (
     threadId: string,
     seq: number,
@@ -190,6 +196,9 @@ export function createEmptyThreadStreamState(
     questionBlockIdByQuestionId: {},
     taskBlockIdByTaskId: {},
     steerAttachmentsByKey: {},
+    hasMoreTurns: false,
+    oldestTurnIndex: null,
+    totalTurns: 0,
   };
 }
 
@@ -403,12 +412,51 @@ function hydrateThreadState(
     : {};
   next.steerAttachmentsByKey = steerAttachmentsByKey;
 
+  const incomingTurns = detail.turns ?? [];
+  const incomingTurnIdSet = new Set(incomingTurns.map((t) => t.id));
+  const detailOldestTurnIndex =
+    detail.oldestTurnIndex !== undefined && detail.oldestTurnIndex > 0
+      ? detail.oldestTurnIndex
+      : incomingTurns[0]?.turnIndex !== undefined &&
+          incomingTurns[0].turnIndex > 0
+        ? incomingTurns[0].turnIndex
+        : null;
+
+  // Preserve already-loaded older history turns when re-hydrating a windowed detail
+  // snapshot for the same thread (e.g. background refetch or WS reconnect).
+  const preservedOlderTurns: TurnRecord[] = [];
+  const preservedOlderTurnIds = new Set<string>();
+  if (
+    existing &&
+    detail.hasMoreTurns &&
+    detailOldestTurnIndex !== null &&
+    existing.turnOrder.length > 0
+  ) {
+    for (const id of existing.turnOrder) {
+      if (id.startsWith("optimistic-") || incomingTurnIdSet.has(id)) continue;
+      const prevTurn = existing.turnsById[id];
+      if (
+        prevTurn &&
+        prevTurn.turnIndex !== undefined &&
+        prevTurn.turnIndex < detailOldestTurnIndex
+      ) {
+        preservedOlderTurns.push(prevTurn);
+        preservedOlderTurnIds.add(id);
+      }
+    }
+  }
+
   const turnsById: Record<string, TurnRecord> = {};
   const turnOrder: string[] = [];
   let activeTurnId: string | null = null;
   let lastUsage: TurnUsage | null = detail.thread.lastUsage ?? null;
 
-  for (const turn of detail.turns ?? []) {
+  for (const oldTurn of preservedOlderTurns) {
+    turnsById[oldTurn.id] = oldTurn;
+    turnOrder.push(oldTurn.id);
+  }
+
+  for (const turn of incomingTurns) {
     const prevTurn = existing?.turnsById[turn.id];
     turnsById[turn.id] = isTurnUnchanged(prevTurn, turn) ? prevTurn! : turn;
     turnOrder.push(turn.id);
@@ -466,6 +514,41 @@ function hydrateThreadState(
   const pendingQuestions: Record<string, QuestionBlock> = {};
   let pendingPlan: PlanBlock | null = null;
   let maxBlockSeq = 0;
+
+  if (existing && preservedOlderTurnIds.size > 0) {
+    for (const id of existing.blockOrder) {
+      const prevBlk = existing.blocksById[id];
+      if (!prevBlk || !preservedOlderTurnIds.has(prevBlk.turnId)) continue;
+      blocksById[prevBlk.id] = prevBlk;
+      blockOrder.push(prevBlk.id);
+      if (prevBlk.seq > maxBlockSeq) {
+        maxBlockSeq = prevBlk.seq;
+      }
+      switch (prevBlk.kind) {
+        case "tool_call":
+          next.toolCallBlockIdByCallId[prevBlk.callId] = prevBlk.id;
+          break;
+        case "plan":
+          next.planBlockIdByPlanId[prevBlk.planId] = prevBlk.id;
+          break;
+        case "approval":
+          next.approvalBlockIdByApprovalId[prevBlk.approvalId] = prevBlk.id;
+          break;
+        case "question":
+          next.questionBlockIdByQuestionId[prevBlk.questionId] = prevBlk.id;
+          break;
+        case "task":
+          next.taskBlockIdByTaskId[prevBlk.task.taskId] = prevBlk.id;
+          break;
+        case "text":
+        case "thinking":
+        case "diff":
+        case "steer":
+        case "error":
+          break;
+      }
+    }
+  }
 
   for (const { block: rawBlock } of indexedBlocks) {
     const turn = turnsById[rawBlock.turnId];
@@ -621,6 +704,31 @@ function hydrateThreadState(
     }
   }
 
+  const computedTotalTurns =
+    detail.totalTurns !== undefined && detail.totalTurns > 0
+      ? Math.max(detail.totalTurns, turnOrder.length)
+      : turnOrder.length;
+  let computedOldestTurnIndex = detailOldestTurnIndex;
+  let computedHasMoreTurns = Boolean(detail.hasMoreTurns);
+  if (preservedOlderTurns.length > 0 && existing) {
+    const firstTurnIdx = preservedOlderTurns[0]?.turnIndex;
+    if (firstTurnIdx !== undefined && firstTurnIdx > 0) {
+      computedOldestTurnIndex =
+        computedOldestTurnIndex !== null
+          ? Math.min(computedOldestTurnIndex, firstTurnIdx)
+          : firstTurnIdx;
+    } else if (existing.oldestTurnIndex !== null) {
+      computedOldestTurnIndex =
+        computedOldestTurnIndex !== null
+          ? Math.min(computedOldestTurnIndex, existing.oldestTurnIndex)
+          : existing.oldestTurnIndex;
+    }
+    computedHasMoreTurns =
+      existing.hasMoreTurns &&
+      (computedOldestTurnIndex === null || computedOldestTurnIndex > 1) &&
+      turnOrder.length < computedTotalTurns;
+  }
+
   next.blocksById = blocksById;
   next.blockOrder = blockOrder;
   next.turnsById = turnsById;
@@ -631,12 +739,146 @@ function hydrateThreadState(
   next.pendingQuestions = pendingQuestions;
   next.pendingPlan = pendingPlan;
   next.lastUsage = lastUsage;
+  next.hasMoreTurns = computedHasMoreTurns;
+  next.oldestTurnIndex = computedOldestTurnIndex;
+  next.totalTurns = computedTotalTurns;
   next.status =
     detail.liveActive && detail.thread.status === "idle"
       ? "running"
       : detail.thread.status;
 
   return next;
+}
+
+function prependHistoryToState(
+  prev: ThreadStreamState,
+  page: ThreadHistoryPage,
+): ThreadStreamState {
+  const newTurnOrder: string[] = [];
+  const nextTurnsById: Record<string, TurnRecord> = { ...prev.turnsById };
+  for (const turn of page.turns ?? []) {
+    if (turn.id in nextTurnsById) continue;
+    nextTurnsById[turn.id] = turn;
+    newTurnOrder.push(turn.id);
+  }
+  const mergedTurnOrder =
+    newTurnOrder.length > 0 ? [...newTurnOrder, ...prev.turnOrder] : prev.turnOrder;
+
+  const indexedBlocks = (page.blocks ?? []).map((block, index) => ({
+    block,
+    index,
+  }));
+  indexedBlocks.sort((a, b) => a.block.seq - b.block.seq || a.index - b.index);
+
+  const newBlockOrder: string[] = [];
+  const nextBlocksById: Record<string, ChatBlock> = { ...prev.blocksById };
+  const nextToolCalls = { ...prev.toolCallBlockIdByCallId };
+  const nextPlans = { ...prev.planBlockIdByPlanId };
+  const nextApprovals = { ...prev.approvalBlockIdByApprovalId };
+  const nextQuestions = { ...prev.questionBlockIdByQuestionId };
+  const nextTasks = { ...prev.taskBlockIdByTaskId };
+
+  for (const { block: rawBlock } of indexedBlocks) {
+    if (rawBlock.id in nextBlocksById) continue;
+    const turn = nextTurnsById[rawBlock.turnId];
+    const turnEnded =
+      rawBlock.turnId !== prev.activeTurnId &&
+      turn !== undefined &&
+      turn.status !== "running" &&
+      turn.status !== "queued";
+    let block: ChatBlock = rawBlock;
+    if (turnEnded) {
+      if (
+        (rawBlock.kind === "text" || rawBlock.kind === "thinking") &&
+        rawBlock.streaming
+      ) {
+        block = { ...rawBlock, streaming: false };
+      } else if (rawBlock.kind === "tool_call" && rawBlock.status === "running") {
+        block = {
+          ...rawBlock,
+          status:
+            turn?.status === "cancelled"
+              ? "cancelled"
+              : turn?.status === "failed"
+                ? "error"
+                : "completed",
+        };
+      }
+    }
+    nextBlocksById[block.id] = block;
+    newBlockOrder.push(block.id);
+
+    switch (block.kind) {
+      case "tool_call":
+        if (!(block.callId in nextToolCalls)) {
+          nextToolCalls[block.callId] = block.id;
+        }
+        break;
+      case "plan":
+        if (!(block.planId in nextPlans)) {
+          nextPlans[block.planId] = block.id;
+        }
+        break;
+      case "approval":
+        if (!(block.approvalId in nextApprovals)) {
+          nextApprovals[block.approvalId] = block.id;
+        }
+        break;
+      case "question":
+        if (!(block.questionId in nextQuestions)) {
+          nextQuestions[block.questionId] = block.id;
+        }
+        break;
+      case "task":
+        if (!(block.task.taskId in nextTasks)) {
+          nextTasks[block.task.taskId] = block.id;
+        }
+        break;
+      case "text":
+      case "thinking":
+      case "diff":
+      case "steer":
+      case "error":
+        break;
+    }
+  }
+
+  const mergedBlockOrder =
+    newBlockOrder.length > 0
+      ? [...newBlockOrder, ...prev.blockOrder]
+      : prev.blockOrder;
+
+  const pageOldest =
+    page.oldestTurnIndex > 0
+      ? page.oldestTurnIndex
+      : page.turns[0]?.turnIndex !== undefined && page.turns[0].turnIndex > 0
+        ? page.turns[0].turnIndex
+        : null;
+  const nextOldest =
+    pageOldest !== null && prev.oldestTurnIndex !== null
+      ? Math.min(pageOldest, prev.oldestTurnIndex)
+      : (pageOldest ?? prev.oldestTurnIndex);
+  const nextTotalTurns = Math.max(
+    prev.totalTurns,
+    page.totalTurns ?? 0,
+    mergedTurnOrder.length,
+  );
+
+  return {
+    ...prev,
+    turnsById: nextTurnsById,
+    turnOrder: mergedTurnOrder,
+    blocksById: nextBlocksById,
+    blockOrder: mergedBlockOrder,
+    toolCallBlockIdByCallId: nextToolCalls,
+    planBlockIdByPlanId: nextPlans,
+    approvalBlockIdByApprovalId: nextApprovals,
+    questionBlockIdByQuestionId: nextQuestions,
+    taskBlockIdByTaskId: nextTasks,
+    hasMoreTurns: Boolean(page.hasMoreTurns),
+    oldestTurnIndex: nextOldest,
+    totalTurns: nextTotalTurns,
+  };
 }
 
 function mergeTaskSteps(
@@ -812,6 +1054,7 @@ function reduceThreadEventInner(
           [event.turnId]: turn,
         },
         turnOrder,
+        totalTurns: Math.max(prev.totalTurns, turnOrder.length),
         activeTurnId: event.turnId,
         status: deriveThreadStatus(
           prev.pendingApprovals,
@@ -2201,6 +2444,19 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
             existingWsStatus,
             existing,
           ),
+        },
+      };
+    }),
+
+  prependHistory: (threadId, page) =>
+    set((store) => {
+      const prev =
+        store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
+      const next = prependHistoryToState(prev, page);
+      return {
+        threads: {
+          ...store.threads,
+          [threadId]: next,
         },
       };
     }),

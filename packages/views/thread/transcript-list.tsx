@@ -6,7 +6,7 @@ import type {
   ThreadStreamState,
   TurnRecord,
 } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { cn, DotGridLoader } from "@ton618/ui";
 import {
   SCROLL_KEYS,
   SCROLL_UP_KEYS,
@@ -92,8 +92,18 @@ export interface TranscriptListProps {
   >;
   /** Background tasks of the thread (the page settles stale turns); computed here if absent. */
   tasks?: readonly ThreadTaskEntry[];
+  /** Whether older turns exist on the server before the current window. */
+  hasMoreTurns?: boolean;
+  /** Whether an earlier-turns page fetch is currently in flight. */
+  loadingEarlier?: boolean;
+  /** Total turns in the thread (used to show remaining count in the top header). */
+  totalTurns?: number;
+  /** Callback to fetch and prepend the next page of earlier turns. */
+  onLoadEarlier?: () => void | Promise<unknown>;
   className?: string;
 }
+
+const AUTO_LOAD_TOP_THRESHOLD_PX = 220;
 
 export function TranscriptList({
   threadId,
@@ -107,6 +117,10 @@ export function TranscriptList({
   onPinnedChange,
   scrollToBottomRef,
   tasks: tasksProp,
+  hasMoreTurns = false,
+  loadingEarlier = false,
+  totalTurns,
+  onLoadEarlier,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -198,7 +212,7 @@ export function TranscriptList({
 
   // Hide the scroll viewport for the 1–2 frames while initial virtualizer
   // measurements settle at the bottom, preventing any visible jump/twitch on switch.
-  const [landed, setLanded] = React.useState(turns.length === 0);
+  const [landed, setLanded] = React.useState(() => turns.length === 0);
   const landedRef = React.useRef(landed);
   landedRef.current = landed;
 
@@ -239,6 +253,19 @@ export function TranscriptList({
   const pinnedRef = React.useRef(true);
   pinnedRef.current = pinnedToBottom;
   const restoringRef = React.useRef(false);
+  const widthRestoreRafRef = React.useRef(0);
+
+  // Zero-jump scroll preservation across earlier-turn prepends.
+  const prependSnapshotRef = React.useRef<{
+    prevFirstTurnId: string;
+    prevScrollHeight: number;
+    prevScrollTop: number;
+    anchorTurnId?: string;
+    anchorTop?: number;
+  } | null>(null);
+  const prevFirstTurnIdRef = React.useRef<string | undefined>(turns[0]?.id);
+  const prevTurnsLenForPrependRef = React.useRef<number>(turns.length);
+  const prevScrollHeightRef = React.useRef<number>(0);
 
   const captureAnchor = React.useCallback((node: Element | null) => {
     const el = scrollRef.current;
@@ -257,6 +284,37 @@ export function TranscriptList({
       document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
     );
   }, [captureAnchor]);
+
+  const triggerLoadEarlier = React.useCallback(() => {
+    if (!hasMoreTurns || loadingEarlier || !onLoadEarlier) return;
+    pinnedRef.current = false;
+    updatePinned(false);
+    const el = scrollRef.current;
+    const firstTurnId = turns[0]?.id;
+    if (el && firstTurnId) {
+      let anchorTurnId: string | undefined;
+      let anchorTop: number | undefined;
+      const elRect = el.getBoundingClientRect();
+      const nodes = el.querySelectorAll<HTMLElement>("[data-turn-id]");
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i]!;
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom > elRect.top + 4) {
+          anchorTurnId = node.dataset.turnId;
+          anchorTop = rect.top - elRect.top;
+          break;
+        }
+      }
+      prependSnapshotRef.current = {
+        prevFirstTurnId: firstTurnId,
+        prevScrollHeight: el.scrollHeight,
+        prevScrollTop: el.scrollTop,
+        anchorTurnId,
+        anchorTop,
+      };
+    }
+    void onLoadEarlier();
+  }, [hasMoreTurns, loadingEarlier, onLoadEarlier, turns, updatePinned]);
 
   // Only a scroll the user caused (wheel, touch, keys, scrollbar drag) may unpin.
   // Measurement and image-load scrolls must not, or a thread opens far from the end.
@@ -277,28 +335,45 @@ export function TranscriptList({
     if (!el) return;
     const prevTop = lastScrollTopRef.current;
     lastScrollTopRef.current = el.scrollTop;
+    prevScrollHeightRef.current = el.scrollHeight;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (restoringRef.current || !landedRef.current) return;
     const now = Date.now();
     const userScrolling = now < userScrollUntilRef.current;
     const userScrollingUp =
       now < userScrollUpUntilRef.current || (userScrolling && el.scrollTop < prevTop - 1);
-    updatePinned(
-      nextPinnedState({
-        pinned: pinnedRef.current,
-        distFromBottom,
-        userScrolling,
-        userScrollingUp,
-      }),
-    );
+    const nextPinned = nextPinnedState({
+      pinned: pinnedRef.current,
+      distFromBottom,
+      userScrolling,
+      userScrollingUp,
+    });
+    pinnedRef.current = nextPinned;
+    updatePinned(nextPinned);
     captureCenterAnchor();
-  }, [updatePinned, captureCenterAnchor]);
+    if (
+      landedRef.current &&
+      !nextPinned &&
+      hasMoreTurns &&
+      !loadingEarlier &&
+      onLoadEarlier &&
+      el.scrollTop < AUTO_LOAD_TOP_THRESHOLD_PX
+    ) {
+      triggerLoadEarlier();
+    }
+  }, [
+    updatePinned,
+    captureCenterAnchor,
+    hasMoreTurns,
+    loadingEarlier,
+    onLoadEarlier,
+    triggerLoadEarlier,
+  ]);
 
   React.useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let lastWidth = el.clientWidth;
-    let raf = 0;
     const restore = () => {
       if (pinnedRef.current) {
         el.scrollTop = el.scrollHeight;
@@ -316,12 +391,12 @@ export function TranscriptList({
       if (el.clientWidth === lastWidth) return;
       lastWidth = el.clientWidth;
       // Turn rows re-measure a frame later; restore after both settle
-      window.cancelAnimationFrame(raf);
+      window.cancelAnimationFrame(widthRestoreRafRef.current);
       restoringRef.current = true;
       restore();
-      raf = window.requestAnimationFrame(() => {
+      widthRestoreRafRef.current = window.requestAnimationFrame(() => {
         restore();
-        raf = window.requestAnimationFrame(() => {
+        widthRestoreRafRef.current = window.requestAnimationFrame(() => {
           restore();
           restoringRef.current = false;
         });
@@ -330,19 +405,87 @@ export function TranscriptList({
     observer.observe(el);
     return () => {
       observer.disconnect();
-      window.cancelAnimationFrame(raf);
+      window.cancelAnimationFrame(widthRestoreRafRef.current);
+      widthRestoreRafRef.current = 0;
       restoringRef.current = false;
     };
-  }, []);
+  }, [threadId]);
 
-  // Switching threads (or a cold open): pin and jump straight to the latest message.
-  // Rows are measured over the next 1–2 frames, so keep landing on the bottom until
-  // the height settles before revealing the viewport (zero visible bounce).
+  // Synchronously adjust scrollTop before paint whenever earlier turns are prepended
+  // at index 0 so the user's reading position never jumps a pixel.
+  const firstTurnId = turns[0]?.id;
   React.useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const prevFirst = prevFirstTurnIdRef.current;
+    const prevLen = prevTurnsLenForPrependRef.current;
+    prevFirstTurnIdRef.current = firstTurnId;
+    prevTurnsLenForPrependRef.current = turns.length;
+
+    const snap = prependSnapshotRef.current;
+    const prependedAtHead =
+      Boolean(firstTurnId && prevFirst && firstTurnId !== prevFirst && turns.length > prevLen);
+
+    if (el && prependedAtHead && !pinnedRef.current) {
+      restoringRef.current = true;
+      let adjusted = false;
+      if (snap?.anchorTurnId && snap.anchorTop !== undefined) {
+        const anchorNode = el.querySelector<HTMLElement>(
+          `[data-turn-id="${CSS.escape ? CSS.escape(snap.anchorTurnId) : snap.anchorTurnId}"]`,
+        );
+        if (anchorNode) {
+          const elRect = el.getBoundingClientRect();
+          const newTop = anchorNode.getBoundingClientRect().top - elRect.top;
+          const delta = newTop - snap.anchorTop;
+          if (Math.abs(delta) > 0.5) {
+            el.scrollTop += delta;
+          }
+          adjusted = true;
+        }
+      }
+      if (!adjusted) {
+        const prevHeight = snap?.prevScrollHeight ?? prevScrollHeightRef.current;
+        const delta = el.scrollHeight - prevHeight;
+        if (delta > 0) {
+          el.scrollTop += delta;
+        }
+      }
+      lastScrollTopRef.current = el.scrollTop;
+      prevScrollHeightRef.current = el.scrollHeight;
+      prependSnapshotRef.current = null;
+      window.requestAnimationFrame(() => {
+        restoringRef.current = false;
+      });
+    } else if (el) {
+      prevScrollHeightRef.current = el.scrollHeight;
+      if (!loadingEarlier) {
+        prependSnapshotRef.current = null;
+      }
+    }
+  }, [firstTurnId, turns.length, loadingEarlier]);
+
+  // Switching threads (or a cold open): pin, cancel any leftover width-restore frames,
+  // and jump straight to the latest message before paint.
+  const landedForThreadRef = React.useRef<string | null>(null);
+  const hasTurns = turns.length > 0;
+  React.useLayoutEffect(() => {
+    window.cancelAnimationFrame(widthRestoreRafRef.current);
+    widthRestoreRafRef.current = 0;
+    restoringRef.current = false;
+    prependSnapshotRef.current = null;
     updatePinned(true);
     pinnedRef.current = true;
     userScrollUntilRef.current = 0;
     userScrollUpUntilRef.current = 0;
+    lastPinnedHeightRef.current = 0;
+    if (landedForThreadRef.current !== threadId) {
+      if (hasTurns) {
+        landedRef.current = false;
+        setLanded(false);
+      } else {
+        landedRef.current = true;
+        setLanded(true);
+      }
+    }
     const el = scrollRef.current;
     if (el) {
       if (turns.length > 0) {
@@ -351,42 +494,62 @@ export function TranscriptList({
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
       lastPinnedHeightRef.current = el.scrollHeight;
+      prevScrollHeightRef.current = el.scrollHeight;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, updatePinned]);
 
-  const landedForThreadRef = React.useRef<string | null>(null);
-  const hasTurns = turns.length > 0;
-  React.useEffect(() => {
+  // Keep landing on the bottom inside useLayoutEffect until initial virtualizer
+  // row measurements settle, avoiding any opacity-100 -> opacity-0 -> opacity-100 blink.
+  React.useLayoutEffect(() => {
     if (!hasTurns) {
+      landedRef.current = true;
       setLanded(true);
       return;
     }
     if (landedForThreadRef.current === threadId) {
+      landedRef.current = true;
       setLanded(true);
       return;
     }
     landedForThreadRef.current = threadId;
+    landedRef.current = false;
     setLanded(false);
+    const initialEl = scrollRef.current;
+    if (initialEl && pinnedRef.current) {
+      if (turns.length > 0) {
+        virtualizer.scrollToIndex(turns.length - 1, { align: "end" });
+      }
+      initialEl.scrollTop = initialEl.scrollHeight;
+      lastScrollTopRef.current = initialEl.scrollTop;
+      lastPinnedHeightRef.current = initialEl.scrollHeight;
+      prevScrollHeightRef.current = initialEl.scrollHeight;
+    }
     let raf = 0;
     let frames = 0;
     let lastHeight = -1;
     let stableFrames = 0;
     // Hard safety cap so content is always visible within ~90ms even if images keep resizing.
-    const revealTimer = window.setTimeout(() => setLanded(true), 90);
+    const revealTimer = window.setTimeout(() => {
+      landedRef.current = true;
+      setLanded(true);
+    }, 90);
     const settle = () => {
       const el = scrollRef.current;
       if (!el || !pinnedRef.current || Date.now() < userScrollUntilRef.current) {
+        landedRef.current = true;
         setLanded(true);
         return;
       }
       el.scrollTop = el.scrollHeight;
       lastScrollTopRef.current = el.scrollTop;
       lastPinnedHeightRef.current = el.scrollHeight;
+      prevScrollHeightRef.current = el.scrollHeight;
       stableFrames = el.scrollHeight === lastHeight ? stableFrames + 1 : 0;
       lastHeight = el.scrollHeight;
       frames += 1;
       if (stableFrames >= 2 || frames >= 12) {
+        landedRef.current = true;
         setLanded(true);
         return;
       }
@@ -422,26 +585,44 @@ export function TranscriptList({
     return () => window.cancelAnimationFrame(raf);
   }, [pinnedToBottom, lastSeq, turns.length, waitingHint]);
 
-  // Content can grow after its row is measured (images loading, diagrams rendering);
-  // stay at the bottom when it does.
+  // Content can grow OR shrink after rows measure/settle (images loading, markdown
+  // collapsing, diagrams rendering); keep pinned cleanly on any height change via a single rAF.
   const contentRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content || typeof ResizeObserver === "undefined") return;
     let lastHeight = content.offsetHeight;
+    let pinRaf = 0;
     const observer = new ResizeObserver(() => {
       const height = content.offsetHeight;
-      const grew = height > lastHeight;
+      if (Math.abs(height - lastHeight) <= 0.5) return;
       lastHeight = height;
-      if (grew && pinnedRef.current && Date.now() >= userScrollUntilRef.current) {
+      if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
+      if (pinRaf) return;
+      pinRaf = window.requestAnimationFrame(() => {
+        pinRaf = 0;
+        if (!pinnedRef.current || Date.now() < userScrollUntilRef.current) return;
         el.scrollTop = el.scrollHeight;
+        lastScrollTopRef.current = el.scrollTop;
         lastPinnedHeightRef.current = el.scrollHeight;
-      }
+        prevScrollHeightRef.current = el.scrollHeight;
+      });
     });
     observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      if (pinRaf) {
+        window.cancelAnimationFrame(pinRaf);
+        pinRaf = 0;
+      }
+    };
+  }, [threadId]);
+
+  const remainingEarlierCount =
+    totalTurns !== undefined && totalTurns > turns.length
+      ? totalTurns - turns.length
+      : null;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
@@ -484,50 +665,79 @@ export function TranscriptList({
               No messages in this thread yet. Send a prompt below to get started.
             </div>
           ) : (
-            <div
-              style={{
-                height: `${virtualizer.getTotalSize()}px`,
-                position: "relative",
-                width: "100%",
-              }}
-            >
-              {virtualizer.getVirtualItems().map((vRow) => {
-                const turn = turns[vRow.index];
-                if (!turn) return null;
-                const turnBlocks = blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS;
-                const isLatest = vRow.index === turns.length - 1;
+            <>
+              {hasMoreTurns && (
+                <div
+                  data-slot="transcript-load-earlier"
+                  className="mb-3 flex h-8 items-center justify-center"
+                >
+                  {loadingEarlier ? (
+                    <span className="inline-flex items-center gap-2 text-caption text-muted-foreground-2">
+                      <DotGridLoader size={10} label="Loading earlier turns" />
+                      <span>Loading earlier turns…</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={triggerLoadEarlier}
+                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-2/80 bg-transparent px-2.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary/70 hover:text-foreground"
+                    >
+                      <span>Load earlier turns</span>
+                      {remainingEarlierCount !== null && remainingEarlierCount > 0 && (
+                        <span className="font-mono text-micro text-muted-foreground-3 tabular-nums">
+                          ({remainingEarlierCount})
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+              <div
+                style={{
+                  height: `${virtualizer.getTotalSize()}px`,
+                  position: "relative",
+                  width: "100%",
+                }}
+              >
+                {virtualizer.getVirtualItems().map((vRow) => {
+                  const turn = turns[vRow.index];
+                  if (!turn) return null;
+                  const turnBlocks = blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS;
+                  const isLatest = vRow.index === turns.length - 1;
 
-                return (
-                  <div
-                    key={vRow.key}
-                    data-index={vRow.index}
-                    ref={virtualizer.measureElement}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      left: 0,
-                      width: "100%",
-                      transform: `translateY(${vRow.start}px)`,
-                    }}
-                  >
-                    <TurnView
-                      threadId={threadId}
-                      targetId={targetId}
-                      isCloud={isCloud}
-                      cwd={cwd}
-                      turn={turn}
-                      blocks={turnBlocks}
-                      isActiveTurn={turn.id === activeTurnId}
-                      threadBusy={activeTurnId !== null}
-                      onOpenDiff={onOpenDiff}
-                      onOpenFile={onOpenFile}
-                      isLatestTurn={isLatest}
-                      waitingHint={isLatest ? waitingHint : null}
-                    />
-                  </div>
-                );
-              })}
-            </div>
+                  return (
+                    <div
+                      key={vRow.key}
+                      data-index={vRow.index}
+                      data-turn-id={turn.id}
+                      ref={virtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${vRow.start}px)`,
+                      }}
+                    >
+                      <TurnView
+                        threadId={threadId}
+                        targetId={targetId}
+                        isCloud={isCloud}
+                        cwd={cwd}
+                        turn={turn}
+                        blocks={turnBlocks}
+                        isActiveTurn={turn.id === activeTurnId}
+                        threadBusy={activeTurnId !== null}
+                        onOpenDiff={onOpenDiff}
+                        onOpenFile={onOpenFile}
+                        isLatestTurn={isLatest}
+                        waitingHint={isLatest ? waitingHint : null}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       </div>
