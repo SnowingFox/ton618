@@ -5,55 +5,87 @@ import * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import {
+  TON618_DETAILED_MIN_SIZE,
+  TON618_DETAILED_RECTS,
+  TON618_DETAILED_VIEWBOX,
   TON618_FAVICON_SVG,
-  TON618_MARK_RECTS,
+  TON618_SMALL_RECTS,
+  TON618_SMALL_VIEWBOX,
   Ton618AppIcon,
   Ton618Mark,
   Ton618Wordmark,
 } from "./ton618-mark"
 
-describe("Ton618Mark", () => {
-  test("geometry stays on the 16x16 integer grid with 4-way mirror symmetry", () => {
-    expect(TON618_MARK_RECTS.length).toBe(7)
+function assertNonOverlappingIntegerRects(
+  rects: ReadonlyArray<readonly [number, number, number, number]>,
+  viewBox: number
+) {
+  expect(rects.length).toBeGreaterThan(0)
+  const occupied = new Set<string>()
+  for (const [x, y, w, h] of rects) {
+    expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true)
+    expect(Number.isInteger(w) && Number.isInteger(h)).toBe(true)
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(y).toBeGreaterThanOrEqual(0)
+    expect(w).toBeGreaterThan(0)
+    expect(h).toBeGreaterThan(0)
+    expect(x + w).toBeLessThanOrEqual(viewBox)
+    expect(y + h).toBeLessThanOrEqual(viewBox)
 
-    const occupied = new Set<string>()
-    for (const [x, y, w, h] of TON618_MARK_RECTS) {
-      expect(Number.isInteger(x) && Number.isInteger(y)).toBe(true)
-      expect(Number.isInteger(w) && Number.isInteger(h)).toBe(true)
-      expect(x).toBeGreaterThanOrEqual(0)
-      expect(y).toBeGreaterThanOrEqual(0)
-      expect(x + w).toBeLessThanOrEqual(16)
-      expect(y + h).toBeLessThanOrEqual(16)
-      expect(w).toBeGreaterThanOrEqual(2)
-      expect(h).toBeGreaterThanOrEqual(2)
-
-      for (let dx = 0; dx < w; dx++) {
-        for (let dy = 0; dy < h; dy++) {
-          const key = `${x + dx},${y + dy}`
-          expect(occupied.has(key)).toBe(false)
-          occupied.add(key)
-        }
+    for (let dx = 0; dx < w; dx++) {
+      for (let dy = 0; dy < h; dy++) {
+        const key = `${x + dx},${y + dy}`
+        expect(occupied.has(key)).toBe(false)
+        occupied.add(key)
       }
     }
+  }
+}
 
-    for (const key of occupied) {
-      const [x, y] = key.split(",").map(Number) as [number, number]
-      expect(occupied.has(`${15 - x},${y}`)).toBe(true)
-      expect(occupied.has(`${x},${15 - y}`)).toBe(true)
-    }
+describe("Ton618Mark", () => {
+  test("small (20x20) and detailed (160x160) geometries stay on clean non-overlapping integer grids", () => {
+    assertNonOverlappingIntegerRects(TON618_SMALL_RECTS, TON618_SMALL_VIEWBOX)
+    assertNonOverlappingIntegerRects(TON618_DETAILED_RECTS, TON618_DETAILED_VIEWBOX)
   })
 
-  test("renders monochrome currentColor SVG with existing size and className API", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(Ton618Mark, { size: 28, className: "text-foreground/85" })
+  test("automatically selects small sprite below 28px and detailed halftone mark at 28px+", () => {
+    const smallHtml = renderToStaticMarkup(
+      React.createElement(Ton618Mark, { size: 18, className: "text-foreground" })
     )
-    expect(html).toContain('viewBox="0 0 16 16"')
-    expect(html).toContain('width="28"')
-    expect(html).toContain('height="28"')
-    expect(html).toContain('fill="currentColor"')
-    expect(html).toContain('shape-rendering="crispEdges"')
-    expect(html).toContain("text-foreground/85")
-    expect(html.match(/<rect /g)?.length).toBe(TON618_MARK_RECTS.length)
+    expect(smallHtml).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
+    expect(smallHtml).toContain('width="18"')
+    expect(smallHtml).toContain('fill="currentColor"')
+    expect(smallHtml).toContain('shape-rendering="crispEdges"')
+    expect(smallHtml.match(/<rect /g)?.length).toBe(TON618_SMALL_RECTS.length)
+
+    const detailedHtml = renderToStaticMarkup(
+      React.createElement(Ton618Mark, {
+        size: TON618_DETAILED_MIN_SIZE,
+        className: "text-foreground/90",
+      })
+    )
+    expect(detailedHtml).toContain(
+      `viewBox="0 0 ${TON618_DETAILED_VIEWBOX} ${TON618_DETAILED_VIEWBOX}"`
+    )
+    expect(detailedHtml).toContain(`width="${TON618_DETAILED_MIN_SIZE}"`)
+    expect(detailedHtml).toContain('fill="currentColor"')
+    expect(detailedHtml).toContain('shape-rendering="crispEdges"')
+    expect(detailedHtml).toContain("text-foreground/90")
+    expect(detailedHtml.match(/<rect /g)?.length).toBe(TON618_DETAILED_RECTS.length)
+  })
+
+  test("respects explicit detail override and string sizes", () => {
+    const forcedSmall = renderToStaticMarkup(
+      React.createElement(Ton618Mark, { size: 48, detail: "small" })
+    )
+    expect(forcedSmall).toContain(`viewBox="0 0 ${TON618_SMALL_VIEWBOX} ${TON618_SMALL_VIEWBOX}"`)
+
+    const forcedDetailed = renderToStaticMarkup(
+      React.createElement(Ton618Mark, { size: "2rem" })
+    )
+    expect(forcedDetailed).toContain(
+      `viewBox="0 0 ${TON618_DETAILED_VIEWBOX} ${TON618_DETAILED_VIEWBOX}"`
+    )
   })
 
   test("renders the dark rounded-square app-icon variant", () => {
@@ -63,12 +95,15 @@ describe("Ton618Mark", () => {
     const direct = renderToStaticMarkup(React.createElement(Ton618AppIcon, { size: 48 }))
 
     for (const html of [viaVariant, direct]) {
-      expect(html).toContain('viewBox="0 0 24 24"')
+      expect(html).toContain('viewBox="0 0 200 200"')
       expect(html).toContain('width="48"')
       expect(html).toContain('height="48"')
       expect(html).toContain('fill="#f4f4f2"')
-      expect(html).toContain('transform="translate(4 4)"')
+      expect(html).toContain('transform="translate(20 20)"')
     }
+
+    const tinyAppIcon = renderToStaticMarkup(React.createElement(Ton618AppIcon, { size: 16 }))
+    expect(tinyAppIcon).toContain('transform="translate(20 20) scale(8)"')
   })
 
   test("Ton618Wordmark renders mark and label and respects showMark", () => {
