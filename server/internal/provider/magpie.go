@@ -300,7 +300,9 @@ func inferHarnessesForModel(id, ownedBy string) []protocol.HarnessID {
 	case strings.Contains(lowerID, "claude") || strings.Contains(lowerOwner, "anthropic"):
 		return []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessOpenCode}
 	case strings.Contains(lowerID, "gpt") || strings.Contains(lowerOwner, "codex") || strings.Contains(lowerOwner, "openai") || strings.HasPrefix(lowerID, "o1") || strings.HasPrefix(lowerID, "o3") || strings.HasPrefix(lowerID, "o4"):
-		return []protocol.HarnessID{protocol.HarnessCodex, protocol.HarnessOpenCode}
+		// Magpie & Official gateways translate both OpenAI (/v1/responses, /v1/chat/completions)
+		// and Anthropic (/v1/messages) wire formats, so GPT models work in Claude Code, Codex, and OpenCode.
+		return []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessCodex, protocol.HarnessOpenCode}
 	default:
 		// Non-OpenAI Magpie models (DeepSeek, Gemini, GLM, Grok, Kimi, etc.) work via
 		// Claude Code (Anthropic-compatible gateway) and OpenCode, NOT Codex ChatGPT accounts.
