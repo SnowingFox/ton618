@@ -1559,21 +1559,43 @@ function ThreadPageContent({
   );
 
   // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
+  // The code is resolved to the issue id first so the tab dedupes with list clicks (which
+  // open `issue:<id>`); if the lookup fails the tab opens by the raw code. The param is
+  // cleared only after the lookup settles: clearing re-runs this effect, whose cleanup
+  // aborts an in-flight lookup (also on thread switch, so no tab opens on the wrong bot).
   const [searchParams, setSearchParams] = useSearchParams();
   const issueParam = searchParams.get("issue");
   React.useEffect(() => {
     if (!threadId || !issueParam) return;
-    getWorkspacePanelStore().openIssueTab(threadId, issueParam, panelDefaults);
-    openWorkspacePanel();
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete("issue");
-        return next;
-      },
-      { replace: true },
-    );
-  }, [threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
+    const ref = issueParam.trim();
+    const clearParam = () =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("issue");
+          return next;
+        },
+        { replace: true },
+      );
+    if (!ref) {
+      clearParam();
+      return;
+    }
+    const controller = new AbortController();
+    api
+      .getIssue(ref, controller.signal)
+      .then(
+        (detail) => ({ id: detail.issue.id, code: detail.issue.code }),
+        () => ref,
+      )
+      .then((resolved) => {
+        if (controller.signal.aborted) return;
+        getWorkspacePanelStore().openIssueTab(threadId, resolved, panelDefaults);
+        openWorkspacePanel();
+        clearParam();
+      });
+    return () => controller.abort();
+  }, [api, threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
 
   const handleOpenFile = React.useCallback(
     (rawPath: string, opts?: { isDir?: boolean }) => {
