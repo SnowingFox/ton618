@@ -1,8 +1,11 @@
 export {
   Ton618Mark,
+  Ton618AppIcon,
   Ton618Wordmark,
+  TON618_MARK_RECTS,
   TON618_FAVICON_SVG,
   type Ton618MarkProps,
+  type Ton618AppIconProps,
   type Ton618WordmarkProps,
 } from "./ton618-mark"
 
