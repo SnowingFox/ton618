@@ -188,6 +188,137 @@ export interface WorkGroupActivity {
   startedAtMs?: number
 }
 
+export interface WorkGroupLatchState {
+  summary: WorkGroupAggregateSummary | undefined
+  activity: WorkGroupActivity | undefined
+}
+
+/**
+ * Pure monotonic row latch for an active collapsed WorkGroup:
+ * - Once a settled summary appears during an active turn, it stays latched so the
+ *   20px summary row never flickers out and back in mid-turn.
+ * - Once a live activity appears while active & collapsed, brief `undefined` gaps
+ *   keep displaying the previous activity instead of collapsing/re-expanding the row.
+ * - Resets cleanly when the turn finishes (`!isActive`).
+ */
+export function stepWorkGroupLatch(
+  prev: WorkGroupLatchState,
+  input: {
+    isActive: boolean
+    showCollapsedBody: boolean
+    showLiveActivity: boolean
+    aggregateSummary: WorkGroupAggregateSummary | undefined
+    resolvedActivity: WorkGroupActivity | undefined
+  }
+): {
+  next: WorkGroupLatchState
+  displaySummary: WorkGroupAggregateSummary | undefined
+  displayActivity: WorkGroupActivity | undefined
+  showSummaryLine: boolean
+  showLiveLine: boolean
+} {
+  if (!input.isActive) {
+    return {
+      next: { summary: undefined, activity: undefined },
+      displaySummary: undefined,
+      displayActivity: undefined,
+      showSummaryLine: false,
+      showLiveLine: false,
+    }
+  }
+
+  const hasAggregateSummary = Boolean(
+    input.aggregateSummary && input.aggregateSummary.detailParts.length > 0
+  )
+  const nextSummary = hasAggregateSummary
+    ? input.aggregateSummary
+    : prev.summary
+  const nextActivity =
+    input.resolvedActivity !== undefined
+      ? input.resolvedActivity
+      : prev.activity
+
+  const displaySummary = input.showCollapsedBody ? nextSummary : undefined
+  const displayActivity = input.showCollapsedBody ? nextActivity : undefined
+
+  return {
+    next: { summary: nextSummary, activity: nextActivity },
+    displaySummary,
+    displayActivity,
+    showSummaryLine: input.showCollapsedBody && displaySummary !== undefined,
+    showLiveLine:
+      input.showCollapsedBody &&
+      input.showLiveActivity &&
+      displayActivity !== undefined,
+  }
+}
+
+export interface WorkGroupLiveActivityRowProps {
+  activity: WorkGroupActivity
+  thinkingLabel: string
+  showPhaseSeconds: boolean
+  phaseElapsedMs: number
+}
+
+/**
+ * Single live-activity row inside a collapsed WorkGroup. Keeps ONE `<TextRoll>`
+ * mounted at child index 0 across all activity kinds (`thinking`, `tool`,
+ * `waiting`, `planning`) so transitions roll smoothly instead of remounting.
+ */
+export function WorkGroupLiveActivityRow({
+  activity,
+  thinkingLabel,
+  showPhaseSeconds,
+  phaseElapsedMs,
+}: WorkGroupLiveActivityRowProps): React.JSX.Element {
+  const isThinking = activity.kind === "thinking"
+  const liveText = isThinking
+    ? thinkingLabel
+    : activity.label.trim() || "Working"
+
+  return (
+    <div
+      data-slot="work-group-live-activity"
+      data-activity-kind={activity.kind}
+      className="flex h-5 shrink-0 min-w-0 items-center overflow-hidden text-[13px] leading-5"
+    >
+      <TextRoll
+        text={liveText}
+        shimmer
+        shimmerTone="secondary"
+        minHoldMs={1200}
+        fadeRight={!isThinking}
+        className={
+          isThinking
+            ? cn(
+                showPhaseSeconds ? "max-w-[70%]" : "max-w-full",
+                "min-w-0 shrink-0 font-medium"
+              )
+            : "min-w-0 flex-1"
+        }
+      />
+      <span
+        data-slot="work-group-phase-duration"
+        data-visible={showPhaseSeconds ? "true" : "false"}
+        aria-hidden={!showPhaseSeconds || undefined}
+        className={cn(
+          "inline-flex shrink-0 items-baseline overflow-hidden whitespace-pre text-muted-foreground-3 tabular-nums transition-opacity duration-150",
+          showPhaseSeconds
+            ? "ml-1 opacity-100"
+            : "pointer-events-none w-0 opacity-0"
+        )}
+      >
+        {showPhaseSeconds && (
+          <>
+            <span>{"for "}</span>
+            <DurationRoll ms={phaseElapsedMs} />
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
+
 export interface WorkGroupProps {
   isActive: boolean
   startedAtMs?: number
@@ -266,18 +397,6 @@ export function WorkGroup({
       ? { kind: "tool", label: liveStatusText }
       : undefined
 
-  // Local fallback start for the current phase when the caller has no timestamp.
-  const activitySignature = resolvedActivity
-    ? `${resolvedActivity.kind}:${resolvedActivity.kind === "thinking" ? "" : resolvedActivity.label}`
-    : ""
-  const [phaseFallback, setPhaseFallback] = React.useState<{
-    signature: string
-    startedAtMs: number
-  }>(() => ({ signature: activitySignature, startedAtMs: Date.now() }))
-  if (phaseFallback.signature !== activitySignature) {
-    setPhaseFallback({ signature: activitySignature, startedAtMs: Date.now() })
-  }
-
   React.useEffect(() => {
     if (durationMs !== undefined) {
       setMeasuredDurationMs(durationMs)
@@ -322,65 +441,51 @@ export function WorkGroup({
   const tokens = resolveWorkGroupTokens(outputTokens, estimatedTokens, isActive)
   const hasExpandableSteps = stepCount > 0
 
-  const hasAggregateSummary = Boolean(
-    aggregateSummary && aggregateSummary.detailParts.length > 0
-  )
-
-  const phaseStartMs = resolvedActivity?.startedAtMs ?? phaseFallback.startedAtMs
-  const phaseElapsedMs = Math.max(0, nowMs - phaseStartMs)
-
   const showCollapsedBody = isActive && (!open || !hasExpandableSteps)
-  const rawLiveOpen =
-    showCollapsedBody && showLiveActivity && resolvedActivity !== undefined
 
-  // Latch the live activity line across brief (<1.4s) undefined gaps while active
-  // (e.g. a momentary streaming narration block before the next tool call) so the
-  // 20px row never pops out and back in, making subagent cards below twitch.
-  const [latchedActivity, setLatchedActivity] = React.useState<
-    WorkGroupActivity | undefined
-  >(resolvedActivity)
-  const [liveVisible, setLiveVisible] = React.useState<boolean>(rawLiveOpen)
-  React.useEffect(() => {
-    if (rawLiveOpen && resolvedActivity) {
-      setLatchedActivity(resolvedActivity)
-      setLiveVisible(true)
-      return
-    }
-    if (!showCollapsedBody || !showLiveActivity) {
-      setLiveVisible(false)
-      return
-    }
-    const timer = window.setTimeout(() => setLiveVisible(false), 1400)
-    return () => window.clearTimeout(timer)
-  }, [rawLiveOpen, resolvedActivity, showCollapsedBody, showLiveActivity])
+  // Monotonic per-active-turn latch for collapsed summary & live rows:
+  // Once shown while active, neither row collapses back out during mid-turn gaps,
+  // avoiding repeated 20px ResizeObserver callbacks inside the virtualized list.
+  const latchRef = React.useRef<WorkGroupLatchState>({
+    summary: undefined,
+    activity: undefined,
+  })
+  const latched = stepWorkGroupLatch(latchRef.current, {
+    isActive,
+    showCollapsedBody,
+    showLiveActivity,
+    aggregateSummary,
+    resolvedActivity,
+  })
+  latchRef.current = latched.next
 
-  const displayActivity = rawLiveOpen ? resolvedActivity : latchedActivity
-  const showLiveLine = liveVisible && displayActivity !== undefined
-  const showSummaryLine = showCollapsedBody && hasAggregateSummary
+  const {
+    displaySummary,
+    displayActivity,
+    showSummaryLine,
+    showLiveLine,
+  } = latched
 
-  // Keep summary & live line mounted briefly while collapsing so the 200ms
-  // grid-row transition glides smoothly instead of snapping empty.
-  const [summaryMounted, setSummaryMounted] = React.useState(showSummaryLine)
-  React.useEffect(() => {
-    if (showSummaryLine) {
-      setSummaryMounted(true)
-      return
+  // Local fallback start for the current phase when the caller has no timestamp.
+  // Stored in a ref updated synchronously on read — never calls setState during render.
+  // Keyed on `displayActivity` (post-latch) so brief undefined gaps never reset the phase clock.
+  const activitySignature = displayActivity
+    ? `${displayActivity.kind}:${displayActivity.kind === "thinking" ? "" : displayActivity.label}`
+    : ""
+  const phaseFallbackRef = React.useRef<{
+    signature: string
+    startedAtMs: number
+  }>({ signature: activitySignature, startedAtMs: Date.now() })
+  if (phaseFallbackRef.current.signature !== activitySignature) {
+    phaseFallbackRef.current = {
+      signature: activitySignature,
+      startedAtMs: Date.now(),
     }
-    if (!summaryMounted) return
-    const timer = window.setTimeout(() => setSummaryMounted(false), 220)
-    return () => window.clearTimeout(timer)
-  }, [showSummaryLine, summaryMounted])
+  }
 
-  const [liveMounted, setLiveMounted] = React.useState(showLiveLine)
-  React.useEffect(() => {
-    if (showLiveLine) {
-      setLiveMounted(true)
-      return
-    }
-    if (!liveMounted) return
-    const timer = window.setTimeout(() => setLiveMounted(false), 220)
-    return () => window.clearTimeout(timer)
-  }, [showLiveLine, liveMounted])
+  const phaseStartMs =
+    displayActivity?.startedAtMs ?? phaseFallbackRef.current.startedAtMs
+  const phaseElapsedMs = Math.max(0, nowMs - phaseStartMs)
 
   // One calm verb per thinking phase (Claude Code picks once per spinner), so the
   // line never swaps words mid-phase; successive phases rotate through the pool.
@@ -407,13 +512,13 @@ export function WorkGroup({
           data-slot="work-group-trigger"
           disabled={!hasExpandableSteps}
           className={cn(
-            "flex min-h-6 w-fit max-w-full items-center gap-1.5 rounded-sm py-0.5 text-left text-[13px] leading-[18px] outline-none select-none focus-visible:text-foreground",
+            "flex h-6 w-fit max-w-full items-center gap-1.5 rounded-sm text-left text-[13px] leading-[18px] outline-none select-none focus-visible:text-foreground",
             hasExpandableSteps ? "cursor-pointer" : "cursor-default"
           )}
         >
           <span
             data-slot="work-group-header"
-            className="inline-flex min-w-0 items-baseline gap-1 truncate"
+            className="inline-flex h-[22px] min-w-0 items-baseline gap-1 overflow-hidden truncate py-0.5 leading-[18px]"
           >
             {isActive ? (
               <TextShimmer
@@ -477,72 +582,33 @@ export function WorkGroup({
         )}
       </CollapsiblePrimitive.Root>
 
-      {summaryMounted && aggregateSummary && (
+      {(showSummaryLine || showLiveLine) && (
         <div
-          data-open={showSummaryLine ? "true" : "false"}
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
-            showSummaryLine ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-          )}
+          data-slot="work-group-collapsed-body"
+          style={{ contain: "layout style" }}
+          className="flex flex-col overflow-hidden"
         >
-          <div className="min-h-0 overflow-hidden">
+          {showSummaryLine && displaySummary && (
             <div
               data-slot="work-group-summary"
-              className="flex h-5 min-w-0 items-baseline gap-1 text-[13px] leading-5 text-muted-foreground-2"
+              className="flex h-5 shrink-0 min-w-0 items-baseline gap-1 overflow-hidden text-[13px] leading-5 text-muted-foreground-2"
             >
-              <span className="shrink-0">{aggregateSummary.action}</span>
-              <StepDetailPartsInline parts={aggregateSummary.detailParts} />
-              {lineStats && <WorkGroupLineStatsInline stats={lineStats} className="ml-1" />}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {liveMounted && displayActivity && (
-        <div
-          data-open={showLiveLine ? "true" : "false"}
-          className={cn(
-            "grid transition-[grid-template-rows,opacity] duration-200 ease-out",
-            showLiveLine ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-          )}
-        >
-          <div className="min-h-0 overflow-hidden">
-            <div
-              data-slot="work-group-live-activity"
-              data-activity-kind={displayActivity.kind}
-              className="flex h-5 min-w-0 items-center gap-1 text-[13px] leading-5"
-            >
-              {displayActivity.kind === "thinking" ? (
-                <>
-                  <TextRoll
-                    text={thinkingLabel}
-                    shimmer
-                    shimmerTone="secondary"
-                    minHoldMs={1200}
-                    fadeRight={false}
-                    className="max-w-[70%] shrink-0 font-medium"
-                  />
-                  {showPhaseSeconds && (
-                    <span
-                      data-slot="work-group-phase-duration"
-                      className="inline-flex shrink-0 items-baseline whitespace-pre text-muted-foreground-3 tabular-nums"
-                    >
-                      <span>{"for "}</span>
-                      <DurationRoll ms={phaseElapsedMs} />
-                    </span>
-                  )}
-                </>
-              ) : (
-                <TextRoll
-                  text={displayActivity.label}
-                  shimmer
-                  shimmerTone="secondary"
-                  minHoldMs={1200}
-                  className="min-w-0 flex-1"
-                />
+              <span className="shrink-0">{displaySummary.action}</span>
+              <StepDetailPartsInline parts={displaySummary.detailParts} />
+              {lineStats && (
+                <WorkGroupLineStatsInline stats={lineStats} className="ml-1" />
               )}
             </div>
-          </div>
+          )}
+
+          {showLiveLine && displayActivity && (
+            <WorkGroupLiveActivityRow
+              activity={displayActivity}
+              thinkingLabel={thinkingLabel}
+              showPhaseSeconds={showPhaseSeconds}
+              phaseElapsedMs={phaseElapsedMs}
+            />
+          )}
         </div>
       )}
     </div>
