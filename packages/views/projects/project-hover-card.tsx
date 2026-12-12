@@ -87,7 +87,7 @@ export function ProjectHoverCard({
         className="w-[340px] overflow-hidden p-0"
       >
         {/* Header: project identity + quick actions */}
-        <div className="flex flex-col gap-1.5 px-3.5 pt-3 pb-3">
+        <div className="flex flex-col gap-1.5 px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <AppLink
               to={`/projects/${project.id}`}
@@ -95,9 +95,9 @@ export function ProjectHoverCard({
                 setOpen(false);
                 onNavigate?.();
               }}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-label font-semibold text-foreground outline-none hover:underline"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] font-semibold tracking-[-0.01em] text-foreground outline-none hover:underline"
             >
-              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-1" />
+              <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground-2" />
               <span className="truncate">
                 {target ? (
                   <>
@@ -124,7 +124,7 @@ export function ProjectHoverCard({
                       }}
                       aria-label={pinned ? "Unpin project" : "Pin project"}
                       className={cn(
-                        "inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-secondary hover:text-foreground",
+                        "inline-flex size-6 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-secondary/70 hover:text-foreground",
                         pinned ? "text-foreground" : "text-muted-foreground-2",
                       )}
                     />
@@ -152,7 +152,7 @@ export function ProjectHoverCard({
                         onNewThread(project);
                       }}
                       aria-label={`New thread in ${project.name}`}
-                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary/70 hover:text-foreground"
                     />
                   }
                 >
@@ -171,7 +171,7 @@ export function ProjectHoverCard({
                         openProjectPage("settings");
                       }}
                       aria-label="Project settings"
-                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-secondary/70 hover:text-foreground"
                     />
                   }
                 >
@@ -187,7 +187,7 @@ export function ProjectHoverCard({
           </p>
 
           {(branch || (overview && overview.filesCount !== undefined && overview.filesCount > 0)) && (
-            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-micro text-muted-foreground-3">
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-micro text-muted-foreground-2">
               {branch && (
                 <span className="inline-flex items-center gap-1 font-mono">
                   <GitBranch className="size-3" />
@@ -200,6 +200,14 @@ export function ProjectHoverCard({
                   )}
                 </span>
               )}
+              {branch &&
+                overview &&
+                overview.filesCount !== undefined &&
+                overview.filesCount > 0 && (
+                  <span aria-hidden="true" className="text-muted-foreground-3">
+                    ·
+                  </span>
+                )}
               {overview && overview.filesCount !== undefined && overview.filesCount > 0 && (
                 <span className="tabular-nums">{overview.filesCount} files</span>
               )}
@@ -207,27 +215,37 @@ export function ProjectHoverCard({
           )}
         </div>
 
-        {/* Recent Commits section */}
-        <div className="border-t border-border-1 px-3.5 py-2.5">
-          <div className="mb-2 text-[10.5px] font-medium tracking-wider text-muted-foreground-3 uppercase">
-            Recent Commits
+        {/* Recent commits section */}
+        <div className="border-t-[0.5px] border-border-1/70 px-4 py-3">
+          <div className="mb-2 text-caption font-medium text-muted-foreground-2">
+            Recent commits
           </div>
 
           {overviewQuery.isLoading ? (
-            <div className="flex flex-col gap-2 py-0.5">
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-4/5" />
+            <div className="flex flex-col gap-1.5 py-0.5" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-center gap-2 py-0.5">
+                  <Skeleton className="size-5 shrink-0 rounded-full" />
+                  <Skeleton
+                    className={cn(
+                      "h-3.5 rounded-[3px]",
+                      i === 0 ? "w-4/5" : i === 1 ? "w-3/5" : "w-2/3",
+                    )}
+                  />
+                  <Skeleton className="ml-auto h-3 w-6 shrink-0 rounded-[3px]" />
+                </div>
+              ))}
             </div>
           ) : overview && overview.commits.length > 0 ? (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-0.5">
               {overview.commits.slice(0, 4).map((commit) => (
                 <div
                   key={commit.hash}
-                  className="flex items-center gap-2 text-caption"
+                  className="-mx-1.5 flex items-center gap-2 rounded-md px-1.5 py-1 text-caption transition-colors hover:bg-secondary/45"
                 >
                   <span
                     title={commit.authorName}
-                    className="grid size-5 shrink-0 place-items-center rounded-full bg-secondary text-[9.5px] font-semibold text-muted-foreground-1"
+                    className="grid size-5 shrink-0 place-items-center rounded-full bg-secondary/80 text-[9.5px] font-medium text-muted-foreground-1"
                   >
                     {authorInitials(commit.authorName)}
                   </span>
@@ -258,10 +276,10 @@ export function ProjectHoverCard({
             setOpen(false);
             onNavigate?.();
           }}
-          className="flex items-center justify-between border-t border-border-1 px-3.5 py-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-row-hover hover:text-foreground"
+          className="group/cta flex items-center justify-between border-t-[0.5px] border-border-1/70 px-4 py-2.5 text-caption font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/45 hover:text-foreground"
         >
           <span>View all commits</span>
-          <ArrowRight className="size-3.5" />
+          <ArrowRight className="size-3.5 transition-transform duration-150 group-hover/cta:translate-x-0.5" />
         </AppLink>
       </PreviewCardContent>
     </PreviewCard>
