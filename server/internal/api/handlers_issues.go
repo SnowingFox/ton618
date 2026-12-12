@@ -364,16 +364,19 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the fields in the request are written, onto the locked current row, so concurrent
+	// PATCHes of different fields both survive.
+	var patch db.IssuePatch
 	if in.Title != nil {
 		trimmed := strings.TrimSpace(*in.Title)
 		if trimmed == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "title cannot be empty")
 			return
 		}
-		existing.Title = trimmed
+		patch.Title = &trimmed
 	}
 	if in.Description != nil {
-		existing.Description = *in.Description
+		patch.Description = in.Description
 	}
 	if in.Status != nil {
 		norm := protocol.NormalizeIssueStatus(*in.Status)
@@ -381,7 +384,7 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue status %q", *in.Status))
 			return
 		}
-		existing.Status = norm
+		patch.Status = &norm
 	}
 	if in.Priority != nil {
 		norm := protocol.NormalizeIssuePriority(*in.Priority)
@@ -389,12 +392,11 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid issue priority %q", *in.Priority))
 			return
 		}
-		existing.Priority = norm
+		patch.Priority = &norm
 	}
 	if in.ParentIssueID.Set {
-		if in.ParentIssueID.Value == "" {
-			existing.ParentIssueID = ""
-		} else {
+		parentID := ""
+		if in.ParentIssueID.Value != "" {
 			parent, pErr := s.db.GetIssue(ctx, wsID, in.ParentIssueID.Value)
 			if pErr != nil {
 				if errors.Is(pErr, db.ErrNotFound) {
@@ -408,13 +410,13 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "validation_error", "issue cannot be its own parent")
 				return
 			}
-			existing.ParentIssueID = parent.ID
+			parentID = parent.ID
 		}
+		patch.ParentIssueID = &parentID
 	}
 	if in.AssignedThreadID.Set {
-		if in.AssignedThreadID.Value == "" {
-			existing.AssignedThreadID = ""
-		} else {
+		threadID := ""
+		if in.AssignedThreadID.Value != "" {
 			th, tErr := s.db.GetThreadByIDOrCode(ctx, wsID, in.AssignedThreadID.Value)
 			if tErr != nil {
 				if errors.Is(tErr, db.ErrNotFound) {
@@ -424,20 +426,21 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 				handleDBError(w, tErr, "assigned thread not found")
 				return
 			}
-			existing.AssignedThreadID = th.ID
+			threadID = th.ID
 		}
+		patch.AssignedThreadID = &threadID
 	}
 	if in.CaptainID.Set {
-		if in.CaptainID.Value == "" {
-			existing.CaptainID = ""
-		} else if capTh, cErr := s.db.GetThreadByIDOrCode(ctx, wsID, in.CaptainID.Value); cErr == nil {
-			existing.CaptainID = capTh.ID
-		} else {
-			existing.CaptainID = in.CaptainID.Value
+		captainID := in.CaptainID.Value
+		if captainID != "" {
+			if capTh, cErr := s.db.GetThreadByIDOrCode(ctx, wsID, captainID); cErr == nil {
+				captainID = capTh.ID
+			}
 		}
+		patch.CaptainID = &captainID
 	}
 	if in.Labels != nil {
-		existing.Labels = *in.Labels
+		patch.Labels = in.Labels
 	}
 	if in.DueAt.Set {
 		due, dErr := parseDueAtInput(in.DueAt.Value)
@@ -445,10 +448,10 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "validation_error", dErr.Error())
 			return
 		}
-		existing.DueAt = due
+		patch.DueAt = &due
 	}
 
-	updated, err := s.db.UpdateIssue(ctx, existing)
+	updated, err := s.db.UpdateIssueFields(ctx, wsID, existing.ID, patch)
 	if err != nil {
 		handleDBError(w, err, "issue not found")
 		return

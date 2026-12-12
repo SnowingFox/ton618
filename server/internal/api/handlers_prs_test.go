@@ -271,10 +271,17 @@ func TestScopeBotPRs(t *testing.T) {
 			MatchedThreadIDs: []string{"stale"},
 		}
 	}
+	inRepo := func(p protocol.PullRequestInfo, fullRepo string) protocol.PullRequestInfo {
+		p.FullRepo = fullRepo
+		p.URL = "https://github.com/" + fullRepo + "/pull/" + strconv.Itoa(p.Number)
+		return p
+	}
 	threadsByBranch := map[string][]string{
-		"bot/crew-a": {"th-a"},
-		"bot/shared": {"th-b", "th-c"},
-		"main":       {"th-default"}, // defensive: default branches never match
+		crewBranchKey("acme/orbit", "bot/crew-a"): {"th-a"}, // repo key is case-insensitive
+		crewBranchKey("Acme/Orbit", "bot/shared"): {"th-b", "th-c"},
+		crewBranchKey("Acme/Orbit", "main"):       {"th-default"}, // defensive: shared branches never match
+		crewBranchKey("Acme/Orbit", "develop"):    {"th-develop"},
+		crewBranchKey("Acme/Orbit", "Release"):    {"th-release"},
 	}
 	linked := []db.BotLinkedPR{
 		{IssueCode: "ORB-1", PRURL: "https://github.com/acme/orbit/pull/30/", Repo: "acme/orbit", PRNumber: 30}, // URL case + trailing slash
@@ -295,6 +302,10 @@ func TestScopeBotPRs(t *testing.T) {
 		{"shared branch", pr(11, "bot/shared"), true, []string{"th-b", "th-c"}, nil},
 		{"unrelated branch", pr(12, "someone/else"), false, nil, nil},
 		{"default branch head", pr(13, "main"), false, nil, nil},
+		{"develop branch head", pr(14, "develop"), false, nil, nil},
+		{"release branch head", pr(15, "Release"), false, nil, nil},
+		{"crew branch name in another repo", inRepo(pr(16, "bot/crew-a"), "other/repo"), false, nil, nil},
+		{"crew branch with unknown repo", inRepo(pr(17, "bot/crew-a"), ""), false, nil, nil},
 		{"issue-linked by url", pr(30, "feature/x"), true, nil, []string{"ORB-1"}},
 		{"issue-linked by repo#number", pr(31, "feature/y"), true, nil, []string{"ORB-2"}},
 	}
