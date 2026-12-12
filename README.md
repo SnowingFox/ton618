@@ -78,6 +78,10 @@ On every harness you get live token streaming, tool steps, and file-change summa
 
 Each thread can run on its own branch in its own linked worktree, so parallel agents don't collide. ton618 watches git and picks up changes made outside it, by agents running `git` or by you in a terminal. The Changes tab reviews uncommitted diffs file by file. Agents can manage their own checkout with `ton wt create | switch | rm`.
 
+### Native issues
+
+ton618 ships a built-in issue tracker (`ton issues`) for tracking work across humans, bots, and crew threads, complete with sub-issues, thread and PR links, activity timelines, and GitHub issue import. See [docs/issues.md](docs/issues.md) for the lifecycle and CLI reference.
+
 ### Machines: local, SSH, and Docker sandboxes
 
 One `ExecutionTarget` interface covers three kinds of target:
