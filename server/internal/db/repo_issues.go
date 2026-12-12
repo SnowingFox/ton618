@@ -713,15 +713,131 @@ func (d *DB) hydrateIssues(ctx context.Context, issues []protocol.Issue) error {
 	return nil
 }
 
+// IssuePatch is a partial issue update: nil fields keep the stored value. String fields set to
+// "" clear the value (parent, assignee, captain, due date); Title cannot be cleared. DueAt is
+// RFC3339 or YYYY-MM-DD.
+type IssuePatch struct {
+	Title            *string
+	Description      *string
+	Status           *protocol.IssueStatus
+	Priority         *protocol.IssuePriority
+	ParentIssueID    *string
+	AssignedThreadID *string
+	CaptainID        *string
+	Labels           *[]string
+	DueAt            *string
+}
+
+// IsEmpty reports whether the patch changes nothing.
+func (p IssuePatch) IsEmpty() bool {
+	return p.Title == nil && p.Description == nil && p.Status == nil && p.Priority == nil &&
+		p.ParentIssueID == nil && p.AssignedThreadID == nil && p.CaptainID == nil && p.Labels == nil && p.DueAt == nil
+}
+
+// applyTo returns cur with the patch's set fields applied.
+func (p IssuePatch) applyTo(cur protocol.Issue) protocol.Issue {
+	next := cur
+	if p.Title != nil {
+		next.Title = *p.Title
+	}
+	if p.Description != nil {
+		next.Description = *p.Description
+	}
+	if p.Status != nil {
+		next.Status = *p.Status
+	}
+	if p.Priority != nil {
+		next.Priority = *p.Priority
+	}
+	if p.ParentIssueID != nil {
+		next.ParentIssueID = strings.TrimSpace(*p.ParentIssueID)
+	}
+	if p.AssignedThreadID != nil {
+		next.AssignedThreadID = strings.TrimSpace(*p.AssignedThreadID)
+	}
+	if p.CaptainID != nil {
+		next.CaptainID = strings.TrimSpace(*p.CaptainID)
+	}
+	if p.Labels != nil {
+		next.Labels = append([]string(nil), (*p.Labels)...)
+	}
+	if p.DueAt != nil {
+		next.DueAt = *p.DueAt
+	}
+	return next
+}
+
+// UpdateIssueFields applies only the patch's set fields to the issue (UUID or short code within
+// workspaceID). The row is locked FOR UPDATE and the patch is applied onto the locked row, so
+// concurrent patches of different fields never clobber each other and the event log records only
+// real changes (actor from WithIssueActor).
+func (d *DB) UpdateIssueFields(ctx context.Context, workspaceID, idOrCode string, patch IssuePatch) (protocol.Issue, error) {
+	return d.UpdateIssueWith(ctx, workspaceID, idOrCode, func(protocol.Issue) IssuePatch { return patch })
+}
+
+// UpdateIssueWith is UpdateIssueFields with the patch computed from the locked current row, for
+// conditional changes such as "set the captain only when it has none".
+func (d *DB) UpdateIssueWith(ctx context.Context, workspaceID, idOrCode string, patchFor func(cur protocol.Issue) IssuePatch) (protocol.Issue, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	idOrCode = strings.TrimSpace(idOrCode)
+	if idOrCode == "" {
+		return protocol.Issue{}, ErrNotFound
+	}
+	return d.updateIssueLocked(ctx, func(tx pgx.Tx) (protocol.Issue, error) {
+		return scanIssue(tx.QueryRow(ctx, `
+			SELECT `+issueSelectCols+`
+			FROM issues
+			WHERE workspace_id = $1 AND (id = $2 OR UPPER(code) = UPPER($2))
+			ORDER BY (id = $2) DESC
+			LIMIT 1
+			FOR UPDATE
+		`, workspaceID, idOrCode))
+	}, func(cur protocol.Issue) protocol.Issue {
+		return patchFor(cur).applyTo(cur)
+	})
+}
+
 // UpdateIssue updates an existing issue and ensures any AssignedThreadID is reflected in issue_links.
-// issue carries the full desired state (DueAt as RFC3339 or YYYY-MM-DD, "" clears it). Inside the
-// same transaction it locks the current row, diffs it and writes one event per changed field
-// (parent changes also write sub_issue_added / sub_issue_removed on the parents), attributed to
-// the actor from WithIssueActor.
+// issue carries the full desired state (DueAt as RFC3339 or YYYY-MM-DD, "" clears it), so callers
+// that read the issue before calling it can overwrite concurrent changes; request handlers use
+// UpdateIssueFields instead. Inside the same transaction it locks the current row, diffs it and
+// writes one event per changed field (parent changes also write sub_issue_added /
+// sub_issue_removed on the parents), attributed to the actor from WithIssueActor.
 func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Issue, error) {
 	if strings.TrimSpace(issue.ID) == "" {
 		return protocol.Issue{}, ErrNotFound
 	}
+	return d.updateIssueLocked(ctx, func(tx pgx.Tx) (protocol.Issue, error) {
+		return scanIssue(tx.QueryRow(ctx, `
+			SELECT `+issueSelectCols+`
+			FROM issues
+			WHERE id = $1
+			FOR UPDATE
+		`, issue.ID))
+	}, func(protocol.Issue) protocol.Issue {
+		return issue
+	})
+}
+
+// updateIssueLocked is the shared update core: inside one transaction it locks the current row
+// (lock), computes the next full state from it (next), validates and normalizes that state,
+// writes it, upserts the assignee's thread link and writes one event per changed field.
+func (d *DB) updateIssueLocked(ctx context.Context, lock func(pgx.Tx) (protocol.Issue, error), next func(cur protocol.Issue) protocol.Issue) (protocol.Issue, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Issue{}, fmt.Errorf("begin update issue tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	before, err := lock(tx)
+	if err != nil {
+		return protocol.Issue{}, mapNotFound(err)
+	}
+	issue := next(before)
+	issue.ID = before.ID
+
 	issue.Title = strings.TrimSpace(issue.Title)
 	if issue.Title == "" {
 		return protocol.Issue{}, errors.New("issue title is required")
@@ -729,7 +845,6 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 	if strings.TrimSpace(issue.ParentIssueID) != "" && strings.TrimSpace(issue.ParentIssueID) == issue.ID {
 		return protocol.Issue{}, errors.New("issue cannot be its own parent")
 	}
-
 	if issue.Status == "" {
 		issue.Status = protocol.IssueStatusTodo
 	} else {
@@ -746,32 +861,13 @@ func (d *DB) UpdateIssue(ctx context.Context, issue protocol.Issue) (protocol.Is
 			return protocol.Issue{}, fmt.Errorf("invalid issue priority %q", issue.Priority)
 		}
 	}
-
 	dueAt, err := ParseIssueDueAt(issue.DueAt)
 	if err != nil {
 		return protocol.Issue{}, err
 	}
-
-	labels := normalizeIssueLabels(issue.Labels)
-	labelsJSON, err := json.Marshal(labels)
+	labelsJSON, err := json.Marshal(normalizeIssueLabels(issue.Labels))
 	if err != nil {
 		return protocol.Issue{}, fmt.Errorf("marshal issue labels: %w", err)
-	}
-
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return protocol.Issue{}, fmt.Errorf("begin update issue tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	before, err := scanIssue(tx.QueryRow(ctx, `
-		SELECT `+issueSelectCols+`
-		FROM issues
-		WHERE id = $1
-		FOR UPDATE
-	`, issue.ID))
-	if err != nil {
-		return protocol.Issue{}, mapNotFound(err)
 	}
 
 	now := time.Now().UTC()
@@ -970,7 +1066,9 @@ func (d *DB) RemoveIssueLink(ctx context.Context, issueID, linkID string) error 
 }
 
 // AddIssueComment appends a comment to an issue and writes a commented event attributed to the
-// comment's author in the same transaction.
+// comment's author in the same transaction. A comment by the owner (author kind user) on an
+// issue in needs_you answers it: the status goes back to in_progress when the issue has an
+// assignee, else todo, with a status_changed event attributed to the commenter.
 func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment) (protocol.IssueComment, error) {
 	if comment.ID == "" {
 		comment.ID = uuid.NewString()
@@ -998,6 +1096,24 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// An owner comment locks the issue row first, so two concurrent owner comments on a
+	// needs_you issue reopen it once (the second re-reads the already reopened status).
+	var reopenFrom, reopenTo protocol.IssueStatus
+	if comment.AuthorKind == string(protocol.IssueActorUser) {
+		var status string
+		var assigned *string
+		if err := tx.QueryRow(ctx, `SELECT status, assigned_thread_id FROM issues WHERE id = $1 FOR NO KEY UPDATE`,
+			comment.IssueID).Scan(&status, &assigned); err != nil {
+			return protocol.IssueComment{}, mapNotFound(err)
+		}
+		if protocol.IssueStatus(status) == protocol.IssueStatusNeedsYou {
+			reopenFrom, reopenTo = protocol.IssueStatusNeedsYou, protocol.IssueStatusTodo
+			if strings.TrimSpace(derefString(assigned)) != "" {
+				reopenTo = protocol.IssueStatusInProgress
+			}
+		}
+	}
+
 	now := time.Now().UTC()
 	created, err := scanIssueComment(tx.QueryRow(ctx, `
 		INSERT INTO issue_comments (id, issue_id, author_kind, author_id, author_name, body, created_at, updated_at)
@@ -1016,6 +1132,19 @@ func (d *DB) AddIssueComment(ctx context.Context, comment protocol.IssueComment)
 		CommentID: created.ID,
 	}); err != nil {
 		return protocol.IssueComment{}, err
+	}
+	if reopenTo != "" {
+		if _, err := tx.Exec(ctx, `UPDATE issues SET status = $2, updated_at = $3 WHERE id = $1`,
+			created.IssueID, string(reopenTo), now); err != nil {
+			return protocol.IssueComment{}, fmt.Errorf("reopen needs_you issue: %w", err)
+		}
+		if err := w.emit(ctx, created.IssueID, issueEventRec{
+			Kind: protocol.IssueEventStatusChanged,
+			From: string(reopenFrom),
+			To:   string(reopenTo),
+		}); err != nil {
+			return protocol.IssueComment{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return protocol.IssueComment{}, fmt.Errorf("commit add issue comment tx: %w", err)
