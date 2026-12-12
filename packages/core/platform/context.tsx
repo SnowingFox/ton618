@@ -13,6 +13,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient } from "../queries/keys";
+import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
 import { useThemeStore } from "../stores/theme-store";
@@ -105,6 +106,11 @@ export function CoreProvider({
   useEffect(() => {
     return bindUpdaterBridge(platform.updater);
   }, [platform.updater]);
+
+  useEffect(
+    () => bindThreadSnapshots(platform.snapshotCache, queryClient, platform.apiBaseUrl),
+    [platform.snapshotCache, queryClient, platform.apiBaseUrl],
+  );
 
   useEffect(() => {
     if (!autoConnectWorkspaceEvents) {

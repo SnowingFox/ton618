@@ -69,11 +69,21 @@ export interface ThreadStreamState {
   hasMoreTurns: boolean;
   oldestTurnIndex: number | null;
   totalTurns: number;
+  /**
+   * Painted from a persisted snapshot and not yet confirmed by the server. The next
+   * server detail replaces it whatever its seq (see `shouldHydrateFromServer`).
+   */
+  hydratedFromSnapshot?: boolean;
+}
+
+export interface HydrateOptions {
+  /** The detail is a persisted snapshot, not a server response. */
+  fromSnapshot?: boolean;
 }
 
 export interface ThreadStreamStore {
   threads: Record<string, ThreadStreamState>;
-  hydrate: (threadId: string, detail: ThreadDetail) => void;
+  hydrate: (threadId: string, detail: ThreadDetail, options?: HydrateOptions) => void;
   prependHistory: (threadId: string, page: ThreadHistoryPage) => void;
   applyEvent: (
     threadId: string,
@@ -748,6 +758,22 @@ function hydrateThreadState(
       : detail.thread.status;
 
   return next;
+}
+
+/**
+ * What survives when server data replaces snapshot state: only local-only work
+ * (optimistic turns, cached steer attachments). Snapshot turns and blocks are not
+ * carried over as "older history" (they may have been rewound away); their objects
+ * are still offered for identity reuse when the server sends identical ones.
+ */
+function snapshotCarryOver(existing: ThreadStreamState): ThreadStreamState {
+  return {
+    ...existing,
+    turnOrder: existing.turnOrder.filter((id) => id.startsWith("optimistic-")),
+    blockOrder: [],
+    hasMoreTurns: false,
+    oldestTurnIndex: null,
+  };
 }
 
 function prependHistoryToState(
@@ -2466,19 +2492,22 @@ function reduceThreadEventInner(
 export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   threads: {},
 
-  hydrate: (threadId, detail) =>
+  hydrate: (threadId, detail, options) =>
     set((store) => {
       const existing = store.threads[threadId];
       const existingWsStatus = existing?.wsStatus ?? "idle";
+      const fromSnapshot = Boolean(options?.fromSnapshot);
+      const next = hydrateThreadState(
+        threadId,
+        detail,
+        existingWsStatus,
+        existing?.hydratedFromSnapshot ? snapshotCarryOver(existing) : existing,
+      );
+      if (fromSnapshot) next.hydratedFromSnapshot = true;
       return {
         threads: {
           ...store.threads,
-          [threadId]: hydrateThreadState(
-            threadId,
-            detail,
-            existingWsStatus,
-            existing,
-          ),
+          [threadId]: next,
         },
       };
     }),
