@@ -43,7 +43,10 @@ type Usage struct {
 	InputTokens      int64 `json:"inputTokens"`
 	OutputTokens     int64 `json:"outputTokens"`
 	CacheReadTokens  int64 `json:"cacheReadTokens"`
-	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"` // all cache writes (5-minute + 1-hour)
+	// CacheWrite1hTokens is the 1-hour TTL part of CacheWriteTokens (Anthropic
+	// cache_creation.ephemeral_1h_input_tokens), billed at 2× the prompt price.
+	CacheWrite1hTokens int64 `json:"cacheWrite1hTokens,omitempty"`
 }
 
 // IsZero reports whether no tokens were counted.
@@ -56,11 +59,21 @@ type anthropicUsage struct {
 	OutputTokens             int64 `json:"output_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheCreation            *struct {
+		Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens"`
+		Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
 }
 
 func (a anthropicUsage) usage() Usage {
-	return Usage{InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
+	u := Usage{InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
 		CacheReadTokens: a.CacheReadInputTokens, CacheWriteTokens: a.CacheCreationInputTokens}
+	if c := a.CacheCreation; c != nil {
+		// The split may arrive without the total (or with a total that lags it).
+		u.CacheWriteTokens = max(u.CacheWriteTokens, c.Ephemeral5mInputTokens+c.Ephemeral1hInputTokens)
+		u.CacheWrite1hTokens = min(max(c.Ephemeral1hInputTokens, 0), u.CacheWriteTokens)
+	}
+	return u
 }
 
 type cacheDetails struct {
@@ -101,7 +114,8 @@ func splitCached(input, output int64, d *cacheDetails) Usage {
 // and cumulative totals on message_delta; either may be zero.
 func maxMerge(a, b Usage) Usage {
 	return Usage{InputTokens: max(a.InputTokens, b.InputTokens), OutputTokens: max(a.OutputTokens, b.OutputTokens),
-		CacheReadTokens: max(a.CacheReadTokens, b.CacheReadTokens), CacheWriteTokens: max(a.CacheWriteTokens, b.CacheWriteTokens)}
+		CacheReadTokens: max(a.CacheReadTokens, b.CacheReadTokens), CacheWriteTokens: max(a.CacheWriteTokens, b.CacheWriteTokens),
+		CacheWrite1hTokens: max(a.CacheWrite1hTokens, b.CacheWrite1hTokens)}
 }
 
 const (
@@ -276,7 +290,8 @@ func ParsePrice(s string) *big.Rat {
 var microsPerUSD = big.NewRat(1_000_000, 1)
 
 // CostMicros returns the list cost of u at p in integer micro-USD, rounded up. Cache prices
-// that are unknown fall back to the prompt price.
+// that are unknown fall back to the prompt price. The listed cache-write price is the
+// 5-minute rate; the 1-hour part of cache writes is charged at 2× the prompt price.
 func CostMicros(u Usage, p ModelPrice) int64 {
 	total := new(big.Rat)
 	add := func(tokens int64, price *big.Rat) {
@@ -295,7 +310,11 @@ func CostMicros(u Usage, p ModelPrice) int64 {
 	add(u.InputTokens, p.Prompt)
 	add(u.OutputTokens, p.Completion)
 	add(u.CacheReadTokens, cacheRead)
-	add(u.CacheWriteTokens, cacheWrite)
+	write1h := min(max(u.CacheWrite1hTokens, 0), max(u.CacheWriteTokens, 0))
+	add(u.CacheWriteTokens-write1h, cacheWrite)
+	if write1h > 0 && p.Prompt != nil {
+		add(write1h, new(big.Rat).Mul(big.NewRat(2, 1), p.Prompt))
+	}
 	total.Mul(total, microsPerUSD)
 	q, r := new(big.Int).QuoRem(total.Num(), total.Denom(), new(big.Int))
 	if r.Sign() > 0 {
