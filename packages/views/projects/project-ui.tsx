@@ -237,9 +237,9 @@ export interface ProjectMonogramProps {
 
 const MONOGRAM_SIZES: Record<NonNullable<ProjectMonogramProps["size"]>, string> = {
   xs: "size-5 rounded text-[10px]",
-  sm: "size-7 rounded-md text-[11.5px]",
-  md: "size-10 rounded-lg text-[14px]",
-  lg: "size-12 rounded-xl text-[16px]",
+  sm: "size-7 rounded-md text-micro",
+  md: "size-9 rounded-[var(--radius-card)] text-label",
+  lg: "size-12 rounded-xl text-title-sm",
 };
 
 /**

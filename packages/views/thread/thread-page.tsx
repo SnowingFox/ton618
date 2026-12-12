@@ -1977,12 +1977,12 @@ function ThreadPageContent({
                     : "Switch back to thread conversation"
                 }
                 className={cn(
-                  "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-caption transition-colors outline-none",
+                  "group/title flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left transition-colors outline-none",
                   hasSecondaryTabs
                     ? isThreadTabActive
-                      ? "border-[0.5px] border-border-1 bg-card font-medium text-foreground shadow-plate"
-                      : "border-[0.5px] border-transparent text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
-                    : "hover:bg-secondary",
+                      ? "border-[0.5px] border-border-1 bg-card text-caption font-medium text-foreground shadow-plate"
+                      : "border-[0.5px] border-transparent text-caption text-muted-foreground-2 hover:bg-secondary/70 hover:text-foreground"
+                    : "-ml-1.5 text-label hover:bg-secondary",
                 )}
               >
                 {isBot ? (

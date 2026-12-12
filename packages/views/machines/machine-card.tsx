@@ -355,7 +355,7 @@ export function MachineCard({
       data-selected={selected ? "true" : undefined}
       className={cn(
         "flex items-center gap-3 px-4 py-3 transition-colors",
-        selected ? "bg-row-hover" : "hover:bg-row-hover",
+        selected ? "bg-card-hover" : "hover:bg-card-hover",
       )}
     >
       <button

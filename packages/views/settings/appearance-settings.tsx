@@ -11,12 +11,14 @@ import {
   type ThemeMode,
 } from "@ton618/core";
 import {
+  SegmentedControl,
+  SegmentedControlItem,
   SettingsCard,
   SettingsRow,
   SettingsSection,
   Slider,
-  cn,
 } from "@ton618/ui";
+import { SettingsPageHeader } from "./settings-page-header";
 
 const MODE_OPTIONS: readonly {
   id: ThemeMode;
@@ -69,15 +71,10 @@ export function AppearanceSettings(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">
-          Appearance
-        </h1>
-        <p className="text-caption text-muted-foreground-2">
-          Customize light/dark mode, code typography, diff presentation, and
-          surface effects.
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="Appearance"
+        description="Customize light/dark mode, code typography, diff presentation, and surface effects."
+      />
 
       {/* Theme Mode */}
       <SettingsSection title="Theme">
@@ -86,28 +83,21 @@ export function AppearanceSettings(): React.JSX.Element {
             title="Mode"
             description="Choose light, dark, or match your operating system."
             control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
+              <SegmentedControl aria-label="Theme mode">
                 {MODE_OPTIONS.map((opt) => {
                   const Icon = opt.icon;
-                  const active = mode === opt.id;
                   return (
-                    <button
+                    <SegmentedControlItem
                       key={opt.id}
-                      type="button"
+                      active={mode === opt.id}
                       onClick={() => handleModeChange(opt.id)}
-                      className={cn(
-                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors",
-                        active
-                          ? "bg-card text-foreground shadow-plate"
-                          : "text-muted-foreground-1 hover:text-foreground",
-                      )}
                     >
                       <Icon className="size-3.5" />
                       <span>{opt.label}</span>
-                    </button>
+                    </SegmentedControlItem>
                   );
                 })}
-              </div>
+              </SegmentedControl>
             }
           />
         </SettingsCard>
@@ -141,7 +131,7 @@ export function AppearanceSettings(): React.JSX.Element {
                   </span>
                 </div>
                 <pre
-                  className="rounded-md border border-border-1 bg-section px-3 py-2 font-mono text-foreground"
+                  className="rounded-md border-[0.5px] border-border-1 bg-section px-3 py-2 font-mono text-foreground"
                   style={{ fontSize: `${codeFontSize}px` }}
                 >
                   {`const target = await probeDevbox("ssh://gpu-node");`}
@@ -154,23 +144,18 @@ export function AppearanceSettings(): React.JSX.Element {
             title="Diff layout"
             description="Choose unified or side-by-side split view in the Git Diff Drawer."
             control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
+              <SegmentedControl aria-label="Diff layout">
                 {(["unified", "split"] as const).map((opt) => (
-                  <button
+                  <SegmentedControlItem
                     key={opt}
-                    type="button"
+                    active={diffView === opt}
                     onClick={() => handleDiffViewChange(opt)}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium capitalize transition-colors",
-                      diffView === opt
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
+                    className="capitalize"
                   >
                     {opt}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             }
           />
 
@@ -178,28 +163,22 @@ export function AppearanceSettings(): React.JSX.Element {
             title="Diff colors"
             description="Switch to a colorblind-friendly blue/orange diff palette."
             control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
+              <SegmentedControl aria-label="Diff colors">
                 {(
                   [
                     { id: "red-green", label: "Red / Green" },
                     { id: "blue-orange", label: "Blue / Orange" },
                   ] as const
                 ).map((opt) => (
-                  <button
+                  <SegmentedControlItem
                     key={opt.id}
-                    type="button"
+                    active={diffColors === opt.id}
                     onClick={() => handleDiffColorsChange(opt.id)}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors",
-                      diffColors === opt.id
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
                   >
                     {opt.label}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             }
           />
 
@@ -207,28 +186,22 @@ export function AppearanceSettings(): React.JSX.Element {
             title="Background effect"
             description="Adds subtle atmospheric film grain inside the main workspace panel."
             control={
-              <div className="inline-flex rounded-md bg-secondary p-0.5">
+              <SegmentedControl aria-label="Background effect">
                 {(
                   [
                     { id: "none", label: "None" },
                     { id: "grain", label: "Grain" },
                   ] as const
                 ).map((opt) => (
-                  <button
+                  <SegmentedControlItem
                     key={opt.id}
-                    type="button"
+                    active={bgEffect === opt.id}
                     onClick={() => handleBgEffectChange(opt.id)}
-                    className={cn(
-                      "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-3 text-caption font-medium transition-colors",
-                      bgEffect === opt.id
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
                   >
                     {opt.label}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
+              </SegmentedControl>
             }
           />
         </SettingsCard>

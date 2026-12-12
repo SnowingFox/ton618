@@ -154,6 +154,7 @@ export function EffortSlider<T extends string = string>({
     const { trackSparks, thumbSparks } = buildEffortSparks(EFFORT_DITHER_SEED)
     let primaryColor = ""
     let primaryFgColor = ""
+    let isDark = false
     let cols = 0
     let rows = 0
     let rafId = 0
@@ -177,6 +178,9 @@ export function EffortSlider<T extends string = string>({
         canvas.height = rows
       }
 
+      isDark =
+        typeof document !== "undefined" &&
+        document.documentElement.classList.contains("dark")
       primaryColor = getComputedStyle(canvas).color
       primaryFgColor = getComputedStyle(thumb).backgroundColor
       return true
@@ -203,6 +207,133 @@ export function EffortSlider<T extends string = string>({
 
       ctx.clearRect(0, 0, cols, rows)
 
+      if (isDark) {
+        // Dark mode: foreground-to-transparent 8x8 Bayer dither blending into the dark card
+        // rather than rendering as an opaque pale slab.
+        ctx.fillStyle = primaryColor
+
+        // 1. Subtle translucent wash across the active fill so progress reads cleanly at rest
+        if (barRightCol > 0) {
+          const roundRightCap = barRightCol < cols && sweep.sweepEnergy < 0.15
+          ctx.globalAlpha = 0.06
+          if (roundRightCap && rows >= 4 && barRightCol >= 2) {
+            ctx.fillRect(0, 0, barRightCol - 1, rows)
+            ctx.fillRect(barRightCol - 1, 1, 1, rows - 2)
+          } else {
+            ctx.fillRect(0, 0, barRightCol, rows)
+          }
+        }
+
+        // 2. Sweeping 8x8 Bayer dither frontier ahead of the moving edge
+        if (animated && sweep.sweepEnergy > 0.01) {
+          const frontierMax = Math.min(cols, barRightCol + 15)
+          for (let row = 0; row < rows; row++) {
+            for (let col = barRightCol; col < frontierMax; col++) {
+              const fd = sampleSweepFrontierDensity(
+                col,
+                barRightCol,
+                sweep.sweepEnergy,
+                sweep.sweepDir
+              )
+              if (fd > 0 && passesEffortBayer(col, row, fd)) {
+                ctx.globalAlpha = 0.22 + 0.32 * fd
+                ctx.fillRect(col, row, 1, 1)
+              }
+            }
+          }
+        }
+
+        // 3. Foreground-to-transparent 8x8 Bayer dither + traveling pixel shimmer
+        if (thumbLeftCol > 0) {
+          const span = Math.max(1, thumbLeftCol)
+          for (let row = 0; row < rows; row++) {
+            const ny = (row + 0.5) / rows
+            for (let col = 0; col < thumbLeftCol; col++) {
+              const u = (col + 0.5) / span
+              const { density, shimmer } = sampleEffortHalftoneDensity(
+                u,
+                ny,
+                tSec,
+                animated
+              )
+              const edgeFade =
+                animated && sweep.sweepEnergy > 0.01 && col >= thumbLeftCol - 5
+                  ? sweep.sweepEnergy * 0.14
+                  : 0
+              // Dense foreground dither on the left dissolving smoothly to transparent dots near the thumb
+              const fgDensity = Math.max(0.1, 0.88 - (density * 1.45 + edgeFade))
+              if (passesEffortBayer(col, row, fgDensity)) {
+                const baseAlpha = 0.24 + 0.14 * u
+                ctx.globalAlpha = Math.min(0.66, (baseAlpha + shimmer * 0.24) * hoverBoost)
+                ctx.fillRect(col, row, 1, 1)
+              }
+            }
+          }
+
+          // 4. Twinkling pixel stars embedded inside the dithered dark fill
+          const maxStarCol = thumbLeftCol - 1
+          for (let i = 0; i < trackSparks.length; i++) {
+            const s = trackSparks[i]!
+            const gx = Math.round(s.nx * cols)
+            if (gx < 1 || gx > maxStarCol) continue
+            const gy = Math.min(rows - 1, Math.max(0, Math.round(s.ny * (rows - 1))))
+
+            const wave = animated
+              ? 0.5 + 0.5 * Math.sin(tSec * s.speed + s.phase)
+              : 0.65
+            const glint = Math.pow(wave, 1.65)
+            const alpha = s.brightness * (0.28 + 0.56 * glint) * hoverBoost
+            drawMicroStar(ctx, gx, gy, s.kind, Math.min(0.85, alpha), glint, 1, maxStarCol, rows)
+          }
+        }
+
+        // 5. Sparkle pixels clustered around the thumb (wake behind + quiet stardust ahead)
+        for (let i = 0; i < thumbSparks.length; i++) {
+          const sp = thumbSparks[i]!
+          const bob = animated
+            ? Math.sin(tSec * sp.speed * 0.65 + sp.phase) * sp.driftAmp
+            : 0
+          const anchor = sp.ahead ? barRightCol : thumbLeftCol
+          const gx = Math.round(anchor + sp.offsetCols + bob)
+          const gy = Math.min(rows - 1, Math.max(0, Math.round(sp.ny * (rows - 1))))
+
+          const wave = animated
+            ? 0.5 + 0.5 * Math.sin(tSec * sp.speed + sp.phase)
+            : 0.58
+          const glint = Math.pow(wave, 1.5)
+
+          if (!sp.ahead) {
+            if (gx < 1 || gx >= thumbLeftCol) continue
+            const alpha = Math.min(
+              0.88,
+              sp.brightness * (0.3 + 0.54 * glint) * hoverBoost * sweepBoost
+            )
+            drawMicroStar(
+              ctx,
+              gx,
+              gy,
+              i === 0 ? "cross" : "dot",
+              alpha,
+              glint,
+              1,
+              thumbLeftCol - 1,
+              rows
+            )
+          } else {
+            if (gx <= barRightCol || gx >= cols - 1) continue
+            const alpha = Math.min(
+              0.52,
+              sp.brightness * (0.14 + 0.34 * glint) * hoverBoost * sweepBoost
+            )
+            drawMicroStar(ctx, gx, gy, "dot", alpha, glint, barRightCol + 1, cols - 2, rows)
+          }
+        }
+
+        ctx.globalAlpha = 1
+        return
+      }
+
+      // Light mode: solid ink anchor on the left opening via 8x8 Bayer halftone toward the thumb
       // 1. Base solid primary fill with subtle rounded right cap when resting
       ctx.fillStyle = primaryColor
       ctx.globalAlpha = 1
@@ -550,7 +681,7 @@ export function EffortSlider<T extends string = string>({
       >
         <div
           className={cn(
-            "relative w-full overflow-hidden rounded-md bg-secondary ring-1 ring-inset ring-border-1",
+            "relative w-full overflow-hidden rounded-md bg-secondary ring-1 ring-inset ring-border-1 dark:bg-black/25",
             touch ? "h-9" : "h-7"
           )}
         >
@@ -583,7 +714,7 @@ export function EffortSlider<T extends string = string>({
             data-slot="effort-slider-thumb"
             aria-hidden="true"
             style={{ left: thumbLeftCss(targetRatio) }}
-            className="pointer-events-none absolute inset-y-1 w-3.5 rounded-[3px] bg-primary-foreground shadow-sm transition-transform duration-150 ease-out group-active/slider:scale-95 motion-reduce:transition-none"
+            className="pointer-events-none absolute inset-y-1 w-3.5 rounded-[3px] bg-primary-foreground shadow-sm transition-transform duration-150 ease-out group-active/slider:scale-95 motion-reduce:transition-none dark:bg-foreground/90 dark:shadow-[0_1px_2px_oklch(0%_0_0/0.6)]"
           />
         </div>
       </div>

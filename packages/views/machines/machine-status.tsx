@@ -65,7 +65,7 @@ export function ProviderBadge({
     <span
       data-slot="machine-provider"
       className={cn(
-        "inline-flex h-[18px] shrink-0 items-center rounded-full border-[0.5px] border-border-2 px-1.5 text-[10.5px] font-medium text-muted-foreground-1",
+        "inline-flex h-[18px] shrink-0 items-center rounded-full border-[0.5px] border-border-2 px-1.5 text-micro leading-none font-medium text-muted-foreground-1",
         className,
       )}
     >
