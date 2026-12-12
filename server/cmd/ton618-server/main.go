@@ -495,6 +495,15 @@ func main() {
 	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
 	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
 	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
+	// Cloud machines run the server's current `ton` CLI: synced at turn start when it changed.
+	if bundle := turn.LocateCLIBundle(execPath); bundle != "" {
+		coordinator.SetCLIBundlePath(bundle)
+		if _, err := os.Stat(bundle); err != nil {
+			logger.Printf("ton CLI bundle %s not built yet (make build-cli); machines keep their image CLI until it is", bundle)
+		}
+	} else {
+		logger.Printf("ton CLI bundle not found (set %s); cloud machines keep the CLI baked into their image", turn.CLIBundleEnv)
+	}
 	if machineController != nil {
 		coordinator.SetMachineGate(machineController.Gate()) // W2
 	}
