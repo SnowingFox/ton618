@@ -4,8 +4,27 @@ import * as React from "react"
 import { ImageOff } from "lucide-react"
 
 import { Dialog, DialogContent, DialogTitle } from "../components/ui/dialog"
+import { Skeleton } from "../components/ui/skeleton"
 import { cn } from "../lib/utils"
 import { isLocalImageSrc, localImagePath, type MarkdownImageResolver } from "./image-utils"
+
+interface CachedImageSize {
+  width: number
+  height: number
+  sizeless: boolean
+}
+
+const MAX_IMAGE_CACHE = 300
+const loadedImageCache = new Map<string, CachedImageSize>()
+
+function rememberLoadedImage(url: string, info: CachedImageSize): void {
+  if (loadedImageCache.has(url)) loadedImageCache.delete(url)
+  loadedImageCache.set(url, info)
+  if (loadedImageCache.size > MAX_IMAGE_CACHE) {
+    const oldest = loadedImageCache.keys().next().value
+    if (oldest !== undefined) loadedImageCache.delete(oldest)
+  }
+}
 
 interface MarkdownImageContextValue {
   resolve: MarkdownImageResolver | null
@@ -56,8 +75,6 @@ export function MarkdownImage({
   const { resolve, retryKey } = React.useContext(MarkdownImageResolverContext)
   const [failed, setFailed] = React.useState(false)
   const [open, setOpen] = React.useState(false)
-  // SVGs with only a viewBox have no intrinsic width and render 0px wide in the button
-  const [sizeless, setSizeless] = React.useState(false)
   // Bumped to reload a failed image (server restarted, file written after the message)
   const [attempt, setAttempt] = React.useState(0)
 
@@ -71,8 +88,37 @@ export function MarkdownImage({
     return `${resolved}${resolved.includes("?") ? "&" : "?"}retry=${attempt}`
   }, [rawSrc, local, resolve, attempt])
 
-  React.useEffect(() => {
+  const cached = url ? loadedImageCache.get(url) : undefined
+  const [loaded, setLoaded] = React.useState(() => Boolean(cached))
+  // SVGs with only a viewBox have no intrinsic width and render 0px wide in the button
+  const [sizeless, setSizeless] = React.useState(() => Boolean(cached?.sizeless))
+  const [cachedSize, setCachedSize] = React.useState<CachedImageSize | undefined>(cached)
+  const imgRef = React.useRef<HTMLImageElement>(null)
+
+  React.useLayoutEffect(() => {
+    const nextCached = url ? loadedImageCache.get(url) : undefined
     setFailed(false)
+    setCachedSize(nextCached)
+    if (nextCached) {
+      setLoaded(true)
+      setSizeless(nextCached.sizeless)
+      return
+    }
+    // Images already decoded in browser memory fire synchronously on remount.
+    const el = imgRef.current
+    if (el && el.complete && el.naturalWidth > 0) {
+      const info: CachedImageSize = {
+        width: el.naturalWidth,
+        height: el.naturalHeight,
+        sizeless: el.clientWidth === 0,
+      }
+      if (url) rememberLoadedImage(url, info)
+      setCachedSize(info)
+      setLoaded(true)
+      setSizeless(info.sizeless)
+      return
+    }
+    setLoaded(false)
     setSizeless(false)
   }, [url])
 
@@ -102,26 +148,60 @@ export function MarkdownImage({
     )
   }
 
+  const aspectStyle: React.CSSProperties | undefined =
+    !loaded && cachedSize && cachedSize.width > 0 && cachedSize.height > 0
+      ? { aspectRatio: `${cachedSize.width} / ${cachedSize.height}` }
+      : undefined
+
   return (
     <>
       <button
         type="button"
         data-slot="markdown-image"
+        data-loaded={loaded ? "true" : "false"}
         onClick={() => setOpen(true)}
         aria-label={`Open image ${label}`}
-        className="my-2 block max-w-full cursor-zoom-in overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/30 outline-none transition-opacity hover:opacity-95 focus-visible:ring-1 focus-visible:ring-ring/40"
+        style={aspectStyle}
+        className={cn(
+          "relative my-2 block max-w-full cursor-zoom-in overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/30 outline-none transition-opacity hover:opacity-95 focus-visible:ring-1 focus-visible:ring-ring/40",
+          // Reserve a calm footprint before first decode so the transcript never jumps from 0px.
+          !loaded && !aspectStyle && "h-[220px] w-[min(100%,420px)]",
+        )}
       >
+        {!loaded && (
+          <Skeleton
+            data-slot="markdown-image-skeleton"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 size-full rounded-none"
+          />
+        )}
         <img
+          ref={imgRef}
           src={url}
           alt={alt ?? ""}
           title={title}
           loading="lazy"
           decoding="async"
-          onError={() => setFailed(true)}
-          onLoad={(e) => setSizeless(e.currentTarget.clientWidth === 0)}
+          onError={() => {
+            setLoaded(false)
+            setFailed(true)
+          }}
+          onLoad={(e) => {
+            const el = e.currentTarget
+            const info: CachedImageSize = {
+              width: el.naturalWidth,
+              height: el.naturalHeight,
+              sizeless: el.clientWidth === 0,
+            }
+            rememberLoadedImage(url, info)
+            setCachedSize(info)
+            setSizeless(info.sizeless)
+            setLoaded(true)
+          }}
           className={cn(
-            "block h-auto max-h-[520px] max-w-full object-contain",
+            "block h-auto max-h-[520px] max-w-full object-contain transition-opacity duration-150 motion-reduce:transition-none",
             sizeless ? "w-[min(100%,320px)]" : "w-auto",
+            loaded ? "opacity-100" : "opacity-0",
           )}
         />
       </button>

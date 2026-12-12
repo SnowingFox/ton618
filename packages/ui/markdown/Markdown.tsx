@@ -41,6 +41,21 @@ export interface MarkdownProps {
  */
 const MarkdownSourceContext = React.createContext<string | null>(null)
 
+interface MarkdownHandlersContextValue {
+  onUrlClick?: (url: string) => void
+  onFileClick?: MarkdownFileClickHandler
+  resolveEntity?: MarkdownEntityResolver | null
+}
+
+/**
+ * Callbacks & entity resolver passed via context so `COMPONENTS_BY_MODE` stays
+ * referentially static across renders. Recreating the `components` object on
+ * every `resolveEntity` update (e.g. fleet polling) would change every tag's
+ * component identity and force React to unmount/remount `<MarkdownImage>`,
+ * `<DiagramBlock>`, and `<CodeBlock>`, making images flash blank and reload.
+ */
+const MarkdownHandlersContext = React.createContext<MarkdownHandlersContextValue>({})
+
 interface SourcePosition {
   start: { offset?: number | undefined }
   end: { offset?: number | undefined }
@@ -121,183 +136,161 @@ export function matchFileLink(href: string): { isDir: boolean } | null {
   return { isDir: trimmed.endsWith("/") }
 }
 
-function createComponents(
-  mode: RenderMode,
-  onUrlClick?: (url: string) => void,
-  onFileClick?: MarkdownFileClickHandler,
-  resolveEntity?: MarkdownEntityResolver | null
-): Partial<Components> {
-  const baseComponents: Partial<Components> = {
-    img: ({ src, alt, title }) => (
-      <MarkdownImage
-        src={typeof src === "string" ? src : undefined}
-        alt={alt}
-        title={title}
-      />
-    ),
-    a: ({ href, children, ...rest }) => {
-      if (href) {
-        const entityRef = parseEntityHref(href)
-        if (entityRef) {
-          const resolved = resolveEntity?.(entityRef)
-          if (resolved !== null && resolved !== undefined) {
-            return <>{resolved}</>
-          }
-          // Unresolved entity tokens render verbatim (zero broken links): as inline code when
-          // the agent wrote them in backticks, otherwise as plain text.
-          if ((rest as Record<string, unknown>)[ENTITY_FROM_CODE_ATTR] !== undefined) {
-            return <InlineCode>{children}</InlineCode>
-          }
-          return <>{children}</>
-        }
+const MarkdownImg: NonNullable<Components["img"]> = ({ src, alt, title }) => (
+  <MarkdownImage
+    src={typeof src === "string" ? src : undefined}
+    alt={alt}
+    title={title}
+  />
+)
 
-        // Also allow resolving bare GFM-autolinked GitHub PR URLs.
-        if (resolveEntity && typeof children === "string" && children === href) {
-          const prUrlRef = parseGitHubPrUrl(href)
-          if (prUrlRef) {
-            const resolved = resolveEntity(prUrlRef)
-            if (resolved !== null && resolved !== undefined) {
-              return <>{resolved}</>
-            }
-          }
-        }
+const MarkdownAnchor: NonNullable<Components["a"]> = ({ href, children, ...rest }) => {
+  const { onUrlClick, onFileClick, resolveEntity } = React.useContext(MarkdownHandlersContext)
+
+  if (href) {
+    const entityRef = parseEntityHref(href)
+    if (entityRef) {
+      const resolved = resolveEntity?.(entityRef)
+      if (resolved !== null && resolved !== undefined) {
+        return <>{resolved}</>
       }
-
-      const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-        if (!href) return
-        const fileMatch = matchFileLink(href)
-        if (fileMatch && onFileClick) {
-          e.preventDefault()
-          onFileClick(href, { isDir: fileMatch.isDir })
-        } else if (onUrlClick) {
-          e.preventDefault()
-          onUrlClick(href)
-        }
-      }
-
-      return (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={handleClick}
-          className="cursor-pointer text-[var(--text-link)] underline-offset-3 hover:underline"
-        >
-          {children}
-        </a>
-      )
-    },
-  }
-
-  if (mode === "terminal") {
-    return {
-      ...baseComponents,
-      code: ({ children }) => <code className="font-mono">{children}</code>,
-      pre: ({ children }) => (
-        <pre className="my-1.5 font-mono whitespace-pre-wrap">{children}</pre>
-      ),
-      p: ({ children }) => <p className="my-1">{children}</p>,
-      ul: ({ children }) => <ul className="my-1 list-inside list-disc">{children}</ul>,
-      ol: ({ children }) => <ol className="my-1 list-inside list-decimal">{children}</ol>,
-      li: ({ children }) => <li className="my-0.5">{children}</li>,
-    }
-  }
-
-  if (mode === "minimal") {
-    return {
-      ...baseComponents,
-      code: ({ className, children, node }) => {
-        const match = /language-([\w-]+)/.exec(className || "")
-        const isBlock =
-          Boolean(match) ||
-          (node?.position !== undefined &&
-            node.position.start.line !== node.position.end.line)
-
-        if (isBlock) {
-          const code = String(children).replace(/\n$/, "")
-          return (
-            <FencedCode
-              code={code}
-              language={match?.[1]}
-              position={node?.position}
-              className="my-2"
-              onFileClick={onFileClick}
-            />
-          )
-        }
-
+      // Unresolved entity tokens render verbatim (zero broken links): as inline code when
+      // the agent wrote them in backticks, otherwise as plain text.
+      if ((rest as Record<string, unknown>)[ENTITY_FROM_CODE_ATTR] !== undefined) {
         return <InlineCode>{children}</InlineCode>
-      },
-      pre: ({ children }) => <>{children}</>,
-      p: ({ children }) => <p className="my-2 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
-      ul: ({ children }) => (
-        <ul className="my-2 list-disc space-y-1 ps-5 pe-1 marker:text-muted-foreground-2 first:mt-0 last:mb-0">
-          {children}
-        </ul>
-      ),
-      ol: ({ children }) => (
-        <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>
-      ),
-      li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-      table: ({ children }) => (
-        <div className="my-2.5 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
-          <table className="w-full border-collapse text-caption">{children}</table>
-        </div>
-      ),
-      thead: ({ children }) => (
-        <thead className="border-b-[0.5px] border-border-1">{children}</thead>
-      ),
-      tbody: ({ children }) => (
-        <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
-          {children}
-        </tbody>
-      ),
-      th: ({ children }) => (
-        <th className="px-2.5 py-1.5 text-left font-medium text-foreground">{children}</th>
-      ),
-      td: ({ children }) => (
-        <td className="px-2.5 py-1.5 text-foreground/90">{children}</td>
-      ),
-      h1: ({ children }) => <h1 className="mt-4 mb-2 font-sans text-title-sm font-semibold first:mt-0">{children}</h1>,
-      h2: ({ children }) => <h2 className="mt-4 mb-2 font-sans text-body font-semibold first:mt-0">{children}</h2>,
-      h3: ({ children }) => <h3 className="mt-3 mb-1.5 font-sans text-label font-semibold first:mt-0">{children}</h3>,
-      blockquote: ({ children }) => (
-        <blockquote className="my-2 border-l-2 border-border-3 pl-3 text-muted-foreground-1 italic">
-          {children}
-        </blockquote>
-      ),
-      hr: () => <hr className="my-3 border-0 border-t-[0.5px] border-border-1" />,
-      strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
-      em: ({ children }) => <em className="italic">{children}</em>,
-      del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
+      }
+      return <>{children}</>
+    }
+
+    // Also allow resolving bare GFM-autolinked GitHub PR URLs.
+    if (resolveEntity && typeof children === "string" && children === href) {
+      const prUrlRef = parseGitHubPrUrl(href)
+      if (prUrlRef) {
+        const resolved = resolveEntity(prUrlRef)
+        if (resolved !== null && resolved !== undefined) {
+          return <>{resolved}</>
+        }
+      }
     }
   }
 
-  // Full mode (editorial typography)
-  return {
-    ...baseComponents,
-    code: ({ className, children, node }) => {
-      const match = /language-([\w-]+)/.exec(className || "")
-      const isBlock =
-        Boolean(match) ||
-        (node?.position !== undefined &&
-          node.position.start.line !== node.position.end.line)
+  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!href) return
+    const fileMatch = matchFileLink(href)
+    if (fileMatch && onFileClick) {
+      e.preventDefault()
+      onFileClick(href, { isDir: fileMatch.isDir })
+    } else if (onUrlClick) {
+      e.preventDefault()
+      onUrlClick(href)
+    }
+  }
 
-      if (isBlock) {
-        const code = String(children).replace(/\n$/, "")
-        return (
-          <FencedCode
-            code={code}
-            language={match?.[1]}
-            position={node?.position}
-            className="my-3"
-            onFileClick={onFileClick}
-          />
-        )
-      }
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={handleClick}
+      className="cursor-pointer text-[var(--text-link)] underline-offset-3 hover:underline"
+    >
+      {children}
+    </a>
+  )
+}
 
-      return <InlineCode>{children}</InlineCode>
-    },
+function createFencedCodeRenderer(blockClassName: string): NonNullable<Components["code"]> {
+  return function MarkdownCode({ className, children, node }) {
+    const { onFileClick } = React.useContext(MarkdownHandlersContext)
+    const match = /language-([\w-]+)/.exec(className || "")
+    const isBlock =
+      Boolean(match) ||
+      (node?.position !== undefined &&
+        node.position.start.line !== node.position.end.line)
+
+    if (isBlock) {
+      const code = String(children).replace(/\n$/, "")
+      return (
+        <FencedCode
+          code={code}
+          language={match?.[1]}
+          position={node?.position}
+          className={blockClassName}
+          onFileClick={onFileClick}
+        />
+      )
+    }
+
+    return <InlineCode>{children}</InlineCode>
+  }
+}
+
+const BASE_COMPONENTS: Partial<Components> = {
+  img: MarkdownImg,
+  a: MarkdownAnchor,
+}
+
+const COMPONENTS_BY_MODE: Record<RenderMode, Partial<Components>> = {
+  terminal: {
+    ...BASE_COMPONENTS,
+    code: ({ children }) => <code className="font-mono">{children}</code>,
+    pre: ({ children }) => (
+      <pre className="my-1.5 font-mono whitespace-pre-wrap">{children}</pre>
+    ),
+    p: ({ children }) => <p className="my-1">{children}</p>,
+    ul: ({ children }) => <ul className="my-1 list-inside list-disc">{children}</ul>,
+    ol: ({ children }) => <ol className="my-1 list-inside list-decimal">{children}</ol>,
+    li: ({ children }) => <li className="my-0.5">{children}</li>,
+  },
+  minimal: {
+    ...BASE_COMPONENTS,
+    code: createFencedCodeRenderer("my-2"),
+    pre: ({ children }) => <>{children}</>,
+    p: ({ children }) => <p className="my-2 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
+    ul: ({ children }) => (
+      <ul className="my-2 list-disc space-y-1 ps-5 pe-1 marker:text-muted-foreground-2 first:mt-0 last:mb-0">
+        {children}
+      </ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="my-2 list-decimal space-y-1 pl-5 first:mt-0 last:mb-0">{children}</ol>
+    ),
+    li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+    table: ({ children }) => (
+      <div className="my-2.5 overflow-x-auto rounded-[var(--radius-card)] border-[0.5px] border-border-1">
+        <table className="w-full border-collapse text-caption">{children}</table>
+      </div>
+    ),
+    thead: ({ children }) => (
+      <thead className="border-b-[0.5px] border-border-1">{children}</thead>
+    ),
+    tbody: ({ children }) => (
+      <tbody className="divide-y-[0.5px] divide-border-1 [&_tr]:transition-colors [&_tr:hover]:bg-row-hover">
+        {children}
+      </tbody>
+    ),
+    th: ({ children }) => (
+      <th className="px-2.5 py-1.5 text-left font-medium text-foreground">{children}</th>
+    ),
+    td: ({ children }) => (
+      <td className="px-2.5 py-1.5 text-foreground/90">{children}</td>
+    ),
+    h1: ({ children }) => <h1 className="mt-4 mb-2 font-sans text-title-sm font-semibold first:mt-0">{children}</h1>,
+    h2: ({ children }) => <h2 className="mt-4 mb-2 font-sans text-body font-semibold first:mt-0">{children}</h2>,
+    h3: ({ children }) => <h3 className="mt-3 mb-1.5 font-sans text-label font-semibold first:mt-0">{children}</h3>,
+    blockquote: ({ children }) => (
+      <blockquote className="my-2 border-l-2 border-border-3 pl-3 text-muted-foreground-1 italic">
+        {children}
+      </blockquote>
+    ),
+    hr: () => <hr className="my-3 border-0 border-t-[0.5px] border-border-1" />,
+    strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+    em: ({ children }) => <em className="italic">{children}</em>,
+    del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
+  },
+  full: {
+    ...BASE_COMPONENTS,
+    code: createFencedCodeRenderer("my-3"),
     pre: ({ children }) => <>{children}</>,
     p: ({ children }) => (
       <p className="my-2.5 leading-[1.68] first:mt-0 last:mb-0">{children}</p>
@@ -374,7 +367,7 @@ function createComponents(
     strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
     em: ({ children }) => <em className="italic">{children}</em>,
     del: ({ children }) => <del className="text-muted-foreground-2 line-through">{children}</del>,
-  }
+  },
 }
 
 type RemarkPluginsList = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>
@@ -399,11 +392,12 @@ export function Markdown({
 }: MarkdownProps): React.JSX.Element {
   const resolveEntity = useMarkdownEntityResolver()
 
-  const components = React.useMemo(
-    () => createComponents(mode, onUrlClick, onFileClick, resolveEntity),
-    [mode, onUrlClick, onFileClick, resolveEntity]
+  const handlers = React.useMemo<MarkdownHandlersContextValue>(
+    () => ({ onUrlClick, onFileClick, resolveEntity }),
+    [onUrlClick, onFileClick, resolveEntity]
   )
 
+  const components = COMPONENTS_BY_MODE[mode]
   const remarkPlugins = mode === "terminal" ? TERMINAL_REMARK_PLUGINS : RICH_REMARK_PLUGINS
 
   return (
@@ -414,15 +408,17 @@ export function Markdown({
         className
       )}
     >
-      <MarkdownSourceContext.Provider value={children}>
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          components={components}
-          urlTransform={markdownUrlTransform}
-        >
-          {children}
-        </ReactMarkdown>
-      </MarkdownSourceContext.Provider>
+      <MarkdownHandlersContext.Provider value={handlers}>
+        <MarkdownSourceContext.Provider value={children}>
+          <ReactMarkdown
+            remarkPlugins={remarkPlugins}
+            components={components}
+            urlTransform={markdownUrlTransform}
+          >
+            {children}
+          </ReactMarkdown>
+        </MarkdownSourceContext.Provider>
+      </MarkdownHandlersContext.Provider>
     </div>
   )
 }
