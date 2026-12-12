@@ -323,20 +323,22 @@ export function IssueListRow({
 
         <PriorityBars priority={issue.priority} className="mx-0.5" />
 
-        <span className="flex w-[30px] shrink-0 items-center justify-end -space-x-1">
+        <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
           {crewAssigned && (
-            <span title={crewMember?.title || crewLink?.threadTitle || "Crew thread"}>
+            <span
+              className="inline-flex shrink-0 items-center"
+              title={crewMember?.title || crewLink?.threadTitle || "Crew thread"}
+            >
               <ThreadChip
                 code={crewMember?.code ?? crewLink?.threadCode}
                 title={crewMember?.title ?? crewLink?.threadTitle}
                 size={16}
-                className="ring-2 ring-panel"
               />
             </span>
           )}
           {bot && (
-            <span title={bot.name}>
-              <BotAvatar bot={bot} size={16} className="ring-2 ring-panel" />
+            <span className="inline-flex shrink-0 items-center" title={bot.name}>
+              <BotAvatar bot={bot} size={16} />
             </span>
           )}
         </span>
