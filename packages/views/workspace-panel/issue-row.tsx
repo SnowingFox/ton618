@@ -1,6 +1,6 @@
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
-import { useIssues, useUpdateIssue, type Issue } from "@ton618/core";
+import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Skeleton, cn, toast } from "@ton618/ui";
 import {
   ISSUE_STATUS_LABEL,
@@ -15,6 +15,7 @@ import {
 import {
   AgeLabel,
   BotAvatar,
+  CollapsibleGroup,
   ExpandChevron,
   IssueStatusIcon,
   PriorityBars,
@@ -24,16 +25,21 @@ import {
 } from "./issue-primitives";
 
 export interface IssueRowContext {
-  /** The bot that owns the panel (or the thread's captain), for owner lines and avatars. */
+  /** The captain that owns the panel (or null on the global Issues page). */
   bot: BotIdentity | null;
-  /** Other bots by id, for issues owned by a different bot (Mentioned list). */
+  /** Other captains by id, for issues owned by a different captain (Mentioned / global list). */
   botsById?: ReadonlyMap<string, BotIdentity>;
   crew: CrewLookup;
   onOpenIssue: (issue: Issue) => void;
+  /** Currently selected issue id or code (e.g. active split-pane on /issues). */
+  selectedIssueKey?: string | null;
+  /** When true, hover prefetch warms the cache under `issue.code` as well as `issue.id`. */
+  prefetchByCode?: boolean;
 }
 
 function ownerBot(issue: Issue, ctx: IssueRowContext): BotIdentity | null {
-  if (issue.captainId && ctx.bot && issue.captainId !== ctx.bot.id) {
+  if (issue.captainId) {
+    if (ctx.bot && issue.captainId === ctx.bot.id) return ctx.bot;
     return ctx.botsById?.get(issue.captainId) ?? ctx.bot;
   }
   return ctx.bot;
@@ -62,7 +68,7 @@ function StatusButton({ issue, size = 14 }: { issue: Issue; size?: number }) {
 /* Overview row (In progress / Needs you)                                     */
 /* -------------------------------------------------------------------------- */
 
-/** Two-line row: title, then `CODE with <thread|bot>`; priority bars over the age on the right. */
+/** Two-line row: title, then `CODE with <thread|captain>`; priority bars over the age on the right. */
 export function IssueOverviewRow({
   issue,
   ctx,
@@ -70,22 +76,28 @@ export function IssueOverviewRow({
   issue: Issue;
   ctx: IssueRowContext;
 }): React.JSX.Element {
+  const prefetchIssue = usePrefetchIssue();
   const bot = ownerBot(issue, ctx);
   const owner = issueOwnerLine(issue, {
     botId: bot?.id,
     botName: bot?.name ?? "Captain",
     crew: ctx.crew,
   });
+  const warmCache = () => {
+    prefetchIssue(ctx.prefetchByCode ? issue.code : issue.id);
+  };
   return (
     <div
       data-slot="issue-overview-row"
-      className="group/iss flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/60"
+      onMouseEnter={warmCache}
+      className="group/iss flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/50"
     >
       <span className="mt-px">
         <StatusButton issue={issue} />
       </span>
       <button
         type="button"
+        onFocus={warmCache}
         onClick={() => ctx.onOpenIssue(issue)}
         className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
       >
@@ -195,6 +207,7 @@ export function IssueListRow({
   childrenIssues,
   childrenByParent,
   depth = 0,
+  showCode = false,
 }: {
   issue: Issue;
   ctx: IssueRowContext;
@@ -202,8 +215,12 @@ export function IssueListRow({
   childrenIssues?: readonly Issue[];
   childrenByParent?: ReadonlyMap<string, Issue[]>;
   depth?: number;
+  /** Show the monospace issue code ahead of the title (used on the full-page /issues list). */
+  showCode?: boolean;
 }): React.JSX.Element {
+  const prefetchIssue = usePrefetchIssue();
   const [expanded, setExpanded] = React.useState(false);
+  const [hasExpandedOnce, setHasExpandedOnce] = React.useState(false);
   const kids = childrenIssues ?? childrenByParent?.get(issue.id);
   const progress = subIssueProgress(issue, kids ?? []);
   const prs = issuePrCount(issue);
@@ -215,22 +232,52 @@ export function IssueListRow({
     : undefined;
   const closed = isIssueClosed(issue);
   const needsYou = issueNeedsYou(issue);
+  const selected = Boolean(
+    ctx.selectedIssueKey &&
+      (ctx.selectedIssueKey === issue.id ||
+        ctx.selectedIssueKey.toLowerCase() === issue.code.toLowerCase()),
+  );
+
+  const warmCache = () => {
+    prefetchIssue(ctx.prefetchByCode ? issue.code : issue.id);
+  };
+
+  const toggleExpand = () => {
+    setExpanded((v) => {
+      const next = !v;
+      if (next) setHasExpandedOnce(true);
+      return next;
+    });
+  };
 
   return (
     <div className="flex flex-col">
       <div
         data-slot="issue-row"
         data-issue-code={issue.code}
+        data-selected={selected ? "true" : undefined}
+        onMouseEnter={warmCache}
         style={depth > 0 ? { paddingLeft: 6 + depth * 16 } : undefined}
-        className="group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors hover:bg-secondary/60"
+        className={cn(
+          "group/iss flex h-8 items-center gap-1.5 rounded-md px-1.5 transition-colors",
+          selected
+            ? "bg-secondary/45 ring-1 ring-ring/40"
+            : "hover:bg-secondary/50",
+        )}
       >
         <StatusButton issue={issue} />
         <button
           type="button"
+          onFocus={warmCache}
           onClick={() => ctx.onOpenIssue(issue)}
           title={`${issue.code} ${issue.title}`}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center text-left outline-none"
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none"
         >
+          {showCode && (
+            <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
+              {issue.code}
+            </span>
+          )}
           <span
             className={cn(
               "min-w-0 flex-1 truncate text-label",
@@ -250,7 +297,7 @@ export function IssueListRow({
             type="button"
             aria-expanded={expanded}
             aria-label={`${progress.done} of ${progress.total} sub-issues done`}
-            onClick={() => setExpanded((v) => !v)}
+            onClick={toggleExpand}
             className={cn(
               PILL,
               "cursor-pointer pr-1 transition-colors hover:border-border-3 hover:text-foreground",
@@ -297,20 +344,27 @@ export function IssueListRow({
         <AgeLabel iso={issue.updatedAt || issue.createdAt} className="w-[3.5ch]" />
       </div>
 
-      {expanded &&
-        (kids && kids.length > 0 ? (
-          kids.map((kid) => (
-            <IssueListRow
-              key={kid.id}
-              issue={kid}
-              ctx={ctx}
-              childrenByParent={childrenByParent}
-              depth={depth + 1}
-            />
-          ))
-        ) : (
-          <RemoteSubIssues parent={issue} ctx={ctx} depth={depth + 1} />
-        ))}
+      {progress.total > 0 && (
+        <CollapsibleGroup open={expanded}>
+          {hasExpandedOnce &&
+            (kids && kids.length > 0 ? (
+              <div className="flex flex-col">
+                {kids.map((kid) => (
+                  <IssueListRow
+                    key={kid.id}
+                    issue={kid}
+                    ctx={ctx}
+                    childrenByParent={childrenByParent}
+                    depth={depth + 1}
+                    showCode={showCode}
+                  />
+                ))}
+              </div>
+            ) : (
+              <RemoteSubIssues parent={issue} ctx={ctx} depth={depth + 1} />
+            ))}
+        </CollapsibleGroup>
+      )}
     </div>
   );
 }

@@ -28,6 +28,7 @@ export {
 export { Ton618Routes } from "./routes";
 
 export { HomePage } from "./home/home-page";
+export { IssuesPage } from "./issues/issues-page";
 export { ThreadPage } from "./thread/thread-page";
 export { ThreadsListPage } from "./threads/threads-page";
 export { ProjectsPage } from "./projects/projects-page";

@@ -1,6 +1,6 @@
 import type { SkillEntry, TurnAttachment } from "@ton618/core";
 
-export type SlashCommandId = "plan" | "btw" | "compact" | "clear" | "fast";
+export type SlashCommandId = "plan" | "side" | "btw" | "compact" | "clear" | "fast";
 
 export interface SlashCommandItem {
   id: SlashCommandId;
@@ -38,6 +38,12 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     description: "Ask the agent to propose a structured plan before editing files",
   },
   {
+    id: "side",
+    command: "/side",
+    label: "New side thread",
+    description: "Ask on the side without interrupting",
+  },
+  {
     id: "btw",
     command: "/btw",
     label: "Side Question",
@@ -69,8 +75,12 @@ export const PLAN_PREFIX = /^\s*\/plan\s+/i;
 /** Leading `/btw ` prefix with trailing whitespace. */
 export const BTW_PREFIX = /^\s*\/btw\s+/i;
 
+/** Leading `/side ` prefix with trailing whitespace. */
+export const SIDE_PREFIX = /^\s*\/side\s+/i;
+
 const LEADING_PLAN_TOKEN_RE = /^(\s*)(\/plan)(?=\s|$)/i;
-const LEADING_BTW_TOKEN_RE = /^(\s*)(\/btw)(?=\s|$)/i;
+const LEADING_BTW_TOKEN_RE = /^(\s*)(\/(?:btw|side))(?=\s|$)/i;
+const LEADING_SIDE_TOKEN_RE = /^(\s*)(\/side)(?=\s|$)/i;
 const SLASH_WORD_RE = /(^|\s)(\/([a-zA-Z0-9_.:-]+))(?=\s|$)/g;
 
 export function hasLeadingPlanToken(text: string): boolean {
@@ -81,12 +91,20 @@ export function hasLeadingBtwToken(text: string): boolean {
   return LEADING_BTW_TOKEN_RE.test(text);
 }
 
+export function hasLeadingSideToken(text: string): boolean {
+  return LEADING_SIDE_TOKEN_RE.test(text);
+}
+
 export function stripLeadingPlanToken(text: string): string {
   return text.replace(/^\s*\/plan(?:\s+|$)/i, "");
 }
 
 export function stripLeadingBtwToken(text: string): string {
-  return text.replace(/^\s*\/btw(?:\s+|$)/i, "");
+  return text.replace(/^\s*\/(?:btw|side)(?:\s+|$)/i, "");
+}
+
+export function stripLeadingSideToken(text: string): string {
+  return text.replace(/^\s*\/side(?:\s+|$)/i, "");
 }
 
 export function prependLeadingPlanToken(text: string): string {
@@ -384,6 +402,7 @@ export function resolveComposerSubmitAction(params: {
     const exactSlash = SLASH_COMMANDS.find(
       (c) =>
         c.id !== "plan" &&
+        c.id !== "side" &&
         c.id !== "btw" &&
         c.command === trimmed.toLowerCase(),
     );
