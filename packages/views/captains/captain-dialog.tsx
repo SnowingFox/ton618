@@ -24,6 +24,7 @@ import {
   useUpdateCaptain,
   type BotConfig,
   type CaptainAvatar as CaptainAvatarValue,
+  type CreateCaptainInput,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
@@ -31,9 +32,6 @@ import {
 } from "@ton618/core";
 import {
   Button,
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
   Dialog,
   DialogClose,
   DialogContent,
@@ -73,26 +71,49 @@ import {
 } from "./captain-dialog-store";
 
 const NO_PROJECT = "__none__";
-const SAME_AS_BOT = "__same__";
+const SAME_AS_CAPTAIN = "__same__";
 const TARGET_PREFIX = "target:";
 const MACHINE_PREFIX = "machine:";
 const DESCRIPTION_MAX = 280;
 
-/** A new bot's SOUL.md, the way the server seeds it: its name, then its description. */
-function starterSoulText(name: string, description: string): string {
-  const n = name.trim() || "Bot";
-  const body =
-    description.trim() ||
-    `Describe ${n} here: what it is for, how it talks, and what it must never do.`;
-  return `# ${n}\n\n${body}\n`;
+const FLAT_SELECT_TRIGGER =
+  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3";
+
+export function buildCreateCaptainInput(params: {
+  name: string;
+  description: string;
+  avatar: CaptainAvatarValue;
+  projectId?: string;
+  targetId?: string;
+  machineId?: string;
+  cwd?: string;
+  harness: HarnessId;
+  modelKey: string;
+  routeId: string;
+  effort: EffortLevel;
+  fastMode: boolean;
+  permissionMode: string;
+  botConfig: BotConfig;
+}): CreateCaptainInput {
+  return {
+    name: params.name.trim(),
+    description: params.description.trim() || undefined,
+    avatar: params.avatar,
+    projectId: params.projectId,
+    targetId: params.targetId,
+    machineId: params.machineId,
+    cwd: params.projectId ? undefined : params.cwd,
+    harness: params.harness,
+    modelKey: params.modelKey || undefined,
+    routeId: params.routeId || undefined,
+    effort: params.effort,
+    fastMode: params.fastMode,
+    permissionMode: params.permissionMode,
+    soul: undefined,
+    crewRules: undefined,
+    botConfig: params.botConfig,
+  };
 }
-
-const STARTER_CREW_RULES = `# Crew Rules
-
-- Keep changes focused on the assigned issue or task.
-- Run the relevant unit tests and typecheck before opening a PR.
-- Open small, reviewable pull requests with a clear summary.
-`;
 
 /* -------------------------------------------------------------------------- */
 /* Avatar editor popover (pixel faces + background swatches + shuffle)        */
@@ -132,12 +153,12 @@ function AvatarEditor({
           <button
             type="button"
             aria-label="Change avatar"
-            className="group/avatar relative cursor-pointer rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="group/avatar relative cursor-pointer rounded-[18px] transition-transform duration-150 outline-none hover:scale-[1.02] active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transform-none"
           />
         }
       >
         <CaptainAvatar avatar={avatar} name={name || "Captain"} size={72} />
-        <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-border-2 bg-popover text-muted-foreground-1 shadow-plate transition-colors group-hover/avatar:text-foreground">
+        <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border-[0.5px] border-border-2 bg-popover text-muted-foreground-2 shadow-plate transition-colors duration-150 group-hover/avatar:border-border-3 group-hover/avatar:text-foreground">
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
       </PopoverTrigger>
@@ -163,7 +184,7 @@ function AvatarEditor({
                   onChange({ kind: "pixel", value: face.id, background })
                 }
                 className={cn(
-                  "grid aspect-square cursor-pointer place-items-center rounded-md transition-colors outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "grid aspect-square cursor-pointer place-items-center rounded-md transition-colors duration-150 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40",
                   selected && "bg-secondary-hover ring-1 ring-ring/45",
                 )}
               >
@@ -177,7 +198,7 @@ function AvatarEditor({
           })}
         </div>
 
-        <div className="flex flex-col gap-1.5 border-t border-border-1 pt-2">
+        <div className="flex flex-col gap-1.5 border-t-[0.5px] border-border-1 pt-2">
           <span className="pl-1 text-micro text-muted-foreground-2">Background</span>
           <div role="radiogroup" aria-label="Background" className="grid grid-cols-8 gap-1">
             {CAPTAIN_BACKGROUNDS.map((bg) => {
@@ -191,11 +212,11 @@ function AvatarEditor({
                   title={bg.label}
                   aria-label={bg.label}
                   onClick={() => onChange({ ...avatar, background: bg.value })}
-                  className="grid h-6 cursor-pointer place-items-center rounded-md outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="grid h-6 cursor-pointer place-items-center rounded-md transition-colors duration-150 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
                   <span
                     className={cn(
-                      "size-4 rounded-[4px] shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.16)] transition-transform",
+                      "size-4 rounded-[4px] shadow-[inset_0_0_0_0.5px_oklch(0%_0_0/0.16)] transition-transform duration-150",
                       selected && "ring-2 ring-foreground/60 ring-offset-1 ring-offset-popover",
                     )}
                     style={{ background: bg.value }}
@@ -211,7 +232,7 @@ function AvatarEditor({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Row primitive (divided min-h-11 rows, label left, control right)           */
+/* Row primitive (hairline-divided min-h-11 rows, label left, control right)  */
 /* -------------------------------------------------------------------------- */
 
 function DialogRow({
@@ -292,7 +313,7 @@ export function CaptainDialogHost(): React.JSX.Element {
     >
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 p-0 sm:max-w-[500px]")}
+        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 sm:max-w-[440px]")}
       >
         {state.open && (
           <CaptainForm
@@ -305,13 +326,14 @@ export function CaptainDialogHost(): React.JSX.Element {
   );
 }
 
-function CaptainForm({
+export function CaptainForm({
   captainId,
 }: {
   captainId: string | null;
 }): React.JSX.Element {
   const nav = useNavigation();
   const isEdit = captainId !== null;
+  const crewPanelId = React.useId();
 
   const captainsQuery = useCaptains({ enabled: isEdit });
   const existing = React.useMemo(
@@ -402,25 +424,18 @@ function CaptainForm({
   const [fastMode, setFastMode] = React.useState(
     existing?.fastMode ?? composer.fastMode,
   );
-  const [initialMessage, setInitialMessage] = React.useState("");
 
-  // Create-mode tabbed SOUL.md | CREW.md editors
-  const [instructionsTab, setInstructionsTab] = React.useState<"soul" | "crew">("soul");
-  const [soulDraft, setSoulDraft] = React.useState<string | null>(null);
-  const [crewRulesDraft, setCrewRulesDraft] = React.useState<string>("");
-  const soul = soulDraft ?? starterSoulText(name, description);
-
-  // Collapsible Crew & Environment section
+  // Edit-mode collapsible Crew & Environment section
   const [crewSectionOpen, setCrewSectionOpen] = React.useState(false);
   const [crewRuntime, setCrewRuntime] = React.useState<string>(() => {
     const cfg = existing?.botConfig;
     if (cfg?.crewMachineId) return `${MACHINE_PREFIX}${cfg.crewMachineId}`;
     if (cfg?.crewTargetId) return `${TARGET_PREFIX}${cfg.crewTargetId}`;
-    return SAME_AS_BOT;
+    return SAME_AS_CAPTAIN;
   });
-  const [crewHarness, setCrewHarness] = React.useState<HarnessId | typeof SAME_AS_BOT>(
-    existing?.botConfig?.crewHarness ?? SAME_AS_BOT,
-  );
+  const [crewHarness, setCrewHarness] = React.useState<
+    HarnessId | typeof SAME_AS_CAPTAIN
+  >(existing?.botConfig?.crewHarness ?? SAME_AS_CAPTAIN);
   const [crewModelKey, setCrewModelKey] = React.useState(
     existing?.botConfig?.crewModelKey ?? "",
   );
@@ -451,7 +466,7 @@ function CaptainForm({
   const [newMachineOpen, setNewMachineOpen] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
 
-  // Hydrate once the edited bot loads (dialog may open before the query resolves).
+  // Hydrate once the edited captain loads (dialog may open before the query resolves).
   const hydratedRef = React.useRef(Boolean(existing));
   React.useEffect(() => {
     if (!existing || hydratedRef.current) return;
@@ -471,8 +486,8 @@ function CaptainForm({
     if (cfg) {
       if (cfg.crewMachineId) setCrewRuntime(`${MACHINE_PREFIX}${cfg.crewMachineId}`);
       else if (cfg.crewTargetId) setCrewRuntime(`${TARGET_PREFIX}${cfg.crewTargetId}`);
-      else setCrewRuntime(SAME_AS_BOT);
-      setCrewHarness(cfg.crewHarness ?? SAME_AS_BOT);
+      else setCrewRuntime(SAME_AS_CAPTAIN);
+      setCrewHarness(cfg.crewHarness ?? SAME_AS_CAPTAIN);
       setCrewModelKey(cfg.crewModelKey ?? "");
       setCrewRouteId(cfg.crewRouteId ?? "");
       if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
@@ -531,7 +546,7 @@ function CaptainForm({
       ? targets.find((t) => t.id === selectedMachine.targetId)
       : undefined;
 
-  // Keep the bot model compatible with the selected harness.
+  // Keep the captain model compatible with the selected harness.
   React.useEffect(() => {
     if (models.length === 0) return;
     const current = models.find(
@@ -546,11 +561,11 @@ function CaptainForm({
   }, [harness, models, modelKey, routeId]);
 
   const effectiveCrewHarness: HarnessId =
-    crewHarness === SAME_AS_BOT ? harness : crewHarness;
+    crewHarness === SAME_AS_CAPTAIN ? harness : crewHarness;
 
   // Keep crew model compatible when a custom crew harness is selected.
   React.useEffect(() => {
-    if (models.length === 0 || crewHarness === SAME_AS_BOT) return;
+    if (models.length === 0 || crewHarness === SAME_AS_CAPTAIN) return;
     const current = models.find(
       (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
     );
@@ -565,7 +580,7 @@ function CaptainForm({
   // A crew model pinned while inheriting the harness must stay usable with the captain's
   // harness; when it no longer is, fall back to inheriting the captain's model.
   React.useEffect(() => {
-    if (models.length === 0 || crewHarness !== SAME_AS_BOT || !crewModelKey) return;
+    if (models.length === 0 || crewHarness !== SAME_AS_CAPTAIN || !crewModelKey) return;
     const current = models.find(
       (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
     );
@@ -580,15 +595,16 @@ function CaptainForm({
   const findModel = (key: string, route: string) =>
     models.find((m) => m.key === key && (!route || m.routeId === route)) ??
     models.find((m) => m.key === key);
-  const botModelLabel = findModel(modelKey, routeId)?.name ?? (modelKey || "the captain's model");
+  const captainModelLabel =
+    findModel(modelKey, routeId)?.name ?? (modelKey || "the captain's model");
   const effectiveCrewModelLabel = crewModelInherited
-    ? botModelLabel
+    ? captainModelLabel
     : (findModel(crewModelKey, crewRouteId)?.name ?? crewModelKey);
-  const botRuntimeLabel =
+  const captainRuntimeLabel =
     selectedMachine?.name ?? selectedTarget?.name ?? "the captain's runtime";
 
   // Project <-> runtime: a cloud machine made for another project still works; the
-  // captain's project is checked out next to it (workstream D does the checkout).
+  // captain's project is checked out next to it.
   const allProjects = projectsQuery.data ?? [];
   const machineProjectMismatch =
     selectedMachine?.projectId && selectedProject && selectedMachine.projectId !== selectedProject.id
@@ -605,7 +621,7 @@ function CaptainForm({
     value: string,
     sameFallback?: string,
   ): React.ReactNode => {
-    if (value === SAME_AS_BOT) return sameFallback ?? "Same as captain";
+    if (value === SAME_AS_CAPTAIN) return sameFallback ?? "Same as captain";
     if (value.startsWith(MACHINE_PREFIX)) {
       const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
       if (!m) return "Cloud machine";
@@ -628,7 +644,7 @@ function CaptainForm({
         </span>
       );
     }
-    return "Select runtime";
+    return <span className="font-normal text-muted-foreground-2">Select runtime</span>;
   };
 
   const buildBotConfig = (): BotConfig => {
@@ -644,13 +660,13 @@ function CaptainForm({
       ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
       crewTargetId,
       crewMachineId,
-      crewHarness: crewHarness === SAME_AS_BOT ? undefined : crewHarness,
+      crewHarness: crewHarness === SAME_AS_CAPTAIN ? undefined : crewHarness,
       crewModelKey:
-        crewHarness === SAME_AS_BOT && !crewModelKey
+        crewHarness === SAME_AS_CAPTAIN && !crewModelKey
           ? undefined
           : crewModelKey || undefined,
       crewRouteId:
-        crewHarness === SAME_AS_BOT && !crewRouteId
+        crewHarness === SAME_AS_CAPTAIN && !crewRouteId
           ? undefined
           : crewRouteId || undefined,
       crewEffort: crewEffortPinned ? crewEffort : undefined,
@@ -661,7 +677,7 @@ function CaptainForm({
     };
   };
 
-  // Edit mode seeds the default with the bot id, like every other avatar of this bot.
+  // Edit mode seeds the default with the captain id, like every other avatar of this captain.
   const previewAvatar =
     avatar ?? defaultCaptainAvatar((isEdit && captainId) || name || "captain");
   const trimmedName = name.trim();
@@ -708,25 +724,22 @@ function CaptainForm({
     }
 
     createCaptain.mutate(
-      {
+      buildCreateCaptainInput({
         name: trimmedName,
-        description: description.trim() || undefined,
+        description,
         avatar: previewAvatar,
         projectId: selectedProject?.id,
         targetId: selectedTargetId,
         machineId: selectedMachineId,
-        cwd: selectedProject ? undefined : selectedTarget?.defaultCwd,
+        cwd: selectedTarget?.defaultCwd,
         harness,
-        modelKey: modelKey || undefined,
-        routeId: routeId || undefined,
+        modelKey,
+        routeId,
         effort,
         fastMode,
         permissionMode: composer.permissionMode,
-        initialMessage: initialMessage.trim() || undefined,
-        soul: soul.trim() ? soul : undefined,
-        crewRules: crewRulesDraft.trim() ? crewRulesDraft : undefined,
         botConfig,
-      },
+      }),
       {
         onSuccess: (card) => {
           toast.success("Captain created", { description: card.title });
@@ -739,7 +752,7 @@ function CaptainForm({
   };
 
   const crewSummaryHint = [
-    crewRuntime === SAME_AS_BOT ? "Same runtime" : "Custom runtime",
+    crewRuntime === SAME_AS_CAPTAIN ? "Same runtime" : "Custom runtime",
     `Max ${Math.min(20, Math.max(1, Math.round(maxConcurrentCrew || 4)))}`,
     prDefaultDraft ? "Draft PRs" : null,
   ]
@@ -750,59 +763,76 @@ function CaptainForm({
     <>
       <form
         onSubmit={submit}
-        className="flex max-h-[calc(100dvh-4rem)] flex-col max-sm:h-full max-sm:max-h-none"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col max-sm:h-full max-sm:max-h-none"
       >
-        {/* Phones: full-screen sheet with its own title bar + close */}
-        <div className="box-content flex h-12 shrink-0 items-center gap-1 border-b border-border-1 px-2 pt-[env(safe-area-inset-top)] sm:hidden">
+        {/* Modal top bar (desktop + mobile safe-area sheet) */}
+        <div
+          data-slot="captain-dialog-header"
+          className="flex h-11 shrink-0 items-center justify-between gap-2 px-5 pt-2 max-sm:box-content max-sm:h-12 max-sm:border-b-[0.5px] max-sm:border-border-1 max-sm:px-4 max-sm:pt-[env(safe-area-inset-top)]"
+        >
+          <DialogTitle className="min-w-0 truncate text-[15px] font-medium tracking-[-0.01em] text-foreground">
+            {isEdit ? "Edit Captain" : "New Captain"}
+          </DialogTitle>
           <DialogClose
             render={
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Close"
+                className="-mr-1.5 text-muted-foreground-2 transition-colors duration-150 hover:bg-secondary/70 hover:text-foreground"
+              />
             }
           >
-            <X className="size-4" />
+            <X className="size-4" aria-hidden="true" />
           </DialogClose>
-          <span
-            aria-hidden="true"
-            className="min-w-0 flex-1 truncate text-label font-medium text-foreground"
-          >
-            {isEdit ? "Edit Captain" : "New Captain"}
-          </span>
         </div>
 
+        <DialogDescription className="sr-only">
+          {isEdit
+            ? "Update your Captain's name, description, project, runtime, harness, model, and crew settings."
+            : "Create a new Captain with its name, description, project, runtime, harness, and model."}
+        </DialogDescription>
+
         <div className="flex min-h-0 flex-col max-sm:flex-1 max-sm:overflow-y-auto max-sm:overscroll-contain">
-          <div className="flex flex-col items-center gap-3 px-6 pt-6 pb-3 max-sm:px-4">
+          {/* Hero: centered pixel face + name */}
+          <div
+            data-slot="captain-dialog-hero"
+            className="flex shrink-0 flex-col items-center gap-3 px-5 pt-3 pb-5 max-sm:px-4"
+          >
             <AvatarEditor
               avatar={previewAvatar}
               name={trimmedName}
               onChange={setAvatar}
             />
-            <DialogTitle className="sr-only">
-              {isEdit ? "Edit Captain" : "New Captain"}
-            </DialogTitle>
             <input
               autoFocus={!isEdit}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Name your Captain"
-              aria-label="Name"
+              placeholder="Captain"
+              aria-label="Captain name"
               maxLength={60}
-              className="h-9 w-full bg-transparent text-center text-[20px] font-medium tracking-[-0.01em] text-foreground outline-none placeholder:text-muted-foreground-3"
+              className="h-9 w-full bg-transparent text-center text-[22px] font-medium tracking-[-0.015em] text-foreground outline-none placeholder:text-muted-foreground-3"
             />
-            <DialogDescription className="-mt-1 text-center text-caption text-muted-foreground-2">
-              A captain is a persistent coordinator with its own soul and memory. It
-              hands code to crew threads and tells you what needs you.
-            </DialogDescription>
           </div>
 
-          <div className="flex min-h-0 flex-col divide-y divide-border-1 overflow-y-auto border-t border-border-1 px-6 max-sm:overflow-visible max-sm:px-4">
+          {/* Essential fields */}
+          <div className="flex min-h-0 flex-col divide-y-[0.5px] divide-border-1/80 overflow-y-auto border-t-[0.5px] border-border-1/80 px-5 max-sm:overflow-visible max-sm:px-4">
             <DialogRow label="Description" hint="What it's for" align="start">
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    submit();
+                  }
+                }}
                 maxLength={DESCRIPTION_MAX}
                 rows={2}
+                aria-label="Description"
                 placeholder="e.g. Keep CI green and triage flaky tests"
-                className="min-h-[52px] w-full resize-none rounded-md bg-transparent px-0 py-1.5 text-right text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3"
+                className="-mr-2 min-h-[48px] w-full resize-none rounded-md bg-transparent px-2 py-1.5 text-right text-caption leading-[18px] text-foreground transition-colors duration-150 outline-none placeholder:text-muted-foreground-3 hover:bg-secondary/45 focus:bg-secondary/55"
               />
             </DialogRow>
 
@@ -820,12 +850,23 @@ function CaptainForm({
                   }
                 }}
               >
-                <SelectTrigger size="sm" className="max-w-[230px] min-w-[170px]">
-                  <SelectValue>
-                    {selectedProject ? selectedProject.name : "No project"}
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Project"
+                  className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[230px]")}
+                >
+                  <SelectValue className="min-w-0 justify-end">
+                    <span
+                      className={cn(
+                        "truncate",
+                        !selectedProject && "font-normal text-muted-foreground-2",
+                      )}
+                    >
+                      {selectedProject ? selectedProject.name : "No project"}
+                    </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent align="end">
                   <SelectItem value={NO_PROJECT}>No project</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
@@ -836,104 +877,107 @@ function CaptainForm({
               </Select>
             </DialogRow>
 
-            {/* Unlocked Bot Runtime: Local/SSH targets + Cloud Machines + "+ New cloud machine" */}
+            {/* Runtime: Local / SSH targets + Cloud Machines + flat "+" button */}
             <div className="flex flex-col">
-            <DialogRow
-              label="Runtime"
-              hint={selectedMachine ? "Cloud machine" : "Independent of project"}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Select
-                  value={runtimeValue}
-                  onValueChange={(v) => {
-                    if (!v) return;
-                    setRuntimeValue(v);
-                    setRuntimeTouched(true);
-                  }}
-                >
-                  <SelectTrigger size="sm" className="max-w-[210px] min-w-[160px]">
-                    <SelectValue>{renderRuntimeTriggerLabel(runtimeValue)}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {standaloneTargets.length > 0 && (
-                      <SelectGroup>
-                        <SelectLabel>Local &amp; SSH</SelectLabel>
-                        {standaloneTargets.map((t) => (
-                          <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className={cn(
-                                  "size-1.5 shrink-0 rounded-full",
-                                  t.status === "online"
-                                    ? "bg-success"
-                                    : t.status === "error"
-                                      ? "bg-destructive"
-                                      : "bg-muted-foreground-3",
-                                )}
-                              />
-                              <TargetIcon kind={t.kind} />
-                              <span className="truncate">{t.name}</span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    )}
-
-                    {machines.length > 0 && (
-                      <SelectGroup>
-                        <SelectLabel>Cloud machines</SelectLabel>
-                        {machines.map((m) => {
-                          const meta = machineStatusMeta(m);
-                          return (
-                            <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
+              <DialogRow label="Runtime">
+                <div className="-mr-1.5 flex min-w-0 items-center justify-end gap-0.5">
+                  <Select
+                    value={runtimeValue}
+                    onValueChange={(v) => {
+                      if (!v) return;
+                      setRuntimeValue(v);
+                      setRuntimeTouched(true);
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Runtime"
+                      className={cn(FLAT_SELECT_TRIGGER, "max-w-[205px]")}
+                    >
+                      <SelectValue className="min-w-0 justify-end">
+                        {renderRuntimeTriggerLabel(runtimeValue)}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent align="end">
+                      {standaloneTargets.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Local &amp; SSH</SelectLabel>
+                          {standaloneTargets.map((t) => (
+                            <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
                               <span className="flex min-w-0 items-center gap-1.5">
-                                <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                                 <span
                                   className={cn(
                                     "size-1.5 shrink-0 rounded-full",
-                                    meta.dotClass,
+                                    t.status === "online"
+                                      ? "bg-success"
+                                      : t.status === "error"
+                                        ? "bg-destructive"
+                                        : "bg-muted-foreground-3",
                                   )}
                                 />
-                                <span className="truncate">{m.name}</span>
-                                <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
-                                  {meta.label}
-                                </span>
+                                <TargetIcon kind={t.kind} />
+                                <span className="truncate">{t.name}</span>
                               </span>
                             </SelectItem>
-                          );
-                        })}
-                      </SelectGroup>
-                    )}
-                  </SelectContent>
-                </Select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-xs"
-                  title="New cloud machine"
-                  aria-label="New cloud machine"
-                  onClick={() => setNewMachineOpen(true)}
+                          ))}
+                        </SelectGroup>
+                      )}
+
+                      {machines.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>Cloud machines</SelectLabel>
+                          {machines.map((m) => {
+                            const meta = machineStatusMeta(m);
+                            return (
+                              <SelectItem key={m.id} value={`${MACHINE_PREFIX}${m.id}`}>
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                                  <span
+                                    className={cn(
+                                      "size-1.5 shrink-0 rounded-full",
+                                      meta.dotClass,
+                                    )}
+                                  />
+                                  <span className="truncate">{m.name}</span>
+                                  <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
+                                    {meta.label}
+                                  </span>
+                                </span>
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectGroup>
+                      )}
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    title="New cloud machine"
+                    aria-label="New cloud machine"
+                    onClick={() => setNewMachineOpen(true)}
+                    className="size-7 text-muted-foreground-2 transition-colors duration-150 hover:bg-secondary/65 hover:text-foreground"
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              </DialogRow>
+              {machineProjectMismatch && (
+                <p
+                  data-slot="captain-runtime-project-warning"
+                  className="mb-2.5 flex items-start gap-2 rounded-md bg-warning-subtle px-2.5 py-2 text-caption text-warning-fg"
                 >
-                  <Plus className="size-3.5" />
-                </Button>
-              </div>
-            </DialogRow>
-            {machineProjectMismatch && (
-              <p
-                data-slot="captain-runtime-project-warning"
-                className="mb-2 flex items-start gap-2 rounded-md bg-warning-subtle px-3 py-2 text-caption text-warning-fg"
-              >
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <span className="min-w-0">
-                  This machine was created for {machineProjectMismatch.machineProject}; the
-                  captain&apos;s project {machineProjectMismatch.project} will be checked out on it
-                  at{" "}
-                  <span className="font-mono text-[11px] break-all">
-                    {machineProjectMismatch.checkoutPath}
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 leading-[17px]">
+                    This machine was created for {machineProjectMismatch.machineProject};{" "}
+                    {machineProjectMismatch.project} will be checked out at{" "}
+                    <span className="font-mono text-[11px] break-all">
+                      {machineProjectMismatch.checkoutPath}
+                    </span>
                   </span>
-                </span>
-              </p>
-            )}
+                </p>
+              )}
             </div>
 
             <DialogRow label="Harness">
@@ -943,15 +987,19 @@ function CaptainForm({
                   if (v) setHarness(v as HarnessId);
                 }}
               >
-                <SelectTrigger size="sm" className="max-w-[230px] min-w-[170px]">
-                  <SelectValue>
-                    <span className="flex items-center gap-1.5">
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Harness"
+                  className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[230px]")}
+                >
+                  <SelectValue className="min-w-0 justify-end">
+                    <span className="flex min-w-0 items-center gap-1.5">
                       <HarnessLogo harness={harness} size={13} />
-                      {HARNESS_META[harness]?.label ?? harness}
+                      <span className="truncate">{HARNESS_META[harness]?.label ?? harness}</span>
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent align="end">
                   {HARNESS_ORDER.map((h) => {
                     const installed =
                       Boolean(selectedMachineId) || isHarnessInstalled(selectedTarget, h);
@@ -981,6 +1029,7 @@ function CaptainForm({
                 routeId={routeId}
                 effort={effort}
                 fastMode={fastMode}
+                className="-mr-2 max-w-[250px] hover:bg-secondary/65"
                 onSelectModel={(entry) => {
                   setModelKey(entry.key);
                   setRouteId(entry.routeId);
@@ -990,315 +1039,255 @@ function CaptainForm({
               />
             </DialogRow>
 
-            {/* Collapsible Crew & Environment defaults */}
-            <Collapsible
-              open={crewSectionOpen}
-              onOpenChange={setCrewSectionOpen}
-              className="py-2"
-            >
-              <CollapsibleTrigger
-                render={
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 py-1 text-left outline-none"
-                  />
-                }
-              >
-                <span className="flex items-center gap-1.5 text-label font-medium text-foreground">
-                  <ChevronRight
-                    className={cn(
-                      "size-3.5 text-muted-foreground-2 transition-transform duration-150",
-                      crewSectionOpen && "rotate-90",
-                    )}
-                  />
-                  <span>Crew &amp; Environment</span>
-                </span>
-                <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
-                  {crewSummaryHint}
-                </span>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <div className="mt-1.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1 bg-card/55 px-3 py-1">
-                  <div className="flex flex-col">
-                  <DialogRow label="Crew runtime">
-                    <Select
-                      value={crewRuntime}
-                      onValueChange={(v) => v && setCrewRuntime(v)}
-                    >
-                      <SelectTrigger size="sm" className="w-[180px]">
-                        <SelectValue>
-                          {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={SAME_AS_BOT}>Same as captain</SelectItem>
-                        {standaloneTargets.length > 0 && (
-                          <SelectGroup>
-                            <SelectLabel>Local &amp; SSH</SelectLabel>
-                            {standaloneTargets.map((t) => (
-                              <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
+            {/* Edit-mode collapsible Crew & Environment defaults */}
+            {isEdit && (
+              <div data-slot="crew-environment-section" className="py-2">
+                <button
+                  type="button"
+                  aria-expanded={crewSectionOpen}
+                  aria-controls={crewPanelId}
+                  onClick={() => setCrewSectionOpen((v) => !v)}
+                  className="-mx-2 flex w-[calc(100%+1rem)] cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors duration-150 outline-none hover:bg-secondary/50 focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  <span className="flex items-center gap-1.5 text-label font-medium text-foreground">
+                    <ChevronRight
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 text-muted-foreground-2 transition-transform duration-150",
+                        crewSectionOpen && "rotate-90",
+                      )}
+                    />
+                    <span>Crew &amp; Environment</span>
+                  </span>
+                  <span className="truncate text-micro text-muted-foreground-3 tabular-nums">
+                    {crewSummaryHint}
+                  </span>
+                </button>
+                <div
+                  id={crewPanelId}
+                  className="ton-collapse-grid"
+                  data-open={crewSectionOpen ? "true" : "false"}
+                  aria-hidden={!crewSectionOpen || undefined}
+                  inert={!crewSectionOpen || undefined}
+                >
+                  <div>
+                    <div className="mt-1.5 mb-0.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1/80 bg-section/60 px-3 py-0.5">
+                      <div className="flex flex-col">
+                        <DialogRow label="Crew runtime">
+                          <Select
+                            value={crewRuntime}
+                            onValueChange={(v) => v && setCrewRuntime(v)}
+                          >
+                            <SelectTrigger
+                              size="sm"
+                              aria-label="Crew runtime"
+                              className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
+                            >
+                              <SelectValue className="min-w-0 justify-end">
+                                {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent align="end">
+                              <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
+                              {standaloneTargets.length > 0 && (
+                                <SelectGroup>
+                                  <SelectLabel>Local &amp; SSH</SelectLabel>
+                                  {standaloneTargets.map((t) => (
+                                    <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <TargetIcon kind={t.kind} />
+                                        <span className="truncate">{t.name}</span>
+                                      </span>
+                                    </SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              )}
+                              {machines.length > 0 && (
+                                <SelectGroup>
+                                  <SelectLabel>Cloud machines</SelectLabel>
+                                  {machines.map((m) => {
+                                    const meta = machineStatusMeta(m);
+                                    return (
+                                      <SelectItem
+                                        key={m.id}
+                                        value={`${MACHINE_PREFIX}${m.id}`}
+                                      >
+                                        <span className="flex min-w-0 items-center gap-1.5">
+                                          <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
+                                          <span
+                                            className={cn(
+                                              "size-1.5 shrink-0 rounded-full",
+                                              meta.dotClass,
+                                            )}
+                                          />
+                                          <span className="truncate">{m.name}</span>
+                                        </span>
+                                      </SelectItem>
+                                    );
+                                  })}
+                                </SelectGroup>
+                              )}
+                            </SelectContent>
+                          </Select>
+                        </DialogRow>
+                        {crewRuntime === SAME_AS_CAPTAIN && (
+                          <p
+                            data-slot="crew-inherit-hint"
+                            className="-mt-1 truncate pb-1.5 text-micro text-muted-foreground-2"
+                            title={`Crew run on ${captainRuntimeLabel} with ${effectiveCrewModelLabel}`}
+                          >
+                            Crew run on {captainRuntimeLabel} with {effectiveCrewModelLabel}
+                          </p>
+                        )}
+                      </div>
+
+                      <DialogRow label="Crew harness">
+                        <Select
+                          value={crewHarness}
+                          onValueChange={(v) => {
+                            if (!v) return;
+                            setCrewHarness(v as HarnessId | typeof SAME_AS_CAPTAIN);
+                            if (v === SAME_AS_CAPTAIN) {
+                              setCrewModelKey("");
+                              setCrewRouteId("");
+                            }
+                          }}
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            aria-label="Crew harness"
+                            className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
+                          >
+                            <SelectValue className="min-w-0 justify-end">
+                              {crewHarness === SAME_AS_CAPTAIN ? (
+                                "Same as captain"
+                              ) : (
                                 <span className="flex min-w-0 items-center gap-1.5">
-                                  <TargetIcon kind={t.kind} />
-                                  <span className="truncate">{t.name}</span>
+                                  <HarnessLogo harness={crewHarness} size={13} />
+                                  <span className="truncate">
+                                    {HARNESS_META[crewHarness]?.label ?? crewHarness}
+                                  </span>
+                                </span>
+                              )}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent align="end">
+                            <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
+                            {HARNESS_ORDER.map((h) => (
+                              <SelectItem key={h} value={h}>
+                                <span className="flex items-center gap-1.5">
+                                  <HarnessLogo harness={h} size={13} />
+                                  <span>{HARNESS_META[h].label}</span>
                                 </span>
                               </SelectItem>
                             ))}
-                          </SelectGroup>
-                        )}
-                        {machines.length > 0 && (
-                          <SelectGroup>
-                            <SelectLabel>Cloud machines</SelectLabel>
-                            {machines.map((m) => {
-                              const meta = machineStatusMeta(m);
-                              return (
-                                <SelectItem
-                                  key={m.id}
-                                  value={`${MACHINE_PREFIX}${m.id}`}
-                                >
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                                    <span
-                                      className={cn(
-                                        "size-1.5 shrink-0 rounded-full",
-                                        meta.dotClass,
-                                      )}
-                                    />
-                                    <span className="truncate">{m.name}</span>
-                                  </span>
-                                </SelectItem>
-                              );
-                            })}
-                          </SelectGroup>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </DialogRow>
-                  {crewRuntime === SAME_AS_BOT && (
-                    <p
-                      data-slot="crew-inherit-hint"
-                      className="-mt-1 truncate pb-1.5 text-micro text-muted-foreground-2"
-                      title={`Crew run on ${botRuntimeLabel} with ${effectiveCrewModelLabel}`}
-                    >
-                      Crew run on {botRuntimeLabel} with {effectiveCrewModelLabel}
-                    </p>
-                  )}
-                  </div>
+                          </SelectContent>
+                        </Select>
+                      </DialogRow>
 
-                  <DialogRow label="Crew harness">
-                    <Select
-                      value={crewHarness}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        setCrewHarness(v as HarnessId | typeof SAME_AS_BOT);
-                        if (v === SAME_AS_BOT) {
-                          setCrewModelKey("");
-                          setCrewRouteId("");
-                        }
-                      }}
-                    >
-                      <SelectTrigger size="sm" className="w-[180px]">
-                        <SelectValue>
-                          {crewHarness === SAME_AS_BOT ? (
-                            "Same as captain"
-                          ) : (
-                            <span className="flex items-center gap-1.5">
-                              <HarnessLogo harness={crewHarness} size={13} />
-                              <span>{HARNESS_META[crewHarness]?.label ?? crewHarness}</span>
-                            </span>
-                          )}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={SAME_AS_BOT}>Same as captain</SelectItem>
-                        {HARNESS_ORDER.map((h) => (
-                          <SelectItem key={h} value={h}>
-                            <span className="flex items-center gap-1.5">
-                              <HarnessLogo harness={h} size={13} />
-                              <span>{HARNESS_META[h].label}</span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </DialogRow>
-
-                  <DialogRow
-                    label="Crew model"
-                    hint={crewModelInherited ? "Same as captain" : "Custom"}
-                  >
-                    <div className="flex min-w-0 items-center justify-end gap-1">
-                      {/* Left of the picker, so the picker stays flush right like Model above. */}
-                      {!crewModelInherited && crewHarness === SAME_AS_BOT && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          title="Same as captain"
-                          aria-label="Use the captain's model for crew"
-                          onClick={() => {
-                            setCrewModelKey("");
-                            setCrewRouteId("");
-                          }}
-                        >
-                          <RotateCcw className="size-3" />
-                        </Button>
-                      )}
-                      <ModelPicker
-                        harness={effectiveCrewHarness}
-                        targetId={selectedTarget?.id ?? null}
-                        modelKey={crewModelKey || modelKey}
-                        routeId={crewModelKey ? crewRouteId : routeId}
-                        effort={crewEffortPinned ? crewEffort : effort}
-                        fastMode={false}
-                        className={cn(crewModelInherited && "text-muted-foreground-1")}
-                        onSelectModel={(entry) => {
-                          // Picking a model pins the model only; effort stays as it is.
-                          setCrewModelKey(entry.key);
-                          setCrewRouteId(entry.routeId);
-                        }}
-                        onEffortChange={(next) => {
-                          // Changing effort pins effort only; the model keeps following the captain.
-                          setCrewEffort(next);
-                          setCrewEffortPinned(true);
-                        }}
-                        onFastModeChange={() => {}}
-                      />
-                    </div>
-                  </DialogRow>
-
-                  <DialogRow label="Max concurrent crew">
-                    <Input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={maxConcurrentCrew}
-                      onChange={(e) => {
-                        const val = Number.parseInt(e.target.value, 10);
-                        setMaxConcurrentCrew(Number.isFinite(val) ? val : 1);
-                      }}
-                      className="h-7 w-20 text-right font-mono text-caption tabular-nums"
-                    />
-                  </DialogRow>
-
-                  <DialogRow label="Branch prefix">
-                    <Input
-                      value={branchPrefix}
-                      onChange={(e) => setBranchPrefix(e.target.value)}
-                      placeholder="ton618"
-                      className="h-7 w-[150px] font-mono text-micro"
-                    />
-                  </DialogRow>
-
-                  <DialogRow label="Draft PRs" hint="Open crew PRs as drafts">
-                    <Switch
-                      size="sm"
-                      checked={prDefaultDraft}
-                      onCheckedChange={setPrDefaultDraft}
-                    />
-                  </DialogRow>
-
-                  <DialogRow
-                    label="Auto-wake on crew finish"
-                    hint="Resume captain when a crew run settles"
-                  >
-                    <Switch
-                      size="sm"
-                      checked={autoWakeOnCrewDone}
-                      onCheckedChange={setAutoWakeOnCrewDone}
-                    />
-                  </DialogRow>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
-
-            {/* Tabbed SOUL.md | CREW.md editors in Create mode */}
-            {!isEdit && (
-              <div className="flex flex-col gap-2 py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-0.5 rounded-md bg-secondary p-0.5">
-                    {(
-                      [
-                        { id: "soul", label: "SOUL.md" },
-                        { id: "crew", label: "CREW.md" },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        aria-pressed={instructionsTab === t.id}
-                        onClick={() => setInstructionsTab(t.id)}
-                        className={cn(
-                          "h-6 cursor-pointer rounded-[4px] px-2.5 font-mono text-[11px] font-medium transition-colors",
-                          instructionsTab === t.id
-                            ? "bg-popover text-foreground shadow-plate"
-                            : "text-muted-foreground-1 hover:text-foreground",
-                        )}
+                      <DialogRow
+                        label="Crew model"
+                        hint={crewModelInherited ? "Same as captain" : "Custom"}
                       >
-                        {t.label}
-                      </button>
-                    ))}
+                        <div className="flex min-w-0 items-center justify-end gap-1">
+                          {/* Left of the picker, so the picker stays flush right like Model above. */}
+                          {!crewModelInherited && crewHarness === SAME_AS_CAPTAIN && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              title="Same as captain"
+                              aria-label="Use the captain's model for crew"
+                              onClick={() => {
+                                setCrewModelKey("");
+                                setCrewRouteId("");
+                              }}
+                            >
+                              <RotateCcw className="size-3" />
+                            </Button>
+                          )}
+                          <ModelPicker
+                            harness={effectiveCrewHarness}
+                            targetId={selectedTarget?.id ?? null}
+                            modelKey={crewModelKey || modelKey}
+                            routeId={crewModelKey ? crewRouteId : routeId}
+                            effort={crewEffortPinned ? crewEffort : effort}
+                            fastMode={false}
+                            className={cn(
+                              "-mr-2 max-w-[200px] hover:bg-secondary/65",
+                              crewModelInherited && "text-muted-foreground-1",
+                            )}
+                            onSelectModel={(entry) => {
+                              // Picking a model pins the model only; effort stays as it is.
+                              setCrewModelKey(entry.key);
+                              setCrewRouteId(entry.routeId);
+                            }}
+                            onEffortChange={(next) => {
+                              // Changing effort pins effort only; the model keeps following the captain.
+                              setCrewEffort(next);
+                              setCrewEffortPinned(true);
+                            }}
+                            onFastModeChange={() => {}}
+                          />
+                        </div>
+                      </DialogRow>
+
+                      <DialogRow label="Max concurrent crew">
+                        <Input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={maxConcurrentCrew}
+                          onChange={(e) => {
+                            const val = Number.parseInt(e.target.value, 10);
+                            setMaxConcurrentCrew(Number.isFinite(val) ? val : 1);
+                          }}
+                          className="h-7 w-16 border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-caption tabular-nums transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
+                        />
+                      </DialogRow>
+
+                      <DialogRow label="Branch prefix">
+                        <Input
+                          value={branchPrefix}
+                          onChange={(e) => setBranchPrefix(e.target.value)}
+                          placeholder="ton618"
+                          className="h-7 w-[140px] border-[0.5px] border-border-2/70 bg-transparent px-2 text-right font-mono text-micro transition-colors duration-150 hover:border-border-3 focus-visible:bg-card"
+                        />
+                      </DialogRow>
+
+                      <DialogRow label="Draft PRs" hint="Open crew PRs as drafts">
+                        <Switch
+                          size="sm"
+                          checked={prDefaultDraft}
+                          onCheckedChange={setPrDefaultDraft}
+                        />
+                      </DialogRow>
+
+                      <DialogRow
+                        label="Auto-wake on crew finish"
+                        hint="Resume captain when a crew run settles"
+                      >
+                        <Switch
+                          size="sm"
+                          checked={autoWakeOnCrewDone}
+                          onCheckedChange={setAutoWakeOnCrewDone}
+                        />
+                      </DialogRow>
+                    </div>
                   </div>
-                  <span className="truncate text-micro text-muted-foreground-2">
-                    {instructionsTab === "soul"
-                      ? "Captain persona & boundaries"
-                      : "Rules inherited by every crew thread"}
-                  </span>
                 </div>
-
-                {instructionsTab === "soul" ? (
-                  <>
-                    <textarea
-                      value={soul}
-                      onChange={(e) => setSoulDraft(e.target.value)}
-                      rows={5}
-                      spellCheck={false}
-                      aria-label="SOUL.md"
-                      className="min-h-[104px] w-full resize-y rounded-md border border-border-1 bg-card/60 px-2.5 py-2 font-mono text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
-                    />
-                    <span className="text-micro text-muted-foreground-3">
-                      The captain refines this over time; edit it any time from the Setup tab.
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <textarea
-                      value={crewRulesDraft}
-                      onChange={(e) => setCrewRulesDraft(e.target.value)}
-                      rows={5}
-                      spellCheck={false}
-                      aria-label="CREW.md"
-                      placeholder={STARTER_CREW_RULES}
-                      className="min-h-[104px] w-full resize-y rounded-md border border-border-1 bg-card/60 px-2.5 py-2 font-mono text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
-                    />
-                    <span className="text-micro text-muted-foreground-3">
-                      Optional. Seeded into CREW.md and injected into every spawned crew thread.
-                    </span>
-                  </>
-                )}
               </div>
-            )}
-
-            {!isEdit && (
-              <DialogRow label="First message" hint="Optional" align="start">
-                <textarea
-                  value={initialMessage}
-                  onChange={(e) => setInitialMessage(e.target.value)}
-                  rows={2}
-                  placeholder="Kick it off, e.g. “Survey open threads and tell me what’s blocked”"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      submit();
-                    }
-                  }}
-                  className="min-h-[52px] w-full max-sm:min-h-[72px] resize-none rounded-md bg-transparent px-0 py-1.5 text-right text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3"
-                />
-              </DialogRow>
             )}
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 border-t border-border-1 px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div
+          data-slot="captain-dialog-footer"
+          className={cn(
+            "flex shrink-0 items-center gap-2 px-5 py-3.5 max-sm:border-t-[0.5px] max-sm:border-border-1/70 max-sm:px-4 max-sm:pb-[max(0.875rem,env(safe-area-inset-bottom))]",
+            isEdit && "border-t-[0.5px] border-border-1/60",
+          )}
+        >
           {harnessBlocked ? (
             <span className="min-w-0 truncate text-micro text-muted-foreground-2">
               {HARNESS_META[harness]?.label ?? harness} isn’t installed on this runtime
@@ -1354,7 +1343,7 @@ function CaptainForm({
                       },
                     )
                   }
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
                 >
                   Demote
                 </button>
@@ -1374,7 +1363,7 @@ function CaptainForm({
                       },
                     )
                   }
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 hover:bg-secondary hover:text-foreground disabled:opacity-50"
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-muted-foreground-1 transition-colors duration-150 hover:bg-secondary hover:text-foreground disabled:opacity-50"
                 >
                   Archive
                 </button>
@@ -1382,7 +1371,7 @@ function CaptainForm({
                   type="button"
                   disabled={pending}
                   onClick={() => setConfirmDelete(true)}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 hover:bg-destructive-soft/50 hover:text-destructive disabled:opacity-50"
+                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive disabled:opacity-50"
                 >
                   Delete
                 </button>
@@ -1390,7 +1379,7 @@ function CaptainForm({
             )
           ) : null}
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button
               type="button"
               variant="ghost"
