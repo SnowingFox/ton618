@@ -1425,15 +1425,23 @@ func (t *openCodeRunTurn) parseLine(line string) {
 
 	case "step_finish":
 		if ev.Part != nil && ev.Part.Tokens != nil {
+			// Each step_finish is one step's usage: accumulate over the turn and emit the
+			// running per-turn sum (the normalizer upserts the turn's row).
+			prev := protocol.TurnUsage{}
+			if t.usage != nil {
+				prev = *t.usage
+			}
 			u := &protocol.TurnUsage{
-				InputTokens:     ev.Part.Tokens.Input,
-				OutputTokens:    ev.Part.Tokens.Output,
-				ReasoningTokens: ev.Part.Tokens.Reasoning,
-				CostUSD:         ev.Part.Cost,
+				InputTokens:      prev.InputTokens + ev.Part.Tokens.Input,
+				OutputTokens:     prev.OutputTokens + ev.Part.Tokens.Output,
+				ReasoningTokens:  prev.ReasoningTokens + ev.Part.Tokens.Reasoning,
+				CacheReadTokens:  prev.CacheReadTokens,
+				CacheWriteTokens: prev.CacheWriteTokens,
+				CostUSD:          prev.CostUSD + ev.Part.Cost,
 			}
 			if ev.Part.Tokens.Cache != nil {
-				u.CacheReadTokens = ev.Part.Tokens.Cache.Read
-				u.CacheWriteTokens = ev.Part.Tokens.Cache.Write
+				u.CacheReadTokens += ev.Part.Tokens.Cache.Read
+				u.CacheWriteTokens += ev.Part.Tokens.Cache.Write
 			}
 			u.TotalTokens = u.InputTokens + u.OutputTokens + u.ReasoningTokens + u.CacheReadTokens + u.CacheWriteTokens
 			t.usage = u
