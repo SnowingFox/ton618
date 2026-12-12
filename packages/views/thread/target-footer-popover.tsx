@@ -464,8 +464,13 @@ export function TargetFooterPopover({
   const now = useNow(1000, open && Boolean(machine));
 
   // Same cwd (and so the same cached query) as the thread page's git status.
+  // Never leak a local project's path onto a cloud machine / different target.
+  const projectCwdForTarget =
+    project?.cwd && (!project.targetId || !thread?.targetId || project.targetId === thread.targetId)
+      ? project.cwd
+      : undefined;
   const effectiveCwd =
-    thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd || "";
+    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd || "";
   // A sleeping machine has no node to answer git; the thread's own branch stands in.
   const targetReachable = !target?.machineId || target.status === "online";
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {

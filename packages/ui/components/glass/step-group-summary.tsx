@@ -199,6 +199,14 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
   const throttled = useThrottledValue(headerRef.current, throttleMs)
 
   const [listOverflowing, setListOverflowing] = React.useState(false)
+  // Follow the newest step only while the reader is at the bottom; scrolling up
+  // to read an earlier row (or an expanded command) stops the auto-pin.
+  const stickToBottomRef = React.useRef(true)
+  const handleListScroll = React.useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+  }, [])
 
   // Keep the live list pinned to the newest step, and only fade the top edge once
   // rows actually scroll out of the 144px window (otherwise the first row would
@@ -207,9 +215,10 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
     const el = listRef.current
     if (!listOpen || bare || !el) {
       setListOverflowing(false)
+      stickToBottomRef.current = true
       return
     }
-    el.scrollTop = el.scrollHeight
+    if (stickToBottomRef.current) el.scrollTop = el.scrollHeight
     setListOverflowing(el.scrollHeight - el.clientHeight > 2)
   }, [listOpen, bare, group.items])
 
@@ -272,28 +281,33 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
           data-open={listOpen ? "true" : "false"}
           aria-hidden={!listOpen}
         >
-          <div
-            ref={listRef}
-            data-slot="step-group-live-preview"
-            data-overflowing={listOverflowing || undefined}
-            className={cn(
-              "no-scrollbar flex flex-col gap-0.5 transition-[padding,margin,border-width] duration-200 ease-[var(--motion-ease-quint)] motion-reduce:transition-none",
-              bare
-                ? "border-l-0 pl-0"
-                : "max-h-[144px] overflow-y-auto border-l border-border-1/75 pl-3",
-              !bare && listOpen && "mt-1",
-              listOverflowing && "glass-step-preview-mask"
-            )}
-          >
-            {listMounted &&
-              group.items.map((step, index) => (
-                <div
-                  key={step.id}
-                  className={cn(!keysAtMount.has(step.id) && "sd-block-in")}
-                >
-                  {renderListItem(step, index)}
-                </div>
-              ))}
+          {/* The collapse clips this wrapper; the list inside owns the scroll
+              (`.glass-preview-collapse > *` forces overflow: hidden on its child). */}
+          <div>
+            <div
+              ref={listRef}
+              data-slot="step-group-live-preview"
+              data-overflowing={listOverflowing || undefined}
+              onScroll={bare ? undefined : handleListScroll}
+              className={cn(
+                "no-scrollbar flex flex-col gap-0.5 overscroll-contain transition-[padding,margin,border-width] duration-200 ease-[var(--motion-ease-quint)] motion-reduce:transition-none",
+                bare
+                  ? "border-l-0 pl-0"
+                  : "max-h-[144px] overflow-y-auto border-l border-border-1/75 pl-3 has-[[data-open]]:max-h-none has-[[data-open]]:overflow-visible has-[[data-open]]:[mask-image:none] has-[[data-open]]:[-webkit-mask-image:none]",
+                !bare && listOpen && "mt-1",
+                listOverflowing && "glass-step-preview-mask"
+              )}
+            >
+              {listMounted &&
+                group.items.map((step, index) => (
+                  <div
+                    key={step.id}
+                    className={cn(!keysAtMount.has(step.id) && "sd-block-in")}
+                  >
+                    {renderListItem(step, index)}
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       )}

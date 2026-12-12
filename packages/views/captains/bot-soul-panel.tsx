@@ -42,7 +42,7 @@ export function BotSoulMemory({ botId }: { botId: string }): React.JSX.Element {
   if (error && !soulQuery.data && !memoryQuery.data) {
     return (
       <div className="mx-3 mt-1 mb-3 flex flex-col gap-2 rounded-lg border border-dashed border-border-2 px-3 py-3">
-        <p className="text-caption text-foreground/85">Couldn’t read the bot’s home</p>
+        <p className="text-caption text-foreground/85">Couldn’t read the captain’s home</p>
         <p className="line-clamp-4 text-micro break-words text-muted-foreground-2">
           {error.message}
         </p>
@@ -108,7 +108,7 @@ function SoulSection({ botId }: { botId: string }): React.JSX.Element {
         onSuccess: () => {
           setDraft(null);
           toast.success("SOUL.md saved", {
-            description: "The bot reads it on its next turn.",
+            description: "The captain reads it on its next turn.",
           });
         },
         onError: (err) => toast.error(err.message || "Could not save SOUL.md"),
@@ -209,7 +209,7 @@ function MemorySection({ botId }: { botId: string }): React.JSX.Element {
       )}
       {over && (
         <span className="text-micro text-muted-foreground-2">
-          Sessions load the first {memory?.lineCap} lines; the bot can still read the rest.
+          Sessions load the first {memory?.lineCap} lines; the captain can still read the rest.
         </span>
       )}
 
@@ -236,7 +236,7 @@ export function BotMemoryNotesList({
   if (notes.length === 0) {
     return (
       <p className="rounded-md border border-dashed border-border-2 px-2.5 py-2 text-micro text-muted-foreground-2">
-        No notes yet. The bot keeps longer notes here as memory/&lt;topic&gt;.md.
+        No notes yet. The captain keeps longer notes here as memory/&lt;topic&gt;.md.
       </p>
     );
   }

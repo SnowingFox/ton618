@@ -21,6 +21,7 @@ import {
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { AppLink } from "../navigation";
+import { WorkspaceTreeList } from "../thread/file-workspace";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -48,16 +49,20 @@ import { PRStacksSection } from "./pr-stacks-section";
 export interface BotOverviewProps {
   botId: string;
   thread?: Thread;
+  /** Target-validated working directory for the workspace file tree. */
+  cwd?: string;
   stream?: ThreadStreamState;
   onOpenIssue: (issue: Issue) => void;
   onOpenSubagent: (taskId: string) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
+  onOpenWorkspaceFiles?: () => void;
   onNavigateThread?: (threadId: string) => void;
   className?: string;
 }
 
 const IN_PROGRESS_LIMIT = 8;
 
-type SectionId = "needs" | "progress" | "threads" | "prs" | "subagents";
+type SectionId = "needs" | "progress" | "threads" | "prs" | "files" | "subagents";
 
 function shortModelLabel(modelKey: string | undefined): string {
   if (!modelKey) return "";
@@ -231,9 +236,12 @@ function NeedsYouThreadRow({
 export function BotOverview({
   botId,
   thread,
+  cwd,
   stream,
   onOpenIssue,
   onOpenSubagent,
+  onOpenWorkspaceFile,
+  onOpenWorkspaceFiles,
   onNavigateThread,
   className,
 }: BotOverviewProps): React.JSX.Element {
@@ -427,10 +435,47 @@ export function BotOverview({
             isLoading={prsQuery.isLoading}
             error={prsQuery.error}
             onRetry={() => void prsQuery.refetch()}
-            emptyMessage="No pull requests from this bot's crew yet."
+            emptyMessage="No pull requests from this captain's crew yet."
           />
         )}
       </section>
+
+      {/* Workspace Files — collapsible tree right inside Overview */}
+      {thread?.targetId && (cwd || thread.worktreePath || thread.cwd) && (
+        <section data-section="files" className="flex flex-col gap-1">
+          <SectionHeader
+            label="Files"
+            open={!collapsed.has("files")}
+            onToggle={() => toggle("files")}
+            actions={
+              onOpenWorkspaceFiles ? (
+                <button
+                  type="button"
+                  onClick={onOpenWorkspaceFiles}
+                  className="cursor-pointer rounded-sm px-1 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  Open tab
+                </button>
+              ) : undefined
+            }
+          />
+          {!collapsed.has("files") && (
+            <div className="flex max-h-[320px] flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/50">
+              <WorkspaceTreeList
+                targetId={thread.targetId}
+                cwd={cwd || thread.worktreePath || thread.cwd}
+                compact
+                onSelectFile={(filePath) =>
+                  onOpenWorkspaceFile
+                    ? onOpenWorkspaceFile(filePath)
+                    : onOpenWorkspaceFiles?.()
+                }
+                onDoubleClickFile={onOpenWorkspaceFile}
+              />
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Subagents — only when the bot launched some */}
       {subagents.length > 0 && (
