@@ -699,7 +699,9 @@ func main() {
 			if loginBase == "" {
 				loginBase = serverBaseURL
 			}
-			logger.Printf("open ton618 in your browser (local owner login, keep it private): %s", auth.LocalLoginURL(loginBase, localSecret))
+			// Do not print the persistent owner secret: it would live on in terminal scrollback
+			// and log files. Point at the 0600 file instead.
+			logger.Printf("local owner login: send the secret from %s as a Bearer token, or open %s/?%s=<secret> in your browser (file is 0600; keep it private)", cfg.LocalSecretFile, strings.TrimRight(loginBase, "/"), auth.LocalLoginParam)
 		}
 		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

@@ -514,6 +514,12 @@ func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if p.APIKeyID != "" {
+		// An API key is not an interactive sign-in. Otherwise a narrow read/gateway key could
+		// mint a full-privilege CLI session for its owner.
+		writeError(w, http.StatusForbidden, "forbidden", "CLI sign-in approval requires a signed-in session, not an API key")
+		return
+	}
 	var in struct {
 		State       string `json:"state"`
 		CallbackURL string `json:"callbackUrl"`
@@ -605,6 +611,12 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 	if !ok || s.db == nil {
 		return
 	}
+	if p.APIKeyID != "" {
+		// Onboarding configures the workspace and can invite people; it needs an interactive
+		// session (session or local owner), not a scoped API key.
+		writeError(w, http.StatusForbidden, "forbidden", "onboarding requires a signed-in session, not an API key")
+		return
+	}
 	var in struct {
 		WorkspaceKind           string   `json:"workspaceKind"`           // "personal" | "team"
 		WorkspaceName           string   `json:"workspaceName"`
@@ -623,6 +635,31 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
 	uid := p.UserID
+	if uid == "" {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "sign in first")
+		return
+	}
+	currentUser, err := s.db.GetUser(ctx, uid)
+	if err != nil {
+		handleDBError(w, err, "user not found")
+		return
+	}
+	// Workspace settings and invitations are an admin/owner operation, and onboarding is a
+	// one-time setup: do not let an ordinary member (or a repeat caller) rewrite the workspace.
+	wantsWorkspaceSetup := in.WorkspaceKind == "personal" || in.WorkspaceKind == "team" ||
+		strings.TrimSpace(in.WorkspaceName) != "" ||
+		in.DefaultThreadVisibility == "workspace" || in.DefaultThreadVisibility == "private" ||
+		in.AllowPrivateThreads != nil || len(in.InviteEmails) > 0
+	if wsID != "" && wantsWorkspaceSetup {
+		if p.Kind != auth.PrincipalLocalOwner && !p.Role.AtLeast(auth.RoleAdmin) {
+			writeError(w, http.StatusForbidden, "forbidden", "workspace setup requires an admin or owner")
+			return
+		}
+		if currentUser.OnboardedAt != "" {
+			writeError(w, http.StatusConflict, "already_onboarded", "workspace onboarding is already complete")
+			return
+		}
+	}
 
 	if name := strings.TrimSpace(in.DisplayName); name != "" || in.AvatarURL != "" {
 		var namePtr, avatarPtr *string

@@ -172,6 +172,22 @@ type EmailConfig struct {
 	SMTPUser    string // TON618_SMTP_USER
 	SMTPPass    string // TON618_SMTP_PASS
 	SMTPTLS     bool   // TON618_SMTP_TLS (default true)
+	// AllowDevLog permits the dev_log mailer (which prints OTP codes and invite links to the
+	// server log) in a production/jwt deployment. TON618_EMAIL_ALLOW_DEV_LOG=1 opts in; it is
+	// meant only for a local dev server that deliberately runs the jwt profile.
+	AllowDevLog bool // TON618_EMAIL_ALLOW_DEV_LOG
+}
+
+// ProductionLike reports whether this is a production or multi-tenant (jwt) deployment, where
+// secrets must never be written to the server log.
+func (c Config) ProductionLike() bool {
+	return c.Env == "production" || c.AuthMode == "jwt"
+}
+
+// EmailDevLogAllowed reports whether the dev_log mailer may be used. It is allowed in local
+// development, or when the operator explicitly opts in with TON618_EMAIL_ALLOW_DEV_LOG=1.
+func (c Config) EmailDevLogAllowed() bool {
+	return c.Email.AllowDevLog || !c.ProductionLike()
 }
 
 // StripeConfig configures optional Stripe Checkout / Billing Portal / Webhooks.
@@ -329,6 +345,7 @@ func Load() Config {
 		SMTPUser:    strings.TrimSpace(os.Getenv("TON618_SMTP_USER")),
 		SMTPPass:    strings.TrimSpace(os.Getenv("TON618_SMTP_PASS")),
 		SMTPTLS:     envBool("TON618_SMTP_TLS", true),
+		AllowDevLog: envBool("TON618_EMAIL_ALLOW_DEV_LOG", false),
 	}
 	if cfg.Email.Provider == "" {
 		switch {

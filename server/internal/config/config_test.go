@@ -207,3 +207,28 @@ func TestLoadGitHubAppConfig(t *testing.T) {
 		t.Fatalf("key file = %+v", g)
 	}
 }
+
+// The dev_log mailer prints OTP codes and invite links to the server log. It may only run in
+// local development, or when the operator explicitly opts in for a jwt dev server.
+func TestEmailDevLogAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		want bool
+	}{
+		{"local dev", config.Config{AuthMode: "local"}, true},
+		{"jwt dev server", config.Config{AuthMode: "jwt", Env: "development"}, false},
+		{"production local", config.Config{AuthMode: "local", Env: "production"}, false},
+		{"explicit opt-in", config.Config{AuthMode: "jwt", Email: config.EmailConfig{AllowDevLog: true}}, true},
+	} {
+		if got := tc.cfg.EmailDevLogAllowed(); got != tc.want {
+			t.Fatalf("%s: EmailDevLogAllowed() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	t.Setenv("TON618_AUTH_MODE", "jwt")
+	t.Setenv("TON618_EMAIL_ALLOW_DEV_LOG", "1")
+	if !config.Load().Email.AllowDevLog {
+		t.Fatal("TON618_EMAIL_ALLOW_DEV_LOG=1 should opt in")
+	}
+}
