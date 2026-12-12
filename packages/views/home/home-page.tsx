@@ -48,6 +48,7 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  PixelStarfield,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -539,11 +540,12 @@ export function HomePage(): React.JSX.Element {
   return (
     <div
       data-slot="home-page"
-      className="flex min-h-0 flex-1 flex-col [background-image:var(--gradient-panel-air)]"
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden [background-image:var(--gradient-panel-air)]"
     >
-      <TopBar transparent bordered={false} />
+      <PixelStarfield />
+      <TopBar transparent bordered={false} className="relative z-10" />
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-2.5 sm:px-4">
+      <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-2.5 sm:px-4">
         <div className="flex w-full max-w-[712px] flex-col pb-[6dvh] sm:pb-[10dvh]">
           {/* Subtle pixel Ton618 mark */}
           <div className="mb-3.5 flex flex-col items-center gap-1.5 text-center sm:mb-5 sm:gap-2">
