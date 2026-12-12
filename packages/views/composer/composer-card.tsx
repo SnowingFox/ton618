@@ -326,14 +326,13 @@ export function ComposerCard({
   const stableFastModeChange = useStableCallback(onFastModeChange);
   const stableCompact = useStableCallback(() => onCompact?.());
 
-  // Safety net: a persisted/loaded model that the harness can't run (e.g. a
-  // DeepSeek route on Codex) is swapped for the best compatible one.
+  // Safety net: a missing, removed, or harness-incompatible model (e.g. a
+  // stale/deleted route or DeepSeek on Codex) is swapped for the best compatible one.
   const lastAutoFix = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
     if (current && isModelCompatible(current, harness)) return;
-    if (!current && modelKey) return; // unknown to the catalog: leave it alone
     const signature = `${harness}|${modelKey}|${routeId}`;
     if (lastAutoFix.current === signature) return;
     lastAutoFix.current = signature;
@@ -641,10 +640,21 @@ export function ComposerCard({
     [value, isStreaming, hasUploadAttachments, availableSkills],
   );
 
+  const hasValidModel = React.useMemo(() => {
+    // Allow sending while models are still loading if a modelKey is already configured;
+    // once the catalog loads, require a compatible model in the catalog before starting a new turn.
+    if (!models || models.length === 0) return Boolean(modelKey.trim());
+    const current = findModelEntry(models, modelKey, routeId);
+    return Boolean(current && isModelCompatible(current, harness));
+  }, [models, modelKey, routeId, harness]);
+
+  const requiresModel = submitAction.type === "submit";
   const canSend =
     submitAction.type === "btw"
       ? true
-      : submitAction.type !== "none" && !isSubmitting;
+      : submitAction.type !== "none" &&
+        !isSubmitting &&
+        (!requiresModel || hasValidModel);
 
   const triggerPrimaryAction = () => {
     switch (submitAction.type) {
@@ -668,6 +678,10 @@ export function ComposerCard({
         });
         return;
       case "submit":
+        if (!hasValidModel) {
+          toast.error("Select a model before sending.");
+          return;
+        }
         onSubmit(submitAction.text, {
           planMode: submitAction.planMode,
           skills: submitAction.skills,
@@ -1231,13 +1245,17 @@ export function ComposerCard({
                   <span>
                     {hasBtwText
                       ? "Ask side question (/btw)"
-                      : isStreaming
-                        ? "Steer without interrupting"
-                        : enterToSend
-                          ? "Send"
-                          : "Send (Cmd+Enter)"}
+                      : requiresModel && !hasValidModel
+                        ? "Select a model to send"
+                        : isStreaming
+                          ? "Steer without interrupting"
+                          : enterToSend
+                            ? "Send"
+                            : "Send (Cmd+Enter)"}
                   </span>
-                  <CornerDownLeft className="size-3" />
+                  {!(requiresModel && !hasValidModel) && (
+                    <CornerDownLeft className="size-3" />
+                  )}
                 </span>
               </TooltipContent>
             </Tooltip>
