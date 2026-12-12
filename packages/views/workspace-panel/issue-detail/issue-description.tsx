@@ -14,6 +14,7 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
   const [draft, setDraft] = React.useState("");
   const [expanded, setExpanded] = React.useState(false);
   const [overflows, setOverflows] = React.useState(false);
+  const [fullHeight, setFullHeight] = React.useState<number>(COLLAPSED_MAX_PX);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const description = issue.description?.trim() ?? "";
 
@@ -25,7 +26,11 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
   React.useLayoutEffect(() => {
     const el = bodyRef.current;
     if (!el) return;
-    const measure = () => setOverflows(el.scrollHeight > COLLAPSED_MAX_PX + 8);
+    const measure = () => {
+      const nextHeight = el.scrollHeight;
+      setFullHeight(nextHeight);
+      setOverflows(nextHeight > COLLAPSED_MAX_PX + 8);
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
@@ -94,16 +99,21 @@ export function IssueDescription({ issue }: { issue: Issue }): React.JSX.Element
     <div data-slot="issue-description" className="group/desc relative flex flex-col gap-1">
       <div
         ref={bodyRef}
-        className={cn("relative overflow-hidden text-label leading-[1.6] text-foreground/90")}
-        style={folded ? { maxHeight: COLLAPSED_MAX_PX } : undefined}
+        className="relative overflow-hidden text-label leading-[1.6] text-foreground/90 transition-[max-height] duration-200 ease-out"
+        style={
+          overflows
+            ? { maxHeight: folded ? COLLAPSED_MAX_PX : Math.max(fullHeight, COLLAPSED_MAX_PX) }
+            : undefined
+        }
       >
         <Markdown onUrlClick={(url) => void platform.openExternal(url)}>{description}</Markdown>
-        {folded && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-panel"
-          />
-        )}
+        <div
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-panel transition-opacity duration-200",
+            folded ? "opacity-100" : "opacity-0",
+          )}
+        />
       </div>
       {overflows && (
         <button

@@ -126,20 +126,24 @@ export interface IssueGroup {
 }
 
 /**
- * Bucket issues into status groups in `ISSUE_STATUS_ORDER`, keeping the input order
+ * Bucket issues into status groups in `opts.order ?? ISSUE_STATUS_ORDER`, keeping the input order
  * inside each group (stable: rows never jump because another issue changed).
  */
 export function groupIssues(
   issues: readonly Issue[],
-  opts: { includeEmpty?: boolean } = {},
+  opts: { includeEmpty?: boolean; order?: readonly IssueStatus[] } = {},
 ): IssueGroup[] {
+  const order = opts.order ?? ISSUE_STATUS_ORDER;
   const buckets = new Map<IssueStatus, Issue[]>();
-  for (const st of ISSUE_STATUS_ORDER) buckets.set(st, []);
+  for (const st of order) buckets.set(st, []);
   for (const issue of issues) {
-    buckets.get(issueGroupStatus(issue))?.push(issue);
+    const st = issueGroupStatus(issue);
+    const list = buckets.get(st);
+    if (list) list.push(issue);
+    else buckets.set(st, [issue]);
   }
   const groups: IssueGroup[] = [];
-  for (const st of ISSUE_STATUS_ORDER) {
+  for (const st of order) {
     const list = buckets.get(st) ?? [];
     if (list.length > 0 || opts.includeEmpty) groups.push({ status: st, issues: list });
   }
@@ -263,6 +267,115 @@ const AWAITING_STATUSES: ReadonlySet<ThreadStatus> = new Set([
 
 export function isThreadAwaitingOwner(status: ThreadStatus): boolean {
   return AWAITING_STATUSES.has(status);
+}
+
+/** True when a thread is currently running or awaiting user input. */
+export function isThreadActiveInOverview(status: ThreadStatus): boolean {
+  return status === "running" || isThreadAwaitingOwner(status);
+}
+
+/**
+ * Partition crew threads into active (needs-you first, then running, most recent first)
+ * and completed/ended (most recent first) so live work always leads in Overview.
+ */
+export function partitionOverviewThreads(threads: readonly Thread[]): {
+  active: Thread[];
+  completed: Thread[];
+  ordered: Thread[];
+} {
+  const active: Thread[] = [];
+  const completed: Thread[] = [];
+  for (const t of threads) {
+    if (isThreadActiveInOverview(t.status)) active.push(t);
+    else completed.push(t);
+  }
+  const byRecency = (a: Thread, b: Thread) =>
+    timeMs(b.lastActivityAt || b.updatedAt) - timeMs(a.lastActivityAt || a.updatedAt);
+  active.sort((a, b) => {
+    const rankA = isThreadAwaitingOwner(a.status) ? 0 : 1;
+    const rankB = isThreadAwaitingOwner(b.status) ? 0 : 1;
+    if (rankA !== rankB) return rankA - rankB;
+    return byRecency(a, b);
+  });
+  completed.sort(byRecency);
+  return { active, completed, ordered: [...active, ...completed] };
+}
+
+/**
+ * Partition subagent entries so active/running subagents lead (newest first)
+ * and completed/stopped subagents follow (most recently updated first).
+ */
+export function partitionOverviewSubagents<T>(
+  items: readonly T[],
+  getMeta: (item: T) => { active: boolean; timestampMs: number },
+): {
+  active: T[];
+  completed: T[];
+  ordered: T[];
+} {
+  const activeWrapped: Array<{ item: T; ts: number; idx: number }> = [];
+  const completedWrapped: Array<{ item: T; ts: number; idx: number }> = [];
+  items.forEach((item, idx) => {
+    const meta = getMeta(item);
+    const bucket = meta.active ? activeWrapped : completedWrapped;
+    bucket.push({ item, ts: meta.timestampMs, idx });
+  });
+  const cmp = (
+    a: { ts: number; idx: number },
+    b: { ts: number; idx: number },
+  ) => (b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx);
+  activeWrapped.sort(cmp);
+  completedWrapped.sort(cmp);
+  const active = activeWrapped.map((w) => w.item);
+  const completed = completedWrapped.map((w) => w.item);
+  return { active, completed, ordered: [...active, ...completed] };
+}
+
+/** Infer a monochrome ProviderLogo id from a thread's modelKey (e.g. `team-relay/deepseek-v4.1-flash`). */
+export function guessModelBrandLogo(modelKey: string | undefined): string {
+  if (!modelKey) return "custom";
+  const m = modelKey.toLowerCase();
+  const tail = m.split("/").pop() ?? m;
+  if (
+    tail.includes("claude") ||
+    tail.includes("opus") ||
+    tail.includes("sonnet") ||
+    tail.includes("haiku") ||
+    m.includes("anthropic")
+  ) {
+    return "anthropic";
+  }
+  if (
+    tail.includes("gpt") ||
+    tail.includes("codex") ||
+    /(?:^|[-_/])o[1-9](?:$|[-_.])/.test(tail) ||
+    m.includes("openai")
+  ) {
+    return "openai";
+  }
+  if (tail.includes("deepseek") || m.includes("deepseek")) return "deepseek";
+  if (tail.includes("gemini") || m.includes("google")) return "google";
+  if (tail.includes("glm") || m.includes("zai") || m.includes("zhipu")) return "zai";
+  if (tail.includes("qwen") || m.includes("qwen")) return "qwen";
+  if (tail.includes("kimi") || m.includes("moonshot")) return "kimi";
+  if (tail.includes("grok") || m.includes("xai") || m.includes("x-ai")) return "xai";
+  if (tail.includes("minimax")) return "minimax";
+  if (tail.includes("mistral")) return "mistral";
+  if (tail.includes("composer") || tail.includes("muse") || m.startsWith("cursor/")) {
+    return "cursor";
+  }
+  return "custom";
+}
+
+/** Clean short model slug for compact thread rows (`claude-sonnet-5-5` → `sonnet-5-5`). */
+export function shortModelLabel(
+  modelKey: string | undefined,
+  maxLength = 26,
+): string {
+  if (!modelKey) return "";
+  const tail = modelKey.split("/").pop() ?? modelKey;
+  const clean = tail.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+  return clean.length > maxLength ? `${clean.slice(0, maxLength - 1)}…` : clean;
 }
 
 export interface BotOverviewSections {

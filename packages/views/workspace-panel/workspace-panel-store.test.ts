@@ -4,22 +4,27 @@ import {
   DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
   WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
   closeIssueTabState,
+  closeSideTabState,
   closeWorkspacePanelTabState,
   defaultWorkspacePanelState,
   getThreadWorkspacePanelState,
   getWorkspacePanelStore,
   isIssueTabId,
+  isSideTabId,
   issueTabId,
   openBotFilePanelState,
   openIssuePanelState,
   openIssueTabState,
+  openSideTabState,
   openSubagentPanelState,
   openWorkspacePanelTabState,
   parseIssueTabId,
+  parseSideTabId,
   partializeWorkspacePanelState,
   replaceIssueTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
+  sideTabId,
   subscribeWorkspacePanelStore,
   type WorkspacePanelThreadState,
 } from "./workspace-panel-store";
@@ -374,5 +379,45 @@ describe("workspace-panel-store persistence", () => {
     expect(sanitizePersistedWorkspacePanel(null)).toEqual({});
     expect(sanitizePersistedWorkspacePanel({ byThread: [] })).toEqual({});
     expect(sanitizePersistedWorkspacePanel("junk")).toEqual({});
+  });
+
+  test("side chat tab helpers open, close, and survive persistence sanitization", () => {
+    expect(sideTabId(" side_1 ")).toBe("side:side_1");
+    expect(isSideTabId("side:side_1")).toBe(true);
+    expect(isSideTabId("side:")).toBe(false);
+    expect(isSideTabId("overview")).toBe(false);
+    expect(parseSideTabId("side:side_1")).toBe("side_1");
+    expect(parseSideTabId("issue:TON-1")).toBeNull();
+
+    let state = openSideTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, "side_1");
+    expect(state.openTabs).toEqual(["overview", "issues", "side:side_1"]);
+    expect(state.activeTab).toBe("side:side_1");
+    expect(openSideTabState(state, "side_1")).toBe(state);
+    expect(openSideTabState(state, "  ")).toBe(state);
+
+    state = openSideTabState(state, "side_2");
+    expect(state.openTabs).toEqual(["overview", "issues", "side:side_1", "side:side_2"]);
+    state = closeSideTabState(state, "side_2");
+    expect(state.openTabs).toEqual(["overview", "issues", "side:side_1"]);
+    expect(state.activeTab).toBe("side:side_1");
+
+    const sanitized = sanitizePersistedWorkspacePanel({
+      byThread: {
+        bot1: {
+          activeTab: "side:side_1",
+          openTabs: ["overview", "side:side_1", "side:"],
+        },
+      },
+    });
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "side:side_1"]);
+    expect(sanitized.bot1?.activeTab).toBe("side:side_1");
+
+    const store = getWorkspacePanelStore();
+    store.resetAll();
+    store.openSideTab("th-9", "side_abc");
+    expect(getWorkspacePanelStore().byThread["th-9"]?.activeTab).toBe("side:side_abc");
+    store.closeSideTab("th-9", "side_abc");
+    expect(getWorkspacePanelStore().byThread["th-9"]?.activeTab).toBe("overview");
+    store.resetAll();
   });
 });
