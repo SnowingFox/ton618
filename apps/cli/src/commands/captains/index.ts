@@ -5,6 +5,7 @@ import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
+import { optString } from '../../cli/args';
 import { SilentError } from '../../errors';
 import {
   resolveCaptainRef,
@@ -169,7 +170,7 @@ export const runCaptainsCommand = async (
 
     case 'create':
     case 'new': {
-      const name = options.name?.trim() || rest[0]?.trim();
+      const name = optString(options.name) || optString(rest[0]);
       if (!name) {
         throw new SilentError(
           'Usage: ton bots create --name <name> [--description <text>] [--soul-file <path>] [--message <text>]'
@@ -188,20 +189,20 @@ export const runCaptainsCommand = async (
 
       const created = await client.createBot({
         name,
-        description: options.description?.trim() || undefined,
+        description: optString(options.description),
         soul,
         projectId,
         targetId,
-        cwd: options.cwd?.trim() || undefined,
-        branch: options.branch?.trim() || undefined,
+        cwd: optString(options.cwd),
+        branch: optString(options.branch),
         harness: options.harness,
-        modelKey: options.model?.trim() || undefined,
-        routeId: options.route?.trim() || undefined,
+        modelKey: optString(options.model),
+        routeId: optString(options.route),
         effort: options.effort,
         fastMode: options.fast,
         permissionMode: options.permission,
         pinned: options.pin,
-        initialMessage: options.message?.trim() || undefined,
+        initialMessage: optString(options.message),
       });
 
       if (isJsonMode(options)) {

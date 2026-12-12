@@ -5,6 +5,7 @@ import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
+import { optString } from '../cli/args';
 import { SilentError } from '../errors';
 import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
 import {
@@ -93,7 +94,7 @@ const readReplyText = (
   options: ConnectorsCommandOptions,
   runtime: TonCommandRuntime
 ): string => {
-  const file = options.file?.trim();
+  const file = optString(options.file);
   if (file) {
     const path = isAbsolute(file) ? file : resolve(runtime.cwd, file);
     try {
@@ -122,8 +123,8 @@ export const runConnectorsCommand = async (
       const [connectors, conversations] = await Promise.all([
         client.listConnectors(),
         client.listExternalConversations({
-          botId: options.bot?.trim() || undefined,
-          connectorId: options.connector?.trim() || undefined,
+          botId: optString(options.bot),
+          connectorId: optString(options.connector),
           limit: typeof options.limit === 'number' && options.limit > 0 ? options.limit : 20,
         }),
       ]);
