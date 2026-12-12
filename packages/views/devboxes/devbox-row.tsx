@@ -170,7 +170,7 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
             : "Not checked"}
         </span>
 
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center gap-1">
           <Button
             type="button"
             variant="ghost"

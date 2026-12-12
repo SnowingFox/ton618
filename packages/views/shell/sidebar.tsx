@@ -394,7 +394,7 @@ function SidebarBranchSection({
 
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
-      <div className="group/branch-header relative flex h-6 min-w-0 items-center rounded-md pr-1 pl-2.5 transition-colors hover:bg-row-hover">
+      <div className="group/branch-header relative flex h-6 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 transition-colors hover:bg-row-hover">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -413,7 +413,7 @@ function SidebarBranchSection({
           />
           <span
             className={cn(
-              "min-w-0 flex-1 truncate font-mono text-[11.5px]",
+              "min-w-0 flex-1 truncate font-mono text-micro",
               hasActive && collapsed
                 ? "font-medium text-foreground/85"
                 : "text-muted-foreground-2 group-hover/branch-header:text-foreground/85",
@@ -421,12 +421,22 @@ function SidebarBranchSection({
           >
             {name}
           </span>
-          <span className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
-            {collapsed && (
-              <span className="text-micro text-muted-foreground-3 tabular-nums">
-                {branch.threads.length}
-              </span>
-            )}
+        </button>
+
+        <div className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
+          {branchPr && (
+            <PullRequestBadge
+              pr={branchPr}
+              compact
+              className="text-[10.5px]"
+            />
+          )}
+          {collapsed && (
+            <span className="text-micro text-muted-foreground-3 tabular-nums">
+              {branch.threads.length}
+            </span>
+          )}
+          <span className="pointer-events-none inline-flex size-4 items-center justify-center">
             <ChevronRight
               aria-hidden="true"
               className={cn(
@@ -435,15 +445,7 @@ function SidebarBranchSection({
               )}
             />
           </span>
-        </button>
-
-        {branchPr && (
-          <PullRequestBadge
-            pr={branchPr}
-            compact
-            className="text-[10.5px] group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden"
-          />
-        )}
+        </div>
 
         {/* Hover actions in flex flow so they never overlap long branch names */}
         <div className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 group-has-[:focus-visible]/branch-header:w-auto group-has-[:focus-visible]/branch-header:overflow-visible group-has-[:focus-visible]/branch-header:opacity-100 group-hover/branch-header:w-auto group-hover/branch-header:overflow-visible group-hover/branch-header:opacity-100">
@@ -487,7 +489,7 @@ function SidebarBranchSection({
       {!collapsed && (
         <div
           id={panelId}
-          className="ml-[15px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5"
+          className="ml-[13px] flex flex-col gap-0.5 border-l border-border-1/75 pl-1.5"
         >
           {branch.threads.map((thread) => (
             <SidebarThreadRow
@@ -596,7 +598,7 @@ function SidebarProjectGroupSection({
       aria-expanded={!collapsed}
       aria-controls={panelId}
       title={group.project ? undefined : group.label}
-      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[12px] font-medium text-muted-foreground-1 transition-colors outline-none group-hover/project-header:text-foreground focus-visible:text-foreground"
+      className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-caption font-medium text-muted-foreground-1 transition-colors outline-none group-hover/project-header:text-foreground focus-visible:text-foreground"
     >
       {group.isNoProject ? (
         <MessageSquare className="size-3.5 shrink-0 text-muted-foreground-2 transition-colors group-hover/project-header:text-foreground/80" />
@@ -861,14 +863,14 @@ function SidebarAccountFooter({
   };
 
   return (
-    <div className="flex items-center gap-1 border-t border-border-1 p-2">
+    <div className="flex items-center gap-1 border-t-[0.5px] border-border-1 p-2">
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <button
               type="button"
               aria-label="Account menu"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-secondary aria-expanded:bg-secondary"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-row-hover aria-expanded:bg-row-active"
             />
           }
         >
@@ -1031,8 +1033,8 @@ function SidebarAccountFooter({
               className={cn(
                 "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
                 nav.pathname.startsWith("/settings")
-                  ? "bg-secondary-hover text-foreground"
-                  : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
+                  ? "bg-row-active text-foreground"
+                  : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
               )}
             />
           }
@@ -1296,7 +1298,7 @@ export function MainSidebar({
                 />
               }
             >
-              <PanelLeftClose className="size-4" />
+              <PanelLeftClose className="size-3.5" />
             </TooltipTrigger>
             <TooltipContent side="bottom">Toggle sidebar (⌘B)</TooltipContent>
           </Tooltip>
@@ -1304,11 +1306,11 @@ export function MainSidebar({
       </div>
 
       {/* Primary CTA */}
-      <div className="px-2.5 pb-2">
+      <div className="px-2 pb-2">
         <AppLink
           to="/new"
           onClick={onCloseMobile}
-          className="flex h-[var(--h-control-sm)] w-full items-center gap-2 rounded-md border border-border-2 bg-button px-2.5 text-caption font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
+          className="flex h-[var(--h-control-sm)] w-full items-center gap-2 rounded-md border-[0.5px] border-border-2 bg-button px-2 text-caption font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
         >
           <Plus className="size-3.5 text-muted-foreground-1" />
           <span>New thread</span>
@@ -1317,7 +1319,7 @@ export function MainSidebar({
       </div>
 
       {/* Navigation Links */}
-      <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2 pb-2">
+      <nav aria-label="Primary" className="flex flex-col gap-0.5 px-2 pb-2.5">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.match(nav.pathname);
@@ -1345,7 +1347,7 @@ export function MainSidebar({
                 <span
                   title={badge.strong ? "Need you" : "Working"}
                   className={cn(
-                    "ml-auto min-w-4 rounded-full px-1 text-center text-[10px] leading-4 font-medium tabular-nums",
+                    "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
                     badge.strong
                       ? "bg-foreground text-background"
                       : "bg-secondary text-muted-foreground-1",
@@ -1360,7 +1362,7 @@ export function MainSidebar({
       </nav>
 
       {/* Scrollable Captains + Threads */}
-      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-1.5 pb-2">
+      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t-[0.5px] border-border-1 px-2 pt-2.5 pb-2">
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>

@@ -25,6 +25,8 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
+  SegmentedControl,
+  SegmentedControlItem,
   Skeleton,
   cn,
   copyText,
@@ -49,36 +51,24 @@ function AccessToggle({
   size?: "sm" | "md";
 }): React.JSX.Element {
   return (
-    <div
-      role="radiogroup"
-      aria-label="Access"
-      className="inline-flex shrink-0 rounded-md bg-secondary p-0.5"
-    >
+    <SegmentedControl aria-label="Access">
       {(
         [
           { id: "personal", label: "Personal" },
           { id: "shared", label: "Shared" },
         ] as const
       ).map((opt) => (
-        <button
+        <SegmentedControlItem
           key={opt.id}
-          type="button"
-          role="radio"
-          aria-checked={value === opt.id}
+          size={size === "sm" ? "sm" : "default"}
+          active={value === opt.id}
           disabled={disabled}
           onClick={() => value !== opt.id && onChange(opt.id)}
-          className={cn(
-            "cursor-pointer rounded-[calc(var(--radius-button)-2px)] font-medium transition-colors disabled:cursor-not-allowed",
-            size === "sm" ? "h-6 px-2 text-micro" : "h-7 px-3 text-caption",
-            value === opt.id
-              ? "bg-card text-foreground shadow-plate"
-              : "text-muted-foreground-1 hover:text-foreground",
-          )}
         >
           {opt.label}
-        </button>
+        </SegmentedControlItem>
       ))}
-    </div>
+    </SegmentedControl>
   );
 }
 
