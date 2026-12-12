@@ -210,6 +210,7 @@ type Coordinator struct {
 	checkouts          projectCheckouts // per foreign target: where a project's repo is checked out
 	botFiles           botFileTracker
 	crewWaker          *crewWakeCoalescer
+	crewWakeForward    func(botID, message string)
 	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate        machines.Gate
 	turnTokens         TurnTokenIssuer
@@ -858,6 +859,13 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}
+	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
+		errText := ""
+		if launchErr != nil {
+			errText = launchErr.Error()
+		}
+		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
+	}
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)
 	c.cfgMu.RLock()
@@ -865,13 +873,6 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	c.cfgMu.RUnlock()
 	if onFin != nil {
 		onFin(l.thread.ID)
-	}
-	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
-		errText := ""
-		if launchErr != nil {
-			errText = launchErr.Error()
-		}
-		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
 	}
 }
 
@@ -1513,19 +1514,21 @@ func (c *Coordinator) finishTurn(
 			delete(c.active, thread.ID)
 		}
 		c.mu.Unlock()
-		close(m.done)
-		c.cfgMu.RLock()
-		onFin := c.onTurnFinished
-		c.cfgMu.RUnlock()
-		if onFin != nil {
-			onFin(thread.ID)
-		}
+		// Enqueue any crew-to-bot wake BEFORE closing m.done so WaitAllIdle (used by hot-reload
+		// drain) can never wake up and exit before FlushPendingCrewWakes sees this wake event.
 		if wakeStatus != "" && !m.shutdown.Load() && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
 			latestThread := thread
 			if fresh, err := c.store.GetThread(context.Background(), thread.ID); err == nil {
 				latestThread = fresh
 			}
 			c.maybeNotifyCaptainCrewEvent(context.Background(), latestThread, wakeStatus, wakeSummary)
+		}
+		close(m.done)
+		c.cfgMu.RLock()
+		onFin := c.onTurnFinished
+		c.cfgMu.RUnlock()
+		if onFin != nil {
+			onFin(thread.ID)
 		}
 	}()
 

@@ -140,6 +140,7 @@ func main() {
 
 	var apiServer *api.Server
 	var gitWatcher *gitwatch.Watcher
+	var coordinatorRef atomic.Pointer[turn.Coordinator]
 
 	peerHub := hotreload.NewPeerHub(hotreload.PeerHubConfig{
 		Dir:         reloadDir,
@@ -150,6 +151,17 @@ func main() {
 			}
 			if gitWatcher != nil {
 				gitWatcher.CheckThread(threadID)
+			}
+		},
+		OnCrewWake: func(botID, message string) {
+			// A draining older server finished a crew turn and handed off its [crew update] wake;
+			// run the Captain turn on this active generation (wait briefly if coordinator is still wiring).
+			for i := 0; i < 40; i++ {
+				if c := coordinatorRef.Load(); c != nil {
+					c.DeliverForwardedCrewWake(botID, message)
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
 			}
 		},
 		OnPeerDropped: func(orphanedThreadIDs []string) {
@@ -349,7 +361,6 @@ func main() {
 		},
 	})
 
-	var coordinatorRef *turn.Coordinator
 	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
 	modelGateway := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		UpstreamURL: officialUpstreamURL,
@@ -361,8 +372,8 @@ func main() {
 		Relay:       gatewayRelay,
 		LocalMode:   cfg.AuthMode != "jwt",
 		OnTurnAdmissionDenied: func(threadID, turnID, code, message string) {
-			if coordinatorRef != nil {
-				coordinatorRef.RecordGatewayError(threadID, turnID, code, message)
+			if c := coordinatorRef.Load(); c != nil {
+				c.RecordGatewayError(threadID, turnID, code, message)
 			}
 		},
 		RouteResolverForUser: func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (gateway.RouteTarget, error) {
@@ -488,7 +499,7 @@ func main() {
 	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
-	coordinatorRef = coordinator
+	coordinatorRef.Store(coordinator)
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
@@ -536,9 +547,14 @@ func main() {
 		}
 		activeDrain.Store(drainSrv)
 		relayBroadcaster.SetDrain(drainSrv)
+		// Hand off crew-to-bot wakes to the new active server generation so a draining crew
+		// turn never loses its wake during the 2s debounce window or tries to start a new turn
+		// inside this dying process.
+		coordinator.SetCrewWakeForwarder(drainSrv.PublishCrewWake)
 
 		newPID, err := hotreload.SpawnAndHandoffWithMachine(execPath, os.Args[1:], ln, machineLn, cfg.MachineAddr, nil, 25*time.Second)
 		if err != nil {
+			coordinator.SetCrewWakeForwarder(nil)
 			relayBroadcaster.SetDrain(nil)
 			activeDrain.Store(nil)
 			drainSrv.Close()
@@ -794,6 +810,12 @@ func main() {
 				cancelDrainWait()
 			}
 
+			// Flush any debounced crew-to-bot wakes to the active generation BEFORE closing
+			// the drain server socket, and pause briefly so the framed NDJSON writes flush.
+			coordinator.FlushPendingCrewWakes()
+			time.Sleep(150 * time.Millisecond)
+
+			coordinator.SetCrewWakeForwarder(nil)
 			relayBroadcaster.SetDrain(nil)
 			activeDrain.Store(nil)
 			drainSrv.Close()

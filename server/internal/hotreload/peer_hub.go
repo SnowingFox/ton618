@@ -39,6 +39,7 @@ type PeerHub struct {
 	selfPID       int
 	broadcaster   turn.Broadcaster
 	onTurnDone    func(threadID string)
+	onCrewWake    func(botID, message string)
 	onPeerDropped func(orphanedThreadIDs []string)
 
 	mu      sync.RWMutex
@@ -52,6 +53,7 @@ type PeerHubConfig struct {
 	Dir           string
 	Broadcaster   turn.Broadcaster
 	OnTurnDone    func(threadID string)
+	OnCrewWake    func(botID, message string)
 	OnPeerDropped func(orphanedThreadIDs []string)
 }
 
@@ -62,6 +64,7 @@ func NewPeerHub(cfg PeerHubConfig) *PeerHub {
 		selfPID:       os.Getpid(),
 		broadcaster:   cfg.Broadcaster,
 		onTurnDone:    cfg.OnTurnDone,
+		onCrewWake:    cfg.OnCrewWake,
 		onPeerDropped: cfg.OnPeerDropped,
 		peers:         make(map[string]*peerConn),
 		threads:       make(map[string]*peerConn),
@@ -227,6 +230,11 @@ func (h *PeerHub) handleFrame(pc *peerConn, frame peerStreamFrame) {
 	case "workspace_event":
 		if frame.WorkspaceEvent != nil && h.broadcaster != nil {
 			h.broadcaster.BroadcastWorkspaceEvent(*frame.WorkspaceEvent)
+		}
+
+	case "crew_wake":
+		if frame.BotID != "" && frame.Message != "" && h.onCrewWake != nil {
+			go h.onCrewWake(frame.BotID, frame.Message)
 		}
 	}
 }
