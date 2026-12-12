@@ -73,3 +73,25 @@ ton issues import-github --project ton618 --state all --numbers 14,15,22
 ```
 
 Imported issues keep a link back to their original GitHub issue number and URL and can be assigned to bots and crew threads like any native issue.
+
+## Review workflow (stacked PRs)
+
+When a change spans multiple logical steps, split it into a stack of small, focused pull requests—**one layer per PR**—each branched from the previous layer and linked to its corresponding issue:
+
+```bash
+# Layer 1 targets the integration branch
+ton prs create --base main --title "Part 1: core schema" --issue TON-10 --ready
+
+# Layer 2 stacks on Layer 1's PR number (or branch name)
+ton prs create --stack-on 42 --title "Part 2: API handlers" --issue TON-11 --ready
+
+# Inspect the stack bottom-up (1/N .. N/N)
+ton prs stack
+```
+
+Follow a **bottom-up review and merge** order:
+
+1. Review and merge Layer 1 (`1/N`) first so reviewers only inspect each layer's incremental diff.
+2. **Base re-targeting:** once the bottom PR merges, GitHub automatically re-targets Layer 2's base branch onto the parent base (or re-target it manually if needed).
+3. Run `ton prs restack --dry-run` to preview the rebase plan and `ton prs restack --push` to rebase remaining child branches bottom-up and force-push with lease.
+4. Repeat upward until the top of the stack merges and every linked issue transitions from `in_review` to `done`.
