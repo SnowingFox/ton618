@@ -179,3 +179,18 @@ func TestShouldAutoWakeBotAndLastLineSummary(t *testing.T) {
 		t.Fatalf("truncated lastLineSummary = %q, want %q", truncated, "abcde...")
 	}
 }
+
+func TestFormatCrewWakeMessageIncludesAssignedIssue(t *testing.T) {
+	got := formatCrewWakeMessage([]crewWakeEvent{
+		{ThreadID: "crew-40", Code: "TH-40", Title: "Fix auth", Status: "idle", IssueCode: "TON-12", IssueStatus: "in_review", Summary: "opened PR https://github.com/acme/app/pull/7"},
+		{ThreadID: "crew-41", Code: "TH-41", Title: "Docs", Status: "completed", Branch: "docs/x"},
+	})
+	for _, want := range []string{
+		`- TH-40 "Fix auth" [idle] TON-12 in_review — opened PR https://github.com/acme/app/pull/7`,
+		`- TH-41 "Docs" [completed] (branch: docs/x)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

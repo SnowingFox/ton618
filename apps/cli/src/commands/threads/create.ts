@@ -13,6 +13,15 @@ import {
 import { formatStatus, shortId } from '../../ui/format';
 import type { ThreadsCreateOptions } from './types';
 
+/**
+ * An id/name flag value, or undefined when absent or empty. cac turns an empty value
+ * (`--project ""`, e.g. an unset `$TON618_PROJECT_ID`) into the number 0, which no
+ * project, target, machine or issue is: treat it as absent so the server applies its
+ * defaults (for `--crew`, the issue's project, else the bot's) instead of looking up "0".
+ */
+const optRef = (value: unknown): string | undefined =>
+  value === 0 ? undefined : optString(value);
+
 export const runThreadsCreateCommand = async (
   positionalMessage: string | undefined,
   options: ThreadsCreateOptions,
@@ -38,22 +47,22 @@ export const runThreadsCreateCommand = async (
     captainId = active;
   }
 
-  const projectRaw = optString(options.project);
+  const projectRaw = optRef(options.project);
   const projectId = projectRaw
     ? await resolveProjectId(client, projectRaw)
     : undefined;
 
-  const targetRaw = optString(options.target);
+  const targetRaw = optRef(options.target);
   const targetId = targetRaw
     ? await resolveTargetId(client, targetRaw)
     : undefined;
 
-  const machineRaw = optString(options.machine);
+  const machineRaw = optRef(options.machine);
   const machineId = machineRaw
     ? await resolveMachineId(client, machineRaw)
     : undefined;
 
-  const issueRaw = optString(options.issue);
+  const issueRaw = optRef(options.issue);
   const issueId = issueRaw
     ? await resolveIssueUuid(client, issueRaw)
     : undefined;
