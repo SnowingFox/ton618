@@ -752,3 +752,170 @@ func TestIssueEventsPostgresIntegration(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateIssueFieldsPatchesOnlySetFields: two patches built from the same stale read (one
+// changes the status, the other the title) both survive, and the event log records only the
+// fields each patch really changed (no fake revert of the other patch's field).
+func TestUpdateIssueFieldsPatchesOnlySetFields(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:6]
+	userCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorUser, ID: db.DefaultUserID, Name: "Owner"})
+	botCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorBot, ID: "bot-" + suffix, Name: "Bot"})
+
+	iss, err := store.CreateIssue(userCtx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, Title: "Patch me " + suffix, Labels: []string{"a"}})
+	if err != nil {
+		t.Fatalf("CreateIssue: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, iss.ID) })
+	stale, err := store.GetIssue(ctx, db.DefaultWorkspaceID, iss.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status := protocol.IssueStatusInReview
+	if _, err := store.UpdateIssueFields(botCtx, db.DefaultWorkspaceID, stale.Code, db.IssuePatch{Status: &status}); err != nil {
+		t.Fatalf("patch status: %v", err)
+	}
+	title := "Patched title " + suffix
+	got, err := store.UpdateIssueFields(userCtx, db.DefaultWorkspaceID, stale.ID, db.IssuePatch{Title: &title})
+	if err != nil {
+		t.Fatalf("patch title: %v", err)
+	}
+	if got.Status != protocol.IssueStatusInReview || got.Title != title || len(got.Labels) != 1 || got.Labels[0] != "a" {
+		t.Fatalf("both patches should survive and untouched fields stay: %+v", got)
+	}
+
+	evs, err := store.ListIssueEvents(ctx, iss.ID, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := evs[1:] // [0] is created
+	if k := kindsOf(after); len(k) != 2 || k[0] != protocol.IssueEventStatusChanged || k[1] != protocol.IssueEventTitleChanged {
+		t.Fatalf("events after create = %v, want [status_changed title_changed]", k)
+	}
+	if after[0].From != "todo" || after[0].To != "in_review" || after[0].ActorKind != protocol.IssueActorBot {
+		t.Fatalf("status event = %+v", after[0])
+	}
+	if after[1].To != title || after[1].ActorKind != protocol.IssueActorUser {
+		t.Fatalf("title event = %+v", after[1])
+	}
+
+	// An empty patch writes nothing; an unknown issue is not found; validation still applies.
+	if _, err := store.UpdateIssueFields(userCtx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{}); err != nil {
+		t.Fatalf("empty patch: %v", err)
+	}
+	if evs2, _ := store.ListIssueEvents(ctx, iss.ID, "", 0); len(evs2) != len(evs) {
+		t.Fatalf("empty patch wrote %d events", len(evs2)-len(evs))
+	}
+	if _, err := store.UpdateIssueFields(userCtx, db.DefaultWorkspaceID, "NOPE-999999", db.IssuePatch{Title: &title}); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("unknown issue: err=%v, want ErrNotFound", err)
+	}
+	empty := "  "
+	if _, err := store.UpdateIssueFields(userCtx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{Title: &empty}); err == nil {
+		t.Fatal("blank title should fail")
+	}
+	selfParent := iss.ID
+	if _, err := store.UpdateIssueFields(userCtx, db.DefaultWorkspaceID, iss.ID, db.IssuePatch{ParentIssueID: &selfParent}); err == nil {
+		t.Fatal("self parent should fail")
+	}
+
+	// UpdateIssueWith sees the locked row: "set captain only when empty" keeps an existing one.
+	mkBot := func(name string) string {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+			Title: name + " " + suffix, Harness: protocol.HarnessClaudeCode, IsCaptain: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th.ID
+	}
+	firstBot, otherBot := mkBot("First bot"), mkBot("Other bot")
+	captain := firstBot
+	setIfEmpty := func(cur protocol.Issue) db.IssuePatch {
+		if cur.CaptainID != "" {
+			return db.IssuePatch{}
+		}
+		return db.IssuePatch{CaptainID: &captain}
+	}
+	if got, err = store.UpdateIssueWith(userCtx, db.DefaultWorkspaceID, iss.ID, setIfEmpty); err != nil || got.CaptainID != captain {
+		t.Fatalf("captain set when empty: %+v err=%v", got, err)
+	}
+	captain = otherBot
+	if got, err = store.UpdateIssueWith(userCtx, db.DefaultWorkspaceID, iss.ID, setIfEmpty); err != nil || got.CaptainID != firstBot {
+		t.Fatalf("existing captain must be kept: %+v err=%v", got, err)
+	}
+}
+
+// TestNeedsYouClearedByOwnerComment: an owner comment on a needs_you issue sends it back to
+// in_progress (assigned) or todo (unassigned) with a status_changed event by the commenter;
+// agent comments and comments on other statuses change nothing.
+func TestNeedsYouClearedByOwnerComment(t *testing.T) {
+	store := openIssuesTestStore(t)
+	ctx := context.Background()
+	suffix := uuid.NewString()[:6]
+
+	crew, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Title: "NY crew " + suffix, Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crew.ID) })
+
+	mk := func(title string, status protocol.IssueStatus, assigned string) protocol.Issue {
+		t.Helper()
+		iss, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, Title: title + " " + suffix, Status: status, AssignedThreadID: assigned})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, iss.ID) })
+		return iss
+	}
+	comment := func(issueID, kind, authorID string) {
+		t.Helper()
+		if _, err := store.AddIssueComment(ctx, protocol.IssueComment{IssueID: issueID, AuthorKind: kind, AuthorID: authorID, AuthorName: "Someone", Body: "answer"}); err != nil {
+			t.Fatalf("AddIssueComment: %v", err)
+		}
+	}
+
+	cases := []struct {
+		name       string
+		status     protocol.IssueStatus
+		assigned   string
+		authorKind string
+		want       protocol.IssueStatus
+	}{
+		{"owner answers assigned needs_you", protocol.IssueStatusNeedsYou, crew.ID, "user", protocol.IssueStatusInProgress},
+		{"owner answers unassigned needs_you", protocol.IssueStatusNeedsYou, "", "user", protocol.IssueStatusTodo},
+		{"bot comment keeps needs_you", protocol.IssueStatusNeedsYou, crew.ID, "bot", protocol.IssueStatusNeedsYou},
+		{"crew comment keeps needs_you", protocol.IssueStatusNeedsYou, crew.ID, "thread", protocol.IssueStatusNeedsYou},
+		{"owner comment on in_review", protocol.IssueStatusInReview, crew.ID, "user", protocol.IssueStatusInReview},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			iss := mk(tc.name, tc.status, tc.assigned)
+			comment(iss.ID, tc.authorKind, db.DefaultUserID)
+			got, err := store.GetIssue(ctx, db.DefaultWorkspaceID, iss.ID)
+			if err != nil || got.Status != tc.want {
+				t.Fatalf("status = %q, want %q (err=%v)", got.Status, tc.want, err)
+			}
+			evs, _ := store.ListIssueEvents(ctx, iss.ID, "", 0)
+			changes := eventsOfKind(evs, protocol.IssueEventStatusChanged)
+			if tc.want == tc.status {
+				if len(changes) != 0 {
+					t.Fatalf("unexpected status events: %+v", changes)
+				}
+				return
+			}
+			if len(changes) != 1 || changes[0].From != "needs_you" || changes[0].To != string(tc.want) ||
+				changes[0].ActorKind != protocol.IssueActorUser || changes[0].ActorID != db.DefaultUserID {
+				t.Fatalf("status events = %+v", changes)
+			}
+			// Event order: commented, then status_changed.
+			if k := kindsOf(evs); k[len(k)-2] != protocol.IssueEventCommented || k[len(k)-1] != protocol.IssueEventStatusChanged {
+				t.Fatalf("event order = %v", k)
+			}
+		})
+	}
+}

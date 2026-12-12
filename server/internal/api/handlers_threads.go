@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -125,26 +127,31 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			owningBot = &b
 		}
 	}
-	if owningBot != nil && owningBot.BotConfig != nil {
-		cfg := owningBot.BotConfig
-		if targetID == "" && machineID == "" {
-			if cm := strings.TrimSpace(cfg.CrewMachineID); cm != "" {
-				machineID = cm
-			} else if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" {
-				targetID = ct
-			}
+	if owningBot != nil {
+		// Crew defaults: explicit request > the bot's crew config > the bot thread itself
+		// (empty crew config means "same as bot") > project defaults (applied further down).
+		// An owner's explicit runOn=cloud asks for a new machine; turn tokens cannot use one.
+		d := crewDefaultsFor(*owningBot)
+		explicitCloud := strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && auth.FromContext(ctx).Kind != auth.PrincipalTurn
+		if targetID == "" && machineID == "" && !explicitCloud {
+			machineID, targetID = d.machineID, d.targetID
 		}
 		if harnessID == "" {
-			harnessID = cfg.CrewHarness
+			harnessID = d.harness
 		}
-		if modelKey == "" {
-			modelKey = strings.TrimSpace(cfg.CrewModelKey)
-		}
-		if routeID == "" {
-			routeID = strings.TrimSpace(cfg.CrewRouteID)
+		// A model travels with its route, and only to the harness it was picked for.
+		if d.modelHarness == "" || harnessID == d.modelHarness {
+			if modelKey == "" {
+				modelKey = d.modelKey
+				if routeID == "" {
+					routeID = d.routeID
+				}
+			} else if routeID == "" && modelKey == d.modelKey {
+				routeID = d.routeID
+			}
 		}
 		if in.Effort == "" {
-			in.Effort = cfg.CrewEffort
+			in.Effort = d.effort
 		}
 	}
 
@@ -218,6 +225,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			branch = deriveIssueBranchName(prefix, iss.Code, iss.Title)
 		}
 	}
+	// A bot's crew work in the bot's project unless the request (or its issue) names one.
+	if strings.TrimSpace(in.ProjectID) == "" && owningBot != nil {
+		in.ProjectID = owningBot.ProjectID
+	}
 
 	if strings.TrimSpace(in.ProjectID) != "" {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID {
@@ -257,6 +268,13 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
+	}
+	if owningBot != nil {
+		unlock, ok := s.crewLimitAllows(w, r, *owningBot)
+		if !ok {
+			return
+		}
+		defer unlock()
 	}
 	if harnessID == "" {
 		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -346,15 +364,28 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.
-	// UpdateIssue upserts the assignee's thread link in its transaction and records one
-	// assignee_changed event (no separate linked event); the explicit link is only a fallback.
+	// The patch is applied onto the locked issue row (a concurrent edit of other fields
+	// survives); it upserts the assignee's thread link and records one assignee_changed event
+	// (no separate linked event); the explicit link is only a fallback. A crew's issue without a
+	// captain becomes the bot's, so the bot sees it in its panel and `ton issues list`.
 	if linkedIssue != nil {
 		issueCtx := s.issueActorContext(r)
-		linkedIssue.AssignedThreadID = created.ID
-		if linkedIssue.Status == protocol.IssueStatusTodo {
-			linkedIssue.Status = protocol.IssueStatusInProgress
+		crewID, botID := created.ID, ""
+		if owningBot != nil {
+			botID = owningBot.ID
 		}
-		if updatedIss, issErr := s.db.UpdateIssue(issueCtx, *linkedIssue); issErr == nil {
+		updatedIss, issErr := s.db.UpdateIssueWith(issueCtx, wsID, linkedIssue.ID, func(cur protocol.Issue) db.IssuePatch {
+			p := db.IssuePatch{AssignedThreadID: &crewID}
+			if cur.Status == protocol.IssueStatusTodo {
+				inProgress := protocol.IssueStatusInProgress
+				p.Status = &inProgress
+			}
+			if botID != "" && cur.CaptainID == "" {
+				p.CaptainID = &botID
+			}
+			return p
+		})
+		if issErr == nil {
 			s.broadcastIssueEvent("issue.updated", updatedIss.ID, &updatedIss)
 		} else {
 			_, _ = s.db.AddIssueLink(issueCtx, protocol.IssueLink{
@@ -1180,6 +1211,109 @@ func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// crewDefaults are the runtime and model a bot's new crew thread gets when the request leaves
+// them out.
+type crewDefaults struct {
+	machineID, targetID string
+	harness             protocol.HarnessID
+	modelKey, routeID   string
+	// modelHarness is the harness modelKey was picked for: the model is only inherited by a
+	// crew thread running that harness.
+	modelHarness protocol.HarnessID
+	effort       protocol.EffortLevel
+}
+
+// crewDefaultsFor resolves a bot's crew defaults: each BotConfig.Crew* value when set, else the
+// bot thread's own (an empty crew config means "same as the bot"). The crew model and route go
+// together: BotConfig.CrewModelKey with CrewRouteID, else the bot's model with the bot's route.
+func crewDefaultsFor(bot protocol.Thread) crewDefaults {
+	var cfg protocol.BotConfig
+	if bot.BotConfig != nil {
+		cfg = *bot.BotConfig
+	}
+	d := crewDefaults{harness: cfg.CrewHarness, effort: cfg.CrewEffort}
+	switch {
+	case strings.TrimSpace(cfg.CrewMachineID) != "":
+		d.machineID = strings.TrimSpace(cfg.CrewMachineID)
+	case strings.TrimSpace(cfg.CrewTargetID) != "":
+		d.targetID = strings.TrimSpace(cfg.CrewTargetID)
+	default:
+		d.targetID = bot.TargetID
+	}
+	if d.harness == "" {
+		d.harness = bot.Harness
+	}
+	if m := strings.TrimSpace(cfg.CrewModelKey); m != "" {
+		d.modelKey, d.routeID, d.modelHarness = m, strings.TrimSpace(cfg.CrewRouteID), d.harness
+	} else {
+		d.modelKey, d.routeID, d.modelHarness = strings.TrimSpace(bot.ModelKey), strings.TrimSpace(bot.RouteID), bot.Harness
+	}
+	if d.effort == "" {
+		d.effort = bot.Effort
+	}
+	return d
+}
+
+// crewLimitMessage is the error of a refused crew thread (code crewLimitCode, HTTP 429): the
+// bot's running crew count and its BotConfig.MaxConcurrentCrew.
+const (
+	crewLimitCode    = "crew_limit"
+	crewLimitMessage = "bot already has %d running crew (maxConcurrentCrew=%d); wait for one to finish or raise the limit"
+)
+
+// crewCreateLocks serializes crew creation per bot so concurrent requests cannot both pass the
+// MaxConcurrentCrew check.
+var crewCreateLocks sync.Map // bot id -> *sync.Mutex
+
+// crewLimitAllows enforces BotConfig.MaxConcurrentCrew (> 0) on a new crew thread of bot when
+// an agent asks for it: a turn token, or the local `ton` CLI acting as the bot or one of its
+// crew (ActingThreadHeader). The owner's own requests are never limited. Running and awaiting_*
+// crew count; idle, error and archived ones do not. On refusal it writes 429 and returns false;
+// otherwise the returned unlock must be called once the thread (and its first turn) is started.
+func (s *Server) crewLimitAllows(w http.ResponseWriter, r *http.Request, bot protocol.Thread) (func(), bool) {
+	noop := func() {}
+	if bot.BotConfig == nil || bot.BotConfig.MaxConcurrentCrew <= 0 || s.db == nil || !s.isAgentRequestFor(r, bot) {
+		return noop, true
+	}
+	v, _ := crewCreateLocks.LoadOrStore(bot.ID, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	n, err := s.db.CountActiveCrew(r.Context(), bot.WorkspaceID, bot.ID)
+	if err != nil {
+		mu.Unlock()
+		handleDBError(w, err, "count crew failed")
+		return noop, false
+	}
+	if limit := bot.BotConfig.MaxConcurrentCrew; n >= limit {
+		mu.Unlock()
+		writeError(w, http.StatusTooManyRequests, crewLimitCode, fmt.Sprintf(crewLimitMessage, n, limit))
+		return noop, false
+	}
+	return mu.Unlock, true
+}
+
+// isAgentRequestFor reports whether r comes from an agent of bot rather than its owner: any
+// turn token, or a local-owner caller whose ActingThreadHeader names the bot or one of its crew.
+func (s *Server) isAgentRequestFor(r *http.Request, bot protocol.Thread) bool {
+	p := auth.FromContext(r.Context())
+	switch p.Kind {
+	case auth.PrincipalTurn:
+		return true
+	case auth.PrincipalLocalOwner:
+		acting := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+		if acting == "" {
+			return false
+		}
+		if acting == bot.ID {
+			return true
+		}
+		th, err := s.db.GetThread(r.Context(), acting)
+		return err == nil && th.CaptainID == bot.ID
+	default:
+		return false
+	}
 }
 
 // turnAllowedTarget reports whether a turn token's thread may spawn a crew thread on targetID:
