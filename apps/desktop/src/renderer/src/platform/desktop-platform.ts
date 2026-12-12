@@ -1,12 +1,13 @@
-import type {
-  PlatformAdapter,
-  PlatformBrowserBridge,
-  PlatformChromeState,
-  PlatformDaemonBridge,
-  PlatformDaemonStatus,
-  PlatformDesktopAuthBridge,
-  PlatformOS,
-  PlatformUpdaterBridge,
+import {
+  createIndexedDbSnapshotCache,
+  type PlatformAdapter,
+  type PlatformBrowserBridge,
+  type PlatformChromeState,
+  type PlatformDaemonBridge,
+  type PlatformDaemonStatus,
+  type PlatformDesktopAuthBridge,
+  type PlatformOS,
+  type PlatformUpdaterBridge,
 } from "@ton618/core";
 
 const DEFAULT_API_BASE_URL = "http://127.0.0.1:8618";
@@ -174,5 +175,7 @@ export function createDesktopPlatformAdapter(): PlatformAdapter {
       ? () => desktop.scanLocalSkillsAndMCP()
       : undefined,
     desktopAuth,
+    // IndexedDB in the renderer is stored on disk under the app's userData directory.
+    snapshotCache: createIndexedDbSnapshotCache(),
   };
 }

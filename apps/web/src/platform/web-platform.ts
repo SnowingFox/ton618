@@ -1,4 +1,8 @@
-import type { PlatformAdapter, PlatformOS } from "@ton618/core";
+import {
+  createIndexedDbSnapshotCache,
+  type PlatformAdapter,
+  type PlatformOS,
+} from "@ton618/core";
 import { createWebUpdaterBridge } from "./web-updater";
 
 function detectBrowserOS(): PlatformOS {
@@ -43,6 +47,7 @@ export function createWebPlatformAdapter(): PlatformAdapter {
     apiBaseUrl,
     wsBaseUrl: resolveWsBaseUrl(),
     updater,
+    snapshotCache: createIndexedDbSnapshotCache(),
     openExternal(url: string): void {
       if (typeof window !== "undefined") {
         window.open(url, "_blank", "noopener,noreferrer");
