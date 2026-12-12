@@ -1,4 +1,6 @@
-import { BAYER_8X8 } from "./bayer-dither"
+import { bayerThreshold8x8, mulberry32 } from "./bayer-dither"
+
+export { bayerThreshold8x8, mulberry32 }
 
 export type PixelStarKind = "dot" | "cross" | "diamond"
 
@@ -86,17 +88,6 @@ export const DARK_INK_PROFILE: InkProfile = {
 }
 
 export const DEFAULT_STARFIELD_SEED = 0x618a57a4
-
-/** Deterministic 32-bit PRNG (Mulberry32). */
-export function mulberry32(seed: number): () => number {
-  let state = seed >>> 0
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0
-    let t = Math.imul(state ^ (state >>> 15), 1 | state)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 export function clamp01(value: number): number {
   if (value <= 0) return 0
@@ -263,13 +254,6 @@ export function sampleGalaxyDensity(
   }
 
   return clamp01(Math.max(mainDensity, companionDensity) * guard)
-}
-
-/** Standard 8x8 ordered Bayer threshold in (0, 1) for integer grid cell (col, row). */
-export function bayerThreshold8x8(col: number, row: number): number {
-  const c = ((col % 8) + 8) % 8
-  const r = ((row % 8) + 8) % 8
-  return ((BAYER_8X8[r * 8 + c] ?? 0) + 0.5) / 64
 }
 
 /**
