@@ -1237,16 +1237,52 @@ type TurnRecord struct {
 	HarnessAssistantMessageID string           `json:"-"`
 }
 
+// ThreadModelUsageSummary aggregates token and cost totals for one model across a thread.
+type ThreadModelUsageSummary struct {
+	ModelKey    string  `json:"modelKey"`
+	RouteID     string  `json:"routeId,omitempty"`
+	TotalTokens int     `json:"totalTokens"`
+	CostUSD     float64 `json:"costUsd"`
+	TurnCount   int     `json:"turnCount"`
+}
+
+// ThreadUsageSummary aggregates token and cost totals across all turns of a thread
+// so paginated ThreadDetail responses keep usage totals accurate.
+type ThreadUsageSummary struct {
+	InputTokens      int                       `json:"inputTokens"`
+	OutputTokens     int                       `json:"outputTokens"`
+	CacheReadTokens  int                       `json:"cacheReadTokens"`
+	CacheWriteTokens int                       `json:"cacheWriteTokens"`
+	ReasoningTokens  int                       `json:"reasoningTokens"`
+	TotalTokens      int                       `json:"totalTokens"`
+	TotalCostUSD     float64                   `json:"totalCostUsd"`
+	TurnCount        int                       `json:"turnCount"`
+	ByModel          []ThreadModelUsageSummary `json:"byModel,omitempty"`
+}
+
 // ThreadDetail matches @ton618/core/protocol ThreadDetail.
 type ThreadDetail struct {
-	Thread       Thread           `json:"thread"`
-	Turns        []TurnRecord     `json:"turns"`
-	Blocks       []ChatBlock      `json:"blocks"`
-	Tasks        []BackgroundTask `json:"tasks,omitempty"`
-	BtwEntries   []BtwAnswer      `json:"btwEntries,omitempty"`
-	LiveActive   bool             `json:"liveActive"`
-	ActiveTurnID string           `json:"activeTurnId,omitempty"`
-	LatestSeq    int64            `json:"latestSeq"`
+	Thread          Thread              `json:"thread"`
+	Turns           []TurnRecord        `json:"turns"`
+	Blocks          []ChatBlock         `json:"blocks"`
+	Tasks           []BackgroundTask    `json:"tasks,omitempty"`
+	BtwEntries      []BtwAnswer         `json:"btwEntries,omitempty"`
+	LiveActive      bool                `json:"liveActive"`
+	ActiveTurnID    string              `json:"activeTurnId,omitempty"`
+	LatestSeq       int64               `json:"latestSeq"`
+	TotalTurns      int                 `json:"totalTurns,omitempty"`
+	HasMoreTurns    bool                `json:"hasMoreTurns,omitempty"`
+	OldestTurnIndex int                 `json:"oldestTurnIndex,omitempty"`
+	UsageTotals     *ThreadUsageSummary `json:"usageTotals,omitempty"`
+}
+
+// ThreadHistoryPage is an older window of turns and blocks returned by GET /api/threads/{id}/history.
+type ThreadHistoryPage struct {
+	Turns           []TurnRecord `json:"turns"`
+	Blocks          []ChatBlock  `json:"blocks"`
+	TotalTurns      int          `json:"totalTurns"`
+	HasMoreTurns    bool         `json:"hasMoreTurns"`
+	OldestTurnIndex int          `json:"oldestTurnIndex"`
 }
 
 // ProviderConfig matches @ton618/core/protocol ProviderConfig.

@@ -1,6 +1,7 @@
 import type {
   DiffFileSummary,
   GitStatusAndDiff,
+  ThreadUsageSummary,
   TurnRecord,
   TurnUsage,
 } from "@ton618/core";
@@ -41,7 +42,8 @@ export function usageTotalTokens(usage: TurnUsage | undefined): number {
 }
 
 /**
- * Aggregate token and USD cost totals for a thread across its turns, falling
+ * Aggregate token and USD cost totals for a thread across its turns, preferring
+ * server-provided full-thread `serverUsageTotals` when paginated, and falling
  * back to `thread.lastUsage` / `thread.totalCostUsd` when per-turn records are
  * not yet populated.
  */
@@ -51,6 +53,7 @@ export function computeThreadUsageTotals(
   fallbackTotalCostUsd?: number,
   fallbackModelKey?: string,
   fallbackRouteId?: string,
+  serverUsageTotals?: ThreadUsageSummary,
 ): ThreadUsageTotals {
   let inputTokens = 0;
   let outputTokens = 0;
@@ -98,6 +101,57 @@ export function computeThreadUsageTotals(
         });
       }
     }
+  }
+
+  // Prefer server-computed full-thread usage totals when available and at least as
+  // complete as the currently-loaded client turn window (e.g. paginated threads).
+  if (
+    serverUsageTotals &&
+    (serverUsageTotals.totalTokens >= totalTokens ||
+      serverUsageTotals.turnCount > turns.length)
+  ) {
+    const sInput = serverUsageTotals.inputTokens ?? 0;
+    const sOutput = serverUsageTotals.outputTokens ?? 0;
+    const sCacheRead = serverUsageTotals.cacheReadTokens ?? 0;
+    const sCacheWrite = serverUsageTotals.cacheWriteTokens ?? 0;
+    const sReasoning = serverUsageTotals.reasoningTokens ?? 0;
+    const sTotal = serverUsageTotals.totalTokens ?? 0;
+    const sCost = Math.max(
+      serverUsageTotals.totalCostUsd ?? 0,
+      summedCost,
+      fallbackTotalCostUsd ?? 0,
+    );
+    const promptTokens = sCacheRead + sInput + sCacheWrite;
+    const cacheHitPercent =
+      promptTokens > 0
+        ? Math.round((sCacheRead / promptTokens) * 100)
+        : undefined;
+    const byModel: ModelUsageBreakdown[] = (serverUsageTotals.byModel ?? [])
+      .map((m) => ({
+        modelKey: m.modelKey,
+        ...(m.routeId ? { routeId: m.routeId } : {}),
+        totalTokens: m.totalTokens,
+        costUsd: m.costUsd,
+        turnCount: m.turnCount,
+      }))
+      .sort(
+        (a, b) =>
+          b.totalTokens - a.totalTokens ||
+          b.costUsd - a.costUsd ||
+          a.modelKey.localeCompare(b.modelKey),
+      );
+    return {
+      totalTokens: sTotal,
+      inputTokens: sInput,
+      outputTokens: sOutput,
+      cacheReadTokens: sCacheRead,
+      cacheWriteTokens: sCacheWrite,
+      reasoningTokens: sReasoning,
+      totalCostUsd: sCost,
+      turnCount: Math.max(serverUsageTotals.turnCount ?? 0, turns.length),
+      ...(cacheHitPercent !== undefined ? { cacheHitPercent } : {}),
+      byModel,
+    };
   }
 
   if (turnsWithUsage === 0 && fallbackLastUsage) {
