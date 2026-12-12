@@ -237,8 +237,12 @@ func (c *Coordinator) SetSkillsStore(st SkillsStore) {
 func (c *Coordinator) RecordGatewayError(threadID, turnID, code, message string) {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
+	var activeTurnID string
+	if ok && m != nil {
+		activeTurnID = m.turnID
+	}
 	c.mu.RUnlock()
-	if !ok || m == nil || (turnID != "" && m.turnID != turnID) {
+	if !ok || m == nil || (turnID != "" && activeTurnID != turnID) {
 		return
 	}
 	m.gwErrMu.Lock()
@@ -457,11 +461,15 @@ func (c *Coordinator) ActiveTurnID(threadID string) string {
 func (c *Coordinator) ActiveTurnWaitingOn(threadID string) int {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
+	var norm *Normalizer
+	if ok && m != nil {
+		norm = m.normalizer
+	}
 	c.mu.RUnlock()
-	if !ok || m == nil || m.normalizer == nil {
+	if !ok || m == nil || norm == nil {
 		return 0
 	}
-	return m.normalizer.WaitingOnTasks()
+	return norm.WaitingOnTasks()
 }
 
 // ActiveCount returns the number of turns currently running inside this coordinator process.
@@ -1975,6 +1983,12 @@ func (c *Coordinator) StopTask(ctx context.Context, threadID, taskID string) err
 
 	c.mu.RLock()
 	m, hasActive := c.active[threadID]
+	var activeTurnID string
+	var norm *Normalizer
+	if hasActive && m != nil {
+		activeTurnID = m.turnID
+		norm = m.normalizer
+	}
 	c.mu.RUnlock()
 
 	if hasActive && m != nil {
@@ -1983,10 +1997,10 @@ func (c *Coordinator) StopTask(ctx context.Context, threadID, taskID string) err
 				_ = stopper.StopTask(ctx, taskID)
 			}
 		}
-		if m.normalizer != nil {
-			_, err := m.normalizer.Emit(ctx, protocol.StreamEvent{
+		if norm != nil {
+			_, err := norm.Emit(ctx, protocol.StreamEvent{
 				Type:        "task_completed",
-				TurnID:      m.turnID,
+				TurnID:      activeTurnID,
 				BlockID:     "task-" + taskID,
 				TaskID:      taskID,
 				Status:      string(protocol.BackgroundTaskStopped),
