@@ -21,7 +21,12 @@ import {
   type ParsedEntityRef,
 } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
-import { IssueEntityChip, PREntityChip, ThreadEntityChip } from "./entity-chips";
+import {
+  IssueEntityChip,
+  PREntityChip,
+  ThreadEntityChip,
+  type IssueAssigneeInfo,
+} from "./entity-chips";
 
 export interface ThreadEntityResolverProviderProps {
   projectId?: string;
@@ -290,6 +295,42 @@ export function lookupPullRequestRef(
   return maps.prsByNumber.get(ref.number) ?? null;
 }
 
+export function resolveIssueAssignee(
+  maps: EntityLookupMaps,
+  issue: Issue,
+): IssueAssigneeInfo | undefined {
+  if (issue.assignedThreadId) {
+    const assigned = maps.threadsById.get(issue.assignedThreadId);
+    if (assigned) {
+      const id = entryThreadId(assigned);
+      const isCaptain = entryIsCaptain(assigned);
+      return {
+        id,
+        name:
+          assigned.title?.trim() ||
+          assigned.code?.trim() ||
+          (id.length > 8 ? id.slice(0, 8) : id),
+        isCaptain,
+        avatar: "captainAvatar" in assigned ? assigned.captainAvatar : undefined,
+        code: assigned.code,
+      };
+    }
+  }
+  if (issue.captainId) {
+    const captain = maps.threadsById.get(issue.captainId);
+    if (captain) {
+      return {
+        id: entryThreadId(captain),
+        name: captain.title?.trim() || captain.code?.trim() || "Captain",
+        isCaptain: true,
+        avatar: "captainAvatar" in captain ? captain.captainAvatar : undefined,
+        code: captain.code,
+      };
+    }
+  }
+  return undefined;
+}
+
 /**
  * Resolves inline markdown entity references (issues, threads, pull requests)
  * against live workspace caches and renders interactive chips with hover cards.
@@ -411,6 +452,7 @@ export function ThreadEntityResolverProvider({
         return (
           <IssueEntityChip
             issue={issue}
+            assignee={resolveIssueAssignee(maps, issue)}
             onSelectIssue={stableSelectIssue}
             onNavigateThread={handleNavigateThread}
             resolveThreadCode={resolveThreadCode}
