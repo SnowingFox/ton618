@@ -76,6 +76,10 @@ import {
   type WorkspacePanelTab,
   type WorkspacePanelTabId,
 } from "./workspace-panel-store";
+import {
+  isWorkspaceTabClosable,
+  workspaceTabNavTarget,
+} from "./workspace-tab-nav";
 
 export interface WorkspacePanelProps {
   threadId: string;
@@ -187,6 +191,7 @@ export function WorkspacePanel({
 
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [menuSearch, setMenuSearch] = React.useState("");
+  const tabBarRef = React.useRef<HTMLDivElement>(null);
 
   const mounted = presence.value !== null;
 
@@ -352,6 +357,54 @@ export function WorkspacePanel({
       : panelState.activeTab;
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
 
+  const closeTabById = React.useCallback(
+    (tab: WorkspacePanelTabId) => {
+      const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
+      if (issueRef) closeIssueTab(threadId, issueRef, defaults);
+      else closeTab(threadId, tab, defaults);
+    },
+    [closeIssueTab, closeTab, threadId, defaults],
+  );
+
+  const focusTab = (tab: string) => {
+    window.requestAnimationFrame(() => {
+      const buttons = tabBarRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
+      buttons?.forEach((button) => {
+        if (button.dataset.tab === tab) button.focus({ preventScroll: true });
+      });
+    });
+  };
+
+  const focusActiveTab = () => {
+    window.requestAnimationFrame(() => {
+      tabBarRef.current
+        ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.focus({ preventScroll: true });
+    });
+  };
+
+  // Roving tabindex: move (and activate) with arrows/Home/End, close with
+  // Delete — the WAI-ARIA tabs pattern. Focus follows the newly active tab.
+  const handleTabListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('[role="tab"]')) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+    if (event.key === "Delete") {
+      if (!isWorkspaceTabClosable(activeTab)) return;
+      event.preventDefault();
+      closeTabById(activeTab);
+      focusActiveTab();
+      return;
+    }
+
+    const next = workspaceTabNavTarget(visibleTabs, activeTab, event.key);
+    if (!next) return;
+    event.preventDefault();
+    setActiveTab(threadId, next as WorkspacePanelTabId, defaults);
+    focusTab(next);
+  };
+
   const isFullscreen = presentation === "fullscreen";
   const leaving = presence.leaving;
 
@@ -384,8 +437,10 @@ export function WorkspacePanel({
         )}
 
         <div
+          ref={tabBarRef}
           role="tablist"
           aria-label="Workspace views"
+          onKeyDown={handleTabListKeyDown}
           className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {visibleTabs.map((tab) => {
@@ -394,19 +449,15 @@ export function WorkspacePanel({
             if (!issueRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? "Issue";
             const selected = activeTab === tab;
-            const pinned = tab === "overview" || tab === "issues";
-            const closeable = tab !== "overview";
+            const closable = isWorkspaceTabClosable(tab);
             const showIssueCount = tab === "issues" && openIssueCount > 0;
 
             return (
               <div
                 key={tab}
-                role="tab"
-                aria-selected={selected}
-                data-tab={tab}
                 className={cn(
                   "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
-                  closeable && !pinned ? "pl-2 pr-1" : "px-2",
+                  closable ? "pl-2 pr-1" : "px-2",
                   selected
                     ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
@@ -414,8 +465,12 @@ export function WorkspacePanel({
               >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
+                  data-tab={tab}
                   onClick={() => setActiveTab(threadId, tab, defaults)}
-                  className="flex cursor-pointer items-center gap-1.5 outline-none"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} />
@@ -428,17 +483,16 @@ export function WorkspacePanel({
                     </span>
                   )}
                 </button>
-                {closeable && !pinned && (
+                {closable && (
                   <button
                     type="button"
                     aria-label={`Close ${label} tab`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (issueRef) closeIssueTab(threadId, issueRef, defaults);
-                      else closeTab(threadId, tab, defaults);
+                      closeTabById(tab);
                     }}
                     className={cn(
-                      "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground",
+                      "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 transition-opacity hover:bg-secondary-hover hover:text-foreground focus-visible:opacity-100",
                       selected
                         ? "opacity-75 hover:opacity-100"
                         : "opacity-0 group-hover/wtab:opacity-100",
