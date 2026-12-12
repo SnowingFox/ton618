@@ -90,6 +90,7 @@ import type {
   Thread,
   ThreadDetail,
   ThreadGitInfo,
+  ThreadHistoryPage,
   ThreadPullRequestsResponse,
   ThreadStatus,
   ThreadWorktreeMode,
@@ -363,6 +364,17 @@ export interface SetThreadWorktreeInput {
    * `checkout`: switch the thread's current checkout to `branch` in place.
    */
   mode?: ThreadWorktreeMode;
+}
+
+export interface GetThreadOptions {
+  limitTurns?: number;
+  compactAttachments?: boolean;
+}
+
+export interface GetThreadHistoryParams {
+  beforeTurnIndex: number;
+  limit?: number;
+  compactAttachments?: boolean;
 }
 
 export interface ListThreadsParams {
@@ -1334,8 +1346,71 @@ export class Ton618ApiClient {
     });
   }
 
-  getThread(id: string, signal?: AbortSignal): Promise<ThreadDetail> {
-    return this.request<ThreadDetail>(`/api/threads/${enc(id)}`, { signal });
+  private resolveAttachmentDataUrls(
+    turns: TurnRecord[] | undefined,
+    blocks: ThreadDetail["blocks"] | undefined,
+  ): void {
+    if (!this.baseUrl) return;
+    const resolveList = (atts: TurnAttachment[] | undefined) => {
+      if (!atts) return;
+      for (const att of atts) {
+        if (att.dataUrl && att.dataUrl.startsWith("/api/")) {
+          att.dataUrl = `${this.baseUrl}${att.dataUrl}`;
+        }
+      }
+    };
+    if (turns) {
+      for (const turn of turns) {
+        resolveList(turn.attachments);
+      }
+    }
+    if (blocks) {
+      for (const blk of blocks) {
+        if (blk.kind === "steer") {
+          resolveList(blk.attachments);
+        }
+      }
+    }
+  }
+
+  async getThread(
+    id: string,
+    signal?: AbortSignal,
+    opts?: GetThreadOptions,
+  ): Promise<ThreadDetail> {
+    const query: Record<string, string | number | boolean | undefined> = {};
+    if (opts?.limitTurns !== undefined && opts.limitTurns > 0) {
+      query.limitTurns = opts.limitTurns;
+    }
+    if (opts?.compactAttachments) {
+      query.compactAttachments = "1";
+    }
+    const detail = await this.request<ThreadDetail>(`/api/threads/${enc(id)}`, {
+      signal,
+      query,
+    });
+    this.resolveAttachmentDataUrls(detail.turns, detail.blocks);
+    return detail;
+  }
+
+  async getThreadHistory(
+    id: string,
+    params: GetThreadHistoryParams,
+    signal?: AbortSignal,
+  ): Promise<ThreadHistoryPage> {
+    const query: Record<string, string | number | boolean | undefined> = {
+      beforeTurnIndex: params.beforeTurnIndex,
+      limit: params.limit,
+    };
+    if (params.compactAttachments) {
+      query.compactAttachments = "1";
+    }
+    const page = await this.request<ThreadHistoryPage>(
+      `/api/threads/${enc(id)}/history`,
+      { signal, query },
+    );
+    this.resolveAttachmentDataUrls(page.turns, page.blocks);
+    return page;
   }
 
   updateThread(id: string, patch: UpdateThreadInput): Promise<Thread> {

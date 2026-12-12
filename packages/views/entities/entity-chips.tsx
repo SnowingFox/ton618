@@ -1245,6 +1245,8 @@ export function ThreadEntityChip({
   const detailQuery = useThread(threadId, {
     enabled: open,
     staleTime: 30_000,
+    limitTurns: 4,
+    compactAttachments: true,
   });
 
   const resolvedThread = detailQuery.data?.thread;

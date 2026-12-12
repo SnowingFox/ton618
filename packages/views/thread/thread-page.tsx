@@ -31,6 +31,7 @@ import {
   useCompactThread,
   useComposerStore,
   useDeleteThread,
+  useLoadEarlierTurns,
   useProjects,
   useSendTurn,
   useShellStore,
@@ -202,6 +203,12 @@ function ThreadPageContent({
   const nav = useNavigation();
   const { detail, stream, wsStatus, isLoading, error } =
     useThreadStream(threadId);
+  const {
+    loadEarlier,
+    loadingEarlier,
+    hasMoreTurns,
+    totalTurns,
+  } = useLoadEarlierTurns(threadId);
   const targetsQuery = useTargets();
   const projectsQuery = useProjects();
 
@@ -1762,6 +1769,7 @@ function ThreadPageContent({
         thread?.totalCostUsd,
         thread?.modelKey,
         thread?.routeId,
+        detail?.usageTotals,
       ),
     [
       threadTurns,
@@ -1770,6 +1778,7 @@ function ThreadPageContent({
       thread?.totalCostUsd,
       thread?.modelKey,
       thread?.routeId,
+      detail?.usageTotals,
     ],
   );
 
@@ -2430,6 +2439,10 @@ function ThreadPageContent({
                   stream={stream}
                   tasks={threadTasks}
                   activeTurnId={activeTurnId}
+                  hasMoreTurns={hasMoreTurns}
+                  loadingEarlier={loadingEarlier}
+                  totalTurns={totalTurns}
+                  onLoadEarlier={loadEarlier}
                   onOpenDiff={handleOpenDiff}
                   onOpenFile={handleOpenFile}
                   onPinnedChange={setPinnedToBottom}

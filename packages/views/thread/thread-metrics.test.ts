@@ -175,6 +175,60 @@ describe("thread-metrics", () => {
     ]);
   });
 
+  test("prefers server usageTotals when paginated tail window has fewer turns", () => {
+    const totals = computeThreadUsageTotals(
+      [
+        makeTurn({
+          id: "t12",
+          usage: {
+            inputTokens: 1000,
+            outputTokens: 500,
+            cacheReadTokens: 2000,
+            totalTokens: 3500,
+            costUsd: 0.12,
+          },
+        }),
+      ],
+      undefined,
+      1.87,
+      "claude-opus-5-5",
+      "magpie",
+      {
+        inputTokens: 120_000,
+        outputTokens: 30_000,
+        cacheReadTokens: 1_750_000,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 1_900_000,
+        totalCostUsd: 1.87,
+        turnCount: 33,
+        byModel: [
+          {
+            modelKey: "claude-opus-5-5",
+            routeId: "magpie",
+            totalTokens: 1_500_000,
+            costUsd: 1.5,
+            turnCount: 25,
+          },
+          {
+            modelKey: "claude-sonnet-4-5",
+            routeId: "cursor",
+            totalTokens: 400_000,
+            costUsd: 0.37,
+            turnCount: 8,
+          },
+        ],
+      },
+    );
+
+    expect(totals.totalTokens).toBe(1_900_000);
+    expect(totals.totalCostUsd).toBeCloseTo(1.87, 4);
+    expect(totals.turnCount).toBe(33);
+    expect(totals.cacheHitPercent).toBe(94);
+    expect(totals.byModel).toHaveLength(2);
+    expect(totals.byModel[0]?.modelKey).toBe("claude-opus-5-5");
+  });
+
   test("formats model keys into clean display names", () => {
     expect(formatModelDisplayName("claude-2/claude-opus-4-6")).toBe(
       "Claude Opus 4.6",
