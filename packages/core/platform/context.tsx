@@ -8,7 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { Ton618ApiClient } from "../api/client";
+import { shouldRetryQuery } from "../api/retry";
 import {
+  shouldRecoverWorkspaceState,
   WorkspaceWSClient,
   type WSConnectionStatus,
 } from "../api/ws-client";
@@ -49,7 +51,7 @@ function createDefaultQueryClient(): QueryClient {
     defaultOptions: {
       queries: {
         staleTime: 10_000,
-        retry: 1,
+        retry: shouldRetryQuery,
         refetchOnWindowFocus: false,
       },
       mutations: {
@@ -110,7 +112,14 @@ export function CoreProvider({
     if (!autoConnectWorkspaceEvents) {
       return;
     }
+    let previousStatus = workspaceWs.getStatus();
     const unsubStatus = workspaceWs.onStatusChange((status) => {
+      // /ws/events has no replay buffer: anything emitted while the socket was
+      // down is lost, so recover by refetching active queries after a reconnect.
+      if (shouldRecoverWorkspaceState(previousStatus, status)) {
+        void queryClient.invalidateQueries({ refetchType: "active" });
+      }
+      previousStatus = status;
       setWorkspaceWsStatus(status);
     });
     const unsubEvents = workspaceWs.onEvent((event) => {
