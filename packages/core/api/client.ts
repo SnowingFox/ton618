@@ -709,17 +709,45 @@ export class Ton618ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details?: unknown;
+  /** Seconds the server asked us to wait before retrying (429 Retry-After). */
+  readonly retryAfterSeconds?: number;
 
   constructor(
     message: string,
-    options: { status: number; code?: string; details?: unknown },
+    options: {
+      status: number;
+      code?: string;
+      details?: unknown;
+      retryAfterSeconds?: number;
+    },
   ) {
     super(message);
     this.name = "Ton618ApiError";
     this.status = options.status;
     this.code = options.code ?? `http_${options.status}`;
     this.details = options.details;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
+}
+
+/**
+ * Parse a Retry-After header: either delta-seconds or an HTTP date. Returns
+ * whole seconds so callers can schedule against it.
+ */
+function parseRetryAfterSeconds(
+  value: string | null | undefined,
+): number | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.ceil(seconds);
+  }
+  const date = Date.parse(trimmed);
+  if (Number.isFinite(date)) {
+    return Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  }
+  return undefined;
 }
 
 interface RequestOptions {
@@ -853,10 +881,27 @@ export class Ton618ApiClient {
       let code: string | undefined;
       let message = `${method} ${path} failed with status ${response.status}`;
       let details: unknown;
+      let retryAfterSeconds = parseRetryAfterSeconds(
+        response.headers?.get?.("Retry-After"),
+      );
+      let text = "";
       try {
-        const text = await response.text();
-        if (text) {
-          const parsed = JSON.parse(text) as Record<string, unknown>;
+        text = await response.text();
+      } catch {
+        // Body could not be read; keep the status-derived message.
+      }
+      if (text) {
+        let parsed: Record<string, unknown> | undefined;
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          // A non-JSON error body (a proxy's plain-text 502/504, an SPA HTML
+          // fallback) — keep a bounded snippet so the failure is diagnosable
+          // instead of dropping it entirely.
+          const snippet = text.trim().slice(0, 512);
+          if (snippet) details = snippet;
+        }
+        if (parsed) {
           details = parsed;
           if (typeof parsed.code === "string") {
             code = parsed.code;
@@ -866,14 +911,23 @@ export class Ton618ApiClient {
           } else if (typeof parsed.message === "string") {
             message = parsed.message;
           }
+          if (retryAfterSeconds === undefined) {
+            const fromBody = parsed.retryAfterSeconds;
+            if (
+              typeof fromBody === "number" &&
+              Number.isFinite(fromBody) &&
+              fromBody >= 0
+            ) {
+              retryAfterSeconds = Math.ceil(fromBody);
+            }
+          }
         }
-      } catch {
-        // Response body was not JSON; keep default message.
       }
       throw new Ton618ApiError(message, {
         status: response.status,
         code,
         details,
+        retryAfterSeconds,
       });
     }
 
@@ -885,7 +939,21 @@ export class Ton618ApiClient {
     if (!text) {
       return undefined as T;
     }
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      // A 2xx that is not JSON (an SPA/HTML fallback behind a proxy) used to
+      // surface as a raw SyntaxError, bypassing instanceof Ton618ApiError
+      // handlers. Normalize it to an API error.
+      throw new Ton618ApiError(
+        `${method} ${path} returned a non-JSON response (status ${response.status})`,
+        {
+          status: response.status,
+          code: "invalid_json",
+          details: text.trim().slice(0, 512),
+        },
+      );
+    }
   }
 
   // Health & Bootstrap
