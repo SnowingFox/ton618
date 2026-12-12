@@ -362,7 +362,9 @@ export function useLoadEarlierTurns(
 ): UseLoadEarlierTurnsResult {
   const api = useApi();
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const inFlightRef = useRef<string | null>(null);
+  const inFlightIdsRef = useRef<Set<string>>(new Set());
+  const activeThreadIdRef = useRef<string | undefined>(threadId);
+  activeThreadIdRef.current = threadId;
 
   const hasMoreTurns = useThreadStreamStore((state) =>
     threadId ? Boolean(state.threads[threadId]?.hasMoreTurns) : false,
@@ -371,16 +373,14 @@ export function useLoadEarlierTurns(
     threadId ? (state.threads[threadId]?.totalTurns ?? 0) : 0,
   );
 
-  // Reset in-flight UI flag cleanly when switching threads.
+  // Sync loading indicator to whether the newly active thread has an in-flight fetch.
   useEffect(() => {
-    if (inFlightRef.current !== threadId) {
-      setLoadingEarlier(false);
-    }
+    setLoadingEarlier(Boolean(threadId && inFlightIdsRef.current.has(threadId)));
   }, [threadId]);
 
   const loadEarlier = useCallback(async (): Promise<boolean> => {
     if (!threadId) return false;
-    if (inFlightRef.current === threadId) return false;
+    if (inFlightIdsRef.current.has(threadId)) return false;
     const stream = useThreadStreamStore.getState().threads[threadId];
     if (!stream || !stream.hasMoreTurns) return false;
     const beforeTurnIndex =
@@ -391,7 +391,7 @@ export function useLoadEarlierTurns(
       return false;
     }
 
-    inFlightRef.current = threadId;
+    inFlightIdsRef.current.add(threadId);
     setLoadingEarlier(true);
     try {
       const page = await api.getThreadHistory(threadId, {
@@ -404,8 +404,8 @@ export function useLoadEarlierTurns(
     } catch {
       return false;
     } finally {
-      if (inFlightRef.current === threadId) {
-        inFlightRef.current = null;
+      inFlightIdsRef.current.delete(threadId);
+      if (activeThreadIdRef.current === threadId) {
         setLoadingEarlier(false);
       }
     }

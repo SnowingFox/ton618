@@ -131,7 +131,7 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// SVGs can carry script; never let one run when opened directly.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	if strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+	if matchesIfNoneMatch(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -140,6 +140,24 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)
 	}
+}
+
+// matchesIfNoneMatch implements RFC 9110 weak ETag comparison for comma-separated lists and "*".
+func matchesIfNoneMatch(header, etag string) bool {
+	if strings.TrimSpace(header) == "" || etag == "" {
+		return false
+	}
+	target := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
+	for _, raw := range strings.Split(header, ",") {
+		tok := strings.TrimSpace(raw)
+		if tok == "*" {
+			return true
+		}
+		if strings.TrimPrefix(tok, "W/") == target {
+			return true
+		}
+	}
+	return false
 }
 
 // readTargetImage reads a whole image file through the target shell, base64-encoded.

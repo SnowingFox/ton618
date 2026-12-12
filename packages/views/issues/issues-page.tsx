@@ -452,7 +452,9 @@ export function IssuesPage(): React.JSX.Element {
             <span className="flex items-center gap-2">
               <CircleDashed className="size-4 text-muted-foreground-1" />
               <span>Issues</span>
-              {!issuesQuery.isLoading && (
+              {issuesQuery.isLoading ? (
+                <Skeleton className="h-3.5 w-6 rounded-[3px]" />
+              ) : (
                 <span className="text-caption font-normal text-muted-foreground-2 tabular-nums">
                   {allIssues.length}
                 </span>

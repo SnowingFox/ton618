@@ -105,41 +105,86 @@ export function computeThreadUsageTotals(
 
   // Prefer server-computed full-thread usage totals when available and at least as
   // complete as the currently-loaded client turn window (e.g. paginated threads).
+  // Also fold in any newer turns that completed over WebSocket after the server snapshot
+  // (identified by turnIndex > serverUsageTotals.turnCount) so live totals never freeze.
   if (
     serverUsageTotals &&
     (serverUsageTotals.totalTokens >= totalTokens ||
       serverUsageTotals.turnCount > turns.length)
   ) {
-    const sInput = serverUsageTotals.inputTokens ?? 0;
-    const sOutput = serverUsageTotals.outputTokens ?? 0;
-    const sCacheRead = serverUsageTotals.cacheReadTokens ?? 0;
-    const sCacheWrite = serverUsageTotals.cacheWriteTokens ?? 0;
-    const sReasoning = serverUsageTotals.reasoningTokens ?? 0;
-    const sTotal = serverUsageTotals.totalTokens ?? 0;
-    const sCost = Math.max(
-      serverUsageTotals.totalCostUsd ?? 0,
-      summedCost,
-      fallbackTotalCostUsd ?? 0,
-    );
-    const promptTokens = sCacheRead + sInput + sCacheWrite;
-    const cacheHitPercent =
-      promptTokens > 0
-        ? Math.round((sCacheRead / promptTokens) * 100)
-        : undefined;
-    const byModel: ModelUsageBreakdown[] = (serverUsageTotals.byModel ?? [])
-      .map((m) => ({
+    let sInput = serverUsageTotals.inputTokens ?? 0;
+    let sOutput = serverUsageTotals.outputTokens ?? 0;
+    let sCacheRead = serverUsageTotals.cacheReadTokens ?? 0;
+    let sCacheWrite = serverUsageTotals.cacheWriteTokens ?? 0;
+    let sReasoning = serverUsageTotals.reasoningTokens ?? 0;
+    let sTotal = serverUsageTotals.totalTokens ?? 0;
+    let sCost = serverUsageTotals.totalCostUsd ?? 0;
+    let sTurnCount = serverUsageTotals.turnCount ?? 0;
+
+    const mergedModels = new Map<string, ModelUsageBreakdown>();
+    for (const m of serverUsageTotals.byModel ?? []) {
+      mergedModels.set(m.modelKey, {
         modelKey: m.modelKey,
         ...(m.routeId ? { routeId: m.routeId } : {}),
         totalTokens: m.totalTokens,
         costUsd: m.costUsd,
         turnCount: m.turnCount,
-      }))
-      .sort(
-        (a, b) =>
-          b.totalTokens - a.totalTokens ||
-          b.costUsd - a.costUsd ||
-          a.modelKey.localeCompare(b.modelKey),
-      );
+      });
+    }
+
+    const snapshotTurnCap = serverUsageTotals.turnCount ?? 0;
+    if (snapshotTurnCap > 0) {
+      for (const turn of turns) {
+        if (
+          !turn.usage ||
+          typeof turn.turnIndex !== "number" ||
+          turn.turnIndex <= snapshotTurnCap
+        ) {
+          continue;
+        }
+        const u = turn.usage;
+        const turnTokens = usageTotalTokens(u);
+        const turnCost = u.costUsd ?? 0;
+        sInput += u.inputTokens ?? 0;
+        sOutput += u.outputTokens ?? 0;
+        sCacheRead += u.cacheReadTokens ?? 0;
+        sCacheWrite += u.cacheWriteTokens ?? 0;
+        sReasoning += u.reasoningTokens ?? 0;
+        sTotal += turnTokens;
+        sCost += turnCost;
+        sTurnCount += 1;
+        const modelKey = turn.modelKey?.trim() || fallbackModelKey?.trim();
+        if (modelKey) {
+          const existing = mergedModels.get(modelKey);
+          if (existing) {
+            existing.totalTokens += turnTokens;
+            existing.costUsd += turnCost;
+            existing.turnCount += 1;
+          } else {
+            mergedModels.set(modelKey, {
+              modelKey,
+              ...(turn.routeId ? { routeId: turn.routeId } : {}),
+              totalTokens: turnTokens,
+              costUsd: turnCost,
+              turnCount: 1,
+            });
+          }
+        }
+      }
+    }
+
+    const finalCost = Math.max(sCost, summedCost, fallbackTotalCostUsd ?? 0);
+    const promptTokens = sCacheRead + sInput + sCacheWrite;
+    const cacheHitPercent =
+      promptTokens > 0
+        ? Math.round((sCacheRead / promptTokens) * 100)
+        : undefined;
+    const byModel: ModelUsageBreakdown[] = Array.from(mergedModels.values()).sort(
+      (a, b) =>
+        b.totalTokens - a.totalTokens ||
+        b.costUsd - a.costUsd ||
+        a.modelKey.localeCompare(b.modelKey),
+    );
     return {
       totalTokens: sTotal,
       inputTokens: sInput,
@@ -147,8 +192,8 @@ export function computeThreadUsageTotals(
       cacheReadTokens: sCacheRead,
       cacheWriteTokens: sCacheWrite,
       reasoningTokens: sReasoning,
-      totalCostUsd: sCost,
-      turnCount: Math.max(serverUsageTotals.turnCount ?? 0, turns.length),
+      totalCostUsd: finalCost,
+      turnCount: Math.max(sTurnCount, turns.length),
       ...(cacheHitPercent !== undefined ? { cacheHitPercent } : {}),
       byModel,
     };

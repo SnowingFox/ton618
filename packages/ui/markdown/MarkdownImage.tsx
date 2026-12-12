@@ -149,7 +149,7 @@ export function MarkdownImage({
   }
 
   const aspectStyle: React.CSSProperties | undefined =
-    !loaded && cachedSize && cachedSize.width > 0 && cachedSize.height > 0
+    cachedSize && cachedSize.width > 0 && cachedSize.height > 0
       ? { aspectRatio: `${cachedSize.width} / ${cachedSize.height}` }
       : undefined
 
@@ -180,9 +180,13 @@ export function MarkdownImage({
           src={url}
           alt={alt ?? ""}
           title={title}
+          width={cachedSize?.width || undefined}
+          height={cachedSize?.height || undefined}
           loading="lazy"
           decoding="async"
           onError={() => {
+            loadedImageCache.delete(url)
+            setCachedSize(undefined)
             setLoaded(false)
             setFailed(true)
           }}
