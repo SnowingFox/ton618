@@ -325,7 +325,15 @@ interface MdastNode {
   value?: string
   url?: string
   children?: MdastNode[]
+  data?: { hProperties?: Record<string, unknown> }
 }
+
+/**
+ * hast property set on entity links made from inline code, so an entity that does not
+ * resolve falls back to inline code (not plain text). Rendered as `data-entity-code`.
+ */
+export const ENTITY_FROM_CODE_PROPERTY = "dataEntityCode"
+export const ENTITY_FROM_CODE_ATTR = "data-entity-code"
 
 const SKIP_MDAST_TYPES = new Set([
   "code",
@@ -335,6 +343,25 @@ const SKIP_MDAST_TYPES = new Set([
   "image",
   "html",
 ])
+
+/**
+ * Inline code whose whole (trimmed) value is exactly one entity token (`SKI-5`, `TH-12`,
+ * `repo#42`, a GitHub PR URL) becomes an entity link, since agents often wrap codes in
+ * backticks. Anything else in inline code (a partial match, `UTF-8`) stays code.
+ */
+function inlineCodeEntityLink(node: MdastNode): MdastNode | null {
+  if (node.type !== "inlineCode" || typeof node.value !== "string") return null
+  const value = node.value.trim()
+  if (!value || /\s/.test(value)) return null
+  const ref = parseEntityToken(value)
+  if (!ref) return null
+  return {
+    type: "link",
+    url: buildEntityHref(ref),
+    children: [{ type: "text", value: ref.raw }],
+    data: { hProperties: { [ENTITY_FROM_CODE_PROPERTY]: "true" } },
+  }
+}
 
 function transformMdastNode(node: MdastNode): void {
   if (!node || typeof node !== "object") return
@@ -364,6 +391,14 @@ function transformMdastNode(node: MdastNode): void {
           }
         }
       }
+    } else if (child.type === "inlineCode") {
+      const link = inlineCodeEntityLink(child)
+      if (link) {
+        changed = true
+        nextChildren.push(link)
+      } else {
+        nextChildren.push(child)
+      }
     } else {
       transformMdastNode(child)
       nextChildren.push(child)
@@ -378,7 +413,8 @@ function transformMdastNode(node: MdastNode): void {
 /**
  * Remark plugin that rewrites inline PR, issue, and thread references in text
  * nodes into `ton-entity://<kind>/<encoded-raw>` links while skipping code,
- * inlineCode, link, linkReference, image, and html nodes.
+ * link, linkReference, image, and html nodes. Inline code is rewritten only when
+ * its whole value is a single entity token.
  */
 export function remarkInlineEntities(): (tree: MdastNode) => void {
   return (tree: MdastNode) => {

@@ -109,6 +109,7 @@ import {
   WorkspaceFilesBrowser,
   fileIconForName,
 } from "./file-workspace";
+import { resolveFilesCwd } from "./workspace-files-state";
 import { GitDiffDrawer } from "./git-diff-drawer";
 import { isPlanStale, resolvePlanDockState } from "./dock-model";
 import { PlanTray } from "./plan-tray";
@@ -419,6 +420,12 @@ function ThreadPageContent({
 
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
+  // The Files views browse the project's checkout: on a cloud machine shared across projects
+  // that is `/workspace/<project>`, never a local path from another target or the bare root.
+  const filesCwd = React.useMemo(
+    () => resolveFilesCwd({ thread, project, target }),
+    [thread, project, target],
+  );
 
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
   const targetReachable = !target?.machineId || target.status === "online";
@@ -1625,8 +1632,11 @@ function ThreadPageContent({
           return;
         }
       }
+      const filesRoot = filesCwd?.replace(/\/+$/, "");
       const cwdRoot = effectiveCwd?.replace(/\/+$/, "");
-      if (cwdRoot && clean.startsWith(`${cwdRoot}/`)) {
+      if (filesRoot && clean.startsWith(`${filesRoot}/`)) {
+        clean = clean.slice(filesRoot.length + 1);
+      } else if (cwdRoot && clean.startsWith(`${cwdRoot}/`)) {
         clean = clean.slice(cwdRoot.length + 1);
       }
       clean = clean.replace(/^\.\/+/, "");
@@ -1645,6 +1655,7 @@ function ThreadPageContent({
       thread?.botHome,
       isBot,
       effectiveCwd,
+      filesCwd,
       panelDefaults,
       openWorkspacePanel,
       openFilesTab,
@@ -2331,7 +2342,7 @@ function ThreadPageContent({
         ) : showingFilesTab && threadId ? (
           <WorkspaceFilesBrowser
             targetId={thread?.targetId}
-            cwd={effectiveCwd}
+            cwd={filesCwd}
             focusFilterNonce={workspace.focusFilesFilterNonce}
             initialDir={filesInitialDir}
             initialDirNonce={filesInitialDirNonce}
@@ -2341,7 +2352,7 @@ function ThreadPageContent({
         ) : showingFileTab && threadId ? (
           <WorkspaceFileTabView
             targetId={thread?.targetId}
-            cwd={effectiveCwd}
+            cwd={filesCwd}
             filePath={activeWorkspaceTab.path}
             onOpenFileTab={(path) => openFileTab(threadId, path)}
             onReferenceInChat={handleReferenceInChat}

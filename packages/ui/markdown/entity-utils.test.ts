@@ -159,6 +159,69 @@ describe("remarkInlineEntities", () => {
     expect(pChildren[10]).toEqual({ type: "html", value: "<span>ENG-55</span>" })
     expect(tree.children[1]).toEqual({ type: "code", value: "const x = 'ENG-44 #12 TH-3'" })
   })
+
+  describe("inline code holding a single entity token", () => {
+    const run = (value: string): unknown => {
+      const tree = {
+        type: "root",
+        children: [{ type: "paragraph", children: [{ type: "inlineCode", value }] }],
+      }
+      remarkInlineEntities()(tree)
+      return tree.children[0]!.children[0]!
+    }
+    const codeLink = (url: string, raw: string) => ({
+      type: "link",
+      url,
+      children: [{ type: "text", value: raw }],
+      data: { hProperties: { dataEntityCode: "true" } },
+    })
+
+    test("issue code `SKI-5` becomes an entity link", () => {
+      expect(run("SKI-5")).toEqual(codeLink("ton-entity://issue/SKI-5", "SKI-5"))
+    })
+
+    test("surrounding whitespace is trimmed", () => {
+      expect(run(" SKI-5 ")).toEqual(codeLink("ton-entity://issue/SKI-5", "SKI-5"))
+    })
+
+    test("thread code `TH-12` becomes a thread link", () => {
+      expect(run("TH-12")).toEqual(codeLink("ton-entity://thread/TH-12", "TH-12"))
+    })
+
+    test("PR refs and GitHub PR URLs become PR links", () => {
+      expect(run("repo#42")).toEqual(codeLink("ton-entity://pr/repo%2342", "repo#42"))
+      expect(run("https://github.com/o/r/pull/4")).toEqual(
+        codeLink(
+          `ton-entity://pr/${encodeURIComponent("https://github.com/o/r/pull/4")}`,
+          "https://github.com/o/r/pull/4"
+        )
+      )
+    })
+
+    test("partial matches stay inline code", () => {
+      expect(run("foo SKI-5")).toEqual({ type: "inlineCode", value: "foo SKI-5" })
+      expect(run("SKI-5 SKI-6")).toEqual({ type: "inlineCode", value: "SKI-5 SKI-6" })
+      expect(run("SKI-5.")).toEqual({ type: "inlineCode", value: "SKI-5." })
+      expect(run("https://github.com/o/r/pull/4/files")).toEqual({
+        type: "inlineCode",
+        value: "https://github.com/o/r/pull/4/files",
+      })
+    })
+
+    test("excluded prefixes stay inline code", () => {
+      expect(run("UTF-8")).toEqual({ type: "inlineCode", value: "UTF-8" })
+      expect(run("SHA-256")).toEqual({ type: "inlineCode", value: "SHA-256" })
+    })
+
+    test("fenced code with a lone entity token is untouched", () => {
+      const tree = {
+        type: "root",
+        children: [{ type: "code", value: "SKI-5" }],
+      }
+      remarkInlineEntities()(tree)
+      expect(tree.children[0]).toEqual({ type: "code", value: "SKI-5" })
+    })
+  })
 })
 
 describe("Markdown integration (entities, file links, visual fences)", () => {
@@ -215,6 +278,34 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
     expect(resolvedHtml).not.toContain("ton-entity://")
     // Unresolved GitHub PR URL remains a normal working external link
     expect(resolvedHtml).toContain('href="https://github.com/acme/web/pull/5"')
+  })
+
+  test("inline-code entity tokens render as chips when resolved and as inline code otherwise", () => {
+    const md = [
+      "| Issue | Title |",
+      "| --- | --- |",
+      "| `SKI-5` | CI workflow |",
+      "| `SKI-404` | Unknown |",
+      "",
+      "Run `foo SKI-5` and check `UTF-8`.",
+    ].join("\n")
+    const html = renderToStaticMarkup(
+      React.createElement(MarkdownEntityResolverProvider, {
+        resolveEntity: (ref) =>
+          ref.kind === "issue" && ref.id === "SKI-5"
+            ? React.createElement("span", { "data-entity": ref.id }, `Issue:${ref.id}`)
+            : null,
+        children: React.createElement(Markdown, { mode: "full", children: md }),
+      })
+    )
+    expect(html).toContain('data-entity="SKI-5"')
+    expect(html).not.toContain("ton-entity://")
+    // Unresolved code entity falls back to inline code, not bare text.
+    expect(html).toMatch(/<code[^>]*>SKI-404<\/code>/)
+    expect(html).toMatch(/<code[^>]*>foo SKI-5<\/code>/)
+    expect(html).toMatch(/<code[^>]*>UTF-8<\/code>/)
+    // Short inline code never wraps mid-token.
+    expect(html).toMatch(/<code class="[^"]*whitespace-nowrap[^"]*">UTF-8<\/code>/)
   })
 
   test("resolves bare GFM-autolinked GitHub PR URLs when resolver handles PRs", () => {
