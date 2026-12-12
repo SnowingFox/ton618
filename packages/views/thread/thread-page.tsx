@@ -575,6 +575,24 @@ function ThreadPageContent({
         ? stream.status
         : "running"
       : (stream?.status ?? thread?.status ?? "idle");
+  // First paint of a settled thread: hand the transcript the hydrated stream as a
+  // deferred (transition) value, so the route change, header and composer commit at
+  // once and mounting a large transcript yields to input. A live thread skips this
+  // (steady stream updates would keep restarting the deferred render), and once the
+  // transcript has shown, updates pass straight through.
+  const deferredStream = React.useDeferredValue(stream);
+  const shownTranscriptRef = React.useRef<string | null>(null);
+  const firstPaint = shownTranscriptRef.current !== threadId;
+  const transcriptStream =
+    !firstPaint || stream?.activeTurnId
+      ? stream
+      : deferredStream?.threadId === threadId
+        ? deferredStream
+        : undefined;
+  React.useEffect(() => {
+    if (transcriptStream && threadId) shownTranscriptRef.current = threadId;
+  }, [transcriptStream, threadId]);
+
   // Background work (subagents / shells / monitors) for the tray + side view
   const threadTasks = React.useMemo(
     () => collectThreadTasks(stream, Date.now(), turnIsStale ? rawActiveTurnId : null),
@@ -2415,10 +2433,10 @@ function ThreadPageContent({
                 data-slot="transcript-top-fade"
                 className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
               />
-              {!stream && !error ? (
+              {!transcriptStream && !error ? (
                 // No stream state yet (cold load, or cached detail before its hydrate effect)
                 <TranscriptSkeleton />
-              ) : error && !stream ? (
+              ) : error && !transcriptStream ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
                   <p className="text-label font-medium text-destructive">
                     Failed to load thread
@@ -2434,7 +2452,7 @@ function ThreadPageContent({
                   targetId={thread?.targetId}
                   isCloud={Boolean(target?.machineId)}
                   cwd={effectiveCwd || thread?.cwd}
-                  stream={stream}
+                  stream={transcriptStream}
                   tasks={threadTasks}
                   activeTurnId={activeTurnId}
                   hasMoreTurns={hasMoreTurns}
