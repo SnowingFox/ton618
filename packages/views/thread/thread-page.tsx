@@ -135,6 +135,7 @@ import {
   computeThreadUsageTotals,
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
+import { TranscriptSkeleton } from "./transcript-skeleton";
 import {
   collectThreadTasks,
   getSubagentDisplayName,
@@ -2414,12 +2415,9 @@ function ThreadPageContent({
                 data-slot="transcript-top-fade"
                 className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
               />
-              {isLoading && !stream ? (
-                <div className="mx-auto flex w-full max-w-[740px] flex-1 flex-col gap-4 px-5 py-8">
-                  <Skeleton className="ml-auto h-10 w-2/3 rounded-2xl" />
-                  <Skeleton className="h-4 w-40 rounded-md" />
-                  <Skeleton className="h-24 w-full rounded-xl" />
-                </div>
+              {!stream && !error ? (
+                // No stream state yet (cold load, or cached detail before its hydrate effect)
+                <TranscriptSkeleton />
               ) : error && !stream ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
                   <p className="text-label font-medium text-destructive">
