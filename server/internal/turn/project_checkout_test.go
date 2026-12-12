@@ -133,24 +133,37 @@ func TestEnsureProjectCheckoutClonesWhenMissingAndFetchesWhenPresent(t *testing.
 	}
 }
 
-func TestEnsureProjectCheckoutRefusesForeignOrPlainDirectories(t *testing.T) {
+func TestEnsureProjectCheckoutAvoidsForeignOrPlainDirectories(t *testing.T) {
 	ctx := context.Background()
 	remote := newRemoteRepo(t)
 	other := newRemoteRepo(t)
 	m := newFakeMachineTarget(t)
 
-	// A stale checkout of another repository under the same name is never used.
+	// A checkout of another repository under the same name is never used: this project gets
+	// its own <name>-<id prefix> directory instead.
 	runGit(t, m.home, "clone", other, filepath.Join(m.home, "skills"))
-	_, err := ensureProjectCheckout(ctx, m, protocol.Project{ID: "p1", Name: "skills", RepoURL: remote})
-	if err == nil || !strings.Contains(err.Error(), "not") {
-		t.Fatalf("foreign checkout accepted: %v", err)
+	proj := protocol.Project{ID: "abcdef12-3456", Name: "skills", RepoURL: remote}
+	path, err := ensureProjectCheckout(ctx, m, proj)
+	if err != nil {
+		t.Fatalf("collision not resolved: %v", err)
+	}
+	if filepath.Base(path) != "skills-abcdef12" {
+		t.Fatalf("collision path = %q, want .../skills-abcdef12", path)
+	}
+	if got := strings.TrimSpace(runGit(t, path, "config", "--get", "remote.origin.url")); got != remote {
+		t.Fatalf("alt checkout origin = %q, want %q", got, remote)
+	}
+	if got := strings.TrimSpace(runGit(t, filepath.Join(m.home, "skills"), "config", "--get", "remote.origin.url")); got != other {
+		t.Fatalf("the other project's checkout was touched: %q", got)
 	}
 
+	// A plain (non-git) directory under the name is left alone the same way.
 	if err := os.MkdirAll(filepath.Join(m.home, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ensureProjectCheckout(ctx, m, protocol.Project{ID: "p2", Name: "docs", RepoURL: remote}); err == nil {
-		t.Fatal("plain directory accepted as a checkout")
+	docs, err := ensureProjectCheckout(ctx, m, protocol.Project{ID: "p2", Name: "docs", RepoURL: remote})
+	if err != nil || filepath.Base(docs) != "docs-p2" {
+		t.Fatalf("plain directory collision: path=%q err=%v", docs, err)
 	}
 }
 

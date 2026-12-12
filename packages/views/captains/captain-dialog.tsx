@@ -430,6 +430,10 @@ function CaptainForm({
   const [crewEffort, setCrewEffort] = React.useState<EffortLevel>(
     (existing?.botConfig?.crewEffort as EffortLevel | undefined) ?? "high",
   );
+  // Crew effort is pinned independently of the crew model (empty = the captain's effort).
+  const [crewEffortPinned, setCrewEffortPinned] = React.useState<boolean>(
+    Boolean(existing?.botConfig?.crewEffort),
+  );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
     existing?.botConfig?.maxConcurrentCrew ?? 4,
   );
@@ -472,6 +476,7 @@ function CaptainForm({
       setCrewModelKey(cfg.crewModelKey ?? "");
       setCrewRouteId(cfg.crewRouteId ?? "");
       if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
+      setCrewEffortPinned(Boolean(cfg.crewEffort));
       if (typeof cfg.maxConcurrentCrew === "number") {
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
@@ -591,6 +596,8 @@ function CaptainForm({
           machineProject:
             allProjects.find((p) => p.id === selectedMachine.projectId)?.name ?? "another project",
           project: selectedProject.name,
+          checkoutPath:
+            selectedProject.machineCheckoutPath || `/workspace/${selectedProject.name}`,
         }
       : null;
 
@@ -646,7 +653,7 @@ function CaptainForm({
         crewHarness === SAME_AS_BOT && !crewRouteId
           ? undefined
           : crewRouteId || undefined,
-      crewEffort: crewHarness === SAME_AS_BOT && !crewModelKey ? undefined : crewEffort,
+      crewEffort: crewEffortPinned ? crewEffort : undefined,
       maxConcurrentCrew: clampedMax,
       branchPrefix: branchPrefix.trim() || "ton618",
       prDefaultDraft,
@@ -922,7 +929,7 @@ function CaptainForm({
                   captain&apos;s project {machineProjectMismatch.project} will be checked out on it
                   at{" "}
                   <span className="font-mono text-[11px] break-all">
-                    /workspace/{machineProjectMismatch.project}
+                    {machineProjectMismatch.checkoutPath}
                   </span>
                 </span>
               </p>
@@ -1141,22 +1148,18 @@ function CaptainForm({
                         targetId={selectedTarget?.id ?? null}
                         modelKey={crewModelKey || modelKey}
                         routeId={crewModelKey ? crewRouteId : routeId}
-                        effort={crewModelInherited ? effort : crewEffort}
+                        effort={crewEffortPinned ? crewEffort : effort}
                         fastMode={false}
                         className={cn(crewModelInherited && "text-muted-foreground-1")}
                         onSelectModel={(entry) => {
-                          // Picking a model pins it; carry the inherited effort over.
-                          if (crewModelInherited) setCrewEffort(effort);
+                          // Picking a model pins the model only; effort stays as it is.
                           setCrewModelKey(entry.key);
                           setCrewRouteId(entry.routeId);
                         }}
                         onEffortChange={(next) => {
-                          // Changing effort while inheriting pins the captain's model with it.
-                          if (crewModelInherited) {
-                            setCrewModelKey(modelKey);
-                            setCrewRouteId(routeId);
-                          }
+                          // Changing effort pins effort only; the model keeps following the captain.
                           setCrewEffort(next);
+                          setCrewEffortPinned(true);
                         }}
                         onFastModeChange={() => {}}
                       />

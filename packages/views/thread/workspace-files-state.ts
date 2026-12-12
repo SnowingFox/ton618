@@ -110,13 +110,13 @@ export function resolveWorkspaceFilesState({
 
 export interface ResolveFilesCwdInput {
   thread?: { worktreePath?: string | null; cwd?: string | null; targetId?: string | null };
-  project?: { name?: string | null; cwd?: string | null; targetId?: string | null };
+  project?: {
+    name?: string | null;
+    cwd?: string | null;
+    targetId?: string | null;
+    machineCheckoutPath?: string | null;
+  };
   target?: { id?: string; machineId?: string | null; defaultCwd?: string | null };
-}
-
-function lastPathSegment(p: string): string {
-  const parts = p.replace(/\\/g, "/").replace(/\/+$/, "").split("/");
-  return parts[parts.length - 1] ?? "";
 }
 
 /**
@@ -137,12 +137,8 @@ export function resolveFilesCwd({
   const sameTarget =
     !project?.targetId || !thread?.targetId || project.targetId === thread.targetId;
   if (projectCwd && sameTarget) return projectCwd;
-  const root = target?.defaultCwd?.trim().replace(/\/+$/, "");
-  if (target?.machineId && root && project) {
-    const name = (projectCwd ? lastPathSegment(projectCwd) : "") || project.name?.trim() || "";
-    if (name && !/[/\\]/.test(name) && name !== "." && name !== "..") {
-      return `${root}/${name}`;
-    }
-  }
+  // The server's checkout path for the project on a cloud machine (it clones there).
+  const checkout = project?.machineCheckoutPath?.trim();
+  if (target?.machineId && checkout) return checkout;
   return target?.defaultCwd?.trim() || undefined;
 }

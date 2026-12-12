@@ -381,6 +381,10 @@ export function SetupTab({
   const [crewModelPinned, setCrewModelPinned] = React.useState<boolean>(
     Boolean(bot?.botConfig?.crewModelKey),
   );
+  // Effort is pinned on its own (server: botConfig.crewEffort, else the captain's effort).
+  const [crewEffortPinned, setCrewEffortPinned] = React.useState<boolean>(
+    Boolean(bot?.botConfig?.crewEffort),
+  );
   const [crewHarness, setCrewHarness] = React.useState<HarnessId>(
     bot?.botConfig?.crewHarness ?? bot?.harness ?? "claude-code",
   );
@@ -423,6 +427,7 @@ export function SetupTab({
     setCrewRuntime(initialCrewRuntime);
     setCrewHarnessPinned(Boolean(bot.botConfig?.crewHarness));
     setCrewModelPinned(Boolean(bot.botConfig?.crewModelKey));
+    setCrewEffortPinned(Boolean(bot.botConfig?.crewEffort));
     setCrewHarness(bot.botConfig?.crewHarness ?? bot.harness);
     setCrewModelKey(bot.botConfig?.crewModelKey ?? bot.modelKey);
     setCrewRouteId(bot.botConfig?.crewRouteId ?? bot.routeId);
@@ -512,7 +517,7 @@ export function SetupTab({
       crewHarness: crewHarnessPinned ? crewHarness : undefined,
       crewModelKey: crewModelPinned ? crewModelKey || undefined : undefined,
       crewRouteId: crewModelPinned ? crewRouteId || undefined : undefined,
-      crewEffort: crewModelPinned ? crewEffort : undefined,
+      crewEffort: crewEffortPinned ? crewEffort : undefined,
       maxConcurrentCrew: clampedMax,
       branchPrefix: branchPrefix.trim() || undefined,
       prDefaultDraft,
@@ -795,7 +800,7 @@ export function SetupTab({
                 }}
                 onEffortChange={(next) => {
                   setCrewEffort(next);
-                  setCrewModelPinned(true);
+                  setCrewEffortPinned(true);
                   setDirty(true);
                 }}
                 onFastModeChange={() => {}}

@@ -185,7 +185,22 @@ export function ThreadUsagePopover({
   ]);
 
   const hasUsage = usage.totalTokens > 0 || usage.totalCostUsd > 0;
-  if (!hasUsage) return null;
+  // While the thread (or its usage) is loading, hold the chip's slot so the header actions
+  // don't shift when the numbers arrive (CLAUDE.md: no layout shift on load). A loaded
+  // thread with no usage yet renders nothing.
+  if (!hasUsage) {
+    if (thread && (thread.messageCount ?? 0) === 0) return null;
+    return (
+      <span
+        data-slot="thread-usage-summary-skeleton"
+        aria-hidden="true"
+        className={cn("inline-flex h-7 items-center gap-1.5 rounded-md px-2", className)}
+      >
+        <Skeleton className="h-3 w-9" />
+        <Skeleton className="h-3 w-7" />
+      </span>
+    );
+  }
 
   const tokensLabel = formatTokens(usage.totalTokens);
   const costLabel = formatCompactCost(usage.totalCostUsd);

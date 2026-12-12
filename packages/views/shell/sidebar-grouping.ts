@@ -171,29 +171,30 @@ export function groupThreadsByBranch(
   return out;
 }
 
+type BotOwnershipFields = Pick<Thread, "isCaptain" | "captainId" | "crewOfCaptain">;
+
 /**
- * True for threads that belong to a bot (captain) rather than to the user: the captain
- * thread itself and every crew thread it recruited or spawned. Bots manage their own
- * sessions, so these never appear in the user's own thread lists — even when the captain
- * is archived, deleted or simply not in the loaded page of threads.
+ * True for threads that belong to a captain (bot) rather than to the user: the captain thread
+ * itself and its crew (the server marks a thread `crewOfCaptain` when its `captainId` is a
+ * captain). Captains manage their own sessions, so these stay out of the user's thread lists
+ * even when the captain is archived or not in the loaded page. A helper thread spawned by an
+ * ordinary thread also has a `captainId` but is the user's own.
  */
-export function isBotOwnedThread(thread: Pick<Thread, "isCaptain" | "captainId">): boolean {
-  return Boolean(thread.isCaptain) || Boolean(thread.captainId?.trim());
+export function isBotOwnedThread(thread: BotOwnershipFields): boolean {
+  return Boolean(thread.isCaptain) || (Boolean(thread.crewOfCaptain) && Boolean(thread.captainId?.trim()));
 }
 
-/** The user's own threads: drops captains and crew (see `isBotOwnedThread`). */
-export function filterUserThreads<T extends Pick<Thread, "isCaptain" | "captainId">>(
-  threads: readonly T[],
-): T[] {
+/** The user's own threads: drops captains and their crew (see `isBotOwnedThread`). */
+export function filterUserThreads<T extends BotOwnershipFields>(threads: readonly T[]): T[] {
   return threads.filter((thread) => !isBotOwnedThread(thread));
 }
 
 /**
  * Partitions sidebar threads into pinned threads and project groups (Project -> Branch -> threads).
  *
- * - Archived threads, Captains, and every crew thread (any non-empty `captainId`) are
- *   excluded: crew render under their Captain in the Captains section, or nowhere when
- *   that Captain is archived or gone. Only the user's own threads are grouped here.
+ * - Archived threads, Captains, and Captain crew (`crewOfCaptain`) are excluded: crew render
+ *   under their Captain in the Captains section, or nowhere when that Captain is archived.
+ *   Only the user's own threads (including helper threads of ordinary threads) are grouped.
  * - Project groups keep a stable order: pinned projects first, then `sortOrder`, then
  *   creation time. They never reorder on thread activity.
  * - Inside a project, threads are grouped by branch in a stable order (default branch first,

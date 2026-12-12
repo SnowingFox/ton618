@@ -362,6 +362,10 @@ export interface Project {
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Repository the project was created from (projects.repo_url). */
+  repoUrl?: string;
+  /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */
+  machineCheckoutPath?: string;
 }
 
 export interface ProjectCommit {
@@ -471,6 +475,8 @@ export interface Thread {
   isCaptain?: boolean;
   /** Set on crew threads: the Captain that recruited this thread. */
   captainId?: string;
+  /** True when `captainId` names a captain (bot): the thread is that captain's crew. */
+  crewOfCaptain?: boolean;
   captainDescription?: string;
   captainAvatar?: CaptainAvatar;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */

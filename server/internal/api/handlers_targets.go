@@ -506,12 +506,14 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	paths, err := execTarget.ListFiles(r.Context(), cwd, query, limit)
-	if err != nil && cwd != "" && tgtCfg.DefaultCwd != "" && cwd != tgtCfg.DefaultCwd &&
-		(errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "no such file or directory") || strings.Contains(strings.ToLower(err.Error()), "does not exist")) {
-		// Cross-target fallback: e.g. a local project's cwd was requested against a cloud machine.
-		paths, err = execTarget.ListFiles(r.Context(), tgtCfg.DefaultCwd, query, limit)
-	}
 	if err != nil {
+		// A missing folder (e.g. a checkout not cloned yet, or another target's path) is 404
+		// so the UI shows "workspace not ready"; listing a different folder instead would
+		// return paths relative to a root the client didn't ask for.
+		if errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "no such file or directory") || strings.Contains(strings.ToLower(err.Error()), "does not exist") {
+			writeError(w, http.StatusNotFound, "cwd_not_found", err.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "list_files_failed", err.Error())
 		return
 	}

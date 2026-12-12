@@ -15,7 +15,7 @@ import (
 )
 
 // MachineWorkspaceRoot is the persistent volume inside a cloud machine (deploy/machines/Dockerfile).
-const MachineWorkspaceRoot = "/workspace"
+const MachineWorkspaceRoot = protocol.MachineWorkspaceRoot
 
 // checkoutRoot is the preferred checkout root probed on targets (tests point it elsewhere).
 var checkoutRoot = MachineWorkspaceRoot
@@ -40,18 +40,7 @@ func ProjectCheckoutPath(project protocol.Project, onMachine bool) string {
 }
 
 func projectCheckoutName(project protocol.Project) string {
-	if n := sanitizeSkillName(project.Name); n != "" {
-		return n
-	}
-	if repo := strings.TrimSpace(project.RepoURL); repo != "" {
-		if n := sanitizeSkillName(target.RepoNameFromURL(repo)); n != "" {
-			return n
-		}
-	}
-	if n := sanitizeSkillName(project.ID); n != "" {
-		return n
-	}
-	return "project"
+	return protocol.MachineCheckoutName(project)
 }
 
 type checkoutEntry struct {
@@ -149,8 +138,35 @@ func (c *Coordinator) cachedProjectCheckout(tgtCfg protocol.ExecutionTarget, pro
 // ensureProjectCheckout probes <root>/<name> on tgt (root = /workspace when writable, else
 // $HOME), then fetches an existing clone of project.RepoURL or clones a missing one.
 func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project) (string, error) {
+	path, err := ensureProjectCheckoutNamed(ctx, tgt, project, projectCheckoutName(project))
+	var occ *checkoutOccupiedError
+	if errors.As(err, &occ) {
+		// Another project with the same (sanitized) name owns <root>/<name> on this target:
+		// use a per-project directory instead of failing every turn of this project.
+		return ensureProjectCheckoutNamed(ctx, tgt, project, projectCheckoutAltName(project))
+	}
+	return path, err
+}
+
+// checkoutOccupiedError: <root>/<name> exists but is not a clone of the project's repo.
+type checkoutOccupiedError struct{ msg string }
+
+func (e *checkoutOccupiedError) Error() string { return e.msg }
+
+// projectCheckoutAltName is the collision-free checkout directory: <name>-<project id prefix>.
+func projectCheckoutAltName(project protocol.Project) string {
+	id := strings.ReplaceAll(strings.TrimSpace(project.ID), "-", "")
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	if id == "" {
+		return projectCheckoutName(project) + "-2"
+	}
+	return projectCheckoutName(project) + "-" + strings.ToLower(id)
+}
+
+func ensureProjectCheckoutNamed(ctx context.Context, tgt target.ExecutionTarget, project protocol.Project, name string) (string, error) {
 	repoURL := strings.TrimSpace(project.RepoURL)
-	name := projectCheckoutName(project)
 	pref := target.ShellQuote(checkoutRoot)
 	script := `root="$HOME"
 if [ -d ` + pref + ` ] && [ -w ` + pref + ` ]; then root=` + pref + `; fi
@@ -180,7 +196,7 @@ fi
 	switch kv["state"] {
 	case "present":
 		if !sameRepoURL(kv["origin"], repoURL) {
-			return "", fmt.Errorf("%s is a checkout of %q, not %q", dest, kv["origin"], repoURL)
+			return "", &checkoutOccupiedError{fmt.Sprintf("%s is a checkout of %q, not %q", dest, kv["origin"], repoURL)}
 		}
 		path := firstNonEmptyStr(kv["path"], dest)
 		fetchCheckout(ctx, tgt, path)
@@ -191,7 +207,7 @@ fi
 		}
 		return cloneCheckout(ctx, tgt, repoURL, dest, strings.TrimSpace(project.DefaultBranch))
 	case "occupied":
-		return "", fmt.Errorf("%s exists and is not a git repository", dest)
+		return "", &checkoutOccupiedError{fmt.Sprintf("%s exists and is not a git repository", dest)}
 	default:
 		return "", fmt.Errorf("probe checkout: unexpected output %q", firstLine(res.Stdout))
 	}
