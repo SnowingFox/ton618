@@ -449,7 +449,7 @@ function WorkspaceFilesStateView({
   }
 }
 
-interface WorkspaceTreeListProps {
+export interface WorkspaceTreeListProps {
   targetId?: string;
   cwd?: string;
   selectedPath?: string | null;
@@ -462,10 +462,10 @@ interface WorkspaceTreeListProps {
 }
 
 /**
- * Reusable interactive file tree rendered in the right-hand file explorer rail
- * of both the `Files` tab and any opened file tab.
+ * Reusable interactive file tree rendered in the file explorer rail,
+ * the WorkspacePanel Files tab, and the Overview file tree section.
  */
-function WorkspaceTreeList({
+export function WorkspaceTreeList({
   targetId,
   cwd,
   selectedPath,

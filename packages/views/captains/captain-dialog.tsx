@@ -136,7 +136,7 @@ function AvatarEditor({
           />
         }
       >
-        <CaptainAvatar avatar={avatar} name={name || "Bot"} size={72} />
+        <CaptainAvatar avatar={avatar} name={name || "Captain"} size={72} />
         <span className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-border-2 bg-popover text-muted-foreground-1 shadow-plate transition-colors group-hover/avatar:text-foreground">
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
@@ -598,7 +598,7 @@ function CaptainForm({
     value: string,
     sameFallback?: string,
   ): React.ReactNode => {
-    if (value === SAME_AS_BOT) return sameFallback ?? "Same as bot";
+    if (value === SAME_AS_BOT) return sameFallback ?? "Same as captain";
     if (value.startsWith(MACHINE_PREFIX)) {
       const m = machines.find((item) => item.id === value.slice(MACHINE_PREFIX.length));
       if (!m) return "Cloud machine";
@@ -691,10 +691,10 @@ function CaptainForm({
         },
         {
           onSuccess: () => {
-            toast.success("Bot updated");
+            toast.success("Captain updated");
             closeCaptainDialog();
           },
-          onError: (err) => toast.error(err.message || "Could not update Bot"),
+          onError: (err) => toast.error(err.message || "Could not update Captain"),
         },
       );
       return;
@@ -722,11 +722,11 @@ function CaptainForm({
       },
       {
         onSuccess: (card) => {
-          toast.success("Bot created", { description: card.title });
+          toast.success("Captain created", { description: card.title });
           closeCaptainDialog();
           nav.push(`/bots/${card.id}`);
         },
-        onError: (err) => toast.error(err.message || "Could not create Bot"),
+        onError: (err) => toast.error(err.message || "Could not create Captain"),
       },
     );
   };
@@ -758,7 +758,7 @@ function CaptainForm({
             aria-hidden="true"
             className="min-w-0 flex-1 truncate text-label font-medium text-foreground"
           >
-            {isEdit ? "Edit Bot" : "New Bot"}
+            {isEdit ? "Edit Captain" : "New Captain"}
           </span>
         </div>
 
@@ -770,19 +770,19 @@ function CaptainForm({
               onChange={setAvatar}
             />
             <DialogTitle className="sr-only">
-              {isEdit ? "Edit Bot" : "New Bot"}
+              {isEdit ? "Edit Captain" : "New Captain"}
             </DialogTitle>
             <input
               autoFocus={!isEdit}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Name your Bot"
+              placeholder="Name your Captain"
               aria-label="Name"
               maxLength={60}
               className="h-9 w-full bg-transparent text-center text-[20px] font-medium tracking-[-0.01em] text-foreground outline-none placeholder:text-muted-foreground-3"
             />
             <DialogDescription className="-mt-1 text-center text-caption text-muted-foreground-2">
-              A bot is a persistent coordinator with its own soul and memory. It
+              A captain is a persistent coordinator with its own soul and memory. It
               hands code to crew threads and tells you what needs you.
             </DialogDescription>
           </div>
@@ -1020,11 +1020,11 @@ function CaptainForm({
                     >
                       <SelectTrigger size="sm" className="w-[180px]">
                         <SelectValue>
-                          {renderRuntimeTriggerLabel(crewRuntime, "Same as bot")}
+                          {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value={SAME_AS_BOT}>Same as bot</SelectItem>
+                        <SelectItem value={SAME_AS_BOT}>Same as captain</SelectItem>
                         {standaloneTargets.length > 0 && (
                           <SelectGroup>
                             <SelectLabel>Local &amp; SSH</SelectLabel>
@@ -1092,7 +1092,7 @@ function CaptainForm({
                       <SelectTrigger size="sm" className="w-[180px]">
                         <SelectValue>
                           {crewHarness === SAME_AS_BOT ? (
-                            "Same as bot"
+                            "Same as captain"
                           ) : (
                             <span className="flex items-center gap-1.5">
                               <HarnessLogo harness={crewHarness} size={13} />
@@ -1102,7 +1102,7 @@ function CaptainForm({
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value={SAME_AS_BOT}>Same as bot</SelectItem>
+                        <SelectItem value={SAME_AS_BOT}>Same as captain</SelectItem>
                         {HARNESS_ORDER.map((h) => (
                           <SelectItem key={h} value={h}>
                             <span className="flex items-center gap-1.5">
@@ -1196,7 +1196,7 @@ function CaptainForm({
 
                   <DialogRow
                     label="Auto-wake on crew finish"
-                    hint="Resume bot when a crew run settles"
+                    hint="Resume captain when a crew run settles"
                   >
                     <Switch
                       size="sm"
@@ -1237,7 +1237,7 @@ function CaptainForm({
                   </div>
                   <span className="truncate text-micro text-muted-foreground-2">
                     {instructionsTab === "soul"
-                      ? "Bot persona & boundaries"
+                      ? "Captain persona & boundaries"
                       : "Rules inherited by every crew thread"}
                   </span>
                 </div>
@@ -1253,7 +1253,7 @@ function CaptainForm({
                       className="min-h-[104px] w-full resize-y rounded-md border border-border-1 bg-card/60 px-2.5 py-2 font-mono text-caption leading-[18px] text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
                     />
                     <span className="text-micro text-muted-foreground-3">
-                      The bot refines this over time; edit it any time from the Setup tab.
+                      The captain refines this over time; edit it any time from the Setup tab.
                     </span>
                   </>
                 ) : (
@@ -1311,12 +1311,12 @@ function CaptainForm({
                   onClick={() =>
                     deleteBot.mutate(existing.id, {
                       onSuccess: () => {
-                        toast.success("Bot deleted");
+                        toast.success("Captain deleted");
                         closeCaptainDialog();
                         if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
                       },
                       onError: (err) =>
-                        toast.error(err.message || "Could not delete Bot"),
+                        toast.error(err.message || "Could not delete Captain"),
                     })
                   }
                 >
@@ -1363,7 +1363,7 @@ function CaptainForm({
                       { id: existing.id, patch: { archived: true } },
                       {
                         onSuccess: () => {
-                          toast.success("Bot archived");
+                          toast.success("Captain archived");
                           closeCaptainDialog();
                           if (nav.pathname === `/bots/${existing.id}`) nav.push("/fleet");
                         },
@@ -1402,7 +1402,7 @@ function CaptainForm({
               ) : (
                 <>
                   <Check className="size-3.5" aria-hidden="true" />
-                  {isEdit ? "Save" : "Create Bot"}
+                  {isEdit ? "Save" : "Create Captain"}
                 </>
               )}
             </Button>

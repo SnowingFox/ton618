@@ -532,14 +532,14 @@ export function SetupTab({
       {
         onSuccess: () => {
           setDirty(false);
-          toast.success("Bot settings saved");
+          toast.success("Captain settings saved");
         },
         onError: (err) => toast.error(err.message || "Couldn't save settings"),
       },
     );
   };
 
-  const name = card?.title || thread?.title || "Bot";
+  const name = card?.title || thread?.title || "Captain";
   const avatar = card?.captainAvatar ?? thread?.captainAvatar;
   const mission = card?.captainDescription ?? thread?.captainDescription;
 
@@ -651,7 +651,7 @@ export function SetupTab({
           </div>
         ) : (
           <div className="flex flex-col divide-y-[0.5px] divide-border-1/70">
-            <SetupFieldRow label="Bot runtime">
+            <SetupFieldRow label="Captain runtime">
               <Select
                 value={botRuntime}
                 onValueChange={(v) => {
@@ -1030,11 +1030,11 @@ export function SetupTab({
                 { id: botId, patch: { archived: true } },
                 {
                   onSuccess: () => {
-                    toast.success("Bot archived");
+                    toast.success("Captain archived");
                     if (onDeleted) onDeleted();
                     else nav.push("/fleet");
                   },
-                  onError: (err) => toast.error(err.message || "Couldn't archive bot"),
+                  onError: (err) => toast.error(err.message || "Couldn't archive captain"),
                 },
               )
             }
@@ -1053,7 +1053,7 @@ export function SetupTab({
                 onClick={() =>
                   deleteBot.mutate(botId, {
                     onSuccess: () => {
-                      toast.success("Bot deleted");
+                      toast.success("Captain deleted");
                       if (onDeleted) onDeleted();
                       else nav.push("/fleet");
                     },

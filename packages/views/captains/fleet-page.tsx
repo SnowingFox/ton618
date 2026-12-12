@@ -84,7 +84,7 @@ export function FleetPage(): React.JSX.Element {
         actions={
           <Button size="sm" onClick={openNewCaptainDialog}>
             <Plus className="size-3.5" />
-            New Bot
+            New Captain
           </Button>
         }
       />
@@ -149,10 +149,10 @@ export function FleetPage(): React.JSX.Element {
             </section>
           )}
 
-          {/* Bots */}
+          {/* Captains */}
           <section className="flex flex-col gap-2">
             <SectionTitle
-              title="Bots"
+              title="Captains"
               count={summary?.captains.length ?? 0}
               action={
                 <button
@@ -175,9 +175,9 @@ export function FleetPage(): React.JSX.Element {
                   <Plus className="size-4" />
                 </span>
                 <span className="flex flex-col">
-                  <span className="text-label font-medium text-foreground">Create a Bot</span>
+                  <span className="text-label font-medium text-foreground">Create a Captain</span>
                   <span className="text-caption text-muted-foreground-2">
-                    A bot keeps its own soul and memory, hands code to crew threads, and tells you when something needs you.
+                    A captain keeps its own soul and memory, hands code to crew threads, and tells you when something needs you.
                   </span>
                 </span>
               </button>
@@ -318,7 +318,7 @@ function FleetThreadRow({
           )}
           {isCaptain && (
             <span className="shrink-0 rounded-sm bg-secondary px-1 text-[10px] leading-4 font-medium text-muted-foreground-1">
-              Bot
+              Captain
             </span>
           )}
         </span>
@@ -380,7 +380,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="min-w-0 truncate text-label font-medium text-foreground">
-            {captain.title || "Bot"}
+            {captain.title || "Captain"}
           </span>
           {working && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
         </span>

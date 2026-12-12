@@ -29,6 +29,7 @@ import {
   getSubagentStatusText,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { WorkspaceTreeList } from "../thread/file-workspace";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -53,14 +54,19 @@ export interface PendingNeedsYou {
 export interface OverviewTabProps {
   threadId: string;
   thread?: Thread;
+  /** Target-validated working directory for the file tree & git status. */
+  cwd?: string;
+  /** Directory the file tree browses (project checkout on a shared machine). Defaults to cwd. */
+  filesCwd?: string;
   isBot: boolean;
   stream?: ThreadStreamState;
   pendingNeedsYou?: PendingNeedsYou | null;
   onOpenTab: (tab: WorkspacePanelTab) => void;
   onOpenBotFile: (path: string) => void;
   onOpenSubagent: (taskId: string) => void;
-  /** Opens an issue as its own panel tab (bot Overview rows). */
+  /** Opens an issue as its own panel tab (captain Overview rows). */
   onOpenIssue?: (issue: Issue) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
   onOpenWorkspaceChanges?: () => void;
   onOpenWorkspaceFiles?: () => void;
   onNavigateThread?: (threadId: string) => void;
@@ -86,16 +92,19 @@ function resolveSubagentStatus(
 /* Overview Tab                                                               */
 /* -------------------------------------------------------------------------- */
 
-/** Bots get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
+/** Captains get the issue/crew/PR-focused BotOverview; ordinary threads keep the thread overview. */
 export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
   if (props.isBot) {
     return (
       <BotOverview
         botId={props.threadId}
         thread={props.thread}
+        cwd={props.filesCwd ?? props.cwd}
         stream={props.stream}
         onOpenIssue={props.onOpenIssue ?? (() => undefined)}
         onOpenSubagent={props.onOpenSubagent}
+        onOpenWorkspaceFile={props.onOpenWorkspaceFile}
+        onOpenWorkspaceFiles={props.onOpenWorkspaceFiles}
         onNavigateThread={props.onNavigateThread}
         className={props.className}
       />
@@ -107,22 +116,26 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
 function ThreadOverview({
   threadId,
   thread,
+  cwd,
+  filesCwd,
   stream,
   pendingNeedsYou,
   onOpenTab,
   onOpenSubagent,
+  onOpenWorkspaceFile,
   onOpenWorkspaceChanges,
   onOpenWorkspaceFiles,
   className,
 }: OverviewTabProps): React.JSX.Element {
   const [artifactsOpen, setArtifactsOpen] = React.useState(true);
+  const [filesOpen, setFilesOpen] = React.useState(true);
 
   const threadPRsQuery = useThreadPRs(threadId);
   const projectPRsQuery = useProjectPRs(thread?.projectId ? thread.projectId : undefined, {
     enabled: Boolean(thread?.projectId),
   });
 
-  const effectiveCwd = thread?.worktreePath || thread?.cwd;
+  const effectiveCwd = cwd || thread?.worktreePath || thread?.cwd;
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
     enabled: Boolean(thread?.targetId && effectiveCwd),
   });
@@ -415,6 +428,59 @@ function ThreadOverview({
             )}
           </CollapsibleContent>
         </Collapsible>
+
+        {/* Collapsible Workspace File Tree right inside Overview */}
+        {thread?.targetId && effectiveCwd && (
+          <Collapsible
+            open={filesOpen}
+            onOpenChange={setFilesOpen}
+            className="flex flex-col gap-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <CollapsibleTrigger
+                render={
+                  <button
+                    type="button"
+                    className="group/sec inline-flex cursor-pointer items-center gap-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:text-foreground"
+                  />
+                }
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3 text-muted-foreground-3 transition-transform duration-150",
+                    filesOpen && "rotate-90",
+                  )}
+                />
+                <span>Files</span>
+              </CollapsibleTrigger>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenWorkspaceFiles ? onOpenWorkspaceFiles() : onOpenTab("files")
+                }
+                className="inline-flex cursor-pointer items-center gap-0.5 text-micro text-muted-foreground-2 transition-colors hover:text-foreground"
+              >
+                <span>Open tab</span>
+                <ArrowRight className="size-3" />
+              </button>
+            </div>
+            <CollapsibleContent>
+              <div className="flex max-h-[340px] flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/50">
+                <WorkspaceTreeList
+                  targetId={thread.targetId}
+                  cwd={filesCwd || effectiveCwd}
+                  compact
+                  onSelectFile={(filePath) =>
+                    onOpenWorkspaceFile
+                      ? onOpenWorkspaceFile(filePath)
+                      : onOpenTab("files")
+                  }
+                  onDoubleClickFile={onOpenWorkspaceFile}
+                />
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
       </div>
     </div>
   );

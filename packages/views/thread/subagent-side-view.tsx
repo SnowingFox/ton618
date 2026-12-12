@@ -114,6 +114,8 @@ export interface SubagentSideViewProps {
   presentation?: SideSheetPresentation;
   /** The thread runs on a cloud machine. */
   isCloud?: boolean;
+  /** Embedded inside WorkspacePanel: omits the redundant outer SideSheet and subagent tab bar. */
+  embedded?: boolean;
 }
 
 type ActivePaneTab = { kind: "overview" } | { kind: "task"; taskId: string };
@@ -1153,6 +1155,7 @@ export function SubagentSideView({
   onOpenDiff,
   presentation = "docked",
   isCloud = false,
+  embedded = false,
 }: SubagentSideViewProps): React.JSX.Element {
   const prsQuery = useThreadPRs(threadId);
   const repoPRs = prsQuery.data?.pullRequests;
@@ -1274,26 +1277,17 @@ export function SubagentSideView({
   const closedSubagents = allSubagents.filter((e) => !openBlockIds.has(e.blockId));
   const isFullscreen = presentation === "fullscreen";
 
-  return (
-    <SideSheet
-      onClose={onClose}
-      presentation={presentation}
-      defaultWidth={520}
-      label="Subagents"
-      data-slot="subagent-side-view"
-      className={cn(
-        presentation === "docked" && expanded && "!w-[min(760px,58%)] !max-w-[58%]",
-      )}
+  const innerContent = (
+    <ErrorBoundary
+      resetKeys={[
+        threadId,
+        activeTab.kind === "task" ? activeTab.taskId : "overview",
+      ]}
+      title="Couldn't show this subagent"
+      description="Something went wrong rendering its transcript."
     >
-      <ErrorBoundary
-        resetKeys={[
-          threadId,
-          activeTab.kind === "task" ? activeTab.taskId : "overview",
-        ]}
-        title="Couldn't show this subagent"
-        description="Something went wrong rendering its transcript."
-      >
-        {/* Two-pane tab header: ≡ Overview | Subagent tabs | + ... tokens | maximize | close */}
+      {/* Two-pane tab header (omitted when embedded inside WorkspacePanel's own tab bar) */}
+      {!embedded && (
         <div
           data-slot="subagent-tab-bar"
           className="relative z-10 flex h-11 shrink-0 items-center gap-1 bg-panel px-2"
@@ -1458,8 +1452,9 @@ export function SubagentSideView({
             <SideSheetClose />
           </div>
         </div>
+      )}
 
-        {/* Active tab content */}
+      {/* Active tab content */}
         {activeTab.kind === "overview" ? (
           <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
@@ -1513,7 +1508,32 @@ export function SubagentSideView({
             </div>
           </SideSheetBody>
         )}
-      </ErrorBoundary>
+    </ErrorBoundary>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        data-slot="subagent-side-view"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel pt-1.5"
+      >
+        {innerContent}
+      </div>
+    );
+  }
+
+  return (
+    <SideSheet
+      onClose={onClose}
+      presentation={presentation}
+      defaultWidth={520}
+      label="Subagents"
+      data-slot="subagent-side-view"
+      className={cn(
+        presentation === "docked" && expanded && "!w-[min(760px,58%)] !max-w-[58%]",
+      )}
+    >
+      {innerContent}
     </SideSheet>
   );
 }

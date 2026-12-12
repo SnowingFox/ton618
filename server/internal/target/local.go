@@ -159,6 +159,13 @@ func (l *LocalTarget) ExecOnce(ctx context.Context, req ExecRequest) (*ExecResul
 
 	start := time.Now()
 	cmd := l.buildCmd(req)
+	if cmd.Dir != "" {
+		if info, statErr := os.Stat(cmd.Dir); statErr != nil {
+			return nil, fmt.Errorf("working directory %q does not exist: %w", cmd.Dir, statErr)
+		} else if !info.IsDir() {
+			return nil, fmt.Errorf("working directory %q is not a directory", cmd.Dir)
+		}
+	}
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
