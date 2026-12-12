@@ -658,11 +658,16 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
 	writeJSON(w, http.StatusCreated, comment)
-	s.maybeWakeOnIssueComment(wsID, s.callerUserID(r), targetIssue, comment)
+	s.maybeWakeOnIssueComment(wsID, s.callerUserID(r), actor, targetIssue, comment)
 }
 
-func (s *Server) maybeWakeOnIssueComment(wsID, viewerUserID string, iss protocol.Issue, comment protocol.IssueComment) {
+func (s *Server) maybeWakeOnIssueComment(wsID, viewerUserID string, callerActor db.IssueActor, iss protocol.Issue, comment protocol.IssueComment) {
 	if s.coordinator == nil || s.db == nil {
+		return
+	}
+	// Gate on the authenticated caller's kind, not just the body's AuthorKind: a bot or crew
+	// turn token must never trigger an auto-wake loop by passing authorKind: "user".
+	if callerActor.Kind != protocol.IssueActorUser {
 		return
 	}
 	if !strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser)) {

@@ -1043,9 +1043,10 @@ function reduceThreadEventInner(
         steers: existingTurn?.steers,
         startedAt: event.startedAt ?? existingTurn?.startedAt ?? ts,
       };
-      const turnOrder = nextTurnsById[event.turnId]
-        ? nextTurnOrder
-        : [...nextTurnOrder, event.turnId];
+      const isNewTurn = !nextTurnsById[event.turnId];
+      const turnOrder = isNewTurn
+        ? [...nextTurnOrder, event.turnId]
+        : nextTurnOrder;
       return {
         ...prev,
         lastAppliedSeq: seq,
@@ -1054,7 +1055,9 @@ function reduceThreadEventInner(
           [event.turnId]: turn,
         },
         turnOrder,
-        totalTurns: Math.max(prev.totalTurns, turnOrder.length),
+        totalTurns: isNewTurn
+          ? Math.max(prev.totalTurns + 1, turnOrder.length)
+          : Math.max(prev.totalTurns, turnOrder.length),
         activeTurnId: event.turnId,
         status: deriveThreadStatus(
           prev.pendingApprovals,

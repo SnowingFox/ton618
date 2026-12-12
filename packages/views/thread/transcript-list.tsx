@@ -414,12 +414,22 @@ export function TranscriptList({
   // Synchronously adjust scrollTop before paint whenever earlier turns are prepended
   // at index 0 so the user's reading position never jumps a pixel.
   const firstTurnId = turns[0]?.id;
+  const prevPrependThreadIdRef = React.useRef<string>(threadId);
   React.useLayoutEffect(() => {
     const el = scrollRef.current;
+    const sameThread = prevPrependThreadIdRef.current === threadId;
+    prevPrependThreadIdRef.current = threadId;
+
     const prevFirst = prevFirstTurnIdRef.current;
     const prevLen = prevTurnsLenForPrependRef.current;
     prevFirstTurnIdRef.current = firstTurnId;
     prevTurnsLenForPrependRef.current = turns.length;
+
+    if (!sameThread) {
+      prependSnapshotRef.current = null;
+      if (el) prevScrollHeightRef.current = el.scrollHeight;
+      return;
+    }
 
     const snap = prependSnapshotRef.current;
     const prependedAtHead =
@@ -440,6 +450,17 @@ export function TranscriptList({
             el.scrollTop += delta;
           }
           adjusted = true;
+        } else {
+          // Anchor shifted out of the virtualized window: scroll directly to its new index
+          // and re-apply its prior viewport top offset cleanly.
+          const newIdx = turns.findIndex((t) => t.id === snap.anchorTurnId);
+          if (newIdx >= 0) {
+            virtualizer.scrollToIndex(newIdx, { align: "start" });
+            if (snap.anchorTop > 0) {
+              el.scrollTop = Math.max(0, el.scrollTop - snap.anchorTop);
+            }
+            adjusted = true;
+          }
         }
       }
       if (!adjusted) {
@@ -461,7 +482,8 @@ export function TranscriptList({
         prependSnapshotRef.current = null;
       }
     }
-  }, [firstTurnId, turns.length, loadingEarlier]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId, firstTurnId, turns.length, loadingEarlier]);
 
   // Switching threads (or a cold open): pin, cancel any leftover width-restore frames,
   // and jump straight to the latest message before paint.
