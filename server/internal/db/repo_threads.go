@@ -393,6 +393,49 @@ func (d *DB) SetThreadCaptain(ctx context.Context, threadID, captainID string) (
 	return t, nil
 }
 
+// CountActiveCrew counts a bot's crew threads that are working or waiting on the owner
+// (running or awaiting_*); idle, error and archived crew do not count.
+func (d *DB) CountActiveCrew(ctx context.Context, workspaceID, botID string) (int, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	var n int
+	if err := d.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM threads
+		WHERE workspace_id = $1 AND captain_id = $2 AND archived = FALSE
+			AND status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')
+	`, workspaceID, botID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count active crew: %w", err)
+	}
+	return n, nil
+}
+
+// ArchiveCrew archives every non-archived crew thread of a bot (captain_id is kept, so the
+// crew stay the bot's and out of the owner's own thread list) and returns the archived threads.
+func (d *DB) ArchiveCrew(ctx context.Context, workspaceID, botID string) ([]protocol.Thread, error) {
+	if workspaceID == "" {
+		workspaceID = DefaultWorkspaceID
+	}
+	rows, err := d.pool.Query(ctx, `
+		UPDATE threads
+		SET archived = TRUE, status = 'archived', updated_at = $3
+		WHERE workspace_id = $1 AND captain_id = $2 AND archived = FALSE
+		RETURNING `+threadSelectCols, workspaceID, botID, time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("archive crew: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.Thread, 0)
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan archived crew: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // SetThreadBotHome records a bot's home folder (absolute path on its target) without touching
 // other columns, so it never races a concurrent UpdateThread.
 func (d *DB) SetThreadBotHome(ctx context.Context, threadID, home string) error {

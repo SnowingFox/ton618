@@ -560,11 +560,32 @@ func prRepoNumberKey(fullRepo string, number int) string {
 	return strings.ToLower(strings.TrimSpace(fullRepo)) + "#" + strconv.Itoa(number)
 }
 
-// scopeBotPRs keeps the pull requests that belong to a bot: those whose head branch is a crew
-// thread's branch (threadsByBranch, default branches never match) and those linked to one of
+// isSharedBranchName reports whether branch is a default or long-lived shared branch (develop,
+// dev, staging, release, trunk) that many people push to, so a crew thread on it says nothing
+// about who opened a PR from it.
+func isSharedBranchName(branch string) bool {
+	if isDefaultBranchName(branch) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(branch)) {
+	case "develop", "development", "dev", "staging", "release", "trunk":
+		return true
+	default:
+		return false
+	}
+}
+
+// crewBranchKey keys a crew thread's head branch by its repository (owner/repo, case-insensitive).
+func crewBranchKey(fullRepo, branch string) string {
+	return strings.ToLower(strings.TrimSpace(fullRepo)) + "\x00" + strings.TrimSpace(branch)
+}
+
+// scopeBotPRs keeps the pull requests that belong to a bot: those whose repository and head
+// branch are a crew thread's (threadsByRepoBranch, keyed by crewBranchKey; shared branches never
+// match, and a PR whose repository is unknown never matches by branch) and those linked to one of
 // the bot's issues (matched by URL or owner/repo#number). Kept PRs get MatchedThreadIDs and
 // MatchedIssueCodes filled; input order is preserved and the input slice is not modified.
-func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByBranch map[string][]string, linked []db.BotLinkedPR) []protocol.PullRequestInfo {
+func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByRepoBranch map[string][]string, linked []db.BotLinkedPR) []protocol.PullRequestInfo {
 	issuesByKey := make(map[string][]string)
 	for _, link := range linked {
 		code := strings.TrimSpace(link.IssueCode)
@@ -581,8 +602,8 @@ func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByBranch map[string][]st
 	out := make([]protocol.PullRequestInfo, 0, len(prs))
 	for _, pr := range prs {
 		var threadIDs []string
-		if head := strings.TrimSpace(pr.HeadBranch); !isDefaultBranchName(head) {
-			threadIDs = threadsByBranch[head]
+		if head, repo := strings.TrimSpace(pr.HeadBranch), strings.TrimSpace(pr.FullRepo); repo != "" && !isSharedBranchName(head) {
+			threadIDs = threadsByRepoBranch[crewBranchKey(repo, head)]
 		}
 		var codes []string
 		keys := []string{normalizePRURLKey(pr.URL)}
@@ -613,8 +634,10 @@ func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByBranch map[string][]st
 }
 
 // handleGetBotPRs aggregates deduplicated GitHub PRs across a bot's project and crew repositories
-// and keeps only the bot's own: PRs from a crew thread's branch (archived crew included) and PRs
-// linked to the bot's issues (see scopeBotPRs). Stacks are recomputed over the kept PRs.
+// and keeps only the bot's own: PRs from a crew thread's branch in that crew thread's repository
+// (archived crew included) and PRs linked to the bot's issues (see scopeBotPRs). A crew thread's
+// repository is its project's repo_url, else the origin of the checkout it was scanned from.
+// Stacks are recomputed over the kept PRs.
 func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
@@ -655,18 +678,20 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	}
 	roots := make([]repoRoot, 0, maxBotPRRoots)
 	seenRoots := make(map[string]bool, maxBotPRRoots)
-	addRoot := func(targetID, cwd string) {
+	// addRoot schedules a checkout for scanning and returns its key ("" when there is none).
+	addRoot := func(targetID, cwd string) string {
 		targetID = strings.TrimSpace(targetID)
 		cwd = strings.TrimRight(strings.TrimSpace(cwd), "/")
-		if targetID == "" || cwd == "" || len(roots) >= maxBotPRRoots {
-			return
+		if targetID == "" || cwd == "" {
+			return ""
 		}
 		key := targetID + "\x00" + cwd
-		if seenRoots[key] {
-			return
+		if seenRoots[key] || len(roots) >= maxBotPRRoots {
+			return key
 		}
 		seenRoots[key] = true
 		roots = append(roots, repoRoot{targetID: targetID, cwd: cwd})
+		return key
 	}
 
 	projectCache := make(map[string]protocol.Project)
@@ -691,38 +716,62 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		addRoot(proj.TargetID, proj.Cwd)
 	}
 
-	// Collect crew repos and map crew branches (archived crew too) -> thread IDs. Archived crew
-	// only contribute their project's repo: their worktrees are usually gone.
-	threadsByBranch := make(map[string][]string)
-	for _, th := range crew {
-		branch := strings.TrimSpace(th.Branch)
-		if !isDefaultBranchName(branch) {
-			threadsByBranch[branch] = append(threadsByBranch[branch], th.ID)
+	projectRepoCache := make(map[string]string)
+	projectRepo := func(projectID string) string {
+		projectID = strings.TrimSpace(projectID)
+		if projectID == "" {
+			return ""
 		}
+		if repo, ok := projectRepoCache[projectID]; ok {
+			return repo
+		}
+		repo := ""
+		if info, iErr := s.db.GetProjectRepoInfo(ctx, projectID); iErr == nil {
+			repo, _ = parseGitHubRepoFromURL(info.RepoURL)
+		}
+		projectRepoCache[projectID] = repo
+		return repo
+	}
+
+	// Collect crew repos and each crew branch's repository (archived crew too). Archived crew
+	// only contribute their project's repo: their worktrees are usually gone.
+	type crewBranch struct {
+		threadID, branch string
+		repo             string // owner/repo from the project's repo_url
+		rootKey          string // checkout it was scanned from (its origin is the fallback repo)
+	}
+	crewBranches := make([]crewBranch, 0, len(crew))
+	for _, th := range crew {
+		cb := crewBranch{threadID: th.ID, branch: strings.TrimSpace(th.Branch), repo: projectRepo(th.ProjectID)}
 		if th.Archived {
 			if proj, ok := getProject(th.ProjectID); ok {
-				addRoot(proj.TargetID, proj.Cwd)
+				cb.rootKey = addRoot(proj.TargetID, proj.Cwd)
 			}
-			continue
-		}
-		effCwd := strings.TrimSpace(th.WorktreePath)
-		if effCwd == "" {
-			effCwd = strings.TrimSpace(th.Cwd)
-		}
-		if effCwd == "" && th.ProjectID != "" {
-			if proj, ok := getProject(th.ProjectID); ok && (proj.TargetID == "" || proj.TargetID == th.TargetID) {
-				effCwd = strings.TrimSpace(proj.Cwd)
+		} else {
+			effCwd := strings.TrimSpace(th.WorktreePath)
+			if effCwd == "" {
+				effCwd = strings.TrimSpace(th.Cwd)
 			}
+			if effCwd == "" && th.ProjectID != "" {
+				if proj, ok := getProject(th.ProjectID); ok && (proj.TargetID == "" || proj.TargetID == th.TargetID) {
+					effCwd = strings.TrimSpace(proj.Cwd)
+				}
+			}
+			cb.rootKey = addRoot(th.TargetID, effCwd)
 		}
-		addRoot(th.TargetID, effCwd)
+		if !isSharedBranchName(cb.branch) {
+			crewBranches = append(crewBranches, cb)
+		}
 	}
 
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
+	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {
-		prs, _ := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
+		prs, repo := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
+		rootRepo[root.targetID+"\x00"+root.cwd] = repo
 		for _, pr := range prs {
 			prKey := strings.ToLower(strings.TrimSpace(pr.FullRepo)) + "#" + strconv.Itoa(pr.Number)
 			if strings.TrimSpace(pr.FullRepo) == "" {
@@ -736,7 +785,19 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	combined = scopeBotPRs(combined, threadsByBranch, linked)
+	threadsByRepoBranch := make(map[string][]string, len(crewBranches))
+	for _, cb := range crewBranches {
+		repo := cb.repo
+		if repo == "" {
+			repo = rootRepo[cb.rootKey]
+		}
+		if repo == "" {
+			continue // unknown repository: a same-named branch elsewhere is not this crew's
+		}
+		key := crewBranchKey(repo, cb.branch)
+		threadsByRepoBranch[key] = append(threadsByRepoBranch[key], cb.threadID)
+	}
+	combined = scopeBotPRs(combined, threadsByRepoBranch, linked)
 	sort.SliceStable(combined, func(i, j int) bool {
 		ri, rj := prStateRank(combined[i].State), prStateRank(combined[j].State)
 		if ri != rj {
