@@ -112,6 +112,7 @@ describe("groupSidebarThreads", () => {
         id: "crew-1",
         title: "Atlas crew member",
         captainId: "cap-1",
+        crewOfCaptain: true,
         projectId: ton618.id,
         lastActivityAt: "2026-12-10T11:50:00Z",
       }),
@@ -164,6 +165,7 @@ describe("groupSidebarThreads", () => {
         id: "crew-of-archived",
         title: "Review: auth",
         captainId: "cap-archived",
+        crewOfCaptain: true,
         projectId: ton618.id,
         branch: "main",
         lastActivityAt: "2026-12-10T11:55:00Z",
@@ -173,6 +175,7 @@ describe("groupSidebarThreads", () => {
         id: "crew-of-missing",
         title: "Fix: logo",
         captainId: "cap-gone",
+        crewOfCaptain: true,
         projectId: ton618.id,
         branch: "main",
         lastActivityAt: "2026-12-10T11:50:00Z",
@@ -182,6 +185,7 @@ describe("groupSidebarThreads", () => {
         id: "crew-pinned",
         title: "Pinned crew",
         captainId: "cap-gone",
+        crewOfCaptain: true,
         pinned: true,
         lastActivityAt: "2026-12-10T11:45:00Z",
       }),
@@ -464,10 +468,11 @@ describe("isSidebarGroupCollapsed", () => {
 });
 
 describe("isBotOwnedThread / filterUserThreads", () => {
-  test("captains and any thread with a captainId belong to a bot", () => {
+  test("captains and captain crew belong to a bot; helper threads of ordinary threads don't", () => {
     expect(isBotOwnedThread({ isCaptain: true })).toBe(true);
-    expect(isBotOwnedThread({ captainId: "cap-1" })).toBe(true);
-    expect(isBotOwnedThread({ captainId: "  " })).toBe(false);
+    expect(isBotOwnedThread({ captainId: "cap-1", crewOfCaptain: true })).toBe(true);
+    expect(isBotOwnedThread({ captainId: "parent-thread" })).toBe(false);
+    expect(isBotOwnedThread({ captainId: "  ", crewOfCaptain: true })).toBe(false);
     expect(isBotOwnedThread({ captainId: "" })).toBe(false);
     expect(isBotOwnedThread({})).toBe(false);
   });
@@ -477,10 +482,11 @@ describe("isBotOwnedThread / filterUserThreads", () => {
       { id: "a" },
       { id: "cap", isCaptain: true },
       { id: "b" },
-      { id: "crew", captainId: "cap" },
-      { id: "orphan-crew", captainId: "deleted-cap" },
+      { id: "crew", captainId: "cap", crewOfCaptain: true },
+      { id: "archived-cap-crew", captainId: "archived-cap", crewOfCaptain: true },
+      { id: "helper", captainId: "a" },
       { id: "c" },
     ];
-    expect(filterUserThreads(list).map((t) => t.id)).toEqual(["a", "b", "c"]);
+    expect(filterUserThreads(list).map((t) => t.id)).toEqual(["a", "b", "helper", "c"]);
   });
 });

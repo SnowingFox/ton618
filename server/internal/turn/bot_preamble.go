@@ -108,10 +108,15 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 	if mk := strings.TrimSpace(cfg.CrewModelKey); mk != "" {
 		s.CrewModelKey = mk
 		s.CrewRouteID = strings.TrimSpace(cfg.CrewRouteID)
-	} else {
+	} else if cfg.CrewHarness == "" || cfg.CrewHarness == bot.Harness {
+		// Same rule as the server's crewDefaultsFor: the bot's model only goes with its harness.
 		s.CrewModelIsBots = true
 		s.CrewModelKey = strings.TrimSpace(bot.ModelKey)
 		s.CrewRouteID = strings.TrimSpace(bot.RouteID)
+	} else if proj != nil {
+		// Another crew harness without a crew model: the project's default model applies.
+		s.CrewModelKey = strings.TrimSpace(proj.DefaultModelKey)
+		s.CrewRouteID = strings.TrimSpace(proj.DefaultRouteID)
 	}
 	s.CrewHarness = cfg.CrewHarness
 	s.MaxConcurrentCrew = cfg.MaxConcurrentCrew

@@ -168,6 +168,7 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 	p.DefaultHarness = protocol.HarnessID(defaultHarness)
 	p.CreatedAt = formatTS(createdAt)
 	p.UpdatedAt = formatTS(updatedAt)
+	p.MachineCheckoutPath = protocol.MachineCheckoutPathFor(p)
 	return p, nil
 }
 

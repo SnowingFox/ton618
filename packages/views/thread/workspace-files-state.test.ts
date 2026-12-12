@@ -90,6 +90,7 @@ describe("resolveFilesCwd", () => {
     name: "skills",
     cwd: "/Users/me/dev/skills",
     targetId: "local-target",
+    machineCheckoutPath: "/workspace/skills",
   };
 
   test("the thread's own worktree / cwd wins", () => {
@@ -118,7 +119,7 @@ describe("resolveFilesCwd", () => {
     ).toBe("/Users/me/dev/skills");
   });
 
-  test("a captain on a cloud machine browses /workspace/<project>, not the bare root", () => {
+  test("a captain on a cloud machine browses the server's checkout path, not the bare root", () => {
     expect(
       resolveFilesCwd({
         thread: { cwd: "", targetId: "t-cloud" },
@@ -129,10 +130,18 @@ describe("resolveFilesCwd", () => {
     expect(
       resolveFilesCwd({
         thread: { targetId: "t-cloud" },
-        project: { name: "web", cwd: "", targetId: "local-target" },
+        project: { name: "My App", cwd: "", targetId: "local-target", machineCheckoutPath: "/workspace/my-app" },
         target: { ...cloudTarget, defaultCwd: "/workspace/" },
       }),
-    ).toBe("/workspace/web");
+    ).toBe("/workspace/my-app");
+    // Without a server checkout path the target's default folder is used.
+    expect(
+      resolveFilesCwd({
+        thread: { targetId: "t-cloud" },
+        project: { name: "web", cwd: "", targetId: "local-target" },
+        target: cloudTarget,
+      }),
+    ).toBe("/workspace");
   });
 
   test("no project → the target's default folder; nothing → undefined", () => {

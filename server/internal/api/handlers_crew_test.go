@@ -17,6 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // TestBotCrewDefaultsIssueCaptainAndLimit covers POST /api/threads for a bot's crew: defaults
@@ -191,6 +192,15 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		}
 	})
 
+	t.Run("default cap when unset", func(t *testing.T) {
+		if got := botMaxConcurrentCrew(protocol.Thread{}); got != turn.DefaultMaxConcurrentCrew {
+			t.Fatalf("unset cap = %d, want %d", got, turn.DefaultMaxConcurrentCrew)
+		}
+		if got := botMaxConcurrentCrew(protocol.Thread{BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 7}}); got != 7 {
+			t.Fatalf("configured cap = %d", got)
+		}
+	})
+
 	t.Run("maxConcurrentCrew", func(t *testing.T) {
 		limited := mkBot("Limited "+suffix, &protocol.BotConfig{MaxConcurrentCrew: 2})
 		seed := func(status protocol.ThreadStatus, archived bool) protocol.Thread {
@@ -225,6 +235,11 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		// The owner is never limited.
 		if _, rec := create("", "", map[string]any{"title": "owner over the limit", "captainId": limited.ID}); rec.Code != http.StatusCreated {
 			t.Fatalf("owner at the limit: %d %s", rec.Code, rec.Body)
+		}
+		// Starting a turn on an idle crew thread is limited too (create idle, then send).
+		idleCrew := seed(protocol.ThreadStatusIdle, false)
+		if rec := call(limitedTok, "", http.MethodPost, "/api/threads/"+idleCrew.ID+"/turns", map[string]any{"message": "go"}); rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("send to idle crew at the limit: %d %s", rec.Code, rec.Body)
 		}
 		// One crew finishing frees a slot.
 		if err := srv.db.UpdateThreadStatus(ctx, running.ID, protocol.ThreadStatusIdle); err != nil {

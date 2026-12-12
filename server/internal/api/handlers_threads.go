@@ -206,6 +206,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// foreignCheckout: the thread's project lives on another target and has a repo URL, so a
+	// requested worktree is created by the coordinator once the checkout exists.
+	foreignCheckout := false
 	var linkedIssue *protocol.Issue
 	if issueRef := strings.TrimSpace(in.IssueID); issueRef != "" {
 		iss, err := s.db.GetIssue(ctx, wsID, issueRef)
@@ -240,6 +243,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			if targetID != proj.TargetID && cwd == strings.TrimSpace(proj.Cwd) {
 				cwd = ""
 			}
+			// On another target the coordinator clones the project's repo at turn start
+			// (ensureProjectCheckoutOnTarget) and branches the worktree off it there.
+			foreignCheckout = targetID != proj.TargetID && strings.TrimSpace(proj.RepoURL) != ""
 			if cwd == "" && targetID == proj.TargetID {
 				cwd = proj.Cwd
 			}
@@ -284,6 +290,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var worktreePath string
+	if in.CreateWorktree && cwd == "" && branch != "" && foreignCheckout {
+		// Deferred: the thread keeps the branch; StartTurn clones the project on this target
+		// and runs EnsureWorktree from that checkout before the first turn.
+		in.CreateWorktree = false
+	}
 	if in.CreateWorktree {
 		if cwd == "" || branch == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
@@ -754,6 +765,18 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.turnKeepsPermissionMode(w, r, threadID, in.PermissionMode) {
 		return
+	}
+	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew
+	// (agents could otherwise create idle crew and send to each). Steering a running one
+	// doesn't add a running crew, so the thread itself is not counted.
+	if th, err := s.db.GetThread(r.Context(), threadID); err == nil && th.CaptainID != "" && th.Status == protocol.ThreadStatusIdle {
+		if bot, err := s.db.GetThread(r.Context(), th.CaptainID); err == nil && bot.IsCaptain {
+			unlock, ok := s.crewLimitAllowsExcluding(w, r, bot, th.ID)
+			if !ok {
+				return
+			}
+			defer unlock()
+		}
 	}
 
 	_, callerUserID := s.machineWorkspace(r)
@@ -1253,20 +1276,35 @@ var crewCreateLocks sync.Map // bot id -> *sync.Mutex
 // crew count; idle, error and archived ones do not. On refusal it writes 429 and returns false;
 // otherwise the returned unlock must be called once the thread (and its first turn) is started.
 func (s *Server) crewLimitAllows(w http.ResponseWriter, r *http.Request, bot protocol.Thread) (func(), bool) {
+	return s.crewLimitAllowsExcluding(w, r, bot, "")
+}
+
+// botMaxConcurrentCrew is the live-crew cap of bot: botConfig.maxConcurrentCrew, else
+// turn.DefaultMaxConcurrentCrew (the cap its preamble tells it about).
+func botMaxConcurrentCrew(bot protocol.Thread) int {
+	if bot.BotConfig != nil && bot.BotConfig.MaxConcurrentCrew > 0 {
+		return bot.BotConfig.MaxConcurrentCrew
+	}
+	return turn.DefaultMaxConcurrentCrew
+}
+
+// crewLimitAllowsExcluding is crewLimitAllows for starting a turn on an existing crew thread
+// (exclude): that thread is not counted, so a running crew can be steered.
+func (s *Server) crewLimitAllowsExcluding(w http.ResponseWriter, r *http.Request, bot protocol.Thread, exclude string) (func(), bool) {
 	noop := func() {}
-	if bot.BotConfig == nil || bot.BotConfig.MaxConcurrentCrew <= 0 || s.db == nil || !s.isAgentRequestFor(r, bot) {
+	if s.db == nil || !s.isAgentRequestFor(r, bot) {
 		return noop, true
 	}
 	v, _ := crewCreateLocks.LoadOrStore(bot.ID, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	mu.Lock()
-	n, err := s.db.CountActiveCrew(r.Context(), bot.WorkspaceID, bot.ID)
+	n, err := s.db.CountActiveCrew(r.Context(), bot.WorkspaceID, bot.ID, exclude)
 	if err != nil {
 		mu.Unlock()
 		handleDBError(w, err, "count crew failed")
 		return noop, false
 	}
-	if limit := bot.BotConfig.MaxConcurrentCrew; n >= limit {
+	if limit := botMaxConcurrentCrew(bot); n >= limit {
 		mu.Unlock()
 		writeError(w, http.StatusTooManyRequests, crewLimitCode, fmt.Sprintf(crewLimitMessage, n, limit))
 		return noop, false
