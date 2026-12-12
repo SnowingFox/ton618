@@ -50,3 +50,36 @@ func TestOfficialSourceListsPricedUpstreamModels(t *testing.T) {
 		t.Fatalf("unreachable upstream: %+v %v", res, err)
 	}
 }
+
+// The upstream lists one model as a routing group and per account; the official route shows it once,
+// preferring the routing group, and keeps differently named variants (`@ 1m`).
+func TestOfficialSourceDedupesUpstreamAliases(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		price := `"pricing":{"prompt":"0.000004","completion":"0.00002"}`
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"claude-2/claude-opus-5-5","display_name":"Claude Opus 5.5",` + price + `},
+			{"id":"auto/claude-opus-5-5","display_name":"Claude Opus 5.5",` + price + `},
+			{"id":"codex/gpt-6.2-sol","display_name":"GPT-6.2-Sol",` + price + `},
+			{"id":"auto/gpt-6.2-sol","display_name":"GPT-6.2 Sol",` + price + `},
+			{"id":"cursor/gpt-6.2-sol@1m","display_name":"GPT-6.2 Sol @ 1m",` + price + `}]}`))
+	}))
+	defer up.Close()
+
+	res, err := NewOfficialSource(up.URL, "").Discover(context.Background(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, m := range res.Models {
+		keys = append(keys, m.Key)
+	}
+	want := []string{"official/auto/claude-opus-5-5", "official/auto/gpt-6.2-sol", "official/cursor/gpt-6.2-sol@1m"}
+	if len(keys) != len(want) {
+		t.Fatalf("keys %v, want %v", keys, want)
+	}
+	for i := range want {
+		if keys[i] != want[i] {
+			t.Fatalf("keys %v, want %v", keys, want)
+		}
+	}
+}

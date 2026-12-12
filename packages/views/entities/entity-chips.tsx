@@ -59,7 +59,7 @@ import {
 } from "../thread/transcript-model";
 
 const INLINE_ENTITY_CHIP_CLASS =
-  "mx-0.5 inline-flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1 py-0.5 align-[-0.18em] text-[inherit] leading-none font-medium text-[var(--text-link)] no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary/60 hover:underline decoration-[var(--text-link)]/50 underline-offset-3 focus-visible:ring-1 focus-visible:ring-ring/40";
+  "mx-0.5 inline-flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-[4px] px-1 py-0.5 align-baseline text-[inherit] leading-none font-medium text-[var(--text-link)] no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary/60 hover:underline decoration-[var(--text-link)]/50 underline-offset-3 focus-visible:ring-1 focus-visible:ring-ring/40";
 
 /* ── Model brand inference ──────────────────────────────────────────────── */
 
@@ -722,7 +722,7 @@ export function IssueEntityChip({
         }
       >
         <IssueStatusGlyph status={effectiveStatus} size={13} />
-        <span className="tabular-nums">{issue.code}</span>
+        <span data-chip-label className="self-baseline tabular-nums">{issue.code}</span>
       </PreviewCardTrigger>
       <PreviewCardContent
         side="top"
@@ -1312,7 +1312,7 @@ export function ThreadEntityChip({
             className="size-3 shrink-0 text-muted-foreground-2"
           />
         )}
-        <span className="tabular-nums">{inlineLabel}</span>
+        <span data-chip-label className="self-baseline tabular-nums">{inlineLabel}</span>
       </PreviewCardTrigger>
       <PreviewCardContent
         side="top"
@@ -1517,7 +1517,7 @@ export function PREntityChip({
         }
       >
         <Icon aria-hidden="true" className={cn("size-3 shrink-0", iconClass)} />
-        <span className="tabular-nums">{chipLabel}</span>
+        <span data-chip-label className="self-baseline tabular-nums">{chipLabel}</span>
         {stackShort && (
           <span
             data-slot="pr-entity-stack"
