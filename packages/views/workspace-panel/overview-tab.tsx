@@ -1,14 +1,7 @@
 import * as React from "react";
-import {
-  ArrowRight,
-  ArrowUpDown,
-  FileDiff,
-  FolderTree,
-  GitBranch,
-} from "lucide-react";
+import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
   useProjectPRs,
-  useTargetGit,
   useThreadPRs,
   type Issue,
   type PullRequestInfo,
@@ -16,9 +9,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import {
-  Button,
   DotGridLoader,
-  Skeleton,
   SubagentStatusIndicator,
   TextShimmer,
   cn,
@@ -26,7 +17,6 @@ import {
   getSubagentStatusText,
   type SubagentTaskStatus,
 } from "@ton618/ui";
-import { WorkspaceTreeList } from "../thread/file-workspace";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -80,7 +70,7 @@ export interface OverviewTabProps {
 
 const COMPLETED_SUBAGENTS_LIMIT = 4;
 
-type ThreadSectionId = "needs" | "subagents" | "prs" | "changes" | "files";
+type ThreadSectionId = "needs" | "subagents" | "prs";
 
 function resolveSubagentStatus(
   entry: ThreadTaskEntry,
@@ -192,15 +182,10 @@ function ThreadSubagentRow({
 function ThreadOverview({
   threadId,
   thread,
-  cwd,
-  filesCwd,
   stream,
   pendingNeedsYou,
   onOpenTab,
   onOpenSubagent,
-  onOpenWorkspaceFile,
-  onOpenWorkspaceChanges,
-  onOpenWorkspaceFiles,
   className,
 }: OverviewTabProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<ThreadSectionId>>(() => new Set());
@@ -218,11 +203,6 @@ function ThreadOverview({
   const threadPRsQuery = useThreadPRs(threadId);
   const projectPRsQuery = useProjectPRs(thread?.projectId ? thread.projectId : undefined, {
     enabled: Boolean(thread?.projectId),
-  });
-
-  const effectiveCwd = cwd || thread?.worktreePath || thread?.cwd;
-  const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
-    enabled: Boolean(thread?.targetId && effectiveCwd),
   });
 
   const subagents = React.useMemo(() => {
@@ -417,151 +397,6 @@ function ThreadOverview({
           />
         </CollapsibleGroup>
       </section>
-
-      {/* 4. Changed files */}
-      <section data-section="changed-files" className="flex flex-col gap-1">
-        <SectionHeader
-          label="Changed files"
-          count={gitQuery.isLoading ? null : (gitQuery.data?.files.length ?? 0)}
-          open={!collapsed.has("changes")}
-          onToggle={() => toggle("changes")}
-          actions={
-            <button
-              type="button"
-              onClick={() =>
-                onOpenWorkspaceChanges ? onOpenWorkspaceChanges() : onOpenTab("changes")
-              }
-              className="cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
-            >
-              Diff
-            </button>
-          }
-        />
-        <CollapsibleGroup open={!collapsed.has("changes")}>
-          {gitQuery.isLoading ? (
-            <div
-              className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/40 p-2.5"
-              aria-hidden="true"
-            >
-              <div className="flex items-center justify-between">
-                <Skeleton className="h-3 w-24 rounded-[3px]" />
-                <Skeleton className="h-3 w-14 rounded-[3px]" />
-              </div>
-              <Skeleton className="h-3 w-full rounded-[3px]" />
-              <Skeleton className="h-3 w-3/4 rounded-[3px]" />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/40 p-2.5">
-              <div className="flex items-center justify-between gap-2 text-micro">
-                <span className="flex min-w-0 items-center gap-1.5 font-mono text-muted-foreground-1">
-                  <GitBranch className="size-3 shrink-0 text-muted-foreground-2" />
-                  <span className="truncate">
-                    {gitQuery.data?.branch || thread?.branch || "Working tree"}
-                  </span>
-                </span>
-                {gitQuery.data &&
-                  (gitQuery.data.totalAdditions > 0 || gitQuery.data.totalDeletions > 0) && (
-                    <span className="shrink-0 font-mono tabular-nums">
-                      <span className="text-diff-add">+{gitQuery.data.totalAdditions}</span>{" "}
-                      <span className="text-diff-del">−{gitQuery.data.totalDeletions}</span>
-                    </span>
-                  )}
-              </div>
-
-              {gitQuery.data && gitQuery.data.files.length > 0 ? (
-                <div className="flex flex-col gap-0.5">
-                  {gitQuery.data.files.slice(0, 5).map((file) => (
-                    <button
-                      key={file.path}
-                      type="button"
-                      onClick={() =>
-                        onOpenWorkspaceChanges ? onOpenWorkspaceChanges() : onOpenTab("changes")
-                      }
-                      className="flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-sm px-1 py-0.5 text-left font-mono text-[11px] text-muted-foreground-1 transition-colors hover:bg-secondary/60 hover:text-foreground"
-                    >
-                      <span className="min-w-0 truncate">{file.path}</span>
-                      <span className="shrink-0 text-[10px] uppercase text-muted-foreground-3">
-                        {file.status.charAt(0)}
-                      </span>
-                    </button>
-                  ))}
-                  {gitQuery.data.files.length > 5 && (
-                    <span className="px-1 pt-0.5 text-[10.5px] text-muted-foreground-3 tabular-nums">
-                      +{gitQuery.data.files.length - 5} more files
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <p className="text-micro text-muted-foreground-2">Working tree is clean.</p>
-              )}
-
-              <div className="flex items-center gap-1.5 border-t-[0.5px] border-border-1 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="flex-1"
-                  onClick={() =>
-                    onOpenWorkspaceFiles ? onOpenWorkspaceFiles() : onOpenTab("files")
-                  }
-                >
-                  <FolderTree className="size-3" />
-                  Files
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="flex-1"
-                  onClick={() =>
-                    onOpenWorkspaceChanges ? onOpenWorkspaceChanges() : onOpenTab("changes")
-                  }
-                >
-                  <FileDiff className="size-3" />
-                  Changes
-                </Button>
-              </div>
-            </div>
-          )}
-        </CollapsibleGroup>
-      </section>
-
-      {/* 5. Workspace files — only in ThreadOverview, never in BotOverview */}
-      {thread?.targetId && effectiveCwd && (
-        <section data-section="workspace-files" className="flex flex-col gap-1">
-          <SectionHeader
-            label="Workspace files"
-            open={!collapsed.has("files")}
-            onToggle={() => toggle("files")}
-            actions={
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenWorkspaceFiles ? onOpenWorkspaceFiles() : onOpenTab("files")
-                }
-                className="cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
-              >
-                Open tab
-              </button>
-            }
-          />
-          <CollapsibleGroup open={!collapsed.has("files")}>
-            <div className="flex max-h-[340px] flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/40">
-              <WorkspaceTreeList
-                targetId={thread.targetId}
-                cwd={filesCwd || effectiveCwd}
-                compact
-                onSelectFile={(filePath) =>
-                  onOpenWorkspaceFile
-                    ? onOpenWorkspaceFile(filePath)
-                    : onOpenTab("files")
-                }
-                onDoubleClickFile={onOpenWorkspaceFile}
-              />
-            </div>
-          </CollapsibleGroup>
-        </section>
-      )}
     </div>
   );
 }
