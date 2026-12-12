@@ -547,11 +547,11 @@ export function HomePage(): React.JSX.Element {
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-2.5 sm:px-4">
         <div className="flex w-full max-w-[712px] flex-col pb-[6dvh] sm:pb-[10dvh]">
-          {/* Subtle pixel Ton618 mark */}
+          {/* Halftone pixel Ton618 hero mark */}
           <div className="mb-3.5 flex flex-col items-center gap-1.5 text-center sm:mb-5 sm:gap-2">
             <Ton618Mark
-              size={28}
-              className="text-foreground/85 transition-opacity"
+              size={44}
+              className="text-foreground/90 transition-opacity"
             />
             {!welcomeDismissed && (
               <p className="text-caption text-muted-foreground-2">
