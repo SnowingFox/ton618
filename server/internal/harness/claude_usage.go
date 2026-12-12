@@ -243,31 +243,59 @@ func (t *claudeActiveTurn) computeResultUsage(rawModelUsage, rawUsage json.RawMe
 				restored = restoredDelta(cum, b, flatNow)
 			}
 			t.usageRestored = &restored
+			// A resumed session with no usable baseline (threads from before baselines were
+			// stored, or a lost baseline): the cumulative includes earlier turns of the session,
+			// so it can't be this turn's usage. Count only this turn's main-agent requests (the
+			// flat usage, summed over the turn's results); subagent usage is unknown here.
+			t.usageFlatOnly = !restored && !sessionMatch && strings.TrimSpace(req.ProviderSessionID) != ""
 		}
 		restored := *t.usageRestored
 
-		for key, m := range models {
-			cum := m.counters()
-			turnUsage := cum
-			if restored {
-				if d := cum.Sub(baseOf(key)); d.NonNegative() {
-					turnUsage = d
+		if t.usageFlatOnly {
+			acc := t.flatUsageAccum
+			u.InputTokens = acc.Input
+			u.OutputTokens = acc.Output
+			u.CacheReadTokens = acc.CacheRead
+			u.CacheWriteTokens = acc.CacheWrite
+			if cost, ok := PriceUsage(acc, pricing); ok {
+				u.CostUSD = cost
+			} else if m, ok := models[mainKey]; ok && mainKey != "" {
+				// No catalog price: scale the CLI's own price for the main model to this turn's share.
+				cum := m.counters()
+				if tok := cum.Input + cum.Output + cum.CacheRead + cum.CacheWrite; tok > 0 {
+					share := float64(acc.Input+acc.Output+acc.CacheRead+acc.CacheWrite) / float64(tok)
+					u.CostUSD = max(cum.CostUSD, 0) * min(share, 1)
 				}
 			}
-			u.InputTokens += turnUsage.Input
-			u.OutputTokens += turnUsage.Output
-			u.CacheReadTokens += turnUsage.CacheRead
-			u.CacheWriteTokens += turnUsage.CacheWrite
-			cost, priced := 0.0, false
-			if key == mainKey && key != "" {
-				cost, priced = PriceUsage(turnUsage, pricing)
+			for key, m := range models {
+				if mainKey == "" || key == mainKey {
+					window = max(window, m.ContextWindow)
+				}
 			}
-			if !priced {
-				cost = max(turnUsage.CostUSD, 0)
-			}
-			u.CostUSD += cost
-			if m.ContextWindow > window && (mainKey == "" || key == mainKey) {
-				window = m.ContextWindow
+		} else {
+			for key, m := range models {
+				cum := m.counters()
+				turnUsage := cum
+				if restored {
+					if d := cum.Sub(baseOf(key)); d.NonNegative() {
+						turnUsage = d
+					}
+				}
+				u.InputTokens += turnUsage.Input
+				u.OutputTokens += turnUsage.Output
+				u.CacheReadTokens += turnUsage.CacheRead
+				u.CacheWriteTokens += turnUsage.CacheWrite
+				cost, priced := 0.0, false
+				if key == mainKey && key != "" {
+					cost, priced = PriceUsage(turnUsage, pricing)
+				}
+				if !priced {
+					cost = max(turnUsage.CostUSD, 0)
+				}
+				u.CostUSD += cost
+				if m.ContextWindow > window && (mainKey == "" || key == mainKey) {
+					window = m.ContextWindow
+				}
 			}
 		}
 		if window == 0 {

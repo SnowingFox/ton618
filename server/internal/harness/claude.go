@@ -328,6 +328,9 @@ type claudeActiveTurn struct {
 	// usageRestored is decided at the first result carrying modelUsage: whether the CLI resumed
 	// its running session totals (report cum − req.UsageBaseline) or started from zero.
 	usageRestored *bool
+	// usageFlatOnly: a resumed session without a usable baseline; the turn's usage is the summed
+	// flat usage of its results (main agent only) instead of the session running total.
+	usageFlatOnly bool
 	// flatUsageAccum / flatThinkingAccum sum the per-result flat usage over this turn.
 	flatUsageAccum    protocol.UsageCounters
 	flatThinkingAccum int64

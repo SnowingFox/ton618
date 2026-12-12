@@ -198,6 +198,18 @@ func TestClaudeResultUsagePerTurn(t *testing.T) {
 			cost:     0.09612,
 			snapSess: "sess-b",
 		},
+		{
+			// A thread from before baselines existed resumes a long session: the running total
+			// covers earlier turns, so only this turn's flat (main-agent) usage counts, priced at
+			// the CLI's own rate for the main model scaled to this turn's share of its tokens.
+			name: "resumed session without a baseline reports the flat usage",
+			req:  harness.TurnRequest{Model: opus, ProviderSessionID: "sess-a"},
+			frame: resultFrame("sess-a", [4]int64{4, 3, 17592, 14}, 0.09612,
+				map[string]mu{opus: {230, 9, 34952, 17606, 0, 0, 0.09612, 200000}}),
+			in:       [4]int64{4, 3, 17592, 14},
+			cost:     0.09612 * float64(4+3+17592+14) / float64(230+9+34952+17606),
+			snapSess: "sess-a",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
