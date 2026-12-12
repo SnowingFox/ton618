@@ -20,7 +20,7 @@ var issuePrefixRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)
 
 const projectSelectCols = `id, workspace_id, target_id, name, slug, description, cwd,
 	default_branch, default_harness, default_model_key, default_route_id,
-	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at`
+	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url`
 
 // ValidateIssuePrefix normalizes and validates a project issue prefix against ^[A-Z][A-Z0-9]{1,7}$.
 func ValidateIssuePrefix(prefix string) (string, error) {
@@ -160,6 +160,7 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 		&p.ID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Slug, &p.Description, &p.Cwd,
 		&p.DefaultBranch, &defaultHarness, &p.DefaultModelKey, &p.DefaultRouteID,
 		&p.SetupScript, &p.Instructions, &p.Color, &p.IssuePrefix, &p.Archived, &p.SortOrder, &createdAt, &updatedAt,
+		&p.RepoURL,
 	)
 	if err != nil {
 		return protocol.Project{}, err
@@ -167,6 +168,7 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 	p.DefaultHarness = protocol.HarnessID(defaultHarness)
 	p.CreatedAt = formatTS(createdAt)
 	p.UpdatedAt = formatTS(updatedAt)
+	p.MachineCheckoutPath = protocol.MachineCheckoutPathFor(p)
 	return p, nil
 }
 
@@ -218,17 +220,18 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 			INSERT INTO projects (
 				id, workspace_id, target_id, name, slug, description, cwd,
 				default_branch, default_harness, default_model_key, default_route_id,
-				setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at
+				setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at,
+				repo_url
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
 				-- New projects append after every existing one (stable, never activity-based).
 				CASE WHEN $18::int > 0 THEN $18::int
 					ELSE COALESCE((SELECT MAX(sort_order) FROM projects WHERE workspace_id = $2), 0) + 1 END,
-				$17, $17)
+				$17, $17, $19)
 			RETURNING `+projectSelectCols+`
 		`, p.ID, p.WorkspaceID, p.TargetID, p.Name, p.Slug, p.Description, p.Cwd,
 			p.DefaultBranch, string(p.DefaultHarness), p.DefaultModelKey, p.DefaultRouteID,
-			p.SetupScript, p.Instructions, p.Color, prefix, p.Archived, now, p.SortOrder))
+			p.SetupScript, p.Instructions, p.Color, prefix, p.Archived, now, p.SortOrder, strings.TrimSpace(p.RepoURL)))
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			if autoPrefix && isUniqueViolation(err) {

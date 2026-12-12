@@ -187,6 +187,26 @@ function CrewThreadRowSkeleton() {
   );
 }
 
+/** Same footprint as the Needs-you section (header bar + one row) while its data loads. */
+function NeedsYouSectionSkeleton() {
+  return (
+    <section
+      data-section="needs-you"
+      data-loading="true"
+      aria-hidden="true"
+      className="flex flex-col gap-0.5"
+    >
+      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-secondary/80 pr-1 pl-2.5">
+        <Skeleton className="h-3 w-16 rounded-[3px]" />
+        <Skeleton className="h-3 w-4 rounded-[3px]" />
+      </div>
+      <div className="flex flex-col">
+        <IssueOverviewRowSkeleton />
+      </div>
+    </section>
+  );
+}
+
 function NeedsYouThreadRow({
   member,
   onNavigate,
@@ -308,7 +328,8 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
-      {/* Needs you — hidden when empty */}
+      {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
+      {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
       {!issuesLoading && !crewLoading && needsYouCount > 0 && (
         <section data-section="needs-you" className="flex flex-col gap-0.5">
           <SectionHeader

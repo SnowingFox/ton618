@@ -56,6 +56,8 @@ export interface OverviewTabProps {
   thread?: Thread;
   /** Target-validated working directory for the file tree & git status. */
   cwd?: string;
+  /** Directory the file tree browses (project checkout on a shared machine). Defaults to cwd. */
+  filesCwd?: string;
   isBot: boolean;
   stream?: ThreadStreamState;
   pendingNeedsYou?: PendingNeedsYou | null;
@@ -97,7 +99,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
       <BotOverview
         botId={props.threadId}
         thread={props.thread}
-        cwd={props.cwd}
+        cwd={props.filesCwd ?? props.cwd}
         stream={props.stream}
         onOpenIssue={props.onOpenIssue ?? (() => undefined)}
         onOpenSubagent={props.onOpenSubagent}
@@ -115,6 +117,7 @@ function ThreadOverview({
   threadId,
   thread,
   cwd,
+  filesCwd,
   stream,
   pendingNeedsYou,
   onOpenTab,
@@ -465,7 +468,7 @@ function ThreadOverview({
               <div className="flex max-h-[340px] flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/50">
                 <WorkspaceTreeList
                   targetId={thread.targetId}
-                  cwd={effectiveCwd}
+                  cwd={filesCwd || effectiveCwd}
                   compact
                   onSelectFile={(filePath) =>
                     onOpenWorkspaceFile

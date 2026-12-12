@@ -1,11 +1,13 @@
 import * as React from "react";
 import {
+  AlertTriangle,
   Check,
   ChevronRight,
   Cloud,
   ImagePlus,
   Laptop,
   Plus,
+  RotateCcw,
   Server,
   Shuffle,
   X,
@@ -428,6 +430,10 @@ function CaptainForm({
   const [crewEffort, setCrewEffort] = React.useState<EffortLevel>(
     (existing?.botConfig?.crewEffort as EffortLevel | undefined) ?? "high",
   );
+  // Crew effort is pinned independently of the crew model (empty = the captain's effort).
+  const [crewEffortPinned, setCrewEffortPinned] = React.useState<boolean>(
+    Boolean(existing?.botConfig?.crewEffort),
+  );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
     existing?.botConfig?.maxConcurrentCrew ?? 4,
   );
@@ -470,6 +476,7 @@ function CaptainForm({
       setCrewModelKey(cfg.crewModelKey ?? "");
       setCrewRouteId(cfg.crewRouteId ?? "");
       if (cfg.crewEffort) setCrewEffort(cfg.crewEffort as EffortLevel);
+      setCrewEffortPinned(Boolean(cfg.crewEffort));
       if (typeof cfg.maxConcurrentCrew === "number") {
         setMaxConcurrentCrew(cfg.maxConcurrentCrew);
       }
@@ -555,6 +562,45 @@ function CaptainForm({
     }
   }, [crewHarness, effectiveCrewHarness, models, crewModelKey, crewRouteId]);
 
+  // A crew model pinned while inheriting the harness must stay usable with the captain's
+  // harness; when it no longer is, fall back to inheriting the captain's model.
+  React.useEffect(() => {
+    if (models.length === 0 || crewHarness !== SAME_AS_BOT || !crewModelKey) return;
+    const current = models.find(
+      (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
+    );
+    if (current && !current.harnesses.includes(harness)) {
+      setCrewModelKey("");
+      setCrewRouteId("");
+    }
+  }, [crewHarness, harness, models, crewModelKey, crewRouteId]);
+
+  // Crew model inherits the captain's model when unset (empty = inherit, server-side too).
+  const crewModelInherited = !crewModelKey;
+  const findModel = (key: string, route: string) =>
+    models.find((m) => m.key === key && (!route || m.routeId === route)) ??
+    models.find((m) => m.key === key);
+  const botModelLabel = findModel(modelKey, routeId)?.name ?? (modelKey || "the captain's model");
+  const effectiveCrewModelLabel = crewModelInherited
+    ? botModelLabel
+    : (findModel(crewModelKey, crewRouteId)?.name ?? crewModelKey);
+  const botRuntimeLabel =
+    selectedMachine?.name ?? selectedTarget?.name ?? "the captain's runtime";
+
+  // Project <-> runtime: a cloud machine made for another project still works; the
+  // captain's project is checked out next to it (workstream D does the checkout).
+  const allProjects = projectsQuery.data ?? [];
+  const machineProjectMismatch =
+    selectedMachine?.projectId && selectedProject && selectedMachine.projectId !== selectedProject.id
+      ? {
+          machineProject:
+            allProjects.find((p) => p.id === selectedMachine.projectId)?.name ?? "another project",
+          project: selectedProject.name,
+          checkoutPath:
+            selectedProject.machineCheckoutPath || `/workspace/${selectedProject.name}`,
+        }
+      : null;
+
   const renderRuntimeTriggerLabel = (
     value: string,
     sameFallback?: string,
@@ -607,7 +653,7 @@ function CaptainForm({
         crewHarness === SAME_AS_BOT && !crewRouteId
           ? undefined
           : crewRouteId || undefined,
-      crewEffort: crewHarness === SAME_AS_BOT && !crewModelKey ? undefined : crewEffort,
+      crewEffort: crewEffortPinned ? crewEffort : undefined,
       maxConcurrentCrew: clampedMax,
       branchPrefix: branchPrefix.trim() || "ton618",
       prDefaultDraft,
@@ -791,6 +837,7 @@ function CaptainForm({
             </DialogRow>
 
             {/* Unlocked Bot Runtime: Local/SSH targets + Cloud Machines + "+ New cloud machine" */}
+            <div className="flex flex-col">
             <DialogRow
               label="Runtime"
               hint={selectedMachine ? "Cloud machine" : "Independent of project"}
@@ -871,6 +918,23 @@ function CaptainForm({
                 </Button>
               </div>
             </DialogRow>
+            {machineProjectMismatch && (
+              <p
+                data-slot="captain-runtime-project-warning"
+                className="mb-2 flex items-start gap-2 rounded-md bg-warning-subtle px-3 py-2 text-caption text-warning-fg"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0">
+                  This machine was created for {machineProjectMismatch.machineProject}; the
+                  captain&apos;s project {machineProjectMismatch.project} will be checked out on it
+                  at{" "}
+                  <span className="font-mono text-[11px] break-all">
+                    {machineProjectMismatch.checkoutPath}
+                  </span>
+                </span>
+              </p>
+            )}
+            </div>
 
             <DialogRow label="Harness">
               <Select
@@ -955,6 +1019,7 @@ function CaptainForm({
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <div className="mt-1.5 flex flex-col divide-y-[0.5px] divide-border-1/70 rounded-lg border-[0.5px] border-border-1 bg-card/55 px-3 py-1">
+                  <div className="flex flex-col">
                   <DialogRow label="Crew runtime">
                     <Select
                       value={crewRuntime}
@@ -1008,6 +1073,16 @@ function CaptainForm({
                       </SelectContent>
                     </Select>
                   </DialogRow>
+                  {crewRuntime === SAME_AS_BOT && (
+                    <p
+                      data-slot="crew-inherit-hint"
+                      className="-mt-1 truncate pb-1.5 text-micro text-muted-foreground-2"
+                      title={`Crew run on ${botRuntimeLabel} with ${effectiveCrewModelLabel}`}
+                    >
+                      Crew run on {botRuntimeLabel} with {effectiveCrewModelLabel}
+                    </p>
+                  )}
+                  </div>
 
                   <DialogRow label="Crew harness">
                     <Select
@@ -1047,24 +1122,49 @@ function CaptainForm({
                     </Select>
                   </DialogRow>
 
-                  {crewHarness !== SAME_AS_BOT && (
-                    <DialogRow label="Crew model">
+                  <DialogRow
+                    label="Crew model"
+                    hint={crewModelInherited ? "Same as captain" : "Custom"}
+                  >
+                    <div className="flex min-w-0 items-center justify-end gap-1">
+                      {/* Left of the picker, so the picker stays flush right like Model above. */}
+                      {!crewModelInherited && crewHarness === SAME_AS_BOT && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          title="Same as captain"
+                          aria-label="Use the captain's model for crew"
+                          onClick={() => {
+                            setCrewModelKey("");
+                            setCrewRouteId("");
+                          }}
+                        >
+                          <RotateCcw className="size-3" />
+                        </Button>
+                      )}
                       <ModelPicker
                         harness={effectiveCrewHarness}
                         targetId={selectedTarget?.id ?? null}
                         modelKey={crewModelKey || modelKey}
-                        routeId={crewRouteId || routeId}
-                        effort={crewEffort}
+                        routeId={crewModelKey ? crewRouteId : routeId}
+                        effort={crewEffortPinned ? crewEffort : effort}
                         fastMode={false}
+                        className={cn(crewModelInherited && "text-muted-foreground-1")}
                         onSelectModel={(entry) => {
+                          // Picking a model pins the model only; effort stays as it is.
                           setCrewModelKey(entry.key);
                           setCrewRouteId(entry.routeId);
                         }}
-                        onEffortChange={setCrewEffort}
+                        onEffortChange={(next) => {
+                          // Changing effort pins effort only; the model keeps following the captain.
+                          setCrewEffort(next);
+                          setCrewEffortPinned(true);
+                        }}
                         onFastModeChange={() => {}}
                       />
-                    </DialogRow>
-                  )}
+                    </div>
+                  </DialogRow>
 
                   <DialogRow label="Max concurrent crew">
                     <Input

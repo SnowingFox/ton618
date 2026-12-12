@@ -205,6 +205,9 @@ type Coordinator struct {
 	onTurnFinished     func(threadID string)
 	peers              PeerProxy
 	tonProbe           tonCLIProbe
+	cliBundle          cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	cliSync            cliSyncer        // per machine: which CLI bundle is installed
+	checkouts          projectCheckouts // per foreign target: where a project's repo is checked out
 	botFiles           botFileTracker
 	crewWaker          *crewWakeCoalescer
 	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
@@ -897,6 +900,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.res = res
 	l.m.isCloudMachine = tgtCfg.MachineID != ""
 	c.mu.Unlock()
+	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
+	var machineCLI machineCLIPath
 
 	// Managed cloud machine: wake it (admission, scheduling, restore) and hold a run lease for
 	// the whole turn, including turn_waiting on background tasks. Persistent devboxes skip this.
@@ -949,6 +954,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		// Sync shared workspace + user personal SKILL.md files to the cloud machine so Claude Code,
 		// Codex and OpenCode automatically discover them inside the sandbox.
 		c.syncSkillsToMachine(ctx, built, thread)
+		// Keep the machine's `ton` CLI identical to the server's bundle (the image bakes an old one).
+		cliStart := time.Now()
+		cliPath, cliErr := c.syncCLIToMachine(ctx, built, tgtCfg, c.nodeEpoch(tgtCfg.NodeID))
+		res.addSpan("machine.cli_sync", cliStart, cliErr, map[string]any{"machineId": tgtCfg.MachineID})
+		machineCLI = cliPath
 	}
 
 	// Resolve optional project instructions and effective working directory / worktree.
@@ -962,16 +972,33 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
 			systemInstructions = proj.Instructions
 			sameTarget := proj.TargetID == "" || proj.TargetID == thread.TargetID
-			if !sameTarget && effectiveCwd == strings.TrimSpace(proj.Cwd) {
+			// repoCwd is the project's main checkout on this target: its own cwd on its own
+			// target; elsewhere a clone of its repository (ProjectCheckoutPath), when it has one.
+			repoCwd := ""
+			if sameTarget {
+				repoCwd = strings.TrimSpace(proj.Cwd)
+			} else if effectiveCwd == strings.TrimSpace(proj.Cwd) {
 				// A project path from another target doesn't exist here.
 				effectiveCwd = ""
 			}
-			if effectiveCwd == "" && sameTarget {
-				effectiveCwd = strings.TrimSpace(proj.Cwd)
+			// Ensure the checkout when the turn would run in it or branch off it (a cwd already
+			// pointing at it is verified too: a recreated machine has a fresh volume).
+			needRepo := effectiveCwd == "" || (thread.Branch != "" && thread.WorktreePath == "") ||
+				(tgtCfg.MachineID != "" && effectiveCwd == ProjectCheckoutPath(proj, true))
+			if !sameTarget && needRepo && strings.TrimSpace(proj.RepoURL) != "" {
+				coStart := time.Now()
+				path, coErr := c.ensureProjectCheckoutOnTarget(ctx, execTarget, tgtCfg, proj)
+				res.addSpan("project.checkout", coStart, coErr, map[string]any{"projectId": proj.ID, "path": path})
+				if coErr == nil {
+					repoCwd = path
+				}
+			}
+			if effectiveCwd == "" {
+				effectiveCwd = repoCwd
 			}
 			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
-			if sameTarget && thread.Branch != "" && thread.WorktreePath == "" && proj.Cwd != "" {
-				if wt, wtErr := execTarget.EnsureWorktree(ctx, proj.Cwd, thread.Branch); wtErr == nil && wt != "" {
+			if thread.Branch != "" && thread.WorktreePath == "" && repoCwd != "" {
+				if wt, wtErr := execTarget.EnsureWorktree(ctx, repoCwd, thread.Branch); wtErr == nil && wt != "" {
 					thread.WorktreePath = wt
 					effectiveCwd = wt
 					if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && latest.WorktreePath == "" {
@@ -1093,8 +1120,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				}
 				crewExtras = append(crewExtras, fmt.Sprintf("## Crew Rules (from %s)\n\n%s", botName, rules))
 			}
+			if bot.BotConfig != nil && bot.BotConfig.PRDefaultDraft != nil && *bot.BotConfig.PRDefaultDraft {
+				crewExtras = append(crewExtras, CrewPRDraftNote)
+			}
 		}
 	}
+
+	// Cloud machines: the synced `ton` CLI wins on PATH (after the bot env, which may set PATH).
+	machineCLI.apply(extraEnv)
 
 	// Self-awareness env for every thread (who/where am I, how to reach the API); target Env wins for the URL.
 	c.cfgMu.RLock()
@@ -2451,8 +2484,13 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		effectiveCwd = strings.TrimSpace(thread.Cwd)
 	}
 	if effectiveCwd == "" && thread.ProjectID != "" {
-		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil && (proj.TargetID == "" || proj.TargetID == thread.TargetID) {
-			effectiveCwd = strings.TrimSpace(proj.Cwd)
+		if proj, pErr := c.store.GetProject(ctx, thread.ProjectID); pErr == nil {
+			if proj.TargetID == "" || proj.TargetID == thread.TargetID {
+				effectiveCwd = strings.TrimSpace(proj.Cwd)
+			} else {
+				// The checkout turns run in on a foreign target (never cloned from here).
+				effectiveCwd = c.cachedProjectCheckout(tgtCfg, proj)
+			}
 		}
 	}
 	if effectiveCwd == "" {
@@ -2474,6 +2512,9 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	extraEnv := make(map[string]string, len(tgtCfg.Env))
 	for k, v := range tgtCfg.Env {
 		extraEnv[k] = v
+	}
+	if tgtCfg.MachineID != "" {
+		c.cachedMachineCLIPath(tgtCfg).apply(extraEnv)
 	}
 
 	return execTarget, effectiveCwd, harness.TurnRequest{

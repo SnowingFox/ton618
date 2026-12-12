@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { buildCli, runCli } from '../../src/cli/app';
-import { buildAgentContext } from '../../src/cli/agent-context';
+import { agentSetupLine, buildAgentContext } from '../../src/cli/agent-context';
 import { renderHelp } from '../../src/cli/help';
 import { createTonCommandRuntime } from '../../src/runtime';
 import { stripAnsi } from '../../src/ui/format';
@@ -148,6 +148,28 @@ describe('connectors command', () => {
 });
 
 describe('agent-context', () => {
+  test('inside a bot it carries a one-line setup summary', async () => {
+    const { runtime, output, requests } = createTestRuntime(() => ({ status: 500, body: {} }), {
+      env: { TON618_BOT_ID: 'b0b00000-0000-4000-8000-000000000001', TON618_PROJECT_ID: 'p-skills', TON618_MACHINE_ID: 'm-123' },
+    });
+    expect(await runCli(['node', 'ton', 'agent-context'], '/repo', runtime)).toBe(0);
+    expect(requests).toHaveLength(0);
+    const schema = JSON.parse(output.stdout) as ReturnType<typeof buildAgentContext>;
+    expect(schema.setup).toBe(
+      'Your setup: bot b0b00000-0000-4000-8000-000000000001, project p-skills, on cloud machine m-123. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (`ton threads create --crew`) default to this project. Details: `ton bots show`.'
+    );
+    expect(Object.keys(schema).indexOf('setup')).toBeLessThan(Object.keys(schema).indexOf('commands'));
+  });
+
+  test('setup line without a project, and none outside a bot', () => {
+    expect(agentSetupLine({ TON618_BOT_ID: 'bot-1' })).toBe(
+      'Your setup: bot bot-1, no project set. Work only in the project your owner names; never infer it from what is on disk. Details: `ton bots show`.'
+    );
+    expect(agentSetupLine({ TON618_THREAD_ID: 't-1', TON618_PROJECT_ID: 'p-1' })).toBeUndefined();
+    const cli = buildCli(createTonCommandRuntime('/repo', { env: {} }));
+    expect('setup' in buildAgentContext(cli, {})).toBe(false);
+  });
+
   test('prints JSON for every registered command without calling the server', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ status: 500, body: {} }));
     expect(await runCli(['node', 'ton', 'agent-context'], '/repo', runtime)).toBe(0);

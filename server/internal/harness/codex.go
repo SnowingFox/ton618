@@ -168,10 +168,6 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 			approvalPolicy = "never"
 			sandboxType = "dangerFullAccess"
 			threadSandbox = "danger-full-access"
-		case "auto":
-			approvalPolicy = "never"
-			sandboxType = "workspaceWrite"
-			threadSandbox = "workspace-write"
 		default:
 			approvalPolicy = "on-request"
 			sandboxType = "workspaceWrite"
@@ -1434,8 +1430,6 @@ func (t *codexAppServerTurn) handleServerRequest(id json.RawMessage, method stri
 		switch {
 		case t.req.Mode != "plan" && IsAutoApprovePermissionMode(t.req.PermissionMode):
 			mappedDecision = "accept"
-		case t.req.Mode != "plan" && IsAcceptEditsPermissionMode(t.req.PermissionMode) && strings.Contains(method, "fileChange"):
-			mappedDecision = "accept"
 		case t.cb.OnApproval == nil:
 			mappedDecision = "accept"
 		default:
@@ -1492,8 +1486,6 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 		args = append(args, "--sandbox", "read-only")
 	} else if normPerm == "bypassPermissions" {
 		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-	} else if normPerm == "auto" {
-		args = append(args, "--sandbox", "workspace-write", "-c", `approval_policy="never"`)
 	} else {
 		args = append(args, "--sandbox", "workspace-write")
 	}

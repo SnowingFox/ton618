@@ -362,6 +362,10 @@ export interface Project {
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
+  /** Repository the project was created from (projects.repo_url). */
+  repoUrl?: string;
+  /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */
+  machineCheckoutPath?: string;
 }
 
 export interface ProjectCommit {
@@ -397,11 +401,9 @@ export interface ProjectFileContent {
 }
 
 /**
- * Unified permission mode across harnesses.
- * - bypassPermissions = "Skip permissions" (default): never prompt
- * - auto: harness-side safe auto-approval
- * - acceptEdits: auto-approve edits, ask for commands
- * - default: ask before every tool call
+ * Permission mode of a thread. Every non-plan execution turn runs with
+ * `bypassPermissions`; the server normalizes the legacy `auto`, `acceptEdits` and `default`
+ * values to it (they remain in the type only so older payloads still parse).
  */
 export type PermissionMode =
   | "bypassPermissions"
@@ -473,6 +475,8 @@ export interface Thread {
   isCaptain?: boolean;
   /** Set on crew threads: the Captain that recruited this thread. */
   captainId?: string;
+  /** True when `captainId` names a captain (bot): the thread is that captain's crew. */
+  crewOfCaptain?: boolean;
   captainDescription?: string;
   captainAvatar?: CaptainAvatar;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */

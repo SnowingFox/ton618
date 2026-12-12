@@ -4,8 +4,10 @@ import {
   NO_PROJECT_GROUP_KEY,
   NO_PROJECT_GROUP_LABEL,
   computeProjectMove,
+  filterUserThreads,
   groupSidebarThreads,
   groupThreadsByBranch,
+  isBotOwnedThread,
   isLinkedWorktree,
   isSidebarGroupCollapsed,
   SIDEBAR_IDLE_COLLAPSE_MS,
@@ -110,6 +112,7 @@ describe("groupSidebarThreads", () => {
         id: "crew-1",
         title: "Atlas crew member",
         captainId: "cap-1",
+        crewOfCaptain: true,
         projectId: ton618.id,
         lastActivityAt: "2026-12-10T11:50:00Z",
       }),
@@ -146,6 +149,64 @@ describe("groupSidebarThreads", () => {
     expect(result.pinned.map((t) => t.id)).toEqual(["pinned-new", "pinned-old"]);
     expect(result.groups).toHaveLength(1);
     expect(result.groups[0]?.threads.map((t) => t.id)).toEqual(["normal-1"]);
+  });
+
+  test("excludes crew of archived, deleted or unloaded captains (bot sessions stay with the bot)", () => {
+    const threads: Thread[] = [
+      // Captain is archived: neither it nor its crew show in the user's groups.
+      makeThread({
+        id: "cap-archived",
+        title: "Old bot",
+        isCaptain: true,
+        archived: true,
+        lastActivityAt: "2026-12-10T12:00:00Z",
+      }),
+      makeThread({
+        id: "crew-of-archived",
+        title: "Review: auth",
+        captainId: "cap-archived",
+        crewOfCaptain: true,
+        projectId: ton618.id,
+        branch: "main",
+        lastActivityAt: "2026-12-10T11:55:00Z",
+      }),
+      // Captain was deleted / is not in the loaded page.
+      makeThread({
+        id: "crew-of-missing",
+        title: "Fix: logo",
+        captainId: "cap-gone",
+        crewOfCaptain: true,
+        projectId: ton618.id,
+        branch: "main",
+        lastActivityAt: "2026-12-10T11:50:00Z",
+      }),
+      // A pinned crew thread is still the bot's, not the user's.
+      makeThread({
+        id: "crew-pinned",
+        title: "Pinned crew",
+        captainId: "cap-gone",
+        crewOfCaptain: true,
+        pinned: true,
+        lastActivityAt: "2026-12-10T11:45:00Z",
+      }),
+      makeThread({
+        id: "mine",
+        title: "My own thread",
+        projectId: ton618.id,
+        branch: "main",
+        lastActivityAt: "2026-12-10T10:00:00Z",
+      }),
+    ];
+
+    const result = groupSidebarThreads(threads, [ton618]);
+
+    expect(result.pinned).toEqual([]);
+    expect(result.totalUnpinned).toBe(1);
+    expect(result.groups).toHaveLength(1);
+    expect(result.groups[0]?.threads.map((t) => t.id)).toEqual(["mine"]);
+    expect(result.groups[0]?.branches.flatMap((b) => b.threads.map((t) => t.id))).toEqual([
+      "mine",
+    ]);
   });
 
   test("routes threads with missing or archived projectId into No Project", () => {
@@ -406,3 +467,26 @@ describe("isSidebarGroupCollapsed", () => {
   });
 });
 
+describe("isBotOwnedThread / filterUserThreads", () => {
+  test("captains and captain crew belong to a bot; helper threads of ordinary threads don't", () => {
+    expect(isBotOwnedThread({ isCaptain: true })).toBe(true);
+    expect(isBotOwnedThread({ captainId: "cap-1", crewOfCaptain: true })).toBe(true);
+    expect(isBotOwnedThread({ captainId: "parent-thread" })).toBe(false);
+    expect(isBotOwnedThread({ captainId: "  ", crewOfCaptain: true })).toBe(false);
+    expect(isBotOwnedThread({ captainId: "" })).toBe(false);
+    expect(isBotOwnedThread({})).toBe(false);
+  });
+
+  test("keeps only the user's own threads, in order", () => {
+    const list = [
+      { id: "a" },
+      { id: "cap", isCaptain: true },
+      { id: "b" },
+      { id: "crew", captainId: "cap", crewOfCaptain: true },
+      { id: "archived-cap-crew", captainId: "archived-cap", crewOfCaptain: true },
+      { id: "helper", captainId: "a" },
+      { id: "c" },
+    ];
+    expect(filterUserThreads(list).map((t) => t.id)).toEqual(["a", "b", "helper", "c"]);
+  });
+});

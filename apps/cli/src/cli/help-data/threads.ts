@@ -26,7 +26,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       title: 'Listing & inspection',
       options: [
         ['--status <status>', 'Filter by idle|running|awaiting_approval|awaiting_question|awaiting_plan|error'],
-        ['--project <id>', 'Filter or target project (ID, slug, or name)'],
+        ['--project <id>', 'Filter or target project (ID, slug, or name); `create --crew` defaults to the issue\'s project, else the bot\'s'],
         ['--target <id>', 'Filter or target execution target (ID or name)'],
         ['--captain <id>', 'Filter/assign bot ID (or "me" for $TON618_BOT_ID / $TON618_CAPTAIN_ID)'],
         ['--captains-only', 'List only bot threads (list)'],
@@ -44,7 +44,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--title <title>', 'Thread title (create, update)'],
         ['-m, --message <text>', 'Initial or turn message (create, send)'],
-        ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain)'],
+        ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain); project, machine and model default to the bot\'s crew settings'],
         ['--cwd <path>', 'Working directory (create)'],
         ['--branch <name>', 'Git branch (create)'],
         ['--base <branch>', 'Base git branch for new branch/worktree (create)'],
@@ -57,7 +57,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--effort <level>', 'Effort: low | medium | high | xhigh | max'],
         ['--fast', 'Enable fast mode'],
         ['--plan-mode', 'Start in read-only plan mode'],
-        ['--permission <mode>', 'Permission mode: bypassPermissions | auto | acceptEdits | default'],
+        ['--permission <mode>', 'Permission mode: bypassPermissions | plan (every non-plan turn runs with bypassPermissions)'],
       ],
     },
     {
@@ -87,8 +87,9 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Spawning & controlling crew threads',
       examples: [
-        ['ton threads create --crew --title "Fix tests" --message "Run go test and fix failures"', 'Spawn a crew thread assigned to $TON618_CAPTAIN_ID and launch turn 1.'],
-        ['ton threads create --crew --project ton618 --branch feat/auth --base main --worktree --issue TON-12', 'Spawn a worktree crew thread linked to issue TON-12.'],
+        ['ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12, run the tests, open a PR"', 'Spawn a crew thread for TON-12 in its own worktree (project, machine and model come from the bot).'],
+        ['ton threads create --crew --issue TON-13 --worktree --base ton618/ton-12-auth --message "..."', 'Stack the next piece on the branch of the piece below.'],
+        ['ton threads create --crew --title "Fix tests" --message "Run go test and fix failures"', 'Spawn a crew thread assigned to $TON618_BOT_ID and launch turn 1.'],
         ['ton threads send abe88bb5 "Summarize your changes"', 'Send a follow-up turn.'],
         ['ton threads steer abe88bb5 "Skip UI tests for now"', 'Steer an in-flight turn.'],
         ['ton threads watch abe88bb5 --wait-timeout 180', 'Wait until the thread finishes or needs attention.'],
@@ -108,6 +109,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
     'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).',
     'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',
+    '`create --crew` without --project leaves the project to the server: the issue\'s project, else the bot\'s. A bot past its maxConcurrentCrew gets HTTP 429 `crew_limit`.',
   ],
 };
 

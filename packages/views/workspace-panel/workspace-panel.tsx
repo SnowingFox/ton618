@@ -82,6 +82,8 @@ export interface WorkspacePanelProps {
   thread?: Thread;
   /** Target-validated working directory for workspace files & git status. */
   cwd?: string;
+  /** Directory the file views browse (the project checkout on a shared cloud machine). Defaults to cwd. */
+  filesCwd?: string;
   isBot: boolean;
   open: boolean;
   onClose: () => void;
@@ -106,10 +108,24 @@ export interface WorkspacePanelProps {
 
 const PANEL_EXIT_MS = 150;
 
-/** Issue tab label: status icon + code, fixed-width skeleton until the issue loads. */
-function IssueTabLabel({ issueIdOrCode }: { issueIdOrCode: string }): React.JSX.Element {
+/**
+ * Issue tab label: status icon + code, fixed-width skeleton until the issue loads. A tab
+ * opened by code (deep link, older saved tabs) is re-keyed to the issue's id once it loads,
+ * so it dedupes with tabs opened from lists (which use the id).
+ */
+function IssueTabLabel({
+  issueIdOrCode,
+  onResolved,
+}: {
+  issueIdOrCode: string;
+  onResolved: (from: string, id: string) => void;
+}): React.JSX.Element {
   const query = useIssue(issueIdOrCode);
   const issue = query.data?.issue;
+  const resolvedId = issue?.id;
+  React.useEffect(() => {
+    if (resolvedId && resolvedId !== issueIdOrCode) onResolved(issueIdOrCode, resolvedId);
+  }, [resolvedId, issueIdOrCode, onResolved]);
   if (!issue) {
     if (query.error) {
       return <span className="whitespace-nowrap text-muted-foreground-3">Issue</span>;
@@ -152,6 +168,7 @@ export function WorkspacePanel({
   threadId,
   thread,
   cwd,
+  filesCwd,
   isBot,
   open,
   onClose,
@@ -185,6 +202,7 @@ export function WorkspacePanel({
   const openBotFile = useWorkspacePanelStore((s) => s.openBotFile);
   const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
+  const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
 
@@ -201,8 +219,12 @@ export function WorkspacePanel({
 
   const bot = useBotIdentity(threadId, thread, isBot);
   const handleOpenIssue = React.useCallback(
-    (issue: Issue) => openIssueTab(threadId, issue.id, defaults),
+    (issue: Issue) => openIssueTab(threadId, { id: issue.id, code: issue.code }, defaults),
     [openIssueTab, threadId, defaults],
+  );
+  const handleIssueTabResolved = React.useCallback(
+    (from: string, id: string) => replaceIssueTab(threadId, from, id, defaults),
+    [replaceIssueTab, threadId, defaults],
   );
   const { spawn: spawnCrewForIssue, spawningIssueId } = useSpawnCrewForIssue({
     threadId,
@@ -421,7 +443,7 @@ export function WorkspacePanel({
                   className="flex cursor-pointer items-center gap-1.5 outline-none"
                 >
                   {issueRef ? (
-                    <IssueTabLabel issueIdOrCode={issueRef} />
+                    <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
                   ) : (
                     <span className="whitespace-nowrap">{label}</span>
                   )}
@@ -622,6 +644,7 @@ export function WorkspacePanel({
                 threadId={threadId}
                 thread={thread}
                 cwd={cwd}
+                filesCwd={filesCwd ?? cwd}
                 isBot={isBot}
                 stream={stream}
                 pendingNeedsYou={pendingNeedsYou}
@@ -666,7 +689,7 @@ export function WorkspacePanel({
               <FilesTab
                 threadId={threadId}
                 thread={thread}
-                cwd={cwd}
+                cwd={filesCwd ?? cwd}
                 isBot={isBot}
                 focusedBotFilePath={panelState.focusedBotFilePath}
                 onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}

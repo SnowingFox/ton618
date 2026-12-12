@@ -999,24 +999,30 @@ type Project struct {
 	ID string `json:"id"`
 	// SortOrder is the user-defined sidebar position (lower first). Projects never reorder
 	// on thread activity; 0 means "unsorted" and falls back to creation order.
-	SortOrder       int       `json:"sortOrder,omitempty"`
-	WorkspaceID     string    `json:"workspaceId,omitempty"`
-	Name            string    `json:"name"`
-	Slug            string    `json:"slug,omitempty"`
-	Description     string    `json:"description,omitempty"`
-	TargetID        string    `json:"targetId"`
-	Cwd             string    `json:"cwd"`
-	DefaultBranch   string    `json:"defaultBranch,omitempty"`
-	DefaultHarness  HarnessID `json:"defaultHarness,omitempty"`
-	DefaultModelKey string    `json:"defaultModelKey,omitempty"`
-	DefaultRouteID  string    `json:"defaultRouteId,omitempty"`
-	SetupScript     string    `json:"setupScript,omitempty"`
-	Instructions    string    `json:"instructions,omitempty"`
-	Color           string    `json:"color,omitempty"`
-	IssuePrefix     string    `json:"issuePrefix,omitempty"`
-	Archived        bool      `json:"archived,omitempty"`
-	CreatedAt       string    `json:"createdAt"`
-	UpdatedAt       string    `json:"updatedAt"`
+	SortOrder   int    `json:"sortOrder,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug,omitempty"`
+	Description string `json:"description,omitempty"`
+	TargetID    string `json:"targetId"`
+	Cwd         string `json:"cwd"`
+	// RepoURL is the repository the project was created from or discovered at (projects.repo_url).
+	// Targets other than the project's own check it out at ProjectCheckoutPath.
+	RepoURL string `json:"repoUrl,omitempty"`
+	// MachineCheckoutPath is where the project is checked out on a cloud machine
+	// (MachineCheckoutPathFor); set on every read so the UI uses the server's path.
+	MachineCheckoutPath string    `json:"machineCheckoutPath,omitempty"`
+	DefaultBranch       string    `json:"defaultBranch,omitempty"`
+	DefaultHarness      HarnessID `json:"defaultHarness,omitempty"`
+	DefaultModelKey     string    `json:"defaultModelKey,omitempty"`
+	DefaultRouteID      string    `json:"defaultRouteId,omitempty"`
+	SetupScript         string    `json:"setupScript,omitempty"`
+	Instructions        string    `json:"instructions,omitempty"`
+	Color               string    `json:"color,omitempty"`
+	IssuePrefix         string    `json:"issuePrefix,omitempty"`
+	Archived            bool      `json:"archived,omitempty"`
+	CreatedAt           string    `json:"createdAt"`
+	UpdatedAt           string    `json:"updatedAt"`
 }
 
 // ProjectCommit represents a git commit entry returned by project overview/commits endpoints.
@@ -1105,37 +1111,41 @@ type CaptainAvatar struct {
 
 // Thread matches @ton618/core/protocol Thread.
 type Thread struct {
-	ID                 string         `json:"id"`
-	Code               string         `json:"code,omitempty"`
-	WorkspaceID        string         `json:"workspaceId,omitempty"`
-	ProjectID          string         `json:"projectId,omitempty"`
-	TargetID           string         `json:"targetId"`
-	CreatedByUserID    string         `json:"createdByUserId,omitempty"`
-	Visibility         string         `json:"visibility,omitempty"` // "workspace" | "private"
-	Cwd                string         `json:"cwd"`
-	Branch             string         `json:"branch,omitempty"`
-	WorktreePath       string         `json:"worktreePath,omitempty"`
-	Title              string         `json:"title"`
-	TitleSource        string         `json:"titleSource,omitempty"` // "default" | "auto" | "user"
-	Harness            HarnessID      `json:"harness"`
-	ModelKey           string         `json:"modelKey"`
-	RouteID            string         `json:"routeId"`
-	Effort             EffortLevel    `json:"effort"`
-	FastMode           bool           `json:"fastMode,omitempty"`
-	PlanMode           bool           `json:"planMode,omitempty"`
-	PermissionMode     string         `json:"permissionMode,omitempty"`
-	Status             ThreadStatus   `json:"status"`
-	HarnessSessionID   string         `json:"harnessSessionId,omitempty"`
-	ResumeSessionAt    string         `json:"-"` // internal rewind fork checkpoint UUID
-	LastTurnID         string         `json:"lastTurnId,omitempty"`
-	LastSeq            int64          `json:"-"`
-	LastUsage          *TurnUsage     `json:"lastUsage,omitempty"`
-	TotalCostUSD       float64        `json:"totalCostUsd,omitempty"`
-	MessageCount       int            `json:"messageCount,omitempty"`
-	Pinned             bool           `json:"pinned,omitempty"`
-	Archived           bool           `json:"archived,omitempty"`
-	IsCaptain          bool           `json:"isCaptain,omitempty"`
-	CaptainID          string         `json:"captainId,omitempty"`
+	ID               string       `json:"id"`
+	Code             string       `json:"code,omitempty"`
+	WorkspaceID      string       `json:"workspaceId,omitempty"`
+	ProjectID        string       `json:"projectId,omitempty"`
+	TargetID         string       `json:"targetId"`
+	CreatedByUserID  string       `json:"createdByUserId,omitempty"`
+	Visibility       string       `json:"visibility,omitempty"` // "workspace" | "private"
+	Cwd              string       `json:"cwd"`
+	Branch           string       `json:"branch,omitempty"`
+	WorktreePath     string       `json:"worktreePath,omitempty"`
+	Title            string       `json:"title"`
+	TitleSource      string       `json:"titleSource,omitempty"` // "default" | "auto" | "user"
+	Harness          HarnessID    `json:"harness"`
+	ModelKey         string       `json:"modelKey"`
+	RouteID          string       `json:"routeId"`
+	Effort           EffortLevel  `json:"effort"`
+	FastMode         bool         `json:"fastMode,omitempty"`
+	PlanMode         bool         `json:"planMode,omitempty"`
+	PermissionMode   string       `json:"permissionMode,omitempty"`
+	Status           ThreadStatus `json:"status"`
+	HarnessSessionID string       `json:"harnessSessionId,omitempty"`
+	ResumeSessionAt  string       `json:"-"` // internal rewind fork checkpoint UUID
+	LastTurnID       string       `json:"lastTurnId,omitempty"`
+	LastSeq          int64        `json:"-"`
+	LastUsage        *TurnUsage   `json:"lastUsage,omitempty"`
+	TotalCostUSD     float64      `json:"totalCostUsd,omitempty"`
+	MessageCount     int          `json:"messageCount,omitempty"`
+	Pinned           bool         `json:"pinned,omitempty"`
+	Archived         bool         `json:"archived,omitempty"`
+	IsCaptain        bool         `json:"isCaptain,omitempty"`
+	CaptainID        string       `json:"captainId,omitempty"`
+	// CrewOfCaptain is set when CaptainID names a captain (bot) thread: the thread is that
+	// captain's crew and is managed by it. A helper thread spawned by an ordinary thread has a
+	// CaptainID (its parent may drive it) but is not crew.
+	CrewOfCaptain      bool           `json:"crewOfCaptain,omitempty"`
 	CaptainDescription string         `json:"captainDescription,omitempty"`
 	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
 	BotHome            string         `json:"botHome,omitempty"` // bot (captain) home folder on its target

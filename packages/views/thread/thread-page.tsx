@@ -109,6 +109,7 @@ import {
   WorkspaceFilesBrowser,
   fileIconForName,
 } from "./file-workspace";
+import { resolveFilesCwd } from "./workspace-files-state";
 import { GitDiffDrawer } from "./git-diff-drawer";
 import { isPlanStale, resolvePlanDockState } from "./dock-model";
 import { PlanTray } from "./plan-tray";
@@ -430,6 +431,12 @@ function ThreadPageContent({
       : undefined;
   const effectiveCwd =
     thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd;
+  // The Files views browse the project's checkout: on a cloud machine shared across projects
+  // that is `/workspace/<project>`, never a local path from another target or the bare root.
+  const filesCwd = React.useMemo(
+    () => resolveFilesCwd({ thread, project, target }),
+    [thread, project, target],
+  );
 
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
   const targetReachable = !target?.machineId || target.status === "online";
@@ -1570,21 +1577,43 @@ function ThreadPageContent({
   );
 
   // Deep link: /bots/:id?issue=TON-3 (the issue tab's "Copy link") opens that issue tab once.
+  // The code is resolved to the issue id first so the tab dedupes with list clicks (which
+  // open `issue:<id>`); if the lookup fails the tab opens by the raw code. The param is
+  // cleared only after the lookup settles: clearing re-runs this effect, whose cleanup
+  // aborts an in-flight lookup (also on thread switch, so no tab opens on the wrong bot).
   const [searchParams, setSearchParams] = useSearchParams();
   const issueParam = searchParams.get("issue");
   React.useEffect(() => {
     if (!threadId || !issueParam) return;
-    getWorkspacePanelStore().openIssueTab(threadId, issueParam, panelDefaults);
-    openWorkspacePanel();
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete("issue");
-        return next;
-      },
-      { replace: true },
-    );
-  }, [threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
+    const ref = issueParam.trim();
+    const clearParam = () =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("issue");
+          return next;
+        },
+        { replace: true },
+      );
+    if (!ref) {
+      clearParam();
+      return;
+    }
+    const controller = new AbortController();
+    api
+      .getIssue(ref, controller.signal)
+      .then(
+        (detail) => ({ id: detail.issue.id, code: detail.issue.code }),
+        () => ref,
+      )
+      .then((resolved) => {
+        if (controller.signal.aborted) return;
+        getWorkspacePanelStore().openIssueTab(threadId, resolved, panelDefaults);
+        openWorkspacePanel();
+        clearParam();
+      });
+    return () => controller.abort();
+  }, [api, threadId, issueParam, panelDefaults, openWorkspacePanel, setSearchParams]);
 
   const handleOpenFile = React.useCallback(
     (rawPath: string, opts?: { isDir?: boolean }) => {
@@ -1614,8 +1643,11 @@ function ThreadPageContent({
           return;
         }
       }
+      const filesRoot = filesCwd?.replace(/\/+$/, "");
       const cwdRoot = effectiveCwd?.replace(/\/+$/, "");
-      if (cwdRoot && clean.startsWith(`${cwdRoot}/`)) {
+      if (filesRoot && clean.startsWith(`${filesRoot}/`)) {
+        clean = clean.slice(filesRoot.length + 1);
+      } else if (cwdRoot && clean.startsWith(`${cwdRoot}/`)) {
         clean = clean.slice(cwdRoot.length + 1);
       }
       clean = clean.replace(/^\.\/+/, "");
@@ -1634,6 +1666,7 @@ function ThreadPageContent({
       thread?.botHome,
       isBot,
       effectiveCwd,
+      filesCwd,
       panelDefaults,
       openWorkspacePanel,
       openFilesTab,
@@ -2346,7 +2379,7 @@ function ThreadPageContent({
         ) : showingFilesTab && threadId ? (
           <WorkspaceFilesBrowser
             targetId={thread?.targetId}
-            cwd={effectiveCwd}
+            cwd={filesCwd}
             focusFilterNonce={workspace.focusFilesFilterNonce}
             initialDir={filesInitialDir}
             initialDirNonce={filesInitialDirNonce}
@@ -2356,7 +2389,7 @@ function ThreadPageContent({
         ) : showingFileTab && threadId ? (
           <WorkspaceFileTabView
             targetId={thread?.targetId}
-            cwd={effectiveCwd}
+            cwd={filesCwd}
             filePath={activeWorkspaceTab.path}
             onOpenFileTab={(path) => openFileTab(threadId, path)}
             onReferenceInChat={handleReferenceInChat}
@@ -2762,6 +2795,7 @@ function ThreadPageContent({
           threadId={threadId}
           thread={thread}
           cwd={effectiveCwd}
+          filesCwd={filesCwd}
           isBot={isBot}
           open={effectiveWorkspacePanelOpen}
           onClose={closeWorkspacePanel}

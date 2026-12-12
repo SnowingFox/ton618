@@ -139,6 +139,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Slug:            strings.TrimSpace(in.Slug),
 		Description:     strings.TrimSpace(in.Description),
 		Cwd:             cwd,
+		RepoURL:         repoURL,
 		DefaultBranch:   defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),

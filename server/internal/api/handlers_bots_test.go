@@ -176,18 +176,31 @@ func TestBotsHomeSoulAndMemoryEndpoints(t *testing.T) {
 		t.Fatalf("GET files: %d %+v", rec.Code, fl)
 	}
 
-	// DELETE /api/bots/{id} releases crew and removes the bot.
-	crewMember, err := store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: db.DefaultWorkspaceID, TargetID: tgt.ID, Title: "crew-for-delete", CaptainID: card.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
+	// DELETE /api/bots/{id} archives the crew (they keep their captain, so they never land in
+	// the owner's own thread list) and removes the bot.
+	mkCrew := func(title string, status protocol.ThreadStatus) protocol.Thread {
+		t.Helper()
+		th, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, TargetID: tgt.ID, Title: title, CaptainID: card.ID, Status: status,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		return th
 	}
-	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crewMember.ID) })
+	idleCrew := mkCrew("crew-for-delete", protocol.ThreadStatusIdle)
+	busyCrew := mkCrew("busy-crew-for-delete", protocol.ThreadStatusRunning)
 	if rec = do(http.MethodDelete, "/api/bots/"+card.ID, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE /api/bots/{id}: %d %s", rec.Code, rec.Body.String())
 	}
-	if refreshed, err := store.GetThread(ctx, crewMember.ID); err != nil || refreshed.CaptainID != "" {
-		t.Fatalf("crew should be released on bot delete: %+v err=%v", refreshed, err)
+	for _, crew := range []protocol.Thread{idleCrew, busyCrew} {
+		refreshed, err := store.GetThread(ctx, crew.ID)
+		if err != nil || !refreshed.Archived || refreshed.Status != protocol.ThreadStatusArchived || refreshed.CaptainID != card.ID {
+			t.Fatalf("crew %s should be archived with its captain kept on bot delete: %+v err=%v", crew.Title, refreshed, err)
+		}
+	}
+	if _, err := store.GetThread(ctx, card.ID); err == nil {
+		t.Fatal("bot thread should be deleted")
 	}
 }

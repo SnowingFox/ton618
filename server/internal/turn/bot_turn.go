@@ -7,9 +7,17 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
+
+// BotSetupStore is an optional Store extension (implemented by *db.DB) for the "Your setup"
+// block: the project's repository (from its environment) and crew machine names.
+type BotSetupStore interface {
+	GetEnvironmentByProject(ctx context.Context, projectID string) (machines.Environment, error)
+	GetMachine(ctx context.Context, id string) (machines.Machine, error)
+}
 
 // BotHomeStore is an optional Store extension (implemented by *db.DB) that records a bot's
 // home folder without rewriting the rest of the thread row.
@@ -167,6 +175,7 @@ func (c *Coordinator) prepareBotTurn(
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
 	in := BotPreambleInput{Bot: thread, Cwd: cwd, Fleet: fleet, APIURL: apiURL}
+	in.Setup = c.loadBotSetup(ctx, thread)
 
 	c.cfgMu.RLock()
 	issuesFn := c.openIssuesProvider
@@ -210,6 +219,48 @@ func (c *Coordinator) prepareBotTurn(
 	ch := c.botFiles.observeAll(thread.ID, files.Soul, files.Memory, files.CrewRules, files.Notes, freshSession)
 	out.promptPrefix = botFilesChangedPrefixAll(ch, files.Soul, files.Memory, files.CrewRules, files.Notes)
 	return out
+}
+
+const botSetupTimeout = 4 * time.Second
+
+// loadBotSetup reads what "Your setup" says: the bot's project and repository, the target it
+// runs on, and the names of crew placement overrides. Lookups that fail are left out.
+func (c *Coordinator) loadBotSetup(ctx context.Context, thread protocol.Thread) BotSetup {
+	ctx, cancel := context.WithTimeout(ctx, botSetupTimeout)
+	defer cancel()
+
+	tgt, _ := c.store.GetTarget(ctx, thread.TargetID)
+	var proj *protocol.Project
+	if pid := strings.TrimSpace(thread.ProjectID); pid != "" {
+		if p, err := c.store.GetProject(ctx, pid); err == nil {
+			proj = &p
+		}
+	}
+	setup := ResolveBotSetup(thread, proj, tgt)
+
+	extra, _ := c.store.(BotSetupStore)
+	if extra != nil && proj != nil {
+		if env, err := extra.GetEnvironmentByProject(ctx, proj.ID); err == nil && len(env.Spec.Repositories) > 0 {
+			repo := env.Spec.Repositories[0]
+			setup.RepoURL = strings.TrimSpace(repo.URL)
+			if setup.DefaultBranch == "" {
+				setup.DefaultBranch = strings.TrimSpace(repo.Branch)
+			}
+		}
+	}
+	switch {
+	case setup.CrewMachineID != "":
+		if extra != nil {
+			if m, err := extra.GetMachine(ctx, setup.CrewMachineID); err == nil {
+				setup.CrewWhereName = strings.TrimSpace(m.Name)
+			}
+		}
+	case setup.CrewTargetID != "":
+		if t, err := c.store.GetTarget(ctx, setup.CrewTargetID); err == nil {
+			setup.CrewWhereName = strings.TrimSpace(t.Name)
+		}
+	}
+	return setup
 }
 
 func (c *Coordinator) recordBotHome(ctx context.Context, threadID, home string) {

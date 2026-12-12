@@ -289,6 +289,35 @@ func writeBotFileError(w http.ResponseWriter, err error) {
 	}
 }
 
+// archiveBotCrew archives a deleted bot's crew threads. They keep their captain_id: bots manage
+// their own sessions, so a deleted bot's crew stay out of the owner's thread list instead of
+// being dumped into it (the archive still lists them).
+func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) error {
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	if s.coordinator != nil {
+		crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: workspaceID, CaptainID: botID, Limit: 500})
+		if err == nil {
+			for _, th := range crew {
+				if s.coordinator.IsTurnActive(th.ID) {
+					_ = s.coordinator.CancelTurn(ctx, th.ID)
+				}
+			}
+		}
+	}
+	archived, err := s.db.ArchiveCrew(ctx, workspaceID, botID)
+	if err != nil {
+		return err
+	}
+	for _, th := range archived {
+		s.broadcastThreadUpdated(th)
+	}
+	return nil
+}
+
+// releaseBotCrew detaches every crew thread from a bot (captain_id cleared), handing them to the
+// owner; used when a bot is demoted to a plain thread.
 func (s *Server) releaseBotCrew(ctx context.Context, workspaceID, botID string) {
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
@@ -443,7 +472,10 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 		_ = s.coordinator.CancelTurn(ctx, id)
 	}
-	s.releaseBotCrew(ctx, bot.WorkspaceID, bot.ID)
+	if err := s.archiveBotCrew(ctx, bot.WorkspaceID, bot.ID); err != nil {
+		handleDBError(w, err, "archive crew failed")
+		return
+	}
 	if err := s.db.DeleteThread(ctx, bot.ID); err != nil {
 		handleDBError(w, err, "bot not found")
 		return

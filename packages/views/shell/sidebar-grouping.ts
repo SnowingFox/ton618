@@ -171,11 +171,30 @@ export function groupThreadsByBranch(
   return out;
 }
 
+type BotOwnershipFields = Pick<Thread, "isCaptain" | "captainId" | "crewOfCaptain">;
+
+/**
+ * True for threads that belong to a captain (bot) rather than to the user: the captain thread
+ * itself and its crew (the server marks a thread `crewOfCaptain` when its `captainId` is a
+ * captain). Captains manage their own sessions, so these stay out of the user's thread lists
+ * even when the captain is archived or not in the loaded page. A helper thread spawned by an
+ * ordinary thread also has a `captainId` but is the user's own.
+ */
+export function isBotOwnedThread(thread: BotOwnershipFields): boolean {
+  return Boolean(thread.isCaptain) || (Boolean(thread.crewOfCaptain) && Boolean(thread.captainId?.trim()));
+}
+
+/** The user's own threads: drops captains and their crew (see `isBotOwnedThread`). */
+export function filterUserThreads<T extends BotOwnershipFields>(threads: readonly T[]): T[] {
+  return threads.filter((thread) => !isBotOwnedThread(thread));
+}
+
 /**
  * Partitions sidebar threads into pinned threads and project groups (Project -> Branch -> threads).
  *
- * - Archived threads, Captains, and crew belonging to known Captains are excluded
- *   (Captains and their crew render in the Captains section).
+ * - Archived threads, Captains, and Captain crew (`crewOfCaptain`) are excluded: crew render
+ *   under their Captain in the Captains section, or nowhere when that Captain is archived.
+ *   Only the user's own threads (including helper threads of ordinary threads) are grouped.
  * - Project groups keep a stable order: pinned projects first, then `sortOrder`, then
  *   creation time. They never reorder on thread activity.
  * - Inside a project, threads are grouped by branch in a stable order (default branch first,
@@ -188,10 +207,6 @@ export function groupSidebarThreads(
   projects: readonly Project[],
   pinnedProjectIds?: ReadonlySet<string>,
 ): GroupedSidebarThreads {
-  const captainIds = new Set(
-    threads.filter((t) => t.isCaptain).map((t) => t.id),
-  );
-
   const activeProjectsById = new Map<string, Project>();
   for (const project of projects) {
     if (!project.archived) {
@@ -204,9 +219,9 @@ export function groupSidebarThreads(
 
   for (const thread of threads) {
     if (thread.archived) continue;
-    // Captains live in the Captains section; their crew nests under them.
-    if (thread.isCaptain) continue;
-    if (thread.captainId && captainIds.has(thread.captainId)) continue;
+    // Captains live in the Captains section; their crew nests under them (or is hidden
+    // when the captain is gone). Bot sessions are the bot's to manage, not the user's.
+    if (isBotOwnedThread(thread)) continue;
 
     if (thread.pinned) {
       pinnedRaw.push(thread);
