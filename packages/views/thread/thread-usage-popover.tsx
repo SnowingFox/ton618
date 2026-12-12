@@ -277,7 +277,7 @@ export function ThreadUsagePopover({
                 : `Thread usage: ${tokensLabel} tokens`
             }
             className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12px] tabular-nums outline-none transition-colors hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption tabular-nums outline-none transition-colors hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:ring-1 focus-visible:ring-ring/40",
               className,
             )}
           />

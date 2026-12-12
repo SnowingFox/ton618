@@ -27,10 +27,12 @@ function SegmentedControl({
 export interface SegmentedControlItemProps
   extends Omit<React.ComponentProps<"button">, "type"> {
   active: boolean
+  size?: "default" | "sm"
 }
 
 function SegmentedControlItem({
   active,
+  size = "default",
   className,
   ...props
 }: SegmentedControlItemProps) {
@@ -40,9 +42,13 @@ function SegmentedControlItem({
       role="radio"
       aria-checked={active}
       data-slot="segmented-control-item"
+      data-size={size}
       data-active={active ? "" : undefined}
       className={cn(
-        "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:shrink-0",
+        size === "sm"
+          ? "h-6 px-2 text-micro [&_svg:not([class*='size-'])]:size-3"
+          : "h-7 px-2.5 text-caption [&_svg:not([class*='size-'])]:size-3.5",
         active
           ? "bg-card text-foreground shadow-plate"
           : "text-tab-inactive-foreground hover:text-tab-hover-foreground",

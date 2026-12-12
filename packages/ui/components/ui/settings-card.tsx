@@ -4,6 +4,8 @@ import { cn } from "../../lib/utils"
 
 export interface SettingsSectionProps extends Omit<React.ComponentProps<"section">, "title"> {
   title?: React.ReactNode
+  /** Optional muted item count displayed inline beside the section title. */
+  count?: number
   description?: React.ReactNode
   action?: React.ReactNode
 }
@@ -13,6 +15,7 @@ export interface SettingsSectionProps extends Omit<React.ComponentProps<"section
  */
 function SettingsSection({
   title,
+  count,
   description,
   action,
   className,
@@ -26,10 +29,17 @@ function SettingsSection({
       {...props}
     >
       {(title || description || action) && (
-        <div className="flex items-end justify-between gap-4 px-0.5">
-          <div className="flex flex-col gap-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-0.5">
+          <div className="flex min-w-0 flex-col gap-0.5">
             {title && (
-              <h2 className="text-label font-medium text-foreground">{title}</h2>
+              <h2 className="flex items-center gap-1.5 text-label font-medium text-foreground">
+                <span>{title}</span>
+                {typeof count === "number" && (
+                  <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
+                    {count}
+                  </span>
+                )}
+              </h2>
             )}
             {description && (
               <p className="text-caption text-muted-foreground-2">{description}</p>

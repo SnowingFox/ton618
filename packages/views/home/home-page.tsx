@@ -561,7 +561,7 @@ export function HomePage(): React.JSX.Element {
           </div>
 
           {/* Top Selector Strip */}
-          <div className="flex min-h-8 flex-wrap items-center gap-1 px-1 pb-1.5 sm:gap-2 sm:px-3">
+          <div className="flex min-h-8 flex-wrap items-center gap-1 px-0.5 pb-1.5 sm:gap-1.5 sm:px-1">
             {/* ProjectSelect */}
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -683,13 +683,8 @@ export function HomePage(): React.JSX.Element {
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
 
-              <DropdownMenuContent
-                align="start"
-                className="w-60 rounded-xl p-1.5"
-              >
-                <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[11.5px] font-medium text-muted-foreground-2">
-                  Machine
-                </DropdownMenuLabel>
+              <DropdownMenuContent align="start" className="w-60">
+                <DropdownMenuLabel>Machine</DropdownMenuLabel>
 
                 {machinesEnabled &&
                   (cloudSizeOptions.length > 0 || machines.length > 0 ? (
@@ -699,18 +694,17 @@ export function HomePage(): React.JSX.Element {
                           selectCloudAuto();
                           setTargetMenuOpen(false);
                         }}
-                        className="h-8 gap-2.5 rounded-lg px-2 text-[13px]"
                       >
-                        <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
+                        <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
                         <span className="flex-1 truncate font-medium text-foreground">
                           Cloud
                         </span>
                         {selectedMachine ? (
-                          <span className="max-w-[84px] truncate text-[11.5px] text-muted-foreground-2">
+                          <span className="max-w-[84px] truncate text-micro text-muted-foreground-2">
                             {selectedMachine.name}
                           </span>
                         ) : isCloudAuto && selectedCloudSizeOption ? (
-                          <span className="text-[11.5px] text-muted-foreground-2 tabular-nums">
+                          <span className="text-micro text-muted-foreground-2 tabular-nums">
                             {selectedCloudSizeOption.size.vcpu}c/
                             {selectedCloudSizeOption.size.memoryGb}G
                           </span>
@@ -720,15 +714,10 @@ export function HomePage(): React.JSX.Element {
                         )}
                       </DropdownMenuSubTrigger>
 
-                      <DropdownMenuSubContent
-                        sideOffset={8}
-                        className="w-64 rounded-xl p-1.5"
-                      >
+                      <DropdownMenuSubContent sideOffset={6} className="w-64">
                         {cloudSizeOptions.length > 0 && (
                           <>
-                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground-2">
-                              Cloud size
-                            </DropdownMenuLabel>
+                            <DropdownMenuLabel>Cloud size</DropdownMenuLabel>
                             {cloudSizeOptions.map((opt) => {
                               const active =
                                 isCloudAuto && selectedCloudSize === opt.size.id;
@@ -747,7 +736,6 @@ export function HomePage(): React.JSX.Element {
                                     selectCloudAuto(opt.size.id);
                                   }}
                                   className={cn(
-                                    "h-8 gap-2 rounded-lg px-2 text-[12.5px]",
                                     opt.disabled && "text-muted-foreground-2",
                                   )}
                                 >
@@ -759,7 +747,7 @@ export function HomePage(): React.JSX.Element {
                                   <span className="font-medium">
                                     {opt.size.label}
                                   </span>
-                                  <span className="ml-auto text-[11.5px] text-muted-foreground-2 tabular-nums">
+                                  <span className="ml-auto text-micro text-muted-foreground-2 tabular-nums">
                                     {opt.size.vcpu} vCPU · {opt.size.memoryGb} GB
                                   </span>
                                   {active && (
@@ -774,25 +762,25 @@ export function HomePage(): React.JSX.Element {
                         {machines.length > 0 && (
                           <>
                             {cloudSizeOptions.length > 0 && (
-                              <DropdownMenuSeparator className="my-1" />
+                              <DropdownMenuSeparator />
                             )}
-                            <DropdownMenuLabel className="px-2 pt-1 pb-1 text-[11px] font-medium text-muted-foreground-2">
+                            <DropdownMenuLabel>
                               Existing cloud machines
                             </DropdownMenuLabel>
                             {machines.map((machine) => (
                               <DropdownMenuItem
                                 key={machine.id}
                                 onClick={() => selectMachine(machine)}
-                                className="flex items-start gap-2 rounded-lg px-2 py-1.5"
+                                className="flex items-start gap-2 py-1.5"
                               >
                                 <Cloud className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
                                 <div className="flex min-w-0 flex-1 flex-col">
-                                  <span className="truncate text-[12.5px] font-medium text-foreground">
+                                  <span className="truncate font-medium text-foreground">
                                     {machine.name}
                                   </span>
                                   <MachineStatusLabel
                                     machine={machine}
-                                    className="text-[11px] text-muted-foreground-2"
+                                    className="text-micro text-muted-foreground-2"
                                   />
                                 </div>
                                 {selectedMachine?.id === machine.id && (
@@ -803,10 +791,9 @@ export function HomePage(): React.JSX.Element {
                           </>
                         )}
 
-                        <DropdownMenuSeparator className="my-1" />
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onClick={() => setNewMachineOpen(true)}
-                          className="h-8 gap-2 rounded-lg px-2 text-[12.5px]"
                         >
                           <Plus className="size-3.5 text-muted-foreground-1" />
                           <span>New cloud machine…</span>
@@ -814,11 +801,8 @@ export function HomePage(): React.JSX.Element {
                       </DropdownMenuSubContent>
                     </DropdownMenuSub>
                   ) : (
-                    <DropdownMenuItem
-                      onClick={() => selectCloudAuto()}
-                      className="h-8 gap-2.5 rounded-lg px-2 text-[13px]"
-                    >
-                      <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
+                    <DropdownMenuItem onClick={() => selectCloudAuto()}>
+                      <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
                       <span className="flex-1 font-medium text-foreground">
                         Cloud
                       </span>
@@ -829,25 +813,22 @@ export function HomePage(): React.JSX.Element {
                   ))}
 
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger className="h-8 gap-2.5 rounded-lg px-2 text-[13px]">
-                    <MonitorSmartphone className="size-4 shrink-0 text-muted-foreground-1" />
+                  <DropdownMenuSubTrigger>
+                    <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
                     <span className="flex-1 truncate text-foreground">
                       Other devices
                     </span>
                     {!isCloudAuto && !selectedMachine && activeTarget && (
                       <Check className="size-3.5 shrink-0 text-foreground" />
                     )}
-                    <span className="text-[12px] text-muted-foreground-2 tabular-nums">
+                    <span className="text-caption text-muted-foreground-2 tabular-nums">
                       {targets.length}
                     </span>
                   </DropdownMenuSubTrigger>
 
-                  <DropdownMenuSubContent
-                    sideOffset={8}
-                    className="w-64 rounded-xl p-1.5"
-                  >
+                  <DropdownMenuSubContent sideOffset={6} className="w-64">
                     {targets.length === 0 ? (
-                      <div className="px-2 py-2 text-[12px] text-muted-foreground-2">
+                      <div className="px-2 py-2 text-caption text-muted-foreground-2">
                         No devices yet
                       </div>
                     ) : (
@@ -868,14 +849,14 @@ export function HomePage(): React.JSX.Element {
                           <DropdownMenuItem
                             key={target.id}
                             onClick={() => selectTarget(target)}
-                            className="flex items-start gap-2.5 rounded-lg px-2 py-1.5"
+                            className="flex items-start gap-2 py-1.5"
                           >
                             <TargetKindIcon
                               kind={target.kind}
-                              className="mt-0.5 size-4 shrink-0 text-muted-foreground-2"
+                              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
                             />
                             <div className="flex min-w-0 flex-1 flex-col">
-                              <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
+                              <span className="flex items-center gap-1.5 font-medium text-foreground">
                                 <span className="truncate">{target.name}</span>
                                 <span
                                   aria-label={target.status}
@@ -885,7 +866,7 @@ export function HomePage(): React.JSX.Element {
                                   )}
                                 />
                               </span>
-                              <span className="truncate text-[11.5px] text-muted-foreground-2">
+                              <span className="truncate text-micro text-muted-foreground-2">
                                 {subtitle}
                               </span>
                             </div>
@@ -896,10 +877,10 @@ export function HomePage(): React.JSX.Element {
                         );
                       })
                     )}
-                    <DropdownMenuSeparator className="my-1" />
+                    <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => nav.push("/machines")}
-                      className="h-8 gap-2 rounded-lg px-2 text-[12.5px] text-muted-foreground-1 hover:text-foreground"
+                      className="text-muted-foreground-1 hover:text-foreground"
                     >
                       <Settings2 className="size-3.5" />
                       <span>Manage machines</span>
@@ -927,7 +908,7 @@ export function HomePage(): React.JSX.Element {
                           )
                         }
                         className={cn(
-                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-micro font-medium transition-colors outline-none",
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium transition-colors outline-none",
                           threadVisibility === "private"
                             ? "bg-secondary text-foreground"
                             : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
@@ -937,12 +918,12 @@ export function HomePage(): React.JSX.Element {
                   >
                     {threadVisibility === "private" ? (
                       <>
-                        <Lock className="size-3 shrink-0" />
+                        <Lock className="size-3.5 shrink-0" />
                         <span>Private</span>
                       </>
                     ) : (
                       <>
-                        <Users className="size-3 shrink-0 text-muted-foreground-2" />
+                        <Users className="size-3.5 shrink-0 text-muted-foreground-2" />
                         <span>Team</span>
                       </>
                     )}
@@ -960,7 +941,7 @@ export function HomePage(): React.JSX.Element {
                   <span
                     data-slot="branch-select"
                     title={`${effectiveCwd} is not a git repository`}
-                    className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-micro font-medium text-muted-foreground-1"
+                    className="inline-flex h-7 max-w-[200px] items-center gap-1.5 rounded-md px-2 text-caption font-medium text-muted-foreground-1"
                   >
                     <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <span className="truncate">Folder · {folderName}</span>
@@ -972,7 +953,7 @@ export function HomePage(): React.JSX.Element {
                         <button
                           type="button"
                           data-slot="branch-select"
-                          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-micro font-medium text-muted-foreground-1 transition-colors outline-none hover:bg-secondary hover:text-foreground"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 font-mono text-caption font-medium text-muted-foreground-1 transition-colors outline-none hover:bg-secondary hover:text-foreground"
                         />
                       }
                     >
@@ -1012,7 +993,7 @@ export function HomePage(): React.JSX.Element {
           </div>
 
           {showCloudCreditsHint && (
-            <div className="flex items-center px-1 pb-2 sm:px-3">
+            <div className="flex items-center px-0.5 pb-2 sm:px-1">
               <button
                 type="button"
                 data-slot="cloud-credits-pill"
@@ -1074,10 +1055,10 @@ export function HomePage(): React.JSX.Element {
                       type="button"
                       onClick={() => handleSelectProject(project)}
                       className={cn(
-                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
+                        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-caption shadow-plate backdrop-blur-[2px] transition-colors",
                         selectedProject?.id === project.id
                           ? "border-primary/35 bg-primary-soft text-primary-ink"
-                          : "border-border-1 bg-card/70 text-muted-foreground-1 hover:border-border-2 hover:bg-card hover:text-foreground",
+                          : "border-border-2 bg-card/85 text-muted-foreground-1 hover:border-border-3 hover:bg-card hover:text-foreground",
                       )}
                     >
                       <FolderGit2 className="size-3" />
@@ -1096,10 +1077,10 @@ export function HomePage(): React.JSX.Element {
                       setPlanMode(hasLeadingPlanToken(next));
                     }}
                     className={cn(
-                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-caption transition-colors",
+                      "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-caption shadow-plate backdrop-blur-[2px] transition-colors",
                       hasLeadingPlanToken(draft)
                         ? "border-primary/35 bg-primary-soft text-primary-ink"
-                        : "border-border-1 bg-card/70 text-muted-foreground-1 hover:border-border-2 hover:bg-card hover:text-foreground",
+                        : "border-border-2 bg-card/85 text-muted-foreground-1 hover:border-border-3 hover:bg-card hover:text-foreground",
                     )}
                   >
                     <Sparkles className="size-3" />
@@ -1111,7 +1092,7 @@ export function HomePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => setAddProjectOpen(true)}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Plus className="size-3" />
                     <span>Add project</span>
@@ -1119,7 +1100,7 @@ export function HomePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => nav.push("/machines")}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />
                     <span>Connect SSH Devbox</span>
@@ -1127,7 +1108,7 @@ export function HomePage(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => nav.push("/settings/models")}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Sliders className="size-3" />
                     <span>Configure Magpie / Models</span>
@@ -1139,7 +1120,7 @@ export function HomePage(): React.JSX.Element {
                       setDraft(NEW_THREAD_DRAFT_KEY, next);
                       setPlanMode(true);
                     }}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-1 bg-card/70 px-2.5 text-caption text-muted-foreground-1 transition-colors hover:border-border-2 hover:bg-card hover:text-foreground"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Sparkles className="size-3" />
                     <span>Start in Plan Mode</span>

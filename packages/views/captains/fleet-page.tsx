@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Plus, Radar, TerminalSquare, Bot as BotIcon } from "lucide-react";
+import { Plus, TerminalSquare, Bot as BotIcon } from "lucide-react";
 import {
   useFleetSummary,
   type CaptainCard,
@@ -10,6 +10,10 @@ import {
   Button,
   DotGridLoader,
   HarnessLogo,
+  SegmentedControl,
+  SegmentedControlItem,
+  SettingsCard,
+  SettingsSection,
   Skeleton,
   TextShimmer,
   cn,
@@ -75,12 +79,7 @@ export function FleetPage(): React.JSX.Element {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TopBar
-        title={
-          <span className="flex items-center gap-2">
-            <Radar className="size-4 text-muted-foreground-1" />
-            Fleet
-          </span>
-        }
+        title="Fleet"
         actions={
           <Button size="sm" onClick={openNewCaptainDialog}>
             <Plus className="size-3.5" />
@@ -89,13 +88,13 @@ export function FleetPage(): React.JSX.Element {
         }
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-6 py-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Counts */}
-          <section className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {fleetQuery.isLoading ? (
               Array.from({ length: 4 }, (_, i) => (
-                <Skeleton key={i} className="h-[66px] rounded-lg" />
+                <Skeleton key={i} className="h-[70px] rounded-[var(--radius-card)]" />
               ))
             ) : (
               <>
@@ -134,9 +133,8 @@ export function FleetPage(): React.JSX.Element {
 
           {/* Needs you */}
           {attention.length > 0 && (
-            <section className="flex flex-col gap-2">
-              <SectionTitle title="Needs you" count={attention.length} />
-              <div className="flex flex-col divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card">
+            <SettingsSection title="Needs you" count={attention.length}>
+              <SettingsCard>
                 {attention.map((t) => (
                   <FleetThreadRow
                     key={t.threadId}
@@ -145,33 +143,19 @@ export function FleetPage(): React.JSX.Element {
                     showPreview
                   />
                 ))}
-              </div>
-            </section>
+              </SettingsCard>
+            </SettingsSection>
           )}
 
           {/* Captains */}
-          <section className="flex flex-col gap-2">
-            <SectionTitle
-              title="Captains"
-              count={summary?.captains.length ?? 0}
-              action={
-                <button
-                  type="button"
-                  onClick={openNewCaptainDialog}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
-                >
-                  <Plus className="size-3" />
-                  New
-                </button>
-              }
-            />
+          <SettingsSection title="Captains" count={summary?.captains.length ?? 0}>
             {(summary?.captains.length ?? 0) === 0 ? (
               <button
                 type="button"
                 onClick={openNewCaptainDialog}
-                className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-border-2 px-4 py-4 text-left transition-colors hover:bg-card/60"
+                className="flex cursor-pointer items-center gap-3 rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-4 text-left transition-colors hover:bg-card/60"
               >
-                <span className="grid size-9 place-items-center rounded-[9px] border border-dashed border-border-3 text-muted-foreground-2">
+                <span className="grid size-9 place-items-center rounded-[var(--radius-card)] border border-dashed border-border-3 text-muted-foreground-2">
                   <Plus className="size-4" />
                 </span>
                 <span className="flex flex-col">
@@ -182,19 +166,18 @@ export function FleetPage(): React.JSX.Element {
                 </span>
               </button>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {summary?.captains.map((c) => <CaptainCardTile key={c.id} captain={c} />)}
               </div>
             )}
-          </section>
+          </SettingsSection>
 
           {/* Background tasks */}
-          <section className="flex flex-col gap-2">
-            <SectionTitle title="Active background tasks" count={tasks.length} />
+          <SettingsSection title="Active background tasks" count={tasks.length}>
             {tasks.length === 0 ? (
               <EmptyLine>No subagents, shells or monitors running.</EmptyLine>
             ) : (
-              <div className="flex flex-col divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card">
+              <SettingsCard>
                 {tasks.map((task, i) => (
                   <TaskRow
                     key={task.id ?? task.taskId ?? i}
@@ -204,39 +187,39 @@ export function FleetPage(): React.JSX.Element {
                     }
                   />
                 ))}
-              </div>
+              </SettingsCard>
             )}
-          </section>
+          </SettingsSection>
 
           {/* All threads */}
-          <section className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-              <SectionTitle title="Threads" count={summary?.totalThreads ?? 0} />
-              {/* Phones: the segmented filter takes its own row and scrolls if needed */}
-              <div className="no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto rounded-md bg-secondary p-0.5 max-sm:w-full">
+          <SettingsSection
+            title="Threads"
+            count={summary?.totalThreads ?? 0}
+            action={
+              <SegmentedControl
+                aria-label="Filter threads"
+                className="no-scrollbar max-w-full overflow-x-auto max-sm:w-full"
+              >
                 {FILTERS.map((f) => (
-                  <button
+                  <SegmentedControlItem
                     key={f.id}
-                    type="button"
+                    size="sm"
+                    active={filter === f.id}
                     onClick={() => setFilter(f.id)}
-                    className={cn(
-                      "h-6 shrink-0 cursor-pointer rounded-[5px] px-2 text-micro font-medium whitespace-nowrap transition-colors max-sm:flex-1",
-                      filter === f.id
-                        ? "bg-card text-foreground shadow-plate"
-                        : "text-muted-foreground-1 hover:text-foreground",
-                    )}
+                    className="max-sm:flex-1"
                   >
                     {f.label}
-                  </button>
+                  </SegmentedControlItem>
                 ))}
-              </div>
-            </div>
+              </SegmentedControl>
+            }
+          >
             {threads.length === 0 ? (
               <EmptyLine>
                 {fleetQuery.isLoading ? "Loading…" : "Nothing here right now."}
               </EmptyLine>
             ) : (
-              <div className="flex flex-col divide-y divide-border-1 overflow-hidden rounded-xl border border-border-1 bg-card">
+              <SettingsCard>
                 {threads.map((t) => (
                   <FleetThreadRow
                     key={t.threadId}
@@ -245,40 +228,18 @@ export function FleetPage(): React.JSX.Element {
                     isCaptain={captainsById.has(t.threadId)}
                   />
                 ))}
-              </div>
+              </SettingsCard>
             )}
-          </section>
+          </SettingsSection>
         </div>
       </div>
     </div>
   );
 }
 
-function SectionTitle({
-  title,
-  count,
-  action,
-}: {
-  title: string;
-  count?: number;
-  action?: React.ReactNode;
-}): React.JSX.Element {
-  return (
-    <div className="flex items-center justify-between gap-2">
-      <h2 className="flex items-center gap-1.5 text-caption font-medium text-muted-foreground-1">
-        {title}
-        {typeof count === "number" && (
-          <span className="text-muted-foreground-3 tabular-nums">{count}</span>
-        )}
-      </h2>
-      {action}
-    </div>
-  );
-}
-
 function EmptyLine({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
-    <div className="rounded-xl border border-dashed border-border-2 px-4 py-3 text-caption text-muted-foreground-2">
+    <div className="rounded-[var(--radius-card)] border border-dashed border-border-2 px-4 py-3 text-caption text-muted-foreground-2">
       {children}
     </div>
   );
@@ -300,7 +261,7 @@ function FleetThreadRow({
   return (
     <AppLink
       to={to}
-      className="group/fleet flex min-w-0 items-start gap-3 px-3 py-2.5 transition-colors hover:bg-card-hover"
+      className="group/fleet flex min-w-0 items-start gap-3 px-4 py-3 transition-colors hover:bg-card-hover"
     >
       <span className="mt-1">
         <FleetStatusGlyph status={thread.status} size={11} />
@@ -369,7 +330,7 @@ function CaptainCardTile({ captain }: { captain: CaptainCard }): React.JSX.Eleme
   return (
     <AppLink
       to={`/bots/${captain.id}`}
-      className="group/cap flex min-w-0 items-start gap-3 rounded-xl border border-border-1 bg-card px-3 py-3 transition-colors hover:bg-card-hover"
+      className="group/cap flex min-w-0 items-start gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card transition-colors hover:bg-card-hover"
     >
       <span className="relative shrink-0">
         <CaptainAvatar avatar={captain.captainAvatar} name={captain.title} seed={captain.id} size={36} />
@@ -437,11 +398,11 @@ function TaskRow({
   return task.threadId ? (
     <AppLink
       to={`/threads/${task.threadId}`}
-      className="flex min-w-0 items-start gap-2.5 px-3 py-2 transition-colors hover:bg-card-hover"
+      className="flex min-w-0 items-start gap-3 px-4 py-2.5 transition-colors hover:bg-card-hover"
     >
       {content}
     </AppLink>
   ) : (
-    <div className="flex min-w-0 items-start gap-2.5 px-3 py-2">{content}</div>
+    <div className="flex min-w-0 items-start gap-3 px-4 py-2.5">{content}</div>
   );
 }
