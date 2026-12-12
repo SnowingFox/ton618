@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   FileText,
-  Folder,
   RefreshCw,
   RotateCw,
   Save,
@@ -18,7 +17,6 @@ import {
   usePlatform,
   useSaveBotFile,
   useTargetFile,
-  useTargetFiles,
   type BotFileEntry,
   type Thread,
 } from "@ton618/core";
@@ -32,11 +30,13 @@ import {
   sanitizeSvg,
   toast,
 } from "@ton618/ui";
-import { fileIconForName } from "../thread/file-workspace";
+import { WorkspaceTreeList, fileIconForName } from "../thread/file-workspace";
 
 export interface FilesTabProps {
   threadId: string;
   thread?: Thread;
+  /** Target-validated working directory (never a cross-target local path). */
+  cwd?: string;
   isBot: boolean;
   focusedBotFilePath?: string | null;
   onFocusBotFile: (path: string | null) => void;
@@ -516,11 +516,7 @@ function WorkspaceTargetFilesList({
   cwd?: string;
   onOpenWorkspaceFile?: (path: string) => void;
 }): React.JSX.Element {
-  const [query, setQuery] = React.useState("");
   const [previewPath, setPreviewPath] = React.useState<string | null>(null);
-  const filesQuery = useTargetFiles(targetId, cwd, query.trim() || undefined, {
-    limit: 200,
-  });
   const previewQuery = useTargetFile(
     targetId,
     cwd,
@@ -530,8 +526,10 @@ function WorkspaceTargetFilesList({
 
   if (!targetId || !cwd) {
     return (
-      <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
-        No workspace directory attached to this thread.
+      <div className="px-3 py-3">
+        <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
+          No workspace directory attached to this thread.
+        </div>
       </div>
     );
   }
@@ -539,7 +537,7 @@ function WorkspaceTargetFilesList({
   if (previewPath) {
     const file = previewQuery.data;
     return (
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 px-3 py-3">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -587,95 +585,19 @@ function WorkspaceTargetFilesList({
     );
   }
 
-  const entries = (filesQuery.data ?? []).filter((entry) => !entry.isDir);
-
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-1.5">
-        <div className="relative flex min-w-0 flex-1 items-center">
-          <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter workspace files…"
-            aria-label="Filter workspace files"
-            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="Clear filter"
-              onClick={() => setQuery("")}
-              className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
-          )}
-        </div>
-        <button
-          type="button"
-          aria-label="Refresh files"
-          onClick={() => void filesQuery.refetch()}
-          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card/60 text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <RefreshCw className="size-3.5" />
-        </button>
-      </div>
-
-      {filesQuery.isLoading ? (
-        <div className="flex flex-col gap-1.5" aria-hidden="true">
-          {Array.from({ length: 8 }, (_, i) => (
-            <Skeleton key={i} className="h-7 w-full rounded-md" />
-          ))}
-        </div>
-      ) : filesQuery.error ? (
-        <div className="rounded-lg border-[0.5px] border-dashed border-border-2 p-3 text-micro text-muted-foreground-2">
-          {filesQuery.error.message || "Couldn't list workspace files."}
-        </div>
-      ) : entries.length === 0 ? (
-        <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
-          {query.trim() ? "No files match this filter." : "No files found."}
-        </div>
-      ) : (
-        <div className="flex flex-col gap-0.5">
-          {entries.map((entry) => (
-            <div
-              key={entry.path}
-              className="group/wf flex items-center gap-1 rounded-md px-1.5 py-1 transition-colors hover:bg-secondary/75"
-            >
-              <button
-                type="button"
-                onClick={() => setPreviewPath(entry.path)}
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
-              >
-                {entry.isDir ? (
-                  <Folder className="size-3.5 shrink-0 text-muted-foreground-2" />
-                ) : (
-                  fileIconForName(entry.name)
-                )}
-                <span
-                  title={entry.path}
-                  className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90 group-hover/wf:text-foreground"
-                >
-                  {entry.path}
-                </span>
-              </button>
-              {onOpenWorkspaceFile && (
-                <button
-                  type="button"
-                  title="Open in workspace tab"
-                  aria-label={`Open ${entry.path} in workspace tab`}
-                  onClick={() => onOpenWorkspaceFile(entry.path)}
-                  className="inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm px-1 text-[10.5px] text-muted-foreground-2 opacity-0 transition-opacity group-hover/wf:opacity-100 hover:bg-card-hover hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100"
-                >
-                  <span>Open</span>
-                  <ArrowUpRight className="size-2.5" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <WorkspaceTreeList
+        targetId={targetId}
+        cwd={cwd}
+        selectedPath={previewPath}
+        compact
+        onSelectFile={(path) => {
+          if (onOpenWorkspaceFile) onOpenWorkspaceFile(path);
+          else setPreviewPath(path);
+        }}
+        onDoubleClickFile={onOpenWorkspaceFile}
+      />
     </div>
   );
 }
@@ -687,6 +609,7 @@ function WorkspaceTargetFilesList({
 export function FilesTab({
   threadId,
   thread,
+  cwd,
   isBot,
   focusedBotFilePath,
   onFocusBotFile,
@@ -697,25 +620,35 @@ export function FilesTab({
     isBot ? "bot" : "project",
   );
 
-  // Switch automatically to Bot Home when an artifact card or external link targets a bot file.
+  // Switch automatically to Captain Home when an artifact card or external link targets a captain file.
   React.useEffect(() => {
     if (isBot && focusedBotFilePath) {
       setScope("bot");
     }
   }, [isBot, focusedBotFilePath]);
 
-  const effectiveCwd = thread?.worktreePath || thread?.cwd;
+  const effectiveCwd = cwd || thread?.worktreePath || thread?.cwd;
+  const showingProjectTree = !(isBot && scope === "bot");
 
   return (
     <div
       data-slot="workspace-files-tab"
-      className={cn("flex flex-col gap-2.5 px-3 py-3", className)}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col",
+        showingProjectTree ? "h-full overflow-hidden" : "gap-2.5 overflow-y-auto px-3 py-3",
+        className,
+      )}
     >
       {isBot && (
-        <div className="flex items-center gap-1 rounded-md bg-secondary p-0.5">
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-1 rounded-md bg-secondary p-0.5",
+            showingProjectTree && "mx-3 mt-3 mb-1",
+          )}
+        >
           {(
             [
-              { id: "bot", label: "Bot Home" },
+              { id: "bot", label: "Captain Home" },
               { id: "project", label: "Project Files" },
             ] as const
           ).map((item) => (

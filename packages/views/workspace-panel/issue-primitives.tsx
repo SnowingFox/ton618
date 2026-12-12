@@ -332,7 +332,7 @@ export function ActorAvatar({
   size?: number;
 }): React.JSX.Element {
   if (kind === "bot") {
-    return <BotAvatar bot={bot ?? { name: name || "Bot" }} size={size} />;
+    return <BotAvatar bot={bot ?? { name: name || "Captain" }} size={size} />;
   }
   if (kind === "thread") {
     return <ThreadChip code={threadCode} title={name} size={size} />;
@@ -576,7 +576,7 @@ export function AssigneePicker({
             <button type="button" onClick={() => pick(bot.id)} className={rowClass}>
               <BotAvatar bot={bot} size={14} />
               <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-              <span className="shrink-0 text-micro text-muted-foreground-3">Bot</span>
+              <span className="shrink-0 text-micro text-muted-foreground-3">Captain</span>
               {value === bot.id && <Check className="size-3 text-muted-foreground-2" />}
             </button>
           )}

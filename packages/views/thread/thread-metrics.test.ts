@@ -5,6 +5,7 @@ import {
   computeThreadUsageTotals,
   countPairedModifiedLines,
   formatCompactCost,
+  formatModelDisplayName,
 } from "./thread-metrics";
 
 function makeTurn(overrides: Partial<TurnRecord> & { id: string }): TurnRecord {
@@ -54,6 +55,86 @@ describe("thread-metrics", () => {
     expect(totals.cacheReadTokens).toBe(7000);
     expect(totals.totalCostUsd).toBeCloseTo(0.39, 4);
     expect(totals.turnCount).toBe(2);
+    expect(totals.cacheHitPercent).toBe(70);
+    expect(totals.byModel).toEqual([
+      {
+        modelKey: "claude-opus-5-5",
+        routeId: "magpie",
+        totalTokens: 11_500,
+        costUsd: 0.39,
+        turnCount: 2,
+      },
+    ]);
+  });
+
+  test("computes cacheHitPercent including cacheWriteTokens and omits when prompt is zero", () => {
+    const withCacheWrite = computeThreadUsageTotals([
+      makeTurn({
+        id: "t1",
+        usage: {
+          inputTokens: 1000,
+          outputTokens: 500,
+          cacheReadTokens: 6000,
+          cacheWriteTokens: 3000,
+        },
+      }),
+    ]);
+    expect(withCacheWrite.cacheHitPercent).toBe(60);
+
+    const outputOnly = computeThreadUsageTotals([
+      makeTurn({
+        id: "t1",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 500,
+        },
+      }),
+    ]);
+    expect(outputOnly.cacheHitPercent).toBeUndefined();
+
+    const empty = computeThreadUsageTotals([]);
+    expect(empty.cacheHitPercent).toBeUndefined();
+    expect(empty.byModel).toEqual([]);
+  });
+
+  test("aggregates byModel across turns sorted by totalTokens descending", () => {
+    const totals = computeThreadUsageTotals([
+      makeTurn({
+        id: "t1",
+        modelKey: "claude-2/claude-opus-4-6",
+        routeId: "magpie",
+        usage: { inputTokens: 1000, outputTokens: 500, costUsd: 0.25 },
+      }),
+      makeTurn({
+        id: "t2",
+        modelKey: "cursor/claude-sonnet-4-5",
+        routeId: "cursor",
+        usage: { inputTokens: 8000, outputTokens: 2000, costUsd: 0.15 },
+      }),
+      makeTurn({
+        id: "t3",
+        modelKey: "claude-2/claude-opus-4-6",
+        routeId: "magpie",
+        usage: { inputTokens: 2000, outputTokens: 1000, costUsd: 0.4 },
+      }),
+    ]);
+
+    expect(totals.byModel).toEqual([
+      {
+        modelKey: "cursor/claude-sonnet-4-5",
+        routeId: "cursor",
+        totalTokens: 10_000,
+        costUsd: 0.15,
+        turnCount: 1,
+      },
+      {
+        modelKey: "claude-2/claude-opus-4-6",
+        routeId: "magpie",
+        totalTokens: 4500,
+        costUsd: 0.65,
+        turnCount: 2,
+      },
+    ]);
   });
 
   test("falls back to thread.lastUsage and totalCostUsd when turns lack usage", () => {
@@ -64,6 +145,58 @@ describe("thread-metrics", () => {
     );
     expect(totals.totalTokens).toBe(1000);
     expect(totals.totalCostUsd).toBe(0.04);
+    expect(totals.cacheHitPercent).toBe(0);
+    expect(totals.byModel).toEqual([
+      {
+        modelKey: "claude-opus-5-5",
+        routeId: "magpie",
+        totalTokens: 1000,
+        costUsd: 0.04,
+        turnCount: 1,
+      },
+    ]);
+
+    const fallbackOnly = computeThreadUsageTotals(
+      [],
+      { inputTokens: 200, outputTokens: 100, cacheReadTokens: 700 },
+      0.08,
+      "claude-2/claude-opus-4-6",
+      "magpie",
+    );
+    expect(fallbackOnly.cacheHitPercent).toBe(78);
+    expect(fallbackOnly.byModel).toEqual([
+      {
+        modelKey: "claude-2/claude-opus-4-6",
+        routeId: "magpie",
+        totalTokens: 1000,
+        costUsd: 0.08,
+        turnCount: 1,
+      },
+    ]);
+  });
+
+  test("formats model keys into clean display names", () => {
+    expect(formatModelDisplayName("claude-2/claude-opus-4-6")).toBe(
+      "Claude Opus 4.6",
+    );
+    expect(formatModelDisplayName("cursor/claude-sonnet-4-5-20250929")).toBe(
+      "Claude Sonnet 4.5",
+    );
+    expect(formatModelDisplayName("openrouter/anthropic/claude-3-7-sonnet")).toBe(
+      "Claude 3.7 Sonnet",
+    );
+    expect(formatModelDisplayName("claude-2/claude-opus-4-6[1m]")).toBe(
+      "Claude Opus 4.6 [1m]",
+    );
+    expect(formatModelDisplayName("openai/gpt-5.2-codex")).toBe(
+      "GPT-5.2 Codex",
+    );
+    expect(formatModelDisplayName("google/gemini-2.5-pro")).toBe(
+      "Gemini 2.5 Pro",
+    );
+    expect(formatModelDisplayName("deepseek/deepseek-r1")).toBe("DeepSeek R1");
+    expect(formatModelDisplayName("openai/o3-mini")).toBe("o3 Mini");
+    expect(formatModelDisplayName("")).toBe("Unknown");
   });
 
   test("formats compact cost cleanly", () => {

@@ -73,7 +73,7 @@ export function IssueOverviewRow({
   const bot = ownerBot(issue, ctx);
   const owner = issueOwnerLine(issue, {
     botId: bot?.id,
-    botName: bot?.name ?? "Bot",
+    botName: bot?.name ?? "Captain",
     crew: ctx.crew,
   });
   return (

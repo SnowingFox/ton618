@@ -126,7 +126,7 @@ export function IssueDetailTab({
     () =>
       (captainsQuery.data ?? []).map((c) => ({
         id: c.id,
-        name: c.title || "Bot",
+        name: c.title || "Captain",
         avatar: c.captainAvatar,
       })),
     [captainsQuery.data],

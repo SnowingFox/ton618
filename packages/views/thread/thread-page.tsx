@@ -131,7 +131,11 @@ import {
   computeThreadUsageTotals,
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
-import { collectThreadTasks } from "./transcript-model";
+import {
+  collectThreadTasks,
+  getSubagentDisplayName,
+  getTaskTokens,
+} from "./transcript-model";
 import { useThreadLayout } from "./use-thread-layout";
 import {
   DEFAULT_THREAD_WORKSPACE,
@@ -417,8 +421,15 @@ function ThreadPageContent({
     return out;
   }, [threadPRs, threadPRsQuery.data?.pullRequests, botPRsQuery.data?.pullRequests]);
 
+  // Only inherit project.cwd when the thread runs on the same target as the project;
+  // a thread on a cloud machine / remote target must use its own target defaultCwd
+  // (e.g. `/workspace`) instead of a local macOS path like `/Users/...`.
+  const projectCwdForTarget =
+    project?.cwd && (!project.targetId || !thread?.targetId || project.targetId === thread.targetId)
+      ? project.cwd
+      : undefined;
   const effectiveCwd =
-    thread?.worktreePath || thread?.cwd || project?.cwd || target?.defaultCwd;
+    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd;
 
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
   const targetReachable = !target?.machineId || target.status === "online";
@@ -1720,8 +1731,33 @@ function ThreadPageContent({
         threadTurns,
         stream?.lastUsage ?? thread?.lastUsage,
         thread?.totalCostUsd,
+        thread?.modelKey,
+        thread?.routeId,
       ),
-    [threadTurns, stream?.lastUsage, thread?.lastUsage, thread?.totalCostUsd],
+    [
+      threadTurns,
+      stream?.lastUsage,
+      thread?.lastUsage,
+      thread?.totalCostUsd,
+      thread?.modelKey,
+      thread?.routeId,
+    ],
+  );
+
+  const subagentUsage = React.useMemo(
+    () =>
+      threadTasks
+        .filter((e) => e.task.kind === "subagent")
+        .map((e, idx) => ({
+          id: e.task.taskId,
+          title: getSubagentDisplayName(e.task, idx),
+          totalTokens: getTaskTokens(e.task) ?? 0,
+          costUsd: e.task.usage?.costUsd,
+          model: e.task.model,
+          status: e.task.status,
+        }))
+        .filter((item) => item.totalTokens > 0 || (item.costUsd ?? 0) > 0),
+    [threadTasks],
   );
 
   const handlePinToggle = () => {
@@ -2259,6 +2295,7 @@ function ThreadPageContent({
             project={project}
             pullRequests={threadPRs}
             usage={usageTotals}
+            subagentUsage={subagentUsage}
             diffStats={diffStats}
             isStreaming={isStreaming}
             fileTreeOpen={showingFilesTab || showingFileTab}
@@ -2724,6 +2761,7 @@ function ThreadPageContent({
         <WorkspacePanel
           threadId={threadId}
           thread={thread}
+          cwd={effectiveCwd}
           isBot={isBot}
           open={effectiveWorkspacePanelOpen}
           onClose={closeWorkspacePanel}

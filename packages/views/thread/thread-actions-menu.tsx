@@ -30,14 +30,14 @@ import {
   copyText,
   toast,
 } from "@ton618/ui";
-import { formatTokens } from "../common/format";
-import { PullRequestBadge } from "../git/pr-badge";
 import { useNavigation } from "../navigation";
+import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import {
-  formatCompactCost,
-  type DiffChangeStats,
-  type ThreadUsageTotals,
-} from "./thread-metrics";
+  ThreadUsagePopover,
+  type SubagentUsageItem,
+} from "./thread-usage-popover";
+
+export type { SubagentUsageItem };
 
 export interface ThreadTopBarActionsProps {
   thread?: Thread;
@@ -45,11 +45,12 @@ export interface ThreadTopBarActionsProps {
   /** PRs opened for this thread's branch or created during the thread. */
   pullRequests?: readonly PullRequestInfo[];
   usage: ThreadUsageTotals;
+  subagentUsage?: readonly SubagentUsageItem[];
   diffStats: DiffChangeStats;
   isStreaming: boolean;
-  fileTreeOpen: boolean;
-  hasWorkspaceFiles: boolean;
-  onToggleFileTree: () => void;
+  fileTreeOpen?: boolean;
+  hasWorkspaceFiles?: boolean;
+  onToggleFileTree?: () => void;
   workspacePanelOpen?: boolean;
   workspacePanelAttention?: boolean;
   onToggleWorkspacePanel?: () => void;
@@ -64,17 +65,16 @@ export interface ThreadTopBarActionsProps {
 
 /**
  * Right-side TopBar actions:
- * compact token + USD cost readout (`4.7M $0.39`) with detailed breakdown tooltip
- * and a `...` overflow menu for thread operations.
+ * compact token + USD cost popover (`4.7M $0.39`), `...` overflow menu for
+ * thread operations, and the right workspace panel toggle.
  */
 export function ThreadTopBarActions({
   thread,
   project,
-  pullRequests,
   usage,
+  subagentUsage,
   diffStats,
   isStreaming,
-  fileTreeOpen,
   hasWorkspaceFiles,
   onToggleFileTree,
   workspacePanelOpen = false,
@@ -89,10 +89,6 @@ export function ThreadTopBarActions({
   onDelete,
 }: ThreadTopBarActionsProps): React.JSX.Element {
   const nav = useNavigation();
-
-  const hasUsage = usage.totalTokens > 0 || usage.totalCostUsd > 0;
-  const tokensLabel = formatTokens(usage.totalTokens);
-  const costLabel = formatCompactCost(usage.totalCostUsd);
 
   const handleCopyLink = async () => {
     if (!thread) return;
@@ -114,99 +110,12 @@ export function ThreadTopBarActions({
 
   return (
     <div className="flex items-center gap-1">
-      {/* Pull Request pill(s) associated with this branch or opened in the thread */}
-      {pullRequests && pullRequests.length > 0 && (
-        <div className="flex items-center gap-1 pr-0.5">
-          {pullRequests.slice(0, 2).map((pr) => (
-            <PullRequestBadge key={pr.url} pr={pr} variant="pill" />
-          ))}
-        </div>
-      )}
-
-      {/* Workspace File Tree toggle button */}
-      {hasWorkspaceFiles && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={onToggleFileTree}
-                aria-pressed={fileTreeOpen}
-                aria-label="Toggle workspace files"
-                data-slot="file-tree-toggle"
-                className={cn(
-                  "inline-flex size-7 cursor-pointer items-center justify-center rounded-md outline-none transition-colors",
-                  fileTreeOpen
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground-1 hover:bg-secondary hover:text-foreground",
-                )}
-              />
-            }
-          >
-            <FolderTree className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {fileTreeOpen ? "Hide file tree" : "Browse workspace files"}
-          </TooltipContent>
-        </Tooltip>
-      )}
-
-      {/* Compact token & USD usage readout */}
-      {hasUsage && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                data-slot="thread-usage-summary"
-                className="inline-flex h-7 cursor-default items-center gap-1.5 rounded-md px-2 text-[12px] tabular-nums transition-colors hover:bg-secondary/60"
-              />
-            }
-          >
-            <span className="font-medium text-foreground/85">{tokensLabel}</span>
-            <span className="text-muted-foreground-2">{costLabel}</span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="p-2.5">
-            <div className="flex min-w-[180px] flex-col gap-1 text-[11.5px] tabular-nums">
-              <div className="flex items-center justify-between gap-4 font-medium text-foreground">
-                <span>Thread usage</span>
-                <span>{costLabel}</span>
-              </div>
-              <div className="flex items-center justify-between gap-4 text-muted-foreground-2">
-                <span>Total tokens</span>
-                <span>{usage.totalTokens.toLocaleString()}</span>
-              </div>
-              {usage.inputTokens > 0 && (
-                <div className="flex items-center justify-between gap-4 text-muted-foreground-2">
-                  <span>Input</span>
-                  <span>{formatTokens(usage.inputTokens)}</span>
-                </div>
-              )}
-              {usage.outputTokens > 0 && (
-                <div className="flex items-center justify-between gap-4 text-muted-foreground-2">
-                  <span>Output</span>
-                  <span>{formatTokens(usage.outputTokens)}</span>
-                </div>
-              )}
-              {usage.cacheReadTokens > 0 && (
-                <div className="flex items-center justify-between gap-4 text-muted-foreground-2">
-                  <span>Cache read</span>
-                  <span>{formatTokens(usage.cacheReadTokens)}</span>
-                </div>
-              )}
-              {usage.reasoningTokens > 0 && (
-                <div className="flex items-center justify-between gap-4 text-muted-foreground-2">
-                  <span>Reasoning</span>
-                  <span>{formatTokens(usage.reasoningTokens)}</span>
-                </div>
-              )}
-              <div className="mt-0.5 flex items-center justify-between gap-4 border-t border-border-1 pt-1 text-muted-foreground-3">
-                <span>Turns</span>
-                <span>{usage.turnCount}</span>
-              </div>
-            </div>
-          </TooltipContent>
-        </Tooltip>
-      )}
+      {/* Compact token & USD usage popover */}
+      <ThreadUsagePopover
+        thread={thread}
+        usage={usage}
+        subagents={subagentUsage}
+      />
 
       {/* Overflow thread operations menu (`...`) */}
       {thread && (
@@ -253,6 +162,13 @@ export function ThreadTopBarActions({
               )}
             </DropdownMenuItem>
 
+            {hasWorkspaceFiles && onToggleFileTree && (
+              <DropdownMenuItem onClick={onToggleFileTree}>
+                <FolderTree className="size-3.5" />
+                <span>Browse files</span>
+              </DropdownMenuItem>
+            )}
+
             <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
               <Minimize2 className="size-3.5" />
               <span>Compact context</span>
@@ -272,7 +188,7 @@ export function ThreadTopBarActions({
             {!thread.isCaptain && (
               <DropdownMenuItem onClick={onPromoteToCaptain}>
                 <Crown className="size-3.5" />
-                <span>Promote to Bot</span>
+                <span>Promote to Captain</span>
               </DropdownMenuItem>
             )}
 
