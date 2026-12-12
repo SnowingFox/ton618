@@ -734,6 +734,7 @@ export function WorkspacePanel({
                 taskId={panelState.activeSubagentTaskId ?? ""}
                 harness={thread?.harness}
                 isCloud={isCloud}
+                embedded
                 activeQuestion={activeQuestion}
                 stream={stream}
                 onSelectTask={(taskId) => openSubagent(threadId, taskId, defaults)}
