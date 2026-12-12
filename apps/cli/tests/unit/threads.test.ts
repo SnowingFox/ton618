@@ -136,6 +136,25 @@ describe('threads command group', () => {
     });
   });
 
+  test('`ton threads create --crew` without --project leaves the project to the server', async () => {
+    const { runtime, requests } = createTestRuntime(
+      ({ method, path, body }) => {
+        if (method === 'POST' && path === '/api/threads') {
+          const input = body as Record<string, unknown>;
+          return { status: 201, body: { ...THREAD_A, captainId: String(input.captainId ?? '') } };
+        }
+        return { status: 404, body: { error: 'not found' } };
+      },
+      { env: { TON618_BOT_ID: 'b0b-1111-1111-1111-111111111111', TON618_PROJECT_ID: 'p-skills' } }
+    );
+
+    expect(await runCli(['node', 'ton', 'threads', 'create', '--crew', '--project', '', '-m', 'go'], '/repo', runtime)).toBe(0);
+    expect(requests).toHaveLength(1);
+    const body = requests[0]?.body as Record<string, unknown>;
+    expect(body.captainId).toBe('b0b-1111-1111-1111-111111111111');
+    expect('projectId' in body).toBe(false);
+  });
+
   test('`ton threads create` forwards --base, --issue, and --machine and prints thread code', async () => {
     const ISSUE_UUID = 'aaaa1111-0000-4000-8000-000000000012';
     const MACHINE_UUID = 'dddd4444-0000-4000-8000-000000000001';

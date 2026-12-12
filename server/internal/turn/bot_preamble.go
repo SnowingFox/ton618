@@ -27,6 +27,227 @@ type BotPreambleInput struct {
 	APIURL   string
 	// FirstRun is the first turn of the bot's conversation.
 	FirstRun bool
+	// Setup is the "Your setup" block: the bot's project, where it runs and what its crew
+	// inherit. prepareBotTurn fills it with ResolveBotSetup plus names it looks up.
+	Setup BotSetup
+}
+
+// DefaultMaxConcurrentCrew is the live-crew cap the server applies when botConfig leaves
+// maxConcurrentCrew unset (the setup UI's default).
+const DefaultMaxConcurrentCrew = 4
+
+// BotSetup is what a bot is told about itself as data: its project, where it runs, and the
+// defaults the server applies to crew it starts without --project/--target/--machine/--model.
+type BotSetup struct {
+	ProjectID     string
+	ProjectName   string
+	RepoURL       string
+	DefaultBranch string
+	// CheckoutPath is the project's checkout on the bot's own target: /workspace/<project> on a
+	// cloud machine, the project's cwd on the project's own target, "" when there is none.
+	CheckoutPath string
+
+	TargetID   string
+	TargetName string
+	TargetKind protocol.TargetKind
+	MachineID  string
+
+	// CrewMachineID / CrewTargetID are botConfig's crew placement; both empty means crew run
+	// where the bot runs. CrewWhereName is the machine or target name when known.
+	CrewMachineID string
+	CrewTargetID  string
+	CrewWhereName string
+	// CrewModelKey / CrewRouteID / CrewHarness are what crew run with: botConfig's crew model
+	// when set, else the bot's own model and route.
+	CrewModelKey string
+	CrewRouteID  string
+	CrewHarness  protocol.HarnessID
+	// CrewModelIsBots is set when crew use the bot's own model (no botConfig.crewModelKey).
+	CrewModelIsBots bool
+
+	MaxConcurrentCrew int
+	PRDefaultDraft    bool
+}
+
+// MachineCheckoutPath is where a project is checked out on a cloud machine.
+func MachineCheckoutPath(projectName string) string {
+	name := strings.Trim(strings.TrimSpace(projectName), "/")
+	if name == "" || strings.Contains(name, "/") || name == "." || name == ".." {
+		return ""
+	}
+	return machineWorkspaceDir + "/" + name
+}
+
+const machineWorkspaceDir = "/workspace"
+
+// ResolveBotSetup derives a bot's setup from its thread, its project (nil when it has none)
+// and the target it runs on, resolving crew defaults the way the server applies them.
+func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.ExecutionTarget) BotSetup {
+	s := BotSetup{
+		TargetID:   strings.TrimSpace(tgt.ID),
+		TargetName: strings.TrimSpace(tgt.Name),
+		TargetKind: tgt.Kind,
+		MachineID:  strings.TrimSpace(tgt.MachineID),
+	}
+	if s.TargetID == "" {
+		s.TargetID = strings.TrimSpace(bot.TargetID)
+	}
+	if proj != nil {
+		s.ProjectID = strings.TrimSpace(proj.ID)
+		s.ProjectName = strings.TrimSpace(proj.Name)
+		s.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
+		switch {
+		case s.MachineID != "":
+			s.CheckoutPath = MachineCheckoutPath(s.ProjectName)
+		case strings.TrimSpace(proj.TargetID) == "" || proj.TargetID == s.TargetID:
+			s.CheckoutPath = strings.TrimSpace(proj.Cwd)
+		}
+	} else {
+		s.ProjectID = strings.TrimSpace(bot.ProjectID)
+	}
+
+	cfg := bot.BotConfig
+	if cfg == nil {
+		cfg = &protocol.BotConfig{}
+	}
+	if cm := strings.TrimSpace(cfg.CrewMachineID); cm != "" {
+		s.CrewMachineID = cm
+	} else if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" && ct != s.TargetID {
+		s.CrewTargetID = ct
+	}
+	if mk := strings.TrimSpace(cfg.CrewModelKey); mk != "" {
+		s.CrewModelKey = mk
+		s.CrewRouteID = strings.TrimSpace(cfg.CrewRouteID)
+	} else {
+		s.CrewModelIsBots = true
+		s.CrewModelKey = strings.TrimSpace(bot.ModelKey)
+		s.CrewRouteID = strings.TrimSpace(bot.RouteID)
+	}
+	s.CrewHarness = cfg.CrewHarness
+	s.MaxConcurrentCrew = cfg.MaxConcurrentCrew
+	if s.MaxConcurrentCrew <= 0 {
+		s.MaxConcurrentCrew = DefaultMaxConcurrentCrew
+	}
+	s.PRDefaultDraft = cfg.PRDefaultDraft != nil && *cfg.PRDefaultDraft
+	return s
+}
+
+// where names a place a thread runs: a cloud machine, or a target and its kind.
+func (s BotSetup) where() string {
+	name := s.TargetName
+	if s.MachineID != "" {
+		if name != "" {
+			return fmt.Sprintf("cloud machine %q (machine `%s`)", name, s.MachineID)
+		}
+		return "cloud machine `" + s.MachineID + "`"
+	}
+	kind := string(s.TargetKind)
+	if kind == "" {
+		kind = "execution"
+	}
+	switch {
+	case name != "" && s.TargetID != "":
+		return fmt.Sprintf("%s target %q (`%s`)", kind, name, s.TargetID)
+	case name != "":
+		return fmt.Sprintf("%s target %q", kind, name)
+	case s.TargetID != "":
+		return kind + " target `" + s.TargetID + "`"
+	}
+	return "an unknown target (`ton targets list`)"
+}
+
+// botSetupSection is "## Your setup": facts from data, no advice beyond the project rule.
+func botSetupSection(bot protocol.Thread, name string, s BotSetup) string {
+	var lines []string
+
+	me := "- Bot: " + name + " (`" + bot.ID + "`)"
+	if h := strings.TrimSpace(string(bot.Harness)); h != "" {
+		me += ", harness " + h
+	}
+	if mk := strings.TrimSpace(bot.ModelKey); mk != "" {
+		me += ", model `" + mk + "`"
+	}
+	if r := strings.TrimSpace(bot.RouteID); r != "" {
+		me += ", route `" + r + "`"
+	}
+	lines = append(lines, me+".")
+
+	projLabel := s.ProjectName
+	if projLabel == "" {
+		projLabel = s.ProjectID
+	}
+	if s.ProjectID == "" {
+		lines = append(lines, "- Project: none set. Ask your owner which project before starting crew.")
+	} else {
+		p := "- Project: " + projLabel + " (`" + s.ProjectID + "`)"
+		if s.RepoURL != "" {
+			p += ", repo " + s.RepoURL
+		}
+		if s.DefaultBranch != "" {
+			p += ", default branch `" + s.DefaultBranch + "`"
+		}
+		p += "."
+		if s.CheckoutPath != "" {
+			p += " Its checkout where you run: `" + s.CheckoutPath + "`."
+		} else {
+			p += " No checkout of it where you run; crew get their own worktree."
+		}
+		lines = append(lines, p)
+	}
+
+	lines = append(lines, "- You run on: "+s.where()+".")
+
+	var crew []string
+	if s.ProjectID != "" {
+		crew = append(crew, "project "+projLabel)
+	}
+	switch {
+	case s.CrewMachineID != "":
+		if s.CrewWhereName != "" {
+			crew = append(crew, fmt.Sprintf("run on cloud machine %q (machine `%s`)", s.CrewWhereName, s.CrewMachineID))
+		} else {
+			crew = append(crew, "run on cloud machine `"+s.CrewMachineID+"`")
+		}
+	case s.CrewTargetID != "":
+		if s.CrewWhereName != "" {
+			crew = append(crew, fmt.Sprintf("run on target %q (`%s`)", s.CrewWhereName, s.CrewTargetID))
+		} else {
+			crew = append(crew, "run on target `"+s.CrewTargetID+"`")
+		}
+	default:
+		crew = append(crew, "run where you run")
+	}
+	model := "model "
+	if s.CrewModelKey != "" {
+		model += "`" + s.CrewModelKey + "`"
+		if s.CrewRouteID != "" {
+			model += " on route `" + s.CrewRouteID + "`"
+		}
+		if s.CrewModelIsBots {
+			model += " (yours)"
+		}
+	} else {
+		model += "yours"
+	}
+	crew = append(crew, model)
+	if s.CrewHarness != "" {
+		crew = append(crew, "harness "+string(s.CrewHarness))
+	}
+	if s.PRDefaultDraft {
+		crew = append(crew, "PRs as drafts (`ton prs create --draft`)")
+	} else {
+		crew = append(crew, "PRs ready for review")
+	}
+	lines = append(lines, "- Crew you start get, unless you pass flags: "+strings.Join(crew, ", ")+".")
+
+	lines = append(lines, fmt.Sprintf("- maxConcurrentCrew: %d live crew threads. The server enforces it: starting one more fails with HTTP 429 `crew_limit`.", s.MaxConcurrentCrew))
+
+	if s.ProjectID != "" {
+		lines = append(lines, "- Work only in your project ("+projLabel+") unless your owner names another project; never infer your project from what happens to be on disk (other checkouts where you run, or your cwd, are not yours).")
+	} else {
+		lines = append(lines, "- Work only in the project your owner names; never infer your project from what happens to be on disk.")
+	}
+	return "## Your setup\n\n" + strings.Join(lines, "\n")
 }
 
 // BotNameLine follows SOUL.md, so the current name outranks one SOUL.md states.
@@ -50,16 +271,27 @@ func QuotedBotMemory(memory string) string {
 // Issues unless the owner says GitHub) and the exact commands.
 const BotIssuesTool = "- Issues are your native task tracker inside ton618 — NOT GitHub Issues. When the owner says 'issue(s)' they mean these. Never ask which tracker; only use GitHub Issues if they explicitly say GitHub. " +
 	"`ton issues list` (defaults to your issues; `--all`, `--status open|needs_you|...`, `--assignee <thread>`), `ton issues show <code>`, " +
-	"`ton issues create --title \"...\" [--project <id>] [--description \"...\"] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`, " +
+	"`ton issues create --title \"...\" [--project <id>] [--description \"...\"] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]` (project and bot default to yours), " +
 	"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`, " +
-	"`ton issues comment <code> \"...\"`, `ton issues events <code>`, `ton issues link <code> --pr <url>`. " +
+	"`ton issues comment <code> \"...\"`, `ton issues events <code>`, `ton issues link <code> --thread <id>` or `--pr <url>`, `ton issues import-github --project <id> [--state open|closed|all] [--numbers 1,2]` (copies GitHub issues in as ton618 issues). " +
 	"`ton threads create --crew --issue <code> --worktree --message \"...\"` (`--base <branch>` to branch off another branch) starts a crew thread for the issue in the issue's project and assigns and links the issue to it."
 
 // BotIssuesRule is how a bot keeps its issues: one per crew thread, needs_you when it needs the owner.
-const BotIssuesRule = "- Issues: file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree: create it with `--project <id>`, then start its crew with `--issue <code>`. Split multi-part work into sub-issues (`--parent <code>`). " +
+const BotIssuesRule = "- Issues: file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree: create it, then start its crew with `--issue <code>`. Split multi-part work into sub-issues (`--parent <code>`). " +
 	"Keep statuses current (todo -> in_progress -> in_review -> done) and update a crew thread's issue when it reports. " +
-	"When you need your owner's decision, approval or access, set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line. " +
-	"Waves: start a small probe wave (2-3 crew threads) to validate the approach, then run parallel waves within `maxConcurrentCrew`."
+	"When you need your owner's decision, approval or access, set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line; when they answer, set it back to `in_progress` and pass the answer on to the crew thread."
+
+// BotWorkFlow is the standard operating procedure when the owner asks for work (Capy Captains:
+// each piece of work is an issue assigned to the crew thread doing it; every crew thread opens
+// a PR, runs the tests and reports back with the link).
+var BotWorkFlow = []string{
+	"When your owner asks for work, this is the standard flow unless SOUL.md or your owner says otherwise. Don't ask before starting crew.",
+	"1. Plan it as issues: `ton issues create --title \"...\"` for the ask (the parent), then one sub-issue per piece: `ton issues create --title \"...\" --parent <code>`. Split it into pieces that merge independently; one piece of work needs just one issue. Issues default to your project and to you.",
+	"2. Start one crew thread per sub-issue: `ton threads create --crew --issue <code> --worktree --message \"...\"`. That assigns and links the issue and moves it to in_progress; project, machine and model come from Your setup. Stack pieces that touch the same files: `--base <branch of the piece below>`. The message says what to build, how to test it, and to open a PR.",
+	"3. Every crew thread runs the tests, opens a pull request with `ton prs create` (`--draft` when Your setup says drafts, `--base <branch>` when stacked; it links the PR to the issue and moves the issue to in_review), and reports back with the PR link.",
+	"4. When crew report, update their issues and your plan (NOTES.md), start the next wave, and tell your owner in one line what is ready for review (`ton prs list`). Don't merge unless your owner said so.",
+	"Waves: at most maxConcurrentCrew crew threads run at once (see Your setup; the server refuses more with `crew_limit`). Order the pieces into waves and start the next wave as crew finish.",
+}
 
 // BotTools lists which `ton` command does which job. It comes before SOUL.md and MEMORY.md so a
 // remembered listing never outranks it. The browser and connectors commands are the shared contract.
@@ -68,9 +300,9 @@ var BotTools = []string{
 	"- Put text you pass as a flag value or argument in single quotes where you can: in double quotes the shell first runs any $(command) or `command` in it. In single quotes, write an apostrophe as `'\\''`.",
 	"- Fleet and sessions: `ton fleet` (`--attention`, `--json`), `ton threads list [--status running] [--captain me] [--project <id>]`, `ton threads show <id> [--tail 20|--full]`.",
 	"- Projects and machines: `ton projects list`, `ton targets list`. Code work goes to crew (see Rules).",
-	"- Your crew: `ton threads create --crew --project <id> --branch <name> --worktree --title \"...\" --message \"...\" [--harness claude-code|codex|opencode]` starts one in its own worktree (inheriting crew defaults from botConfig); `ton bots crew`, `ton bots recruit <threadId>`, `ton bots release <threadId>`.",
+	"- Your crew: `ton threads create --crew --issue <code> --worktree --message \"...\" [--title \"...\"] [--base <branch>] [--branch <name>] [--project <id>] [--harness claude-code|codex|opencode]` starts one in its own worktree; without flags it gets the crew defaults in Your setup. `ton bots crew` lists your crew threads (status, branch or worktree, last activity), `ton bots recruit <threadId>`, `ton bots release <threadId>`.",
 	BotIssuesTool,
-	"- Pull requests & stacked diffs: `ton prs list [--bot me|--project <id>|--thread <id>]`, `ton prs create --base <branch> [--stack-on <branch>] [--draft] --title \"[1/N] ...\"`, `ton prs restack` (rebases stacked branches bottom-up and updates PR bases).",
+	"- Pull requests & stacked diffs: `ton prs list` (inside a bot, your crew's PRs; or `--bot <id|me>`, `--project <id>`, `--thread <id>`), `ton prs create --base <branch> [--stack-on <branch>] [--draft] --title \"[1/N] ...\"`, `ton prs restack` (rebases stacked branches bottom-up and updates PR bases).",
 	"- Drive a thread: `ton threads send <id> \"...\"`, `ton threads steer <id> \"...\"`, `ton threads cancel <id>`, `ton threads watch <id>`; unblock it: `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`.",
 	"- Background work: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`.",
 	"- Yourself: `ton bot soul` prints SOUL.md, `ton bot soul --set-file <path>` replaces it; `ton bot memory` prints MEMORY.md and lists memory/; `ton bot memory add \"<fact>\"` adds a dated line; `ton bot crew-rules|notes|files` reads/updates CREW.md, NOTES.md, reports/ and renders/. Other bots: `ton bots list|create|update|show`.",
@@ -88,7 +320,7 @@ func botRules(home string) []string {
 	}
 	return []string{
 		"- Your home is for notes, not code, and memory/ holds only Markdown notes. Never clone or check out a repository, add a git worktree or install dependencies anywhere in " + where + ": that belongs in a crew thread's worktree. When you need a checkout or other large scratch files yourself, put them in a folder outside your home (`mktemp -d`) and delete it when you are done.",
-		"- Unless SOUL.md says otherwise, hand code work to a crew thread instead of doing it yourself. Work out the project (`ton projects list`) and check for crew already on it (`ton bots crew`, `ton fleet`). Then, without reading its files yourself, message a live crew thread already on that work (`ton threads send <id> \"...\"`) rather than starting a second one, or, for fresh, unrelated work, file an issue and start a crew thread for it in a new worktree (see Issues below). A vague bug report is code work too: start a crew thread that only investigates. Ask one short question only if you can't tell which project.",
+		"- Unless SOUL.md says otherwise, hand code work to a crew thread instead of doing it yourself. The project is yours (Your setup) unless your owner names another. Check for crew already on the work (`ton bots crew`, `ton issues list`). Then, without reading its files yourself, message a live crew thread already on that work (`ton threads send <id> \"...\"`) rather than starting a second one, or, for fresh work, follow the Standard flow below. A vague bug report is code work too: file an issue and start a crew thread that only investigates. Ask one short question only if you have no project and your owner named none.",
 		BotIssuesRule,
 		"- Persistent workspace files: `SOUL.md` governs your own identity and boundaries; `CREW.md` defines team conventions automatically injected into every crew thread you spawn; `NOTES.md` is your living plan and scratchpad; save written reports in `reports/` and visual artifacts in `renders/`.",
 		"- Stacked diffs: for dependent layers, branch each child off the previous branch (`--base <prev-branch>`), open stacked PRs with `ton prs create --base <prev-branch>` (using `[1/N]`..`[N/N]` titles, and `--draft` if configured), keep each PR diff narrowly scoped to its layer, and restack bottom-up with `ton prs restack` after base updates.",
@@ -107,13 +339,14 @@ func botRules(home string) []string {
 var botFirstRunRules = []string{
 	"[ton618: this is your first conversation. These rules are for it; once your owner's first message is handled they no longer apply.]",
 	"- When your owner's first message only greets you or asks what you can do, reply with one short sentence: a greeting that ends with the first question, e.g. 'Hi! What should I start on?'. No list of what you can do, no tour.",
-	"- When it asks for work, do one small real piece of it now and show the result in a few lines.",
+	"- When it asks for work, start it now with the Standard flow (issues, then crew) and say in a few lines what you started.",
 	"- Then write SOUL.md as the Rules say, and tell your owner in one line what you saved.",
 }
 
-// BuildBotPreamble is a bot session's system brief, in canonical order: who and where it is, Tools,
-// SOUL.md, its name, MEMORY.md (quoted as notes, capped at 200 lines), Rules, optional CREW.md /
-// NOTES.md / Open issues, First run, then ton618's live fleet snapshot.
+// BuildBotPreamble is a bot session's system brief, in canonical order: who and where it is, Your
+// setup, Tools, SOUL.md, its name, MEMORY.md (quoted as notes, capped at 200 lines), Rules,
+// Standard flow, optional CREW.md / NOTES.md / Open issues, First run, then ton618's live fleet
+// snapshot.
 func BuildBotPreamble(in BotPreambleInput) string {
 	name := strings.TrimSpace(in.Bot.Title)
 	if name == "" {
@@ -148,13 +381,20 @@ func BuildBotPreamble(in BotPreambleInput) string {
 		memory = botMemoryLabel + "\n(could not read MEMORY.md: " + in.FilesErr + ")"
 	}
 
+	setup := in.Setup
+	if setup == (BotSetup{}) {
+		setup = ResolveBotSetup(in.Bot, nil, protocol.ExecutionTarget{})
+	}
+
 	sections := []string{
 		head.String(),
+		botSetupSection(in.Bot, name, setup),
 		"## Tools\n\n" + strings.Join(BotTools, "\n"),
 		"## SOUL.md\n\n" + soul,
 		BotNameLine(name),
 		"## MEMORY.md\n\n" + memory,
 		"## Rules\n\n" + strings.Join(botRules(home), "\n"),
+		"## Standard flow\n\n" + strings.Join(BotWorkFlow, "\n"),
 	}
 	if in.FilesErr == "" {
 		if crewRules := strings.TrimSpace(in.CrewRules); crewRules != "" {

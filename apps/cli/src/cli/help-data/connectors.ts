@@ -50,10 +50,14 @@ export const AGENT_CONTEXT_HELP_COMMAND: HelpCommand = {
       examples: [
         ['ton agent-context', 'Print the full machine-readable command schema.'],
         ["ton agent-context | jq '.commands[].command'", 'List every command name.'],
+        ["ton agent-context | jq -r '.setup'", 'Inside a bot: one line naming the bot, its project and machine.'],
       ],
     },
   ],
-  notes: ['Runs offline: it never contacts the ton618 server.'],
+  notes: [
+    'Runs offline: it never contacts the ton618 server.',
+    'Inside a bot ($TON618_BOT_ID set) the JSON has a `setup` line: bot id, project ($TON618_PROJECT_ID) and cloud machine ($TON618_MACHINE_ID).',
+  ],
 };
 
 export const AGENT_CONTEXT_COMMANDS: HelpCommand[] = [

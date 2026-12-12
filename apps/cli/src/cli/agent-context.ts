@@ -46,6 +46,8 @@ export type AgentContextSchema = {
   cli: 'ton';
   version: string;
   usage: string;
+  /** One-line "Your setup" summary, present when run inside a bot ($TON618_BOT_ID). */
+  setup?: string;
   globalFlags: AgentContextFlag[];
   commandCount: number;
   commands: AgentContextCommand[];
@@ -144,20 +146,45 @@ const describeCommand = (command: Command): AgentContextCommand => {
 };
 
 /**
+ * One line telling a bot who and where it is, from the env ton618 exports into its shell:
+ * `$TON618_BOT_ID`, `$TON618_PROJECT_ID` and, on a cloud machine, `$TON618_MACHINE_ID`.
+ * Undefined outside a bot.
+ */
+export const agentSetupLine = (
+  env: Record<string, string | undefined>
+): string | undefined => {
+  const botId = env.TON618_BOT_ID?.trim();
+  if (!botId) return undefined;
+  const projectId = env.TON618_PROJECT_ID?.trim();
+  const machineId = env.TON618_MACHINE_ID?.trim();
+  const where = machineId ? `, on cloud machine ${machineId}` : '';
+  if (!projectId) {
+    return `Your setup: bot ${botId}, no project set${where}. Work only in the project your owner names; never infer it from what is on disk. Details: \`ton bots show\`.`;
+  }
+  return `Your setup: bot ${botId}, project ${projectId}${where}. Work only in this project unless your owner names another; never infer it from what is on disk. Crew you start (\`ton threads create --crew\`) default to this project. Details: \`ton bots show\`.`;
+};
+
+/**
  * Build the machine-readable schema of every registered `ton` command: cac supplies the
  * commands, aliases, arguments and flags that actually parse; help-data adds subcommands,
- * long descriptions, examples and notes.
+ * long descriptions, examples and notes. With `env` from inside a bot it also carries a
+ * one-line `setup` summary.
  */
-export const buildAgentContext = (cli: CAC): AgentContextSchema => {
+export const buildAgentContext = (
+  cli: CAC,
+  env: Record<string, string | undefined> = {}
+): AgentContextSchema => {
   const commands = cli.commands
     .filter((c) => c.name !== '' && !c.isGlobalCommand)
     .map(describeCommand)
     .sort((a, b) => a.command.localeCompare(b.command));
+  const setup = agentSetupLine(env);
   return {
     schemaVersion: AGENT_CONTEXT_SCHEMA_VERSION,
     cli: 'ton',
     version: getCliVersion(),
     usage: 'ton <command> [...args] [flags]',
+    ...(setup ? { setup } : {}),
     globalFlags: cli.globalCommand.options
       // `--tree` is a hidden flag (kept off help output too).
       .filter((o) => !o.rawName.includes('--tree'))
