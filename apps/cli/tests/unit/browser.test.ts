@@ -21,7 +21,7 @@ const PNG_BASE64 =
 
 type Exec = { tabId: string; command: string; args?: Record<string, unknown>; timeoutMs?: number };
 
-const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: BrowserTab[] } = {}) => {
+const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: BrowserTab[]; navError?: string } = {}) => {
   const execs: Exec[] = [];
   const t = createTestRuntime(
     (req) => {
@@ -43,7 +43,7 @@ const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: Bro
         const body = req.body as { threadId?: string; url?: string };
         return {
           status: 201,
-          body: { tabId: 'tnew0004', threadId: body.threadId, url: 'https://example.com/', title: 'Example Domain', loading: false, createdAt: '2026-12-10T00:01:00.000Z' },
+          body: { tabId: 'tnew0004', threadId: body.threadId, url: 'https://example.com/', title: 'Example Domain', loading: false, createdAt: '2026-12-10T00:01:00.000Z', ...(opts.navError ? { loadError: opts.navError } : {}) },
         };
       }
       const m = /^\/api\/browser\/tabs\/([^/]+)\/exec$/.exec(req.path);
@@ -66,6 +66,8 @@ const setup = (opts: { env?: Record<string, string>; status?: number; tabs?: Bro
             return { body: { tabId: m[1], type: 'object', value: { a: 1 } } };
           case 'scroll':
             return { body: { tabId: m[1], scrollX: 0, scrollY: 640, scrollHeight: 2000, viewportHeight: 800 } };
+          case 'goto':
+            return { body: { tabId: m[1], url: 'https://example.com/', title: 'Example Domain', ...(opts.navError ? { loadError: opts.navError } : {}) } };
           case 'wait':
             return { body: { tabId: m[1], matched: 'text "Saved"', elapsedMs: 120 } };
           default:
@@ -138,6 +140,16 @@ describe('ton browser', () => {
     expect(await run(runtime, 'click', 'e9')).toBe(1);
     expect(output.stderr).toContain('unknown ref e9');
     expect(output.stderr).not.toContain('API error');
+  });
+
+  test('open and goto keep a non-zero exit code under --json when navigation fails', async () => {
+    const a = setup({ navError: 'net::ERR_NAME_NOT_RESOLVED' });
+    expect(await run(a.runtime, 'open', 'https://nope.test', '--json')).toBe(1);
+    expect((JSON.parse(a.output.stdout) as { loadError?: string }).loadError).toBe('net::ERR_NAME_NOT_RESOLVED');
+
+    const b = setup({ navError: 'net::ERR_NAME_NOT_RESOLVED' });
+    expect(await run(b.runtime, 'goto', 'https://nope.test', '--json')).toBe(1);
+    expect((JSON.parse(b.output.stdout) as { loadError?: string }).loadError).toBe('net::ERR_NAME_NOT_RESOLVED');
   });
 
   test('no desktop app connected -> clear message, exit 1', async () => {

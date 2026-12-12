@@ -160,6 +160,26 @@ describe('ton auth', () => {
     expect(plain(output.stdout)).toContain('Signed in as @SnowingFox.');
   });
 
+  test('login --json prints the sign-in URL to stderr while it waits', async () => {
+    let tick = 0;
+    const { runtime, output } = createTestRuntime(
+      ({ path }) => {
+        if (path === '/api/auth/providers') return { body: { github: true, appSlug: app.slug, localMode: true } };
+        if (path === '/api/auth/me') return { body: me() };
+        return { status: 404, body: {} };
+      },
+      {
+        // Advance the clock past the wait deadline so the poll exits after printing the URL.
+        now: () => new Date((tick += 60 * 60 * 1000)),
+        openUrl: async () => false,
+      }
+    );
+
+    expect(await runCli(ton('auth', 'login', '--json', '--no-open'), '/repo', runtime)).not.toBe(0);
+    expect(output.stderr).toContain('Open this URL to sign in:');
+    expect(output.stderr).toContain('/api/auth/github/login');
+  });
+
   test('login without an app explains the setup', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: { github: false, localMode: true } }));
     expect(await runCli(ton('auth', 'login'), '/repo', runtime)).not.toBe(0);

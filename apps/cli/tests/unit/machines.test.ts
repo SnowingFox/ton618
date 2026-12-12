@@ -332,6 +332,29 @@ describe('ton machines', () => {
     expect(output.stderr).toContain('Usage: ton machines restore <id> <checkpointId>');
   });
 
+  test('checkpoint --json exits 1 when the checkpoint failed', async () => {
+    const failed = {
+      id: 'ckpt-bad0bad0',
+      machineId: MACHINE_A,
+      kind: 'portable',
+      generation: 2,
+      reason: 'manual',
+      sizeBytes: 0,
+      fileCount: 0,
+      status: 'failed',
+      error: 'disk full',
+      createdAt: '2026-12-10T00:00:00Z',
+    };
+    const { runtime, output } = createTestRuntime(
+      listHandler(({ method, path }) =>
+        method === 'POST' && path === `/api/machines/${MACHINE_A}/checkpoint` ? { body: failed } : undefined
+      )
+    );
+
+    expect(await runCli(ton('machines', 'checkpoint', 'api-box', '--json'), '/repo', runtime)).toBe(1);
+    expect((JSON.parse(output.stdout) as { status: string }).status).toBe('failed');
+  });
+
   test('delete refuses without --yes in --ai, prompts in a TTY, and deletes with --yes', async () => {
     const handler = listHandler(({ method, path }) =>
       method === 'DELETE' && path === `/api/machines/${MACHINE_C}` ? { status: 204 } : undefined
