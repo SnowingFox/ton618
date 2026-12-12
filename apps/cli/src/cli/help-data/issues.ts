@@ -15,7 +15,7 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['issues list [options]', "List issues (inside a bot: that bot's issues; --all for every issue)"],
     ['issues show <code|id>', 'Show an issue: status, due date, needs-you, sub-issues, links, comments, recent activity'],
-    ['issues events <code|id> [--filter all|comments|agents]', 'Print the issue activity timeline (status changes, comments, links)'],
+    ['issues events <code|id> [--filter all|comments|agents] [--limit <n>]', 'Print the issue activity timeline (status changes, comments, links)'],
     ['issues create --title "..." [options]', 'Create a new issue or sub-issue (defaults project/bot from env)'],
     ['issues update <code|id> [options]', 'Update title, description, status, priority, parent, assignee, due date, or labels'],
     ['issues delete <code|id>', 'Delete an issue'],
@@ -56,7 +56,10 @@ export const ISSUES_GROUP_COMMAND: HelpCommand = {
     },
     {
       title: 'Activity (events)',
-      options: [['--filter <all|comments|agents>', 'Which events to show (default all)']],
+      options: [
+        ['--filter <all|comments|agents>', 'Which events to show (default all)'],
+        ['--limit <n>', 'Max events to show (default 50, minimum 1)'],
+      ],
     },
     {
       title: 'Linking & GitHub import',

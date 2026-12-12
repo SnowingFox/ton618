@@ -66,6 +66,7 @@ describe('help & banner rendering', () => {
 
     const issuesHelp = stripAnsi(renderHelp(cli, 'iss'));
     expect(issuesHelp).toContain('ton issues');
+    expect(issuesHelp).toContain('issues events');
     expect(issuesHelp).toContain('issues import-github');
     expect(issuesHelp).toContain('Aliases: "issue", "iss"');
 

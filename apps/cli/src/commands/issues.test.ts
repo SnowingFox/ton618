@@ -756,6 +756,82 @@ describe('ton issues command', () => {
     expect(output.stderr).toContain('--filter must be one of all, comments, agents');
   });
 
+  test('`ton issues events --limit` defaults to 50, clamps >=1, and slices after filtering in text and --json', async () => {
+    const manyEvents: IssueEvent[] = Array.from({ length: 60 }, (_, idx) => ({
+      id: `ev-${idx + 1}`,
+      issueId: ISSUE_1_ID,
+      kind: idx % 2 === 0 ? 'commented' : 'status_changed',
+      actorKind: 'bot',
+      actorId: BOT_ID,
+      actorName: 'Scout',
+      from: 'todo',
+      to: 'in_progress',
+      data: idx % 2 === 0 ? { excerpt: `Comment #${idx + 1}` } : undefined,
+      createdAt: new Date(Date.UTC(2026, 11, 9, 20, idx, 0)).toISOString(),
+    }));
+
+    const { runtime, output } = createTestRuntime(({ path, query }) => {
+      if (path === '/api/issues/TON-12/events') {
+        const list =
+          query.get('filter') === 'comments'
+            ? manyEvents.filter((e) => e.kind === 'commented')
+            : manyEvents;
+        return { body: list };
+      }
+      return notFound;
+    });
+
+    // Default limit is 50 (returns newest 50 of 60).
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--json'], '/repo', runtime)).toBe(0);
+    const defaultSlice = JSON.parse(output.stdout) as IssueEvent[];
+    expect(defaultSlice).toHaveLength(50);
+    expect(defaultSlice[0]?.id).toBe('ev-11');
+    expect(defaultSlice.at(-1)?.id).toBe('ev-60');
+
+    // Explicit --limit applies in text mode.
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--limit', '2'], '/repo', runtime)).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('Events for TON-12 (2):');
+    expect(plain).toContain('Comment #59');
+    expect(plain).not.toContain('Comment #57');
+
+    // --limit applies after --filter in --json mode.
+    output.stdout = '';
+    expect(
+      await runCli(
+        ['node', 'ton', 'issues', 'events', 'TON-12', '--filter', 'comments', '--limit', '3', '--json'],
+        '/repo',
+        runtime
+      )
+    ).toBe(0);
+    const filteredSlice = JSON.parse(output.stdout) as IssueEvent[];
+    expect(filteredSlice.map((e) => e.id)).toEqual(['ev-55', 'ev-57', 'ev-59']);
+
+    // Values < 1 clamp to 1.
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--limit', '0', '--json'], '/repo', runtime)).toBe(0);
+    expect((JSON.parse(output.stdout) as IssueEvent[]).map((e) => e.id)).toEqual(['ev-60']);
+
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--limit=-5', '--json'], '/repo', runtime)).toBe(0);
+    expect((JSON.parse(output.stdout) as IssueEvent[]).map((e) => e.id)).toEqual(['ev-60']);
+
+    // Non-integer values fail with a usage error.
+    output.stderr = '';
+    expect(await runCli(['node', 'ton', 'issues', 'events', 'TON-12', '--limit', 'abc'], '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('--limit must be a whole number');
+  });
+
+  test('`ton help issues` lists `issues events` and `--limit` in Activity (events)', async () => {
+    const { runtime, output } = createTestRuntime(() => notFound);
+    expect(await runCli(['node', 'ton', 'help', 'issues'], '/repo', runtime)).toBe(0);
+    const plain = stripAnsi(output.stdout);
+    expect(plain).toContain('issues events');
+    expect(plain).toContain('Activity (events)');
+    expect(plain).toContain('--limit <n>');
+  });
+
   test('`ton issues show` prints due date, needs-you and the last five events', async () => {
     const detail: IssueDetail = {
       ...DETAIL_1,
