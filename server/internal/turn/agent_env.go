@@ -94,3 +94,10 @@ func (p *tonCLIProbe) available(ctx context.Context, targetID string, execTarget
 	p.mu.Unlock()
 	return ok
 }
+
+// invalidate forgets the cached answer for targetID (the CLI there was just (re)installed).
+func (p *tonCLIProbe) invalidate(targetID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.cache, targetID)
+}
