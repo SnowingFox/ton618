@@ -39,6 +39,7 @@ import {
   HARNESS_ORDER,
 } from "../common/format";
 import { AppLink, useNavigation } from "../navigation";
+import { filterUserThreads } from "../shell/sidebar-grouping";
 import { TopBar } from "../shell/topbar";
 
 export function ThreadsListPage(): React.JSX.Element {
@@ -63,7 +64,8 @@ export function ThreadsListPage(): React.JSX.Element {
 
   const filtered = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return threads.filter((t) => {
+    // Only the user's own threads: bot sessions (captains, crew) are managed by the bot.
+    return filterUserThreads(threads).filter((t) => {
       if (harnessFilter !== "all" && t.harness !== harnessFilter) return false;
       if (statusFilter !== "all" && t.status !== statusFilter) return false;
       if (projectFilter !== "all" && t.projectId !== projectFilter) return false;
