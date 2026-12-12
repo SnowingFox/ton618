@@ -131,6 +131,51 @@ func (o *OfficialSource) models(ctx context.Context) ([]protocol.ModelCatalogEnt
 		m.ProviderModelID = upstreamID
 		out = append(out, m)
 	}
+	out = dedupeOfficialModels(out)
 	o.cached, o.fetchedAt = out, time.Now()
 	return out, nil
+}
+
+// dedupeOfficialModels keeps one official entry per model. The upstream lists the same model
+// once per account and once as a routing group (`auto/claude-opus-5-5`, `claude-2/claude-opus-5-5`);
+// on the official route those are one product, so the routing group (`auto/`) wins, then a
+// featured entry, then the first listed. Variants with a different name (`… @ 1m`) stay separate.
+// The gateway still bills any upstream id, so threads pinned to a dropped key keep working.
+func dedupeOfficialModels(models []protocol.ModelCatalogEntry) []protocol.ModelCatalogEntry {
+	rank := func(m protocol.ModelCatalogEntry) int {
+		switch {
+		case strings.HasPrefix(m.ProviderModelID, "auto/"):
+			return 0
+		case m.Featured:
+			return 1
+		default:
+			return 2
+		}
+	}
+	best := make(map[string]int, len(models))
+	order := make([]string, 0, len(models))
+	for i, m := range models {
+		key := officialNameKey(m.Name)
+		j, seen := best[key]
+		if !seen {
+			best[key] = i
+			order = append(order, key)
+			continue
+		}
+		if rank(m) < rank(models[j]) {
+			best[key] = i
+		}
+	}
+	out := make([]protocol.ModelCatalogEntry, 0, len(order))
+	for _, key := range order {
+		out = append(out, models[best[key]])
+	}
+	return out
+}
+
+// officialNameKey folds display names that differ only in separators ("GPT-6.2 Sol" / "GPT-6.2-Sol").
+func officialNameKey(name string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return r == ' ' || r == '-' || r == '_'
+	}), " ")
 }
