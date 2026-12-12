@@ -1022,8 +1022,6 @@ func (t *openCodeACPTurn) handleServerRequest(id json.RawMessage, method string,
 		switch {
 		case t.req.Mode != "plan" && IsAutoApprovePermissionMode(t.req.PermissionMode):
 			decision = string(protocol.ApprovalDecisionApproveForSession)
-		case t.req.Mode != "plan" && IsAcceptEditsPermissionMode(t.req.PermissionMode) && NormalizeToolCategory(toolName) == protocol.ToolCategoryEdit:
-			decision = string(protocol.ApprovalDecisionApprove)
 		case t.cb.OnApproval != nil:
 			var err error
 			decision, err = t.cb.OnApproval(t.turnCtx, ApprovalRequest{

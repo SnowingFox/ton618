@@ -44,15 +44,10 @@ func NormalizePermissionMode(mode string) string {
 	}
 }
 
-// IsAutoApprovePermissionMode reports whether mode auto-approves tool execution without prompting.
+// IsAutoApprovePermissionMode reports whether mode auto-approves tool execution without
+// prompting: every non-plan mode does (all normalize to bypassPermissions).
 func IsAutoApprovePermissionMode(mode string) bool {
-	norm := NormalizePermissionMode(mode)
-	return norm == "auto" || norm == "bypassPermissions"
-}
-
-// IsAcceptEditsPermissionMode reports whether mode auto-approves file edits while prompting for shell commands.
-func IsAcceptEditsPermissionMode(mode string) bool {
-	return NormalizePermissionMode(mode) == "acceptEdits"
+	return NormalizePermissionMode(mode) == "bypassPermissions"
 }
 
 // ExtractPlanOverview extracts a concise 2-3 sentence overview (<= 280 chars) from plan markdown.

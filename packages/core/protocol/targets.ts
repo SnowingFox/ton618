@@ -397,11 +397,9 @@ export interface ProjectFileContent {
 }
 
 /**
- * Unified permission mode across harnesses.
- * - bypassPermissions = "Skip permissions" (default): never prompt
- * - auto: harness-side safe auto-approval
- * - acceptEdits: auto-approve edits, ask for commands
- * - default: ask before every tool call
+ * Permission mode of a thread. Every non-plan execution turn runs with
+ * `bypassPermissions`; the server normalizes the legacy `auto`, `acceptEdits` and `default`
+ * values to it (they remain in the type only so older payloads still parse).
  */
 export type PermissionMode =
   | "bypassPermissions"
