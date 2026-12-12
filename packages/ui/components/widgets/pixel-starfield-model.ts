@@ -27,6 +27,59 @@ export interface PixelStar {
   driftY: number
   /** Whether this star is locked to the static galaxy/veil layer parallax rather than free-drifting. */
   locked?: boolean
+  /** Hot spot riding a black hole's accretion disk instead of sitting at (x, y). */
+  orbit?: StarOrbit
+}
+
+export interface StarOrbit {
+  /** Black-hole center in grid cells. */
+  cx: number
+  cy: number
+  /** Orbit radius in the disk plane, in grid cells. */
+  radius: number
+  /** Shadow radius of the host black hole; the knot hides while it passes behind it. */
+  shadowRadius: number
+  /** Disk tilt in radians (negative rises to the right). */
+  tilt: number
+  /** Angular speed in rad/s (negative moves the near side of the disk leftward). */
+  angularSpeed: number
+  /** Starting angle in radians. */
+  phase: number
+}
+
+export interface BlackHoleGeometry {
+  cx: number
+  cy: number
+  /** Radius of the empty event-horizon shadow in grid cells. */
+  shadowRadius: number
+  /** Accretion-disk tilt in radians (negative rises to the right, like the mark). */
+  tilt: number
+  /** Outer radius of the accretion disk in grid cells. */
+  diskReach: number
+  /** Overall density multiplier in (0, 1]. */
+  intensity: number
+}
+
+export interface NebulaGeometry {
+  cx: number
+  cy: number
+  /** Envelope semi-axes in grid cells. */
+  rx: number
+  ry: number
+  rotation: number
+  /** Noise seed so each nebula gets its own filaments. */
+  seed: number
+  /** Peak density multiplier. */
+  strength: number
+}
+
+export interface BlackHoleSample {
+  /** Dither density in [0, 1]. */
+  density: number
+  /** 2 = photon ring, 1 = hot inner disk / halo, 0 = faint outskirts. */
+  tier: 0 | 1 | 2
+  /** True inside the shadow where nothing in front covers it: hides what lies behind. */
+  occludes: boolean
 }
 
 export interface GalaxyGeometry {
@@ -45,6 +98,8 @@ export interface StarfieldScene {
   cols: number
   rows: number
   galaxy: GalaxyGeometry
+  blackHoles: readonly BlackHoleGeometry[]
+  nebulae: readonly NebulaGeometry[]
   stars: readonly PixelStar[]
 }
 
@@ -67,6 +122,11 @@ export interface InkProfile {
   veilAlpha: number
   galaxyAlpha: number
   galaxyCoreAlpha: number
+  nebulaAlpha: number
+  nebulaCoreAlpha: number
+  blackHoleAlpha: number
+  blackHoleCoreAlpha: number
+  photonRingAlpha: number
   starMaxAlpha: number
   meteorAlpha: number
 }
@@ -75,6 +135,11 @@ export const LIGHT_INK_PROFILE: InkProfile = {
   veilAlpha: 0.08,
   galaxyAlpha: 0.13,
   galaxyCoreAlpha: 0.215,
+  nebulaAlpha: 0.085,
+  nebulaCoreAlpha: 0.145,
+  blackHoleAlpha: 0.13,
+  blackHoleCoreAlpha: 0.22,
+  photonRingAlpha: 0.32,
   starMaxAlpha: 0.42,
   meteorAlpha: 0.5,
 }
@@ -83,9 +148,17 @@ export const DARK_INK_PROFILE: InkProfile = {
   veilAlpha: 0.095,
   galaxyAlpha: 0.165,
   galaxyCoreAlpha: 0.275,
+  nebulaAlpha: 0.11,
+  nebulaCoreAlpha: 0.185,
+  blackHoleAlpha: 0.17,
+  blackHoleCoreAlpha: 0.29,
+  photonRingAlpha: 0.42,
   starMaxAlpha: 0.58,
   meteorAlpha: 0.72,
 }
+
+/** Edge-on squash of black-hole accretion disks (minor / major axis). */
+export const DISK_INCLINATION = 0.15
 
 export const DEFAULT_STARFIELD_SEED = 0x618a57a4
 
@@ -257,6 +330,236 @@ export function sampleGalaxyDensity(
 }
 
 /**
+ * Place the black holes: a hero in the open lower-left sky and, on wide screens,
+ * a smaller one silhouetted against the lower-right nebula. Both tilt like the
+ * Ton618 mark and stay clear of the centered composer.
+ */
+export function computeBlackHoles(cols: number, rows: number): BlackHoleGeometry[] {
+  const aspect = cols / Math.max(1, rows)
+  const minDim = Math.min(cols, rows)
+  const isWide = aspect >= 1.05
+
+  const heroShadow = isWide
+    ? Math.max(8, Math.min(18, Math.round(minDim * 0.042)))
+    : Math.max(7, Math.min(14, Math.round(minDim * 0.05)))
+  const holes: BlackHoleGeometry[] = [
+    {
+      cx: cols * (isWide ? 0.165 : 0.24),
+      cy: rows * (isWide ? 0.7 : 0.86),
+      shadowRadius: heroShadow,
+      tilt: -0.32,
+      diskReach: heroShadow * 3.4,
+      intensity: 1,
+    },
+  ]
+
+  if (isWide) {
+    const smallShadow = Math.max(4, Math.round(heroShadow * 0.45))
+    holes.push({
+      cx: cols * 0.715,
+      cy: rows * 0.8,
+      shadowRadius: smallShadow,
+      tilt: 0.24,
+      diskReach: smallShadow * 3.2,
+      intensity: 0.82,
+    })
+  }
+  return holes
+}
+
+/**
+ * Two wispy emission nebulae: one stretched across the open top sky, one
+ * around the lower-right star cluster (behind the small black hole).
+ */
+export function computeNebulae(cols: number, rows: number): NebulaGeometry[] {
+  const aspect = cols / Math.max(1, rows)
+  const isWide = aspect >= 1.05
+  if (isWide) {
+    return [
+      { cx: cols * 0.47, cy: rows * 0.1, rx: cols * 0.15, ry: rows * 0.075, rotation: -0.12, seed: 0x5eed1, strength: 0.66 },
+      { cx: cols * 0.75, cy: rows * 0.8, rx: cols * 0.12, ry: rows * 0.11, rotation: 0.35, seed: 0x5eed2, strength: 0.72 },
+    ]
+  }
+  return [
+    { cx: cols * 0.32, cy: rows * 0.09, rx: cols * 0.26, ry: rows * 0.06, rotation: -0.1, seed: 0x5eed1, strength: 0.62 },
+    { cx: cols * 0.7, cy: rows * 0.91, rx: cols * 0.22, ry: rows * 0.065, rotation: 0.18, seed: 0x5eed2, strength: 0.66 },
+  ]
+}
+
+function hash2(ix: number, iy: number, seed: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 2147483647)) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
+
+function valueNoise(x: number, y: number, seed: number): number {
+  const ix = Math.floor(x)
+  const iy = Math.floor(y)
+  const fx = x - ix
+  const fy = y - iy
+  const ux = fx * fx * (3 - 2 * fx)
+  const uy = fy * fy * (3 - 2 * fy)
+  const a = hash2(ix, iy, seed)
+  const b = hash2(ix + 1, iy, seed)
+  const c = hash2(ix, iy + 1, seed)
+  const d = hash2(ix + 1, iy + 1, seed)
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
+function fbm(x: number, y: number, seed: number): number {
+  let sum = 0
+  let amp = 0.5
+  let freq = 1
+  for (let i = 0; i < 4; i++) {
+    sum += amp * valueNoise(x * freq, y * freq, seed + i * 101)
+    freq *= 2.03
+    amp *= 0.5
+  }
+  return sum / 0.9375
+}
+
+/**
+ * Wispy nebula density in [0, 1] at grid cell (col, row): a soft elliptical
+ * envelope carved into filaments by domain-warped value noise, with dark dust
+ * lanes running through it.
+ */
+export function sampleNebulaDensity(
+  col: number,
+  row: number,
+  nebula: NebulaGeometry,
+  cols: number,
+  rows: number
+): number {
+  const dx = col + 0.5 - nebula.cx
+  const dy = row + 0.5 - nebula.cy
+  const bound = Math.max(nebula.rx, nebula.ry) * 2.1
+  if (Math.abs(dx) > bound || Math.abs(dy) > bound) return 0
+
+  const cosR = Math.cos(nebula.rotation)
+  const sinR = Math.sin(nebula.rotation)
+  const lx = (dx * cosR + dy * sinR) / nebula.rx
+  const ly = (-dx * sinR + dy * cosR) / nebula.ry
+  const q = lx * lx + ly * ly
+  if (q > 4) return 0
+
+  const aspect = cols / Math.max(1, rows)
+  const guard = sanctuaryClearance((col + 0.5) / cols, (row + 0.5) / rows, aspect)
+  if (guard <= 0.001) return 0
+
+  const envelope = Math.exp(-q * 1.05)
+  const warp = fbm(lx * 1.1 + 3.7, ly * 1.1 - 1.9, nebula.seed + 7)
+  const n = fbm(lx * 1.9 + warp * 1.6, ly * 1.9 - warp * 1.0, nebula.seed)
+  const filaments = smoothstep(0.34, 0.72, n)
+  const dust = 0.35 + 0.65 * smoothstep(0.3, 0.6, fbm(lx * 3.1 - 5.1, ly * 3.1 + 2.3, nebula.seed + 13))
+  return clamp01(nebula.strength * envelope * filaments * dust * 2.05 * guard)
+}
+
+/**
+ * Pixel black hole at grid cell (col, row): an empty event-horizon shadow, a
+ * thin photon ring hugging it, a lensed glow arching over the top and under the
+ * bottom, and a nearly edge-on accretion disk whose near half crosses in front
+ * of the shadow. The approaching (left) side is brighter.
+ */
+export function sampleBlackHole(
+  col: number,
+  row: number,
+  hole: BlackHoleGeometry,
+  cols: number,
+  rows: number
+): BlackHoleSample {
+  const empty: BlackHoleSample = { density: 0, tier: 0, occludes: false }
+  const dx = col + 0.5 - hole.cx
+  const dy = row + 0.5 - hole.cy
+  const reach = hole.diskReach + 1
+  if (Math.abs(dx) > reach || Math.abs(dy) > reach) return empty
+
+  const aspect = cols / Math.max(1, rows)
+  const guard = smoothstep(
+    0.52,
+    1.05,
+    sanctuaryClearance((col + 0.5) / cols, (row + 0.5) / rows, aspect) * 1.35
+  )
+  if (guard <= 0.001) return empty
+
+  const rs = hole.shadowRadius
+  const r = Math.hypot(dx, dy)
+  const cosT = Math.cos(hole.tilt)
+  const sinT = Math.sin(hole.tilt)
+  const u = dx * cosT + dy * sinT
+  const v = -dx * sinT + dy * cosT
+  const d = Math.hypot(u, v / DISK_INCLINATION)
+  const doppler = clamp01(0.78 - 0.32 * (u / Math.max(d, 1)))
+
+  // Edge-on accretion disk: a bright band through the middle that tapers to
+  // points well outside the shadow.
+  let disk = 0
+  const along = Math.abs(u)
+  if (along <= hole.diskReach) {
+    const halfThick = Math.max(0.9, rs * 0.2) * (1 - 0.65 * smoothstep(rs, hole.diskReach, along))
+    const across = Math.abs(v) / halfThick
+    if (across <= 1.6) {
+      const core = Math.exp(-across * across * 1.4)
+      const radial =
+        smoothstep(hole.diskReach, hole.diskReach * 0.55, along) *
+        (0.55 + 0.45 * smoothstep(rs * 2.4, rs * 0.9, along))
+      const striation = 0.82 + 0.18 * Math.cos(along * 1.3)
+      disk = clamp01(core * radial * striation * (0.6 + 0.6 * doppler) * 1.25)
+    }
+  }
+
+  const inFront = v > 0
+  if (r < rs) {
+    // Inside the shadow only the near half of the disk shows; it still hides
+    // whatever lies behind the black hole.
+    const front = inFront ? disk : 0
+    return {
+      density: clamp01(front * hole.intensity * guard),
+      tier: front > 0.45 ? 1 : 0,
+      occludes: true,
+    }
+  }
+
+  // Lensed photon ring: one pixel, slightly fuller on the approaching side.
+  const ringWidth = 0.75 + 0.6 * doppler
+  if (r - rs <= ringWidth) {
+    return { density: clamp01(0.97 * hole.intensity * guard), tier: 2, occludes: false }
+  }
+
+  // Lensed glow of the far disk, bent over the top and under the bottom.
+  const vertical = Math.abs(dy) / Math.max(r, 1)
+  const halo =
+    0.78 *
+    Math.exp(-(r - rs - ringWidth) / (rs * 0.45)) *
+    (0.55 + 0.45 * vertical) *
+    (0.7 + 0.45 * doppler) *
+    smoothstep(rs * 2.3, rs * 1.45, r)
+  const density = clamp01(Math.max(halo, disk) * hole.intensity * guard)
+  return { density, tier: density > 0.45 ? 1 : 0, occludes: false }
+}
+
+/** Position of an accretion-disk hot spot at time t, and whether the shadow hides it. */
+export function orbitPosition(
+  orbit: StarOrbit,
+  elapsedSec: number
+): { x: number; y: number; hidden: boolean; approach: number } {
+  const angle = orbit.phase + orbit.angularSpeed * elapsedSec
+  const u = orbit.radius * Math.cos(angle)
+  const v = orbit.radius * Math.sin(angle) * DISK_INCLINATION
+  const cosT = Math.cos(orbit.tilt)
+  const sinT = Math.sin(orbit.tilt)
+  const dx = u * cosT - v * sinT
+  const dy = u * sinT + v * cosT
+  const behind = v < 0
+  return {
+    x: orbit.cx + dx,
+    y: orbit.cy + dy,
+    hidden: behind && Math.hypot(dx, dy) < orbit.shadowRadius + 0.5,
+    approach: -Math.cos(angle),
+  }
+}
+
+/**
  * Deterministically build the complete starfield scene (background field stars,
  * curated open star clusters, spiral-arm star knots, galactic nucleus, and
  * dither-veil shimmer stars) for a given grid size.
@@ -272,6 +575,8 @@ export function buildStarfieldScene(
   const minDim = Math.min(safeCols, safeRows)
   const rng = mulberry32(seed)
   const galaxy = computeGalaxyGeometry(safeCols, safeRows)
+  const blackHoles = computeBlackHoles(safeCols, safeRows)
+  const nebulae = computeNebulae(safeCols, safeRows)
   const stars: PixelStar[] = []
 
   // Layer drift velocities (cells/sec): gentle shallow diagonal cosmic drift
@@ -351,9 +656,9 @@ export function buildStarfieldScene(
   }> = [
     // Upper-left open cluster nestled inside the Capy dither fade
     { nx: 0.14, ny: 0.22, radiusRatio: 0.075, count: 10, layer: 1, hasDiamond: true },
-    // Lower-left open cluster counter-balancing the upper-right spiral galaxy
-    { nx: 0.13, ny: 0.81, radiusRatio: 0.068, count: 8, layer: 1, hasDiamond: true },
-    // Lower-right delicate cluster tucked into the bottom-right wisp
+    // Lower-left-of-center cluster, east of the hero black hole
+    { nx: 0.31, ny: 0.9, radiusRatio: 0.06, count: 7, layer: 1, hasDiamond: true },
+    // Lower-right cluster: young stars lighting the lower-right nebula
     { nx: 0.87, ny: 0.82, radiusRatio: 0.055, count: 6, layer: 0, hasDiamond: false },
   ]
 
@@ -482,12 +787,60 @@ export function buildStarfieldScene(
     veilAdded++
   }
 
+  // 5. Hot spots riding each black hole's accretion disk
+  for (let h = 0; h < blackHoles.length; h++) {
+    const hole = blackHoles[h]!
+    const knots = h === 0 ? 6 : 4
+    for (let i = 0; i < knots; i++) {
+      const frac = (i + 0.5) / knots
+      stars.push({
+        x: hole.cx,
+        y: hole.cy,
+        layer: 1,
+        kind: i === 0 ? "cross" : "dot",
+        brightness: 0.62 + rng() * 0.3,
+        phase: rng() * Math.PI * 2,
+        speed: 1.1 + rng() * 1.2,
+        twinkleDepth: 0.3 + rng() * 0.3,
+        driftX: 0,
+        driftY: 0,
+        locked: true,
+        orbit: {
+          cx: hole.cx,
+          cy: hole.cy,
+          radius: hole.shadowRadius * (1.75 + frac * 1.25),
+          shadowRadius: hole.shadowRadius,
+          tilt: hole.tilt,
+          // Inner knots orbit faster, like a Keplerian disk
+          angularSpeed: -(h === 0 ? 0.42 : 0.55) / Math.sqrt(1 + frac * 1.6),
+          phase: rng() * Math.PI * 2,
+        },
+      })
+    }
+  }
+
   return {
     cols: safeCols,
     rows: safeRows,
     galaxy,
+    blackHoles,
+    nebulae,
     stars,
   }
+}
+
+/** True when grid cell (col, row) lies inside any black hole's shadow. */
+export function isInsideBlackHoleShadow(
+  col: number,
+  row: number,
+  holes: readonly BlackHoleGeometry[]
+): boolean {
+  for (const hole of holes) {
+    if (Math.hypot(col + 0.5 - hole.cx, row + 0.5 - hole.cy) < hole.shadowRadius) {
+      return true
+    }
+  }
+  return false
 }
 
 interface MeteorTrajectory {
@@ -570,6 +923,21 @@ export function evaluateStar(
         ? 3.4
         : 5.2
 
+  const rawWave = 0.5 + 0.5 * Math.sin(elapsedSec * star.speed + star.phase)
+  const glint = Math.pow(rawWave, 1.55)
+  const twinkleFactor = 1 - star.twinkleDepth + star.twinkleDepth * glint
+
+  if (star.orbit) {
+    const pos = orbitPosition(star.orbit, elapsedSec)
+    const approachBoost = 0.7 + 0.3 * pos.approach
+    return {
+      gx: Math.round(pos.x + parallaxX * parallaxScale),
+      gy: Math.round(pos.y + parallaxY * parallaxScale * 0.7),
+      alpha: pos.hidden ? 0 : clamp01(star.brightness * twinkleFactor * approachBoost),
+      glint,
+    }
+  }
+
   let x = star.x + star.driftX * elapsedSec + parallaxX * parallaxScale
   let y = star.y + star.driftY * elapsedSec + parallaxY * parallaxScale * 0.7
 
@@ -584,9 +952,6 @@ export function evaluateStar(
     ? 1
     : sanctuaryClearance((x + 0.5) / cols, (y + 0.5) / rows, aspect)
 
-  const rawWave = 0.5 + 0.5 * Math.sin(elapsedSec * star.speed + star.phase)
-  const glint = Math.pow(rawWave, 1.55)
-  const twinkleFactor = 1 - star.twinkleDepth + star.twinkleDepth * glint
   const alpha = clamp01(star.brightness * twinkleFactor * clearance)
 
   return {
