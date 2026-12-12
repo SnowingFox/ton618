@@ -774,6 +774,7 @@ export function ModelPicker({
         )}
         embedded={embedded}
         touch={touch}
+        active={open}
         onEffortChange={(next) => {
           if (cardKey !== activeKey) selectEntry(cardModel, false);
           onEffortChange(next);
