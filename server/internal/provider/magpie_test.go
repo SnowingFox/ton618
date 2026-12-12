@@ -134,6 +134,18 @@ func TestParseMagpieModelsJSON(t *testing.T) {
 	if sol.Key != "auto/gpt-6.2-sol" || sol.Provider != "openai" || !sol.SupportsFast || len(sol.Efforts) != 5 {
 		t.Fatalf("unexpected sol entry: %+v", sol)
 	}
+	hasClaude, hasCodex := false, false
+	for _, h := range sol.Harnesses {
+		if h == protocol.HarnessClaudeCode {
+			hasClaude = true
+		}
+		if h == protocol.HarnessCodex {
+			hasCodex = true
+		}
+	}
+	if !hasClaude || !hasCodex {
+		t.Fatalf("expected Magpie/Official GPT model to support claude-code and codex, got %+v", sol.Harnesses)
+	}
 }
 
 func TestParseMagpieQuotasJSONRedactsSecrets(t *testing.T) {
