@@ -316,26 +316,10 @@ func (s *Server) archiveBotCrew(ctx context.Context, workspaceID, botID string) 
 	return nil
 }
 
-// releaseBotCrew detaches every crew thread from a bot (captain_id cleared), handing them to the
-// owner; used when a bot is demoted to a plain thread.
+// releaseBotCrew archives every crew thread of a bot (captain_id is kept, archived=true) so
+// demoting a bot never dumps its old crew sessions into the owner's personal sidebar.
 func (s *Server) releaseBotCrew(ctx context.Context, workspaceID, botID string) {
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
-	}
-	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{
-		WorkspaceID:     workspaceID,
-		CaptainID:       botID,
-		IncludeArchived: true,
-		Limit:           500,
-	})
-	if err != nil {
-		return
-	}
-	for _, th := range crew {
-		if updated, err := s.db.SetThreadCaptain(ctx, th.ID, ""); err == nil {
-			s.broadcastThreadUpdated(updated)
-		}
-	}
+	_ = s.archiveBotCrew(ctx, workspaceID, botID)
 }
 
 func (s *Server) handleListBotFiles(w http.ResponseWriter, r *http.Request) {
