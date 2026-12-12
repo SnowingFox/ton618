@@ -182,6 +182,29 @@ func TestShouldAutoWakeBotAndLastLineSummary(t *testing.T) {
 	}
 }
 
+func TestCrewWakeCoalescerFlushPendingDeliversImmediately(t *testing.T) {
+	var delivered []string
+	w := newCrewWakeCoalescer(10*time.Second, 5, func(botID, msg string) {
+		delivered = append(delivered, botID+":"+msg)
+	})
+	defer w.Stop()
+
+	w.Enqueue("bot-1", crewWakeEvent{ThreadID: "crew-76", Code: "TH-76", Status: "completed", Summary: "rendered Grok round"})
+	if len(delivered) != 0 {
+		t.Fatalf("expected debounced delivery to wait, got %v", delivered)
+	}
+	// Flushing before the 10s debounce fires delivers synchronously and clears the pending timer.
+	w.FlushPending()
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "TH-76") {
+		t.Fatalf("FlushPending delivered %v, want 1 wake for TH-76", delivered)
+	}
+	// Second flush is a no-op (no duplicate wake).
+	w.FlushPending()
+	if len(delivered) != 1 {
+		t.Fatalf("expected no duplicate delivery after FlushPending, got %d", len(delivered))
+	}
+}
+
 func TestFormatCrewWakeMessageIncludesAssignedIssue(t *testing.T) {
 	got := formatCrewWakeMessage([]crewWakeEvent{
 		{ThreadID: "crew-40", Code: "TH-40", Title: "Fix auth", Status: "idle", IssueCode: "TON-12", IssueStatus: "in_review", Summary: "opened PR https://github.com/acme/app/pull/7"},

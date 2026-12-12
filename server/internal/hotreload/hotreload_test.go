@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -124,9 +125,9 @@ type fakeCtxActiveTurn struct {
 	usage *protocol.ThreadContextUsage
 }
 
-func (f *fakeCtxActiveTurn) Steer(context.Context, string) error   { return nil }
-func (f *fakeCtxActiveTurn) Cancel(context.Context) error          { return nil }
-func (f *fakeCtxActiveTurn) Wait() (*harness.TurnOutcome, error)   { return &harness.TurnOutcome{}, nil }
+func (f *fakeCtxActiveTurn) Steer(context.Context, string) error { return nil }
+func (f *fakeCtxActiveTurn) Cancel(context.Context) error        { return nil }
+func (f *fakeCtxActiveTurn) Wait() (*harness.TurnOutcome, error) { return &harness.TurnOutcome{}, nil }
 func (f *fakeCtxActiveTurn) GetContextUsage(context.Context) (*protocol.ThreadContextUsage, error) {
 	return f.usage, nil
 }
@@ -201,11 +202,15 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 
 	bc := newRecordingBroadcaster()
 	turnDoneCh := make(chan string, 4)
+	crewWakeCh := make(chan [2]string, 4)
 	hub := NewPeerHub(PeerHubConfig{
 		Dir:         dir,
 		Broadcaster: bc,
 		OnTurnDone: func(threadID string) {
 			turnDoneCh <- threadID
+		},
+		OnCrewWake: func(botID, message string) {
+			crewWakeCh <- [2]string{botID, message}
 		},
 	})
 	defer hub.Close()
@@ -262,6 +267,17 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for relayed workspace event")
+	}
+
+	// Verify crew-to-bot wake handoff from draining peer -> active server.
+	drainSrv.PublishCrewWake("bot-1", "[crew update]\n- TH-76 [completed] — done")
+	select {
+	case wake := <-crewWakeCh:
+		if wake[0] != "bot-1" || !strings.Contains(wake[1], "TH-76") {
+			t.Fatalf("unexpected relayed crew wake: %+v", wake)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for relayed crew wake")
 	}
 
 	// Verify control proxying (steer, approval, question, stop task, btw, context, cancel).

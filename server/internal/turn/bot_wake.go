@@ -194,6 +194,61 @@ func (w *crewWakeCoalescer) Stop() {
 	w.mu.Unlock()
 }
 
+// FlushPending immediately drains and delivers every queued crew-to-bot wake without waiting
+// for the debounce timer (used during hot-reload drain so the dying generation never exits
+// before handing off its final `[crew update]` wake).
+func (w *crewWakeCoalescer) FlushPending() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.stopped || len(w.pending) == 0 {
+		w.mu.Unlock()
+		return
+	}
+	limit := w.maxConsecutive
+	if limit <= 0 {
+		limit = maxConsecutiveAutoWakes
+	}
+	if w.consecutive == nil {
+		w.consecutive = make(map[string]int)
+	}
+	type delivery struct {
+		botID   string
+		message string
+	}
+	var out []delivery
+	for botID, b := range w.pending {
+		if b != nil && b.timer != nil {
+			b.timer.Stop()
+		}
+		delete(w.pending, botID)
+		if b == nil || len(b.order) == 0 || w.consecutive[botID] >= limit {
+			continue
+		}
+		evs := make([]crewWakeEvent, 0, len(b.order))
+		for _, tid := range b.order {
+			if ev, ok := b.events[tid]; ok {
+				evs = append(evs, ev)
+			}
+		}
+		if len(evs) == 0 {
+			continue
+		}
+		w.consecutive[botID]++
+		out = append(out, delivery{botID: botID, message: formatCrewWakeMessage(evs)})
+	}
+	deliver := w.deliver
+	w.mu.Unlock()
+
+	if deliver == nil {
+		return
+	}
+	for _, d := range out {
+		deliver(d.botID, d.message)
+	}
+}
+
 // Stopped reports whether the coalescer has been shut down.
 func (w *crewWakeCoalescer) Stopped() bool {
 	if w == nil {
@@ -269,6 +324,30 @@ func (c *Coordinator) SetCrewWakeDebounce(d time.Duration) {
 	}
 }
 
+// SetCrewWakeForwarder installs a relay callback (used during hot-reload drain) so crew
+// completion wakes are handed off to the new active server generation instead of starting
+// a new turn inside the draining process.
+func (c *Coordinator) SetCrewWakeForwarder(fn func(botID, message string)) {
+	c.cfgMu.Lock()
+	c.crewWakeForward = fn
+	c.cfgMu.Unlock()
+}
+
+// FlushPendingCrewWakes synchronously flushes any debounced crew-to-bot wake events before a
+// draining process shuts down, ensuring a crew turn that finished right as WaitAllIdle returned
+// still wakes its Captain.
+func (c *Coordinator) FlushPendingCrewWakes() {
+	if c.crewWaker != nil {
+		c.crewWaker.FlushPending()
+	}
+}
+
+// DeliverForwardedCrewWake receives a crew-to-bot wake forwarded from a draining older server
+// generation and delivers it into the Captain thread on this active generation.
+func (c *Coordinator) DeliverForwardedCrewWake(botID, message string) {
+	c.deliverCrewWakeLocal(botID, message)
+}
+
 func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread protocol.Thread, status, summary string) {
 	if c.crewWaker == nil || thread.IsCaptain {
 		return
@@ -318,6 +397,17 @@ func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thr
 }
 
 func (c *Coordinator) deliverCrewWake(botID, message string) {
+	c.cfgMu.RLock()
+	forward := c.crewWakeForward
+	c.cfgMu.RUnlock()
+	if forward != nil {
+		forward(botID, message)
+		return
+	}
+	c.deliverCrewWakeLocal(botID, message)
+}
+
+func (c *Coordinator) deliverCrewWakeLocal(botID, message string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
