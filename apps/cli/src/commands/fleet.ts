@@ -3,6 +3,7 @@ import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
+import { optString } from '../cli/args';
 import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
 import {
   formatCost,
@@ -32,9 +33,9 @@ export const filterFleetSummary = (
   let threads = summary.threads;
   let captainFilter: string | undefined;
 
-  if (options.captain) {
-    captainFilter =
-      options.captain === 'me' ? activeCaptainId : options.captain.trim();
+  const captainOpt = optString(options.captain);
+  if (captainOpt) {
+    captainFilter = captainOpt === 'me' ? activeCaptainId : captainOpt;
   }
 
   if (captainFilter) {

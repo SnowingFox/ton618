@@ -201,5 +201,10 @@ describe('health, status, and fleet commands', () => {
     expect(attnJson.threads.map((t) => t.threadId)).toEqual([
       '33333333-3333-3333-3333-333333333333',
     ]);
+
+    // cac turns an all-digit flag into a number; filtering must not throw.
+    output.stdout = '';
+    expect(await runCli(['node', 'ton', 'fleet', '--captain', '54060114', '--json'], '/repo', runtime)).toBe(0);
+    expect((JSON.parse(output.stdout) as FleetSummary).threads).toEqual([]);
   });
 });
