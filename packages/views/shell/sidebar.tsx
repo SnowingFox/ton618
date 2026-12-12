@@ -1362,7 +1362,7 @@ export function MainSidebar({
       </nav>
 
       {/* Scrollable Captains + Threads */}
-      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-t-[0.5px] border-border-1 px-2 pt-2.5 pb-2">
+      <div className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto border-t-[0.5px] border-border-1 px-2 pt-2.5 pb-2">
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>

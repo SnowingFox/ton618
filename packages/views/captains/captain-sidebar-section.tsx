@@ -101,27 +101,31 @@ export function CaptainRow({
   let secondary: React.ReactNode;
   if (needsYou) {
     secondary = (
-      <span className="truncate font-medium text-foreground">
+      <span className="min-w-0 flex-1 truncate font-medium text-foreground">
         {waitingOnYou ? getThreadStatusMeta(captain.status).label : "Crew needs you"}
       </span>
     );
   } else if (working) {
     secondary = (
-      <TextShimmer tone="secondary" className="truncate">
+      <TextShimmer tone="secondary" className="min-w-0 flex-1 truncate">
         {preview || "Working…"}
       </TextShimmer>
     );
   } else if (preview) {
-    secondary = <span className="truncate">{preview}</span>;
+    secondary = <span className="min-w-0 flex-1 truncate">{preview}</span>;
   } else {
-    secondary = <span className="truncate text-muted-foreground-3">No messages yet</span>;
+    secondary = (
+      <span className="min-w-0 flex-1 truncate text-muted-foreground-3">
+        No messages yet
+      </span>
+    );
   }
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-w-0 flex-col">
       <div
         className={cn(
-          "group/captain relative flex items-center rounded-md transition-colors",
+          "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
           active ? "bg-row-active" : "hover:bg-row-hover",
         )}
       >
