@@ -39,6 +39,8 @@ export interface ModelDetailCardProps {
   embedded?: boolean;
   /** Larger touch hit targets for phones. */
   touch?: boolean;
+  /** Whether the hosting popover is open (pauses subtle dither animations when false). */
+  active?: boolean;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -103,6 +105,7 @@ export function ModelDetailCard({
   onToggleFavorite,
   embedded = false,
   touch = false,
+  active = true,
   className,
   style,
 }: ModelDetailCardProps): React.JSX.Element {
@@ -168,6 +171,9 @@ export function ModelDetailCard({
               to={0.55}
               start={0.5}
               slant={-0.45}
+              matrix="8x8"
+              twinkle
+              active={active}
               className="inset-x-0 top-0 h-16 w-full text-primary opacity-40 [mask-image:linear-gradient(to_bottom,black,transparent)]"
             />
           </div>
@@ -219,6 +225,7 @@ export function ModelDetailCard({
                   onChange={(next) => onEffortChange(next)}
                   formatLabel={getEffortLabel}
                   touch={touch}
+                  animate={active}
                 />
               </div>
             </>
