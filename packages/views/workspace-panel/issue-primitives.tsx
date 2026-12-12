@@ -357,12 +357,18 @@ export function BotAvatar({
   size = 14,
   className,
 }: {
-  bot: Pick<BotIdentity, "name" | "avatar">;
+  bot: Pick<BotIdentity, "name" | "avatar"> & { id?: string };
   size?: number;
   className?: string;
 }): React.JSX.Element {
   return (
-    <CaptainAvatar avatar={bot.avatar} name={bot.name} size={size} className={className} />
+    <CaptainAvatar
+      avatar={bot.avatar}
+      name={bot.name}
+      seed={bot.id}
+      size={size}
+      className={className}
+    />
   );
 }
 
