@@ -519,6 +519,14 @@ export interface TurnRecord {
   waitingOnTasks?: number;
   /** Cloud machine wake/boot progress for this turn (machine_status events); cleared at "ready". */
   machineStatus?: { stage: import("./machines").MachineStatusStage; message?: string };
+  /** Live only: the harness is retrying a failed model request (turn_retrying); cleared on output. */
+  retrying?: {
+    attempt?: number;
+    maxRetries?: number;
+    errorStatus?: number;
+    retryAt?: string;
+    message?: string;
+  };
 }
 
 export interface ThreadModelUsageSummary {

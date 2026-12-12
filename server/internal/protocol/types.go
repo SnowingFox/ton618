@@ -387,6 +387,13 @@ type StreamEvent struct {
 	// turn_waiting: the main agent is idle, waiting on N background tasks (0 clears).
 	WaitingOn *int `json:"waitingOn,omitempty"`
 
+	// turn_retrying: the harness is backing off after a retryable API error (429, 5xx,
+	// overloaded). Cleared by the next main-agent output or the end of the turn.
+	Attempt     *int   `json:"attempt,omitempty"`
+	MaxRetries  *int   `json:"maxRetries,omitempty"`
+	ErrorStatus *int   `json:"errorStatus,omitempty"`
+	RetryAt     string `json:"retryAt,omitempty"`
+
 	// task_started / task_updated / task_completed
 	Task         *BackgroundTask    `json:"task,omitempty"`
 	TaskID       string             `json:"taskId,omitempty"`

@@ -615,6 +615,10 @@ func (t *claudeActiveTurn) handleLine(line string) {
 		case "task_started", "task_updated", "task_progress", "task_notification", "background_tasks_changed":
 			t.handleSystemTaskEvent(env.Subtype, []byte(line), env.ParentToolUseID)
 			t.refreshWaitingSignal()
+		case "api_retry":
+			if env.ParentToolUseID == "" {
+				t.handleAPIRetry([]byte(line))
+			}
 		}
 
 	case "command_lifecycle":

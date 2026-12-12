@@ -948,15 +948,20 @@ export function reduceThreadEvent(
     return prev;
   }
   const next = reduceThreadEventInner(prev, seq, ts, event);
+  // Any main-agent output (or the end of the turn) also ends a retry back-off.
   if (!CLEARS_TURN_WAITING.has(event.type) || !("turnId" in event)) {
     return next;
   }
   const turnId = event.turnId;
   const turn = turnId ? next.turnsById[turnId] : undefined;
-  if (!turnId || !turn || turn.waitingOnTasks === undefined) {
+  if (
+    !turnId ||
+    !turn ||
+    (turn.waitingOnTasks === undefined && turn.retrying === undefined)
+  ) {
     return next;
   }
-  const { waitingOnTasks: _cleared, ...rest } = turn;
+  const { waitingOnTasks: _cleared, retrying: _retrying, ...rest } = turn;
   return { ...next, turnsById: { ...next.turnsById, [turnId]: rest } };
 }
 
@@ -985,6 +990,33 @@ function reduceThreadEventInner(
                 ...rest,
                 machineStatus: { stage: event.status, message: event.message },
               },
+        },
+      };
+    }
+    case "turn_retrying": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: {
+            ...existingTurn,
+            retrying: {
+              attempt: event.attempt,
+              maxRetries: event.maxRetries,
+              errorStatus: event.errorStatus,
+              retryAt:
+                event.retryAt ??
+                (event.retryAfterMs !== undefined
+                  ? new Date(Date.parse(ts) + event.retryAfterMs).toISOString()
+                  : undefined),
+              message: event.message,
+            },
+          },
         },
       };
     }
