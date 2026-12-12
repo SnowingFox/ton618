@@ -3,6 +3,7 @@
 import * as React from "react"
 import { cn } from "../lib/utils"
 import { Markdown, type MarkdownFileClickHandler, type RenderMode } from "./Markdown"
+import { markdownBlockPropsEqual } from "./markdown-memo"
 
 export interface StreamingMarkdownProps {
   content: string
@@ -161,10 +162,7 @@ const MemoizedBlock = React.memo(
       </Markdown>
     )
   },
-  (prev, next) =>
-    prev.content === next.content &&
-    prev.mode === next.mode &&
-    prev.className === next.className
+  markdownBlockPropsEqual
 )
 MemoizedBlock.displayName = "MemoizedBlock"
 

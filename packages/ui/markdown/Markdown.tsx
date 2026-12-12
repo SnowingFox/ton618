@@ -13,6 +13,7 @@ import { isFenceClosed, isMermaidLanguage } from "./diagram-utils"
 import { parseEntityHref, parseGitHubPrUrl, remarkInlineEntities } from "./entity-utils"
 import { FileListBlock } from "./FileListBlock"
 import { markdownUrlTransform } from "./image-utils"
+import { markdownPropsEqual } from "./markdown-memo"
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { MarkdownImage } from "./MarkdownImage"
 import { SvgBlock } from "./SvgBlock"
@@ -418,19 +419,5 @@ export function Markdown({
   )
 }
 
-export const MemoizedMarkdown = React.memo(Markdown, (prev, next) => {
-  if (prev.id && next.id) {
-    return (
-      prev.id === next.id &&
-      prev.children === next.children &&
-      prev.mode === next.mode &&
-      prev.className === next.className
-    )
-  }
-  return (
-    prev.children === next.children &&
-    prev.mode === next.mode &&
-    prev.className === next.className
-  )
-})
+export const MemoizedMarkdown = React.memo(Markdown, markdownPropsEqual)
 MemoizedMarkdown.displayName = "MemoizedMarkdown"
