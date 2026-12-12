@@ -1093,6 +1093,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				}
 				crewExtras = append(crewExtras, fmt.Sprintf("## Crew Rules (from %s)\n\n%s", botName, rules))
 			}
+			if bot.BotConfig != nil && bot.BotConfig.PRDefaultDraft != nil && *bot.BotConfig.PRDefaultDraft {
+				crewExtras = append(crewExtras, CrewPRDraftNote)
+			}
 		}
 	}
 

@@ -1016,7 +1016,7 @@ export const registerPRsCommand = (
     .alias('pr')
     .usage(USAGE)
     .option('--project <id>', 'Project ID, slug, or name (list, stack, create, restack)')
-    .option('--bot <id>', 'Bot ID, prefix, or name (list, stack)')
+    .option('--bot <id>', 'Bot ID, prefix, name, or "me" (list, stack)')
     .option('--thread <id>', 'Thread ID, prefix, or "me" (list, stack)')
     .option('--refresh', 'Bypass PR cache and refresh from GitHub (list, stack)')
     .option('--title <title>', 'Pull request title (create)')
