@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronDown, FilePenLine, Hand, ShieldCheck, ShieldOff } from "lucide-react";
+import { Check, ChevronDown, ShieldOff } from "lucide-react";
 import type { PermissionMode } from "@ton618/core";
 import {
   DropdownMenu,
@@ -25,7 +25,10 @@ interface PermissionModeOption {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-/** Order and copy follow the user's spec: Skip permissions (default), Auto, Accept edits, Ask. */
+/**
+ * Every non-plan execution turn runs with bypassPermissions (the server normalizes the legacy
+ * auto / acceptEdits / default modes to it), so it is the only mode offered.
+ */
 export const PERMISSION_MODE_OPTIONS: readonly PermissionModeOption[] = [
   {
     value: "bypassPermissions",
@@ -33,27 +36,6 @@ export const PERMISSION_MODE_OPTIONS: readonly PermissionModeOption[] = [
     shortLabel: "Skip",
     description: "Never ask — run commands and edits without prompting",
     icon: ShieldOff,
-  },
-  {
-    value: "auto",
-    label: "Auto",
-    shortLabel: "Auto",
-    description: "Auto-approve safe tool calls and edits",
-    icon: ShieldCheck,
-  },
-  {
-    value: "acceptEdits",
-    label: "Accept edits",
-    shortLabel: "Edits",
-    description: "Auto-approve file edits; ask before running commands",
-    icon: FilePenLine,
-  },
-  {
-    value: "default",
-    label: "Ask",
-    shortLabel: "Ask",
-    description: "Prompt before running shell commands or edits",
-    icon: Hand,
   },
 ];
 

@@ -57,7 +57,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--effort <level>', 'Effort: low | medium | high | xhigh | max'],
         ['--fast', 'Enable fast mode'],
         ['--plan-mode', 'Start in read-only plan mode'],
-        ['--permission <mode>', 'Permission mode: bypassPermissions | auto | acceptEdits | default'],
+        ['--permission <mode>', 'Permission mode: bypassPermissions | plan (every non-plan turn runs with bypassPermissions)'],
       ],
     },
     {

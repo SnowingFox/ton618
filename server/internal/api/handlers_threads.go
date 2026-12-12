@@ -1050,34 +1050,14 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	isApprove := in.Decision == protocol.PlanDecisionApprove || in.Decision == protocol.PlanDecisionEditAndApprove
-	if pm := strings.TrimSpace(in.PermissionMode); pm != "" {
-		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil {
-			thr.PermissionMode = harness.NormalizePermissionMode(pm)
-			if isApprove {
-				thr.PlanMode = false
-			}
+	if isApprove {
+		// Approving a plan leaves plan mode; every execution turn runs with bypassPermissions
+		// (StartTurn enforces the same), whatever permissionMode the client sends.
+		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil &&
+			(thr.PlanMode || thr.PermissionMode != "bypassPermissions") {
+			thr.PlanMode = false
+			thr.PermissionMode = "bypassPermissions"
 			_, _ = s.db.UpdateThread(r.Context(), thr)
-		}
-	} else if isApprove {
-		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil {
-			isCloud := false
-			if thr.TargetID != "" {
-				if tgt, terr := s.db.GetTarget(r.Context(), thr.TargetID); terr == nil {
-					isCloud = tgt.MachineID != "" || tgt.Kind == protocol.TargetKindDocker
-				}
-			}
-			changed := false
-			if thr.PlanMode {
-				thr.PlanMode = false
-				changed = true
-			}
-			if thr.PermissionMode == "" || thr.PermissionMode == "plan" || isCloud {
-				thr.PermissionMode = "bypassPermissions"
-				changed = true
-			}
-			if changed {
-				_, _ = s.db.UpdateThread(r.Context(), thr)
-			}
 		}
 	}
 	if err := s.coordinator.DecidePlan(r.Context(), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {
@@ -1362,9 +1342,9 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 		s.auditDenied(r, p, "turn token thread on another target")
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads on their own target")
 		return false
-	case strings.TrimSpace(*permissionMode) != "" && harness.NormalizePermissionMode(*permissionMode) != own.PermissionMode:
+	case strings.TrimSpace(*permissionMode) != "" && harness.NormalizePermissionMode(*permissionMode) != harness.NormalizePermissionMode(own.PermissionMode):
 		s.auditDenied(r, p, "turn token permission mode escalation")
-		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own permission mode ("+own.PermissionMode+")")
+		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own permission mode ("+harness.NormalizePermissionMode(own.PermissionMode)+")")
 		return false
 	case *isCaptain:
 		s.auditDenied(r, p, "turn token captain thread")
@@ -1381,7 +1361,7 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens can only create threads in their own crew")
 		return false
 	}
-	*permissionMode = own.PermissionMode
+	*permissionMode = harness.NormalizePermissionMode(own.PermissionMode)
 	return true
 }
 
@@ -1397,7 +1377,7 @@ func (s *Server) turnKeepsPermissionMode(w http.ResponseWriter, r *http.Request,
 		handleDBError(w, err, "thread not found")
 		return false
 	}
-	if harness.NormalizePermissionMode(mode) != th.PermissionMode {
+	if harness.NormalizePermissionMode(mode) != harness.NormalizePermissionMode(th.PermissionMode) {
 		s.auditDenied(r, p, "turn token permission mode change")
 		writeError(w, http.StatusForbidden, "forbidden", "turn tokens cannot change a thread's permission mode")
 		return false

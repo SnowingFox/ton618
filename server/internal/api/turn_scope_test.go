@@ -118,6 +118,33 @@ func TestTurnTokenStaysInItsThread(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &th)
 		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
 	}
+	// A thread stored with a legacy mode ("default", from before 656d3fa) is treated as the
+	// bypassPermissions it now runs with: its token may name that mode for its own crew.
+	legacy := thread(own.TargetID, "", "default")
+	legacyTok, err := svc.IssueTurnToken(ctx, db.DefaultWorkspaceID, legacy.ID, "tu-legacy", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	{
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(map[string]any{"targetId": own.TargetID, "permissionMode": "bypassPermissions", "title": "legacy crew"})
+		req := httptest.NewRequest("POST", "/api/threads", &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+legacyTok)
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.Host = "host.docker.internal:8628"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("legacy-mode thread creating crew in its effective mode: %d %s", rec.Code, rec.Body)
+		}
+		var th protocol.Thread
+		_ = json.Unmarshal(rec.Body.Bytes(), &th)
+		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), th.ID) })
+		if th.PermissionMode != "bypassPermissions" {
+			t.Fatalf("legacy crew mode = %q, want bypassPermissions", th.PermissionMode)
+		}
+	}
 	if rec := call("POST", "/api/machines/"+own.ID+"/keep-awake", map[string]any{"hours": 1}); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
 		t.Fatalf("keep own machine awake: %d %s", rec.Code, rec.Body)
 	}
