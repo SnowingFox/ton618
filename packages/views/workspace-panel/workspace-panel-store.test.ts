@@ -17,6 +17,7 @@ import {
   openWorkspacePanelTabState,
   parseIssueTabId,
   partializeWorkspacePanelState,
+  replaceIssueTabState,
   sanitizePersistedWorkspacePanel,
   setActiveWorkspacePanelTabState,
   subscribeWorkspacePanelStore,
@@ -209,6 +210,77 @@ describe("workspace-panel-store issue tabs", () => {
     expect(state.openTabs).toEqual(["overview", "issues"]);
     expect(state.activeTab).toBe("overview");
     expect(closeIssueTabState(state, "TON-404")).toBe(state);
+  });
+
+  test("a resolved {id, code} reuses a tab opened by code instead of duplicating it", () => {
+    // Deep link opened the issue by code; a list click then opens it by id.
+    let state = openIssueTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, "TON-3");
+    state = openIssueTabState(state, "TON-9");
+    state = openIssueTabState(state, { id: "uuid-3", code: "TON-3" });
+    expect(state.openTabs).toEqual(["overview", "issues", "issue:uuid-3", "issue:TON-9"]);
+    expect(state.activeTab).toBe("issue:uuid-3");
+
+    // Re-opening by id+code is now a plain activation / no-op.
+    expect(openIssueTabState(state, { id: "uuid-3", code: "TON-3" }).activeTab).toBe(
+      "issue:uuid-3",
+    );
+    state = setActiveWorkspacePanelTabState(state, "issue:uuid-3");
+    expect(openIssueTabState(state, { id: "uuid-3", code: "TON-3" })).toBe(state);
+  });
+
+  test("a resolved ref opens a new id-keyed tab and drops a stale code duplicate", () => {
+    let state = openIssueTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, { id: "uuid-1", code: "TON-1" });
+    expect(state.openTabs).toEqual(["overview", "issues", "issue:uuid-1"]);
+    // Both keys somehow open (e.g. restored from storage): opening by ref collapses them.
+    state = { ...state, openTabs: [...state.openTabs, "issue:TON-1"], activeTab: "overview" };
+    state = openIssueTabState(state, { id: "uuid-1", code: "TON-1" });
+    expect(state.openTabs).toEqual(["overview", "issues", "issue:uuid-1"]);
+    expect(state.activeTab).toBe("issue:uuid-1");
+    // A ref without an id falls back to the code; an empty ref opens the Issues list.
+    expect(openIssueTabState(DEFAULT_WORKSPACE_PANEL_MINIMAL, { id: "", code: "TON-4" }).activeTab).toBe(
+      "issue:TON-4",
+    );
+    expect(openIssueTabState(state, { id: " ", code: null }).activeTab).toBe("issues");
+  });
+
+  test("replaceIssueTabState re-keys in place and dedupes", () => {
+    let state = openIssueTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, "TON-1");
+    state = openIssueTabState(state, "TON-2");
+    state = openWorkspacePanelTabState(state, "files");
+    state = setActiveWorkspacePanelTabState(state, "issue:TON-1");
+
+    const renamed = replaceIssueTabState(state, "TON-1", "uuid-1");
+    expect(renamed.openTabs).toEqual(["overview", "issues", "issue:uuid-1", "issue:TON-2", "files"]);
+    expect(renamed.activeTab).toBe("issue:uuid-1");
+
+    // Target already open: the code tab is dropped and activation moves to the survivor.
+    const merged = replaceIssueTabState(
+      { ...renamed, openTabs: [...renamed.openTabs, "issue:TON-1"], activeTab: "issue:TON-1" },
+      "TON-1",
+      "uuid-1",
+    );
+    expect(merged.openTabs).toEqual(["overview", "issues", "issue:uuid-1", "issue:TON-2", "files"]);
+    expect(merged.activeTab).toBe("issue:uuid-1");
+
+    // No-ops return the same object.
+    expect(replaceIssueTabState(renamed, "TON-404", "uuid-404")).toBe(renamed);
+    expect(replaceIssueTabState(renamed, "uuid-1", "uuid-1")).toBe(renamed);
+    expect(replaceIssueTabState(renamed, "", "uuid-1")).toBe(renamed);
+  });
+
+  test("replaceIssueTab store action renames a deep-linked tab and never creates state", () => {
+    const store = getWorkspacePanelStore();
+    store.resetAll();
+    store.replaceIssueTab("bot-9", "TON-3", "uuid-3", { isBot: true });
+    expect(getWorkspacePanelStore().byThread["bot-9"]).toBeUndefined();
+
+    store.openIssueTab("bot-9", "TON-3", { isBot: true });
+    store.replaceIssueTab("bot-9", "TON-3", "uuid-3", { isBot: true });
+    store.openIssueTab("bot-9", { id: "uuid-3", code: "TON-3" }, { isBot: true });
+    const state = getWorkspacePanelStore().byThread["bot-9"]!;
+    expect(state.openTabs).toEqual(["overview", "issues", "issue:uuid-3"]);
+    expect(state.activeTab).toBe("issue:uuid-3");
+    getWorkspacePanelStore().resetAll();
   });
 
   test("openIssue store action opens an issue tab", () => {

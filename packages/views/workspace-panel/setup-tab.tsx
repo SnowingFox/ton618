@@ -372,6 +372,15 @@ export function SetupTab({
 
   const [botRuntime, setBotRuntime] = React.useState(initialBotRuntime);
   const [crewRuntime, setCrewRuntime] = React.useState(initialCrewRuntime);
+  // Crew harness/model/effort left unset in botConfig inherit from the captain itself
+  // (server: request > botConfig.crew* > the captain thread > project). Only values the
+  // owner picks here are pinned; saving never copies the captain's current values.
+  const [crewHarnessPinned, setCrewHarnessPinned] = React.useState<boolean>(
+    Boolean(bot?.botConfig?.crewHarness),
+  );
+  const [crewModelPinned, setCrewModelPinned] = React.useState<boolean>(
+    Boolean(bot?.botConfig?.crewModelKey),
+  );
   const [crewHarness, setCrewHarness] = React.useState<HarnessId>(
     bot?.botConfig?.crewHarness ?? bot?.harness ?? "claude-code",
   );
@@ -412,6 +421,8 @@ export function SetupTab({
     hydratedBotRef.current = bot.id;
     setBotRuntime(initialBotRuntime);
     setCrewRuntime(initialCrewRuntime);
+    setCrewHarnessPinned(Boolean(bot.botConfig?.crewHarness));
+    setCrewModelPinned(Boolean(bot.botConfig?.crewModelKey));
     setCrewHarness(bot.botConfig?.crewHarness ?? bot.harness);
     setCrewModelKey(bot.botConfig?.crewModelKey ?? bot.modelKey);
     setCrewRouteId(bot.botConfig?.crewRouteId ?? bot.routeId);
@@ -428,7 +439,7 @@ export function SetupTab({
 
   // Keep crew model compatible when switching crew harness.
   React.useEffect(() => {
-    if (models.length === 0) return;
+    if (models.length === 0 || (!crewHarnessPinned && !crewModelPinned)) return;
     const current = models.find(
       (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
     );
@@ -440,7 +451,7 @@ export function SetupTab({
       setCrewModelKey(fallback.key);
       setCrewRouteId(fallback.routeId);
     }
-  }, [crewHarness, models, crewModelKey, crewRouteId]);
+  }, [crewHarness, models, crewModelKey, crewRouteId, crewHarnessPinned, crewModelPinned]);
 
   const activeBotMachine = botRuntime.startsWith(MACHINE_PREFIX)
     ? machines.find((m) => m.id === botRuntime.slice(MACHINE_PREFIX.length))
@@ -498,10 +509,10 @@ export function SetupTab({
     const nextConfig: BotConfig = {
       crewTargetId,
       crewMachineId,
-      crewHarness,
-      crewModelKey: crewModelKey || undefined,
-      crewRouteId: crewRouteId || undefined,
-      crewEffort,
+      crewHarness: crewHarnessPinned ? crewHarness : undefined,
+      crewModelKey: crewModelPinned ? crewModelKey || undefined : undefined,
+      crewRouteId: crewModelPinned ? crewRouteId || undefined : undefined,
+      crewEffort: crewModelPinned ? crewEffort : undefined,
       maxConcurrentCrew: clampedMax,
       branchPrefix: branchPrefix.trim() || undefined,
       prDefaultDraft,
@@ -743,6 +754,7 @@ export function SetupTab({
                 onValueChange={(v) => {
                   if (!v) return;
                   setCrewHarness(v as HarnessId);
+                  setCrewHarnessPinned(true);
                   setDirty(true);
                 }}
               >
@@ -778,10 +790,12 @@ export function SetupTab({
                 onSelectModel={(entry) => {
                   setCrewModelKey(entry.key);
                   setCrewRouteId(entry.routeId);
+                  setCrewModelPinned(true);
                   setDirty(true);
                 }}
                 onEffortChange={(next) => {
                   setCrewEffort(next);
+                  setCrewModelPinned(true);
                   setDirty(true);
                 }}
                 onFastModeChange={() => {}}

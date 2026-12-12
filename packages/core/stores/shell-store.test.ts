@@ -34,6 +34,31 @@ describe("shell-store per-bot workspace panel", () => {
     assert.equal(resolveBotWorkspacePanelOpen({ "bot-1": false }, undefined), true);
   });
 
+  test("a bot without its own entry follows the bot-wide preference", () => {
+    // The pre-existing bot-kind flag (closed before per-bot memory existed) is respected.
+    assert.equal(resolveBotWorkspacePanelOpen({}, "bot-1", false), false);
+    assert.equal(resolveBotWorkspacePanelOpen(undefined, "bot-1", false), false);
+    assert.equal(resolveBotWorkspacePanelOpen({ "bot-1": true }, "bot-1", false), true);
+    assert.equal(resolveBotWorkspacePanelOpen({ "bot-1": false }, "bot-1", true), false);
+
+    // Toggling an untouched bot flips from the fallback, not from "open".
+    useShellStore.getState().setWorkspacePanelOpen("bot", false);
+    useShellStore.getState().toggleBotWorkspacePanel("bot-1");
+    assert.deepEqual(useShellStore.getState().workspacePanelOpenByBot, { "bot-1": true });
+
+    // A persisted bot-kind preference survives merge and drives untouched bots.
+    const merged = mergePersisted({ workspacePanelOpenByKind: { bot: false, thread: true } });
+    assert.equal(merged.workspacePanelOpenByKind.bot, false);
+    assert.equal(
+      resolveBotWorkspacePanelOpen(
+        merged.workspacePanelOpenByBot,
+        "bot-2",
+        merged.workspacePanelOpenByKind.bot,
+      ),
+      false,
+    );
+  });
+
   test("toggle flips one bot without touching others", () => {
     const { toggleBotWorkspacePanel, setBotWorkspacePanelOpen } = useShellStore.getState();
     toggleBotWorkspacePanel("bot-1");

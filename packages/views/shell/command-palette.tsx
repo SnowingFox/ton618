@@ -53,6 +53,7 @@ import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ADMIN_PAGES } from "../admin/admin-registry";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
+import { filterUserThreads } from "./sidebar-grouping";
 
 export function CommandPalette(): React.JSX.Element {
   const nav = useNavigation();
@@ -93,7 +94,8 @@ export function CommandPalette(): React.JSX.Element {
     toast.success(`Switched harness to ${HARNESS_META[id].label}`);
   };
 
-  const threads = threadsQuery.data ?? [];
+  // Only the user's own threads: bot sessions (captains, crew) are managed by the bot.
+  const threads = filterUserThreads(threadsQuery.data ?? []);
 
   return (
     <CommandDialog
