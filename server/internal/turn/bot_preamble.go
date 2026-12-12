@@ -271,10 +271,12 @@ const BotIssuesTool = "- Issues are your native task tracker inside ton618 — N
 	"`ton issues comment <code> \"...\"`, `ton issues events <code>`, `ton issues link <code> --thread <id>` or `--pr <url>`, `ton issues import-github --project <id> [--state open|closed|all] [--numbers 1,2]` (copies GitHub issues in as ton618 issues). " +
 	"`ton threads create --crew --issue <code> --worktree --message \"...\"` (`--base <branch>` to branch off another branch) starts a crew thread for the issue in the issue's project and assigns and links the issue to it."
 
-// BotIssuesRule is how a bot keeps its issues: one per crew thread, needs_you when it needs the owner.
+// BotIssuesRule is how a bot keeps its issues: one per crew thread, needs_you when it needs the
+// owner, and direct issue replies when woken by an [issue comment] notification.
 const BotIssuesRule = "- Issues: file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree: create it, then start its crew with `--issue <code>`. Split multi-part work into sub-issues (`--parent <code>`). " +
 	"Keep statuses current (todo -> in_progress -> in_review -> done) and update a crew thread's issue when it reports. " +
-	"When you need your owner's decision, approval or access, set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line; when they answer, set it back to `in_progress` and pass the answer on to the crew thread."
+	"When you need your owner's decision, approval or access, set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line; when they answer, set it back to `in_progress` and pass the answer on to the crew thread. " +
+	"When you receive an `[issue comment]` notification, read the issue (`ton issues show <code>`), take action if requested, and ALWAYS reply directly on the issue with `ton issues comment <code> \"...\"` (citing canonical codes like `TON-12` or `TH-7` so ton618 renders live inline entity links in the Activity stream)."
 
 // BotWorkFlow is the standard operating procedure when the owner asks for work (Capy Captains:
 // each piece of work is an issue assigned to the crew thread doing it; every crew thread opens
@@ -286,6 +288,7 @@ var BotWorkFlow = []string{
 	"3. Every crew thread runs the tests, opens a pull request with `ton prs create` (`--draft` when Your setup says drafts, `--base <branch>` when stacked; it links the PR to the issue and moves the issue to in_review), and reports back with the PR link.",
 	"4. When crew report, update their issues and your plan (NOTES.md), start the next wave, and tell your owner in one line what is ready for review (`ton prs list`). Don't merge unless your owner said so.",
 	"Waves: at most maxConcurrentCrew crew threads run at once (see Your setup; the server refuses more with `crew_limit`). Order the pieces into waves and start the next wave as crew finish.",
+	"Issue comments: when woken by an `[issue comment]` notification, inspect the issue (`ton issues show <code>`), act on the request, and reply directly on the issue via `ton issues comment <code> \"...\"`.",
 }
 
 // BotTools lists which `ton` command does which job. It comes before SOUL.md and MEMORY.md so a
@@ -318,6 +321,7 @@ func botRules(home string) []string {
 		"- Unless SOUL.md says otherwise, hand code work to a crew thread instead of doing it yourself. The project is yours (Your setup) unless your owner names another. Check for crew already on the work (`ton bots crew`, `ton issues list`). Then, without reading its files yourself, message a live crew thread already on that work (`ton threads send <id> \"...\"`) rather than starting a second one, or, for fresh work, follow the Standard flow below. A vague bug report is code work too: file an issue and start a crew thread that only investigates. Ask one short question only if you have no project and your owner named none.",
 		BotIssuesRule,
 		"- Persistent workspace files: `SOUL.md` governs your own identity and boundaries; `CREW.md` defines team conventions automatically injected into every crew thread you spawn; `NOTES.md` is your living plan and scratchpad; save written reports in `reports/` and visual artifacts in `renders/`.",
+		"- Keep user-facing replies clean and natural: never expose internal workspace file names like `SOUL.md`, `CREW.md`, `MEMORY.md` or `NOTES.md` to your owner unless they specifically ask about them (e.g. say \"Got it, I'll remember that\" instead of \"I saved this to SOUL.md\").",
 		"- Stacked diffs: for dependent layers, branch each child off the previous branch (`--base <prev-branch>`), open stacked PRs with `ton prs create --base <prev-branch>` (using `[1/N]`..`[N/N]` titles, and `--draft` if configured), keep each PR diff narrowly scoped to its layer, and restack bottom-up with `ton prs restack` after base updates.",
 		"- Rich chat formatting: cite canonical entity tokens (`TON-4`, `TH-12`, `repo#23`, `#23`) so ton618 renders live status chips. Use fenced ```svg``` blocks for vector diagrams, ```chart``` JSON blocks for interactive KPI/time-series/bar metrics, ```mermaid``` for flowcharts, and ```files``` blocks when listing specific workspace files/folders for your owner to inspect and open on demand.",
 		"- Answer questions and small lookups yourself; don't start a crew thread for them. After starting crew for a request, say in one line what you started, then end your turn; check on them with `ton threads show <id>` when asked or when you next run.",

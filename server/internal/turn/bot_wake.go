@@ -3,16 +3,21 @@ package turn
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 const (
-	defaultCrewWakeDebounce = 2 * time.Second
-	maxConsecutiveAutoWakes = 10
+	defaultCrewWakeDebounce    = 2 * time.Second
+	maxConsecutiveAutoWakes    = 10
+	maxIssueCommentWakeTargets = 2
+	maxIssueCommentBodyRunes   = 1500
 )
 
 type crewWakeEvent struct {
@@ -189,6 +194,16 @@ func (w *crewWakeCoalescer) Stop() {
 	w.mu.Unlock()
 }
 
+// Stopped reports whether the coalescer has been shut down.
+func (w *crewWakeCoalescer) Stopped() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.stopped
+}
+
 func shouldAutoWakeBot(bot protocol.Thread) bool {
 	if !bot.IsCaptain || bot.Archived {
 		return false
@@ -314,4 +329,288 @@ func (c *Coordinator) deliverCrewWake(botID, message string) {
 		Message:  message,
 		AutoWake: true,
 	})
+}
+
+func canWakeThreadOnIssueComment(th protocol.Thread) bool {
+	if strings.TrimSpace(th.ID) == "" || th.Archived {
+		return false
+	}
+	if th.IsCaptain {
+		return shouldAutoWakeBot(th)
+	}
+	return true
+}
+
+type mentionTokenCandidate struct {
+	token    string
+	runeLen  int
+	threadID string
+}
+
+func isMentionPrevBlocked(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
+}
+
+func isMentionNextBlocked(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-'
+}
+
+func matchMentionToken(after, tok string) (int, bool) {
+	if tok == "" || len(after) == 0 {
+		return 0, false
+	}
+	ai := 0
+	for _, tr := range tok {
+		if ai >= len(after) {
+			return 0, false
+		}
+		ar, size := utf8.DecodeRuneInString(after[ai:])
+		if unicode.ToLower(ar) != unicode.ToLower(tr) {
+			return 0, false
+		}
+		ai += size
+	}
+	if ai < len(after) {
+		nextR, _ := utf8.DecodeRuneInString(after[ai:])
+		if isMentionNextBlocked(nextR) {
+			return 0, false
+		}
+	}
+	return ai, true
+}
+
+// ResolveIssueCommentWakeTargets chooses up to maxIssueCommentWakeTargets non-archived thread IDs
+// to wake when comment is posted on issue, given the workspace captains and the issue's
+// assigned/linked threads in candidates.
+//
+// Loop prevention: only human ("user") comments trigger wakes; bot and thread comments wake nobody.
+// When comment.Body contains explicit @mentions (matching @<threadCode> for captains and the
+// issue's assigned/linked threads, or @<captainTitle> for captains, case-insensitively with word
+// boundaries), only those mentioned targets are returned (deduped, in order of appearance, max 2).
+// Otherwise, the issue's non-archived AssignedThreadID is woken, falling back to its non-archived
+// CaptainID.
+func ResolveIssueCommentWakeTargets(issue protocol.Issue, comment protocol.IssueComment, candidates []protocol.Thread) []string {
+	return resolveIssueCommentWakeTargets(issue, comment, candidates)
+}
+
+func resolveIssueCommentWakeTargets(issue protocol.Issue, comment protocol.IssueComment, candidates []protocol.Thread) []string {
+	if !strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser)) {
+		return nil
+	}
+
+	byID := make(map[string]protocol.Thread, len(candidates))
+	for _, th := range candidates {
+		id := strings.TrimSpace(th.ID)
+		if id != "" {
+			th.ID = id
+			byID[id] = th
+		}
+	}
+
+	issueThreadIDs := make(map[string]bool, len(issue.Links)+2)
+	if id := strings.TrimSpace(issue.AssignedThreadID); id != "" {
+		issueThreadIDs[id] = true
+	}
+	if id := strings.TrimSpace(issue.CaptainID); id != "" {
+		issueThreadIDs[id] = true
+	}
+	for _, lk := range issue.Links {
+		if lk.Kind == protocol.IssueLinkThread {
+			if id := strings.TrimSpace(lk.ThreadID); id != "" {
+				issueThreadIDs[id] = true
+			}
+		}
+	}
+
+	seenTok := make(map[string]bool)
+	var tokens []mentionTokenCandidate
+	addToken := func(raw, threadID string) {
+		tok := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
+		if tok == "" {
+			return
+		}
+		key := strings.ToLower(tok)
+		if seenTok[key] {
+			return
+		}
+		seenTok[key] = true
+		tokens = append(tokens, mentionTokenCandidate{
+			token:    tok,
+			runeLen:  utf8.RuneCountInString(tok),
+			threadID: threadID,
+		})
+	}
+	registerCandidate := func(th protocol.Thread) {
+		id := strings.TrimSpace(th.ID)
+		if id == "" {
+			return
+		}
+		th.ID = id
+		if !canWakeThreadOnIssueComment(th) {
+			return
+		}
+		if !th.IsCaptain && !issueThreadIDs[id] {
+			return
+		}
+		if th.Code != "" {
+			addToken(th.Code, id)
+		}
+		if th.IsCaptain && th.Title != "" {
+			addToken(th.Title, id)
+		}
+	}
+
+	// Prefer the issue's own captain / assigned thread if two captains share a title.
+	if cid := strings.TrimSpace(issue.CaptainID); cid != "" {
+		if th, ok := byID[cid]; ok {
+			registerCandidate(th)
+		}
+	}
+	if aid := strings.TrimSpace(issue.AssignedThreadID); aid != "" {
+		if th, ok := byID[aid]; ok {
+			registerCandidate(th)
+		}
+	}
+	for _, th := range candidates {
+		registerCandidate(th)
+	}
+
+	sort.Slice(tokens, func(i, j int) bool {
+		if tokens[i].runeLen != tokens[j].runeLen {
+			return tokens[i].runeLen > tokens[j].runeLen
+		}
+		return strings.ToLower(tokens[i].token) < strings.ToLower(tokens[j].token)
+	})
+
+	// 1. Scan for explicit @mentions in order of appearance (deduped, capped at maxIssueCommentWakeTargets).
+	var targets []string
+	seenTarget := make(map[string]bool, maxIssueCommentWakeTargets)
+	body := comment.Body
+	for pos := 0; pos < len(body) && len(targets) < maxIssueCommentWakeTargets; {
+		rel := strings.IndexByte(body[pos:], '@')
+		if rel < 0 {
+			break
+		}
+		atIdx := pos + rel
+		if atIdx > 0 {
+			prevR, _ := utf8.DecodeLastRuneInString(body[:atIdx])
+			if isMentionPrevBlocked(prevR) {
+				pos = atIdx + 1
+				continue
+			}
+		}
+		after := body[atIdx+1:]
+		matched := false
+		for _, cand := range tokens {
+			if matchedLen, ok := matchMentionToken(after, cand.token); ok {
+				if !seenTarget[cand.threadID] {
+					seenTarget[cand.threadID] = true
+					targets = append(targets, cand.threadID)
+				}
+				pos = atIdx + 1 + matchedLen
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			pos = atIdx + 1
+		}
+	}
+	if len(targets) > 0 {
+		return targets
+	}
+
+	// 2. Fallback when no explicit mention matched: assigned thread first, then owning captain.
+	if aid := strings.TrimSpace(issue.AssignedThreadID); aid != "" {
+		if th, ok := byID[aid]; ok && canWakeThreadOnIssueComment(th) {
+			return []string{th.ID}
+		}
+	}
+	if cid := strings.TrimSpace(issue.CaptainID); cid != "" {
+		if th, ok := byID[cid]; ok && canWakeThreadOnIssueComment(th) {
+			return []string{th.ID}
+		}
+	}
+	return nil
+}
+
+func formatIssueCommentWakeMessage(issue protocol.Issue, comment protocol.IssueComment) string {
+	ref := strings.TrimSpace(issue.Code)
+	if ref == "" {
+		ref = strings.TrimSpace(issue.ID)
+	}
+	title := collapseCaptainPreview(issue.Title, 140)
+	status := strings.TrimSpace(string(issue.Status))
+	author := strings.TrimSpace(comment.AuthorName)
+	if author == "" {
+		if strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser)) {
+			author = "the owner"
+		} else {
+			author = "someone"
+		}
+	}
+	body := strings.TrimSpace(strings.ReplaceAll(comment.Body, "\r\n", "\n"))
+	if runes := []rune(body); len(runes) > maxIssueCommentBodyRunes {
+		body = strings.TrimSpace(string(runes[:maxIssueCommentBodyRunes])) + "..."
+	}
+
+	var sb strings.Builder
+	sb.WriteString("[issue comment]")
+	if ref != "" {
+		sb.WriteString(" " + ref)
+	}
+	if title != "" {
+		sb.WriteString(fmt.Sprintf(" %q", title))
+	}
+	if status != "" {
+		sb.WriteString(" (status: " + status + ")")
+	}
+	sb.WriteString(" — " + author + " commented:\n")
+	sb.WriteString(body)
+	sb.WriteString("\n\nReply directly on the issue with `ton issues comment ")
+	if ref != "" {
+		sb.WriteString(ref)
+	} else {
+		sb.WriteString("<code>")
+	}
+	sb.WriteString(" \"...\"` (and update its status if needed).")
+	return sb.String()
+}
+
+// NotifyIssueComment wakes or steers targetThreadID with a formatted [issue comment] message.
+// Archived threads and captains with auto-wake disabled are skipped. Human ("user") comments
+// reset the bot's consecutive crew auto-wake counter so owner feedback always gets through.
+func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID string, issue protocol.Issue, comment protocol.IssueComment) error {
+	if c == nil || c.store == nil {
+		return nil
+	}
+	if c.crewWaker != nil && c.crewWaker.Stopped() {
+		return nil
+	}
+	targetThreadID = strings.TrimSpace(targetThreadID)
+	if targetThreadID == "" {
+		return nil
+	}
+	th, err := c.store.GetThread(ctx, targetThreadID)
+	if err != nil {
+		return err
+	}
+	if !canWakeThreadOnIssueComment(th) {
+		return nil
+	}
+
+	isHuman := strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser))
+	if isHuman && c.crewWaker != nil {
+		c.crewWaker.ResetBot(th.ID)
+	}
+	userID := ""
+	if isHuman {
+		userID = strings.TrimSpace(comment.AuthorID)
+	}
+	_, err = c.SendOrSteer(ctx, th.ID, StartTurnInput{
+		Message:  formatIssueCommentWakeMessage(issue, comment),
+		UserID:   userID,
+		AutoWake: !isHuman,
+	})
+	return err
 }

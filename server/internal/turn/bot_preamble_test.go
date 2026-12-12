@@ -350,6 +350,11 @@ func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 		"when they answer, set it back to `in_progress`",
 		"todo -> in_progress -> in_review -> done",
 		"update a crew thread's issue when it reports",
+		"When you receive an `[issue comment]` notification, read the issue (`ton issues show <code>`)",
+		"ALWAYS reply directly on the issue with `ton issues comment <code> \"...\"`",
+		"live inline entity links in the Activity stream",
+		"Keep user-facing replies clean and natural: never expose internal workspace file names like `SOUL.md`, `CREW.md`",
+		"Got it, I'll remember that",
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("Rules missing %q", want)
@@ -372,6 +377,8 @@ func TestCrewIssueWorkflow(t *testing.T) {
 		"`ton issues update $TON618_ISSUE_CODE --status needs_you`",
 		"saying exactly what you need",
 		"When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`",
+		"When you receive an `[issue comment]` message",
+		"reply directly on the issue with `ton issues comment $TON618_ISSUE_CODE \"...\"`",
 		"Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.",
 	} {
 		if !strings.Contains(got, want) {
@@ -511,6 +518,8 @@ func TestBuildBotPreambleStandardFlow(t *testing.T) {
 		"Don't merge unless your owner said so.",
 		"at most maxConcurrentCrew crew threads run at once",
 		"`crew_limit`",
+		"when woken by an `[issue comment]` notification",
+		"`ton issues comment <code> \"...\"`",
 	} {
 		if !strings.Contains(flow, want) {
 			t.Errorf("standard flow missing %q:\n%s", want, flow)
