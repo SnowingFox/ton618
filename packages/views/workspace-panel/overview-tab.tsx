@@ -352,13 +352,6 @@ function ThreadOverview({
 
                 {subagents.completed.length > 0 && (
                   <>
-                    {subagents.active.length > 0 && (
-                      <div className="mt-1 flex items-center gap-1.5 border-t-[0.5px] border-border-1 px-1.5 pt-1.5 pb-0.5 text-micro font-medium text-muted-foreground-3 tabular-nums">
-                        <span>Completed</span>
-                        <span>·</span>
-                        <span>{subagents.completed.length}</span>
-                      </div>
-                    )}
                     {visibleCompletedSubagents.map((item) => (
                       <ThreadSubagentRow
                         key={item.entry.blockId}
@@ -377,7 +370,7 @@ function ThreadOverview({
                         >
                           {showAllCompleted
                             ? "Show less"
-                            : `Show ${hiddenCompletedSubagents} completed`}
+                            : `Show ${hiddenCompletedSubagents} more`}
                         </button>
                       )}
                   </>

@@ -44,7 +44,6 @@ import {
 } from "./issue-model";
 import {
   CollapsibleGroup,
-  ExpandChevron,
   IssueStatusIcon,
   PanelIconButton,
   SectionHeader,
@@ -360,7 +359,6 @@ export function BotOverview({
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
   const [showAllProgress, setShowAllProgress] = React.useState(false);
-  const [recentThreadsOpen, setRecentThreadsOpen] = React.useState(true);
   const [showAllCompletedThreads, setShowAllCompletedThreads] = React.useState(false);
   const [showAllCompletedSubagents, setShowAllCompletedSubagents] = React.useState(false);
   const [prSort, setPrSort] = React.useState<PullRequestSort>("status");
@@ -561,74 +559,29 @@ export function BotOverview({
                   />
                 ))}
 
-                {partitionedThreads.completed.length > 0 &&
-                  (partitionedThreads.active.length > 0 ? (
-                    <div className="mt-1 flex flex-col border-t-[0.5px] border-border-1 pt-1">
-                      <button
-                        type="button"
-                        aria-expanded={recentThreadsOpen}
-                        onClick={() => setRecentThreadsOpen((v) => !v)}
-                        className="flex h-6 w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-left text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/50 hover:text-foreground"
-                      >
-                        <ExpandChevron open={recentThreadsOpen} className="size-3" />
-                        <span>Recent / Completed</span>
-                        <span className="text-muted-foreground-3 tabular-nums">
-                          ({partitionedThreads.completed.length})
-                        </span>
-                      </button>
-                      <CollapsibleGroup open={recentThreadsOpen}>
-                        <div className="flex flex-col">
-                          {visibleCompletedThreads.map((member) => (
-                            <CrewThreadRow
-                              key={member.id}
-                              member={member}
-                              isCloud={cloudTargetIds.has(member.targetId)}
-                              prs={prsByThread.get(member.id) ?? []}
-                              onNavigate={onNavigateThread}
-                              onPrefetch={prefetchThread}
-                            />
-                          ))}
-                          {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
-                            partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
-                              <button
-                                type="button"
-                                onClick={() => setShowAllCompletedThreads((v) => !v)}
-                                className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                              >
-                                {showAllCompletedThreads
-                                  ? "Show less"
-                                  : `Show ${hiddenCompletedThreads} more completed`}
-                              </button>
-                            )}
-                        </div>
-                      </CollapsibleGroup>
-                    </div>
-                  ) : (
-                    <>
-                      {visibleCompletedThreads.map((member) => (
-                        <CrewThreadRow
-                          key={member.id}
-                          member={member}
-                          isCloud={cloudTargetIds.has(member.targetId)}
-                          prs={prsByThread.get(member.id) ?? []}
-                          onNavigate={onNavigateThread}
-                          onPrefetch={prefetchThread}
-                        />
-                      ))}
-                      {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
-                        partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
-                          <button
-                            type="button"
-                            onClick={() => setShowAllCompletedThreads((v) => !v)}
-                            className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                          >
-                            {showAllCompletedThreads
-                              ? "Show less"
-                              : `Show ${hiddenCompletedThreads} more completed`}
-                          </button>
-                        )}
-                    </>
-                  ))}
+                {visibleCompletedThreads.map((member) => (
+                  <CrewThreadRow
+                    key={member.id}
+                    member={member}
+                    isCloud={cloudTargetIds.has(member.targetId)}
+                    prs={prsByThread.get(member.id) ?? []}
+                    onNavigate={onNavigateThread}
+                    onPrefetch={prefetchThread}
+                  />
+                ))}
+
+                {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
+                  partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCompletedThreads((v) => !v)}
+                      className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+                    >
+                      {showAllCompletedThreads
+                        ? "Show less"
+                        : `Show ${hiddenCompletedThreads} more`}
+                    </button>
+                  )}
               </>
             )}
           </div>
@@ -692,13 +645,6 @@ export function BotOverview({
               ))}
               {subagentEntries.completed.length > 0 && (
                 <>
-                  {subagentEntries.active.length > 0 && (
-                    <div className="mt-1 flex items-center gap-1.5 border-t-[0.5px] border-border-1 px-1.5 pt-1.5 pb-0.5 text-micro font-medium text-muted-foreground-3 tabular-nums">
-                      <span>Completed</span>
-                      <span>·</span>
-                      <span>{subagentEntries.completed.length}</span>
-                    </div>
-                  )}
                   {visibleCompletedSubagents.map((item) => (
                     <OverviewSubagentRow
                       key={item.entry.blockId}
@@ -717,7 +663,7 @@ export function BotOverview({
                       >
                         {showAllCompletedSubagents
                           ? "Show less"
-                          : `Show ${hiddenCompletedSubagents} completed`}
+                          : `Show ${hiddenCompletedSubagents} more`}
                       </button>
                     )}
                 </>
