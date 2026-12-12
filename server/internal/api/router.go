@@ -608,6 +608,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads", s.handleListThreads)
 		api.Post("/threads", s.handleCreateThread)
 		api.Get("/threads/{id}", s.handleGetThread)
+		api.Get("/threads/{id}/history", s.handleGetThreadHistory)
+		api.Get("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
 		api.Get("/threads/{id}/image", s.handleGetThreadImage)
 		api.Get("/threads/{id}/git", s.handleGetThreadGit)

@@ -5,7 +5,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AnswerQuestionInput,
   CreateBranchInput,
@@ -17,6 +17,7 @@ import type {
   CreateWorktreeInput,
   DecidePlanInput,
   EditTurnInput,
+  GetThreadOptions,
   HealthResponse,
   ListThreadsParams,
   ProbeProviderInput,
@@ -275,21 +276,39 @@ export function useThreads(
   });
 }
 
+export const DEFAULT_THREAD_WINDOW_TURNS = 12;
+
+export type UseThreadOptions = QueryOptionOverrides<ThreadDetail, QueryKey> &
+  GetThreadOptions;
+
 export function useThread(
   id: string | undefined,
-  options?: QueryOptionOverrides<
-    ThreadDetail,
-    ReturnType<typeof queryKeys.threads.detail>
-  >,
+  options?: UseThreadOptions,
 ) {
   const api = useApi();
+  const { limitTurns, compactAttachments, ...queryOptions } = options ?? {};
+  const effectiveLimit =
+    limitTurns !== undefined ? limitTurns : DEFAULT_THREAD_WINDOW_TURNS;
+  const effectiveCompact = compactAttachments ?? true;
+  // Use a distinct query key when a caller requests a custom window (e.g. hover preview
+  // with limitTurns: 4) so it never overwrites the main thread detail cache.
+  const isCustomWindow =
+    limitTurns !== undefined && limitTurns !== DEFAULT_THREAD_WINDOW_TURNS;
+  const queryKey: QueryKey = isCustomWindow
+    ? ([...queryKeys.threads.detail(id ?? ""), "window", effectiveLimit] as const)
+    : queryKeys.threads.detail(id ?? "");
+
   return useQuery({
     refetchOnWindowFocus: false,
     staleTime: 5_000,
-    ...options,
-    queryKey: queryKeys.threads.detail(id ?? ""),
-    queryFn: ({ signal }) => api.getThread(id!, signal),
-    enabled: combineEnabled(Boolean(id), options?.enabled),
+    ...queryOptions,
+    queryKey,
+    queryFn: ({ signal }) =>
+      api.getThread(id!, signal, {
+        limitTurns: effectiveLimit,
+        compactAttachments: effectiveCompact,
+      }),
+    enabled: combineEnabled(Boolean(id), queryOptions.enabled),
   });
 }
 
@@ -303,7 +322,11 @@ export function usePrefetchThread() {
       void queryClient
         .prefetchQuery({
           queryKey: queryKeys.threads.detail(threadId),
-          queryFn: ({ signal }) => api.getThread(threadId, signal),
+          queryFn: ({ signal }) =>
+            api.getThread(threadId, signal, {
+              limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
+              compactAttachments: true,
+            }),
           staleTime: 10_000,
         })
         .then(() => {
@@ -320,6 +343,80 @@ export function usePrefetchThread() {
     },
     [api, queryClient],
   );
+}
+
+export interface UseLoadEarlierTurnsResult {
+  loadEarlier: () => Promise<boolean>;
+  loadingEarlier: boolean;
+  hasMoreTurns: boolean;
+  totalTurns: number;
+}
+
+/**
+ * Fetches older turns/blocks for a paginated thread (`beforeTurnIndex`) and prepends
+ * them into `useThreadStreamStore`, guarding against duplicate in-flight fetches.
+ */
+export function useLoadEarlierTurns(
+  threadId: string | undefined,
+  pageSize = DEFAULT_THREAD_WINDOW_TURNS,
+): UseLoadEarlierTurnsResult {
+  const api = useApi();
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const inFlightRef = useRef<string | null>(null);
+
+  const hasMoreTurns = useThreadStreamStore((state) =>
+    threadId ? Boolean(state.threads[threadId]?.hasMoreTurns) : false,
+  );
+  const totalTurns = useThreadStreamStore((state) =>
+    threadId ? (state.threads[threadId]?.totalTurns ?? 0) : 0,
+  );
+
+  // Reset in-flight UI flag cleanly when switching threads.
+  useEffect(() => {
+    if (inFlightRef.current !== threadId) {
+      setLoadingEarlier(false);
+    }
+  }, [threadId]);
+
+  const loadEarlier = useCallback(async (): Promise<boolean> => {
+    if (!threadId) return false;
+    if (inFlightRef.current === threadId) return false;
+    const stream = useThreadStreamStore.getState().threads[threadId];
+    if (!stream || !stream.hasMoreTurns) return false;
+    const beforeTurnIndex =
+      stream.oldestTurnIndex ??
+      stream.turnsById[stream.turnOrder[0] ?? ""]?.turnIndex ??
+      null;
+    if (beforeTurnIndex === null || beforeTurnIndex <= 1) {
+      return false;
+    }
+
+    inFlightRef.current = threadId;
+    setLoadingEarlier(true);
+    try {
+      const page = await api.getThreadHistory(threadId, {
+        beforeTurnIndex,
+        limit: pageSize,
+        compactAttachments: true,
+      });
+      useThreadStreamStore.getState().prependHistory(threadId, page);
+      return page.turns.length > 0;
+    } catch {
+      return false;
+    } finally {
+      if (inFlightRef.current === threadId) {
+        inFlightRef.current = null;
+        setLoadingEarlier(false);
+      }
+    }
+  }, [api, threadId, pageSize]);
+
+  return {
+    loadEarlier,
+    loadingEarlier,
+    hasMoreTurns,
+    totalTurns,
+  };
 }
 
 export function useModels(
@@ -988,7 +1085,10 @@ export function useEditTurn() {
       api.editTurn(threadId, turnId, input),
     onSuccess: async (_turn, { threadId }) => {
       try {
-        const fresh = await api.getThread(threadId);
+        const fresh = await api.getThread(threadId, undefined, {
+          limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
+          compactAttachments: true,
+        });
         queryClient.setQueryData<ThreadDetail>(
           queryKeys.threads.detail(threadId),
           fresh,

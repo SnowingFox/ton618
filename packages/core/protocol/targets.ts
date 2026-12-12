@@ -521,6 +521,26 @@ export interface TurnRecord {
   machineStatus?: { stage: import("./machines").MachineStatusStage; message?: string };
 }
 
+export interface ThreadModelUsageSummary {
+  modelKey: string;
+  routeId?: string;
+  totalTokens: number;
+  costUsd: number;
+  turnCount: number;
+}
+
+export interface ThreadUsageSummary {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  turnCount: number;
+  byModel?: ThreadModelUsageSummary[];
+}
+
 export interface ThreadDetail {
   thread: Thread;
   turns: TurnRecord[];
@@ -530,4 +550,16 @@ export interface ThreadDetail {
   liveActive?: boolean;
   activeTurnId?: string;
   latestSeq: number;
+  totalTurns?: number;
+  hasMoreTurns?: boolean;
+  oldestTurnIndex?: number;
+  usageTotals?: ThreadUsageSummary;
+}
+
+export interface ThreadHistoryPage {
+  turns: TurnRecord[];
+  blocks: ChatBlock[];
+  totalTurns: number;
+  hasMoreTurns: boolean;
+  oldestTurnIndex: number;
 }

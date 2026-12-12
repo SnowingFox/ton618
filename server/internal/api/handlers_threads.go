@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -480,12 +483,39 @@ func deriveIssueBranchName(prefix, code, title string) string {
 	return prefix + "/" + name
 }
 
+func parseBoolQuery(q url.Values, key string) bool {
+	v := strings.TrimSpace(q.Get(key))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// allowedAttachmentImageMIME restricts served thread attachment bytes to safe raster image types
+// (explicitly excluding SVG and non-image types to prevent stored XSS).
+var allowedAttachmentImageMIME = map[string]bool{
+	"image/png":  true,
+	"image/jpeg": true,
+	"image/gif":  true,
+	"image/webp": true,
+	"image/avif": true,
+}
+
 func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
 		return
 	}
-	detail, err := s.db.GetThreadDetail(r.Context(), id)
+	q := r.URL.Query()
+	var opts db.ThreadDetailOptions
+	if rawLim := strings.TrimSpace(q.Get("limitTurns")); rawLim != "" {
+		if n, err := strconv.Atoi(rawLim); err == nil && n > 0 {
+			if n > 200 {
+				n = 200
+			}
+			opts.LimitTurns = n
+		}
+	}
+	opts.CompactAttachments = parseBoolQuery(q, "compactAttachments")
+
+	detail, err := s.db.GetThreadDetailWindow(r.Context(), id, opts)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return
@@ -513,6 +543,119 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+		return
+	}
+	q := r.URL.Query()
+	rawBefore := strings.TrimSpace(q.Get("beforeTurnIndex"))
+	if rawBefore == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "beforeTurnIndex is required")
+		return
+	}
+	beforeTurnIndex, err := strconv.Atoi(rawBefore)
+	if err != nil || beforeTurnIndex < 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "beforeTurnIndex must be a non-negative integer")
+		return
+	}
+	limit := 12
+	if rawLim := strings.TrimSpace(q.Get("limit")); rawLim != "" {
+		if n, parseErr := strconv.Atoi(rawLim); parseErr == nil && n > 0 {
+			limit = n
+		}
+	}
+	compactAttachments := parseBoolQuery(q, "compactAttachments")
+
+	page, err := s.db.ListThreadHistoryPage(r.Context(), id, beforeTurnIndex, limit, compactAttachments)
+	if err != nil {
+		handleDBError(w, err, "thread history lookup failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleGetThreadAttachment(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+		return
+	}
+	attachmentID := strings.TrimSpace(chi.URLParam(r, "attachmentId"))
+	if attachmentID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "attachmentId is required")
+		return
+	}
+
+	dataURL, fallbackMIME, err := s.db.GetThreadAttachmentDataURL(r.Context(), id, attachmentID)
+	if err != nil {
+		handleDBError(w, err, "attachment not found")
+		return
+	}
+
+	contentType, rawBytes, status, code, msg := decodeAttachmentImageDataURL(dataURL, fallbackMIME)
+	if status != http.StatusOK {
+		writeError(w, status, code, msg)
+		return
+	}
+
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	w.Header().Set("Content-Length", strconv.Itoa(len(rawBytes)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(rawBytes)
+}
+
+func decodeAttachmentImageDataURL(dataURL, fallbackMIME string) (string, []byte, int, string, string) {
+	trimmed := strings.TrimSpace(dataURL)
+	if len(trimmed) < 5 || !strings.EqualFold(trimmed[:5], "data:") {
+		return "", nil, http.StatusUnsupportedMediaType, "unsupported_media_type", "attachment is not a base64 data URL"
+	}
+	meta, encoded, ok := strings.Cut(trimmed[5:], ",")
+	if !ok {
+		return "", nil, http.StatusBadRequest, "invalid_attachment", "malformed attachment data URL"
+	}
+
+	parts := strings.Split(meta, ";")
+	rawMIME := strings.TrimSpace(parts[0])
+	isBase64 := false
+	for _, p := range parts[1:] {
+		if strings.EqualFold(strings.TrimSpace(p), "base64") {
+			isBase64 = true
+			break
+		}
+	}
+	if !isBase64 {
+		return "", nil, http.StatusUnsupportedMediaType, "unsupported_media_type", "attachment data URL must be base64-encoded"
+	}
+
+	if rawMIME == "" {
+		rawMIME = strings.TrimSpace(fallbackMIME)
+	}
+	mediaType := strings.ToLower(strings.TrimSpace(rawMIME))
+	if parsed, _, err := mime.ParseMediaType(mediaType); err == nil && parsed != "" {
+		mediaType = strings.ToLower(parsed)
+	}
+	if !allowedAttachmentImageMIME[mediaType] {
+		return "", nil, http.StatusUnsupportedMediaType, "unsupported_media_type", "attachment image MIME type is not allowed"
+	}
+
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, encoded)
+	rawBytes, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		rawBytes, err = base64.RawStdEncoding.DecodeString(cleaned)
+		if err != nil {
+			return "", nil, http.StatusBadRequest, "invalid_attachment", "invalid base64 attachment payload"
+		}
+	}
+	return mediaType, rawBytes, http.StatusOK, "", ""
 }
 
 func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
