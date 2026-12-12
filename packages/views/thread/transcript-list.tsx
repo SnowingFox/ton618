@@ -18,6 +18,7 @@ import {
   selectWaitingHint,
   type ThreadTaskEntry,
 } from "./transcript-model";
+import { TranscriptSkeleton } from "./transcript-skeleton";
 import { TurnView } from "./turn-view";
 
 const EMPTY_BLOCKS: readonly ChatBlock[] = [];
@@ -763,6 +764,11 @@ export function TranscriptList({
           )}
         </div>
       </div>
+
+      {/* Same placeholder as the page's cold load, kept up while rows settle at the bottom */}
+      {!landed && (
+        <TranscriptSkeleton className="pointer-events-none absolute inset-0 z-[1] bg-panel" />
+      )}
 
       {/* Fallback Jump-to-Latest button only when parent does not manage the dock pill strip */}
       {!onPinnedChange && !pinnedToBottom && turns.length > 0 && (
