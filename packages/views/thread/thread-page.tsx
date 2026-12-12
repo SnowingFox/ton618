@@ -79,7 +79,9 @@ import { useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import {
   WorkspacePanel,
+  getSideChatStore,
   getWorkspacePanelStore,
+  sendSideChatQuestion,
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
@@ -1513,19 +1515,13 @@ function ThreadPageContent({
       if (!threadId) return;
       const trimmed = question.trim();
       if (!trimmed) return;
-      const entryId = newQueueId();
-      markBtwJustAsked(entryId);
-      useThreadInteractionStore.getState().addPendingBtw(threadId, {
-        id: entryId,
-        question: trimmed,
-        status: "pending",
-        createdAt: new Date().toISOString(),
-      });
-      openRightPanel({ kind: "tasks", threadId, tab: "btw" });
+      const sideChat = getSideChatStore().createSideChat(threadId, trimmed);
+      getWorkspacePanelStore().openSideTab(threadId, sideChat.id, panelDefaults);
+      openWorkspacePanel();
       clearDraft(threadId);
-      runBtw(threadId, entryId, trimmed);
+      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed);
     },
-    [threadId, clearDraft, openRightPanel, runBtw],
+    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft],
   );
 
   const handleRetryBtw = React.useCallback(

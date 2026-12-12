@@ -71,7 +71,7 @@ export function SectionHeader({
       data-slot="panel-section-header"
       data-section={rest["data-section"]}
       className={cn(
-        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg bg-secondary/80 pr-1 transition-colors hover:bg-secondary",
+        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg bg-secondary/65 pr-1 transition-colors hover:bg-secondary/90",
         className,
       )}
     >
@@ -122,6 +122,31 @@ export const PanelIconButton = React.forwardRef<
   );
 });
 
+/** Smooth 170ms CSS-grid collapsible wrapper backed by `.ton-collapse-grid` in motion.css. */
+export function CollapsibleGroup({
+  open,
+  children,
+  className,
+  innerClassName,
+}: {
+  open: boolean;
+  children: React.ReactNode;
+  className?: string;
+  innerClassName?: string;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="collapsible-group"
+      data-open={open ? "true" : undefined}
+      aria-hidden={!open || undefined}
+      inert={!open || undefined}
+      className={cn("ton-collapse-grid", className)}
+    >
+      <div className={cn("min-h-0 overflow-hidden", innerClassName)}>{children}</div>
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Status icon                                                                */
 /* -------------------------------------------------------------------------- */
@@ -139,7 +164,57 @@ export function issueStatusColorClass(status: string | undefined): string {
   return STATUS_COLOR[normalizeIssueStatus(status)];
 }
 
-/** Linear-style status glyph: ring, half-filled ring, eye, check, slash, alert. */
+// Multica progress-ring geometry (viewBox 0 0 14 14, center 7,7)
+const ICON_CX = 7;
+const ICON_CY = 7;
+const ICON_OUTER_R = 6;
+const ICON_FILL_R = 3.5;
+
+/** Clockwise pie-wedge SVG path starting from 12 o'clock. */
+export function statusPiePath(
+  cx: number,
+  cy: number,
+  r: number,
+  progress: number,
+): string {
+  const angle = 2 * Math.PI * progress;
+  const endX = cx + r * Math.sin(angle);
+  const endY = cy - r * Math.cos(angle);
+  const largeArc = progress > 0.5 ? 1 : 0;
+  return `M${cx},${cy} L${cx},${cy - r} A${r},${r} 0 ${largeArc},1 ${endX},${endY} Z`;
+}
+
+function ProgressRing({
+  progress,
+  children,
+}: {
+  progress: number;
+  children?: React.ReactNode;
+}) {
+  return (
+    <>
+      <circle
+        cx={ICON_CX}
+        cy={ICON_CY}
+        r={ICON_OUTER_R}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.5}
+      />
+      {progress === 1 ? (
+        <circle cx={ICON_CX} cy={ICON_CY} r={ICON_OUTER_R} fill="currentColor" />
+      ) : progress > 0 ? (
+        <path
+          d={statusPiePath(ICON_CX, ICON_CY, ICON_FILL_R, progress)}
+          fill="currentColor"
+        />
+      ) : null}
+      {children}
+    </>
+  );
+}
+
+/** Multica-style progress-ring status glyph. */
 export function IssueStatusIcon({
   status,
   size = 14,
@@ -154,66 +229,73 @@ export function IssueStatusIcon({
     width: size,
     height: size,
     viewBox: "0 0 14 14",
+    fill: "none",
     "aria-hidden": true,
+    "data-status": st,
     className: cn("shrink-0", STATUS_COLOR[st], className),
   } as const;
+
   switch (st) {
     case "in_progress":
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="5.75" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M7 3.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
+        <svg {...common}>
+          <ProgressRing progress={0.5} />
         </svg>
       );
     case "in_review":
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="5.75" stroke="currentColor" strokeWidth="1.5" />
-          <path
-            d="M3.9 7c.8-1.3 1.9-2 3.1-2s2.3.7 3.1 2c-.8 1.3-1.9 2-3.1 2s-2.3-.7-3.1-2z"
-            fill="currentColor"
-          />
-          <circle cx="7" cy="7" r="0.9" fill="var(--panel, #fff)" />
+        <svg {...common}>
+          <ProgressRing progress={0.75} />
         </svg>
       );
     case "done":
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="6.5" fill="currentColor" />
-          <path
-            d="M4.4 7.2l1.8 1.8 3.5-3.7"
-            stroke="var(--panel, #fff)"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+        <svg {...common}>
+          <ProgressRing progress={1}>
+            <path
+              d="M10.951 4.24896C11.283 4.58091 11.283 5.11909 10.951 5.45104L5.95104 10.451C5.61909 10.783 5.0809 10.783 4.74896 10.451L2.74896 8.45104C2.41701 8.11909 2.41701 7.5809 2.74896 7.24896C3.0809 6.91701 3.61909 6.91701 3.95104 7.24896L5.35 8.64792L9.74896 4.24896C10.0809 3.91701 10.6191 3.91701 10.951 4.24896Z"
+              fill="white"
+              stroke="none"
+            />
+          </ProgressRing>
         </svg>
       );
     case "cancelled":
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="6.5" fill="currentColor" />
-          <path
-            d="M4.9 4.9l4.2 4.2M9.1 4.9L4.9 9.1"
-            stroke="var(--panel, #fff)"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
+        <svg {...common}>
+          <ProgressRing progress={0}>
+            <path
+              d="M5 5 L9 9 M9 5 L5 9"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              strokeLinecap="round"
+            />
+          </ProgressRing>
         </svg>
       );
     case "needs_you":
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="6.5" fill="currentColor" />
-          <path d="M7 3.8v3.8" stroke="var(--panel, #fff)" strokeWidth="1.5" strokeLinecap="round" />
-          <circle cx="7" cy="9.9" r="0.85" fill="var(--panel, #fff)" />
+        <svg {...common}>
+          <ProgressRing progress={0}>
+            <line
+              x1={ICON_CX}
+              y1={3.8}
+              x2={ICON_CX}
+              y2={7.5}
+              stroke="currentColor"
+              strokeWidth={1.6}
+              strokeLinecap="round"
+            />
+            <circle cx={ICON_CX} cy={9.9} r={0.9} fill="currentColor" />
+          </ProgressRing>
         </svg>
       );
     case "todo":
     default:
       return (
-        <svg {...common} fill="none">
-          <circle cx="7" cy="7" r="5.75" stroke="currentColor" strokeWidth="1.5" />
+        <svg {...common}>
+          <ProgressRing progress={0} />
         </svg>
       );
   }

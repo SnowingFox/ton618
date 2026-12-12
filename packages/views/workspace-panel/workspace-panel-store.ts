@@ -15,7 +15,10 @@ export type WorkspacePanelTab =
 /** An issue opened as its own closable tab: `issue:<id or code>`. */
 export type IssueTabId = `issue:${string}`;
 
-export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId;
+/** A side chat opened as its own closable tab: `side:<sideId>`. */
+export type SideTabId = `side:${string}`;
+
+export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId;
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
@@ -33,6 +36,7 @@ export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
 export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 
 const ISSUE_TAB_PREFIX = "issue:";
+const SIDE_TAB_PREFIX = "side:";
 
 export function issueTabId(issueIdOrCode: string): IssueTabId {
   return `${ISSUE_TAB_PREFIX}${issueIdOrCode.trim()}`;
@@ -48,6 +52,20 @@ export function parseIssueTabId(tab: string): string | null {
   return tab.slice(ISSUE_TAB_PREFIX.length) || null;
 }
 
+export function sideTabId(sideId: string): SideTabId {
+  return `${SIDE_TAB_PREFIX}${sideId.trim()}`;
+}
+
+export function isSideTabId(tab: string): tab is SideTabId {
+  return tab.startsWith(SIDE_TAB_PREFIX) && tab.length > SIDE_TAB_PREFIX.length;
+}
+
+/** The side chat id of a side tab, or null for any other tab. */
+export function parseSideTabId(tab: string): string | null {
+  if (!isSideTabId(tab)) return null;
+  return tab.slice(SIDE_TAB_PREFIX.length) || null;
+}
+
 function isWorkspacePanelTab(tab: unknown): tab is WorkspacePanelTab {
   return (
     typeof tab === "string" &&
@@ -58,7 +76,9 @@ function isWorkspacePanelTab(tab: unknown): tab is WorkspacePanelTab {
 function isWorkspacePanelTabId(tab: unknown): tab is WorkspacePanelTabId {
   return (
     typeof tab === "string" &&
-    (isWorkspacePanelTab(tab) || (isIssueTabId(tab) && tab.trim() === tab))
+    (isWorkspacePanelTab(tab) ||
+      (isIssueTabId(tab) && tab.trim() === tab) ||
+      (isSideTabId(tab) && tab.trim() === tab))
   );
 }
 
@@ -250,6 +270,24 @@ export function closeIssueTabState(
   const clean = issueIdOrCode.trim();
   if (!clean) return prev;
   return closeWorkspacePanelTabState(prev, issueTabId(clean));
+}
+
+export function openSideTabState(
+  prev: WorkspacePanelThreadState,
+  sideId: string,
+): WorkspacePanelThreadState {
+  const clean = sideId.trim();
+  if (!clean) return prev;
+  return openWorkspacePanelTabState(prev, sideTabId(clean));
+}
+
+export function closeSideTabState(
+  prev: WorkspacePanelThreadState,
+  sideId: string,
+): WorkspacePanelThreadState {
+  const clean = sideId.trim();
+  if (!clean) return prev;
+  return closeWorkspacePanelTabState(prev, sideTabId(clean));
 }
 
 /** Kept for callers: opening an issue now opens its own tab. */
@@ -444,6 +482,16 @@ export interface WorkspacePanelStore {
     issueIdOrCode: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
+  openSideTab: (
+    threadId: string,
+    sideId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
+  closeSideTab: (
+    threadId: string,
+    sideId: string,
+    defaults?: WorkspacePanelDefaults,
+  ) => void;
   setFocusedIssue: (
     threadId: string,
     issueIdOrCode: string | null,
@@ -512,6 +560,10 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
         },
         closeIssueTab: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode), defaults),
+        openSideTab: (threadId, sideId, defaults) =>
+          updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
+        closeSideTab: (threadId, sideId, defaults) =>
+          updateThread(threadId, (cur) => closeSideTabState(cur, sideId), defaults),
         setFocusedIssue: (threadId, issueIdOrCode, defaults) =>
           updateThread(threadId, (cur) => setFocusedIssueState(cur, issueIdOrCode), defaults),
         openBotFile: (threadId, path, defaults) =>

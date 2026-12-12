@@ -5,6 +5,7 @@ import { AdminLayout } from "./admin/admin-layout";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
+import { IssuesPage } from "./issues/issues-page";
 import { MachinesPage } from "./machines/machines-page";
 import { ProjectDetailPage } from "./projects/project-detail-page";
 import { ProjectsPage } from "./projects/projects-page";
@@ -40,6 +41,7 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/captains/:threadId" element={<CaptainRedirect />} />
       <Route path="/captains" element={<Navigate to="/fleet" replace />} />
       <Route path="/fleet" element={<FleetPage />} />
+      <Route path="/issues" element={<IssuesPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
       <Route path="/machines" element={<MachinesPage />} />

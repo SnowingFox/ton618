@@ -38,6 +38,7 @@ import {
 } from "./issue-model";
 import { GitHubImportPopover, InlineIssueComposer } from "./issue-composer";
 import {
+  CollapsibleGroup,
   IssueStatusIcon,
   PanelIconButton,
   PriorityBars,
@@ -350,7 +351,7 @@ export function IssuesTab({
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
             <div key={gi} className="flex flex-col gap-1">
-              <div className="flex h-8 items-center rounded-lg bg-secondary/80 px-2.5">
+              <div className="flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
                 <span className="h-3 w-20 animate-skeleton rounded-[3px] bg-muted" />
               </div>
               {Array.from({ length: n }, (_, i) => (
@@ -365,9 +366,9 @@ export function IssuesTab({
             {narrowed
               ? "No matching issues"
               : scope === "assigned"
-                ? "Nothing assigned to this bot"
+                ? "Nothing assigned to this captain"
                 : scope === "mentioned"
-                  ? "No issues mention this bot"
+                  ? "No issues mention this captain"
                   : "No issues here yet"}
           </p>
           <p className="mt-0.5 text-micro text-muted-foreground-2">
@@ -390,7 +391,9 @@ export function IssuesTab({
                   open={open}
                   onToggle={() => toggleGroup(group.status)}
                 />
-                {open && <div className="flex flex-col">{renderRows(group.issues)}</div>}
+                <CollapsibleGroup open={open}>
+                  <div className="flex flex-col pt-0.5">{renderRows(group.issues)}</div>
+                </CollapsibleGroup>
               </section>
             );
           })}
