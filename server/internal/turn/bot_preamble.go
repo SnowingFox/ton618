@@ -69,17 +69,6 @@ type BotSetup struct {
 	PRDefaultDraft    bool
 }
 
-// MachineCheckoutPath is where a project is checked out on a cloud machine.
-func MachineCheckoutPath(projectName string) string {
-	name := strings.Trim(strings.TrimSpace(projectName), "/")
-	if name == "" || strings.Contains(name, "/") || name == "." || name == ".." {
-		return ""
-	}
-	return machineWorkspaceDir + "/" + name
-}
-
-const machineWorkspaceDir = "/workspace"
-
 // ResolveBotSetup derives a bot's setup from its thread, its project (nil when it has none)
 // and the target it runs on, resolving crew defaults the way the server applies them.
 func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.ExecutionTarget) BotSetup {
@@ -98,7 +87,8 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 		s.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
 		switch {
 		case s.MachineID != "":
-			s.CheckoutPath = MachineCheckoutPath(s.ProjectName)
+			// Same path ensureProjectCheckoutOnTarget clones to on a machine.
+			s.CheckoutPath = ProjectCheckoutPath(*proj, true)
 		case strings.TrimSpace(proj.TargetID) == "" || proj.TargetID == s.TargetID:
 			s.CheckoutPath = strings.TrimSpace(proj.Cwd)
 		}
