@@ -249,4 +249,59 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 			t.Fatalf("below the limit: %d %s", rec.Code, rec.Body)
 		}
 	})
+
+	t.Run("agent release archives crew instead of detaching into owner sidebar", func(t *testing.T) {
+		capBot := mkBot("Release Guard "+suffix, nil)
+		crewTh, err := srv.db.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID,
+			TargetID:    botMachine.TargetID,
+			Title:       "finished crew",
+			Harness:     protocol.HarnessClaudeCode,
+			Status:      protocol.ThreadStatusIdle,
+			CaptainID:   capBot.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), crewTh.ID) })
+
+		// Local `ton bots release` run by the Captain itself (ActingThreadHeader = capBot.ID):
+		// must archive the thread and keep captain_id so it never leaks into the owner's sidebar.
+		rec := call("", capBot.ID, http.MethodDelete, "/api/bots/"+capBot.ID+"/crew/"+crewTh.ID, nil)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("agent release: %d %s", rec.Code, rec.Body)
+		}
+		got, err := srv.db.GetThread(ctx, crewTh.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Archived || got.CaptainID != capBot.ID {
+			t.Fatalf("agent release should archive & keep captainId, got archived=%v captainId=%q", got.Archived, got.CaptainID)
+		}
+
+		// Explicit owner release (no acting thread) still detaches if the human chose it.
+		ownerCrew, err := srv.db.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID,
+			TargetID:    botMachine.TargetID,
+			Title:       "owner detached crew",
+			Harness:     protocol.HarnessClaudeCode,
+			Status:      protocol.ThreadStatusIdle,
+			CaptainID:   capBot.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), ownerCrew.ID) })
+		rec = call("", "", http.MethodDelete, "/api/bots/"+capBot.ID+"/crew/"+ownerCrew.ID, nil)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("owner release: %d %s", rec.Code, rec.Body)
+		}
+		gotOwner, err := srv.db.GetThread(ctx, ownerCrew.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotOwner.Archived || gotOwner.CaptainID != "" {
+			t.Fatalf("owner release should detach, got archived=%v captainId=%q", gotOwner.Archived, gotOwner.CaptainID)
+		}
+	})
 }
