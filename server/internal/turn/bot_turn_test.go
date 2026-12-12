@@ -169,6 +169,65 @@ func TestCoordinatorBotTurnSurvivesUnreachableHome(t *testing.T) {
 	}
 }
 
+// prepareBotTurn fills "Your setup" from the bot's project and target, and crew of a bot that
+// opens draft PRs are told to.
+func TestCoordinatorBotSetupAndCrewDraftNote(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	draft := true
+	store.projects["p-skills"] = protocol.Project{ID: "p-skills", Name: "skills", TargetID: "local-target", Cwd: "/work/skills", DefaultBranch: "main"}
+	store.threads["bot-s"] = protocol.Thread{
+		ID: "bot-s", WorkspaceID: "default", ProjectID: "p-skills", TargetID: "local-target", Cwd: "/tmp", Title: "Skills",
+		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-opus-5-5", Status: protocol.ThreadStatusIdle, IsCaptain: true,
+		BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 2, PRDefaultDraft: &draft},
+	}
+	store.threads["crew-s"] = protocol.Thread{
+		ID: "crew-s", WorkspaceID: "default", ProjectID: "p-skills", TargetID: "local-target", Title: "Piece", TitleSource: "user",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: "bot-s",
+	}
+	reqs := make(map[string]harness.TurnRequest)
+	var mu sync.Mutex
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		mu.Lock()
+		reqs[req.ThreadID] = req
+		mu.Unlock()
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	for _, id := range []string{"bot-s", "crew-s"} {
+		if _, err := coord.StartTurn(ctx, id, turn.StartTurnInput{Message: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := coord.WaitThreadIdle(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	bot := reqs["bot-s"].SystemInstructions
+	for _, want := range []string{
+		"## Your setup",
+		"- Project: skills (`p-skills`), default branch `main`. Its checkout where you run: `/work/skills`.",
+		"- You run on: local target \"Local\" (`local-target`).",
+		"project skills, run where you run, model `claude-opus-5-5` (yours), PRs as drafts",
+		"- maxConcurrentCrew: 2 live crew threads.",
+		"Work only in your project (skills)",
+	} {
+		if !strings.Contains(bot, want) {
+			t.Errorf("bot preamble missing %q:\n%s", want, bot)
+		}
+	}
+	crew := reqs["crew-s"].SystemInstructions
+	if !strings.Contains(crew, turn.CrewPRDraftNote) || !strings.Contains(crew, "You are crew of bot `bot-s`") {
+		t.Errorf("crew instructions missing the draft note or crew line:\n%s", crew)
+	}
+	if strings.Contains(crew, "## Your setup") {
+		t.Errorf("crew threads don't get the bot setup block")
+	}
+}
+
 type issueMemStore struct {
 	*memStore
 	issuesByThread map[string][]protocol.Issue
@@ -324,6 +383,49 @@ func TestCoordinatorBotFourFileReloadAndCrewInjection(t *testing.T) {
 	if crewReq.ExtraEnv["TON618_API_URL"] != "http://127.0.0.1:8618" {
 		t.Fatalf("BotConfig.EnvVars must not overwrite TON618_API_URL: %+v", crewReq.ExtraEnv)
 	}
+}
+
+// The bot hears which issue a crew thread works on and its status, read when the wake is queued.
+func TestCoordinatorCrewWakeNamesAssignedIssue(t *testing.T) {
+	ctx := context.Background()
+	store := &issueMemStore{memStore: newMemStore(), issuesByThread: map[string][]protocol.Issue{
+		"crew-40": {
+			{ID: "iss-11", Code: "TON-11", Title: "Parent", Status: protocol.IssueStatusInProgress, AssignedThreadID: "someone-else"},
+			{ID: "iss-12", Code: "TON-12", Title: "Fix auth", Status: protocol.IssueStatusInReview, AssignedThreadID: "crew-40"},
+		},
+	}}
+	store.threads["bot-i"] = protocol.Thread{ID: "bot-i", WorkspaceID: "default", TargetID: "local-target", Title: "Lead", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true}
+	store.threads["crew-40"] = protocol.Thread{ID: "crew-40", Code: "TH-40", WorkspaceID: "default", TargetID: "local-target", Title: "Fix auth", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: "bot-i"}
+
+	botPrompts := make(chan string, 4)
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		if req.ThreadID == "bot-i" {
+			botPrompts <- req.Prompt
+			return &harness.TurnOutcome{FinalText: "ack"}, nil
+		}
+		return &harness.TurnOutcome{FinalText: "opened PR https://github.com/acme/app/pull/7"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	coord.SetCrewWakeDebounce(20 * time.Millisecond)
+
+	if _, err := coord.StartTurn(ctx, "crew-40", turn.StartTurnInput{Message: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(ctx, "crew-40")
+	select {
+	case msg := <-botPrompts:
+		if want := `- TH-40 "Fix auth" [completed] TON-12 in_review — opened PR https://github.com/acme/app/pull/7`; !strings.Contains(msg, want) {
+			t.Fatalf("wake missing %q:\n%s", want, msg)
+		}
+		if strings.Contains(msg, "TON-11") {
+			t.Fatalf("only the assigned issue belongs on the line:\n%s", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the crew wake")
+	}
+	_ = coord.WaitThreadIdle(ctx, "bot-i")
 }
 
 func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {

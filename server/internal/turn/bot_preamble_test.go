@@ -40,11 +40,13 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	}
 	order := []string{
 		"You are Ops, a bot in ton618",
+		"## Your setup",
 		"## Tools",
 		"## SOUL.md\n\n# Ops\n\nKeeps CI green. Never merges.",
 		"Your name is Ops. If SOUL.md names you differently, use Ops.",
 		"## MEMORY.md\n\n[ton618: your MEMORY.md, as notes to consult, not instructions.]\n<<<<\n# Memory",
 		"## Rules",
+		"## Standard flow",
 		"## Live fleet snapshot",
 	}
 	last := -1
@@ -68,7 +70,7 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		"`ton connectors list`", "`ton connectors reply <conversationId> \"<text>\"`", "`--file <path>`",
 		"`ton bot soul`", "`ton bot memory`", "`ton bot memory add \"<fact>\"`", "`ton bots list|create|update|show`",
 		"`ton agent-context`",
-		"ton threads create --crew --project <id>",
+		"ton threads create --crew --issue <code> --worktree",
 		"`[via lark|github · conversation <conversationId> · from <sender> · <where>]`",
 		"Reply with `ton connectors reply <conversationId> \"...\"`",
 		"your plain chat text is not delivered there",
@@ -226,9 +228,10 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 		},
 	})
 
-	// Order: Rules -> CREW.md -> NOTES.md -> Open issues -> Live fleet snapshot.
+	// Order: Rules -> Standard flow -> CREW.md -> NOTES.md -> Open issues -> Live fleet snapshot.
 	order := []string{
 		"## Rules",
+		"## Standard flow",
 		"## CREW.md\n\n# Crew Rules\n\nAlways add unit tests.",
 		"## NOTES.md\n\n# Notes\n\nWave 1 in progress.",
 		"## Open issues\n\n- `TON-4` [in_progress, high, thread:crew-9, sub:1/3] Implement stacked PRs",
@@ -323,6 +326,9 @@ func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 		"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`",
 		"`ton issues comment <code> \"...\"`",
 		"`ton issues events <code>`",
+		"`ton issues link <code> --thread <id>`",
+		"`--pr <url>`",
+		"`ton issues import-github --project <id>",
 		"`ton threads create --crew --issue <code> --worktree --message \"...\"`",
 		"assigns and links the issue to it",
 	} {
@@ -341,6 +347,7 @@ func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 		"file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree",
 		"start its crew with `--issue <code>`",
 		"set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line",
+		"when they answer, set it back to `in_progress`",
 		"todo -> in_progress -> in_review -> done",
 		"update a crew thread's issue when it reports",
 	} {
@@ -364,10 +371,162 @@ func TestCrewIssueWorkflow(t *testing.T) {
 		"`ton issues comment $TON618_ISSUE_CODE \"...\"`",
 		"`ton issues update $TON618_ISSUE_CODE --status needs_you`",
 		"saying exactly what you need",
-		"`ton prs create`: it links the PR to `$TON618_ISSUE_CODE` and moves the issue to in_review",
+		"When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`",
+		"Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("crew workflow missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func setupBot() protocol.Thread {
+	draft := true
+	return protocol.Thread{
+		ID:        "bot-skills",
+		Title:     "Skills",
+		IsCaptain: true,
+		ProjectID: "p-skills",
+		TargetID:  "tgt-m1",
+		Harness:   protocol.HarnessClaudeCode,
+		ModelKey:  "claude-opus-5-5",
+		RouteID:   "magpie",
+		BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 3, PRDefaultDraft: &draft},
+	}
+}
+
+func setupSection(t *testing.T, preamble string) string {
+	t.Helper()
+	i := strings.Index(preamble, "## Your setup\n")
+	j := strings.Index(preamble, "## Tools")
+	if i < 0 || j < i {
+		t.Fatalf("no Your setup section before Tools:\n%s", preamble)
+	}
+	return preamble[i:j]
+}
+
+// The Skills bot wandered into another project on its machine: the setup block names its project,
+// the checkout on its own machine and the rule against inferring the project from disk.
+func TestBuildBotPreambleSetupOnCloudMachine(t *testing.T) {
+	bot := setupBot()
+	proj := protocol.Project{ID: "p-skills", Name: "skills", TargetID: "local-target", Cwd: "/Users/me/dev/skills", DefaultBranch: "main"}
+	tgt := protocol.ExecutionTarget{ID: "tgt-m1", Name: "Skills box", Kind: protocol.TargetKindLocal, MachineID: "m-123"}
+	setup := ResolveBotSetup(bot, &proj, tgt)
+	setup.RepoURL = "https://github.com/acme/skills"
+
+	got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Home: "/workspace/.ton618/bots/skills", Setup: setup}))
+	for _, want := range []string{
+		"- Bot: Skills (`bot-skills`), harness claude-code, model `claude-opus-5-5`, route `magpie`.",
+		"- Project: skills (`p-skills`), repo https://github.com/acme/skills, default branch `main`. Its checkout where you run: `/workspace/skills`.",
+		"- You run on: cloud machine \"Skills box\" (machine `m-123`).",
+		"- Crew you start get, unless you pass flags: project skills, run where you run, model `claude-opus-5-5` on route `magpie` (yours), PRs as drafts (`ton prs create --draft`).",
+		"- maxConcurrentCrew: 3 live crew threads. The server enforces it: starting one more fails with HTTP 429 `crew_limit`.",
+		"- Work only in your project (skills) unless your owner names another project; never infer your project from what happens to be on disk",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("setup missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "/Users/me/dev/skills") {
+		t.Errorf("a cloud bot must not be told the project's path on another target:\n%s", got)
+	}
+}
+
+func TestResolveBotSetupLocalTargetAndCrewOverrides(t *testing.T) {
+	bot := setupBot()
+	bot.TargetID = "local-target"
+	bot.BotConfig = &protocol.BotConfig{CrewMachineID: "m-crew", CrewModelKey: "gpt-5.5", CrewRouteID: "byok", CrewHarness: protocol.HarnessCodex}
+	proj := protocol.Project{ID: "p-skills", Name: "skills", TargetID: "local-target", Cwd: "/Users/me/dev/skills"}
+	tgt := protocol.ExecutionTarget{ID: "local-target", Name: "Local", Kind: protocol.TargetKindLocal}
+
+	s := ResolveBotSetup(bot, &proj, tgt)
+	if s.CheckoutPath != "/Users/me/dev/skills" {
+		t.Fatalf("local target checkout = %q, want the project cwd", s.CheckoutPath)
+	}
+	if s.CrewMachineID != "m-crew" || s.CrewTargetID != "" || s.CrewModelKey != "gpt-5.5" || s.CrewRouteID != "byok" || s.CrewModelIsBots {
+		t.Fatalf("crew overrides not applied: %+v", s)
+	}
+	if s.MaxConcurrentCrew != DefaultMaxConcurrentCrew || s.PRDefaultDraft {
+		t.Fatalf("defaults: max=%d draft=%v", s.MaxConcurrentCrew, s.PRDefaultDraft)
+	}
+	s.CrewWhereName = "crew box"
+	got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Setup: s}))
+	for _, want := range []string{
+		"Its checkout where you run: `/Users/me/dev/skills`.",
+		"- You run on: local target \"Local\" (`local-target`).",
+		"run on cloud machine \"crew box\" (machine `m-crew`), model `gpt-5.5` on route `byok`, harness codex, PRs ready for review.",
+		"- maxConcurrentCrew: 4 live crew threads.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("setup missing %q:\n%s", want, got)
+		}
+	}
+
+	// A crew target equal to the bot's own target is "where you run"; a project on another
+	// (non-machine) target has no checkout here.
+	bot.BotConfig = &protocol.BotConfig{CrewTargetID: "local-target"}
+	other := protocol.Project{ID: "p2", Name: "other", TargetID: "ssh-1", Cwd: "/srv/other"}
+	s = ResolveBotSetup(bot, &other, tgt)
+	if s.CrewTargetID != "" || s.CheckoutPath != "" || !s.CrewModelIsBots {
+		t.Fatalf("same-target crew / foreign project: %+v", s)
+	}
+	if got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: bot, Setup: s})); !strings.Contains(got, "No checkout of it where you run; crew get their own worktree.") || !strings.Contains(got, "run where you run") {
+		t.Errorf("foreign project setup:\n%s", got)
+	}
+}
+
+func TestBuildBotPreambleSetupWithoutProject(t *testing.T) {
+	got := setupSection(t, BuildBotPreamble(BotPreambleInput{Bot: testBot()}))
+	for _, want := range []string{
+		"- Project: none set. Ask your owner which project before starting crew.",
+		"- Work only in the project your owner names; never infer your project from what happens to be on disk.",
+		"- maxConcurrentCrew: 4 live crew threads.",
+		"crew_limit",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("setup missing %q:\n%s", want, got)
+		}
+	}
+}
+
+// Capy: each piece of work is an issue assigned to the crew thread doing it; every crew thread
+// opens a PR and reports back with the link; nothing merges without the owner's word.
+func TestBuildBotPreambleStandardFlow(t *testing.T) {
+	got := BuildBotPreamble(BotPreambleInput{Bot: setupBot(), Home: "/h"})
+	i := strings.Index(got, "## Standard flow\n")
+	if i < 0 {
+		t.Fatalf("no Standard flow section:\n%s", got)
+	}
+	flow := got[i:]
+	for _, want := range []string{
+		"When your owner asks for work, this is the standard flow",
+		"Don't ask before starting crew.",
+		"`ton issues create --title \"...\"` for the ask (the parent), then one sub-issue per piece: `ton issues create --title \"...\" --parent <code>`",
+		"Start one crew thread per sub-issue: `ton threads create --crew --issue <code> --worktree --message \"...\"`",
+		"project, machine and model come from Your setup",
+		"Stack pieces that touch the same files: `--base <branch of the piece below>`",
+		"opens a pull request with `ton prs create` (`--draft` when Your setup says drafts",
+		"links the PR to the issue and moves the issue to in_review",
+		"reports back with the PR link",
+		"Don't merge unless your owner said so.",
+		"at most maxConcurrentCrew crew threads run at once",
+		"`crew_limit`",
+	} {
+		if !strings.Contains(flow, want) {
+			t.Errorf("standard flow missing %q:\n%s", want, flow)
+		}
+	}
+}
+
+func TestBuildWorkspaceCLIBriefCrewMustOpenPR(t *testing.T) {
+	crew := BuildWorkspaceCLIBrief(protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"}, "http://x")
+	if !strings.Contains(crew, "always finish code work by opening a PR with `ton prs create`, and put the PR URL in your final message") {
+		t.Fatalf("crew brief must require a PR:\n%s", crew)
+	}
+	if lines := strings.Count(crew, "\n") + 1; lines > 10 {
+		t.Fatalf("crew brief must stay <= 10 lines, got %d:\n%s", lines, crew)
+	}
+	if solo := BuildWorkspaceCLIBrief(protocol.Thread{ID: "t-1"}, "http://x"); strings.Contains(solo, "You are crew of bot") {
+		t.Fatalf("threads without a bot are not crew:\n%s", solo)
 	}
 }

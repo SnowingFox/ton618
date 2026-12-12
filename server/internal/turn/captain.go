@@ -142,8 +142,10 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|create|update|comment|events`, `ton prs list|create|restack` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to in_review); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
-	sb.WriteString(ChatImageHint + "\n")
-	sb.WriteString("- Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
+	sb.WriteString(ChatImageHint + " Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
+	if botID := strings.TrimSpace(thread.CaptainID); botID != "" && !thread.IsCaptain {
+		sb.WriteString("- You are crew of bot `" + botID + "`, which hears when your turn ends: always finish code work by opening a PR with `ton prs create`, and put the PR URL in your final message.\n")
+	}
 	if strings.TrimSpace(thread.WorktreePath) != "" {
 		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")
 	}
@@ -163,9 +165,14 @@ func CrewIssueWorkflow(code string) string {
 	sb.WriteString("- When you start: `ton issues update $TON618_ISSUE_CODE --status in_progress`.\n")
 	sb.WriteString("- At each milestone: `ton issues comment $TON618_ISSUE_CODE \"...\"` with what is done and what is next.\n")
 	sb.WriteString("- Blocked on the owner (a decision, approval or access): `ton issues update $TON618_ISSUE_CODE --status needs_you`, then `ton issues comment $TON618_ISSUE_CODE \"...\"` saying exactly what you need.\n")
-	sb.WriteString("- Open pull requests with `ton prs create`: it links the PR to `$TON618_ISSUE_CODE` and moves the issue to in_review.")
+	sb.WriteString("- When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`, then carry on.\n")
+	sb.WriteString("- Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.")
 	return sb.String()
 }
+
+// CrewPRDraftNote is added to a crew thread's instructions when its bot opens PRs as drafts
+// (botConfig.prDefaultDraft).
+const CrewPRDraftNote = "## Pull requests\n\nYour bot opens pull requests as drafts: use `ton prs create --draft`."
 
 // ResolveWorkspaceAPIURL returns a reachable TON618_API_URL for the execution target kind.
 func ResolveWorkspaceAPIURL(serverAPIURL string, targetKind protocol.TargetKind) string {

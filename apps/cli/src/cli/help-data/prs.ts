@@ -16,7 +16,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
       title: 'Scope (smart default: $TON618_BOT_ID > $TON618_THREAD_ID > $TON618_PROJECT_ID)',
       options: [
         ['--project <id>', 'Project ID, slug, or name'],
-        ['--bot <id>', 'Bot ID, prefix, or name'],
+        ['--bot <id|me>', 'Bot ID, prefix, name, or "me" ($TON618_BOT_ID): PRs of the bot\'s crew threads and issues'],
         ['--thread <id|me>', 'Thread ID, prefix, or "me"'],
         ['--refresh', 'Bypass cached PR metadata and refresh from GitHub'],
       ],
@@ -47,6 +47,7 @@ export const PRS_GROUP_COMMAND: HelpCommand = {
       title: 'Viewing PRs & stacks',
       examples: [
         ['ton prs list', 'List PRs for the active bot, thread, or project.'],
+        ['ton prs list --bot me', "Inside a bot: your crew's PRs (the same as plain `ton prs list` there)."],
         ['ton prs stack --project ton618', 'Display stacked PR chains bottom-up with checks and URLs.'],
       ],
     },

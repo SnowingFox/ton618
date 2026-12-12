@@ -10,7 +10,7 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
     ['bots show [botId]', 'Show a bot: role, runtime, home folder, crew'],
     ['bots create --name <name> [options]', 'Create a bot (its home is made on its runtime)'],
     ['bots update <id> [options]', 'Update a bot\'s name, description, model, pin, or archive'],
-    ['bots crew [botId]', 'List crew threads assigned to a bot (defaults to $TON618_BOT_ID)'],
+    ['bots crew [botId]', 'List a bot\'s crew threads: id, status, title, harness, branch or worktree, last activity (default: $TON618_BOT_ID)'],
     ['bots recruit <threadId> [botId]', 'Assign an existing thread to a bot'],
     ['bots release <threadId> [botId]', 'Unassign a crew thread from a bot'],
     ['bot soul [--set-file <path>]', 'Print the bot\'s SOUL.md, or replace it from a file'],
@@ -42,7 +42,8 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
       examples: [
         ['ton bots list', 'List all bots and crew telemetry.'],
         ['ton bots create --name "Ops" --description "Watches deploys and CI"', 'Create a bot; SOUL.md starts from the description.'],
-        ['ton bots crew', 'List crew threads assigned to $TON618_BOT_ID.'],
+        ['ton bots crew', 'Inside a bot: list your own crew threads ($TON618_BOT_ID).'],
+        ['ton bots crew --archived --json', 'All crew threads, archived included, as JSON.'],
         ['ton bots recruit 2e12067d', 'Recruit thread 2e12067d into your crew.'],
         ['ton bots release 2e12067d', 'Release thread 2e12067d from your crew.'],
       ],
@@ -62,7 +63,7 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
   ],
   notes: [
     'Aliases: "captains", "captain", "cap" (bots used to be called Captains).',
-    'A bot coordinates rather than codes: its home holds notes (SOUL.md, MEMORY.md, CREW.md, NOTES.md, memory/), and code work goes to crew threads in worktrees (`ton threads create --crew --project <id> --branch <b> --worktree`).',
+    'A bot coordinates rather than codes: its home holds notes (SOUL.md, MEMORY.md, CREW.md, NOTES.md, memory/), and code work goes to crew threads in worktrees (`ton threads create --crew --issue <code> --worktree --message "..."`).',
     'When the bot id is omitted, `--captain`, $TON618_CAPTAIN_ID or $TON618_BOT_ID is used.',
   ],
 };

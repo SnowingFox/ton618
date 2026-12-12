@@ -22,6 +22,9 @@ type crewWakeEvent struct {
 	Status   string
 	Branch   string
 	Summary  string
+	// IssueCode / IssueStatus are the crew thread's assigned issue, when it has one.
+	IssueCode   string
+	IssueStatus string
 }
 
 type botWakeBucket struct {
@@ -228,6 +231,12 @@ func formatCrewWakeMessage(evs []crewWakeEvent) string {
 		if st := strings.TrimSpace(ev.Status); st != "" {
 			sb.WriteString(" [" + st + "]")
 		}
+		if ic := strings.TrimSpace(ev.IssueCode); ic != "" {
+			sb.WriteString(" " + ic)
+			if is := strings.TrimSpace(ev.IssueStatus); is != "" {
+				sb.WriteString(" " + is)
+			}
+		}
 		if br := strings.TrimSpace(ev.Branch); br != "" {
 			sb.WriteString(" (branch: " + br + ")")
 		}
@@ -257,14 +266,40 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 	if err != nil || !shouldAutoWakeBot(bot) {
 		return
 	}
-	c.crewWaker.Enqueue(bot.ID, crewWakeEvent{
+	ev := crewWakeEvent{
 		ThreadID: thread.ID,
 		Code:     thread.Code,
 		Title:    thread.Title,
 		Status:   status,
 		Branch:   thread.Branch,
 		Summary:  lastLineSummary(summary, 180),
-	})
+	}
+	if iss, ok := c.crewAssignedIssue(ctx, thread); ok {
+		ev.IssueCode = strings.TrimSpace(iss.Code)
+		ev.IssueStatus = string(iss.Status)
+	}
+	c.crewWaker.Enqueue(bot.ID, ev)
+}
+
+// crewAssignedIssue is the issue assigned to a crew thread (assigned_thread_id = its id), read
+// through the optional IssueStore when the wake is queued, so the bot sees the issue's status.
+func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thread) (protocol.Issue, bool) {
+	is, ok := c.store.(IssueStore)
+	if !ok {
+		return protocol.Issue{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	issues, err := is.ListIssuesForThread(ctx, thread.WorkspaceID, thread.ID)
+	if err != nil {
+		return protocol.Issue{}, false
+	}
+	for _, iss := range issues {
+		if iss.AssignedThreadID == thread.ID && strings.TrimSpace(iss.Code) != "" {
+			return iss, true
+		}
+	}
+	return protocol.Issue{}, false
 }
 
 func (c *Coordinator) deliverCrewWake(botID, message string) {
