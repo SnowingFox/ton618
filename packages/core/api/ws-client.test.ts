@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ThreadWSClient, WorkspaceWSClient, withWsToken } from "./ws-client";
+import {
+  shouldRecoverWorkspaceState,
+  ThreadWSClient,
+  WorkspaceWSClient,
+  withWsToken,
+} from "./ws-client";
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A WebSocket stand-in that records the URLs it was opened with. */
 const recordingSocket = () => {
@@ -61,5 +68,171 @@ describe("WebSocket auth token", () => {
       "wss://ton.example.com/ws/events?token=ton_sk_two",
       "ws://127.0.0.1:8618/ws/events",
     ]);
+  });
+});
+
+/** A controllable WebSocket stand-in for connection lifecycle tests. */
+const controllableSocket = () => {
+  const instances: FakeSocket[] = [];
+  class FakeSocket {
+    readyState = 0;
+    onopen: (() => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    sent: string[] = [];
+    closed = false;
+    constructor(public url: string) {
+      instances.push(this);
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      this.closed = true;
+      this.readyState = 3;
+      this.onclose?.();
+    }
+    open(): void {
+      this.readyState = 1;
+      this.onopen?.();
+    }
+    emit(payload: unknown): void {
+      this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent);
+    }
+  }
+  return {
+    instances,
+    WebSocketImpl: FakeSocket as unknown as typeof WebSocket,
+  };
+};
+
+describe("WebSocket reconnect recovery", () => {
+  it("refetches only on a reconnect, not the initial connect", () => {
+    assert.equal(shouldRecoverWorkspaceState("reconnecting", "connected"), true);
+    assert.equal(shouldRecoverWorkspaceState("connecting", "connected"), false);
+    assert.equal(shouldRecoverWorkspaceState("connected", "reconnecting"), false);
+  });
+
+  it("drops a workspace socket that never answers a ping", async () => {
+    const { instances, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl,
+      pingIntervalMs: 20,
+      pongTimeoutMs: 10,
+      initialReconnectDelayMs: 1_000,
+      jitterRatio: 0,
+    });
+    client.connect();
+    instances[0].open();
+    assert.equal(client.getStatus(), "connected");
+
+    await sleep(60);
+    assert.equal(instances[0].closed, true, "half-open socket should be closed");
+    assert.equal(client.getStatus(), "reconnecting");
+    client.close();
+  });
+
+  it("keeps a workspace socket open while pongs arrive", async () => {
+    const { instances, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl,
+      pingIntervalMs: 20,
+      pongTimeoutMs: 15,
+      initialReconnectDelayMs: 1_000,
+      jitterRatio: 0,
+    });
+    client.connect();
+    instances[0].open();
+
+    for (let i = 0; i < 16; i += 1) {
+      await sleep(5);
+      instances[0].emit({ type: "pong" });
+    }
+    assert.equal(client.getStatus(), "connected");
+    assert.equal(instances.length, 1);
+    assert.equal(instances[0].closed, false);
+    client.close();
+  });
+
+  it("does not dispatch pong as a workspace event", () => {
+    const { instances, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({ wsBaseUrl: "ws://h", WebSocketImpl });
+    const events: unknown[] = [];
+    client.onEvent((event) => events.push(event));
+    client.connect();
+    instances[0].open();
+    instances[0].emit({ type: "pong" });
+    assert.deepEqual(events, []);
+    client.close();
+  });
+
+  it("drops a half-open thread socket when pong is missing", async () => {
+    const { instances, WebSocketImpl } = controllableSocket();
+    const client = new ThreadWSClient({
+      wsBaseUrl: "ws://h",
+      threadId: "t1",
+      WebSocketImpl,
+      pingIntervalMs: 20,
+      pongTimeoutMs: 10,
+      initialReconnectDelayMs: 1_000,
+      jitterRatio: 0,
+    });
+    client.connect();
+    instances[0].open();
+    await sleep(60);
+    assert.equal(instances[0].closed, true);
+    assert.equal(client.getStatus(), "reconnecting");
+    client.close();
+  });
+
+  it("does not tight-loop when the server closes right after the handshake", async () => {
+    const { instances, WebSocketImpl } = controllableSocket();
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl,
+      pingIntervalMs: 10_000,
+      pongTimeoutMs: 10_000,
+      initialReconnectDelayMs: 100,
+      maxReconnectDelayMs: 100,
+      jitterRatio: 0,
+    });
+    client.connect();
+    instances[0].open();
+    instances[0].close();
+    assert.equal(client.getStatus(), "reconnecting");
+
+    await sleep(150);
+    assert.equal(instances.length, 2);
+    // The open + immediate close left the attempt counter at 1; a valid frame
+    // is what proves the connection and resets it.
+    assert.equal(
+      (client as unknown as { reconnectAttempt: number }).reconnectAttempt,
+      1,
+    );
+    instances[1].open();
+    instances[1].emit({ type: "thread.deleted", threadId: "t1" });
+    assert.equal(
+      (client as unknown as { reconnectAttempt: number }).reconnectAttempt,
+      0,
+    );
+    client.close();
+  });
+
+  it("reconnects instead of getting stuck when the constructor throws", () => {
+    class ThrowingSocket {
+      constructor() {
+        throw new Error("blocked");
+      }
+    }
+    const client = new WorkspaceWSClient({
+      wsBaseUrl: "ws://h",
+      WebSocketImpl: ThrowingSocket as unknown as typeof WebSocket,
+    });
+    assert.doesNotThrow(() => client.connect());
+    assert.equal(client.getStatus(), "reconnecting");
+    client.close();
   });
 });

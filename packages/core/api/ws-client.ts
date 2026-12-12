@@ -14,6 +14,7 @@ export type WSConnectionStatus =
   | "closed";
 
 const DEFAULT_PING_INTERVAL_MS = 25_000;
+const DEFAULT_PONG_TIMEOUT_MS = 10_000;
 const DEFAULT_INITIAL_RECONNECT_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_MS = 15_000;
 const DEFAULT_JITTER_RATIO = 0.2;
@@ -61,6 +62,9 @@ const workspaceEventEnvelopeSchema = z.object({
     "issue.created",
     "issue.updated",
     "issue.deleted",
+    // Keepalive reply; not a workspace event, but must not be dropped or the
+    // client cannot tell a half-open socket from a live one.
+    "pong",
   ]),
 });
 
@@ -117,12 +121,26 @@ export function computeBackoffDelayMs(
   return Math.max(100, Math.round(base + jitter));
 }
 
+/**
+ * `/ws/events` has no replay buffer, so any event emitted while the socket was
+ * down is lost for good. A transition out of `reconnecting` into `connected`
+ * therefore has to refetch active queries to recover state; the initial
+ * `connecting` → `connected` handshake does not (nothing was missed yet).
+ */
+export function shouldRecoverWorkspaceState(
+  previous: WSConnectionStatus,
+  next: WSConnectionStatus,
+): boolean {
+  return next === "connected" && previous === "reconnecting";
+}
+
 export interface ThreadWSClientOptions {
   wsBaseUrl: string;
   threadId: string;
   initialAfterSeq?: number;
   getAfterSeq?: () => number;
   pingIntervalMs?: number;
+  pongTimeoutMs?: number;
   initialReconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   jitterRatio?: number;
@@ -141,6 +159,7 @@ export class ThreadWSClient {
   private readonly getAuthToken?: () => string | null | undefined;
   private readonly getWorkspaceId: () => string | null | undefined;
   private readonly pingIntervalMs: number;
+  private readonly pongTimeoutMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
   private readonly jitterRatio: number;
@@ -152,6 +171,7 @@ export class ThreadWSClient {
   private reconnectAttempt = 0;
   private manuallyClosed = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly messageListeners = new Set<(msg: WSServerMessage) => void>();
@@ -167,6 +187,7 @@ export class ThreadWSClient {
     this.getAuthToken = options.getAuthToken;
     this.getWorkspaceId = options.getWorkspaceId ?? getActiveWorkspaceId;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    this.pongTimeoutMs = options.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
     this.maxReconnectDelayMs =
@@ -219,12 +240,22 @@ export class ThreadWSClient {
 
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
-    const ws = new this.WebSocketCtor(url);
+    let ws: WebSocket;
+    try {
+      ws = new this.WebSocketCtor(url);
+    } catch {
+      // A synchronous constructor throw (bad URL, blocked scheme) would
+      // otherwise leave the client stuck with no socket and no reconnect.
+      this.scheduleReconnect();
+      return;
+    }
     this.socket = ws;
 
     ws.onopen = () => {
       if (this.socket !== ws) return;
-      this.reconnectAttempt = 0;
+      // Do not reset reconnectAttempt here: a server that closes right after
+      // the handshake would otherwise loop at the 1s initial backoff. It is
+      // reset once the socket proves itself with a valid frame (below).
       this.setStatus("connected");
       this.startPingTimer();
     };
@@ -242,7 +273,13 @@ export class ThreadWSClient {
       if (!envelope.success) {
         return;
       }
+      // A valid frame proves the connection is alive, so back off from the
+      // start on the next disconnect.
+      this.reconnectAttempt = 0;
       const msg = parsed as WSServerMessage;
+      if (msg.type === "pong") {
+        this.stopPongTimer();
+      }
       if (msg.type === "event" && typeof msg.seq === "number") {
         this.setLastSeq(msg.seq);
       }
@@ -258,6 +295,7 @@ export class ThreadWSClient {
     ws.onclose = () => {
       if (this.socket !== ws) return;
       this.stopPingTimer();
+      this.stopPongTimer();
       this.socket = null;
       if (this.manuallyClosed) {
         this.setStatus("closed");
@@ -279,6 +317,7 @@ export class ThreadWSClient {
     this.manuallyClosed = true;
     this.clearReconnectTimer();
     this.stopPingTimer();
+    this.stopPongTimer();
     this.teardownSocket();
     this.setStatus("closed");
   }
@@ -294,7 +333,9 @@ export class ThreadWSClient {
   private startPingTimer(): void {
     this.stopPingTimer();
     this.pingTimer = setInterval(() => {
-      this.send({ type: "ping", ts: new Date().toISOString() });
+      if (this.send({ type: "ping", ts: new Date().toISOString() })) {
+        this.startPongTimer();
+      }
     }, this.pingIntervalMs);
   }
 
@@ -302,6 +343,29 @@ export class ThreadWSClient {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+  }
+
+  /**
+   * Close a socket that never answers our ping. A half-open connection (laptop
+   * sleep/wake, NAT timeout) keeps readyState OPEN but delivers nothing, so
+   * without this deadline the client would sit there forever with no updates.
+   */
+  private startPongTimer(): void {
+    this.stopPongTimer();
+    this.pongTimer = setTimeout(() => {
+      this.pongTimer = null;
+      if (this.manuallyClosed || !this.socket) return;
+      this.stopPingTimer();
+      this.teardownSocket();
+      this.scheduleReconnect();
+    }, this.pongTimeoutMs);
+  }
+
+  private stopPongTimer(): void {
+    if (this.pongTimer !== null) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
     }
   }
 
@@ -345,6 +409,7 @@ export class ThreadWSClient {
 export interface WorkspaceWSClientOptions {
   wsBaseUrl: string;
   pingIntervalMs?: number;
+  pongTimeoutMs?: number;
   initialReconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   jitterRatio?: number;
@@ -361,6 +426,7 @@ export class WorkspaceWSClient {
   private readonly getAuthToken?: () => string | null | undefined;
   private readonly getWorkspaceId: () => string | null | undefined;
   private readonly pingIntervalMs: number;
+  private readonly pongTimeoutMs: number;
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
   private readonly jitterRatio: number;
@@ -372,6 +438,7 @@ export class WorkspaceWSClient {
   private reconnectAttempt = 0;
   private manuallyClosed = false;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly eventListeners = new Set<(event: WorkspaceEvent) => void>();
@@ -384,6 +451,7 @@ export class WorkspaceWSClient {
     this.getAuthToken = options.getAuthToken;
     this.getWorkspaceId = options.getWorkspaceId ?? getActiveWorkspaceId;
     this.pingIntervalMs = options.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
+    this.pongTimeoutMs = options.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
     this.initialReconnectDelayMs =
       options.initialReconnectDelayMs ?? DEFAULT_INITIAL_RECONNECT_MS;
     this.maxReconnectDelayMs =
@@ -427,12 +495,21 @@ export class WorkspaceWSClient {
     );
     this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
 
-    const ws = new this.WebSocketCtor(url);
+    let ws: WebSocket;
+    try {
+      ws = new this.WebSocketCtor(url);
+    } catch {
+      // Synchronous constructor throw: schedule a reconnect instead of getting
+      // stuck with no socket.
+      this.scheduleReconnect();
+      return;
+    }
     this.socket = ws;
 
     ws.onopen = () => {
       if (this.socket !== ws) return;
-      this.reconnectAttempt = 0;
+      // Reset only after a valid frame (see onmessage): a server that closes
+      // right after the handshake must not trigger a tight 1s reconnect loop.
       this.setStatus("connected");
       this.startPingTimer();
     };
@@ -450,6 +527,12 @@ export class WorkspaceWSClient {
       if (!envelope.success) {
         return;
       }
+      // Any valid frame proves the socket is alive.
+      this.reconnectAttempt = 0;
+      if ((parsed as { type?: string }).type === "pong") {
+        this.stopPongTimer();
+        return;
+      }
       const workspaceEvent = parsed as WorkspaceEvent;
       for (const listener of this.eventListeners) {
         listener(workspaceEvent);
@@ -463,6 +546,7 @@ export class WorkspaceWSClient {
     ws.onclose = () => {
       if (this.socket !== ws) return;
       this.stopPingTimer();
+      this.stopPongTimer();
       this.socket = null;
       if (this.manuallyClosed) {
         this.setStatus("closed");
@@ -482,6 +566,7 @@ export class WorkspaceWSClient {
     this.manuallyClosed = true;
     this.clearReconnectTimer();
     this.stopPingTimer();
+    this.stopPongTimer();
     this.teardownSocket();
     this.setStatus("closed");
   }
@@ -501,6 +586,7 @@ export class WorkspaceWSClient {
         this.socket.send(
           JSON.stringify({ type: "ping", ts: new Date().toISOString() }),
         );
+        this.startPongTimer();
       }
     }, this.pingIntervalMs);
   }
@@ -509,6 +595,25 @@ export class WorkspaceWSClient {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+  }
+
+  /** Close a socket that never answers our ping (half-open after sleep/NAT). */
+  private startPongTimer(): void {
+    this.stopPongTimer();
+    this.pongTimer = setTimeout(() => {
+      this.pongTimer = null;
+      if (this.manuallyClosed || !this.socket) return;
+      this.stopPingTimer();
+      this.teardownSocket();
+      this.scheduleReconnect();
+    }, this.pongTimeoutMs);
+  }
+
+  private stopPongTimer(): void {
+    if (this.pongTimer !== null) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
     }
   }
 
