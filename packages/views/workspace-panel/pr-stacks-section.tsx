@@ -48,6 +48,8 @@ export interface PRStacksSectionProps {
   sort?: PullRequestSort;
   /** Hide the built-in header (the caller renders its own). */
   hideHeader?: boolean;
+  /** Placeholder cards while loading; match the usual number of rows (default 3). */
+  skeletonCount?: number;
   className?: string;
 }
 
@@ -274,10 +276,14 @@ function StackGroupCard({
   );
 }
 
-export function PRStacksSectionSkeleton(): React.JSX.Element {
+export function PRStacksSectionSkeleton({
+  count = 3,
+}: {
+  count?: number;
+} = {}): React.JSX.Element {
   return (
     <div className="flex flex-col gap-1.5" aria-hidden="true">
-      {Array.from({ length: 3 }, (_, i) => (
+      {Array.from({ length: count }, (_, i) => (
         <div
           key={i}
           className="flex items-start gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/50 px-2.5 py-2"
@@ -310,6 +316,7 @@ export function PRStacksSection({
   emptyMessage = "No pull requests linked yet.",
   sort = "status",
   hideHeader = false,
+  skeletonCount,
   className,
 }: PRStacksSectionProps): React.JSX.Element {
   const [open, setOpen] = React.useState(defaultOpen);
@@ -335,7 +342,7 @@ export function PRStacksSection({
   const body = (
     <div className="flex flex-col gap-1.5">
       {isLoading ? (
-        <PRStacksSectionSkeleton />
+        <PRStacksSectionSkeleton count={skeletonCount} />
       ) : error && totalCount === 0 ? (
         <div className="flex flex-col gap-2 rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-2.5">
           <p className="text-micro text-muted-foreground-2">

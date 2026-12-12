@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { BackgroundTask, PullRequestInfo } from "@ton618/core";
+import type { BackgroundTask, ChatBlock, PullRequestInfo } from "@ton618/core";
 import {
+  extractCreatedPullRequestRefsFromBlocks,
   extractPullRequestRefsFromTask,
   extractPullRequestRefsFromText,
   findPRForBranch,
@@ -79,5 +80,79 @@ describe("pr-refs", () => {
     expect(findPRForBranch(prs, "feat/cli")?.number).toBe(15);
     expect(findPRForBranch(prs, "main")).toBeUndefined();
     expect(findPRForBranch(prs, "unknown")).toBeUndefined();
+  });
+
+  test("extractCreatedPullRequestRefsFromBlocks keeps PRs the thread opened, not ones it listed", () => {
+    const blocks: ChatBlock[] = [
+      {
+        id: "b1",
+        turnId: "t1",
+        seq: 1,
+        kind: "tool_call",
+        callId: "c1",
+        toolName: "Bash",
+        category: "shell",
+        status: "completed",
+        input: { command: "ton prs list" },
+        output: "1 open https://github.com/acme/app/pull/3\n2 open https://github.com/acme/app/pull/4",
+        startedAt: "2026-12-11T00:00:00Z",
+      },
+      {
+        id: "b2",
+        turnId: "t1",
+        seq: 2,
+        kind: "tool_call",
+        callId: "c2",
+        toolName: "Bash",
+        category: "shell",
+        status: "completed",
+        input: { command: 'gh pr create --draft --title "fix: thing"' },
+        output: "https://github.com/acme/app/pull/7\n",
+        startedAt: "2026-12-11T00:00:00Z",
+      },
+      {
+        id: "b3",
+        turnId: "t1",
+        seq: 3,
+        kind: "text",
+        content: "See also https://github.com/acme/app/pull/5",
+      },
+      {
+        id: "b4",
+        turnId: "t1",
+        seq: 4,
+        kind: "task",
+        task: {
+          taskId: "s1",
+          kind: "subagent",
+          title: "Open the PR",
+          status: "completed",
+          startedAt: "2026-12-11T00:00:00Z",
+          steps: [
+            {
+              id: "st1",
+              kind: "tool_call",
+              toolName: "Bash",
+              content: "ton prs create --title x",
+              output: "Created PR: https://github.com/acme/app/pull/8",
+            },
+            {
+              id: "st2",
+              kind: "tool_call",
+              toolName: "Bash",
+              content: "gh pr list",
+              output: "https://github.com/acme/app/pull/9",
+            },
+            {
+              id: "st3",
+              kind: "tool_call",
+              toolName: "Bash",
+              output: "Created PR (draft): https://github.com/acme/app/pull/10",
+            },
+          ],
+        },
+      },
+    ];
+    expect(extractCreatedPullRequestRefsFromBlocks(blocks).map((r) => r.number)).toEqual([7, 8, 10]);
   });
 });
