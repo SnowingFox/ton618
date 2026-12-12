@@ -999,13 +999,16 @@ type Project struct {
 	ID string `json:"id"`
 	// SortOrder is the user-defined sidebar position (lower first). Projects never reorder
 	// on thread activity; 0 means "unsorted" and falls back to creation order.
-	SortOrder       int       `json:"sortOrder,omitempty"`
-	WorkspaceID     string    `json:"workspaceId,omitempty"`
-	Name            string    `json:"name"`
-	Slug            string    `json:"slug,omitempty"`
-	Description     string    `json:"description,omitempty"`
-	TargetID        string    `json:"targetId"`
-	Cwd             string    `json:"cwd"`
+	SortOrder   int    `json:"sortOrder,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug,omitempty"`
+	Description string `json:"description,omitempty"`
+	TargetID    string `json:"targetId"`
+	Cwd         string `json:"cwd"`
+	// RepoURL is the repository the project was created from or discovered at (projects.repo_url).
+	// Targets other than the project's own check it out at ProjectCheckoutPath.
+	RepoURL         string    `json:"repoUrl,omitempty"`
 	DefaultBranch   string    `json:"defaultBranch,omitempty"`
 	DefaultHarness  HarnessID `json:"defaultHarness,omitempty"`
 	DefaultModelKey string    `json:"defaultModelKey,omitempty"`
