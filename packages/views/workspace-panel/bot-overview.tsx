@@ -4,6 +4,7 @@ import {
   useBotPRs,
   useCaptainCrew,
   useIssues,
+  usePrefetchThread,
   useTargets,
   type Issue,
   type PullRequestInfo,
@@ -108,11 +109,13 @@ function CrewThreadRow({
   isCloud,
   prs,
   onNavigate,
+  onPrefetch,
 }: {
   member: Thread;
   isCloud: boolean;
   prs: readonly PullRequestInfo[];
   onNavigate?: (threadId: string) => void;
+  onPrefetch?: (threadId: string) => void;
 }) {
   const running = member.status === "running";
   const EnvIcon = isCloud ? Cloud : Laptop;
@@ -123,6 +126,8 @@ function CrewThreadRow({
   return (
     <AppLink
       to={`/threads/${member.id}`}
+      onMouseEnter={() => onPrefetch?.(member.id)}
+      onFocus={() => onPrefetch?.(member.id)}
       onClick={(e) => {
         if (onNavigate) {
           e.preventDefault();
@@ -222,9 +227,11 @@ function NeedsYouSectionSkeleton() {
 function NeedsYouThreadRow({
   member,
   onNavigate,
+  onPrefetch,
 }: {
   member: Thread;
   onNavigate?: (threadId: string) => void;
+  onPrefetch?: (threadId: string) => void;
 }) {
   const label =
     member.status === "awaiting_approval"
@@ -235,6 +242,8 @@ function NeedsYouThreadRow({
   return (
     <AppLink
       to={`/threads/${member.id}`}
+      onMouseEnter={() => onPrefetch?.(member.id)}
+      onFocus={() => onPrefetch?.(member.id)}
       onClick={(e) => {
         if (onNavigate) {
           e.preventDefault();
@@ -360,6 +369,7 @@ export function BotOverview({
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
   const prsQuery = useBotPRs(botId);
   const targetsQuery = useTargets();
+  const prefetchThread = usePrefetchThread();
 
   const bot = useBotIdentity(botId, thread, true);
   const crewList = React.useMemo(() => crewQuery.data ?? [], [crewQuery.data]);
@@ -462,7 +472,12 @@ export function BotOverview({
                 <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
               ))}
               {sections.needsYouThreads.map((member) => (
-                <NeedsYouThreadRow key={member.id} member={member} onNavigate={onNavigateThread} />
+                <NeedsYouThreadRow
+                  key={member.id}
+                  member={member}
+                  onNavigate={onNavigateThread}
+                  onPrefetch={prefetchThread}
+                />
               ))}
             </div>
           </CollapsibleGroup>
@@ -542,6 +557,7 @@ export function BotOverview({
                     isCloud={cloudTargetIds.has(member.targetId)}
                     prs={prsByThread.get(member.id) ?? []}
                     onNavigate={onNavigateThread}
+                    onPrefetch={prefetchThread}
                   />
                 ))}
 
@@ -569,6 +585,7 @@ export function BotOverview({
                               isCloud={cloudTargetIds.has(member.targetId)}
                               prs={prsByThread.get(member.id) ?? []}
                               onNavigate={onNavigateThread}
+                              onPrefetch={prefetchThread}
                             />
                           ))}
                           {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
@@ -595,6 +612,7 @@ export function BotOverview({
                           isCloud={cloudTargetIds.has(member.targetId)}
                           prs={prsByThread.get(member.id) ?? []}
                           onNavigate={onNavigateThread}
+                          onPrefetch={prefetchThread}
                         />
                       ))}
                       {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
