@@ -2,6 +2,7 @@ import * as p from '@clack/prompts';
 import { isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
 import { canPrompt, isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
+import { optString } from '../../cli/args';
 import { SilentError } from '../../errors';
 import {
   resolveCaptainRef,
@@ -18,7 +19,7 @@ export const runThreadsSendCommand = async (
   runtime: TonCommandRuntime
 ): Promise<number> => {
   const message =
-    options.message?.trim() || messageParts.join(' ').trim();
+    optString(options.message) || messageParts.join(' ').trim();
   if (!rawId || !message) {
     throw new SilentError(
       'Usage: ton threads send <threadId> <message> [options]'
@@ -31,8 +32,8 @@ export const runThreadsSendCommand = async (
   const turn = await client.sendTurn(threadId, {
     message,
     harness: options.harness,
-    modelKey: options.model?.trim() || undefined,
-    routeId: options.route?.trim() || undefined,
+    modelKey: optString(options.model),
+    routeId: optString(options.route),
     effort: options.effort,
     fastMode: options.fast,
     planMode: options.planMode,
@@ -62,7 +63,7 @@ export const runThreadsSteerCommand = async (
   options: ThreadsControlOptions,
   runtime: TonCommandRuntime
 ): Promise<number> => {
-  const text = options.message?.trim() || textParts.join(' ').trim();
+  const text = optString(options.message) || textParts.join(' ').trim();
   if (!rawId || !text) {
     throw new SilentError('Usage: ton threads steer <threadId> <text>');
   }

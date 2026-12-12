@@ -2,6 +2,7 @@ import type { Thread, ThreadGitInfo } from '@ton618/core/protocol';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
+import { optString } from '../../cli/args';
 import { SilentError } from '../../errors';
 import {
   resolveCurrentThreadId,
@@ -58,7 +59,7 @@ export const runThreadsWhoamiCommand = async (
   options: ThreadsGitOptions,
   runtime: TonCommandRuntime
 ): Promise<number> => {
-  const ref = rawId?.trim() || options.thread?.trim();
+  const ref = optString(rawId) || optString(options.thread);
   const client = runtime.createClient(options);
   let threadId: string;
   if (ref) {
@@ -100,7 +101,7 @@ export const runThreadsGitCommand = async (
   options: ThreadsGitOptions,
   runtime: TonCommandRuntime
 ): Promise<number> => {
-  const ref = rawId?.trim() || options.thread?.trim();
+  const ref = optString(rawId) || optString(options.thread);
   const client = runtime.createClient(options);
   let threadId: string | undefined;
   if (ref) {

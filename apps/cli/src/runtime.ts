@@ -9,6 +9,7 @@ import {
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Ton618ApiClient } from '@ton618/core/api';
+import { optString } from './cli/args';
 import { defaultConfirm } from './cli/confirm';
 import { SilentError } from './errors';
 
@@ -271,7 +272,7 @@ export const createTonCommandRuntime = (
   const resolveCaptainId =
     overrides.resolveCaptainId ??
     ((options?: GlobalCliOptions): string | undefined => {
-      const flag = options?.captain?.trim();
+      const flag = optString(options?.captain);
       const raw =
         (flag && flag.toLowerCase() !== 'me' ? flag : undefined) ||
         env.TON618_CAPTAIN_ID?.trim() ||
@@ -388,11 +389,11 @@ const UUID_RE =
  */
 export const resolveThreadId = async (
   client: Ton618ApiClient,
-  input: string,
+  input: unknown,
   runtime: TonCommandRuntime,
   options?: GlobalCliOptions
 ): Promise<string> => {
-  const trimmed = input.trim();
+  const trimmed = optString(input) ?? '';
   if (!trimmed) {
     throw new SilentError('Thread ID is required.');
   }
@@ -451,11 +452,11 @@ export const resolveThreadId = async (
  */
 export const resolveCaptainRef = async (
   client: Ton618ApiClient,
-  input: string | undefined,
+  input: unknown,
   runtime: TonCommandRuntime,
   options?: GlobalCliOptions
 ): Promise<string> => {
-  const raw = input?.trim();
+  const raw = optString(input) ?? '';
   if (!raw || raw === 'me') {
     const capId = runtime.resolveCaptainId(options);
     if (!capId) {
@@ -496,9 +497,9 @@ export const resolveCaptainRef = async (
  */
 export const resolveTargetId = async (
   client: Ton618ApiClient,
-  input: string
+  input: unknown
 ): Promise<string> => {
-  const trimmed = input.trim();
+  const trimmed = optString(input) ?? '';
   if (!trimmed) {
     throw new SilentError('Target ID or name is required.');
   }
@@ -527,9 +528,9 @@ export const resolveTargetId = async (
  */
 export const resolveProjectId = async (
   client: Ton618ApiClient,
-  input: string
+  input: unknown
 ): Promise<string> => {
-  const trimmed = input.trim();
+  const trimmed = optString(input) ?? '';
   if (!trimmed) {
     throw new SilentError('Project ID or name is required.');
   }

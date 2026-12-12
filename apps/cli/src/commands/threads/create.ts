@@ -58,21 +58,21 @@ export const runThreadsCreateCommand = async (
     ? await resolveIssueUuid(client, issueRaw)
     : undefined;
 
-  const initialMessage = options.message?.trim() || positionalMessage?.trim();
+  const initialMessage = optString(options.message) || optString(positionalMessage);
 
   const payload: CreateThreadInput = {
-    title: options.title?.trim() || undefined,
+    title: optString(options.title),
     projectId,
     targetId,
     machineId,
-    cwd: options.cwd?.trim() || undefined,
+    cwd: optString(options.cwd),
     branch: optString(options.branch),
     baseBranch: optString(options.base),
     createWorktree: options.worktree ? true : undefined,
     issueId,
     harness: options.harness,
-    modelKey: options.model?.trim() || undefined,
-    routeId: options.route?.trim() || undefined,
+    modelKey: optString(options.model),
+    routeId: optString(options.route),
     effort: options.effort,
     fastMode: options.fast ? true : undefined,
     planMode: options.planMode ? true : undefined,

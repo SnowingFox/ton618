@@ -4,6 +4,7 @@ import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { canPrompt, isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
+import { optString } from '../cli/args';
 import { SilentError } from '../errors';
 import {
   resolveProjectId,
@@ -79,8 +80,8 @@ export const runProjectsCommand = async (
 
     case 'create':
     case 'new': {
-      const name = options.name?.trim() || rest[0]?.trim();
-      const cwd = options.cwd?.trim();
+      const name = optString(options.name) || optString(rest[0]);
+      const cwd = optString(options.cwd);
       if (!name && !options.repoUrl) {
         throw new SilentError(
           'Usage: ton projects create --name <name> --cwd <path> [--target <id>]'
