@@ -51,6 +51,16 @@ export {
   DropdownMenuSubContent,
 } from "./dropdown-menu"
 export {
+  EmptyState,
+  PixelIllustration,
+  EMPTY_STATE_ILLUSTRATIONS,
+  pixelIllustrationRows,
+  pixelIllustrationRuns,
+  type EmptyStateIllustration,
+  type EmptyStateProps,
+  type PixelIllustrationProps,
+} from "./empty-state"
+export {
   ErrorBoundary,
   type ErrorBoundaryProps,
 } from "./error-boundary"
