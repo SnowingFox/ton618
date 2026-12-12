@@ -142,6 +142,22 @@ func BuiltinCodexModels(routeKind protocol.ModelRouteKind, routeLabel string) []
 
 	return []protocol.ModelCatalogEntry{
 		{
+			ID:              "codex:gpt-6.3-astra",
+			Key:             "gpt-6.3-astra",
+			Name:            "GPT-6.3 Astra",
+			Provider:        "openai",
+			RouteID:         "subscription:codex",
+			RouteKind:       routeKind,
+			RouteLabel:      routeLabel,
+			Harnesses:       harnesses,
+			ContextWindow:   1000000,
+			MaxOutputTokens: &max128k,
+			Efforts:         allLevels,
+			SupportsFast:    true,
+			Featured:        true,
+			ProviderModelID: "gpt-6.3-astra",
+		},
+		{
 			ID:              "codex:gpt-6.2-astra",
 			Key:             "gpt-6.2-astra",
 			Name:            "GPT-6.2 Astra",
