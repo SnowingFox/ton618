@@ -217,6 +217,22 @@ export interface MachineStatusEvent {
   message?: string;
 }
 
+/**
+ * The harness is backing off after a retryable API error (429, 5xx, overloaded). Reducers mirror
+ * it onto `TurnRecord.retrying` until the main agent produces output or the turn ends.
+ */
+export interface TurnRetryingEvent {
+  type: "turn_retrying";
+  turnId: string;
+  attempt?: number;
+  maxRetries?: number;
+  errorStatus?: number;
+  retryAfterMs?: number;
+  retryAt?: string;
+  code?: string;
+  message?: string;
+}
+
 export interface TurnCompletedEvent {
   type: "turn_completed";
   turnId: string;
@@ -341,6 +357,7 @@ export type StreamEvent =
   | TurnUsageEvent
   | TurnWaitingEvent
   | MachineStatusEvent
+  | TurnRetryingEvent
   | TurnCompletedEvent
   | TurnFailedEvent
   | TurnCancelledEvent

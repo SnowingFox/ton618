@@ -61,7 +61,11 @@ import {
   formatGenericErrorTitle,
   isLlmGatewayError,
 } from "./llm-error-notice";
-import { MachineFailureNotice, MachineStatusLine } from "./machine-turn-status";
+import {
+  MachineFailureNotice,
+  MachineStatusLine,
+  TurnRetryLine,
+} from "./machine-turn-status";
 import { SubagentGroup } from "./subagent-group";
 import {
   deriveLiveActivity,
@@ -771,6 +775,11 @@ export const TurnView = React.memo(function TurnView({
       ? turn.machineStatus
       : undefined;
   const machineWaking = Boolean(machineStatus && machineStatus.stage !== "failed");
+  // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".
+  const retrying =
+    turn.retrying && (isActiveTurn || turn.status === "running")
+      ? turn.retrying
+      : undefined;
 
   const isSettled =
     !isActiveTurn &&
@@ -984,6 +993,7 @@ export const TurnView = React.memo(function TurnView({
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       <div className="flex flex-col gap-2.5 px-[var(--conversation-text-inset)]">
         {machineStatus && <MachineStatusLine status={machineStatus} />}
+        {!machineWaking && retrying && <TurnRetryLine retrying={retrying} />}
         {segments.map((seg, segIdx) => {
           const isLastSegment = segIdx === segments.length - 1;
           const segIsActive = isActiveTurn && isLastSegment && !tailWaiting;
