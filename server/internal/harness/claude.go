@@ -325,6 +325,16 @@ type claudeActiveTurn struct {
 	steerAlias           map[string]string
 	lastPendingSteerID   string
 	outcomeUsage          *protocol.TurnUsage
+	// usageRestored is decided at the first result carrying modelUsage: whether the CLI resumed
+	// its running session totals (report cum − req.UsageBaseline) or started from zero.
+	usageRestored *bool
+	// flatUsageAccum / flatThinkingAccum sum the per-result flat usage over this turn.
+	flatUsageAccum    protocol.UsageCounters
+	flatThinkingAccum int64
+	// lastReqContext is the prompt size (input + cache read + cache write) of the latest
+	// main-agent API request, for the context-window percentage.
+	lastReqContext int64
+	sawReqUsage    bool
 	stopReason            string
 	errCode               string
 	errMessage            string

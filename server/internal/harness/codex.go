@@ -444,6 +444,8 @@ type codexAppServerTurn struct {
 	toolInputs         map[string]map[string]any
 	activeTasks        map[string]*protocol.BackgroundTask
 	usage              *protocol.TurnUsage
+	usageRestored      *bool
+	lastUsageAccum     protocol.UsageCounters
 	stopReason         string
 	errCode            string
 	errMessage         string
@@ -1342,33 +1344,49 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	src := p.TokenUsage.Total
-	if src == nil {
-		src = p.TokenUsage.Last
+	type rawUsage = struct {
+		InputTokens           int64 `json:"inputTokens"`
+		CachedInputTokens     int64 `json:"cachedInputTokens"`
+		OutputTokens          int64 `json:"outputTokens"`
+		ReasoningOutputTokens int64 `json:"reasoningOutputTokens"`
+		TotalTokens           int64 `json:"totalTokens"`
 	}
-	if src == nil {
+	counters := func(r *rawUsage) *protocol.UsageCounters {
+		if r == nil {
+			return nil
+		}
+		c := codexUsageCounters(r.InputTokens, r.CachedInputTokens, r.OutputTokens, r.ReasoningOutputTokens)
+		return &c
+	}
+	total := counters((*rawUsage)(p.TokenUsage.Total))
+	last := counters((*rawUsage)(p.TokenUsage.Last))
+	if total == nil && last == nil {
 		return
 	}
 
-	u := &protocol.TurnUsage{
-		InputTokens:     src.InputTokens,
-		OutputTokens:    src.OutputTokens,
-		CacheReadTokens: src.CachedInputTokens,
-		ReasoningTokens: src.ReasoningOutputTokens,
-		TotalTokens:     src.TotalTokens,
+	t.mu.Lock()
+	sessionID := t.sessionID
+	var turnCounters protocol.UsageCounters
+	var snap *protocol.UsageSnapshot
+	if total != nil {
+		turnCounters = codexTurnCounters(t.req.UsageBaseline, sessionID, *total, last, &t.usageRestored)
+		snap = codexUsageSnapshot(sessionID, *total)
+	} else {
+		// Only per-request usage: sum it over the turn.
+		t.lastUsageAccum = addCounters(t.lastUsageAccum, *last)
+		turnCounters = t.lastUsageAccum
 	}
-	if u.TotalTokens == 0 {
-		u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.ReasoningTokens
-	}
+	t.mu.Unlock()
+
+	u := openAITurnUsage(turnCounters)
 	if p.TokenUsage.ModelContextWindow > 0 {
 		cw := p.TokenUsage.ModelContextWindow
 		u.ContextWindow = &cw
-		ctxUsed := u.InputTokens + u.CacheReadTokens
-		if p.TokenUsage.Last != nil {
-			ctxUsed = p.TokenUsage.Last.InputTokens + p.TokenUsage.Last.CachedInputTokens
+		if last != nil {
+			// The latest request's prompt (input already includes cached input).
+			pct := clampPercent(float64(last.Input) / float64(cw) * 100.0)
+			u.ContextUsedPercent = &pct
 		}
-		pct := clampPercent(float64(ctxUsed) / float64(cw) * 100.0)
-		u.ContextUsedPercent = &pct
 	}
 
 	t.mu.Lock()
@@ -1386,6 +1404,7 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 		TotalTokens:        &u.TotalTokens,
 		ContextUsedPercent: u.ContextUsedPercent,
 		ContextWindow:      u.ContextWindow,
+		UsageSnapshot:      snap,
 	})
 }
 
@@ -1653,9 +1672,10 @@ func (t *codexExecTurn) parseLine(line string) {
 			} `json:"changes"`
 		} `json:"item"`
 		Usage *struct {
-			InputTokens       int64 `json:"input_tokens"`
-			CachedInputTokens int64 `json:"cached_input_tokens"`
-			OutputTokens      int64 `json:"output_tokens"`
+			InputTokens           int64 `json:"input_tokens"`
+			CachedInputTokens     int64 `json:"cached_input_tokens"`
+			OutputTokens          int64 `json:"output_tokens"`
+			ReasoningOutputTokens int64 `json:"reasoning_output_tokens"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal([]byte(line), &ev) != nil {
@@ -1769,12 +1789,9 @@ func (t *codexExecTurn) parseLine(line string) {
 
 	case "turn.completed":
 		if ev.Usage != nil {
-			u := &protocol.TurnUsage{
-				InputTokens:     ev.Usage.InputTokens,
-				OutputTokens:    ev.Usage.OutputTokens,
-				CacheReadTokens: ev.Usage.CachedInputTokens,
-				TotalTokens:     ev.Usage.InputTokens + ev.Usage.OutputTokens + ev.Usage.CachedInputTokens,
-			}
+			// Kept as this turn's usage: without per-request usage there is no way to tell a
+			// carried-over running total from a fresh count, so no baseline is applied here.
+			u := openAITurnUsage(codexUsageCounters(ev.Usage.InputTokens, ev.Usage.CachedInputTokens, ev.Usage.OutputTokens, ev.Usage.ReasoningOutputTokens))
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
 				Type:            "turn_usage",
@@ -1783,6 +1800,7 @@ func (t *codexExecTurn) parseLine(line string) {
 				InputTokens:     &u.InputTokens,
 				OutputTokens:    &u.OutputTokens,
 				CacheReadTokens: &u.CacheReadTokens,
+				ReasoningTokens: &u.ReasoningTokens,
 				TotalTokens:     &u.TotalTokens,
 			})
 		}
