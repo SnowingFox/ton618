@@ -6,6 +6,14 @@ import type {
 } from "@ton618/core";
 import { parseUnifiedDiff } from "@ton618/ui";
 
+export interface ModelUsageBreakdown {
+  modelKey: string;
+  routeId?: string;
+  totalTokens: number;
+  costUsd: number;
+  turnCount: number;
+}
+
 export interface ThreadUsageTotals {
   totalTokens: number;
   inputTokens: number;
@@ -15,9 +23,12 @@ export interface ThreadUsageTotals {
   reasoningTokens: number;
   totalCostUsd: number;
   turnCount: number;
+  cacheHitPercent?: number;
+  byModel: ModelUsageBreakdown[];
 }
 
-function usageTotalTokens(usage: TurnUsage): number {
+export function usageTotalTokens(usage: TurnUsage | undefined): number {
+  if (!usage) return 0;
   if (typeof usage.totalTokens === "number" && usage.totalTokens > 0) {
     return usage.totalTokens;
   }
@@ -38,6 +49,8 @@ export function computeThreadUsageTotals(
   turns: readonly TurnRecord[],
   fallbackLastUsage?: TurnUsage,
   fallbackTotalCostUsd?: number,
+  fallbackModelKey?: string,
+  fallbackRouteId?: string,
 ): ThreadUsageTotals {
   let inputTokens = 0;
   let outputTokens = 0;
@@ -48,17 +61,43 @@ export function computeThreadUsageTotals(
   let summedCost = 0;
   let turnsWithUsage = 0;
 
+  const modelMap = new Map<string, ModelUsageBreakdown>();
+
   for (const turn of turns) {
     const u = turn.usage;
     if (!u) continue;
     turnsWithUsage += 1;
+    const turnTokens = usageTotalTokens(u);
+    const turnCost = u.costUsd ?? 0;
+
     inputTokens += u.inputTokens ?? 0;
     outputTokens += u.outputTokens ?? 0;
     cacheReadTokens += u.cacheReadTokens ?? 0;
     cacheWriteTokens += u.cacheWriteTokens ?? 0;
     reasoningTokens += u.reasoningTokens ?? 0;
-    totalTokens += usageTotalTokens(u);
-    summedCost += u.costUsd ?? 0;
+    totalTokens += turnTokens;
+    summedCost += turnCost;
+
+    const modelKey = turn.modelKey?.trim() || fallbackModelKey?.trim();
+    if (modelKey) {
+      const existing = modelMap.get(modelKey);
+      if (existing) {
+        existing.totalTokens += turnTokens;
+        existing.costUsd += turnCost;
+        existing.turnCount += 1;
+        if (!existing.routeId && turn.routeId) {
+          existing.routeId = turn.routeId;
+        }
+      } else {
+        modelMap.set(modelKey, {
+          modelKey,
+          ...(turn.routeId ? { routeId: turn.routeId } : {}),
+          totalTokens: turnTokens,
+          costUsd: turnCost,
+          turnCount: 1,
+        });
+      }
+    }
   }
 
   if (turnsWithUsage === 0 && fallbackLastUsage) {
@@ -73,6 +112,47 @@ export function computeThreadUsageTotals(
 
   const totalCostUsd = Math.max(summedCost, fallbackTotalCostUsd ?? 0);
 
+  let byModel: ModelUsageBreakdown[];
+  if (modelMap.size > 0) {
+    byModel = Array.from(modelMap.values()).sort(
+      (a, b) =>
+        b.totalTokens - a.totalTokens ||
+        b.costUsd - a.costUsd ||
+        a.modelKey.localeCompare(b.modelKey),
+    );
+  } else if (
+    turnsWithUsage === 0 &&
+    fallbackLastUsage &&
+    (totalTokens > 0 || totalCostUsd > 0)
+  ) {
+    const lastTurnWithModel = [...turns]
+      .reverse()
+      .find((t) => Boolean(t.modelKey?.trim()));
+    const modelKey =
+      fallbackModelKey?.trim() || lastTurnWithModel?.modelKey?.trim();
+    const routeId =
+      fallbackRouteId?.trim() || lastTurnWithModel?.routeId?.trim() || undefined;
+    byModel = modelKey
+      ? [
+          {
+            modelKey,
+            ...(routeId ? { routeId } : {}),
+            totalTokens,
+            costUsd: totalCostUsd,
+            turnCount: turns.length > 0 ? turns.length : 1,
+          },
+        ]
+      : [];
+  } else {
+    byModel = [];
+  }
+
+  const promptTokens = cacheReadTokens + inputTokens + cacheWriteTokens;
+  const cacheHitPercent =
+    promptTokens > 0
+      ? Math.round((cacheReadTokens / promptTokens) * 100)
+      : undefined;
+
   return {
     totalTokens,
     inputTokens,
@@ -82,7 +162,97 @@ export function computeThreadUsageTotals(
     reasoningTokens,
     totalCostUsd,
     turnCount: turns.length,
+    ...(cacheHitPercent !== undefined ? { cacheHitPercent } : {}),
+    byModel,
   };
+}
+
+const MODEL_TOKEN_OVERRIDES: Record<string, string> = {
+  gpt: "GPT",
+  glm: "GLM",
+  claude: "Claude",
+  opus: "Opus",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+  gemini: "Gemini",
+  deepseek: "DeepSeek",
+  qwen: "Qwen",
+  kimi: "Kimi",
+  grok: "Grok",
+  minimax: "MiniMax",
+  mistral: "Mistral",
+  codex: "Codex",
+  pro: "Pro",
+  flash: "Flash",
+  mini: "Mini",
+  nano: "Nano",
+  max: "Max",
+  turbo: "Turbo",
+  thinking: "Thinking",
+  preview: "Preview",
+  coder: "Coder",
+  composer: "Composer",
+};
+
+/**
+ * Format a raw model key (`claude-2/claude-opus-4-6`, `cursor/gpt-5.2-codex`)
+ * into a clean display label (`Claude Opus 4.6`, `GPT-5.2 Codex`).
+ */
+export function formatModelDisplayName(modelKey: string): string {
+  const trimmed = modelKey.trim();
+  if (!trimmed) return "Unknown";
+
+  const rawBase = trimmed.includes("/")
+    ? trimmed.slice(trimmed.lastIndexOf("/") + 1)
+    : trimmed;
+
+  const withoutDate = rawBase.replace(/[-@]\d{8}$/, "");
+  if (!withoutDate) return rawBase;
+
+  const tagMatch = /^(.+?)(\[[^\]]+\])$/.exec(withoutDate);
+  const core = tagMatch ? tagMatch[1]! : withoutDate;
+  const tag = tagMatch ? tagMatch[2]! : "";
+
+  const normalized = core.replace(/(^|-)(\d+)-(\d+)(?=-|$)/g, "$1$2.$3");
+  const parts = normalized.split("-").filter(Boolean);
+  if (parts.length === 0) return withoutDate;
+
+  const formatted: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    const lower = part.toLowerCase();
+
+    if (lower === "gpt" && i + 1 < parts.length) {
+      formatted.push(`GPT-${parts[i + 1]}`);
+      i += 1;
+      continue;
+    }
+
+    if (/^o\d+$/.test(lower)) {
+      formatted.push(lower);
+      continue;
+    }
+
+    if (/^[rvk]\d+(?:\.\d+)?$/.test(lower)) {
+      formatted.push(lower.toUpperCase());
+      continue;
+    }
+
+    const override = MODEL_TOKEN_OVERRIDES[lower];
+    if (override) {
+      formatted.push(override);
+      continue;
+    }
+
+    if (/^\d/.test(part)) {
+      formatted.push(part);
+    } else {
+      formatted.push(part.charAt(0).toUpperCase() + part.slice(1));
+    }
+  }
+
+  const label = formatted.join(" ");
+  return tag ? `${label} ${tag}` : label;
 }
 
 /**
