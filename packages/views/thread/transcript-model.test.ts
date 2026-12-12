@@ -13,6 +13,7 @@ import {
   deriveLiveActivity,
   estimateTokensFromBlocks,
   extractNativeTaskIds,
+  nativeTaskIdsOf,
   getShellOutputTail,
   getTaskExitCode,
   getTaskResultText,
@@ -480,6 +481,52 @@ describe("Claude Code native task records", () => {
     expect(extractNativeTaskIds("Command running in background with ID: b1duag6iw. Output")).toEqual(["b1duag6iw"]);
     expect(extractNativeTaskIds("Monitor started (task b4mdt2bgq, expires in 3m")).toEqual(["b4mdt2bgq"]);
     expect(extractNativeTaskIds("total 24")).toEqual([]);
+  });
+
+  test("memoizes native ids per holder and rescans only a changed output", () => {
+    const holder = { output: "Async agent launched successfully.\nagentId: a774c3536c7458e19" };
+    const first = nativeTaskIdsOf(holder);
+    expect(first).toEqual(["a774c3536c7458e19"]);
+    // Same object, same output: the cached array comes back
+    expect(nativeTaskIdsOf(holder)).toBe(first);
+    // An equal copy is a different holder and gets its own (equal) result
+    expect(nativeTaskIdsOf({ ...holder })).toEqual(first);
+    // A changed output on the same object is never served stale
+    holder.output = "Command running in background with ID: b1duag6iw.";
+    expect(nativeTaskIdsOf(holder)).toEqual(["b1duag6iw"]);
+    expect(nativeTaskIdsOf({ output: [{ type: "text", text: "Monitor started (task b4mdt2bgq," }] })).toEqual([
+      "b4mdt2bgq",
+    ]);
+    expect(nativeTaskIdsOf({})).toEqual([]);
+  });
+
+  test("memoized task resolution matches a fresh scan after block updates", () => {
+    const blocks = realRunBlocks();
+    const toState = (list: ChatBlock[]) => {
+      const state = createEmptyThreadStreamState("th");
+      for (const block of list) {
+        state.blocksById[block.id] = block;
+        state.blockOrder.push(block.id);
+      }
+      return state;
+    };
+    const fresh = () => structuredClone(blocks);
+    // Warm the caches with the original objects, then compare against never-seen clones
+    const warm = collectThreadTasks(toState(blocks));
+    expect(collectThreadTasks(toState(blocks))).toEqual(warm);
+    expect(collectThreadTasks(toState(fresh()))).toEqual(warm);
+    expect(resolveTaskBlocks(blocks)).toEqual(resolveTaskBlocks(fresh()));
+
+    // Replace one block immutably (as the store does) with a new launch result
+    const updated = blocks.map((block) =>
+      block.kind === "task" && block.task.taskId === "call_sh"
+        ? { ...block, task: { ...block.task, output: "Command running in background with ID: b2om12erm." } }
+        : block,
+    );
+    const afterUpdate = resolveTaskBlocks(updated);
+    expect(afterUpdate).toEqual(resolveTaskBlocks(structuredClone(updated)));
+    expect(afterUpdate.shadowOf.get("task-b1duag6iw")).not.toBe("task-call_sh");
+    expect(collectThreadTasks(toState(updated))).toEqual(collectThreadTasks(toState(structuredClone(updated))));
   });
 
   test("drops native duplicates and jobs started inside subagents", () => {

@@ -9,6 +9,7 @@ import {
   inferToolCategory,
   type BackgroundTask,
   type BackgroundTaskStatus,
+  type BackgroundTaskStep,
   type ChatBlock,
   type DiffBlock,
   type ErrorBlock,
@@ -374,6 +375,23 @@ export function extractNativeTaskIds(text: string | undefined): string[] {
   return ids;
 }
 
+/**
+ * Native ids per output holder (a task, a tool call block, or a subagent step). Store
+ * updates replace these objects, so an unchanged block is scanned once instead of on
+ * every stream event; the output reference is checked too, so a stale entry is never used.
+ */
+const nativeIdsByHolder = new WeakMap<object, { output: unknown; ids: readonly string[] }>();
+
+/** `extractNativeTaskIds` of `holder.output`, memoized per holder object. */
+export function nativeTaskIdsOf(holder: { output?: unknown }): readonly string[] {
+  const output = holder.output;
+  const cached = nativeIdsByHolder.get(holder);
+  if (cached && cached.output === output) return cached.ids;
+  const ids = output === undefined || output === null ? [] : extractNativeTaskIds(stringifyToolOutput(output));
+  nativeIdsByHolder.set(holder, { output, ids });
+  return ids;
+}
+
 function normalizeTitle(title: string | undefined): string {
   return (title ?? "").replace(/[.…]+$/u, "").replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -391,6 +409,40 @@ function titlesMatch(a: string | undefined, b: string | undefined): boolean {
 
 function taskOutputText(task: BackgroundTask): string {
   return stringifyToolOutput((task as unknown as { output?: unknown }).output);
+}
+
+interface StepLink {
+  input: unknown;
+  output: unknown;
+  stepCallId: string;
+  stepLaunchesSubagent: boolean;
+  backgrounded: boolean;
+  nativeIds: readonly string[];
+}
+
+/** Per-step fields `resolveTaskBlocks` matches on, memoized per step object. */
+const stepLinkByStep = new WeakMap<object, StepLink>();
+
+function stepLinkOf(step: BackgroundTaskStep): StepLink {
+  const raw = step as unknown as { callId?: unknown; input?: unknown; output?: unknown };
+  const cached = stepLinkByStep.get(step);
+  if (cached && cached.input === raw.input && cached.output === raw.output) return cached;
+  const stepInput =
+    raw.input && typeof raw.input === "object"
+      ? normalizeToolInput(raw.input as Record<string, unknown>)
+      : {};
+  const link: StepLink = {
+    input: raw.input,
+    output: raw.output,
+    stepCallId: str(raw.callId) ?? step.id,
+    stepLaunchesSubagent:
+      step.category === "subagent" ||
+      SUBAGENT_TOOL_NAMES.has((step.toolName ?? "").trim().toLowerCase()),
+    backgrounded: stepInput.run_in_background === true,
+    nativeIds: nativeTaskIdsOf(step as { output?: unknown }),
+  };
+  stepLinkByStep.set(step, link);
+  return link;
 }
 
 export interface TaskBlockResolution {
@@ -432,7 +484,7 @@ export function resolveTaskBlocks(
     const callId = getTaskCallId(block.task);
     if (!callId) continue;
     coveredCallIds.add(callId);
-    for (const nativeId of extractNativeTaskIds(taskOutputText(block.task))) {
+    for (const nativeId of nativeTaskIdsOf(block.task as { output?: unknown })) {
       const native = byTaskId.get(nativeId);
       // A native twin shares the launching turn; a block with the same native
       // agent id in a later turn is a resumed run, not a duplicate shadow.
@@ -449,7 +501,7 @@ export function resolveTaskBlocks(
   }
   // A bare tool call (no task block of its own) that launched a native task.
   for (const call of toolCalls) {
-    for (const nativeId of extractNativeTaskIds(stringifyToolOutput(call.output))) {
+    for (const nativeId of nativeTaskIdsOf(call)) {
       if (byTaskId.has(nativeId)) coveredCallIds.add(call.callId);
     }
   }
@@ -463,17 +515,7 @@ export function resolveTaskBlocks(
     if (getTaskFamily(block.task) !== "subagent") continue;
     for (const step of block.task.steps ?? []) {
       if (!step || step.kind !== "tool_call") continue;
-      const raw = step as unknown as { callId?: unknown; input?: unknown };
-      const stepCallId = str(raw.callId) ?? step.id;
-      const stepInput =
-        raw.input && typeof raw.input === "object"
-          ? normalizeToolInput(raw.input as Record<string, unknown>)
-          : {};
-      const stepLaunchesSubagent =
-        step.category === "subagent" ||
-        SUBAGENT_TOOL_NAMES.has((step.toolName ?? "").trim().toLowerCase());
-      const backgrounded = stepInput.run_in_background === true;
-      const nativeIds = extractNativeTaskIds(stringifyToolOutput(step.output));
+      const { stepCallId, stepLaunchesSubagent, backgrounded, nativeIds } = stepLinkOf(step);
       for (const candidate of tasks) {
         if (candidate.id === block.id) continue;
         const candidateCallId = getTaskCallId(candidate.task);
@@ -2252,7 +2294,7 @@ export function findTaskByRef(
     if (block.kind !== "task") continue;
     const task = block.task;
     if (taskMatchesRef(task, ref)) return task;
-    if (extractNativeTaskIds(taskOutputText(task)).includes(ref)) return task;
+    if (nativeTaskIdsOf(task as { output?: unknown }).includes(ref)) return task;
     if (!byTitle && wanted && normalizeTitle(task.title) === wanted) byTitle = task;
   }
   return byTitle;
