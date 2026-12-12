@@ -28,6 +28,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  Skeleton,
   StreamingMarkdown,
   TextShimmer,
   WorkGroup,
@@ -240,6 +241,68 @@ function InlineHighlightedText({
 const MESSAGE_ACTION_CLASS =
   "inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground-3 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+
+/** Single lazy attachment thumbnail with a fixed-size Skeleton overlay and smooth fade-in. */
+export function AttachmentThumbnailImage({
+  src,
+  alt,
+  single,
+  onOpen,
+}: {
+  src: string;
+  alt: string;
+  single: boolean;
+  onOpen: () => void;
+}): React.JSX.Element {
+  const imgRef = React.useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = React.useState(false);
+
+  useIsomorphicLayoutEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`Open ${alt}`}
+      data-slot="attachment-thumbnail"
+      data-loaded={loaded ? "true" : "false"}
+      className={cn(
+        "relative block shrink-0 cursor-zoom-in overflow-hidden rounded-md border-[0.5px] border-border-1 bg-background/40 outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40",
+        single ? "h-20 w-28" : "size-14 sm:size-16",
+      )}
+    >
+      {!loaded && (
+        <Skeleton
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 size-full rounded-none"
+        />
+      )}
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={cn(
+          "block size-full object-cover transition-opacity duration-200 ease-out",
+          loaded ? "opacity-100" : "opacity-0",
+        )}
+      />
+    </button>
+  );
+}
+
 /** Image attachments as rounded thumbnails; click opens a lightbox. */
 function AttachmentThumbnails({
   attachments,
@@ -261,26 +324,13 @@ function AttachmentThumbnails({
           className="mb-2 flex flex-wrap items-center gap-1.5"
         >
           {images.map((image) => (
-            <button
+            <AttachmentThumbnailImage
               key={image.id}
-              type="button"
-              onClick={() => setOpenId(image.id)}
-              aria-label={`Open ${image.name}`}
-              className={cn(
-                "block shrink-0 cursor-zoom-in overflow-hidden rounded-md border-[0.5px] border-border-1 bg-background/40 outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40",
-                images.length === 1 ? "h-20 max-w-[140px]" : "size-14 sm:size-16",
-              )}
-            >
-              <img
-                src={image.dataUrl}
-                alt={image.name}
-                loading="lazy"
-                className={cn(
-                  "block object-cover",
-                  images.length === 1 ? "h-full w-auto max-w-[140px]" : "size-full",
-                )}
-              />
-            </button>
+              src={image.dataUrl!}
+              alt={image.name}
+              single={images.length === 1}
+              onOpen={() => setOpenId(image.id)}
+            />
           ))}
         </div>
       )}
@@ -391,11 +441,20 @@ function RewindAction({
   );
 }
 
-function buildAggregateSummary(
+export function buildAggregateSummary(
   blocks: readonly ChatBlock[],
+  isActive: boolean = false,
 ): WorkGroupAggregateSummary | undefined {
   if (blocks.length === 0) return undefined;
-  const steps = blocks.map(toTranscriptStep);
+  const settledBlocks = blocks.filter(
+    (b) =>
+      !(
+        b.kind === "tool_call" &&
+        (b.status === "running" || (b.status as string) === "pending")
+      ),
+  );
+  if (settledBlocks.length === 0) return undefined;
+  const steps = settledBlocks.map(toTranscriptStep);
   const counts = computeExplorationCounts(steps);
   const tools =
     counts.directories +
@@ -406,7 +465,14 @@ function buildAggregateSummary(
     counts.commands +
     counts.edits;
   if (tools === 0) return undefined;
-  const summary = buildStepGroupSummary(counts, false, steps);
+  // While active, omit `steps` so a single completed shell command renders as
+  // "Ran 1 command" (rolling cleanly into "2 commands") instead of echoing a
+  // long shell snippet above the live line.
+  const summary = buildStepGroupSummary(
+    counts,
+    false,
+    isActive ? undefined : steps,
+  );
   if (summary.detailParts.length === 0) return undefined;
   return { action: summary.action, detailParts: summary.detailParts };
 }
@@ -1006,7 +1072,10 @@ export const TurnView = React.memo(function TurnView({
                       (chunkQuietSince !== undefined && chunkStartedAtMs !== undefined
                         ? Math.max(0, chunkQuietSince - chunkStartedAtMs)
                         : undefined));
-                const chunkAggregateSummary = buildAggregateSummary(chunk.blocks);
+                const chunkAggregateSummary = buildAggregateSummary(
+                  chunk.blocks,
+                  chunkIsActive,
+                );
                 const chunkLineStats =
                   workChunkCount === 1 && seg.subagentTasks.length === 0
                     ? computeTurnLineStats(seg.blocks)

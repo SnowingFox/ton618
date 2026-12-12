@@ -19,6 +19,19 @@ export interface TextRollProps {
 
 const TRANSITION_MS = 300
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect
+
+/** Remaining hold time in ms before TextRoll may roll to newer text. */
+export function computeTextRollHoldDelay(
+  lastCommitMs: number,
+  nowMs: number,
+  minHoldMs: number
+): number {
+  const elapsed = Math.max(0, nowMs - lastCommitMs)
+  return Math.max(0, minHoldMs - elapsed)
+}
+
 /**
  * Rolling vertical status ticker (`minHoldMs = 1200`) with smooth enter/exit
  * transitions and soft vertical + horizontal edge fade masks.
@@ -37,57 +50,102 @@ export function TextRoll({
 
   const lastCommitRef = React.useRef<number>(Date.now())
   const pendingRef = React.useRef<string>(text)
+  const displayedRef = React.useRef<string>(displayed)
+  displayedRef.current = displayed
+
+  const holdTimerRef = React.useRef<number | null>(null)
+  const clearTimerRef = React.useRef<number | null>(null)
+
+  const cancelHoldTimer = React.useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current)
+      holdTimerRef.current = null
+    }
+  }, [])
+
+  const cancelClearTimer = React.useCallback(() => {
+    if (clearTimerRef.current !== null) {
+      window.clearTimeout(clearTimerRef.current)
+      clearTimerRef.current = null
+    }
+  }, [])
+
+  React.useEffect(() => {
+    return () => {
+      cancelHoldTimer()
+      cancelClearTimer()
+    }
+  }, [cancelHoldTimer, cancelClearTimer])
 
   React.useEffect(() => {
     pendingRef.current = text
-    if (text === displayed) return
+    cancelHoldTimer()
+    if (text === displayedRef.current) return
 
-    const elapsed = Date.now() - lastCommitRef.current
-    const wait = Math.max(0, minHoldMs - elapsed)
-
-    const holdTimer = window.setTimeout(() => {
+    const commit = () => {
+      holdTimerRef.current = null
       const next = pendingRef.current
-      if (next === displayed) return
+      const prev = displayedRef.current
+      if (next === prev) return
       lastCommitRef.current = Date.now()
-      setExiting(displayed)
+      displayedRef.current = next
+      setExiting(prev)
       setDisplayed(next)
       setGeneration((g) => g + 1)
-    }, wait)
+    }
 
-    return () => window.clearTimeout(holdTimer)
-  }, [text, displayed, minHoldMs])
+    const wait = computeTextRollHoldDelay(
+      lastCommitRef.current,
+      Date.now(),
+      minHoldMs
+    )
+    if (wait === 0) {
+      commit()
+      return
+    }
+
+    holdTimerRef.current = window.setTimeout(commit, wait)
+    return cancelHoldTimer
+  }, [text, minHoldMs, cancelHoldTimer])
 
   React.useEffect(() => {
+    cancelClearTimer()
     if (exiting === null) return
-    const clearTimer = window.setTimeout(() => {
+    clearTimerRef.current = window.setTimeout(() => {
+      clearTimerRef.current = null
       setExiting(null)
     }, TRANSITION_MS)
-    return () => window.clearTimeout(clearTimer)
-  }, [exiting, generation])
+    return cancelClearTimer
+  }, [exiting, generation, cancelClearTimer])
 
   const rootRef = React.useRef<HTMLSpanElement>(null)
   const enterRowRef = React.useRef<HTMLSpanElement>(null)
   const [overflowing, setOverflowing] = React.useState(false)
 
-  React.useLayoutEffect(() => {
+  const measureOverflow = React.useCallback(() => {
     if (!fadeRight) {
-      setOverflowing(false)
+      setOverflowing((prev) => (prev ? false : prev))
       return
     }
-    const measure = () => {
-      const row = enterRowRef.current
-      const labelEl = (row?.firstElementChild as HTMLElement | null) ?? row
-      if (!labelEl) return
-      setOverflowing(labelEl.scrollWidth > labelEl.clientWidth + 1)
-    }
-    measure()
-    if (typeof ResizeObserver === "undefined") return
+    const row = enterRowRef.current
+    const labelEl = (row?.firstElementChild as HTMLElement | null) ?? row
+    if (!labelEl) return
+    const next = labelEl.scrollWidth > labelEl.clientWidth + 1
+    setOverflowing((prev) => (prev === next ? prev : next))
+  }, [fadeRight])
+
+  useIsomorphicLayoutEffect(() => {
+    measureOverflow()
+  }, [measureOverflow, displayed, shimmer])
+
+  React.useEffect(() => {
+    if (!fadeRight || typeof ResizeObserver === "undefined") return
     const root = rootRef.current
     if (!root) return
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(measureOverflow)
     observer.observe(root)
     return () => observer.disconnect()
-  }, [displayed, fadeRight, shimmer])
+  }, [fadeRight, measureOverflow])
 
   const renderLabel = (label: string) =>
     shimmer ? (
@@ -105,6 +163,7 @@ export function TextRoll({
       ref={rootRef}
       data-slot="text-roll"
       data-overflowing={overflowing || undefined}
+      style={{ contain: "layout paint" }}
       className={cn(
         "relative inline-grid h-5 min-w-0 items-center overflow-hidden text-[13px] leading-5",
         rolling && "glass-text-roll-mask-y",
@@ -116,7 +175,7 @@ export function TextRoll({
         <span
           key={`exit-${generation}`}
           aria-hidden="true"
-          className="glass-text-roll-exit col-start-1 row-start-1 flex min-w-0 items-center whitespace-nowrap"
+          className="glass-text-roll-exit col-start-1 row-start-1 flex h-5 min-w-0 items-center whitespace-nowrap"
         >
           {renderLabel(exiting)}
         </span>
@@ -125,7 +184,7 @@ export function TextRoll({
         ref={enterRowRef}
         key={`enter-${generation}`}
         className={cn(
-          "col-start-1 row-start-1 flex min-w-0 items-center whitespace-nowrap",
+          "col-start-1 row-start-1 flex h-5 min-w-0 items-center whitespace-nowrap",
           generation > 0 && "glass-text-roll-enter"
         )}
       >
