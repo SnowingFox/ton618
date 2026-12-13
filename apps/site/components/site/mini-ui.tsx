@@ -21,6 +21,7 @@ import {
   LarkLogo,
   OpenCodeLogo,
 } from "@ton618/ui/icons/logos"
+import { ModelLogo, inferModelMaker } from "@ton618/ui/icons/model-logo"
 import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
 
 /*
@@ -94,7 +95,7 @@ export function MiniComposer({
       <div className="mt-3 flex items-center gap-2 text-[11.5px] text-muted-foreground">
         <Plus className="size-3.5" />
         <span className="ml-auto flex items-center gap-1.5">
-          <ClaudeCodeLogo size={12} mono />
+          <ModelLogo model={model} size={12} mono />
           {model}
         </span>
         <span className="grid size-6 place-items-center rounded-full bg-foreground text-background">
@@ -221,7 +222,12 @@ export function MiniCrewList({
       </div>
       <ul className="mt-0.5">
         {rows.map((r) => {
-          const Logo = r.harness ? HARNESS_LOGO[r.harness] : null
+          // The row's model leads its meta line: its maker logo goes first, else the harness.
+          const Logo = inferModelMaker(r.meta)
+            ? (p: { size: number }) => <ModelLogo model={r.meta} size={p.size} mono />
+            : r.harness
+              ? HARNESS_LOGO[r.harness]
+              : null
           return (
             <li key={r.title} className="flex flex-col gap-0.5 rounded-[9px] px-2 py-1.5">
               <span className="flex min-w-0 items-center gap-2">
@@ -548,9 +554,9 @@ export function MiniBrowser({ className }: { className?: string }) {
 /** The model picker: harnesses and where each model comes from. */
 export function MiniModelPicker({ className }: { className?: string }) {
   const rows = [
-    { logo: <ClaudeCodeLogo size={14} mono />, name: "Claude Opus 5.5", src: "Subscription", quota: 0.62 },
-    { logo: <CodexLogo size={14} />, name: "GPT-5.4", src: "Subscription", quota: 0.28 },
-    { logo: <OpenCodeLogo size={14} />, name: "Sonnet 5.5", src: "Your API key", quota: null },
+    { name: "Claude Opus 5.5", src: "Claude subscription", quota: 0.62 },
+    { name: "GPT-5.4", src: "Codex subscription", quota: 0.28 },
+    { name: "Sonnet 5.5", src: "Your API key", quota: null },
   ]
   return (
     <Panel className={cn("p-1.5", className)}>
@@ -563,7 +569,7 @@ export function MiniModelPicker({ className }: { className?: string }) {
           )}
         >
           <span className="grid size-6 place-items-center rounded-md border border-border bg-surface text-foreground">
-            {r.logo}
+            <ModelLogo model={r.name} size={14} mono />
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[12.5px] text-foreground">{r.name}</span>

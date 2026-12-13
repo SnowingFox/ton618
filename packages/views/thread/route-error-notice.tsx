@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AlertCircle, ArrowUpRight } from "lucide-react";
-import { Button } from "@ton618/ui";
+import { Button, ModelName } from "@ton618/ui";
+import { formatModelDisplayName } from "./thread-metrics";
 import { useOptionalNavigation } from "../navigation";
 import { openModelPicker } from "../model-picker/model-picker";
 
@@ -96,9 +97,12 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
 export function RouteErrorNotice({
   code,
   message,
+  model,
 }: {
   code?: string;
   message?: string;
+  /** The turn's model key; shown with its maker logo so the user sees which model failed. */
+  model?: string;
 }): React.JSX.Element | null {
   const nav = useOptionalNavigation();
   const copy = routeErrorCopy(code, message);
@@ -112,7 +116,10 @@ export function RouteErrorNotice({
       <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex flex-col gap-0.5">
-          <span className="font-medium text-destructive">{copy.title}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-medium text-destructive">{copy.title}</span>
+            {model?.trim() && <ErrorModelChip model={model} />}
+          </span>
           <span className="text-foreground/85">{copy.body}</span>
           {copy.detail && (
             <span className="break-words font-mono text-micro text-muted-foreground-2">
@@ -142,5 +149,19 @@ export function RouteErrorNotice({
         </div>
       </div>
     </div>
+  );
+}
+
+/** `[maker logo] Model name` beside an error title. */
+export function ErrorModelChip({ model }: { model: string }): React.JSX.Element {
+  return (
+    <ModelName
+      data-slot="error-model"
+      name={formatModelDisplayName(model)}
+      model={model}
+      size={11}
+      title={model}
+      className="max-w-[220px] text-micro text-muted-foreground-1"
+    />
   );
 }

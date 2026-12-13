@@ -29,6 +29,18 @@ export interface ChartSeries {
   color: string;
   /** Wash under the line (one series per chart at most, ~10%). */
   area?: boolean;
+  /** Small mark before the label (a model's maker logo), in the legend and tooltip. */
+  icon?: React.ReactNode;
+}
+
+function SeriesLabel({ series, className }: { series: ChartSeries; className?: string }): React.JSX.Element {
+  if (!series.icon) return <span className={className}>{series.label}</span>;
+  return (
+    <span className={cn("inline-flex min-w-0 items-center gap-1", className)}>
+      {series.icon}
+      <span className="truncate">{series.label}</span>
+    </span>
+  );
 }
 
 export interface ChartBucket {
@@ -65,7 +77,7 @@ export function ChartLegend({
       {series.map((s) => (
         <span key={s.key} className="inline-flex items-center gap-1.5">
           <LegendKey color={s.color} kind={kind} />
-          {s.label}
+          <SeriesLabel series={s} />
         </span>
       ))}
     </div>
@@ -283,7 +295,7 @@ export function SeriesChart({
                           <span className="font-medium text-foreground tabular-nums">
                             {typeof v === "number" ? format(v) : "—"}
                           </span>
-                          <span className="ml-auto pl-2 text-muted-foreground-2">{s.label}</span>
+                          <SeriesLabel series={s} className="ml-auto pl-2 text-muted-foreground-2" />
                         </span>
                       );
                     })}
@@ -507,7 +519,7 @@ export function StackedColumns({
                     <span key={s.key} className="flex items-center gap-2">
                       <LegendKey color={s.color} kind="rect" />
                       <span className="font-medium text-foreground tabular-nums">{format(hovered.values[s.key] ?? 0)}</span>
-                      <span className="ml-auto pl-2 text-muted-foreground-2">{s.label}</span>
+                      <SeriesLabel series={s} className="ml-auto pl-2 text-muted-foreground-2" />
                     </span>
                   ))}
                 </div>

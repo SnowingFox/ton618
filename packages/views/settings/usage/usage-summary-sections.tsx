@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronDown, TriangleAlert } from "lucide-react";
+import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
   useUsageSummary,
   type UsageAllowanceCard,
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
   SegmentedControl,
   SegmentedControlItem,
+  ModelLogo,
   Skeleton,
   cn,
 } from "@ton618/ui";
@@ -42,6 +43,8 @@ import {
 } from "./usage-summary-model";
 
 const CHART_HEIGHT = 168;
+/** Server key for machine time in the Models split (billing.SplitMachines). */
+const MACHINES_SPLIT_KEY = "machines";
 
 /**
  * "What's left" and "Spend and tokens" (modeled on Capy's Usage page). Both read one
@@ -349,10 +352,24 @@ function SpendSection({
   onSplit: (s: SpendSplit) => void;
 }): React.JSX.Element {
   const stats = React.useMemo(() => statSpecs(summary), [summary]);
-  const chart = React.useMemo(
-    () => (summary ? buildSpendChart(summary, metric, split) : null),
-    [summary, metric, split],
-  );
+  const chart = React.useMemo(() => {
+    if (!summary) return null;
+    const built = buildSpendChart(summary, metric, split);
+    if (split !== "model") return built;
+    // Models split: the maker logo goes in front of every model name (legend and tooltip).
+    return {
+      ...built,
+      series: built.series.map((s) => ({
+        ...s,
+        icon:
+          s.key === "__other" ? undefined : s.key === MACHINES_SPLIT_KEY ? (
+            <Cloud className="size-[11px] shrink-0" aria-hidden="true" />
+          ) : (
+            <ModelLogo model={s.label} size={11} mono />
+          ),
+      })),
+    };
+  }, [summary, metric, split]);
   const format = metric === "tokens" ? formatTokenCount : formatMicrosAxis;
   const bucket = summary?.bucket ?? "day";
 

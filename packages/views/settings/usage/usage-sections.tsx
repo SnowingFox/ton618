@@ -8,7 +8,7 @@ import type {
 } from "@ton618/core";
 import {
   HarnessLogo,
-  ProviderLogo,
+  ModelLogo,
   Skeleton,
   cn,
   formatDuration,
@@ -510,7 +510,7 @@ export const BreakdownCard = React.memo(function BreakdownCard({
                   {kind === "harness" ? (
                     <HarnessLogo harness={row.key as never} size={13} className="shrink-0" />
                   ) : (
-                    <ProviderLogo provider={guessModelLogo(row.key)} size={13} mono className="shrink-0" />
+                    <ModelLogo model={`${row.key} ${labelFor ? labelFor(row) : row.label}`} size={13} mono className="shrink-0" />
                   )}
                   <span className="min-w-0 truncate text-foreground" title={row.key}>
                     {labelFor ? labelFor(row) : row.label}
@@ -654,17 +654,3 @@ export const MachineBreakdownCard = React.memo(function MachineBreakdownCard({
     </UsageCard>
   );
 });
-
-export function guessModelLogo(model: string): string {
-  const m = model.toLowerCase();
-  if (m.includes("claude") || m.includes("anthropic") || m.includes("opus") || m.includes("sonnet") || m.includes("haiku")) return "anthropic";
-  if (m.includes("gpt") || m.includes("openai") || m.includes("codex") || /\bo[1-9]/.test(m)) return "openai";
-  if (m.includes("deepseek")) return "deepseek";
-  if (m.includes("gemini") || m.includes("google")) return "google";
-  if (m.includes("glm") || m.includes("zai")) return "zai";
-  if (m.includes("qwen")) return "qwen";
-  if (m.includes("kimi")) return "kimi";
-  if (m.includes("grok")) return "xai";
-  if (m.startsWith("cursor/")) return "cursor";
-  return "custom";
-}
