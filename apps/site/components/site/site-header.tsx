@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/sheet"
 import { HeaderCta, MobileCta } from "@/components/site/session-cta"
 import { ThemeToggle } from "@/components/site/theme-toggle"
-import { DOCS_URL, FEATURES, GITHUB_URL } from "@/lib/site"
+import { DOCS_URL, FEATURES, FEATURE_PAGES, GITHUB_URL } from "@/lib/site"
 
 const triggerCls =
   "inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground"
@@ -42,7 +42,7 @@ export function SiteHeader() {
           : "border-transparent bg-background"
       )}
     >
-      <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
+      <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-6 sm:px-8">
         <Link
           href="/"
           className="flex items-center gap-2.5 rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -64,7 +64,7 @@ export function SiteHeader() {
                 </NavigationMenu.Icon>
               </NavigationMenu.Trigger>
               <NavigationMenu.Content className="w-[min(640px,calc(100vw-40px))] p-2 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0">
-                <div className="grid grid-cols-[1fr_200px] gap-2">
+                <div className="grid grid-cols-[1fr_220px] gap-2">
                   <ul className="grid grid-cols-2 gap-0.5">
                     {FEATURES.map((f) => (
                       <li key={f.id}>
@@ -82,24 +82,33 @@ export function SiteHeader() {
                       </li>
                     ))}
                   </ul>
-                  <NavigationMenu.Link
-                    render={<Link href="/features" />}
-                    className="group flex flex-col justify-between rounded-xl border border-border bg-surface p-4 outline-none hover:border-border-2 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Ton618Mark size={36} />
-                    <span>
-                      <span className="flex items-center gap-1 text-[14px] font-medium">
-                        All features
-                        <ArrowRight
-                          aria-hidden
-                          className="size-3.5 transition-transform group-hover:translate-x-0.5"
-                        />
-                      </span>
-                      <span className="mt-1 block text-[12.5px] leading-snug text-muted-foreground">
-                        Twelve parts of one workbench, with screenshots.
-                      </span>
-                    </span>
-                  </NavigationMenu.Link>
+                  <div className="flex flex-col gap-1 rounded-xl bg-surface p-2">
+                    {FEATURE_PAGES.map((f) => (
+                      <NavigationMenu.Link
+                        key={f.slug}
+                        render={<Link href={`/features/${f.slug}`} />}
+                        className="block rounded-lg px-3 py-2 outline-none hover:bg-accent focus-visible:bg-accent"
+                      >
+                        <span className="block text-[13.5px] font-medium text-foreground">
+                          {f.label}
+                        </span>
+                        <span className="block text-[12px] leading-snug text-muted-foreground">
+                          {f.blurb}
+                        </span>
+                      </NavigationMenu.Link>
+                    ))}
+                    <NavigationMenu.Link
+                      render={<Link href="/features" />}
+                      className="group mt-auto flex items-center gap-2 rounded-lg px-3 py-2 text-[13.5px] font-medium outline-none hover:bg-accent focus-visible:bg-accent"
+                    >
+                      <Ton618Mark size={16} />
+                      All features
+                      <ArrowRight
+                        aria-hidden
+                        className="size-3.5 transition-transform group-hover:translate-x-0.5"
+                      />
+                    </NavigationMenu.Link>
+                  </div>
                 </div>
               </NavigationMenu.Content>
             </NavigationMenu.Item>
@@ -113,10 +122,10 @@ export function SiteHeader() {
             </NavigationMenu.Item>
             <NavigationMenu.Item>
               <NavigationMenu.Link
-                render={<Link href="/#open-source" />}
+                render={<Link href="/#plans" />}
                 className={triggerCls}
               >
-                Self-host
+                Plans
               </NavigationMenu.Link>
             </NavigationMenu.Item>
             <NavigationMenu.Item>
@@ -192,7 +201,9 @@ export function SiteHeader() {
                 </ul>
                 {[
                   { href: "/features", label: "All features" },
+                  ...FEATURE_PAGES.map((f) => ({ href: `/features/${f.slug}`, label: f.label })),
                   { href: DOCS_URL, label: "Docs" },
+                  { href: "/#plans", label: "Plans" },
                   { href: "/#open-source", label: "Self-host" },
                   { href: GITHUB_URL, label: "GitHub" },
                 ].map((link) =>

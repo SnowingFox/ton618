@@ -52,6 +52,15 @@ export const FEATURES: readonly FeatureLink[] = [
   { id: "apps", label: "Desktop & phone", blurb: "Desktop, web and phone" },
 ] as const
 
+/** Features with a page of their own under /features/<slug>. */
+export const FEATURE_PAGES = [
+  { slug: "threads", label: "Threads", blurb: "Plan, steer and review one agent's work" },
+  { slug: "captains", label: "Captains & crew", blurb: "A lead agent runs the crew for you" },
+  { slug: "machines", label: "Machines", blurb: "Laptop, SSH devboxes and cloud" },
+] as const
+
+export type FeaturePageSlug = (typeof FEATURE_PAGES)[number]["slug"]
+
 export const NAV_LINKS = [
   { href: "/features", label: "Features" },
   { href: "/#how-it-works", label: "How it works" },
