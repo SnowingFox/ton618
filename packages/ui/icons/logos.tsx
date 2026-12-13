@@ -391,6 +391,7 @@ export function MinimaxLogo({ mono = false, ...props }: BrandLogoProps): React.J
   )
 }
 
+
 /** GitHub Octocat. Source: `github.svg` (monochrome). */
 export function GitHubLogo({ mono: _mono, ...props }: BrandLogoProps): React.JSX.Element {
   return (

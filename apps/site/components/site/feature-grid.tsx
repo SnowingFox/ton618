@@ -60,10 +60,10 @@ const CARDS: Card[] = [
   {
     id: "threads",
     title: "Commands and skills",
-    body: "/plan, /btw, /compact and every SKILL.md in your repo or home folder, one slash away.",
+    body: "/plan, /side, /compact and every SKILL.md in your repo or home folder, one slash away.",
     shot: {
       name: "slash",
-      alt: "The slash menu listing /plan, /side, /btw, /compact, /fast, /clear and discovered skills",
+      alt: "The slash menu listing /plan, /side, /compact, /fast, /clear and discovered skills",
       scale: 1.9,
       x: 55,
       y: 72,

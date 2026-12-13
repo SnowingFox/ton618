@@ -15,6 +15,7 @@ import type {
   BotFileContent,
   BotFilesResponse,
   BotPullRequestsResponse,
+  BotStackResponse,
 } from "../protocol/fleet";
 import type {
   CreateIssueInput,
@@ -603,6 +604,27 @@ export function useBotPRs(
     ...options,
     queryKey: queryKeys.bots.prs(botId ?? ""),
     queryFn: ({ signal }) => api.getBotPRs(botId!, false, signal),
+    enabled: combineEnabled(Boolean(botId), options?.enabled),
+  });
+}
+
+/** Stacked-diff layers of a bot's crew (git metadata on the crew's checkouts). */
+export function useBotStack(
+  botId: string | null | undefined,
+  options?: QueryOptionOverrides<
+    BotStackResponse,
+    ReturnType<typeof queryKeys.bots.stack>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+    ...options,
+    queryKey: queryKeys.bots.stack(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotStack(botId!, signal),
     enabled: combineEnabled(Boolean(botId), options?.enabled),
   });
 }

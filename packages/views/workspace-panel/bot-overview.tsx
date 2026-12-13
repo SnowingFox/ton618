@@ -1,11 +1,13 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitPullRequest, Laptop } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
+  useBotStack,
   useCaptainCrew,
   useIssues,
   usePrefetchThreadOnHover,
   useTargets,
+  type BotStackLayer,
   type Issue,
   type PrefetchThreadOnHover,
   type PullRequestInfo,
@@ -54,6 +56,7 @@ import {
   IssueOverviewRowSkeleton,
   type IssueRowContext,
 } from "./issue-row";
+import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { useBotIdentity } from "./issues-tab";
 import { effectivePullRequestState, type PullRequestSort } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
@@ -71,7 +74,7 @@ export interface BotOverviewProps {
 const IN_PROGRESS_LIMIT = 8;
 const COMPLETED_TAIL_LIMIT = 4;
 
-type SectionId = "needs" | "progress" | "threads" | "prs" | "subagents";
+type SectionId = "needs" | "progress" | "threads" | "prs" | "stack" | "subagents";
 
 function prStateClass(pr: PullRequestInfo): string {
   switch (effectivePullRequestState(pr)) {
@@ -226,6 +229,79 @@ function NeedsYouSectionSkeleton() {
   );
 }
 
+/** One layer of the crew stack: branch (indented under its parent), crew code and restack state. */
+function StackLayerRow({
+  layer,
+  depth,
+  onNavigate,
+  onPrefetch,
+}: {
+  layer: BotStackLayer;
+  depth: number;
+  onNavigate?: (threadId: string) => void;
+  onPrefetch?: PrefetchThreadOnHover;
+}) {
+  const threadId = layer.threadId;
+  const title = [
+    layer.threadTitle,
+    layer.parent ? `stacked on ${layer.parent}` : "",
+    `${layer.ahead} ahead, ${layer.behind} behind`,
+    layer.needsRestack ? "parent moved: needs `ton prs restack`" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const inner = (
+    <>
+      <span aria-hidden="true" className="shrink-0 font-mono text-[11px] text-muted-foreground-3">
+        └
+      </span>
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90">
+        {layer.branch}
+      </span>
+      {layer.threadCode && (
+        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
+          {layer.threadCode}
+        </span>
+      )}
+      <span
+        className={cn(
+          "shrink-0 text-micro tabular-nums",
+          layer.needsRestack ? "text-warning-fg" : "text-muted-foreground-2",
+        )}
+      >
+        {layerStateLabel(layer)}
+      </span>
+    </>
+  );
+  const rowClass = "flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-1.5 transition-colors";
+  const style = { paddingLeft: `${8 + depth * 12}px` };
+  if (!threadId) {
+    return (
+      <div title={title} className={rowClass} style={style}>
+        {inner}
+      </div>
+    );
+  }
+  return (
+    <AppLink
+      to={`/threads/${threadId}`}
+      title={title}
+      style={style}
+      onMouseEnter={() => onPrefetch?.start(threadId)}
+      onMouseLeave={() => onPrefetch?.cancel(threadId)}
+      onClick={(e) => {
+        if (onNavigate) {
+          e.preventDefault();
+          onNavigate(threadId);
+        }
+      }}
+      className={cn(rowClass, "outline-none hover:bg-secondary/50")}
+    >
+      {inner}
+    </AppLink>
+  );
+}
+
 function NeedsYouThreadRow({
   member,
   onNavigate,
@@ -371,6 +447,7 @@ export function BotOverview({
   const issuesQuery = useIssues({ captainId: botId, limit: 250 });
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
   const prsQuery = useBotPRs(botId);
+  const stackQuery = useBotStack(botId);
   const targetsQuery = useTargets();
   const prefetchThread = usePrefetchThreadOnHover();
 
@@ -403,6 +480,12 @@ export function BotOverview({
     }
     return map;
   }, [pullRequests]);
+
+  const stackTrees = React.useMemo(
+    () => buildStackTrees(stackQuery.data?.layers ?? []),
+    [stackQuery.data],
+  );
+  const stackLayerCount = stackTrees.reduce((n, t) => n + t.rows.length, 0);
 
   const subagentEntries = React.useMemo(() => {
     const raw = collapseSubagentLineages(
@@ -627,6 +710,39 @@ export function BotOverview({
           />
         </CollapsibleGroup>
       </section>
+
+      {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
+      {stackLayerCount > 0 && (
+        <section data-section="stack" className="flex flex-col gap-0.5">
+          <SectionHeader
+            label="Stack"
+            count={stackLayerCount}
+            open={!collapsed.has("stack")}
+            onToggle={() => toggle("stack")}
+          />
+          <CollapsibleGroup open={!collapsed.has("stack")}>
+            <div className="flex flex-col gap-1.5 pt-0.5">
+              {stackTrees.map((tree) => (
+                <div key={tree.base} className="flex flex-col">
+                  <span className="flex items-center gap-1.5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-2">
+                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tree.base}</span>
+                  </span>
+                  {tree.rows.map(({ layer, depth }) => (
+                    <StackLayerRow
+                      key={layer.branch}
+                      layer={layer}
+                      depth={depth}
+                      onNavigate={onNavigateThread}
+                      onPrefetch={prefetchThread}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </CollapsibleGroup>
+        </section>
+      )}
 
       {/* Subagents — active first, completed tail behind; only shown when the captain launched some */}
       {subagentEntries.ordered.length > 0 && (

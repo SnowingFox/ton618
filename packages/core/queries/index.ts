@@ -22,6 +22,7 @@ import type {
   ListThreadsParams,
   ProbeProviderInput,
   ProbeProviderResult,
+  DeleteBranchInput,
   RemoveWorktreeInput,
   SendTurnInput,
   SetThreadWorktreeInput,
@@ -59,7 +60,6 @@ import type {
   CreateCaptainInput,
   FleetSummary,
   GatewayRelayStatus,
-  BtwAnswer,
   RewindTurnResult,
   SteerReceipt,
   ThreadContextUsage,
@@ -1107,6 +1107,17 @@ export function useCreateTargetWorktree() {
   });
 }
 
+export function useDeleteTargetBranch() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { targetId: string; input: DeleteBranchInput }>({
+    mutationFn: ({ targetId, input }) => api.deleteTargetBranch(targetId, input),
+    onSuccess: (_v, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
+    },
+  });
+}
+
 export function useRemoveTargetWorktree() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -1238,13 +1249,6 @@ export function useRewindTurn() {
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
-  });
-}
-
-export function useAskBtw() {
-  const api = useApi();
-  return useMutation<BtwAnswer, Error, { threadId: string; question: string }>({
-    mutationFn: ({ threadId, question }) => api.askBtw(threadId, { question }),
   });
 }
 

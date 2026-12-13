@@ -225,6 +225,7 @@ export const queryKeys = {
     file: (botId: string, path: string) =>
       ["bots", botId, "file", path] as const,
     prs: (botId: string) => ["bots", botId, "prs"] as const,
+    stack: (botId: string) => ["bots", botId, "stack"] as const,
   },
   connectors: {
     all: ["connectors"] as const,

@@ -358,9 +358,20 @@ interface SidebarBranchSectionProps {
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
   onNewThreadOnBranch?: (branchName: string) => void;
-  onRemoveWorktree?: (worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
+  /**
+   * Remove this branch group: its linked worktree when there is one (`worktreePath`), else just
+   * the local branch; the group's threads are archived. Not offered for the default branch.
+   */
+  onRemoveWorktree?: (
+    worktreePath: string,
+    branchName: string,
+    threadIds: string[],
+    hasRunning: boolean,
+  ) => void;
   /** The project's main checkout; a thread "worktree" equal to it is not removable. */
   projectCwd?: string | null;
+  /** The project's default branch (never offered for deletion). */
+  defaultBranch?: string | null;
   /** Pull Request matching this branch, if any. */
   branchPr?: PullRequestInfo;
 }
@@ -378,6 +389,7 @@ function SidebarBranchSection({
   onNewThreadOnBranch,
   onRemoveWorktree,
   projectCwd,
+  defaultBranch,
   branchPr,
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
@@ -393,6 +405,10 @@ function SidebarBranchSection({
     [branch.threads, projectCwd],
   );
   const hasRunning = branch.threads.some((t) => t.status === "running");
+  const isDefaultBranch =
+    !name ||
+    name === (defaultBranch?.trim() || "") ||
+    (!defaultBranch?.trim() && (name === "main" || name === "master"));
 
   return (
     <div data-slot="sidebar-branch-group" data-branch={name} className="flex flex-col gap-0.5">
@@ -462,13 +478,18 @@ function SidebarBranchSection({
               <Plus className="size-3" />
             </button>
           )}
-          {branch.inWorktree && worktreePath && onRemoveWorktree && (
+          {onRemoveWorktree && !isDefaultBranch && (
             <button
               type="button"
-              aria-label={`Remove worktree ${name}`}
-              title={`Remove worktree ${name}`}
+              aria-label={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
+              title={worktreePath ? `Remove worktree ${name}` : `Delete branch ${name}`}
               onClick={() =>
-                onRemoveWorktree(worktreePath, name, branch.threads.length, hasRunning)
+                onRemoveWorktree(
+                  worktreePath ?? "",
+                  name,
+                  branch.threads.map((t) => t.id),
+                  hasRunning,
+                )
               }
               className="inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 transition-colors hover:bg-destructive/10 hover:text-destructive"
             >
@@ -526,7 +547,13 @@ interface SidebarProjectGroupSectionProps {
   canMoveDown?: boolean;
   onNewThread: (project: Project | null, branch?: string) => void;
   onNewWorktree?: (project: Project) => void;
-  onRemoveWorktree?: (project: Project, worktreePath: string, branchName: string, threadCount: number, hasRunning: boolean) => void;
+  onRemoveWorktree?: (
+    project: Project,
+    worktreePath: string,
+    branchName: string,
+    threadIds: string[],
+    hasRunning: boolean,
+  ) => void;
   onSelectThread?: () => void;
   onPinToggle: (thread: Thread) => void;
   onDelete: (thread: Thread) => void;
@@ -773,11 +800,12 @@ function SidebarProjectGroupSection({
                 }
                 onRemoveWorktree={
                   group.project && onRemoveWorktree
-                    ? (wtPath, bName, count, running) =>
-                        onRemoveWorktree(group.project!, wtPath, bName, count, running)
+                    ? (wtPath, bName, ids, running) =>
+                        onRemoveWorktree(group.project!, wtPath, bName, ids, running)
                     : undefined
                 }
                 projectCwd={group.project?.cwd}
+                defaultBranch={group.project?.defaultBranch}
                 branchPr={findPRForBranch(projectPRs, branch.branch ?? undefined)}
               />
             ),
@@ -1181,7 +1209,7 @@ export function MainSidebar({
     project: Project;
     path: string;
     branch: string;
-    threadCount: number;
+    threadIds: string[];
     hasRunning: boolean;
   } | null>(null);
 
@@ -1446,12 +1474,12 @@ export function MainSidebar({
                 setNewWorktreeBranch("");
                 setNewWorktreeProject(proj);
               }}
-              onRemoveWorktree={(proj, wtPath, bName, count, running) =>
+              onRemoveWorktree={(proj, wtPath, bName, ids, running) =>
                 setDeleteWorktreeState({
                   project: proj,
                   path: wtPath,
                   branch: bName,
-                  threadCount: count,
+                  threadIds: ids,
                   hasRunning: running,
                 })
               }
@@ -1547,7 +1575,8 @@ export function MainSidebar({
             path: deleteWorktreeState.path,
             branch: deleteWorktreeState.branch,
           }}
-          threadCount={deleteWorktreeState.threadCount}
+          threadCount={deleteWorktreeState.threadIds.length}
+          archiveThreadIds={deleteWorktreeState.threadIds}
           hasRunningThread={deleteWorktreeState.hasRunning}
           onDeleted={() => setDeleteWorktreeState(null)}
         />

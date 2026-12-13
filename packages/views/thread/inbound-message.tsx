@@ -1,15 +1,18 @@
 import * as React from "react";
-import { GitBranch, MessageSquare, Radio } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import {
-  useCaptains,
+  useFleetSummary,
+  useIssue,
+  useThreads,
+  type FleetThreadStatus,
+  type Issue,
   type MessageSource,
   type MessageSourceItem,
   type MessageSourceKind,
+  type Thread,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
-import { CaptainAvatar } from "../captains/captain-avatar";
-import { AppLink } from "../navigation";
-import { CollapsibleMessageText } from "./collapsible-message-text";
+import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
 
 /* -------------------------------------------------------------------------- */
 /* Model                                                                      */
@@ -225,235 +228,229 @@ function statusLabel(status: string | undefined): string {
   return status.replace(/_/g, " ");
 }
 
-function statusDotClass(status: string | undefined): string {
-  switch (status) {
-    case "completed":
-    case "idle":
-    case "done":
-      return "bg-success";
-    case "failed":
-    case "error":
-      return "bg-destructive";
-    case "running":
-      return "bg-muted-foreground-1 animate-pulse";
-    case "plan_proposed":
-    case "question_requested":
-    case "awaiting_approval":
-    case "awaiting_question":
-    case "awaiting_plan":
-    case "needs_you":
-      return "bg-foreground";
-    default:
-      return "bg-muted-foreground-3";
-  }
-}
-
 /* -------------------------------------------------------------------------- */
 /* View                                                                       */
 /* -------------------------------------------------------------------------- */
 
-const CARD_CLASS =
-  "w-full rounded-lg border-[0.5px] border-border-1 bg-card/40 px-3 py-2 text-caption text-foreground";
+/* -------------------------------------------------------------------------- */
+/* Sender resolution                                                          */
+/* -------------------------------------------------------------------------- */
 
-function CodeChip({ code }: { code: string }): React.JSX.Element {
-  return (
-    <span className="shrink-0 rounded-[4px] bg-secondary px-1 font-mono text-[10.5px] leading-4 text-muted-foreground-1 shadow-[inset_0_0_0_0.5px_var(--border-2)] tabular-nums">
-      {code}
-    </span>
-  );
-}
+type ThreadRef = Thread | FleetThreadStatus;
 
-function CrewUpdateRow({ item }: { item: MessageSourceItem }): React.JSX.Element {
-  const label = statusLabel(item.status);
-  // Crew summaries are the last line of the crew's reply, often a markdown bullet ("- …").
-  const summary = item.summary?.replace(/^[-*•]\s+/, "").trim();
-  const tooltip = [item.title, item.branch ? `branch: ${item.branch}` : ""]
-    .filter(Boolean)
-    .join("\n");
-  const inner = (
-    <>
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          className={cn("size-1.5 shrink-0 rounded-full", statusDotClass(item.status))}
-        />
-        {item.threadCode && <CodeChip code={item.threadCode} />}
-        <span className="min-w-0 flex-1 truncate text-foreground/90">
-          {item.title || item.threadCode || "Crew thread"}
-        </span>
-        {item.issueCode && (
-          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
-            {item.issueCode}
-          </span>
-        )}
-        {label && (
-          <span className="shrink-0 text-micro text-muted-foreground-2">{label}</span>
-        )}
-      </span>
-      {summary && (
-        <span className="block truncate pl-3 text-micro text-muted-foreground-2">
-          {summary}
-        </span>
-      )}
-    </>
-  );
-  const rowClass =
-    "flex min-w-0 flex-col gap-0.5 rounded-md px-1 py-1 transition-colors";
-  if (item.threadId) {
-    return (
-      <AppLink
-        to={`/threads/${item.threadId}`}
-        title={tooltip || undefined}
-        className={cn(rowClass, "hover:bg-secondary/50")}
-      >
-        {inner}
-      </AppLink>
-    );
-  }
-  return (
-    <div title={tooltip || undefined} className={rowClass}>
-      {inner}
-    </div>
-  );
-}
-
-function SenderAvatar({ message }: { message: InboundMessage }): React.JSX.Element {
-  const captainsQuery = useCaptains({ enabled: Boolean(message.isBot && message.threadId) });
-  if (message.isBot) {
-    const card = captainsQuery.data?.find((c) => c.id === message.threadId);
-    return (
-      <CaptainAvatar
-        avatar={card?.captainAvatar}
-        name={message.title || message.threadCode || "Captain"}
-        seed={message.threadId}
-        size={16}
-      />
-    );
-  }
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-grid size-4 shrink-0 place-items-center rounded-[4px] bg-secondary text-muted-foreground-1 shadow-[inset_0_0_0_0.5px_var(--border-2)]"
-    >
-      <MessageSquare className="size-2.5" />
-    </span>
-  );
-}
-
-function CardHeader({ message }: { message: InboundMessage }): React.JSX.Element {
-  switch (message.kind) {
-    case "crew_update":
-      return (
-        <span className="flex items-center gap-1.5 text-micro font-medium text-muted-foreground-2">
-          <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-          <span>Crew update</span>
-        </span>
-      );
-    case "thread": {
-      const label = (
-        <span className="flex min-w-0 items-center gap-1">
-          {message.threadCode && (
-            <span className="shrink-0 font-mono text-muted-foreground-1 tabular-nums">
-              {message.threadCode}
-            </span>
-          )}
-          <span className="min-w-0 truncate font-medium text-foreground/90">
-            {message.title || (message.threadCode ? "" : "Another thread")}
-          </span>
-        </span>
-      );
-      return (
-        <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-          <SenderAvatar message={message} />
-          {message.threadId ? (
-            <AppLink
-              to={`/threads/${message.threadId}`}
-              className="flex min-w-0 items-center rounded-sm hover:underline"
-            >
-              {label}
-            </AppLink>
-          ) : (
-            label
-          )}
-          <span className="shrink-0">sent a message</span>
-        </span>
-      );
-    }
-    case "issue_comment":
-      return (
-        <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-          <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
-          <span className="shrink-0">Comment on</span>
-          {message.issueCode && (
-            <span className="shrink-0 font-mono text-muted-foreground-1 tabular-nums">
-              {message.issueCode}
-            </span>
-          )}
-          {message.title && (
-            <span className="min-w-0 truncate text-foreground/90">{message.title}</span>
-          )}
-          {message.author && <span className="shrink-0">· {message.author}</span>}
-        </span>
-      );
-    case "connector": {
-      const via =
-        message.via === "lark" ? "Lark" : message.via === "github" ? "GitHub" : message.via || "Connector";
-      return (
-        <span className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-          <Radio className="size-3 shrink-0" aria-hidden="true" />
-          <span className="shrink-0 font-medium">{via}</span>
-          {message.author && <span className="shrink-0 truncate">· {message.author}</span>}
-          {message.title && <span className="min-w-0 truncate">· {message.title}</span>}
-        </span>
-      );
-    }
-  }
+function refId(t: ThreadRef): string {
+  return "threadId" in t ? t.threadId : t.id;
 }
 
 /**
- * Flat, left-aligned card for a message an agent or integration sent to this thread. Shown in
- * place of the owner's right-aligned bubble so it never looks like the owner wrote it.
+ * Resolves a thread by id or `TH-n` code from data the app already caches (thread list and
+ * fleet summary), so a message parsed from an old text header ("TH-78") still links to the
+ * thread. Only when neither has it does it search the server, archived threads included.
  */
-export function InboundMessageCard({
+export function useResolvedThreadRef(
+  threadId: string | undefined,
+  threadCode: string | undefined,
+): ThreadRef | undefined {
+  const fleet = useFleetSummary({ staleTime: 10_000 });
+  const threads = useThreads({ archived: false, limit: 200 }, { staleTime: 30_000 });
+  const code = threadCode?.trim().toUpperCase();
+  const cached = React.useMemo(() => {
+    const pools: ThreadRef[][] = [threads.data ?? [], fleet.data?.threads ?? []];
+    for (const pool of pools) {
+      const hit = pool.find(
+        (t) => (threadId && refId(t) === threadId) || (code && t.code?.toUpperCase() === code),
+      );
+      if (hit) return hit;
+    }
+    return undefined;
+  }, [threads.data, fleet.data?.threads, threadId, code]);
+  const search = useThreads(
+    { q: code || threadId, archived: true, limit: 5 },
+    {
+      enabled: Boolean(!cached && (code || threadId) && !threads.isLoading && !fleet.isLoading),
+      staleTime: 60_000,
+    },
+  );
+  if (cached) return cached;
+  return search.data?.find(
+    (t) => (threadId && t.id === threadId) || (code && t.code?.toUpperCase() === code),
+  );
+}
+
+/** Thread link with the app's hover card; plain text until the thread is known. */
+function ThreadRefChip({
+  threadId,
+  threadCode,
+  className,
+}: {
+  threadId?: string;
+  threadCode?: string;
+  className?: string;
+}): React.JSX.Element | null {
+  const thread = useResolvedThreadRef(threadId, threadCode);
+  if (thread) {
+    return <ThreadEntityChip thread={thread} codeLabel={threadCode} className={className} />;
+  }
+  if (!threadCode && !threadId) return null;
+  return (
+    <span className={cn("font-mono tabular-nums", className)}>{threadCode ?? threadId}</span>
+  );
+}
+
+/** Issue link with the app's hover card; plain code until the issue loads. */
+function IssueRefChip({ code, className }: { code: string; className?: string }): React.JSX.Element {
+  const detail = useIssue(code, { staleTime: 30_000 });
+  const issue: Issue | undefined = detail.data?.issue;
+  if (issue) return <IssueEntityChip issue={issue} className={className} />;
+  return <span className={cn("font-mono tabular-nums", className)}>{code}</span>;
+}
+
+function viaLabel(via: string | undefined): string {
+  if (via === "lark") return "Lark";
+  if (via === "github") return "GitHub";
+  return via || "Connector";
+}
+
+/** Parent-moved signal of a crew update item: which stacked layers fell behind. */
+export function crewStackNote(item: MessageSourceItem): string {
+  const parts: string[] = [];
+  if (item.stackParent && (item.stackBehind ?? 0) > 0) {
+    parts.push(`${item.stackBehind} behind ${item.stackParent}`);
+  }
+  if (item.restackChildren && item.restackChildren.length > 0) {
+    parts.push(`behind it: ${item.restackChildren.join(", ")}`);
+  }
+  return parts.length > 0 ? `Restack: ${parts.join("; ")}` : "";
+}
+
+/** One-line plain text of an inbound message, for the 2-line bubble. */
+export function inboundPreviewText(message: InboundMessage): string {
+  if (message.kind === "crew_update") {
+    return message.items
+      .map((it) => {
+        const summary = it.summary?.replace(/^[-*•]\s+/, "").trim();
+        const head = [it.title || it.threadCode, it.status && `(${statusLabel(it.status)})`]
+          .filter(Boolean)
+          .join(" ");
+        const line = summary ? `${head}: ${summary}` : head;
+        const stack = crewStackNote(it);
+        return stack ? `${line} (${stack})` : line;
+      })
+      .join(" · ");
+  }
+  return message.body.replace(/\s+/g, " ").trim();
+}
+
+/** "Message from TH-78" line above the bubble, with linked sender chips. */
+function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.Element {
+  const chipClass = "mx-0 text-[11.5px]";
+  let from: React.ReactNode;
+  switch (message.kind) {
+    case "thread":
+      from = (
+        <ThreadRefChip
+          threadId={message.threadId}
+          threadCode={message.threadCode}
+          className={chipClass}
+        />
+      );
+      break;
+    case "crew_update":
+      from = message.items.length > 0 ? (
+        <span className="inline-flex flex-wrap items-center gap-x-1">
+          {message.items.map((it, idx) => (
+            <ThreadRefChip
+              key={`${it.threadId || it.threadCode}-${idx}`}
+              threadId={it.threadId || undefined}
+              threadCode={it.threadCode}
+              className={chipClass}
+            />
+          ))}
+        </span>
+      ) : (
+        <span>crew</span>
+      );
+      break;
+    case "issue_comment":
+      from = (
+        <span className="inline-flex items-center gap-1">
+          {message.author && <span className="text-muted-foreground-1">{message.author}</span>}
+          <span>on</span>
+          {message.issueCode ? <IssueRefChip code={message.issueCode} className={chipClass} /> : <span>an issue</span>}
+        </span>
+      );
+      break;
+    case "connector":
+      from = (
+        <span className="inline-flex items-center gap-1">
+          <span className="text-muted-foreground-1">{viaLabel(message.via)}</span>
+          {message.author && <span>· {message.author}</span>}
+        </span>
+      );
+      break;
+  }
+  const lead =
+    message.kind === "crew_update"
+      ? "Crew update from"
+      : message.kind === "issue_comment"
+        ? "Comment from"
+        : "Message from";
+  return (
+    <span
+      data-slot="inbound-message-from"
+      className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1 pr-1 text-[11.5px] text-muted-foreground-2"
+    >
+      <ArrowUpRight aria-hidden="true" className="size-3 shrink-0 rotate-180 text-muted-foreground-3" />
+      <span className="shrink-0">{lead}</span>
+      {from}
+    </span>
+  );
+}
+
+/**
+ * Variant A: the owner's own right-aligned bubble, labelled "Message from TH-78" above it,
+ * with the text clamped to two lines. The sender label links to the thread (hover card).
+ */
+export function InboundMessageBubble({
   message,
   attachments,
   className,
 }: {
   message: InboundMessage;
-  /** Extra content above the body (e.g. attachment thumbnails). */
   attachments?: React.ReactNode;
   className?: string;
 }): React.JSX.Element {
+  const [expanded, setExpanded] = React.useState(false);
+  const text = inboundPreviewText(message);
   return (
     <div
       data-slot="inbound-message"
+      data-variant="bubble"
       data-kind={message.kind}
-      className={cn(CARD_CLASS, "flex flex-col gap-1.5", className)}
+      className={cn("flex min-w-0 max-w-full flex-col items-end gap-1", className)}
     >
-      <CardHeader message={message} />
-      {message.kind === "crew_update" ? (
-        message.items.length > 0 ? (
-          <div className="-mx-1 flex flex-col">
-            {message.items.map((item, idx) => (
-              <CrewUpdateRow
-                key={`${item.threadId || item.threadCode || "crew"}-${idx}`}
-                item={item}
-              />
-            ))}
-          </div>
-        ) : null
-      ) : (
-        <>
-          {attachments}
-          {message.body && (
-            <CollapsibleMessageText>
-              <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.55] text-foreground/90">
-                {message.body}
-              </p>
-            </CollapsibleMessageText>
-          )}
-        </>
-      )}
+      <MessageFromLine message={message} />
+      <div className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground">
+        {attachments}
+        {text && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            title={expanded ? undefined : "Show the whole message"}
+            className="block w-full cursor-pointer text-left outline-none"
+          >
+            <p
+              className={cn(
+                "whitespace-pre-wrap break-words",
+                !expanded && "line-clamp-2",
+              )}
+            >
+              {expanded && message.kind !== "crew_update" ? message.body : text}
+            </p>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

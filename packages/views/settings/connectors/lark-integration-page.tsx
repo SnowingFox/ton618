@@ -20,13 +20,13 @@ import {
   Badge,
   Button,
   LarkLogo,
-  buttonVariants,
-  cn,
   SettingsCard,
   SettingsRow,
   SettingsSection,
   Skeleton,
   Switch,
+  buttonVariants,
+  cn,
   toast,
 } from "@ton618/ui";
 import { AppLink } from "../../navigation";
@@ -69,7 +69,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-lg border-[0.5px] border-card-hairline bg-card text-foreground shadow-card">
-            <LarkLogo className="size-5" />
+            <LarkLogo size={20} />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">

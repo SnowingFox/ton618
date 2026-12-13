@@ -1,12 +1,14 @@
 import type { SkillEntry, TurnAttachment } from "@ton618/core";
 
-export type SlashCommandId = "plan" | "side" | "btw" | "compact" | "clear" | "fast";
+export type SlashCommandId = "plan" | "side" | "compact" | "clear" | "fast";
 
 export interface SlashCommandItem {
   id: SlashCommandId;
   command: string;
   label: string;
   description: string;
+  /** Other words that find this command in the slash menu (e.g. `btw` finds `/side`). */
+  aliases?: readonly string[];
 }
 
 export type SlashMenuEntry =
@@ -21,6 +23,7 @@ export interface ComposerSubmitMeta {
 export type ComposerTextSegment =
   | { kind: "text"; text: string; start: number; end: number }
   | { kind: "plan"; text: string; start: number; end: number }
+  /** Leading `/side` (or its `/btw` alias) token. The kind keeps its old name for styling. */
   | { kind: "btw"; text: string; start: number; end: number }
   | {
       kind: "skill";
@@ -42,12 +45,7 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     command: "/side",
     label: "New side thread",
     description: "Ask on the side without interrupting",
-  },
-  {
-    id: "btw",
-    command: "/btw",
-    label: "Side Question",
-    description: "Ask a side question without interrupting",
+    aliases: ["btw"],
   },
   {
     id: "compact",
@@ -72,23 +70,16 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 /** Leading `/plan ` prefix with trailing whitespace. */
 export const PLAN_PREFIX = /^\s*\/plan\s+/i;
 
-/** Leading `/btw ` prefix with trailing whitespace. */
-export const BTW_PREFIX = /^\s*\/btw\s+/i;
-
-/** Leading `/side ` prefix with trailing whitespace. */
-export const SIDE_PREFIX = /^\s*\/side\s+/i;
+/** Leading `/side ` (or `/btw `, its alias) prefix with trailing whitespace. */
+export const SIDE_PREFIX = /^\s*\/(?:side|btw)\s+/i;
 
 const LEADING_PLAN_TOKEN_RE = /^(\s*)(\/plan)(?=\s|$)/i;
-const LEADING_BTW_TOKEN_RE = /^(\s*)(\/(?:btw|side))(?=\s|$)/i;
-const LEADING_SIDE_TOKEN_RE = /^(\s*)(\/side)(?=\s|$)/i;
+/** `/btw` is kept as an alias of `/side` so muscle memory still opens a side chat. */
+const LEADING_SIDE_TOKEN_RE = /^(\s*)(\/(?:side|btw))(?=\s|$)/i;
 const SLASH_WORD_RE = /(^|\s)(\/([a-zA-Z0-9_.:-]+))(?=\s|$)/g;
 
 export function hasLeadingPlanToken(text: string): boolean {
   return LEADING_PLAN_TOKEN_RE.test(text);
-}
-
-export function hasLeadingBtwToken(text: string): boolean {
-  return LEADING_BTW_TOKEN_RE.test(text);
 }
 
 export function hasLeadingSideToken(text: string): boolean {
@@ -99,12 +90,8 @@ export function stripLeadingPlanToken(text: string): string {
   return text.replace(/^\s*\/plan(?:\s+|$)/i, "");
 }
 
-export function stripLeadingBtwToken(text: string): string {
-  return text.replace(/^\s*\/(?:btw|side)(?:\s+|$)/i, "");
-}
-
 export function stripLeadingSideToken(text: string): string {
-  return text.replace(/^\s*\/side(?:\s+|$)/i, "");
+  return text.replace(/^\s*\/(?:side|btw)(?:\s+|$)/i, "");
 }
 
 export function prependLeadingPlanToken(text: string): string {
@@ -155,7 +142,8 @@ export function filterSlashCommands(query: string): SlashCommandItem[] {
     (cmd) =>
       cmd.id.includes(q) ||
       cmd.label.toLowerCase().includes(q) ||
-      cmd.description.toLowerCase().includes(q),
+      cmd.description.toLowerCase().includes(q) ||
+      (cmd.aliases ?? []).some((alias) => alias.includes(q)),
   );
 }
 
@@ -190,7 +178,7 @@ export function filterSkills(
 
 /**
  * Split composer or transcript text into plain text and inline highlighted
- * slash tokens (`/plan`, `/btw`, and any known `/<skill>`).
+ * slash tokens (`/plan`, `/side`, and any known `/<skill>`).
  * Preserves the original string byte-for-byte so backdrop overlays align
  * identically with `<textarea>` glyph positions.
  */
@@ -203,9 +191,9 @@ export function tokenizeComposerText(
   const segments: ComposerTextSegment[] = [];
   let cursor = 0;
 
-  // 1. Check leading `/plan` or `/btw` token.
+  // 1. Check leading `/plan` or `/side` token.
   const planMatch = LEADING_PLAN_TOKEN_RE.exec(text);
-  const btwMatch = !planMatch ? LEADING_BTW_TOKEN_RE.exec(text) : null;
+  const sideMatch = !planMatch ? LEADING_SIDE_TOKEN_RE.exec(text) : null;
   if (planMatch) {
     const ws = planMatch[1] ?? "";
     const tok = planMatch[2] ?? "/plan";
@@ -219,9 +207,9 @@ export function tokenizeComposerText(
       end: ws.length + tok.length,
     });
     cursor = ws.length + tok.length;
-  } else if (btwMatch) {
-    const ws = btwMatch[1] ?? "";
-    const tok = btwMatch[2] ?? "/btw";
+  } else if (sideMatch) {
+    const ws = sideMatch[1] ?? "";
+    const tok = sideMatch[2] ?? "/side";
     if (ws.length > 0) {
       segments.push({ kind: "text", text: ws, start: 0, end: ws.length });
     }
@@ -234,8 +222,8 @@ export function tokenizeComposerText(
     cursor = ws.length + tok.length;
   }
 
-  // 2. Scan remaining text for known `/<skill>` tokens (outside `/btw` questions).
-  if (!btwMatch && knownSkillNames.size > 0 && cursor < text.length) {
+  // 2. Scan remaining text for known `/<skill>` tokens (outside `/side` questions).
+  if (!sideMatch && knownSkillNames.size > 0 && cursor < text.length) {
     const rest = text.slice(cursor);
     SLASH_WORD_RE.lastIndex = 0;
     let lastEmit = 0;
@@ -335,7 +323,7 @@ export function getSkillNamesFromAttachments(
 export type ComposerSubmitAction =
   | { type: "none" }
   | { type: "slash"; command: SlashCommandItem }
-  | { type: "btw"; question: string }
+  | { type: "side"; question: string }
   | { type: "steer"; text: string; planMode: boolean; skills: SkillEntry[] }
   | { type: "submit"; text: string; planMode: boolean; skills: SkillEntry[] };
 
@@ -343,7 +331,7 @@ export type ComposerPrimaryControl = "stop" | "send";
 
 /**
  * While streaming with no sendable input, show only Stop; once the user enters
- * sendable text (or attaches files outside `/btw`), swap directly to Send so
+ * sendable text (or attaches files outside `/side`), swap directly to Send so
  * both buttons never appear side by side.
  */
 export function resolveComposerPrimaryControl(params: {
@@ -353,8 +341,8 @@ export function resolveComposerPrimaryControl(params: {
 }): ComposerPrimaryControl {
   const trimmed = params.value.trim();
   let hasInput = false;
-  if (hasLeadingBtwToken(trimmed)) {
-    hasInput = stripLeadingBtwToken(trimmed).trim().length > 0;
+  if (hasLeadingSideToken(trimmed)) {
+    hasInput = stripLeadingSideToken(trimmed).trim().length > 0;
   } else if (hasLeadingPlanToken(trimmed)) {
     hasInput =
       stripLeadingPlanToken(trimmed).trim().length > 0 || params.hasAttachments;
@@ -366,7 +354,8 @@ export function resolveComposerPrimaryControl(params: {
 
 /**
  * Decide what Enter / Send should do directly from the editable text.
- * `/btw <question>` always routes to `btw` (even while streaming).
+ * `/side <question>` (or `/btw <question>`) always routes to `side`, opening a side chat
+ * (even while streaming).
  * `/plan <prompt>` routes to `submit` (or `steer`) with `planMode: true` and
  * the clean prompt body.
  * Immediate commands (`/compact`, `/fast`, `/clear`) execute on exact match.
@@ -380,10 +369,10 @@ export function resolveComposerSubmitAction(params: {
   const trimmed = params.value.trim();
   const availableSkills = params.availableSkills ?? [];
 
-  if (hasLeadingBtwToken(trimmed)) {
-    const question = stripLeadingBtwToken(trimmed).trim();
+  if (hasLeadingSideToken(trimmed)) {
+    const question = stripLeadingSideToken(trimmed).trim();
     if (!question) return { type: "none" };
-    return { type: "btw", question };
+    return { type: "side", question };
   }
 
   if (hasLeadingPlanToken(trimmed)) {
@@ -403,7 +392,6 @@ export function resolveComposerSubmitAction(params: {
       (c) =>
         c.id !== "plan" &&
         c.id !== "side" &&
-        c.id !== "btw" &&
         c.command === trimmed.toLowerCase(),
     );
     if (exactSlash) {
