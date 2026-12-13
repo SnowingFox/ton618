@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/provider"
 )
 
 // WireFormat is the model API dialect of an endpoint.
@@ -366,6 +368,27 @@ func (c *priceCatalog) lookup(ctx context.Context, model string) (ModelPrice, bo
 	}
 	p, ok := c.prices[strings.TrimPrefix(model, "official/")]
 	return p, ok
+}
+
+// resolveAlias picks the id a default upstream knows a catalog model by: the catalog id when the
+// upstream lists it ("anthropic/claude-opus-5-5", OpenRouter style), else a Magpie routing group
+// ("auto/claude-opus-5-5"), else the bare model name. With no listing the catalog id is sent.
+func (c *priceCatalog) resolveAlias(ctx context.Context, m provider.OfficialCatalogModel) string {
+	if !c.fresh() {
+		c.refresh(ctx)
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.prices) == 0 {
+		return m.ID
+	}
+	bare := strings.TrimPrefix(m.ID, m.Maker+"/")
+	for _, id := range []string{m.ID, "auto/" + bare, bare} {
+		if _, ok := c.prices[id]; ok {
+			return id
+		}
+	}
+	return m.ID
 }
 
 // available reports whether the last /v1/models fetch succeeded (refreshing when stale).

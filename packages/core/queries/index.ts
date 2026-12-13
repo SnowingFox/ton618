@@ -125,6 +125,7 @@ export * from "./github";
 export * from "./auth";
 export * from "./issues";
 export * from "./connectors";
+export * from "./model-connections";
 export * from "./dev-auth";
 export * from "./integrations";
 export * from "./hover-intent";

@@ -80,6 +80,26 @@ func (a *Aggregator) RefreshSource(ctx context.Context, sourceID string, rt node
 	return nil, fmt.Errorf("provider source %q not registered", sourceID)
 }
 
+// ServerSideSource is implemented by Sources that discover from the server itself and never
+// touch a node (the official gateway), so they run even when no node is connected.
+type ServerSideSource interface {
+	ServerSide() bool
+}
+
+// DiscoverServerSide runs only the server-side Sources (no node needed): the hosted case where
+// the caller has no paired computer online.
+func (a *Aggregator) DiscoverServerSide(ctx context.Context, targetID string, disabled map[string]bool) *AggregatedDiscovery {
+	saved := a.sources
+	server := make([]Source, 0, len(saved))
+	for _, src := range saved {
+		if ss, ok := src.(ServerSideSource); ok && ss.ServerSide() {
+			server = append(server, src)
+		}
+	}
+	sub := &Aggregator{sources: server, workspaceID: a.workspaceID, perSourceTimeout: a.perSourceTimeout}
+	return sub.DiscoverAllFiltered(ctx, nil, targetID, disabled)
+}
+
 // DiscoverAll runs every registered Source concurrently, deduplicates models by route,
 // merges live quota windows, and persists quota snapshots when a QuotaStore is attached.
 func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targetID string) *AggregatedDiscovery {

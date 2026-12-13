@@ -1,5 +1,5 @@
-import { MessageSquare, Plug } from "lucide-react"
-import { GitHubLogo } from "@ton618/ui/icons/logos"
+import { Plug } from "lucide-react"
+import { GitHubLogo, LarkLogo } from "@ton618/ui/icons/logos"
 
 import { Section, SectionHeader } from "@/components/site/primitives"
 import { docs } from "@/lib/site"
@@ -12,7 +12,7 @@ const ITEMS = [
     href: docs("integrations/github"),
   },
   {
-    icon: <MessageSquare aria-hidden className="size-5" />,
+    icon: <LarkLogo size={20} />,
     title: "Lark / Feishu",
     body: "DMs, group mentions and thread replies reach a Captain over a long connection. Its replies go back to the same chat.",
     href: docs("integrations/lark"),

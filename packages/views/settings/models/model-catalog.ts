@@ -21,7 +21,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   zai: "Z.ai",
   xai: "xAI",
   qwen: "Qwen",
-  kimi: "Kimi",
+  kimi: "Moonshot AI",
   mistral: "Mistral",
   minimax: "MiniMax",
   magpie: "Magpie",
@@ -55,6 +55,13 @@ const KNOWN_PROVIDER_KEYS: readonly [string, string][] = [
 
 /** The model's maker (not the route it is reached through). */
 export function modelProviderKey(model: ModelCatalogEntry): string {
+  const maker = model.maker?.trim().toLowerCase();
+  if (maker) {
+    for (const [needle, key] of KNOWN_PROVIDER_KEYS) {
+      if (maker.includes(needle)) return key;
+    }
+    return maker;
+  }
   const p = model.provider.toLowerCase();
   for (const [needle, key] of KNOWN_PROVIDER_KEYS) {
     if (p.includes(needle)) return key;

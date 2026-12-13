@@ -1,6 +1,6 @@
 ---
 title: Models & routes
-description: One model catalog from your subscriptions, Magpie gateways and your own API keys, with effort levels, fast mode and quota windows.
+description: One model catalog from the Official gateway, your subscriptions (signed in on the web), Magpie gateways and your own API keys, with effort levels, fast mode and quota windows.
 icon: Cpu
 ---
 
@@ -14,10 +14,10 @@ Manage connections in **Settings → Models & Connections**, or inspect them wit
 
 | Route kind | What it is | Billing |
 | --- | --- | --- |
-| `subscription` | A signed-in Claude Code or Codex account on a target (`claude` / `codex` login), or the OpenCode CLI | Your subscription; ton618 shows its 5h / 7d windows |
+| `subscription` | A Codex or Claude subscription [signed in on the web](#sign-in-per-provider), or a `claude` / `codex` CLI login on a target, or the OpenCode CLI | Your subscription; ton618 shows its 5h / 7d windows |
 | `magpie` | A [Magpie](#magpie) gateway, usually the personal relay on `127.0.0.1:3425` | Whatever Magpie routes to; $0 on ton618 |
 | `byok` | Your own API key or endpoint: Anthropic, OpenAI, OpenRouter, Google, xAI, coding plans, or any OpenAI- / Anthropic-compatible URL | Your provider bills you; $0 on ton618 |
-| `official` | The ton618 [platform gateway](#platform-gateway) | Workspace credits ([Billing](/docs/account/billing)) |
+| `official` | The TON 618 [Official gateway](#official-gateway): one entry per model, named `maker/model` | Workspace credits at provider list price ([Billing](/docs/account/billing)) |
 | `builtin` | Models the OpenCode CLI ships with, needing no extra connection | Per provider |
 
 ```bash
@@ -28,19 +28,33 @@ ton models --route byok            # only your own keys
 
 ## Connections
 
-The model picker groups models into Favorites, Featured, and one section per route, with older models collapsed; search across all of them. Star a model in its detail card to pin it to Favorites with its effort and fast setting.
+The model picker groups models into Favorites, Featured, and one section per route (the Official route splits into one section per maker), with older models collapsed; search across all of them. Star a model in its detail card to pin it to Favorites with its effort and fast setting.
+
+A model that can't run yet stays in the picker, greyed out, with the reason ("Official gateway not configured", "Connect your Codex subscription") and a **Connect** action that opens the right place in **Settings → Models**. The composer never picks such a model on its own.
 
 **Settings → Models & Connections → Add connection** groups the presets the way you are likely to think about them:
 
 | Group | Presets |
 | --- | --- |
-| Subscriptions & Local | Codex (chatgpt.com), Claude, OpenCode (local CLI), Magpie (`127.0.0.1:3425`) |
+| Subscriptions & Local | Codex (sign in with ChatGPT, device code), Claude (setup token), OpenCode (local CLI), Magpie (`127.0.0.1:3425`) |
 | Coding plans | OpenCode Go, GLM Coding Plan (z.ai), Kimi Code, DeepSeek, Ollama (`127.0.0.1:11434`) |
-| API keys & custom endpoints | Anthropic, OpenAI, OpenRouter, Google, xAI, Custom endpoint |
+| API keys & custom endpoints | Anthropic, OpenAI, OpenRouter, Google, xAI, Moonshot AI (Kimi), Z.ai (GLM), Qwen (Alibaba Cloud), MiniMax, Custom endpoint |
 
 A custom endpoint takes a base URL, a key and the wire API (*Chat completions*, *Responses* or *Anthropic messages*). A connection can be scoped to the whole workspace or kept personal. Keys are encrypted on the server and never sent to targets or cloud machines: harness traffic goes through the [gateway](#the-gateway) with a turn-scoped token.
 
 Which harnesses can use a BYOK route depends on its protocol: Anthropic keys work with Claude Code and OpenCode, OpenAI keys with Codex and OpenCode, and other endpoints with all three.
+
+## Sign in per provider
+
+Subscriptions connect on the web, with no CLI on the machine that runs the agent. The connection belongs to you (not the workspace), is stored encrypted with the server's secret key, refreshed by the server, never logged, and injected into every turn you start: threads, bots, crew and subagents, on any target.
+
+| Provider | How to connect | Why |
+| --- | --- | --- |
+| **Codex** (ChatGPT plan) | **Settings → Models → Add connection → Codex → Get a device code**. Copy the code, open the verification page, sign in to ChatGPT and approve. | OpenAI supports device-code sign-in for Codex. Personal accounts first turn on *Enable device code authorization for Codex* in ChatGPT Settings → Security; in a workspace, the owner allows it under Workspace settings → Permissions & roles → Codex Local. |
+| **Claude** (Pro / Max) | Run `claude setup-token` once on any computer with the Claude CLI, sign in, and paste the `sk-ant-oat01-…` token into **Add connection → Claude**. | Anthropic has no web OAuth for Claude subscriptions in third-party apps. The setup token is the long-lived credential Anthropic provides for this. |
+| **Grok (xAI), Gemini, DeepSeek, Qwen, Kimi, Z.ai (GLM), MiniMax** | Use them on the [Official gateway](#official-gateway) (workspace credits), or add your own API key under **API keys**. | ton618 doesn't use third-party subscription OAuth for these providers. Their models run through the Official gateway or your own key. |
+
+The `claude login` / `codex login` CLI sessions on a paired device keep working as an alternative, as do Anthropic and OpenAI API keys.
 
 ## Effort levels
 
@@ -86,11 +100,70 @@ Magpie is a local model gateway that pools subscriptions and keys behind one Ope
 - **Personal relay** (desktop): a signed-in desktop app enrolls this computer and streams responses from your local Magpie on `127.0.0.1:3425` to the server over `/ws/nodes`. It is owner-only: teammates and other workspaces can never use it, and it costs nothing on ton618.
 - **Server-side Magpie**: set `TON618_MAGPIE_URL` and the server discovers Magpie's models as a `magpie` route.
 
-## Platform gateway
+## Official gateway
 
-A hosted ton618 can offer models without any keys of your own through the **official** route. Calls are metered per token and drawn from the plan's included model credits, then from the balance. Self-hosters back it with headless Magpie (`docker compose --profile platform-magpie up -d`) or any upstream via `TON618_OFFICIAL_UPSTREAM_URL` and `TON618_OFFICIAL_UPSTREAM_KEY`.
+The **TON 618 Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls are metered per token at the provider's list price, with no markup, and drawn from the plan's included model credits, then from the balance. **BYOK** means you can also run the model on your own key from its maker.
+
+Prices are USD per 1M tokens. Tiered prices apply above the context size shown in brackets.
+
+| Model | ID | Context | Input (cached) | Output | BYOK | Harnesses |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Fable 5.2 | `anthropic/claude-fable-5-2` | 1M | $8.00 ($0.20) | $40.00 | ✓ | Claude Code, OpenCode |
+| Claude Opus 5.5 (default) | `anthropic/claude-opus-5-5` | 1M | $4.00 ($0.20) | $20.00 | ✓ | Claude Code, OpenCode |
+| Claude Sonnet 5.5 | `anthropic/claude-sonnet-5-5` | 1M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
+| Claude Haiku 5.5 | `anthropic/claude-haiku-5-5` | 1M | $0.10 ($0.01); >100K $0.50 ($0.05) | $0.50; >100K $2.50 | ✓ | Claude Code, OpenCode |
+| GPT-6.3 Astra | `openai/gpt-6.3-astra` | 1.05M | $8.00 ($0.40); >272K $16.00 | $40.00; >272K $60.00 | ✓ | Claude Code, Codex, OpenCode |
+| GPT-6.2 Astra | `openai/gpt-6.2-astra` | 1.05M | $8.00 ($0.40); >272K $16.00 | $40.00; >272K $60.00 | ✓ | Claude Code, Codex, OpenCode |
+| GPT-6.2 Sol | `openai/gpt-6.2-sol` | 1.05M | $2.00 ($0.10); >272K $4.00 | $10.00; >272K $15.00 | ✓ | Claude Code, Codex, OpenCode |
+| GPT-6.1 Sol | `openai/gpt-6.1-sol` | 1.05M | $2.00 ($0.10); >272K $4.00 | $10.00; >272K $15.00 | ✓ | Claude Code, Codex, OpenCode |
+| GPT-6 Luna | `openai/gpt-6-luna` | 1.05M | $0.10 ($0.01); >272K $0.20 | $0.50; >272K $0.75 | ✓ | Claude Code, Codex, OpenCode |
+| GPT-6.1 Terra | `openai/gpt-6.1-terra` | 1.05M | $1.00 ($0.05); >272K $2.00 | $5.00; >272K $7.50 | ✓ | Claude Code, Codex, OpenCode |
+| Grok 4.7 | `xai/grok-4.7` | 500K | $2.00 ($0.50); ≥200K $4.00 | $6.00; ≥200K $12.00 | ✓ | Claude Code, OpenCode |
+| Grok 4.6 | `xai/grok-4.6` | 500K | $2.00 ($0.50); ≥200K $4.00 | $6.00; ≥200K $12.00 | ✓ | Claude Code, OpenCode |
+| Grok 4.5 | `xai/grok-4.5` | 500K | $2.00 ($0.30); ≥200K $4.00 | $6.00; ≥200K $12.00 | ✓ | Claude Code, OpenCode |
+| Kimi K3.1 Pro | `moonshotai/kimi-k3.1-pro` | 1.05M | $2.00 ($0.20) | $10.00 | | Claude Code, OpenCode |
+| Kimi K3 | `moonshotai/kimi-k3` | 1.05M | $3.00 ($0.30) | $15.00 | | Claude Code, OpenCode |
+| GLM-5.3 | `zai/glm-5.3` | 1.05M | $1.40 ($0.26) | $4.40 | | Claude Code, OpenCode |
+| GLM-5.3-Flash | `zai/glm-5.3-flash` | 1.05M | $0.15 ($0.03) | $0.50 | | Claude Code, OpenCode |
+| DeepSeek V4.1 Flash 1017 | `deepseek/deepseek-v4.1-flash-1017` | 1.05M | $0.30 ($0.006) | $1.20 | | Claude Code, OpenCode |
+| DeepSeek V4 Pro | `deepseek/deepseek-v4-pro` | 1.05M | $1.74 ($0.145) | $3.48 | | Claude Code, OpenCode |
+| DeepSeek V4 Flash 0731 | `deepseek/deepseek-v4-flash-0731` | 1.05M | $0.14 ($0.028) | $0.28 | | Claude Code, OpenCode |
+| Gemini 4 Carbon | `google/gemini-4-carbon` | 1.05M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
+| Gemini 4 Argon | `google/gemini-4-argon` | 1.05M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
+| Gemini 4 Neon | `google/gemini-4-neon` | 1.05M | $3.00 ($0.15) | $15.00 | ✓ | Claude Code, OpenCode |
+| Gemini 4 Hydrogen | `google/gemini-4-hydrogen` | 1.05M | $1.50 ($0.075) | $7.50 | ✓ | Claude Code, OpenCode |
+| Gemini 3.8 Flash | `google/gemini-3.8-flash` | 1.05M | $0.75 ($0.075) | $3.75 | ✓ | Claude Code, OpenCode |
+| Qwen3.8 Max | `qwen/qwen3.8-max` | 1M | $2.00 ($0.25) | $6.00 | | Claude Code, OpenCode |
+| Qwen3.8 Flash | `qwen/qwen3.8-flash` | 1M | $0.15 ($0.016) | $0.47 | | Claude Code, OpenCode |
+| MiniMax M4 | `minimax/minimax-m4` | 1M | $0.80 ($0.05) | $3.10 | | Claude Code, OpenCode |
+
+**Harnesses.** The gateway speaks both the Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`, `/v1/responses`) wire formats. Claude Code runs any model through the Anthropic endpoint, OpenCode runs both, and Codex runs OpenAI models only.
+
+When a server has no Official gateway (or its upstream is down), these models stay in the picker, disabled, with *Official gateway not configured*. Until then you can run the same models on your own API key.
 
 API keys with the `gateway` scope can call it directly; **Settings → API keys → Official API** shows ready-to-paste `curl` examples.
+
+### Configure the gateway (self-hosting)
+
+The Official gateway forwards to an upstream you choose (OpenRouter, a Magpie, or the providers' own APIs). Keys live only in the server environment, never in the database or the catalog. Billing uses the catalog's list prices and the Postgres credit ledger.
+
+| Variable | Meaning |
+| --- | --- |
+| `TON618_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed but disabled. |
+| `TON618_OFFICIAL_UPSTREAM_KEY` | Bearer key sent to that upstream. |
+| `TON618_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.3=z-ai/glm-5.3,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
+| `TON618_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `ANTHROPIC`, `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
+| `TON618_OFFICIAL_UPSTREAM_<MAKER>_KEY` | The key for that maker's upstream. |
+
+```bash
+# /etc/ton618/env: everything through OpenRouter, DeepSeek straight to its own API
+TON618_OFFICIAL_UPSTREAM_URL=https://openrouter.ai/api
+TON618_OFFICIAL_UPSTREAM_KEY=sk-or-v1-…
+TON618_OFFICIAL_UPSTREAM_DEEPSEEK_URL=https://api.deepseek.com/anthropic
+TON618_OFFICIAL_UPSTREAM_DEEPSEEK_KEY=sk-…
+```
+
+`GET /api/gateway/status` reports `officialConfigured`, `officialAvailable` and, when unavailable, `officialReason`.
 
 ## Usage
 

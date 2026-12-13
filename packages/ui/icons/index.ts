@@ -36,6 +36,7 @@ export {
   MistralLogo,
   MinimaxLogo,
   GitHubLogo,
+  LarkLogo,
   CustomProviderLogo,
   ProviderLogo,
   type BrandLogoProps,

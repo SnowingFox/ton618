@@ -4,7 +4,6 @@ import {
   ExternalLink,
   Github,
   MessageCircle,
-  MessagesSquare,
   Pencil,
   Plus,
   Trash2,
@@ -20,6 +19,7 @@ import {
 import {
   Badge,
   Button,
+  LarkLogo,
   buttonVariants,
   cn,
   SettingsCard,
@@ -69,7 +69,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-lg border-[0.5px] border-card-hairline bg-card text-foreground shadow-card">
-            <MessagesSquare className="size-5" />
+            <LarkLogo className="size-5" />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -260,7 +260,7 @@ function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: ()
   const users = c.lark?.allowedUsers.length ?? 0;
   return (
     <SettingsRow
-      icon={<MessageCircle className="size-4" />}
+      icon={<LarkLogo className="size-4" />}
       title={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate">{c.name}</span>

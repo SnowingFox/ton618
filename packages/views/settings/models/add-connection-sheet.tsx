@@ -57,6 +57,12 @@ import {
   type ProviderPreset,
 } from "./provider-presets";
 import { useProviderActions } from "./use-provider-actions";
+import { ClaudeWebSignIn, CodexWebSignIn } from "./web-sign-in";
+
+/** Subscriptions with a web sign-in (stored server-side, user-level). */
+function hasWebSignIn(presetId: string): boolean {
+  return presetId === "codex" || presetId === "claude";
+}
 
 export type ConnectionStatusTone =
   | "connected"
@@ -839,6 +845,17 @@ export function AddConnectionSheet({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
+              {/* Web sign-in first (no local CLI needed); the CLI and API key stay as alternatives. */}
+              {hasWebSignIn(selectedPreset.id) && (
+                <div className="flex flex-col gap-3 border-b border-border-1 pb-6 mb-6">
+                  {selectedPreset.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
+                </div>
+              )}
+              {hasWebSignIn(selectedPreset.id) && (
+                <p className="-mt-2 pb-3 text-[11.5px] font-medium tracking-wide text-muted-foreground-3 uppercase">
+                  Or use a CLI login on a paired device
+                </p>
+              )}
               {/* Local discovery status section (flat on canvas) */}
               <div className="flex flex-col gap-3.5 pb-6">
                 <div className="flex items-start justify-between gap-3">

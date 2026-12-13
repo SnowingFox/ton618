@@ -4,6 +4,7 @@ import {
   filterCompatibleModels,
   findModelEntry,
   isModelCompatible,
+  isModelSelectable,
   pickCompatibleModel,
 } from "./model-compat";
 
@@ -201,5 +202,52 @@ describe("findModelEntry", () => {
     );
     expect(findModelEntry(catalog, "gpt-6.2-astra", "nope")).toBe(gptSub);
     expect(findModelEntry(catalog, "", "magpie")).toBeUndefined();
+  });
+});
+
+describe("disabled entries", () => {
+  const officialOff = entry({
+    key: "official/anthropic/claude-opus-5-5",
+    name: "Claude Opus 5.5",
+    routeId: "official",
+    routeKind: "official",
+    harnesses: ["claude-code", "opencode"],
+    featured: true,
+    disabled: true,
+    disabledReason: "Official gateway not configured",
+    connect: "official",
+  });
+  const sonnetOn = entry({
+    key: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    routeId: "subscription:claude",
+    routeKind: "subscription",
+    harnesses: ["claude-code", "opencode"],
+  });
+
+  test("isModelSelectable needs a compatible, enabled entry", () => {
+    expect(isModelSelectable(officialOff, "claude-code")).toBe(false);
+    expect(isModelSelectable(sonnetOn, "claude-code")).toBe(true);
+    expect(isModelSelectable(sonnetOn, "codex")).toBe(false);
+  });
+
+  test("pickCompatibleModel never picks a disabled entry, even the current or a featured one", () => {
+    const models = [officialOff, sonnetOn];
+    expect(
+      pickCompatibleModel(models, "claude-code", {
+        modelKey: officialOff.key,
+        routeId: officialOff.routeId,
+      })?.key,
+    ).toBe(sonnetOn.key);
+    expect(pickCompatibleModel(models, "claude-code")?.key).toBe(sonnetOn.key);
+    expect(
+      pickCompatibleModel(models, "claude-code", null, [
+        { modelKey: officialOff.key, routeId: officialOff.routeId },
+      ] as never)?.key,
+    ).toBe(sonnetOn.key);
+  });
+
+  test("returns undefined when only disabled entries support the harness", () => {
+    expect(pickCompatibleModel([officialOff], "claude-code")).toBeUndefined();
   });
 });

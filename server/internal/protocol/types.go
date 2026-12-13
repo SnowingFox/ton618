@@ -560,6 +560,45 @@ type ModelCatalogEntry struct {
 	Badge           string         `json:"badge,omitempty"`
 	ProviderModelID string         `json:"providerModelId,omitempty"`
 	Older           bool           `json:"older,omitempty"`
+	// Maker is the company that makes the model (anthropic, openai, xai, moonshotai, zai,
+	// deepseek, google, qwen, minimax); the picker groups Official models by it.
+	Maker string `json:"maker,omitempty"`
+	// BYOK: the model can also run on the user's own key from its maker.
+	BYOK bool `json:"byok,omitempty"`
+	// Disabled entries are listed but can't run yet (no connection, gateway not configured);
+	// DisabledReason says why and Connect names what fixes it ("official" | "codex" | "claude").
+	Disabled       bool   `json:"disabled,omitempty"`
+	DisabledReason string `json:"disabledReason,omitempty"`
+	Connect        string `json:"connect,omitempty"`
+	// PriceNote describes long-context pricing ("Above 272K context: $16.00 in / $60.00 out").
+	PriceNote string `json:"priceNote,omitempty"`
+}
+
+// ModelConnection matches @ton618/core/protocol ModelConnection: a subscription the user signed
+// in to on the web (never carries a token).
+type ModelConnection struct {
+	ID           string `json:"id"`
+	Provider     string `json:"provider"` // "codex" | "claude"
+	Label        string `json:"label"`
+	AccountLabel string `json:"accountLabel,omitempty"`
+	PlanType     string `json:"planType,omitempty"`
+	Status       string `json:"status"` // "connected" | "needs_reconnect"
+	LastError    string `json:"lastError,omitempty"`
+	ExpiresAt    string `json:"expiresAt,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+}
+
+// CodexDeviceSession matches @ton618/core/protocol CodexDeviceSession.
+type CodexDeviceSession struct {
+	SessionID       string           `json:"sessionId"`
+	Status          string           `json:"status"` // pending | connected | expired | denied | error
+	UserCode        string           `json:"userCode"`
+	VerificationURL string           `json:"verificationUrl"`
+	Interval        int              `json:"interval"`
+	ExpiresAt       string           `json:"expiresAt"`
+	Message         string           `json:"message,omitempty"`
+	Connection      *ModelConnection `json:"connection,omitempty"`
 }
 
 // QuotaWindow matches @ton618/core/protocol QuotaWindow.
@@ -1478,6 +1517,10 @@ type GatewayRelayStatus struct {
 	MagpieURL         string `json:"magpieUrl,omitempty"`
 	RelayBaseURL      string `json:"relayBaseUrl"`
 	OfficialAvailable bool   `json:"officialAvailable"`
+	// OfficialConfigured: the server has an upstream for the official gateway; OfficialReason
+	// says why the official models can't run when they can't.
+	OfficialConfigured bool   `json:"officialConfigured"`
+	OfficialReason     string `json:"officialReason,omitempty"`
 }
 
 // UsageTotals aggregates token, cost, turn, and thread counters for usage analytics.

@@ -9,6 +9,7 @@ import {
   type FavoriteModelSlot,
   type HarnessId,
   type ModelCatalogEntry,
+  type ModelConnectTarget,
   type ModelGroupingMode,
 } from "@ton618/core";
 import {
@@ -72,6 +73,9 @@ interface PickerGroup {
   kind: GroupKind;
   logo?: string;
   rows: PickerRow[];
+  /** Every row is disabled for the same reason: the header carries the Connect action. */
+  connect?: ModelConnectTarget;
+  connectReason?: string;
 }
 
 const BRAND_LABELS: Record<string, string> = {
@@ -80,17 +84,17 @@ const BRAND_LABELS: Record<string, string> = {
   google: "Google",
   deepseek: "DeepSeek",
   grok: "xAI",
+  kimi: "Moonshot AI",
+  zai: "Z.ai",
+  qwen: "Qwen",
   minimax: "MiniMax",
   cursor: "Cursor",
-  qwen: "Qwen",
-  kimi: "Moonshot",
-  zai: "Z.ai",
   mistral: "Mistral",
   openrouter: "OpenRouter",
   magpie: "Magpie",
 };
 const BRAND_ORDER = Object.keys(BRAND_LABELS);
-const ROUTE_KIND_ORDER = ["subscription", "magpie", "byok", "builtin"];
+const ROUTE_KIND_ORDER = ["subscription", "magpie", "byok", "builtin", "official"];
 
 const ROW_CLASS =
   "relative flex h-(--h-menu-row) w-full min-w-0 cursor-pointer items-center gap-2 rounded px-2 text-left text-label font-normal text-foreground outline-none select-none data-[highlighted]:bg-popover-hover";
@@ -106,6 +110,16 @@ const VIEWPORT_MARGIN = 8;
 function kindRank(entry: ModelCatalogEntry): number {
   const idx = ROUTE_KIND_ORDER.indexOf(entry.routeKind);
   return idx === -1 ? ROUTE_KIND_ORDER.length : idx;
+}
+
+/** Runnable entries first; disabled ones (not connected yet) after them. */
+function disabledRank(entry: ModelCatalogEntry): number {
+  return entry.disabled ? 1 : 0;
+}
+
+/** Settings → Models deep link for a disabled entry's Connect action. */
+export function connectPath(target: ModelConnectTarget): string {
+  return `/settings/models?connect=${encodeURIComponent(target)}`;
 }
 
 function brandLabel(id: string): string {
@@ -215,6 +229,7 @@ export function ModelPicker({
         .map((m, i) => ({ m, i }))
         .sort(
           (a, b) =>
+            disabledRank(a.m) - disabledRank(b.m) ||
             searchTier(a.m, query) - searchTier(b.m, query) ||
             Number(Boolean(a.m.older)) - Number(Boolean(b.m.older)) ||
             kindRank(a.m) - kindRank(b.m) ||
@@ -239,7 +254,9 @@ export function ModelPicker({
 
     const favoriteEntries = favorites
       .map((fav) =>
-        current.find((m) => m.key === fav.modelKey && m.routeId === fav.routeId),
+        current.find(
+          (m) => m.key === fav.modelKey && m.routeId === fav.routeId && !m.disabled,
+        ),
       )
       .filter((m): m is ModelCatalogEntry => Boolean(m));
     if (favoriteEntries.length > 0) {
@@ -255,7 +272,7 @@ export function ModelPicker({
       });
     }
 
-    const featured = current.filter((m) => m.featured);
+    const featured = current.filter((m) => m.featured && !m.disabled);
     if (featured.length > 0) {
       result.push({
         id: "featured",
@@ -276,16 +293,28 @@ export function ModelPicker({
     for (const entry of current) {
       const byRoute = modelGrouping === "route";
       const brand = resolveModelBrandLogo(entry);
-      const id = byRoute ? `route:${entry.routeId}` : `provider:${brand}`;
+      // The Official catalog lists one model per maker (anthropic/…, openai/…, qwen/…), so
+      // even when grouping by route it splits into one group per maker.
+      const official = byRoute && entry.routeKind === "official";
+      const id = official
+        ? `route:official:${brand}`
+        : byRoute
+          ? `route:${entry.routeId}`
+          : `provider:${brand}`;
       let group = buckets.get(id);
       if (!group) {
         group = {
           id,
-          label: byRoute ? entry.routeLabel : brandLabel(brand),
-          kind: byRoute ? "route" : "provider",
-          logo: byRoute
-            ? resolveRouteLogo(entry.routeKind, entry.routeId, entry.provider)
-            : brand,
+          label: official
+            ? `${brandLabel(brand)} · ${entry.routeLabel || "Official"}`
+            : byRoute
+              ? entry.routeLabel
+              : brandLabel(brand),
+          kind: byRoute && !official ? "route" : "provider",
+          logo:
+            byRoute && !official
+              ? resolveRouteLogo(entry.routeKind, entry.routeId, entry.provider)
+              : brand,
           rows: [],
         };
         buckets.set(id, group);
@@ -298,21 +327,39 @@ export function ModelPicker({
     }
 
     const bucketList = [...buckets.values()];
+    const brandRank = (g: PickerGroup) => {
+      const i = BRAND_ORDER.indexOf(g.logo ?? "");
+      return i === -1 ? 99 : i;
+    };
     for (const group of bucketList) {
       group.rows = group.rows
         .map((r, i) => ({ r, i }))
-        .sort((a, b) => kindRank(a.r.entry) - kindRank(b.r.entry) || a.i - b.i)
+        .sort(
+          (a, b) =>
+            disabledRank(a.r.entry) - disabledRank(b.r.entry) ||
+            kindRank(a.r.entry) - kindRank(b.r.entry) ||
+            a.i - b.i,
+        )
         .map(({ r }) => r);
+      const first = group.rows[0]?.entry;
+      if (
+        first?.disabled &&
+        first.connect &&
+        group.rows.every(
+          (r) => r.entry.disabled && r.entry.connect === first.connect,
+        )
+      ) {
+        group.connect = first.connect;
+        group.connectReason = first.disabledReason;
+      }
     }
     bucketList.sort((a, b) => {
       if (modelGrouping === "route") {
         const ka = a.rows[0] ? kindRank(a.rows[0].entry) : 99;
         const kb = b.rows[0] ? kindRank(b.rows[0].entry) : 99;
-        return ka - kb || a.label.localeCompare(b.label);
+        return ka - kb || brandRank(a) - brandRank(b) || a.label.localeCompare(b.label);
       }
-      const ia = BRAND_ORDER.indexOf(a.logo ?? "");
-      const ib = BRAND_ORDER.indexOf(b.logo ?? "");
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.label.localeCompare(b.label);
+      return brandRank(a) - brandRank(b) || a.label.localeCompare(b.label);
     });
     result.push(...bucketList);
 
@@ -343,7 +390,11 @@ export function ModelPicker({
     if (!cardModel) return [];
     const name = modelNameKey(cardModel.name);
     return harnessModels
-      .filter((m) => modelNameKey(m.name) === name)
+      .filter(
+        (m) =>
+          modelNameKey(m.name) === name &&
+          (!m.disabled || modelEntryKey(m) === modelEntryKey(cardModel)),
+      )
       .map((m, i) => ({ m, i }))
       .sort((a, b) => kindRank(a.m) - kindRank(b.m) || a.i - b.i)
       .map(({ m }) => m)
@@ -551,7 +602,14 @@ export function ModelPicker({
     updatePrefs.mutate({ favorites: useComposerStore.getState().favorites });
   };
 
+  const openConnect = (target: ModelConnectTarget) => {
+    setOpen(false);
+    nav.push(connectPath(target));
+  };
+
   const selectEntry = (entry: ModelCatalogEntry, closeAfter: boolean) => {
+    // A disabled entry can't run yet: it stays listed with its reason and a Connect action.
+    if (entry.disabled) return;
     if (modelEntryKey(entry) !== activeKey) onSelectModel(entry);
     const efforts = entry.efforts ?? [];
     const nextEffort = clampEffort(efforts, effort);
@@ -585,7 +643,8 @@ export function ModelPicker({
       return;
     }
     if (event.key === "Enter") {
-      const row = highlightedRow ?? (query ? navRows[0] : undefined);
+      const row =
+        highlightedRow ?? (query ? navRows.find((r) => !r.entry.disabled) : undefined);
       if (row) {
         event.preventDefault();
         selectEntry(row.entry, !isMobile);
@@ -619,10 +678,13 @@ export function ModelPicker({
     .filter(Boolean)
     .join(" · ");
 
-  const renderRow = (row: PickerRow, mobileMode: boolean) => {
+  const renderRow = (row: PickerRow, mobileMode: boolean, groupConnect?: ModelConnectTarget) => {
     const { entry } = row;
     const key = modelEntryKey(entry);
     const selected = key === activeKey;
+    const disabledEntry = entry.disabled === true;
+    // The group header already offers Connect when the whole group shares it.
+    const rowConnect = disabledEntry && entry.connect && entry.connect !== groupConnect ? entry.connect : undefined;
     const meta = row.showMeta ? getModelRouteMeta(entry) : "";
     const price =
       entry.pricing?.inputPer1M !== undefined && entry.pricing?.outputPer1M !== undefined
@@ -634,12 +696,20 @@ export function ModelPicker({
         role="option"
         tabIndex={-1}
         aria-selected={selected}
+        aria-disabled={disabledEntry || undefined}
+        title={disabledEntry ? entry.disabledReason : undefined}
         data-nav={row.rowId}
         data-entry-key={key}
+        data-disabled={disabledEntry ? "" : undefined}
         data-selected={mobileMode && selected ? "" : undefined}
         data-highlighted={!mobileMode && highlightedRowId === row.rowId ? "" : undefined}
-        className={mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS}
+        className={cn(mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS, disabledEntry && "cursor-default")}
         onClick={() => {
+          if (disabledEntry) {
+            // Show the reason in the detail card; nothing is selected.
+            setHighlightedRowId(row.rowId);
+            return;
+          }
           if (mobileMode) {
             setHighlightedRowId(row.rowId);
             selectEntry(entry, false);
@@ -649,16 +719,32 @@ export function ModelPicker({
         }}
         {...(mobileMode ? {} : rowPointerProps(row.rowId))}
       >
-        <ProviderLogo provider={resolveModelBrandLogo(entry)} size={14} className="shrink-0" />
+        <ProviderLogo
+          provider={resolveModelBrandLogo(entry)}
+          size={14}
+          className={cn("shrink-0", disabledEntry && "opacity-45 grayscale")}
+        />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="min-w-0 truncate">{entry.name}</span>
+          <span className={cn("min-w-0 truncate", disabledEntry && "text-muted-foreground-2")}>
+            {entry.name}
+          </span>
           {meta && (
             <span className="shrink-0 truncate text-caption text-muted-foreground-2">{meta}</span>
           )}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-1">
           {price && (
-            <span className="text-caption text-muted-foreground-2 tabular-nums">{price}</span>
+            <span
+              className={cn(
+                "text-caption tabular-nums",
+                disabledEntry ? "text-muted-foreground-3" : "text-muted-foreground-2",
+              )}
+            >
+              {price}
+            </span>
+          )}
+          {rowConnect && (
+            <ConnectButton target={rowConnect} reason={entry.disabledReason} onConnect={openConnect} />
           )}
           {selected && <Check className="size-(--icon-sm) shrink-0 text-foreground" />}
         </span>
@@ -676,6 +762,16 @@ export function ModelPicker({
         <ProviderLogo provider={group.logo} size={12} className="opacity-80" />
       )}
       <span className="truncate">{group.label}</span>
+      {group.connect && (
+        <span className="ml-auto flex min-w-0 shrink items-center gap-1.5 pl-2">
+          {group.connectReason && (
+            <span className="min-w-0 truncate font-normal text-muted-foreground-3">
+              {group.connectReason}
+            </span>
+          )}
+          <ConnectButton target={group.connect} reason={group.connectReason} onConnect={openConnect} />
+        </span>
+      )}
     </div>
   );
 
@@ -694,7 +790,7 @@ export function ModelPicker({
             No models for {HARNESS_META[harness].label}
           </span>
           <span className="text-caption text-muted-foreground-2">
-            Add a subscription or Magpie route that supports this harness.
+            Connect a subscription, an API key or the Official gateway that supports this harness.
           </span>
           <button
             type="button"
@@ -727,7 +823,7 @@ export function ModelPicker({
             {idx > 0 && <div aria-hidden="true" className={SEPARATOR_CLASS} />}
             <div data-anchor={group.id}>
               {renderGroupHeader(group)}
-              {group.rows.map((r) => renderRow(r, mobileMode))}
+              {group.rows.map((r) => renderRow(r, mobileMode, group.connect))}
             </div>
           </React.Fragment>
         ))}
@@ -788,6 +884,7 @@ export function ModelPicker({
           setHighlightedRowId(null);
         }}
         onToggleFavorite={() => handleToggleFavorite(cardModel)}
+        onConnect={openConnect}
       />
     );
   };
@@ -1154,5 +1251,31 @@ export function ModelPicker({
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Small "Connect" chip on a disabled row or group header: opens Settings → Models. */
+function ConnectButton({
+  target,
+  reason,
+  onConnect,
+}: {
+  target: ModelConnectTarget;
+  reason?: string;
+  onConnect: (target: ModelConnectTarget) => void;
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      title={reason}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        e.stopPropagation();
+        onConnect(target);
+      }}
+      className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-[5px] bg-secondary px-1.5 text-micro font-medium text-foreground transition-colors outline-none hover:bg-secondary-hover focus-visible:ring-1 focus-visible:ring-ring/40"
+    >
+      Connect
+    </button>
   );
 }
