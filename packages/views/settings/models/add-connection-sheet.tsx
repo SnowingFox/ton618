@@ -38,6 +38,7 @@ import {
   cn,
   copyText,
   toast,
+  ModelName,
 } from "@ton618/ui";
 import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
@@ -1221,9 +1222,13 @@ export function AddConnectionSheet({
                         key={model.id}
                         className="flex items-center justify-between gap-3 px-3.5 py-2"
                       >
-                        <span className="truncate text-[13px] text-foreground">
-                          {model.name}
-                        </span>
+                        <ModelName
+                          name={model.name}
+                          model={`${model.key} ${model.name}`}
+                          maker={model.maker}
+                          size={13}
+                          className="text-[13px] text-foreground"
+                        />
                         <code className="shrink-0 font-mono text-[11.5px] text-muted-foreground-2">
                           {model.key}
                         </code>
@@ -1730,16 +1735,16 @@ export function AddConnectionSheet({
                                 >
                                   {checked && <Check className="size-2.5" />}
                                 </span>
-                                <span
+                                <ModelName
+                                  name={modelId}
+                                  size={12}
                                   className={cn(
-                                    "min-w-0 flex-1 truncate font-mono text-[12.5px]",
+                                    "flex-1 font-mono text-[12.5px]",
                                     checked
                                       ? "text-foreground"
                                       : "text-muted-foreground-2",
                                   )}
-                                >
-                                  {modelId}
-                                </span>
+                                />
                               </button>
                             );
                           })}

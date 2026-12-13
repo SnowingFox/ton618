@@ -31,10 +31,10 @@ import {
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
-  ProviderLogo,
   Skeleton,
   cn,
   formatDuration,
+  ModelLogo,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { FleetStatusGlyph } from "../captains/fleet-shared";
@@ -997,8 +997,9 @@ export function ThreadHoverCardBody({
         key="model"
         className="inline-flex min-w-0 items-center gap-1"
       >
-        <ProviderLogo
-          provider={modelBrand}
+        <ModelLogo
+          maker={modelBrand}
+          model={rawModelKey}
           size={12}
           mono
           className="shrink-0 text-muted-foreground-1"
@@ -1173,8 +1174,9 @@ export function ThreadHoverCardBody({
                   <div className="flex items-center gap-1 pl-5 text-micro text-muted-foreground-2">
                     {sub.model && (
                       <>
-                        <ProviderLogo
-                          provider={sub.modelBrand}
+                        <ModelLogo
+                          maker={sub.modelBrand}
+                          model={sub.model}
                           size={11}
                           mono
                           className="shrink-0 text-muted-foreground-2"

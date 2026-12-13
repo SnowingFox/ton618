@@ -2,9 +2,8 @@ import * as React from "react";
 import { X } from "lucide-react";
 import type { GatewayRequestLog } from "@ton618/core";
 import { useGatewayRequests } from "@ton618/core";
-import { Button, ProviderLogo } from "@ton618/ui";
+import { Button, ModelLogo } from "@ton618/ui";
 import { formatTokenCount } from "../settings/usage/usage-model";
-import { guessModelLogo } from "../settings/usage/usage-sections";
 import { formatLatency, formatMicros, formatTimestamp } from "./admin-format";
 import {
   AdminPageHeader,
@@ -84,7 +83,7 @@ export function AdminGatewayPage(): React.JSX.Element {
       header: "Model",
       cell: (r) => (
         <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground-1">
-          <ProviderLogo provider={guessModelLogo(r.model)} size={12} mono className="shrink-0" />
+          <ModelLogo model={r.model} size={12} mono className="shrink-0" />
           <span className="truncate" title={r.model}>
             {r.model || "—"}
           </span>

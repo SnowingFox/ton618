@@ -71,3 +71,29 @@ describe("routeErrorCopy", () => {
     expect(html).toContain("/settings/models?connect=claude");
   });
 });
+
+describe("RouteErrorNotice model", () => {
+  test("names the failed model with its maker logo in front", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, {
+        code: "missing_api_key",
+        message: "No API key for xAI. Add one in Settings > Models to run this model.",
+        model: "xai/grok-4-7",
+      }),
+    );
+    expect(html).toContain('data-slot="error-model"');
+    expect(html).toContain('data-maker="xai"');
+    expect(html.indexOf('data-maker="xai"')).toBeLessThan(html.indexOf("Grok 4.7"));
+  });
+
+  test("an unknown maker still gets the fallback logo", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, {
+        code: "missing_api_key",
+        message: "No API key.",
+        model: "my-endpoint/llama-local",
+      }),
+    );
+    expect(html).toContain('data-maker="unknown"');
+  });
+});

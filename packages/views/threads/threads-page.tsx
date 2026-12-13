@@ -30,6 +30,7 @@ import {
   TextShimmer,
   cn,
   toast,
+  ModelName,
 } from "@ton618/ui";
 import {
   formatCostUsd,
@@ -275,7 +276,7 @@ export function ThreadsListPage(): React.JSX.Element {
                           )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-micro text-muted-foreground-2">
-                          <span className="font-mono">{thread.modelKey}</span>
+                          <ModelName name={thread.modelKey} size={11} nameClassName="font-mono" />
                           {thread.branch && (
                             <span className="font-mono">· {thread.branch}</span>
                           )}

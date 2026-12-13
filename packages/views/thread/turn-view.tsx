@@ -1202,7 +1202,12 @@ export const TurnView = React.memo(function TurnView({
                     message={block.message}
                   />
                 ) : isRouteError(block.code) ? (
-                  <RouteErrorNotice key={block.id} code={block.code} message={block.message} />
+                  <RouteErrorNotice
+                    key={block.id}
+                    code={block.code}
+                    message={block.message}
+                    model={turn.modelKey}
+                  />
                 ) : machineFailureCopy(block.code) ? (
                   <MachineFailureNotice
                     key={block.id}
@@ -1214,6 +1219,7 @@ export const TurnView = React.memo(function TurnView({
                     key={block.id}
                     code={block.code}
                     message={block.message}
+                    model={turn.modelKey}
                   />
                 ) : (
                   <div
@@ -1339,13 +1345,18 @@ export const TurnView = React.memo(function TurnView({
               message={turn.errorMessage}
             />
           ) : isRouteError(turn.errorCode) ? (
-            <RouteErrorNotice code={turn.errorCode} message={turn.errorMessage} />
+            <RouteErrorNotice
+              code={turn.errorCode}
+              message={turn.errorMessage}
+              model={turn.modelKey}
+            />
           ) : machineFailureCopy(turn.errorCode) ? (
             <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
           ) : isLlmGatewayError(turn.errorCode, turn.errorMessage) ? (
             <LlmErrorNotice
               code={turn.errorCode}
               message={turn.errorMessage}
+              model={turn.modelKey}
             />
           ) : (
             turn.errorMessage && (
