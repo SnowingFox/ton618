@@ -32,7 +32,7 @@ describe("filterProviderPresets", () => {
     expect(byHost.map((p) => p.id)).toEqual(["ollama"]);
 
     const byKeyword = filterProviderPresets("moonshot");
-    expect(byKeyword.map((p) => p.id)).toEqual(["kimi-code"]);
+    expect(byKeyword.map((p) => p.id)).toEqual(["kimi-code", "moonshot"]);
 
     const byMagpie = filterProviderPresets("magpie");
     expect(byMagpie.map((p) => p.id)).toEqual(["magpie"]);

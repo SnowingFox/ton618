@@ -115,7 +115,6 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	var gwStatus *protocol.GatewayRelayStatus
 	if s.gateway != nil {
 		st := s.gateway.StatusFor(ctx, wsID, uid)
-		st.OfficialAvailable = s.officialAvailable()
 		gwStatus = &st
 	} else {
 		gwStatus = &protocol.GatewayRelayStatus{
@@ -125,6 +124,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			OfficialAvailable: false,
 		}
 	}
+	s.fillOfficialStatus(gwStatus)
 
 	writeJSON(w, http.StatusOK, protocol.BootstrapResponse{
 		Version:       ServerVersion,

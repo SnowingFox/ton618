@@ -29,6 +29,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/grants"
@@ -218,6 +219,7 @@ func main() {
 		nodeHub.RegisterEmbedded(embedded)
 	}
 
+	officialSource := provider.NewOfficialSource(cfg.OfficialUpstream())
 	aggregator := provider.NewAggregator(
 		db.DefaultWorkspaceID,
 		store,
@@ -226,8 +228,8 @@ func main() {
 		provider.NewCodexSource(),
 		provider.NewOpenCodeSource(),
 		provider.NewBYOKSource(store, db.DefaultWorkspaceID),
-		// W4: official gateway models (official/<id>), billed to workspace credits.
-		provider.NewOfficialSource(cfg.OfficialUpstream()),
+		// W4: the built-in Official catalog (official/<maker>/<model>), billed to workspace credits.
+		officialSource,
 	)
 
 	warmPool := harness.NewWarmSessionPool(harness.DefaultWarmIdleTTL)
@@ -362,9 +364,18 @@ func main() {
 	})
 
 	officialUpstreamURL, officialUpstreamKey := cfg.OfficialUpstream()
+	officialRouting := gateway.OfficialRouting{
+		Default: gateway.OfficialUpstream{URL: officialUpstreamURL, Key: officialUpstreamKey},
+		Makers:  map[string]gateway.OfficialUpstream{},
+		Aliases: cfg.OfficialGateway.Aliases,
+	}
+	for maker, u := range cfg.OfficialGateway.Makers {
+		officialRouting.Makers[maker] = gateway.OfficialUpstream{URL: u.URL, Key: u.Key}
+	}
 	modelGateway := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		UpstreamURL: officialUpstreamURL,
 		UpstreamKey: officialUpstreamKey,
+		Official:    officialRouting,
 		Auth:        authSvc,
 		Limiter:     auth.NewRateLimiter(kvStore),
 		Billing:     billingLedger,
@@ -403,6 +414,13 @@ func main() {
 		},
 	})
 	go modelGateway.Warm(context.Background())
+	officialSource.SetStatus(modelGateway.OfficialStatus)
+	if !modelGateway.OfficialConfigured() {
+		logger.Printf("official gateway: not configured (set TON618_OFFICIAL_UPSTREAM_URL); Official models are listed disabled")
+	}
+	// Web sign-in for subscriptions (Codex device code, Claude setup token), sealed with the
+	// server secret key and injected into harness runs.
+	subscriptionSvc := subscriptions.NewService(subscriptions.Options{Store: store, Box: secretBox})
 
 	routeResolver := func(ctx context.Context, workspaceID, routeID, modelKey string) turn.RouteInfo {
 		if apiServer == nil {
@@ -503,6 +521,7 @@ func main() {
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
+	coordinator.SetSubscriptionCredentials(subscriptionSvc)
 	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or
 	// TON618_PUBLIC_URL, never the main listener where local callers are the owner.
 	coordinator.SetMachineServerURL(cfg.MachineBaseURL())
@@ -613,6 +632,7 @@ func main() {
 		Auth:         authSvc,
 		KV:           kvStore,
 		ModelGateway: modelGateway,
+		Subscriptions: subscriptionSvc,
 		// W2:
 		Machines: machineController,
 		// W14:

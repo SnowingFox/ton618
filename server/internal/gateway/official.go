@@ -22,6 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -54,8 +55,11 @@ type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey stri
 // ModelGatewayConfig configures NewModelGateway.
 type ModelGatewayConfig struct {
 	// UpstreamURL / UpstreamKey: the official gateway's upstream (config.Config.OfficialUpstream).
-	UpstreamURL          string
-	UpstreamKey          string
+	UpstreamURL string
+	UpstreamKey string
+	// Official routes built-in catalog models (provider.OfficialCatalog) to upstreams; its
+	// Default falls back to UpstreamURL/UpstreamKey.
+	Official             OfficialRouting
 	Auth                 TokenResolver
 	Limiter              *auth.RateLimiter
 	Billing              billing.Service
@@ -82,6 +86,7 @@ type ModelGatewayConfig struct {
 type ModelGateway struct {
 	upstreamURL           string
 	upstreamKey           string
+	official              OfficialRouting
 	auth                  TokenResolver
 	limiter               *auth.RateLimiter
 	billing               billing.Service
@@ -123,7 +128,12 @@ func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 		client:                cfg.Client,
 		now:                   cfg.Now,
 		routeCache:            map[string]cachedRoute{},
+		official:              cfg.Official,
 	}
+	if strings.TrimSpace(g.official.Default.URL) == "" {
+		g.official.Default = OfficialUpstream{URL: g.upstreamURL, Key: g.upstreamKey}
+	}
+	g.official.Default.URL = strings.TrimRight(strings.TrimSpace(g.official.Default.URL), "/")
 	if g.billing == nil {
 		g.billing = billing.NoopService{}
 	}
@@ -155,13 +165,46 @@ func (g *ModelGateway) Mount(r chi.Router) {
 // Warm loads the official price catalog (call once at boot, off the request path).
 func (g *ModelGateway) Warm(ctx context.Context) { g.prices.refresh(ctx) }
 
-// OfficialAvailable reports whether the official upstream answered recently. It never blocks:
+// OfficialAvailable reports whether the official gateway can serve calls: an upstream is
+// configured and, when it is a single default upstream, it answered recently. It never blocks:
 // a stale answer triggers a background refresh.
 func (g *ModelGateway) OfficialAvailable() bool {
+	ok, _ := g.OfficialStatus("")
+	return ok
+}
+
+// Reasons the official models can't run, shown on disabled picker entries.
+const (
+	OfficialReasonNotConfigured = "Official gateway not configured"
+	OfficialReasonUnreachable   = "Official gateway unreachable"
+)
+
+// OfficialConfigured reports whether any official upstream is set.
+func (g *ModelGateway) OfficialConfigured() bool { return g.official.Configured() }
+
+// OfficialStatus reports whether a maker's catalog models can run on the official gateway
+// ("" = any maker), with the reason when they can't. Never blocks.
+func (g *ModelGateway) OfficialStatus(maker string) (bool, string) {
+	if !g.official.Configured() {
+		return false, OfficialReasonNotConfigured
+	}
+	if maker != "" {
+		if u, ok := g.official.Makers[maker]; ok && u.URL != "" {
+			return true, "" // a maker's own API: not probed
+		}
+		if g.official.Default.URL == "" {
+			return false, OfficialReasonNotConfigured
+		}
+	} else if g.official.Default.URL == "" {
+		return true, "" // per-maker upstreams only
+	}
 	if !g.prices.fresh() {
 		go g.prices.refresh(context.Background())
 	}
-	return g.prices.healthy()
+	if !g.prices.healthy() {
+		return false, OfficialReasonUnreachable
+	}
+	return true, ""
 }
 
 // --- endpoints ---
@@ -238,7 +281,7 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 	if !g.allowRate(w, r, p, reqID, start, "official", endpoint) {
 		return
 	}
-	if g.upstreamURL == "" {
+	if !g.official.Configured() {
 		writeGatewayError(w, http.StatusServiceUnavailable, "upstream_unavailable", "the official gateway has no upstream configured")
 		return
 	}
@@ -248,6 +291,14 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 	}
 	body, info, ok := readModelRequest(w, r)
 	if !ok {
+		return
+	}
+	if m, found := provider.LookupOfficialModel(info.Model); found {
+		g.serveOfficialCatalog(w, r, p, reqID, start, endpoint, body, info, m)
+		return
+	}
+	if g.upstreamURL == "" {
+		writeGatewayError(w, http.StatusBadRequest, "model_not_found", fmt.Sprintf("model %q is not available on the official gateway", info.Model))
 		return
 	}
 	c := call{
@@ -277,9 +328,56 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 	g.forward(w, r, c)
 }
 
-// serveOfficialModels lists the upstream models that have a price (the only ones the
-// official gateway serves); ids are kept as the upstream names them.
+// serveOfficialCatalog forwards a call for a built-in catalog model to its upstream, with the
+// model renamed to the upstream's id, billed at the catalog's list price.
+func (g *ModelGateway) serveOfficialCatalog(w http.ResponseWriter, r *http.Request, p auth.Principal, reqID string, start time.Time,
+	endpoint string, body []byte, info modelRequestInfo, m provider.OfficialCatalogModel) {
+	up, ok := g.official.upstreamFor(m)
+	if !ok {
+		writeGatewayError(w, http.StatusServiceUnavailable, "upstream_unavailable", fmt.Sprintf("the official gateway has no upstream for %s models", m.Maker))
+		return
+	}
+	upstreamModel := g.official.upstreamModelID(m)
+	if up == g.official.Default && strings.TrimSpace(g.official.Aliases[m.ID]) == "" {
+		upstreamModel = g.prices.resolveAlias(r.Context(), m)
+	}
+	key := up.Key
+	c := call{
+		p: p, reqID: reqID, start: start, route: "official", endpoint: endpoint, model: m.ID, stream: info.Stream,
+		baseURL: up.URL, body: rewriteModel(body, upstreamModel), provider: "official", catalog: &m,
+		setAuth: func(h http.Header) {
+			if key == "" {
+				return
+			}
+			h.Set("Authorization", "Bearer "+key)
+			if endpoint == "/messages" || endpoint == "/messages/count_tokens" {
+				h.Set("X-Api-Key", key) // Anthropic's own API authenticates with x-api-key
+			}
+		},
+	}
+	if meteredEndpoint(endpoint) {
+		c.price, c.billed = CatalogPrice(m, 0), true
+		if adm := g.billing.AdmitModel(r.Context(), p.WorkspaceID); !adm.Allowed {
+			g.refuseAdmission(w, c, adm)
+			return
+		}
+		if endpoint == "/chat/completions" && info.Stream {
+			c.body = withStreamUsage(c.body)
+		}
+	}
+	g.forward(w, r, c)
+}
+
+// serveOfficialModels lists the official models: the built-in catalog (for the makers an
+// upstream covers) plus, with a default upstream, its own priced models under their upstream ids.
 func (g *ModelGateway) serveOfficialModels(w http.ResponseWriter, r *http.Request) {
+	catalog := officialModelsListing(g.official)
+	if g.upstreamURL == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(catalog)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, upstreamURL(g.upstreamURL, "/v1/models"), nil)
 	if err != nil {
 		writeGatewayError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -303,6 +401,7 @@ func (g *ModelGateway) serveOfficialModels(w http.ResponseWriter, r *http.Reques
 		writeGatewayError(w, http.StatusBadGateway, "upstream_error", err.Error())
 		return
 	}
+	out = mergeModelListings(catalog, out)
 	if prices, perr := ParseModelPrices(raw); perr == nil {
 		g.prices.store(prices)
 	}
@@ -470,6 +569,9 @@ type call struct {
 	byok     bool // the user's own key / subscription: recorded at $0
 	price    ModelPrice
 	hasPrice bool
+	// catalog is the built-in Official model of the call: its long-context tier is picked from
+	// the reported usage.
+	catalog *provider.OfficialCatalogModel
 
 	baseURL        string
 	setAuth        func(h http.Header)
@@ -541,6 +643,9 @@ func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
 
 	usage := mw.usage()
 	listCost := int64(0)
+	if c.catalog != nil {
+		c.price = CatalogPrice(*c.catalog, usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens)
+	}
 	if c.billed || c.hasPrice {
 		listCost = CostMicros(usage, c.price)
 	}

@@ -4,82 +4,168 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-func TestOfficialSourceListsPricedUpstreamModels(t *testing.T) {
-	var auth string
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth = r.Header.Get("Authorization")
-		if r.URL.Path != "/v1/models" {
-			http.NotFound(w, r)
-			return
+func TestOfficialCatalogShape(t *testing.T) {
+	seen := map[string]bool{}
+	makers := map[string]bool{}
+	defaults := 0
+	for _, m := range OfficialCatalog() {
+		if seen[m.ID] {
+			t.Fatalf("duplicate model %s", m.ID)
 		}
-		_, _ = w.Write([]byte(`{"data":[
-			{"id":"auto/claude-opus-5-5","display_name":"Claude Opus 5.5","owned_by":"claude-2","context_length":1000000,"reasoning_levels":["low","high"],
-			 "pricing":{"prompt":"0.000004","completion":"0.00002","input_cache_read":"0.0000002","input_cache_write":"0.000005"}},
-			{"id":"cursor/auto-smart"}]}`))
-	}))
-	defer up.Close()
-
-	src := NewOfficialSource(up.URL, "magpie")
-	res, err := src.Discover(context.Background(), nil, "")
-	if err != nil {
-		t.Fatal(err)
+		seen[m.ID] = true
+		makers[m.Maker] = true
+		if !strings.HasPrefix(m.ID, m.Maker+"/") {
+			t.Fatalf("%s is not named maker/model", m.ID)
+		}
+		if m.Input <= 0 || m.Output <= 0 || m.CachedInput <= 0 || m.ContextWindow <= 0 || m.Name == "" {
+			t.Fatalf("%s is missing price or context: %+v", m.ID, m)
+		}
+		if m.Default {
+			defaults++
+		}
 	}
-	if auth != "Bearer magpie" {
-		t.Fatalf("upstream auth %q", auth)
+	if defaults != 1 {
+		t.Fatalf("want exactly one default model, got %d", defaults)
 	}
-	if !res.Provider.Available || res.Provider.RouteKind != protocol.RouteKindOfficial || len(res.Models) != 1 {
-		t.Fatalf("result %+v", res)
+	for _, maker := range OfficialMakers {
+		if !makers[maker] {
+			t.Fatalf("maker %s has no models", maker)
+		}
 	}
-	m := res.Models[0]
-	if m.Key != "official/auto/claude-opus-5-5" || m.ID != "official:auto/claude-opus-5-5" || m.RouteID != "official" ||
-		m.RouteKind != protocol.RouteKindOfficial || m.ProviderModelID != "auto/claude-opus-5-5" || m.Name != "Claude Opus 5.5" {
-		t.Fatalf("model %+v", m)
+	// Capy reference list from TON-63 (free-with-ads variants excluded).
+	for _, id := range []string{"anthropic/claude-opus-5-5", "openai/gpt-6.1-terra", "xai/grok-4.5", "moonshotai/kimi-k3.1-pro",
+		"zai/glm-5.3-flash", "deepseek/deepseek-v4-flash-0731", "google/gemini-3.8-flash", "qwen/qwen3.8-max", "minimax/minimax-m4"} {
+		if !seen[id] {
+			t.Fatalf("missing %s", id)
+		}
 	}
-	if m.Pricing == nil || *m.Pricing.InputPer1M != 4 || *m.Pricing.OutputPer1M != 20 || *m.Pricing.CacheReadPer1M != 0.2 || *m.Pricing.CacheWritePer1M != 5 {
-		t.Fatalf("pricing %+v", m.Pricing)
+	if seen["zai/glm-5.3-flash-ads"] || seen["deepseek/deepseek-v4.1-flash-ads"] {
+		t.Fatal("free-with-ads variants must not be listed")
 	}
-
-	down := NewOfficialSource("http://127.0.0.1:1", "")
-	res, err = down.Discover(context.Background(), nil, "")
-	if err != nil || res.Provider.Available || len(res.Models) != 0 || res.Meta["upstreamError"] == nil {
-		t.Fatalf("unreachable upstream: %+v %v", res, err)
+	if len(seen) != 28 {
+		t.Fatalf("catalog has %d models, want 28", len(seen))
 	}
 }
 
-// The upstream lists one model as a routing group and per account; the official route shows it once,
-// preferring the routing group, and keeps differently named variants (`@ 1m`).
-func TestOfficialSourceDedupesUpstreamAliases(t *testing.T) {
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		price := `"pricing":{"prompt":"0.000004","completion":"0.00002"}`
-		_, _ = w.Write([]byte(`{"data":[
-			{"id":"claude-2/claude-opus-5-5","display_name":"Claude Opus 5.5",` + price + `},
-			{"id":"auto/claude-opus-5-5","display_name":"Claude Opus 5.5",` + price + `},
-			{"id":"codex/gpt-6.2-sol","display_name":"GPT-6.2-Sol",` + price + `},
-			{"id":"auto/gpt-6.2-sol","display_name":"GPT-6.2 Sol",` + price + `},
-			{"id":"cursor/gpt-6.2-sol@1m","display_name":"GPT-6.2 Sol @ 1m",` + price + `}]}`))
-	}))
-	defer up.Close()
+func TestOfficialHarnessCompatibility(t *testing.T) {
+	has := func(hs []protocol.HarnessID, h protocol.HarnessID) bool {
+		for _, x := range hs {
+			if x == h {
+				return true
+			}
+		}
+		return false
+	}
+	for _, m := range OfficialCatalog() {
+		hs := m.Entry().Harnesses
+		if !has(hs, protocol.HarnessClaudeCode) || !has(hs, protocol.HarnessOpenCode) {
+			t.Fatalf("%s must run in Claude Code and OpenCode: %v", m.ID, hs)
+		}
+		if has(hs, protocol.HarnessCodex) != (m.Maker == "openai") {
+			t.Fatalf("%s: Codex runs only OpenAI models: %v", m.ID, hs)
+		}
+	}
+}
 
-	res, err := NewOfficialSource(up.URL, "").Discover(context.Background(), nil, "")
+func TestOfficialEntryFields(t *testing.T) {
+	m, ok := LookupOfficialModel("official/openai/gpt-6.3-astra")
+	if !ok {
+		t.Fatal("lookup by key failed")
+	}
+	if _, ok := LookupOfficialModel("claude-opus-5-5"); !ok {
+		t.Fatal("lookup by bare name failed")
+	}
+	e := m.Entry()
+	if e.Key != "official/openai/gpt-6.3-astra" || e.ID != "official:openai/gpt-6.3-astra" || e.RouteID != OfficialRouteID ||
+		e.RouteKind != protocol.RouteKindOfficial || e.Maker != "openai" || e.ProviderModelID != "openai/gpt-6.3-astra" || !e.BYOK {
+		t.Fatalf("entry %+v", e)
+	}
+	if *e.Pricing.InputPer1M != 8 || *e.Pricing.OutputPer1M != 40 || *e.Pricing.CacheReadPer1M != 0.4 {
+		t.Fatalf("pricing %+v", e.Pricing)
+	}
+	if e.PriceNote != "Above 272K context: $16.00 in / $60.00 out" {
+		t.Fatalf("price note %q", e.PriceNote)
+	}
+	if k, _ := LookupOfficialModel("moonshotai/kimi-k3"); k.Entry().BYOK {
+		t.Fatal("kimi has no BYOK on Capy's list")
+	}
+}
+
+func TestOfficialSourceListsCatalogDisabledWithoutUpstream(t *testing.T) {
+	res, err := NewOfficialSource("", "").Discover(context.Background(), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var keys []string
+	if res.Provider.Available || res.Provider.Configured || len(res.Models) != len(OfficialCatalog()) {
+		t.Fatalf("provider %+v, %d models", res.Provider, len(res.Models))
+	}
 	for _, m := range res.Models {
-		keys = append(keys, m.Key)
-	}
-	want := []string{"official/auto/claude-opus-5-5", "official/auto/gpt-6.2-sol", "official/cursor/gpt-6.2-sol@1m"}
-	if len(keys) != len(want) {
-		t.Fatalf("keys %v, want %v", keys, want)
-	}
-	for i := range want {
-		if keys[i] != want[i] {
-			t.Fatalf("keys %v, want %v", keys, want)
+		if !m.Disabled || m.DisabledReason != "Official gateway not configured" || m.Connect != "official" {
+			t.Fatalf("model %s should be disabled: %+v", m.Key, m)
 		}
+	}
+}
+
+func TestOfficialSourceAvailability(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"auto/claude-opus-5-5","pricing":{"prompt":"0.000004","completion":"0.00002"}}]}`))
+	}))
+	defer up.Close()
+	res, _ := NewOfficialSource(up.URL, "k").Discover(context.Background(), nil, "")
+	if !res.Provider.Available {
+		t.Fatalf("provider %+v", res.Provider)
+	}
+	for _, m := range res.Models {
+		if m.Disabled {
+			t.Fatalf("model %s disabled with a live upstream", m.Key)
+		}
+	}
+
+	down, _ := NewOfficialSource("http://127.0.0.1:1", "").Discover(context.Background(), nil, "")
+	if down.Provider.Available || !down.Provider.Configured || !down.Models[0].Disabled || down.Models[0].DisabledReason != "Official gateway unreachable" {
+		t.Fatalf("unreachable upstream: %+v %+v", down.Provider, down.Models[0])
+	}
+
+	// A gateway status wins: only Anthropic routed.
+	src := NewOfficialSource("", "")
+	src.SetStatus(func(maker string) (bool, string) {
+		if maker == "anthropic" || maker == "" {
+			return true, ""
+		}
+		return false, "Official gateway not configured"
+	})
+	res, _ = src.Discover(context.Background(), nil, "")
+	for _, m := range res.Models {
+		if (m.Maker == "anthropic") == m.Disabled {
+			t.Fatalf("model %s disabled=%v", m.Key, m.Disabled)
+		}
+	}
+}
+
+// The dedupe of upstream routing-group aliases still keeps one entry per model name.
+func TestDedupeOfficialModels(t *testing.T) {
+	in := []protocol.ModelCatalogEntry{
+		{Name: "Claude Opus 5.5", ProviderModelID: "claude-2/claude-opus-5-5"},
+		{Name: "Claude Opus 5.5", ProviderModelID: "auto/claude-opus-5-5"},
+		{Name: "GPT-6.2 Sol @ 1m", ProviderModelID: "cursor/gpt-6.2-sol@1m"},
+	}
+	out := dedupeOfficialModels(in)
+	if len(out) != 2 || out[0].ProviderModelID != "auto/claude-opus-5-5" {
+		t.Fatalf("dedupe %+v", out)
+	}
+}
+
+// With no node online (a hosted server), only the server-side Official source runs.
+func TestDiscoverServerSideListsOfficialWithoutNode(t *testing.T) {
+	agg := NewAggregator("ws", nil, NewClaudeSource(), NewOfficialSource("", ""))
+	res := agg.DiscoverServerSide(context.Background(), "local", nil)
+	if len(res.Models) != len(OfficialCatalog()) || len(res.Providers) != 1 || res.Providers[0].ID != OfficialRouteID {
+		t.Fatalf("got %d models, providers %+v", len(res.Models), res.Providers)
 	}
 }

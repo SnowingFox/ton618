@@ -16,6 +16,7 @@ import {
   HARNESS_ORDER,
   formatContextWindow,
   formatPricePer1M,
+  formatUsdPer1M,
   resolveRouteLogo,
 } from "../../common/format";
 import {
@@ -100,7 +101,7 @@ export function ModelCatalogSection(): React.JSX.Element {
         ) : total === 0 ? (
           <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
             {models.length === 0
-              ? "No models discovered yet. Start Magpie or sign in to a CLI, then refresh."
+              ? "No models yet. Connect a subscription or an API key, or ask the server admin to configure the Official gateway."
               : "No models match these filters."}
           </div>
         ) : (
@@ -165,6 +166,11 @@ function RouteGroupBlock({
         />
         <span>{group.routeLabel}</span>
         <span className="text-muted-foreground-3 tabular-nums">{group.models.length}</span>
+        {group.models.every((m) => m.disabled) && group.models[0]?.disabledReason && (
+          <span className="ml-auto truncate font-normal text-muted-foreground-3">
+            {group.models[0].disabledReason}
+          </span>
+        )}
       </div>
       <div className="divide-y-[0.5px] divide-border-1">
         {visible.map((model) => (
@@ -199,18 +205,46 @@ const ModelRow = React.memo(function ModelRow({
   model: ModelCatalogEntry;
 }): React.JSX.Element {
   const price = formatPricePer1M(model.pricing?.inputPer1M, model.pricing?.outputPer1M);
+  const cached =
+    model.pricing?.cacheReadPer1M !== undefined
+      ? ` (cached ${formatUsdPer1M(model.pricing.cacheReadPer1M)})`
+      : "";
   const compatible = HARNESS_ORDER.filter((h) => model.harnesses.includes(h));
+  const id = model.routeKind === "official" ? model.providerModelId : undefined;
   return (
-    <div className="flex items-center gap-3 px-4 py-2">
-      <ProviderLogo provider={modelProviderKey(model)} size={14} mono className="shrink-0" />
+    <div
+      className="flex items-center gap-3 px-4 py-2"
+      title={model.disabled ? model.disabledReason : model.priceNote}
+    >
+      <ProviderLogo
+        provider={modelProviderKey(model)}
+        size={14}
+        mono
+        className={cn("shrink-0", model.disabled && "opacity-45")}
+      />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        <span className={cn("truncate text-label", model.older ? "text-muted-foreground-1" : "text-foreground")}>
+        <span
+          className={cn(
+            "truncate text-label",
+            model.older || model.disabled ? "text-muted-foreground-1" : "text-foreground",
+          )}
+        >
           {model.name}
         </span>
+        {id && (
+          <span className="hidden min-w-0 truncate font-mono text-micro text-muted-foreground-3 md:inline">
+            {id}
+          </span>
+        )}
         <span className="hidden shrink-0 font-mono text-micro text-muted-foreground-3 sm:inline">
           {formatContextWindow(model.contextWindow)}
-          {price ? ` · ${price}` : ""}
+          {price ? ` · ${price}${cached}` : ""}
         </span>
+        {model.byok && (
+          <span className="hidden shrink-0 rounded bg-secondary px-1 text-[10px] font-medium text-muted-foreground-1 sm:inline">
+            BYOK
+          </span>
+        )}
       </div>
       <Tooltip>
         <TooltipTrigger render={<span className="flex shrink-0 items-center gap-1" />}>

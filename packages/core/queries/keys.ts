@@ -109,6 +109,10 @@ export const queryKeys = {
   providers: {
     all: ["providers"] as const,
   },
+  modelConnections: {
+    all: ["modelConnections"] as const,
+    codexDevice: (sessionId: string) => ["modelConnections", "codex-device", sessionId] as const,
+  },
   preferences: {
     all: ["preferences"] as const,
   },

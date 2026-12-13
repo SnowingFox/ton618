@@ -260,7 +260,7 @@ function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: ()
   const users = c.lark?.allowedUsers.length ?? 0;
   return (
     <SettingsRow
-      icon={<MessageCircle className="size-4" />}
+      icon={<LarkLogo className="size-4" />}
       title={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
           <span className="truncate">{c.name}</span>

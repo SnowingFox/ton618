@@ -102,6 +102,7 @@ export {
 export {
   pickCompatibleModel,
   isModelCompatible,
+  isModelSelectable,
   filterCompatibleModels,
   findModelEntry,
 } from "./model-picker/model-compat";
