@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
   queryKeys,
@@ -11,12 +11,40 @@ import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
 import { SettingsPageHeader } from "./settings-page-header";
+import { useNavigation } from "../navigation";
+import type { ModelConnectTarget } from "@ton618/core";
+
+/** `?connect=codex|claude|official` (from a disabled model's Connect action). */
+function parseConnectTarget(raw: string | null): ModelConnectTarget | null {
+  return raw === "codex" || raw === "claude" || raw === "official" ? raw : null;
+}
 
 export function ModelsSettings(): React.JSX.Element {
   const { queryClient } = useCore();
   const discoverProviders = useDiscoverProviders();
   const probeQuotas = useProbeQuotas();
   const refreshing = discoverProviders.isPending || probeQuotas.isPending;
+  const nav = useNavigation();
+  const connectTarget = parseConnectTarget(nav.searchParams.get("connect"));
+  const gatewayRef = React.useRef<HTMLDivElement>(null);
+
+  // `official` scrolls to the Official gateway card; codex/claude open the connect sheet
+  // (ConnectionsSection). The param is dropped once handled so a refresh doesn't reopen it.
+  React.useEffect(() => {
+    if (connectTarget !== "official") return;
+    const frame = window.requestAnimationFrame(() =>
+      gatewayRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [connectTarget]);
+
+  const clearConnectParam = React.useCallback(() => {
+    const params = new URLSearchParams(nav.searchParams);
+    if (!params.has("connect")) return;
+    params.delete("connect");
+    const qs = params.toString();
+    nav.replace(`${nav.pathname}${qs ? `?${qs}` : ""}${nav.hash}`);
+  }, [nav]);
 
   const handleRefresh = () => {
     discoverProviders.mutate(undefined, {
@@ -56,8 +84,13 @@ export function ModelsSettings(): React.JSX.Element {
           </button>
         }
       />
-      <ConnectionsSection />
-      <GatewaySection />
+      <ConnectionsSection
+        connectTarget={connectTarget === "codex" || connectTarget === "claude" ? connectTarget : null}
+        onConnectHandled={clearConnectParam}
+      />
+      <div ref={gatewayRef} className="scroll-mt-6">
+        <GatewaySection />
+      </div>
       <ModelCatalogSection />
     </div>
   );

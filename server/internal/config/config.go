@@ -235,8 +235,49 @@ func (c CloudflareConfig) Enabled() bool { return c.WorkerURL != "" && c.Token !
 
 // OfficialGatewayConfig configures the official model API upstream.
 type OfficialGatewayConfig struct {
-	UpstreamURL string // TON618_OFFICIAL_UPSTREAM_URL: default = Magpie (TON618_MAGPIE_URL or http://127.0.0.1:3425)
+	UpstreamURL string // TON618_OFFICIAL_UPSTREAM_URL: default = Magpie (TON618_MAGPIE_URL or http://127.0.0.1:3425; none in production)
 	UpstreamKey string // TON618_OFFICIAL_UPSTREAM_KEY: bearer sent upstream (default "magpie")
+	// Makers routes one maker's models to its own upstream (TON618_OFFICIAL_UPSTREAM_<MAKER>_URL
+	// and _KEY, e.g. ANTHROPIC, OPENAI, XAI, MOONSHOTAI, ZAI, DEEPSEEK, GOOGLE, QWEN, MINIMAX).
+	// Keyed by lower-case maker.
+	Makers map[string]OfficialUpstream
+	// Aliases maps a catalog model id to the id the upstream knows it by
+	// (TON618_OFFICIAL_MODEL_ALIASES="anthropic/claude-opus-5-5=auto/claude-opus-5-5,…").
+	Aliases map[string]string
+}
+
+// OfficialUpstream is one upstream of the official gateway.
+type OfficialUpstream struct {
+	URL string
+	Key string
+}
+
+// officialMakerEnvNames are the makers that can have their own upstream.
+var officialMakerEnvNames = []string{"ANTHROPIC", "OPENAI", "XAI", "MOONSHOTAI", "ZAI", "DEEPSEEK", "GOOGLE", "QWEN", "MINIMAX"}
+
+// LoadOfficialGatewayConfig reads the TON618_OFFICIAL_* variables.
+func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig {
+	cfg := OfficialGatewayConfig{
+		UpstreamURL: strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_URL")), "/"),
+		UpstreamKey: strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_KEY")),
+		Makers:      map[string]OfficialUpstream{},
+		Aliases:     map[string]string{},
+	}
+	for _, m := range officialMakerEnvNames {
+		u := strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_"+m+"_URL")), "/")
+		if u == "" {
+			continue
+		}
+		cfg.Makers[strings.ToLower(m)] = OfficialUpstream{URL: u, Key: strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_" + m + "_KEY"))}
+	}
+	for _, pair := range strings.Split(getenv("TON618_OFFICIAL_MODEL_ALIASES"), ",") {
+		from, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+		if ok && from != "" && to != "" {
+			cfg.Aliases[from] = to
+		}
+	}
+	return cfg
 }
 
 // Load reads Config from environment variables using local-first defaults.
@@ -290,10 +331,7 @@ func Load() Config {
 		Token:     strings.TrimSpace(os.Getenv("TON618_CF_TOKEN")),
 		Image:     envOr("TON618_CF_IMAGE", "machine"),
 	}
-	cfg.OfficialGateway = OfficialGatewayConfig{
-		UpstreamURL: strings.TrimRight(strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_URL")), "/"),
-		UpstreamKey: strings.TrimSpace(os.Getenv("TON618_OFFICIAL_UPSTREAM_KEY")),
-	}
+	cfg.OfficialGateway = LoadOfficialGatewayConfig(os.Getenv)
 	cfg.SecretKey = strings.TrimSpace(os.Getenv("TON618_SECRET_KEY"))
 	cfg.SecretKeyFile = ExpandHome(envOr("TON618_SECRET_KEY_FILE", "~/.ton618/secret.key"))
 	cfg.GitHubAllowed = strings.TrimSpace(os.Getenv("TON618_GITHUB_ALLOWED"))
@@ -469,12 +507,15 @@ const DefaultOfficialUpstreamURL = "http://127.0.0.1:3425"
 
 // OfficialUpstream returns the official model gateway's upstream base URL and bearer key:
 // OfficialGateway.UpstreamURL, else MagpieURL, else local Magpie; key UpstreamKey or "magpie".
+// Production (TON618_ENV=production) never falls back to a local Magpie: without an explicit
+// upstream the base URL is empty and the gateway reports "not configured" (unless every model
+// is routed per maker).
 func (c Config) OfficialUpstream() (baseURL, key string) {
 	baseURL = c.OfficialGateway.UpstreamURL
 	if baseURL == "" {
 		baseURL = strings.TrimRight(strings.TrimSpace(c.MagpieURL), "/")
 	}
-	if baseURL == "" {
+	if baseURL == "" && c.Env != "production" {
 		baseURL = DefaultOfficialUpstreamURL
 	}
 	key = c.OfficialGateway.UpstreamKey

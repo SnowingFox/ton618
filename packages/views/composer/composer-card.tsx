@@ -43,7 +43,7 @@ import {
 import { ModelPicker } from "../model-picker/model-picker";
 import {
   findModelEntry,
-  isModelCompatible,
+  isModelSelectable,
   pickCompatibleModel,
 } from "../model-picker/model-compat";
 import {
@@ -317,7 +317,7 @@ export function ComposerCard({
     onHarnessChange(next);
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
-    if (current && isModelCompatible(current, next)) return;
+    if (current && isModelSelectable(current, next)) return;
     const pick = pickCompatibleModel(models, next, { modelKey, routeId }, favorites);
     if (pick) applyModel(pick);
   });
@@ -332,7 +332,7 @@ export function ComposerCard({
   React.useEffect(() => {
     if (!models || models.length === 0) return;
     const current = findModelEntry(models, modelKey, routeId);
-    if (current && isModelCompatible(current, harness)) return;
+    if (current && isModelSelectable(current, harness)) return;
     const signature = `${harness}|${modelKey}|${routeId}`;
     if (lastAutoFix.current === signature) return;
     lastAutoFix.current = signature;
@@ -645,7 +645,7 @@ export function ComposerCard({
     // once the catalog loads, require a compatible model in the catalog before starting a new turn.
     if (!models || models.length === 0) return Boolean(modelKey.trim());
     const current = findModelEntry(models, modelKey, routeId);
-    return Boolean(current && isModelCompatible(current, harness));
+    return Boolean(current && isModelSelectable(current, harness));
   }, [models, modelKey, routeId, harness]);
 
   const requiresModel = submitAction.type === "submit";

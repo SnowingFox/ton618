@@ -16,15 +16,19 @@ import (
 // OfficialRouteID is the route id of models served by the ton618 official gateway.
 const OfficialRouteID = "official"
 
-// OfficialSource lists the models of the official gateway (/gateway/official): the priced
-// models of its upstream (Magpie by default), keyed "official/<id>" and billed to workspace
-// credits. The server fetches the upstream directly (the official gateway is server-side),
-// so discovery does not depend on which node it runs against.
+// OfficialSource lists the models of the official gateway (/gateway/official): the built-in
+// Official catalog (OfficialCatalog), keyed "official/<maker>/<model>" and billed to workspace
+// credits at list price. Every catalog model is always listed; when the gateway can't serve a
+// maker (no upstream configured, upstream down) its models come back disabled with the reason,
+// so the picker never shows an empty list on a fresh server.
 type OfficialSource struct {
 	upstreamURL string
 	upstreamKey string
 	client      *http.Client
 	cacheTTL    time.Duration
+
+	statusMu sync.RWMutex
+	status   func(maker string) (bool, string)
 
 	mu        sync.Mutex
 	cached    []protocol.ModelCatalogEntry
@@ -41,7 +45,18 @@ func NewOfficialSource(upstreamURL, upstreamKey string) *OfficialSource {
 	}
 }
 
+// SetStatus installs the gateway's per-maker availability (gateway.ModelGateway.OfficialStatus).
+// Without it, availability follows whether the upstream lists models.
+func (o *OfficialSource) SetStatus(fn func(maker string) (bool, string)) {
+	o.statusMu.Lock()
+	o.status = fn
+	o.statusMu.Unlock()
+}
+
 func (o *OfficialSource) ID() string { return OfficialRouteID }
+
+// ServerSide: the official catalog comes from the server, not a node.
+func (o *OfficialSource) ServerSide() bool { return true }
 
 // InvalidateCache clears the cached upstream model list so the next Discover fetches live.
 func (o *OfficialSource) InvalidateCache() {
@@ -55,35 +70,64 @@ func (o *OfficialSource) InvalidateCache() {
 func OfficialModelKey(upstreamID string) string { return OfficialRouteID + "/" + upstreamID }
 
 func (o *OfficialSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string) (*DiscoveryResult, error) {
+	o.statusMu.RLock()
+	status := o.status
+	o.statusMu.RUnlock()
+	if status == nil {
+		status = o.probeStatus(ctx)
+	}
 	res := &DiscoveryResult{
 		Provider: protocol.DiscoveredProvider{
-			ID:         OfficialRouteID,
-			Name:       "ton618 Official",
-			Kind:       "official",
-			RouteKind:  protocol.RouteKindOfficial,
-			Source:     "official",
-			Configured: o.upstreamURL != "",
+			ID:        OfficialRouteID,
+			Name:      "TON 618 Official",
+			Kind:      "official",
+			RouteKind: protocol.RouteKindOfficial,
+			Source:    "official",
 		},
-		Models: []protocol.ModelCatalogEntry{},
+		Models: make([]protocol.ModelCatalogEntry, 0, len(officialCatalog)),
 		Quotas: []protocol.QuotaStatus{},
 		Meta:   map[string]any{},
 	}
-	if o.upstreamURL == "" {
-		return res, nil
+	reasons := map[string]string{}
+	for _, maker := range OfficialMakers {
+		ok, reason := status(maker)
+		if ok {
+			res.Provider.Available = true
+			continue
+		}
+		if reason == "" {
+			reason = "Official gateway unavailable"
+		}
+		reasons[maker] = reason
 	}
-	models, err := o.models(ctx)
-	if err != nil {
-		res.Meta["upstreamError"] = err.Error()
-		res.Provider.Details = map[string]any{"upstreamError": err.Error()}
-		return res, nil
+	anyOK, anyReason := status("")
+	res.Provider.Configured = anyOK || anyReason != "Official gateway not configured"
+	if !res.Provider.Available && anyReason != "" {
+		res.Provider.Details = map[string]any{"reason": anyReason}
+		res.Meta["reason"] = anyReason
 	}
-	res.Models = models
-	res.Provider.Available = len(models) > 0
-	res.Provider.Models = make([]string, 0, len(models))
-	for _, m := range models {
-		res.Provider.Models = append(res.Provider.Models, m.Key)
+	res.Provider.Models = make([]string, 0, len(officialCatalog))
+	for _, m := range officialCatalog {
+		e := m.Entry()
+		if reason := reasons[m.Maker]; reason != "" {
+			e.Disabled, e.DisabledReason, e.Connect = true, reason, "official"
+		}
+		res.Models = append(res.Models, e)
+		res.Provider.Models = append(res.Provider.Models, e.Key)
 	}
 	return res, nil
+}
+
+// probeStatus derives availability from the upstream's /v1/models when no gateway status is
+// wired (tests, tools): configured when there is an upstream URL, available when it answers.
+func (o *OfficialSource) probeStatus(ctx context.Context) func(string) (bool, string) {
+	if o.upstreamURL == "" {
+		return func(string) (bool, string) { return false, "Official gateway not configured" }
+	}
+	if _, err := o.models(ctx); err != nil {
+		return func(string) (bool, string) { return false, "Official gateway unreachable" }
+	}
+	return func(string) (bool, string) { return true, "" }
 }
 
 func (o *OfficialSource) models(ctx context.Context) ([]protocol.ModelCatalogEntry, error) {

@@ -20,6 +20,7 @@ import {
 import {
   DotGridLoader,
   MagpieLogo,
+  ProviderLogo,
   SettingsCard,
   SettingsSection,
   Skeleton,
@@ -38,6 +39,8 @@ import {
 import {
   extractDisconnectedProviderKeys,
   mergeSubscriptions,
+  modelProviderKey,
+  providerLabel,
 } from "./model-catalog";
 import { useProviderActions } from "./use-provider-actions";
 
@@ -110,6 +113,20 @@ export function GatewaySection(): React.JSX.Element {
   const online = Boolean(status?.daemonOnline);
   const available = !magpieDisconnected && online && Boolean(status?.magpieReachable);
   const officialActive = Boolean(status?.officialAvailable);
+  // Older servers don't send officialConfigured; treat "available" as configured there.
+  const officialConfigured = status?.officialConfigured ?? officialActive;
+  const officialModels = React.useMemo(
+    () => (modelsQuery.data ?? []).filter((m) => m.routeKind === "official"),
+    [modelsQuery.data],
+  );
+  const officialMakers = React.useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const m of officialModels) {
+      const key = modelProviderKey(m);
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+    }
+    return [...seen.entries()].map(([key, count]) => ({ key, count }));
+  }, [officialModels]);
   const isDesktop = platform.isDesktop;
 
   const magpieRefreshing = refreshingId === "magpie";
@@ -192,8 +209,11 @@ export function GatewaySection(): React.JSX.Element {
                 {gatewayQuery.isLoading
                   ? "Checking official gateway…"
                   : officialActive
-                    ? "Managed access on Web & Desktop, billed to workspace credits."
-                    : "Unavailable on this server — connect a BYOK endpoint or Desktop Magpie."}
+                    ? "Claude, GPT, Grok, Gemini, Kimi, GLM, DeepSeek, Qwen and MiniMax at provider list price, billed to workspace credits."
+                    : officialConfigured
+                      ? (status?.officialReason ??
+                        "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")
+                      : "Official gateway not configured: the server admin sets TON618_OFFICIAL_UPSTREAM_URL. Until then the Official models are listed but disabled."}
               </span>
             </div>
             <ConnectionStatusPill
@@ -209,7 +229,9 @@ export function GatewaySection(): React.JSX.Element {
                   ? "Checking"
                   : officialActive
                     ? "Active"
-                    : "Unavailable"
+                    : officialConfigured
+                      ? "Unavailable"
+                      : "Not configured"
               }
             />
           </div>
@@ -249,6 +271,32 @@ export function GatewaySection(): React.JSX.Element {
                   Workspace-wide · Web &amp; Desktop
                 </span>
               </StatusLine>
+              {officialMakers.length > 0 && (
+                <StatusLine label="Models">
+                  <span className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                    {officialMakers.map((m) => (
+                      <span
+                        key={m.key}
+                        title={`${providerLabel(m.key)} · ${m.count} ${m.count === 1 ? "model" : "models"}`}
+                        className={cn(
+                          "inline-flex h-5 items-center gap-1 rounded-md bg-secondary/70 px-1.5 text-micro text-muted-foreground-1",
+                          !officialActive && "opacity-60",
+                        )}
+                      >
+                        <ProviderLogo provider={m.key} size={11} mono />
+                        <span>{providerLabel(m.key)}</span>
+                      </span>
+                    ))}
+                  </span>
+                </StatusLine>
+              )}
+              {!officialActive && (
+                <StatusLine label="Meanwhile">
+                  <span className="text-caption text-muted-foreground-2">
+                    Run these models on your own API key (Add connection → API keys)
+                  </span>
+                </StatusLine>
+              )}
             </>
           )}
         </SettingsCard>

@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -261,6 +262,7 @@ type Coordinator struct {
 	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate        machines.Gate
 	turnTokens         TurnTokenIssuer
+	subscriptionCreds  SubscriptionCredentials
 	turnTracer         TurnTracer
 	userRouteFn        UserRouteResolver
 	skillsStore        SkillsStore
@@ -339,6 +341,49 @@ func (c *Coordinator) SetMachineGate(g machines.Gate) {
 	c.cfgMu.Lock()
 	c.machineGate = g
 	c.cfgMu.Unlock()
+}
+
+// SubscriptionCredentials resolves a user's web-signed-in subscription (Codex device code,
+// Claude setup token) for a subscription-route turn (subscriptions.Service).
+type SubscriptionCredentials interface {
+	CredentialFor(ctx context.Context, userID string, harness protocol.HarnessID, routeID string) (*subscriptions.Credential, error)
+}
+
+// SetSubscriptionCredentials installs the web sign-in credential source.
+func (c *Coordinator) SetSubscriptionCredentials(s SubscriptionCredentials) {
+	c.cfgMu.Lock()
+	c.subscriptionCreds = s
+	c.cfgMu.Unlock()
+}
+
+// applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
+// turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
+// the target. Without a connection the harness uses the target's own CLI login, as before.
+func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
+	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string) {
+	c.cfgMu.RLock()
+	src := c.subscriptionCreds
+	c.cfgMu.RUnlock()
+	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" {
+		return
+	}
+	credCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cred, err := src.CredentialFor(credCtx, ownerUserID, harnessID, routeID)
+	if err != nil || cred == nil {
+		if err != nil {
+			log.Printf("turn: subscription credential for %s: %v", routeID, err)
+		}
+		return
+	}
+	env, err := subscriptions.Materialize(credCtx, execTarget, cred)
+	if err != nil {
+		log.Printf("turn: place subscription credential for %s: %v", routeID, err)
+		return
+	}
+	for k, v := range env {
+		extraEnv[k] = v
+	}
 }
 
 // SetTurnTokenIssuer installs the issuer used for official/relayed gateway routes on machines.
@@ -1239,6 +1284,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
+	routeIDForCreds := strings.TrimSpace(routeInfo.Meta.RouteID)
+	if routeIDForCreds == "" {
+		routeIDForCreds = strings.TrimSpace(thread.RouteID)
+	}
+	c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, ownerUserID, execTarget, extraEnv)
 	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a

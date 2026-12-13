@@ -1,7 +1,6 @@
 import * as React from "react";
-import { MessagesSquare, Plug } from "lucide-react";
 import { useIntegrations, type IntegrationSummary } from "@ton618/core";
-import { GitHubLogo, SettingsCard } from "@ton618/ui";
+import { GitHubLogo, LarkLogo, SettingsCard } from "@ton618/ui";
 import { SettingsPageHeader } from "../settings-page-header";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
 
@@ -13,7 +12,7 @@ interface IntegrationEntry {
   icon: React.ReactNode;
 }
 
-/** Fixed order (never by status). */
+/** Fixed order (never by status). MCP servers live under Settings → Instructions & MCP. */
 const ENTRIES: readonly IntegrationEntry[] = [
   {
     id: "github",
@@ -27,14 +26,7 @@ const ENTRIES: readonly IntegrationEntry[] = [
     to: "/settings/integrations/lark",
     title: "Lark / Feishu",
     description: "Chat with your bots from Lark and reply in thread",
-    icon: <MessagesSquare />,
-  },
-  {
-    id: "mcp",
-    to: "/settings/mcp",
-    title: "MCP servers",
-    description: "External tool servers agents can call",
-    icon: <Plug />,
+    icon: <LarkLogo />,
   },
 ];
 

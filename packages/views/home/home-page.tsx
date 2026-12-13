@@ -68,7 +68,7 @@ import {
 import { HARNESS_META, compactPath } from "../common/format";
 import {
   findModelEntry,
-  isModelCompatible,
+  isModelSelectable,
   pickCompatibleModel,
 } from "../model-picker/model-compat";
 import { ComposerCard } from "../composer/composer-card";
@@ -404,7 +404,7 @@ export function HomePage(): React.JSX.Element {
       // Strict harness compatibility: never send e.g. a DeepSeek route to Codex.
       const current = findModelEntry(models, modelKey, routeId);
       const resolvedModel =
-        current && isModelCompatible(current, harness)
+        current && isModelSelectable(current, harness)
           ? current
           : pickCompatibleModel(models, harness, { modelKey, routeId }, favorites);
       if (models.length > 0 && !resolvedModel) {
