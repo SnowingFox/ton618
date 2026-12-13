@@ -1,0 +1,7 @@
+[Unit]
+Description=Sealed nightly backup of magpie (providers, keys, operator sign-ins)
+After=magpie.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/magpie-supply backup

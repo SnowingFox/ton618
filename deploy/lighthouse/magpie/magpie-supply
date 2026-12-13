@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# magpie-supply: operator tool for the Official supply in magpie (root only, on the VPS).
+#
+# Official is OUR gateway. magpie holds ONLY operator-owned resources registered here:
+#   - our API keys (OpenRouter, ...), served to every workspace (the "shared" pool), and
+#   - the operator's own subscription accounts, served only to the owner (owner-only, the
+#     default) or the owner's workspace members (team), per account.
+# Users' own subscriptions and BYOK keys never come here; they stay on their own routes.
+#
+#   magpie-supply status                       service, keys, providers, accounts, routes
+#   magpie-supply provider-add <preset> [file] add an API-key provider: the key is read from
+#                                              <file> (root-only, deleted after) or stdin, never argv
+#   magpie-supply account-add codex|claude     sign in a NEW operator subscription (interactive;
+#                                              prints a sign-in link, paste the redirect back)
+#   magpie-supply account-visibility <provider>/<email> owner|team
+#   magpie-supply sync                         regenerate the three magpie keys' allow-lists and
+#                                              groups from /etc/ton618/supply.json and routes
+#   magpie-supply backup                       sealed backup now (the timer runs it nightly)
+#   magpie-supply web                          break-glass: magpie web on 127.0.0.1:3430 for
+#                                              ssh -L; stops with Ctrl-C
+#
+# Files:
+#   /etc/ton618/supply.json   (root 0600) account visibility + key ids; no secrets
+#   /etc/ton618/gateway.env   (root 0600) TON618_GATEWAY_MAGPIE_KEY_{SHARED,OWNER,TEAM,RO}
+#   /etc/ton618/backup.pass   (root 0600) backup passphrase
+set -euo pipefail
+
+MAGPIE=/opt/magpie/magpie
+ETC=/etc/ton618
+SUPPLY="$ETC/supply.json"
+GWENV="$ETC/gateway.env"
+ROUTES="${TON618_GATEWAY_ROUTES:-/opt/ton618/current/deploy/lighthouse/gateway/routes.json}"
+BACKUPS=/var/backups/magpie
+KEEP_BACKUPS=14
+
+[ "$(id -u)" = 0 ] || { echo "magpie-supply: run as root (sudo)" >&2; exit 1; }
+
+mp() { # run magpie as the magpie user with its own config
+  runuser -u magpie -- env HOME=/var/lib/magpie XDG_CONFIG_HOME=/var/lib/magpie/.config \
+    XDG_DATA_HOME=/var/lib/magpie/.local/share XDG_CACHE_HOME=/var/lib/magpie/.cache \
+    MAGPIE_ADDR=10.86.0.1:3425 "$MAGPIE" "$@"
+}
+
+ensure_supply_file() {
+  [ -f "$SUPPLY" ] || (umask 077 && echo '{"accounts":{},"keys":{}}' >"$SUPPLY")
+  chmod 0600 "$SUPPLY"
+}
+
+json() { python3 -I -c "$@"; }
+
+# key_id <name>: the magpie gateway key id named <name> ("" if none).
+key_id() {
+  json 'import json,sys
+d=json.load(open("/var/lib/magpie/.config/magpie/caller-keys.json"))
+print(next((k["id"] for k in d if k.get("name")==sys.argv[1]),""))' "$1" 2>/dev/null || true
+}
+
+# ensure_key <name> <envvar>: create a magpie gateway key with a secret we generate, set via
+# stdin, and store it in gateway.env. The secret never touches argv or the terminal.
+ensure_key() {
+  local name="$1" var="$2" id secret
+  touch "$GWENV" && chmod 0600 "$GWENV"
+  id="$(key_id "$name")"
+  if [ -n "$id" ] && grep -q "^$var=" "$GWENV"; then return 0; fi
+  secret="mgk_$(openssl rand -hex 24)"
+  if [ -z "$id" ]; then
+    printf '%s\n' "$secret" | mp gateway-key add "$name" --key - >/dev/null
+    # A new key may use every model until told otherwise: lock it down at once.
+    mp gateway-key models "$(key_id "$name")" none >/dev/null
+  else
+    printf '%s\n' "$secret" | mp gateway-key rotate "$id" --key - >/dev/null
+  fi
+  sed -i "/^$var=/d" "$GWENV"
+  printf '%s=%s\n' "$var" "$secret" >>"$GWENV"
+  unset secret
+}
+
+cmd_sync() {
+  ensure_supply_file
+  ensure_key ton618-shared TON618_GATEWAY_MAGPIE_KEY_SHARED
+  ensure_key ton618-owner TON618_GATEWAY_MAGPIE_KEY_OWNER
+  ensure_key ton618-team TON618_GATEWAY_MAGPIE_KEY_TEAM
+  ensure_key ton618-ro TON618_GATEWAY_MAGPIE_KEY_RO
+  local shared owner team ro
+  shared="$(key_id ton618-shared)" owner="$(key_id ton618-owner)" team="$(key_id ton618-team)" ro="$(key_id ton618-ro)"
+  mp gateway-key access "$ro" read-only >/dev/null
+  for k in "$shared" "$owner" "$team" "$ro"; do mp gateway-key admin "$k" off >/dev/null; done
+
+  # Allow-lists by construction: a key may use only the models the routes give its tier, and
+  # subscription accounts by visibility. A new account or provider is in no list until added.
+  local plan
+  plan="$(json 'import json,sys
+routes=json.load(open(sys.argv[1])); supply=json.load(open(sys.argv[2]))
+subs=routes.get("subscriptionProviders",["codex","claude","gemini","antigravity","copilot"])
+team_accts=[a for a,v in supply.get("accounts",{}).items() if v.get("visibility")=="team"]
+tiers={"shared":set(),"team":set(),"owner":set()}
+for r in routes["models"]:
+    for tier in ("shared","team","owner"):
+        for t in r.get(tier,[]):
+            if t.split("/")[0] in subs and tier=="shared":
+                sys.exit("routes.json: shared tier of %s names subscription model %s" % (r["id"],t))
+            tiers[tier].add(t)
+print("SHARED "+" ".join(sorted(tiers["shared"])))
+owner_only=[a for a,v in supply.get("accounts",{}).items() if v.get("visibility","owner")!="team"]
+team_models=tiers["shared"]|(tiers["team"] if team_accts else set())
+print("TEAM "+" ".join(sorted(team_models)))
+print("TEAMDENY "+" ".join(sorted(a.split("/",1)[0]+"/!"+a.split("/",1)[1] for a in owner_only)))
+print("OWNER "+" ".join(sorted(tiers["owner"]|tiers["team"]|tiers["shared"])))
+print("TEAMACCTS "+" ".join(sorted(team_accts)))
+print("SUBS "+" ".join(subs))' "$ROUTES" "$SUPPLY")"
+  local shared_models team_models owner_models team_accts subs
+  shared_models="$(sed -n 's/^SHARED //p' <<<"$plan")"
+  team_models="$(sed -n 's/^TEAM //p' <<<"$plan")"
+  owner_models="$(sed -n 's/^OWNER //p' <<<"$plan")"
+  team_accts="$(sed -n 's/^TEAMACCTS //p' <<<"$plan")"
+  local team_deny; team_deny="$(sed -n 's/^TEAMDENY //p' <<<"$plan")"
+  subs="$(sed -n 's/^SUBS //p' <<<"$plan")"
+  # shellcheck disable=SC2086
+  mp gateway-key models "$shared" ${shared_models:-none} >/dev/null
+  # shellcheck disable=SC2086
+  mp gateway-key models "$team" ${team_models:-none} >/dev/null
+  # shellcheck disable=SC2086
+  mp gateway-key models "$owner" ${owner_models:-none} >/dev/null
+  # Subscription accounts by visibility: the shared key has no subscription model in its list
+  # at all (checked above); the team key gets the team tier's models only once some account is
+  # marked team, and every owner-only account is kept out of it by name.
+  if [ -n "$team_accts" ] && [ -n "$team_deny" ]; then
+    # shellcheck disable=SC2086
+    mp gateway-key accounts "$team" $team_deny >/dev/null
+  else
+    mp gateway-key accounts "$team" all >/dev/null
+  fi
+  mp gateway-key accounts "$owner" all >/dev/null
+  echo "synced: keys ton618-shared, ton618-team, ton618-owner, ton618-ro"
+  systemctl try-restart ton618-gateway 2>/dev/null || true
+}
+
+cmd_provider_add() {
+  local preset="${1:?preset (e.g. openrouter)}" file="${2:-}"
+  if [ -n "$file" ]; then
+    [ "$(stat -c %u:%a "$file")" = "0:600" ] || { echo "key file must be root-owned 0600" >&2; exit 1; }
+    mp provider add "$preset" - <"$file" | grep -v -i 'sk-' || true
+    shred -u "$file" 2>/dev/null || rm -f "$file"
+  else
+    [ -t 0 ] && printf 'paste the %s key, then Enter (not echoed): ' "$preset" >&2 && stty -echo
+    local key; IFS= read -r key; [ -t 0 ] && stty echo && echo >&2
+    printf '%s\n' "$key" | mp provider add "$preset" - | grep -v -i 'sk-' || true
+    unset key
+  fi
+  cmd_sync
+}
+
+cmd_account_add() {
+  local prov="${1:?codex|claude|gemini}"
+  ensure_supply_file
+  mp settings set signInLinkOnly on >/dev/null
+  echo "Signing in a NEW operator $prov subscription on this server (owner-only by default)."
+  mp accounts add "$prov"
+  json 'import json,subprocess,sys
+p=sys.argv[1]; f=sys.argv[2]
+s=json.load(open(f))
+out=subprocess.run(["runuser","-u","magpie","--","env","HOME=/var/lib/magpie","XDG_CONFIG_HOME=/var/lib/magpie/.config","/opt/magpie/magpie","accounts",p,"--json"],capture_output=True,text=True).stdout or "[]"
+for a in json.loads(out):
+    u=a.get("user") or a.get("email") or a.get("name")
+    if u: s["accounts"].setdefault(p+"/"+u,{"visibility":"owner"})
+json.dump(s,open(f,"w"),indent=2)' "$prov" "$SUPPLY"
+  cmd_sync
+}
+
+cmd_visibility() {
+  local acct="${1:?provider/email}" vis="${2:?owner|team}"
+  case "$vis" in owner|team) ;; *) echo "visibility is owner or team" >&2; exit 2 ;; esac
+  ensure_supply_file
+  json 'import json,sys
+s=json.load(open(sys.argv[1])); s["accounts"].setdefault(sys.argv[2],{})["visibility"]=sys.argv[3]
+json.dump(s,open(sys.argv[1],"w"),indent=2)' "$SUPPLY" "$acct" "$vis"
+  logger -t magpie-supply "account $acct visibility=$vis by ${SUDO_USER:-root}"
+  cmd_sync
+}
+
+cmd_backup() {
+  install -d -o root -g root -m 0700 "$BACKUPS"
+  [ -f "$ETC/backup.pass" ] || (umask 077 && openssl rand -hex 24 >"$ETC/backup.pass")
+  local out="$BACKUPS/magpie-$(date -u +%Y%m%dT%H%M%SZ).mpb" tmp
+  tmp="$(runuser -u magpie -- mktemp -p /var/lib/magpie .backup.XXXXXX)"
+  { cat "$ETC/backup.pass"; cat "$ETC/backup.pass"; } | mp backup --sign-ins "$tmp" >/dev/null
+  install -o root -g root -m 0600 "$tmp" "$out" && rm -f "$tmp"
+  ls -1t "$BACKUPS"/magpie-*.mpb 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+  echo "backup: $out"
+}
+
+cmd_status() {
+  systemctl --no-pager --lines=0 status magpie ton618-gateway 2>/dev/null | grep -E '●|Active' || true
+  mp status 2>&1 | head -2
+  echo "-- gateway keys"; mp gateway-key list 2>&1 | awk 'NR==1 || /ton618-/ {print $1, $2, $3, $6, $7, $8}'
+  echo "-- providers"; mp providers 2>&1 | sed -E 's/(sk|mgk)[-_][A-Za-z0-9._-]+/<key>/g' | head -20
+  echo "-- accounts"; mp accounts 2>&1 | head -20
+  echo "-- visibility"; json 'import json;[print(" ",k,v.get("visibility","owner")) for k,v in json.load(open("/etc/ton618/supply.json")).get("accounts",{}).items()]' 2>/dev/null || true
+}
+
+cmd_web() {
+  echo "break-glass: magpie web on 127.0.0.1:3430 (ssh -L 3430:127.0.0.1:3430 ...). Ctrl-C stops it."
+  logger -t magpie-supply "break-glass web opened by ${SUDO_USER:-root}"
+  mp web --addr 127.0.0.1:3430 --gateway --no-open
+}
+
+case "${1:-}" in
+status) cmd_status ;;
+sync) cmd_sync ;;
+provider-add) shift; cmd_provider_add "$@" ;;
+account-add) shift; cmd_account_add "$@" ;;
+account-visibility) shift; cmd_visibility "$@" ;;
+backup) cmd_backup ;;
+web) cmd_web ;;
+*) sed -n '2,24p' "$0"; exit 2 ;;
+esac

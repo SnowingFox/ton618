@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs on the Lighthouse host as root (deploy.sh uploads and calls it). Idempotent.
 #
-#   remote.sh setup                 swap, Node, Bun, ton618 user, dirs, Postgres, env, units
+#   remote.sh setup                 swap, Node, Bun, ton618 user, dirs, Postgres, env, units,
+#                                   magpie (Official supply) and ton618-gateway
+#   remote.sh supply                magpie + gateway secrets only (part of setup)
 #   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
 #                                   switch /opt/ton618/current, restart the services
 set -euo pipefail
@@ -12,6 +14,10 @@ ROOT=/opt/ton618
 DATA=/var/lib/ton618
 ETC=/etc/ton618
 KEEP_RELEASES=3
+# magpie is pinned: upgrades go through this file (a new version and its SHA-256 from
+# https://usemagpie.ai/api/latest, asset magpie-cli-linux-amd64), never magpie's self-update.
+MAGPIE_VERSION="${MAGPIE_VERSION:-0.1.6363}"
+MAGPIE_SHA256="${MAGPIE_SHA256:-c82522efcd904a65243eb0b09f07b4a8136d96376cb1bde3edcf28627bf7cadc}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 log() { printf '\033[1;34m[remote]\033[0m %s\n' "$*"; }
@@ -61,11 +67,72 @@ setup() {
   log "starting Postgres"
   docker compose -p ton618 -f "$ETC/postgres.compose.yml" up -d --wait --quiet-pull >/dev/null
 
-  for unit in ton618-server ton618-site ton618-docs; do
+  for unit in ton618-server ton618-site ton618-docs ton618-gateway; do
     install -m 0644 "$HERE/systemd/$unit.service" "/etc/systemd/system/$unit.service"
   done
+  setup_supply
   systemctl daemon-reload
-  systemctl enable ton618-server ton618-site ton618-docs >/dev/null 2>&1
+  systemctl enable ton618-server ton618-site ton618-docs ton618-gateway >/dev/null 2>&1
+}
+
+# setup_supply: magpie (operator-owned Official supply) and the ton618-gateway secrets.
+# magpie listens on 10.86.0.1:3425 (a dummy link), where it requires a gateway key, and
+# nftables lets only ton618-gw and root reach it. Secrets are generated here, never printed.
+setup_supply() {
+  id magpie >/dev/null 2>&1 || useradd --system --home-dir /var/lib/magpie --shell /usr/sbin/nologin magpie
+  id ton618-gw >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ton618-gw
+  install -d -o magpie -g magpie -m 0700 /var/lib/magpie
+  install -d -o root -g root -m 0755 /opt/magpie
+  install -d -o root -g root -m 0700 /var/backups/magpie
+
+  local bin="/opt/magpie/magpie-$MAGPIE_VERSION"
+  if [ ! -x "$bin" ]; then
+    log "installing magpie $MAGPIE_VERSION"
+    local tmp; tmp="$(mktemp)"
+    curl -fsSL "https://usemagpie.ai/files/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp" ||
+      curl -fsSL "https://github.com/yetone/magpie-releases/releases/download/v$MAGPIE_VERSION/magpie-cli-linux-amd64" -o "$tmp"
+    echo "$MAGPIE_SHA256  $tmp" | sha256sum -c --quiet
+    install -m 0755 "$tmp" "$bin" && rm -f "$tmp"
+  fi
+  ln -sfn "$bin" /opt/magpie/magpie
+
+  install -m 0600 "$HERE/magpie/ton618-supply.nft" "$ETC/ton618-supply.nft"
+  install -m 0755 "$HERE/magpie/magpie-supply" /usr/local/sbin/magpie-supply
+  for unit in ton618-supply-net.service magpie.service magpie-backup.service magpie-backup.timer; do
+    install -m 0644 "$HERE/magpie/$unit" "/etc/systemd/system/$unit"
+  done
+
+  # Gateway secrets: one service token (both directions server <-> gateway) and the key that
+  # signs the per-request principal. The server reads the same values from its env file.
+  touch "$ETC/gateway.env" && chmod 0600 "$ETC/gateway.env"
+  for var in TON618_GATEWAY_TOKEN TON618_GATEWAY_PRINCIPAL_KEY; do
+    grep -q "^$var=" "$ETC/gateway.env" || printf '%s=%s\n' "$var" "$(openssl rand -hex 32)" >>"$ETC/gateway.env"
+  done
+  local tok pkey
+  tok="$(sed -n 's/^TON618_GATEWAY_TOKEN=//p' "$ETC/gateway.env")"
+  pkey="$(sed -n 's/^TON618_GATEWAY_PRINCIPAL_KEY=//p' "$ETC/gateway.env")"
+  sed -i '/^TON618_OFFICIAL_GATEWAY_\(URL\|TOKEN\|PRINCIPAL_KEY\)=/d' "$ETC/env"
+  printf 'TON618_OFFICIAL_GATEWAY_URL=http://127.0.0.1:8100\nTON618_OFFICIAL_GATEWAY_TOKEN=%s\nTON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY=%s\n' "$tok" "$pkey" >>"$ETC/env"
+  unset tok pkey
+  [ -f "$ETC/supply.json" ] || (umask 077 && echo '{"accounts":{}}' >"$ETC/supply.json")
+  # The operator: TON618_OFFICIAL_OWNER_USER_ID / _WORKSPACE_ID in /etc/ton618/env decide who the
+  # owner (all operator accounts) and the team (owner's workspace members) are. Not guessed:
+  # unset, every caller uses the shared pool of operator API keys.
+
+  systemctl daemon-reload
+  systemctl enable --now ton618-supply-net.service >/dev/null 2>&1
+  systemctl restart ton618-supply-net.service
+  # Privacy and pinning, set before magpie first serves: no usage stats sent, no self-update,
+  # request text hidden from its logs, its own request log kept 30 days.
+  for kv in "noStats on" "noUsageStats on" "noAutoUpdate on" "noAutoDownload on" "hideRequestText on" \
+    "gatewayKeepDays 30" "signInLinkOnly on"; do
+    # shellcheck disable=SC2086
+    runuser -u magpie -- env HOME=/var/lib/magpie XDG_CONFIG_HOME=/var/lib/magpie/.config \
+      /opt/magpie/magpie settings set $kv >/dev/null
+  done
+  systemctl enable magpie.service magpie-backup.timer >/dev/null 2>&1
+  systemctl restart magpie.service
+  systemctl start magpie-backup.timer
 }
 
 release() {
@@ -88,16 +155,21 @@ release() {
     NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
 
-  # Go server binary: keep the previous one for a quick manual rollback.
-  [ -f "$ROOT/bin/ton618-server" ] && cp -f "$ROOT/bin/ton618-server" "$ROOT/bin/ton618-server.prev"
-  install -m 0755 "$src/ton618-server" "$ROOT/bin/ton618-server.new"
-  mv -f "$ROOT/bin/ton618-server.new" "$ROOT/bin/ton618-server"
+  # Go binaries: keep the previous ones for a quick manual rollback.
+  for b in ton618-server ton618-gateway; do
+    [ -f "$src/$b" ] || continue
+    [ -f "$ROOT/bin/$b" ] && cp -f "$ROOT/bin/$b" "$ROOT/bin/$b.prev"
+    install -m 0755 "$src/$b" "$ROOT/bin/$b.new"
+    mv -f "$ROOT/bin/$b.new" "$ROOT/bin/$b"
+  done
 
   ln -sfn "$dir" "$ROOT/current.new" && mv -Tf "$ROOT/current.new" "$ROOT/current"
   echo "$rev" >"$ROOT/REVISION"
 
   log "restarting services"
-  systemctl restart ton618-server ton618-site ton618-docs
+  # The gateway's magpie keys and allow-lists follow this release's routes.json.
+  TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" /usr/local/sbin/magpie-supply sync >/dev/null
+  systemctl restart ton618-gateway ton618-server ton618-site ton618-docs
 
   # Prune old releases (never the current one).
   ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP_RELEASES + 1)) | while read -r old; do
@@ -108,6 +180,7 @@ release() {
 
 case "${1:-}" in
 setup) setup ;;
+supply) setup_supply ;;
 release) release "$2" "$3" ;;
-*) echo "usage: $0 setup | release <dir> <rev>" >&2; exit 2 ;;
+*) echo "usage: $0 setup | supply | release <dir> <rev>" >&2; exit 2 ;;
 esac
