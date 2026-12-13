@@ -15,9 +15,9 @@ import {
   useBeginLarkRegistration,
   useCaptains,
   useCancelLarkRegistration,
+  useConnectors,
   useCreateConnector,
   useLarkRegistration,
-  useUpdateConnector,
   type Connector,
   type LarkDomain,
   type LarkRegistrationSession,
@@ -50,7 +50,6 @@ import {
 import {
   draftToCreateInput,
   emptyDraft,
-  parseList,
   validateDraft,
   type ConnectorDraft,
 } from "./connector-form";
@@ -61,9 +60,12 @@ import {
   larkConsoleAppsUrl,
   larkConsoleUrl,
   larkRegionLabel,
+  larkConnectionPhase,
+  larkConnectionView,
   registrationErrorView,
   remainingMs,
 } from "./lark-integration-model";
+import { StatusDot } from "../settings-page-header";
 
 type Step = "setup" | "scan" | "done" | "manual";
 
@@ -75,14 +77,21 @@ const QR_SIZE = 184;
  * finish with a short checklist and the allowed-users list. "Connect an existing app" keeps the
  * manual App ID / App Secret path.
  */
-export function LarkConnectDialog({ onClose }: { onClose: () => void }): React.JSX.Element {
+export function LarkConnectDialog({
+  onClose,
+  botId: fixedBotId,
+}: {
+  onClose: () => void;
+  /** Opened from a bot's Messaging section: that bot answers, so the picker is hidden. */
+  botId?: string;
+}): React.JSX.Element {
   const captainsQuery = useCaptains();
   const bots = React.useMemo(
     () => (captainsQuery.data ?? []).filter((b) => !b.archived),
     [captainsQuery.data],
   );
   const [region, setRegion] = React.useState<LarkDomain>("feishu");
-  const [botId, setBotId] = React.useState("");
+  const [botId, setBotId] = React.useState(fixedBotId ?? "");
   const [step, setStep] = React.useState<Step>("setup");
   const [sessionId, setSessionId] = React.useState<string>();
   const begin = useBeginLarkRegistration();
@@ -161,6 +170,7 @@ export function LarkConnectDialog({ onClose }: { onClose: () => void }): React.J
             bots={bots}
             loadingBots={captainsQuery.isLoading}
             selectedTitle={selectedBot?.title}
+            fixedBot={Boolean(fixedBotId)}
           />
         )}
 
@@ -246,6 +256,7 @@ function SetupStep({
   bots,
   loadingBots,
   selectedTitle,
+  fixedBot = false,
 }: {
   region: LarkDomain;
   onRegion: (r: LarkDomain) => void;
@@ -254,6 +265,7 @@ function SetupStep({
   bots: readonly { id: string; title: string }[];
   loadingBots: boolean;
   selectedTitle?: string;
+  fixedBot?: boolean;
 }): React.JSX.Element {
   return (
     <div className="flex flex-col gap-4">
@@ -261,6 +273,11 @@ function SetupStep({
         <Label>Where is your team?</Label>
         <RegionPicker value={region} onChange={onRegion} />
       </div>
+      {fixedBot ? (
+        <p className="text-micro text-muted-foreground-2">
+          Direct messages and group @-mentions go to {selectedTitle ? <span className="text-foreground">{selectedTitle}</span> : "this bot"}. It replies in the same chat.
+        </p>
+      ) : (
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="lark-bot">Bot that answers</Label>
         <BotSelect id="lark-bot" botId={botId} onBot={onBot} bots={bots} loading={loadingBots} selectedTitle={selectedTitle} />
@@ -268,6 +285,7 @@ function SetupStep({
           Direct messages and group @-mentions go to this bot&apos;s thread. It replies in the same chat.
         </p>
       </div>
+      )}
     </div>
   );
 }
@@ -489,14 +507,15 @@ function CopyButton({ text, label }: { text: string; label: string }): React.JSX
 // ---------------------------------------------------------------- Step 3
 
 function DoneStep({ session }: { session: LarkRegistrationSession }): React.JSX.Element {
-  const update = useUpdateConnector();
-  const connector: Connector | undefined = session.connector;
+  const connectorsQuery = useConnectors();
   const region = session.region;
   const cloud = larkRegionLabel(region);
+  // The live connector (status and first message arrive over connectors.updated events).
+  const connector: Connector | undefined =
+    (connectorsQuery.data ?? []).find((c) => c.id === session.connector?.id) ?? session.connector;
   const appId = session.appId ?? connector?.lark?.appId ?? "";
-  const [users, setUsers] = React.useState(() => (connector?.lark?.allowedUsers ?? []).join("\n"));
-  const initial = (connector?.lark?.allowedUsers ?? []).join("\n");
-  const dirty = users.trim() !== initial.trim();
+  const phase = connector ? larkConnectionPhase(connector) : "connecting";
+  const view = larkConnectionView(phase);
 
   return (
     <div className="flex flex-col gap-4">
@@ -506,10 +525,15 @@ function DoneStep({ session }: { session: LarkRegistrationSession }): React.JSX.
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-label font-medium text-foreground">
-            Bot created · {session.botName || connector?.name || "your bot"}
+            {session.botName || connector?.name || "Your bot"}
           </span>
-          <span className="truncate font-mono text-micro text-muted-foreground-2">
-            {cloud} app {appId}
+          <span className="flex items-center gap-1.5 text-micro text-muted-foreground-2">
+            {phase === "waiting" || phase === "connecting" ? (
+              <DotGridLoader size={9} label={view.label} />
+            ) : (
+              <StatusDot tone={view.tone} />
+            )}
+            {phase === "waiting" ? <TextShimmer tone="tertiary">{view.label}</TextShimmer> : view.label}
           </span>
         </div>
         {appId && (
@@ -527,53 +551,23 @@ function DoneStep({ session }: { session: LarkRegistrationSession }): React.JSX.
 
       <ol className="flex flex-col gap-2 text-caption text-muted-foreground-1">
         <ChecklistItem n={1}>
-          Open the bot in {cloud} and send it a message: the first message starts a thread.{" "}
+          Send the bot a message in {cloud}. This dialog switches to Connected when it arrives.{" "}
           {appId && (
             <a href={larkBotChatUrl(region, appId)} target="_blank" rel="noreferrer" className="text-foreground underline-offset-4 hover:underline">
-              Chat with the bot
+              Open the chat
             </a>
           )}
         </ChecklistItem>
-        <ChecklistItem n={2}>In groups, add the bot to the chat and @-mention it. Plain group messages are ignored.</ChecklistItem>
-        <ChecklistItem n={3}>
-          If {cloud} asks an admin to approve the app, messages start flowing once it is approved.
+        <ChecklistItem n={2}>
+          You are already linked. A teammate&apos;s first message gets a one-time link to sign in to ton618; people outside this workspace are turned away.
         </ChecklistItem>
+        <ChecklistItem n={3}>In groups, add the bot and @-mention it. Send /help to the bot for its commands, such as /issue.</ChecklistItem>
       </ol>
-
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="lark-allowed">Who can talk to the bot</Label>
-        <Textarea
-          id="lark-allowed"
-          rows={3}
-          value={users}
-          onChange={(e) => setUsers(e.target.value)}
-          className="font-mono text-caption"
-          placeholder={"ou_xxxxxxxx\nteammate@company.com"}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-micro text-muted-foreground-2">
-            You are on the list. Add open_ids (ou_…) or emails, one per line. Everyone else is ignored.
-          </p>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={!dirty || !connector || update.isPending}
-            onClick={() =>
-              connector &&
-              update.mutate(
-                { id: connector.id, patch: { lark: { allowedUsers: parseList(users) } } },
-                {
-                  onSuccess: () => toast.success("Allowed users saved"),
-                  onError: (err) => toast.error(err.message),
-                },
-              )
-            }
-          >
-            {update.isPending ? "Saving…" : "Save"}
-          </Button>
-        </div>
-      </div>
+      {phase === "error" && connector?.lastError && (
+        <p className="line-clamp-3 rounded-md border-[0.5px] border-destructive/40 px-2.5 py-2 text-micro text-destructive">
+          {connector.lastError}
+        </p>
+      )}
     </div>
   );
 }
@@ -682,9 +676,11 @@ function ManualStep({
         </div>
       </div>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="manual-users">Allowed users</Label>
+        <Label htmlFor="manual-users">Allowed without linking (optional)</Label>
         <Textarea id="manual-users" rows={2} value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} className="font-mono text-caption" placeholder={"ou_xxxxxxxx\nyou@company.com"} />
-        <p className="text-micro text-muted-foreground-2">One open_id (ou_…) or email per line. Everyone else is ignored.</p>
+        <p className="text-micro text-muted-foreground-2">
+          One open_id (ou_…) or email per line; they talk to the bot as you. Everyone else links their own ton618 account on their first message.
+        </p>
       </div>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onDone}>

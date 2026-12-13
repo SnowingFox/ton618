@@ -65,8 +65,9 @@ The embedded browser lives in the desktop app. Open the desktop app on the compu
 ### A Lark bot doesn't answer
 
 - In groups, the Lark bot must be @-mentioned; plain group messages are ignored.
-- Check the sender is in **Allowed users**.
-- `ton connectors list` shows the connector's status and last error.
+- A sender who hasn't linked their ton618 account gets a sign-in link first; their message is delivered once they confirm. People outside the workspace are refused.
+- If the bot's Messaging card stays on **Waiting for first message**, the app's event subscription is not on the long connection, or that version isn't published.
+- `ton connectors list` shows the connector's status and last error. More in [Lark › Troubleshooting](/docs/integrations/lark#troubleshooting).
 
 ## Logs
 

@@ -6,11 +6,12 @@ import type {
 
 /** Feishu/Lark scopes the connector needs (manual setup lists them; QR setup pre-fills them). */
 export const LARK_REQUIRED_SCOPES = [
-  "im:message",
   "im:message.p2p_msg:readonly",
   "im:message.group_at_msg:readonly",
+  "im:message:readonly",
   "im:message:send_as_bot",
-  "contact:user.id:readonly",
+  "im:resource",
+  "im:message.reactions:write_only",
 ] as const;
 
 export const LARK_MESSAGE_EVENT = "im.message.receive_v1";
@@ -105,4 +106,38 @@ export function larkIntegrationStatus(connectors: readonly Connector[]): {
     return { tone: "ok", label: running === 1 ? "Connected" : `${running} bots connected` };
   }
   return { tone: "busy", label: "Connecting" };
+}
+
+/**
+ * Where a bot's Lark/Feishu connection stands, as shown on the bot's Messaging section:
+ * `connecting` (long connection opening), `waiting` (connected, no message yet), `connected`
+ * (a person's message has reached it), `error`, or `disabled`.
+ */
+export type LarkConnectionPhase = "connecting" | "waiting" | "connected" | "error" | "disabled";
+
+export function larkConnectionPhase(c: Pick<Connector, "enabled" | "status" | "firstMessageAt">): LarkConnectionPhase {
+  if (!c.enabled) return "disabled";
+  if (c.status === "error") return "error";
+  if (c.status !== "running") return "connecting";
+  return c.firstMessageAt ? "connected" : "waiting";
+}
+
+export function larkConnectionView(phase: LarkConnectionPhase): { tone: IntegrationTone; label: string } {
+  switch (phase) {
+    case "connected":
+      return { tone: "ok", label: "Connected" };
+    case "waiting":
+      return { tone: "busy", label: "Waiting for first message" };
+    case "connecting":
+      return { tone: "busy", label: "Connecting" };
+    case "error":
+      return { tone: "error", label: "Needs attention" };
+    default:
+      return { tone: "off", label: "Disabled" };
+  }
+}
+
+/** The Lark connectors routed to one bot, oldest first. */
+export function botLarkConnectors(connectors: readonly Connector[], botId: string): Connector[] {
+  return connectors.filter((c) => c.kind === "lark" && c.botId === botId);
 }

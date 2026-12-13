@@ -49,6 +49,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { BotMemoryNotesList } from "../captains/bot-soul-panel";
+import { BotMessagingCard } from "./bot-messaging-card";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
@@ -964,10 +965,13 @@ export function SetupTab({
         )}
       </section>
 
-      {/* 3. Instructions & Memory */}
+      {/* 3. Messaging (Feishu / Lark) */}
+      <BotMessagingCard botId={botId} />
+
+      {/* 4. Instructions & Memory */}
       <InstructionsMemoryCard botId={botId} />
 
-      {/* 4. Lifecycle Footer Card */}
+      {/* 5. Lifecycle Footer Card */}
       <section
         data-slot="setup-lifecycle-card"
         className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/55 p-3"

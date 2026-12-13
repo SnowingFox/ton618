@@ -47,21 +47,24 @@ type GitHubConnectorConfig struct {
 
 // Connector matches @ton618/core/protocol Connector: one Lark app or GitHub repo set routed into a bot thread.
 type Connector struct {
-	ID          string                 `json:"id"`
-	WorkspaceID string                 `json:"workspaceId,omitempty"`
-	Kind        ConnectorKind          `json:"kind"`
-	Name        string                 `json:"name"`
-	BotID       string                 `json:"botId"`
-	BotName     string                 `json:"botName,omitempty"`
-	Enabled     bool                   `json:"enabled"`
-	Status      string                 `json:"status"`
-	LastError   string                 `json:"lastError,omitempty"`
-	Notice      string                 `json:"notice,omitempty"`
-	Lark        *LarkConnectorConfig   `json:"lark,omitempty"`
-	GitHub      *GitHubConnectorConfig `json:"github,omitempty"`
-	State       json.RawMessage        `json:"-"`
-	CreatedAt   string                 `json:"createdAt"`
-	UpdatedAt   string                 `json:"updatedAt"`
+	ID          string        `json:"id"`
+	WorkspaceID string        `json:"workspaceId,omitempty"`
+	Kind        ConnectorKind `json:"kind"`
+	Name        string        `json:"name"`
+	BotID       string        `json:"botId"`
+	BotName     string        `json:"botName,omitempty"`
+	Enabled     bool          `json:"enabled"`
+	Status      string        `json:"status"`
+	LastError   string        `json:"lastError,omitempty"`
+	Notice      string        `json:"notice,omitempty"`
+	// FirstMessageAt is when a person's message first reached this connector (RFC 3339); empty
+	// while the connector is still waiting for its first message.
+	FirstMessageAt string                 `json:"firstMessageAt,omitempty"`
+	Lark           *LarkConnectorConfig   `json:"lark,omitempty"`
+	GitHub         *GitHubConnectorConfig `json:"github,omitempty"`
+	State          json.RawMessage        `json:"-"`
+	CreatedAt      string                 `json:"createdAt"`
+	UpdatedAt      string                 `json:"updatedAt"`
 }
 
 // Masked returns a copy safe to send to clients: the Lark app secret is dropped.
@@ -87,6 +90,11 @@ type ExternalConversationMeta struct {
 	ChatType         string `json:"chatType,omitempty"`
 	RootMessageID    string `json:"rootMessageId,omitempty"`
 	ReplyToMessageID string `json:"replyToMessageId,omitempty"`
+	ThreadID         string `json:"threadId,omitempty"`
+	SenderOpenID     string `json:"senderOpenId,omitempty"`
+	// The "Typing" reaction put on the sender's message while the bot works; removed on reply.
+	TypingMessageID  string `json:"typingMessageId,omitempty"`
+	TypingReactionID string `json:"typingReactionId,omitempty"`
 	// GitHub
 	Repo          string `json:"repo,omitempty"`
 	Number        int    `json:"number,omitempty"`
