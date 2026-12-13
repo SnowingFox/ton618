@@ -61,7 +61,7 @@ import {
   isLlmGatewayError,
 } from "./llm-error-notice";
 import { CollapsibleMessageText } from "./collapsible-message-text";
-import { InboundMessageCard, resolveInboundMessage } from "./inbound-message";
+import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
   MachineFailureNotice,
   MachineStatusLine,
@@ -733,9 +733,9 @@ export const TurnView = React.memo(function TurnView({
     >
       {/* Message from an agent or integration: flat left-aligned card, never the owner's bubble */}
       {inboundMessage && (
-        <div className="group/prompt flex justify-start">
-          <div className="flex max-w-[85%] min-w-0 flex-1 flex-col items-start">
-            <InboundMessageCard
+        <div className="group/prompt flex justify-end">
+          <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+            <InboundMessageBubble
               message={inboundMessage}
               attachments={
                 turn.attachments && turn.attachments.length > 0 ? (
@@ -1271,8 +1271,8 @@ export const TurnView = React.memo(function TurnView({
                   );
                   if (inboundSteer) {
                     return (
-                      <div className="flex flex-col items-start gap-1 py-1.5">
-                        <InboundMessageCard
+                      <div className="flex flex-col items-end gap-1 py-1.5">
+                        <InboundMessageBubble
                           message={inboundSteer}
                           className={cn("max-w-[85%]", animateSteer && "glass-rise-in")}
                           attachments={
@@ -1328,8 +1328,8 @@ export const TurnView = React.memo(function TurnView({
                 const inboundSteer = resolveInboundMessage(steerText);
                 if (inboundSteer) {
                   return (
-                    <div key={`steer-${idx}`} className="flex w-full justify-start">
-                      <InboundMessageCard message={inboundSteer} className="max-w-[85%]" />
+                    <div key={`steer-${idx}`} className="flex w-full justify-end">
+                      <InboundMessageBubble message={inboundSteer} className="max-w-[85%]" />
                     </div>
                   );
                 }
