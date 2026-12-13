@@ -112,13 +112,14 @@ function FeatureBlock({
           <div className={s.phone ? "grid items-end gap-6 sm:grid-cols-[1fr_200px]" : ""}>
             <Screenshot
               name={s.shot}
+              darkName={s.darkShot}
               alt={s.alt ?? ""}
               sizes="(min-width: 1200px) 860px, 100vw"
             />
             {s.phone ? (
               <Screenshot
-                name="phoneFleet"
-                alt="The Fleet board at phone width"
+                name={s.phone}
+                alt="The same app at phone width"
                 className="mx-auto w-[200px] rounded-[26px]"
                 imageClassName="rounded-[20px]"
                 sizes="200px"

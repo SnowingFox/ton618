@@ -6,8 +6,10 @@ export type FeatureSection = {
   body: string
   shot?: ShotName
   alt?: string
-  /** Pair the main shot with the phone screenshot. */
-  phone?: boolean
+  /** Shown instead of `shot` in dark mode (same dimensions). */
+  darkShot?: ShotName
+  /** A phone screenshot shown next to the main one. */
+  phone?: ShotName
   points: { title: string; body: string }[]
   /** Docs path under DOCS_URL. */
   docs: string
@@ -135,8 +137,9 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     id: "pull-requests",
     title: "Review the diff. Ship the stack.",
     body: "Read uncommitted changes file by file next to the conversation that made them. Open a PR from a thread with its issue linked, stack PRs on each other, and rebase the whole chain in one command.",
-    shot: "diffDark",
-    alt: "The Changes view in dark mode: a file list and the diff of README.md and a Go test",
+    shot: "diffLight",
+    darkShot: "diffDark",
+    alt: "The Changes view reviewing an uncommitted diff of README.md and a Go test on a feature branch",
     points: [
       {
         title: "Changes tab",
@@ -275,7 +278,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     body: "The same app ships as an Electron desktop app for macOS, Linux and Windows, and as a web app served by the server. The layout fits a phone, so you can check the fleet and approve a plan on the go.",
     shot: "thread",
     alt: "A crew thread: the agent's summary, a file changes card and the composer with the model and worktree branch",
-    phone: true,
+    phone: "phoneThread",
     points: [
       {
         title: "Desktop",
