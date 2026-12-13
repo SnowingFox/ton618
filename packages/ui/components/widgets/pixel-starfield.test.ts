@@ -7,7 +7,7 @@ import {
   bayerThreshold8x8,
   buildStarfieldScene,
   computeGalaxyGeometry,
-  computeNebulae,
+  computeNebula,
   evaluateStar,
   getActiveMeteor,
   sampleCornerVeilDensity,
@@ -141,44 +141,41 @@ describe("PixelStarfield", () => {
     }
   })
 
-  test("nebulae have wispy structure and never enter the composer sanctuary", () => {
+  test("one nebula in the top sky has wispy structure and never enters the composer sanctuary", () => {
     const cols = 400
     const rows = 280
-    const nebulae = computeNebulae(cols, rows)
-    expect(nebulae.length).toBe(2)
+    const nebula = computeNebula(cols, rows)
+    expect(nebula.cy).toBeLessThan(rows * 0.2)
 
-    for (const nebula of nebulae) {
-      let lit = 0
-      let dark = 0
-      for (let dy = -nebula.ry; dy <= nebula.ry; dy += 2) {
-        for (let dx = -nebula.rx; dx <= nebula.rx; dx += 2) {
-          const density = sampleNebulaDensity(
-            Math.floor(nebula.cx + dx),
-            Math.floor(nebula.cy + dy),
-            nebula,
-            cols,
-            rows
-          )
-          if (density > 0.3) lit++
-          else if (density < 0.05) dark++
-        }
+    let lit = 0
+    let dark = 0
+    for (let dy = -nebula.ry; dy <= nebula.ry; dy += 2) {
+      for (let dx = -nebula.rx; dx <= nebula.rx; dx += 2) {
+        const density = sampleNebulaDensity(
+          Math.floor(nebula.cx + dx),
+          Math.floor(nebula.cy + dy),
+          nebula,
+          cols,
+          rows
+        )
+        if (density > 0.3) lit++
+        else if (density < 0.05) dark++
       }
-      // Filaments and gaps both exist: wispy, not a flat blob
-      expect(lit).toBeGreaterThan(10)
-      expect(dark).toBeGreaterThan(10)
     }
+    // Filaments and gaps both exist: wispy, not a flat blob
+    expect(lit).toBeGreaterThan(10)
+    expect(dark).toBeGreaterThan(10)
 
-    for (const nebula of nebulae) {
-      expect(
-        sampleNebulaDensity(Math.round(cols * 0.5), Math.round(rows * 0.49), nebula, cols, rows)
-      ).toBe(0)
-    }
+    expect(
+      sampleNebulaDensity(Math.round(cols * 0.5), Math.round(rows * 0.49), nebula, cols, rows)
+    ).toBe(0)
+    // Nothing in the lower half of the sky
+    expect(sampleNebulaDensity(Math.round(cols * 0.75), Math.round(rows * 0.8), nebula, cols, rows)).toBe(0)
   })
 
-  test("the scene has no black holes: only nebulae, the galaxy, the veil and stars", () => {
+  test("the scene has no black holes: one nebula, the galaxy, the veil and stars", () => {
     const scene = buildStarfieldScene(400, 280)
-    expect(Object.keys(scene).sort()).toEqual(["cols", "galaxy", "nebulae", "rows", "stars"])
-    expect(scene.nebulae.length).toBe(2)
+    expect(Object.keys(scene).sort()).toEqual(["cols", "galaxy", "nebula", "rows", "stars"])
     expect(scene.stars.every((s) => !("orbit" in s))).toBe(true)
   })
 })
