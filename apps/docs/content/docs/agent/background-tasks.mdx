@@ -1,0 +1,35 @@
+---
+title: Background tasks
+description: Subagents, background shells and monitors that outlive a turn, and how to watch and stop them.
+---
+
+Agents often start work that keeps running after their turn ends: a subagent exploring the codebase, a dev server, a test watcher. ton618 tracks each one as a **background task** attached to its thread.
+
+## Kinds
+
+| Kind | What it is |
+| --- | --- |
+| `subagent` | A delegated agent ([Subagents](/docs/agent/subagents)). |
+| `shell` | A shell command the agent started with `run_in_background`. Ordinary foreground commands are just tool calls. |
+| `monitor` | A long-running watch the agent set up to wake it on a condition. |
+
+Statuses: `running`, `waiting`, `completed`, `error`, `stopped`. A task with no update for ten minutes is finalized as stopped.
+
+## Watching them
+
+- **Activity pill**: above the composer, a pill summarizes the thread's tasks ("2 running, 1 waiting").
+- **Activity panel**: open it for tabs *All*, *Subagents*, *Shell* and */btw*, with live output and a **Stop** button per row.
+- **Fleet**: the [Fleet](/docs/bots/fleet) board lists active background tasks across every thread.
+
+Stopping a turn does not stop its background tasks, the same as pressing Esc in Claude Code. Stop them individually.
+
+## From the CLI
+
+```bash
+ton tasks list                          # active tasks across the fleet
+ton tasks list --thread 6fabdd86 --all  # every task on one thread, finished included
+ton tasks stop 6fabdd86 bbdiq097y       # stop one
+ton fleet --tasks-only
+```
+
+A stopped task is marked `stopped` with the summary *Stopped by user*. See [`ton tasks`](/docs/cli/tasks).

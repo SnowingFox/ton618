@@ -1,0 +1,101 @@
+---
+title: Threads
+description: A conversation with one agent on one harness, in one folder or worktree. Stream it, steer it, review its changes.
+---
+
+<Screenshot src="thread.webp" alt="A thread transcript with the agent's summary, file change cards, and the composer showing the model and branch" />
+
+A **thread** is a conversation with one coding agent. It has a harness (Claude Code, Codex or OpenCode), a model and route, an effort level, a target and working directory, and optionally its own git branch and worktree. Each message you send starts a **turn**: the harness runs, and its text, thinking, tool calls and file changes stream into the transcript live.
+
+Threads keep their session across turns, so the agent remembers the conversation. They survive server restarts, and a thread on a [cloud machine](/docs/workspace/machines) wakes the machine when you send it a message.
+
+## Starting a thread
+
+From the home screen, pick a project (or a folder on any target), choose the harness and model in the composer, and send. The new thread gets a title automatically after the first message, at most six words in the language you wrote in; rename it any time and it stops changing.
+
+```bash
+ton threads create --project my-app --harness codex --effort high \
+  --message "Add rate limiting to the public API"
+```
+
+Useful `create` flags: `--branch` / `--base` / `--worktree` for an isolated checkout, `--machine` to run on a cloud machine, `--plan-mode` to start in [plan mode](/docs/agent/plan-mode), and `--crew` to put it under the current [bot](/docs/bots/crew).
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `idle` | No turn running; ready for a message |
+| `running` | A turn is streaming |
+| `awaiting_approval` | A tool call is waiting for a decision ([Approvals](/docs/agent/approvals)) |
+| `awaiting_question` | The agent asked you a question |
+| `awaiting_plan` | The agent proposed a plan and is waiting for Build or changes |
+| `error` | The last turn failed |
+| `archived` | Hidden from the sidebar; unarchive to bring it back |
+
+The three `awaiting_*` states are what the [Fleet](/docs/bots/fleet) board collects under **Needs you**.
+
+## Steering
+
+Sending while a turn is running never cancels it. The message is a **steer**: it is delivered into the running turn, and the agent reads it at its next step. While a turn streams, the send button reads *Send without interrupting*.
+
+Steers wait in a small queue above the composer until the harness picks them up. Until then you can **edit** a queued message, **send it now**, or **remove** it.
+
+```bash
+ton threads steer abe88bb5 "Skip the UI tests for now"
+ton threads send abe88bb5 "Summarize your changes"   # steers if a turn is live
+```
+
+Steering works on all three primary protocols. The Codex `exec` and OpenCode `run` fallbacks cannot steer; there, a new message waits for the turn to end.
+
+## Stopping a turn
+
+**Stop turn** in the composer (or `ton threads cancel <id>`) interrupts the main agent. Background subagents and shells keep running, matching Claude Code's Esc behaviour; stop them from the [activity panel](/docs/agent/background-tasks).
+
+## Side questions
+
+`/btw <question>` asks something on the side without interrupting the running turn and without adding a turn to the conversation. Claude Code answers in-band on the live session; otherwise ton618 asks a short-lived fork of the session. Answers appear in the **/btw** tab of the workspace panel, where you can delete them. `/side` opens the same side chat.
+
+## Context usage
+
+The ring next to the model in the composer shows how full the context window is. Open it for a breakdown by category. On Claude Code the numbers come from the harness itself; on Codex and OpenCode they are an estimate from the last turn's usage, marked *Estimated*.
+
+**Compact conversation** (or `/compact`, or **Compact context** in the thread menu) summarizes earlier turns to reclaim space. It runs as its own turn, so it needs the thread to be idle.
+
+```bash
+ton threads compact abe88bb5
+```
+
+## Branches and worktrees
+
+Each thread can run on its own branch in its own linked git worktree, so parallel agents never collide. Choose a branch and *worktree* when you create the thread, or move it later from the branch menu in the composer footer. Moving a thread takes effect from its next turn.
+
+ton618 watches git and picks up changes made outside it, by an agent running `git` or by you in a terminal. The **Changes** tab reviews uncommitted diffs file by file, unified or split.
+
+<Screenshot src="diff-dark.webp" alt="Dark mode: the Changes tab reviewing an uncommitted diff on a feature branch" caption="The Changes tab, in dark mode." />
+
+Agents manage their own checkout with `ton worktree`:
+
+```bash
+ton wt current                          # where am I: branch, worktree, dirty
+ton wt create feat/login --base main    # new worktree; this thread moves into it
+ton wt list                             # every worktree and the threads in it
+```
+
+Worktrees live under `~/.ton618/worktrees` by default (`TON618_WORKTREE_ROOT`). See [`ton worktree`](/docs/cli/worktree).
+
+## Thread menu
+
+The **⋯** menu on a thread has: Pin / Unpin, Rename, Review changes, Browse files, Compact context, Promote to Captain (turns the thread into a [bot](/docs/bots)), Copy link, Copy thread ID, Archive / Unarchive and Delete thread.
+
+Threads in a team workspace are visible to the workspace by default; mark one **private** to keep it to yourself.
+
+## Inspecting threads from the CLI
+
+```bash
+ton threads list --status running
+ton threads show abe88bb5 --blocks --tail 20   # recent tool calls, gates, tasks
+ton threads watch abe88bb5 --wait-timeout 300  # block until it stops running
+ton threads whoami                             # inside an agent: who and where am I
+```
+
+Thread ids accept any unambiguous prefix, and `me` means the current thread (`$TON618_THREAD_ID`). Full reference: [`ton threads`](/docs/cli/threads).

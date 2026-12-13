@@ -1,0 +1,39 @@
+---
+title: Slash commands & skills
+description: Built-in composer commands, and SKILL.md skills discovered from your project and home directories.
+---
+
+<Screenshot src="slash.webp" alt="The slash menu listing /plan, /btw, /compact, /fast and /clear, followed by discovered skills" />
+
+Type `/` in the composer to open the menu: built-in commands first, then every skill available to the thread's harness on its target. Type `@` to mention files.
+
+## Built-in commands
+
+| Command | What it does |
+| --- | --- |
+| `/plan` | Turn on [plan mode](/docs/agent/plan-mode) for this message. |
+| `/btw` | Ask a [side question](/docs/agent/threads#side-questions) without interrupting the running turn. |
+| `/side` | Open a new side chat (same as `/btw`). |
+| `/compact` | Summarize earlier turns to reclaim context. |
+| `/fast` | Toggle [fast mode](/docs/get-started/models#fast-mode) where the model supports it. |
+| `/clear` | Clear the composer draft. |
+
+`/plan`, `/btw` and `/side` are prefixes: type your message after them. `/compact`, `/fast` and `/clear` run as soon as you pick them. Commands only match at the start of the input; skills can be inserted anywhere after a space.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` that describes when to use it and what to do. ton618 discovers skills in the same places the harnesses themselves look, both in the thread's working directory and in the home directory on its target:
+
+| Harness | Project and home directories |
+| --- | --- |
+| Claude Code | `.claude/skills`, `.agents/skills`, and command files in `.claude/commands/*.md` |
+| Codex | `.codex/skills`, `.agents/skills` (plus Codex's system skills in `~/.codex/skills/.system`) |
+| OpenCode | `.opencode/skills`, `.agents/skills`, `.claude/skills`, and `~/.config/opencode/skills` |
+
+Skills must be user-invocable and have a name to appear in the menu. Picking one attaches it to the message; the harness loads it natively (Codex receives a native skill input) instead of ton618 pasting it into the prompt.
+
+## Shared skills and cloud machines
+
+**Settings → Instructions & MCP** manages **shared skills** for the workspace or just for you, and can import the skills already on this computer (Claude Code, Codex, `~/.agents`). Before a turn on a [cloud machine](/docs/workspace/machines), ton618 syncs them into the machine's `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, so a fresh machine has the same skills as your laptop.
+
+The same page holds **workspace instructions** (added to every thread's system prompt) and [MCP servers](/docs/integrations/mcp). Projects can add their own [instructions](/docs/workspace/projects#instructions).
