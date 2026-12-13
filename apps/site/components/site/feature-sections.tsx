@@ -1,6 +1,3 @@
-import { MessageSquare, Plug } from "lucide-react"
-import { GitHubLogo } from "@ton618/ui/icons/logos"
-
 import type { ShotName } from "@/components/site/shots"
 
 export type FeatureSection = {
@@ -11,7 +8,6 @@ export type FeatureSection = {
   alt?: string
   /** Pair the main shot with the phone screenshot. */
   phone?: boolean
-  visual?: "cli" | "connectors" | "browser"
   points: { title: string; body: string }[]
   /** Docs path under DOCS_URL. */
   docs: string
@@ -25,7 +21,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     title: "Plan first. Steer while it runs.",
     body: "A thread is one agent working on one task. Ask for a plan with /plan and approve it before a file changes. Send a message mid-turn and it steers the running turn instead of stopping it.",
     shot: "plan",
-    alt: "A /plan turn: the agent's proposed approach and a plan card with Request changes, View plan and Build",
+    alt: "A /plan turn: the agent's proposed approach and a plan with Request changes, View plan and Build",
     points: [
       {
         title: "Plan mode",
@@ -71,7 +67,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     title: "A Captain runs the crew.",
     body: "A Captain is a long-lived agent with its own soul, memory and crew rules. Give it a goal and it spawns crew threads on any agent or machine, steers them, keeps one issue per thread, and pings you only when a decision is yours.",
     shot: "captain",
-    alt: "A Captain thread reporting release status, with its panel listing the issue that needs you, two in progress and three crew threads",
+    alt: "A Captain (Release Bot) reporting release status, with its panel listing the issue that needs you, the issues in progress, its crew threads and a pull request stack",
     points: [
       {
         title: "A home folder",
@@ -94,7 +90,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     title: "The whole fleet on one board.",
     body: "Every thread in the workspace, grouped by what it needs: needs you, working, waiting and idle. Captains with their crew, background tasks, machines and cost sit on the same page.",
     shot: "fleet",
-    alt: "The Fleet board with state counts, a plan waiting for review, the Release Bot Captain and the thread list with machines and cost",
+    alt: "The Fleet board with state counts, the plan, approval and question that need you, the Release Bot Captain and its background tasks",
     points: [
       {
         title: "Needs you first",
@@ -116,8 +112,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     id: "issues",
     title: "Issues your agents can update.",
     body: "A native tracker built for people and agents together. Issues have codes like TON-12, sub-issues, priorities, labels, due dates, comments and an activity timeline, and link to the threads and PRs doing the work.",
-    shot: "captain",
-    alt: "A Captain's panel grouping issues into Needs you and In progress, each linked to the crew thread working on it",
+    shot: "issues",
+    alt: "The Issues board: issues grouped into Needs you and In progress, with linked pull requests, sub-issue progress and assignees",
     points: [
       {
         title: "Fixed statuses",
@@ -185,7 +181,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     id: "browser",
     title: "Agents can use a browser, too.",
     body: "The desktop app embeds Chromium, and any thread can drive it with ton browser, whether the thread runs locally, over SSH or on a cloud machine. Open a page, read the accessibility tree, click, fill, run JS and take screenshots.",
-    visual: "browser",
+    shot: "browser",
+    alt: "The desktop app's built-in browser: a tab the agent opened with ton browser open, next to its thread",
     points: [
       {
         title: "Accessibility snapshots",
@@ -230,7 +227,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     id: "connectors",
     title: "Work comes in from GitHub and Lark.",
     body: "Connectors route outside conversations into a Captain's thread and send its replies back. Mention @ton618 on a GitHub issue or PR, or message the bot in Lark, and the Captain picks it up.",
-    visual: "connectors",
+    shot: "connectors",
+    alt: "Lark / Feishu settings: a connected Feishu bot and a GitHub issue and PR trigger routed to the same bot",
     points: [
       {
         title: "GitHub",
@@ -252,7 +250,8 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     id: "cli",
     title: "Everything in the app is in ton.",
     body: "The ton CLI talks to the same API as the UI. Every thread gets its own identity in the environment, so agents can spawn, steer and check on each other, and you can script the rest.",
-    visual: "cli",
+    shot: "cli",
+    alt: "The ton CLI in a terminal: a bot's crew, a pull request stack and open issues",
     points: [
       {
         title: "Built for agents",
@@ -275,7 +274,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     title: "On your desktop and your phone.",
     body: "The same app ships as an Electron desktop app for macOS, Linux and Windows, and as a web app served by the server. The layout fits a phone, so you can check the fleet and approve a plan on the go.",
     shot: "thread",
-    alt: "A thread transcript in the desktop app with file change cards and the composer",
+    alt: "A crew thread: the agent's summary, a file changes card and the composer with the model and worktree branch",
     phone: true,
     points: [
       {
@@ -295,194 +294,3 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
     useCases: ["Approvals on the go", "Shared team servers"],
   },
 ]
-
-const CLI_LINES = [
-  { cmd: "ton fleet --attention", note: "what needs a human right now" },
-  {
-    cmd: 'ton threads create --crew --harness codex --title "Fix flaky tests"',
-    note: "spawn crew",
-  },
-  { cmd: 'ton threads steer abe88bb5 "Skip the UI tests"', note: "steer mid-turn" },
-  { cmd: "ton issues update TON-12 --status needs_you", note: "escalate" },
-  { cmd: "ton prs create --stack-on 42 --issue TON-12", note: "stacked PR" },
-  { cmd: "ton prs restack --push", note: "rebase the stack" },
-  { cmd: "ton machines create --name sandbox --size small", note: "cloud machine" },
-  { cmd: "ton browser open http://localhost:5178", note: "drive the browser" },
-] as const
-
-export function CliVisual() {
-  return (
-    <div
-      className="overflow-hidden rounded-2xl border border-border-2 bg-[oklch(0.16_0.002_270)] text-[oklch(0.92_0.002_270)]"
-      style={{ boxShadow: "var(--shot-shadow)" }}
-    >
-      <div className="flex items-center gap-2 border-b border-white/10 px-4 py-3">
-        <span className="flex gap-1.5" aria-hidden>
-          <span className="size-2.5 rounded-full bg-white/15" />
-          <span className="size-2.5 rounded-full bg-white/15" />
-          <span className="size-2.5 rounded-full bg-white/15" />
-        </span>
-        <span className="ml-2 font-mono text-[12px] text-white/45">
-          ~/repo · zsh
-        </span>
-      </div>
-      <pre className="overflow-x-auto p-5 font-mono text-[12.5px] leading-[2] sm:p-6 sm:text-[13px]">
-        {CLI_LINES.map((l) => (
-          <div key={l.cmd} className="flex gap-6 whitespace-pre">
-            <span>
-              <span className="text-white/35">$ </span>
-              {l.cmd}
-            </span>
-            <span className="hidden text-white/35 xl:inline"># {l.note}</span>
-          </div>
-        ))}
-        <div className="mt-2 text-white/35">
-          $ <span className="terminal-caret inline-block h-[1.1em] w-[0.55em] translate-y-[0.2em] bg-white/70" />
-        </div>
-      </pre>
-    </div>
-  )
-}
-
-export function ConnectorsVisual() {
-  return (
-    <div className="grid gap-4 md:grid-cols-[1fr_auto_1fr] md:items-center">
-      <div className="flex flex-col gap-3">
-        <ConnectorCard
-          icon={<GitHubLogo size={18} />}
-          source="GitHub · issue #212"
-          text="@ton618 can you reproduce this on main and open a fix?"
-        />
-        <ConnectorCard
-          icon={<MessageSquare aria-hidden className="size-[18px]" />}
-          source="Lark · #release"
-          text="@Release Captain what's left before v1.6?"
-        />
-        <ConnectorCard
-          icon={<Plug aria-hidden className="size-[18px]" />}
-          source="MCP · workspace"
-          text="linear, sentry, postgres: passed to every turn"
-          muted
-        />
-      </div>
-      <div aria-hidden className="hidden h-px w-16 bg-border-2 md:block" />
-      <div className="rounded-2xl border border-border-2 bg-card p-5" style={{ boxShadow: "var(--shot-shadow)" }}>
-        <p className="font-mono text-[11.5px] tracking-[0.08em] text-faint uppercase">
-          Release Captain
-        </p>
-        <p className="mt-3 text-[14.5px] leading-[1.6]">
-          Reproduced on main. I opened TON-31 and started a crew thread on the
-          cloud machine; I&apos;ll reply on the issue with the PR.
-        </p>
-        <p className="mt-4 font-mono text-[12px] text-muted-foreground">
-          → ton connectors reply · GitHub, Lark
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function ConnectorCard({
-  icon,
-  source,
-  text,
-  muted = false,
-}: {
-  icon: React.ReactNode
-  source: string
-  text: string
-  muted?: boolean
-}) {
-  return (
-    <div className="flex gap-3 rounded-2xl border border-border bg-card p-4">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-surface">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="block font-mono text-[11.5px] text-faint">{source}</span>
-        <span
-          className={
-            muted
-              ? "mt-0.5 block text-[14px] text-muted-foreground"
-              : "mt-0.5 block text-[14px]"
-          }
-        >
-          {text}
-        </span>
-      </span>
-    </div>
-  )
-}
-
-const SNAPSHOT = [
-  '- heading "Workspace settings" [level=1]',
-  '- textbox "Display name" [ref=e9]',
-  '- combobox "Default model" [ref=e11]',
-  '- button "Save changes" [ref=e14]',
-]
-
-export function BrowserVisual() {
-  return (
-    <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
-      <div
-        aria-hidden
-        className="overflow-hidden rounded-2xl border border-border-2 bg-card"
-        style={{ boxShadow: "var(--shot-shadow)" }}
-      >
-        <div className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-          <span className="flex gap-1.5">
-            <span className="size-2.5 rounded-full bg-border-2" />
-            <span className="size-2.5 rounded-full bg-border-2" />
-            <span className="size-2.5 rounded-full bg-border-2" />
-          </span>
-          <span className="ml-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[12px] text-muted-foreground">
-            Settings
-          </span>
-          <span className="flex-1 truncate rounded-md bg-surface px-3 py-1 font-mono text-[12px] text-muted-foreground">
-            localhost:5178/settings
-          </span>
-        </div>
-        <div className="p-6 sm:p-8">
-          <p className="text-[18px] font-[500]">Workspace settings</p>
-          <div className="mt-6 grid gap-4">
-            <label className="grid gap-1.5 text-[13px] text-muted-foreground">
-              Display name
-              <span className="flex h-9 items-center rounded-lg border-2 border-foreground/70 bg-background px-3 text-[14px] text-foreground">
-                Atlas
-              </span>
-            </label>
-            <label className="grid gap-1.5 text-[13px] text-muted-foreground">
-              Default model
-              <span className="flex h-9 items-center rounded-lg border border-border bg-background px-3 text-[14px] text-foreground">
-                Claude Opus 5.5
-              </span>
-            </label>
-          </div>
-          <span className="mt-6 inline-flex h-9 items-center rounded-lg bg-foreground px-4 text-[14px] text-background">
-            Save changes
-          </span>
-        </div>
-      </div>
-      <div className="overflow-hidden rounded-2xl border border-border-2 bg-[oklch(0.16_0.002_270)] font-mono text-[12.5px] leading-[1.9] text-[oklch(0.92_0.002_270)]">
-        <div className="border-b border-white/10 px-4 py-2.5 text-[12px] text-white/45">
-          crew thread · cloud machine
-        </div>
-        <pre className="overflow-x-auto p-5">
-          <span className="text-white/35">$ </span>ton browser open localhost:5178/settings{"\n"}
-          <span className="text-white/35">$ </span>ton browser snapshot{"\n"}
-          {SNAPSHOT.map((l) => (
-            <span key={l} className="text-white/50">
-              {"  "}
-              {l}
-              {"\n"}
-            </span>
-          ))}
-          <span className="text-white/35">$ </span>ton browser fill e9 &quot;Atlas&quot;{"\n"}
-          <span className="text-white/35">$ </span>ton browser click e14{"\n"}
-          <span className="text-white/35">$ </span>ton browser screenshot{"\n"}
-          <span className="text-white/50">  saved settings.png</span>
-        </pre>
-      </div>
-    </div>
-  )
-}

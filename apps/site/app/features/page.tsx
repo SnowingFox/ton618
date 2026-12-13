@@ -4,9 +4,6 @@ import { ArrowRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Cta } from "@/components/site/cta"
 import {
-  BrowserVisual,
-  CliVisual,
-  ConnectorsVisual,
   FEATURE_SECTIONS,
   type FeatureSection,
 } from "@/components/site/feature-sections"
@@ -111,13 +108,7 @@ function FeatureBlock({
       </p>
 
       <div className="mt-10">
-        {s.visual === "cli" ? (
-          <CliVisual />
-        ) : s.visual === "browser" ? (
-          <BrowserVisual />
-        ) : s.visual === "connectors" ? (
-          <ConnectorsVisual />
-        ) : s.shot ? (
+        {s.shot ? (
           <div className={s.phone ? "grid items-end gap-6 sm:grid-cols-[1fr_200px]" : ""}>
             <Screenshot
               name={s.shot}

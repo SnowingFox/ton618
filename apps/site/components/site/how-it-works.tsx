@@ -15,7 +15,7 @@ const STEPS: {
     title: "Start a thread",
     body: "Pick an agent, a model and a machine. Ask for a plan with /plan, then steer while it works. Messages land in the running turn instead of stopping it.",
     shot: "plan",
-    alt: "A plan card under an agent's proposed approach, with Request changes, View plan and Build",
+    alt: "A plan under the agent's proposed approach, with Request changes, View plan and Build",
     crop: { scale: 1.75, x: 60, y: 82 },
   },
   {
@@ -23,7 +23,7 @@ const STEPS: {
     title: "Hand it to a Captain",
     body: "A Captain splits a goal into crew threads, each on its own branch. It checks what they hand back, keeps one issue per thread, and flags only what needs you.",
     shot: "captain",
-    alt: "A Captain's panel listing the issue that needs you, two in progress and three crew threads",
+    alt: "A Captain's panel listing the issue that needs you, the issues in progress, its crew threads and a pull request stack",
     crop: { scale: 3.3, x: 100, y: 20 },
   },
   {
@@ -31,7 +31,7 @@ const STEPS: {
     title: "Review and ship",
     body: "Read the diff file by file next to the conversation that made it. Open a PR linked to its issue, and restack the whole chain in one command.",
     shot: "diffDark",
-    alt: "The Changes view: a file list and a split diff of README.md and a Go test",
+    alt: "The Changes view in dark mode: a file list and the diff of README.md and a Go test",
     crop: { scale: 1.6, x: 70, y: 25 },
   },
 ]
