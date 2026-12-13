@@ -1,130 +1,69 @@
-"use client"
+import { Cloud, Laptop, Server, Smartphone } from "lucide-react"
 
-import * as React from "react"
-import { Check, Copy } from "lucide-react"
+import { Section, SectionHeader } from "@/components/site/primitives"
+import { Screenshot } from "@/components/site/screenshot"
+import { docs } from "@/lib/site"
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Container, Inset, SectionHeader } from "@/components/site/primitives"
-
-const INSTALLS = [
+const PLACES = [
   {
-    value: "docker",
-    label: "Docker",
-    note: "Postgres, the Go server and the web UI in one compose file. Open localhost:8618.",
-    lines: [
-      "git clone https://github.com/SnowingFox/ton618 && cd ton618",
-      "docker compose up --build -d",
-    ],
+    icon: Laptop,
+    title: "Your laptop",
+    body: "Local repos and the agent CLIs you already signed in to. Each thread can get its own worktree.",
   },
   {
-    value: "daemon",
-    label: "Remote + daemon",
-    note: "Run the server anywhere, then bridge your laptop's repos, SSH config and agent CLIs into it.",
-    lines: ["cd server && go run ./cmd/ton618-daemon \\", "  --server wss://ton.example.com/ws/nodes"],
-  },
-  {
-    value: "source",
-    label: "From source",
-    note: "Bun for the apps, Go for the control plane, Postgres 17 for state.",
-    lines: ["make db-up && make install", "make server   # :8618", "make dev-web  # :5178"],
-  },
-] as const
-
-const POINTS = [
-  {
-    title: "Local first",
-    body: "One Go binary and a Postgres database. Your code never leaves the machines you choose.",
-  },
-  {
+    icon: Server,
     title: "SSH devboxes",
-    body: "Reads ~/.ssh/config, reuses ControlMaster sockets and supports Kerberos GSSAPI.",
+    body: "Hosts from ~/.ssh/config, with a shared ControlMaster and Kerberos/GSSAPI.",
   },
   {
-    title: "Docker sandboxes",
-    body: "Spin up a container per project and install the harnesses into it for you.",
+    icon: Cloud,
+    title: "Cloud machines",
+    body: "Containers on Docker or Cloudflare. They sleep when idle, wake on the next message and keep checkpoints.",
+  },
+  {
+    icon: Smartphone,
+    title: "Your phone",
+    body: "The web app fits a phone screen. Check the fleet and approve a plan from anywhere.",
   },
 ] as const
 
 export function RunAnywhere() {
   return (
-    <section className="pt-28 sm:pt-36">
-      <Container>
-        <SectionHeader
-          eyebrow="Run anywhere"
-          title="Your laptop, your devbox, your cloud."
-          lead="Threads run on execution targets. Point one at a local folder, an SSH host or a Docker container and every agent works the same way on it."
-        />
-
-        <div className="mt-12 grid gap-3 lg:grid-cols-[1fr_1.25fr]">
-          <div className="flex min-w-0 flex-col divide-y divide-border rounded-[28px] bg-card px-7">
-            {POINTS.map((p) => (
-              <div key={p.title} className="py-6">
-                <h3 className="text-[18px] font-[500]">{p.title}</h3>
-                <p className="mt-1.5 text-[15px] leading-[1.6] text-muted-foreground">
-                  {p.body}
+    <Section id="run-anywhere">
+      <div className="grid gap-12 lg:grid-cols-[1fr_1.15fr] lg:items-center">
+        <div>
+          <SectionHeader
+            eyebrow="Run anywhere"
+            title="Agents run where the code is."
+            muted="The workbench stays the same."
+            link={{ href: docs("workspace/machines"), label: "About machines" }}
+          />
+          <ul className="mt-10 grid gap-x-8 gap-y-7 sm:grid-cols-2">
+            {PLACES.map(({ icon: Icon, title, body }) => (
+              <li key={title}>
+                <Icon aria-hidden className="size-[18px] text-foreground" />
+                <h3 className="mt-3 text-[16px] font-[500]">{title}</h3>
+                <p className="mt-1.5 text-[14.5px] leading-[1.6] text-muted-foreground">
+                  {body}
                 </p>
-              </div>
+              </li>
             ))}
-          </div>
-
-          <div className="min-w-0 rounded-[28px] border border-dashed border-border-2 p-6 sm:p-8">
-            <Tabs defaultValue="docker" className="gap-5">
-              <TabsList variant="line" className="gap-5">
-                {INSTALLS.map((i) => (
-                  <TabsTrigger
-                    key={i.value}
-                    value={i.value}
-                    className="px-0 text-[15px]"
-                  >
-                    {i.label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {INSTALLS.map((i) => (
-                <TabsContent key={i.value} value={i.value}>
-                  <p className="min-h-[48px] text-[15px] leading-[1.6] text-muted-foreground">
-                    {i.note}
-                  </p>
-                  <CodeBlock lines={i.lines} />
-                </TabsContent>
-              ))}
-            </Tabs>
-          </div>
+          </ul>
         </div>
-      </Container>
-    </section>
-  )
-}
-
-function CodeBlock({ lines }: { lines: readonly string[] }) {
-  const [copied, setCopied] = React.useState(false)
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(lines.join("\n"))
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Clipboard can be blocked (insecure origin); nothing to do.
-    }
-  }
-
-  return (
-    <Inset className="relative mt-4 min-h-[132px] overflow-x-auto p-4 pr-12 font-mono text-[13px] leading-[1.85]">
-      <button
-        type="button"
-        onClick={copy}
-        aria-label={copied ? "Copied" : "Copy commands"}
-        className="absolute top-3 right-3 grid size-8 place-items-center rounded-lg text-faint transition-colors hover:bg-foreground/5 hover:text-foreground"
-      >
-        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-      </button>
-      {lines.map((line) => (
-        <p key={line} className="whitespace-pre">
-          {line.startsWith(" ") ? null : <span className="text-faint">$ </span>}
-          {line}
-        </p>
-      ))}
-    </Inset>
+        <div className="relative">
+          <Screenshot
+            name="machines"
+            alt="The Machines page: a sleeping Docker cloud machine, SSH devboxes and the local device"
+          />
+          <Screenshot
+            name="phoneFleet"
+            alt="The Fleet board at phone width"
+            className="absolute -bottom-10 -left-4 hidden w-[24%] rounded-[22px] sm:block lg:-left-10"
+            imageClassName="rounded-[16px]"
+            sizes="180px"
+          />
+        </div>
+      </div>
+    </Section>
   )
 }

@@ -5,7 +5,7 @@
 /* Components borrowed from the app's UI package. */
 @source "../../../packages/ui/icons";
 @source "../../../packages/ui/components/glass/dot-grid-loader.tsx";
-@source "../../../packages/ui/components/widgets/quota-segments.tsx";
+@source "../../../packages/ui/components/widgets/pixel-starfield.tsx";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -44,9 +44,7 @@
   --color-diff-add: var(--diff-add);
   --color-diff-del: var(--diff-del);
 
-  /* Names used by components shared with the app (`QuotaSegments`). */
   --color-border-2: var(--border-2);
-  --color-muted-foreground-1: var(--muted-foreground);
 
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
@@ -57,41 +55,74 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* The site is dark only: a warm near-black with graphite cards. */
+/* Monochrome paper & graphite (light) and obsidian (dark), the same neutrals
+   the app ships in packages/ui/styles/tokens.css. */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 
-  --background: oklch(0.178 0.0025 67);
-  --foreground: oklch(0.965 0.002 85);
-  --card: oklch(0.213 0.0025 67);
+  --background: oklch(0.988 0.001 270);
+  --foreground: oklch(0.22 0.004 270);
+  --card: oklch(1 0 0);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.232 0.0025 67);
+  --popover: oklch(1 0 0);
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.965 0.002 85);
-  --primary-foreground: oklch(0.178 0.0025 67);
-  --secondary: oklch(0.262 0.003 67);
+  --primary: oklch(0.22 0.004 270);
+  --primary-foreground: oklch(0.985 0.001 270);
+  --secondary: oklch(0 0 0 / 0.05);
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.255 0.003 67);
-  --muted-foreground: oklch(0.71 0.004 75);
-  --accent: oklch(0.262 0.003 67);
+  --muted: oklch(0.955 0.002 270);
+  --muted-foreground: oklch(0.47 0.004 270);
+  --accent: oklch(0 0 0 / 0.045);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.66 0.17 25);
-  --border: oklch(1 0 0 / 8%);
-  --border-2: oklch(1 0 0 / 13%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.62 0.004 75);
+  --destructive: oklch(0.58 0.2 25);
+  --border: oklch(0 0 0 / 0.08);
+  --border-2: oklch(0 0 0 / 0.13);
+  --input: oklch(0 0 0 / 0.12);
+  --ring: oklch(0.55 0.004 270);
 
-  --surface: oklch(0.213 0.0025 67);
-  --surface-2: oklch(0.245 0.0025 67);
-  --window: oklch(0.198 0.0025 67);
-  --window-side: oklch(0.172 0.0025 67);
-  --faint: oklch(0.56 0.004 75);
-  --success: oklch(0.74 0.15 150);
-  --attention: oklch(0.76 0.15 62);
-  --diff-add: oklch(0.76 0.14 150);
-  --diff-del: oklch(0.7 0.15 25);
+  --surface: oklch(0.965 0.002 270);
+  --surface-2: oklch(0.945 0.002 270);
+  --window: oklch(1 0 0);
+  --window-side: oklch(0.965 0.002 270);
+  --faint: oklch(0.6 0.004 270);
+  --success: oklch(0.6 0.19 145);
+  --attention: oklch(0.7 0.18 42);
+  --diff-add: oklch(0.53 0.16 145);
+  --diff-del: oklch(0.54 0.17 26);
+  --shot-shadow: 0 1px 2px oklch(0 0 0 / 0.04), 0 24px 60px -24px oklch(0 0 0 / 0.18);
 
   --radius: 0.625rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: oklch(0.14 0.002 270);
+  --foreground: oklch(0.94 0.0015 270);
+  --card: oklch(0.18 0.002 270);
+  --popover: oklch(0.215 0.002 270);
+  --primary: oklch(0.94 0.0015 270);
+  --primary-foreground: oklch(0.16 0.002 270);
+  --secondary: oklch(1 0 0 / 0.08);
+  --muted: oklch(0.2 0.002 270);
+  --muted-foreground: oklch(0.7 0.003 270);
+  --accent: oklch(1 0 0 / 0.065);
+  --destructive: oklch(0.66 0.17 25);
+  --border: oklch(1 0 0 / 0.08);
+  --border-2: oklch(1 0 0 / 0.13);
+  --input: oklch(1 0 0 / 0.12);
+  --ring: oklch(0.62 0.004 270);
+
+  --surface: oklch(0.18 0.002 270);
+  --surface-2: oklch(0.215 0.002 270);
+  --window: oklch(0.18 0.002 270);
+  --window-side: oklch(0.155 0.002 270);
+  --faint: oklch(0.56 0.003 270);
+  --success: oklch(0.72 0.16 145);
+  --attention: oklch(0.76 0.15 62);
+  --diff-add: oklch(0.69 0.15 145);
+  --diff-del: oklch(0.67 0.15 25);
+  --shot-shadow: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 30px 80px -24px oklch(0 0 0 / 0.75);
 }
 
 @layer base {
@@ -111,7 +142,7 @@
   }
 
   ::selection {
-    background: oklch(1 0 0 / 0.2);
+    background: color-mix(in oklch, var(--foreground) 18%, transparent);
   }
 
   @media (prefers-reduced-motion: reduce) {
