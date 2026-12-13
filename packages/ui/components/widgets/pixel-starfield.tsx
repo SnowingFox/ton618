@@ -82,7 +82,7 @@ function renderStaticBayerLayer(
   inkColor: string,
   profile: InkProfile
 ): void {
-  const { cols, rows, galaxy, nebula } = scene
+  const { cols, rows, galaxy, nebulae } = scene
   const paddedCols = cols + OFFSCREEN_PAD * 2
   const paddedRows = rows + OFFSCREEN_PAD * 2
   if (offscreen.width !== paddedCols || offscreen.height !== paddedRows) {
@@ -117,7 +117,13 @@ function renderStaticBayerLayer(
         continue
       }
 
-      const nebulaDensity = sampleNebulaDensity(col, row, nebula, cols, rows)
+      let nebulaDensity = 0
+      for (const nebula of nebulae) {
+        nebulaDensity = Math.max(
+          nebulaDensity,
+          sampleNebulaDensity(col, row, nebula, cols, rows)
+        )
+      }
       if (nebulaDensity > threshold) {
         octx.globalAlpha =
           nebulaDensity > 0.5 ? profile.nebulaCoreAlpha : profile.nebulaAlpha
@@ -141,8 +147,8 @@ function renderStaticBayerLayer(
  *
  * Combines a Capy-inspired Bayer 8x8 ordered-dither corner fade with twinkling
  * pixel stars, open star clusters, a tilted 2-arm logarithmic pixel spiral
- * galaxy, one wispy nebula in the top sky, slow multi-layer cosmic drift /
- * damped pointer parallax, and occasional shooting stars.
+ * galaxy, two wispy nebulae, slow multi-layer cosmic drift / damped pointer
+ * parallax, and occasional shooting stars.
  *
  * Uses `currentColor` (`text-foreground`) so light and dark themes automatically
  * match existing design tokens, freezes to a calm static frame under
