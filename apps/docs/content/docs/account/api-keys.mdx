@@ -1,0 +1,54 @@
+---
+title: API keys & tokens
+description: Scoped workspace API keys for scripts, CI and the model gateway, and the other token types ton618 uses.
+icon: KeyRound
+---
+
+## API keys
+
+A workspace **API key** (`ton_sk_…`) lets a script, a CI job or another tool use the ton618 API or the model gateway. Create them in **Settings → API keys** or with the CLI:
+
+```bash
+ton api-keys create ci --scope gateway,threads --expires-days 30
+ton api-keys create ci --json | jq -r .secret     # capture only the secret
+ton api-keys list
+ton api-keys revoke ci --yes
+```
+
+The secret is shown once at creation and cannot be retrieved later. Use it as `TON618_TOKEN` for the CLI, or as a bearer token:
+
+```bash
+TON618_TOKEN=ton_sk_… ton whoami
+curl -H "Authorization: Bearer ton_sk_…" https://your-host/api/fleet/summary
+```
+
+### Scopes
+
+| Scope | Allows |
+| --- | --- |
+| `gateway` (default) | The official model gateway, `/gateway/official/v1/*` |
+| `threads` | Create, send to and read threads |
+| `machines` | Machine lifecycle |
+| `read` | Read-only API |
+| `admin` | The admin and observability API (`ton admin`) |
+| `*` | Everything |
+
+Only admins can create `admin` or `*` keys. A key belongs to the user who created it unless created with `--service`, which makes a service key not tied to a person. Keys can expire (`--expires-days`); the list shows each key's prefix, scopes, state, last use and expiry.
+
+**Settings → API keys → Official API** shows how to call the gateway with a key in Anthropic- and OpenAI-compatible form.
+
+## Token types
+
+| Prefix | What it is | Who holds it |
+| --- | --- | --- |
+| `ton_sk_` | API key | Scripts, CI, you |
+| `ton_ss_` | Session | A signed-in browser, desktop app or `ton login` |
+| `ton_ls_` | Local secret | Clients on the server's own computer in local mode |
+| `ton_nt_` | Node token | A paired device, pool node or cloud machine daemon |
+| `ton_tt_` | Turn token | One agent turn; scoped to the gateway and the API calls agents need |
+
+Turn tokens are minted per turn and expire with it. They cannot decide approvals, plans or questions, and they are what agents' `ton` commands use inside a thread (`$TON618_TOKEN`).
+
+```bash
+ton whoami     # principal kind, workspace, role, API key and scopes of the current token
+```

@@ -1,0 +1,79 @@
+---
+title: Quickstart
+description: From an empty server to a merged pull request.
+icon: Zap
+---
+
+ton618 runs the coding agents you already use, Claude Code, Codex or OpenCode, in threads you can watch and steer, and opens a pull request when the work is done. Follow these steps to go from nothing to a merged pull request.
+
+<Steps>
+<Step>
+
+### Run ton618
+
+Start the server with Docker Compose, which brings PostgreSQL and serves the app on port 8618:
+
+```bash
+git clone https://github.com/SnowingFox/ton618.git && cd ton618
+docker compose up --build -d
+docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'   # open this login link once
+```
+
+Prefer running from source or the desktop app? See [Install](/docs/get-started/install).
+
+</Step>
+<Step>
+
+### Connect an agent
+
+Sign in to at least one agent CLI (`claude`, `codex` or `opencode`) on the computer where agents will run. It shows up as a model route in the composer. To use your own API keys instead, add them in **Settings → Models & Connections**. See [Models & routes](/docs/get-started/models).
+
+Running the server in Docker? Pair your own computer so agents can reach your repositories and CLIs: [Devices & pairing](/docs/workspace/devices).
+
+</Step>
+<Step>
+
+### Set up the project
+
+**Projects → New project**: pick the device that has the code and a folder, or a GitHub repository to clone. For cloud machines, fill in the project's **Environment** with setup scripts. See [Projects](/docs/workspace/projects).
+
+</Step>
+<Step>
+
+### Start a thread
+
+Pick the project on the home screen, choose the harness, model and effort in the composer, and describe one task. Turn on a worktree in the branch menu so the agent works on its own branch.
+
+</Step>
+<Step>
+
+### Follow the thread
+
+The transcript streams the agent's text, commands and file changes as they happen. Send a message any time to steer it without stopping it. The **Changes** tab shows the diff as it grows. If the agent needs you, the thread moves to **Needs you** on the Fleet board.
+
+</Step>
+<Step>
+
+### Review the pull request
+
+Ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
+
+</Step>
+<Step>
+
+### Merge
+
+Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves the ones above it onto the new base.
+
+</Step>
+</Steps>
+
+<Screenshot src="thread.webp" alt="A thread with the agent's summary, file change cards and the composer" caption="A thread: streamed summary, per-turn file changes, and the composer with model and branch." />
+
+## Good to know
+
+- ton618 never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
+- Turns run on the server and the target, not in your browser. Close the tab and the thread keeps going.
+- A message sent while the agent works is a steer: it reaches the agent at its next step. **Stop turn** interrupts. See [Steering](/docs/agent/threads#send-and-steer-messages).
+- For work that spans several PRs, create a [bot](/docs/agent/bots). It files issues, starts a crew thread per piece and reports back.
+- Everything here is also a command: `ton threads create`, `ton prs create`, `ton fleet`. See the [CLI reference](/docs/cli).

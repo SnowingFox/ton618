@@ -143,12 +143,12 @@ func TestUpdateAndProbeStoredProviderAPI(t *testing.T) {
 }
 
 type stubSubscriptionSource struct {
-	id        string
-	name      string
-	kind      string
-	models    []protocol.ModelCatalogEntry
-	quotas    []protocol.QuotaStatus
-	calls     atomic.Int32
+	id     string
+	name   string
+	kind   string
+	models []protocol.ModelCatalogEntry
+	quotas []protocol.QuotaStatus
+	calls  atomic.Int32
 }
 
 func (s *stubSubscriptionSource) ID() string { return s.id }
@@ -321,6 +321,9 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		Aggregator: agg,
 	})
 	router := srv.Router()
+	// Count from the built-in list so adding a Codex model doesn't break this test.
+	codexCount := len(codexSrc.models)
+	const magpieCount = 2
 
 	getModels := func() []protocol.ModelCatalogEntry {
 		rec := httptest.NewRecorder()
@@ -344,8 +347,8 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 	}
 
 	// Baseline: both Magpie (2) and Codex (5) models present, route resolves Magpie.
-	if models := getModels(); len(models) != 7 {
-		t.Fatalf("expected 7 initial models (2 magpie + 5 codex), got %d", len(models))
+	if models := getModels(); len(models) != magpieCount+codexCount {
+		t.Fatalf("expected %d initial models (%d magpie + %d codex), got %d", magpieCount+codexCount, magpieCount, codexCount, len(models))
 	}
 	route := srv.ResolveModelRouteForUser(context.Background(), db.DefaultWorkspaceID, db.DefaultUserID, "magpie", "auto/claude-opus-5-5")
 	if route.RouteKind != protocol.RouteKindMagpie || route.Meta.BaseURL == "" {
@@ -359,8 +362,8 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 		t.Fatalf("disconnect magpie failed: %d body=%s", rec.Code, rec.Body.String())
 	}
 	modelsAfterMagpieDisc := getModels()
-	if len(modelsAfterMagpieDisc) != 5 {
-		t.Fatalf("expected only 5 codex models after disconnecting magpie, got %d", len(modelsAfterMagpieDisc))
+	if len(modelsAfterMagpieDisc) != codexCount {
+		t.Fatalf("expected only %d codex models after disconnecting magpie, got %d", codexCount, len(modelsAfterMagpieDisc))
 	}
 	for _, m := range modelsAfterMagpieDisc {
 		if m.RouteKind == protocol.RouteKindMagpie {
@@ -411,8 +414,8 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reconnect magpie failed: %d body=%s", rec.Code, rec.Body.String())
 	}
-	if models := getModels(); len(models) != 2 {
-		t.Fatalf("expected 2 magpie models after reconnecting magpie, got %d", len(models))
+	if models := getModels(); len(models) != magpieCount {
+		t.Fatalf("expected %d magpie models after reconnecting magpie, got %d", magpieCount, len(models))
 	}
 	for _, q := range getQuotas() {
 		if q.Provider == "codex" {
@@ -426,8 +429,8 @@ func TestProviderDisconnectAndReconnectMagpieAndSubscriptions(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reconnect codex failed: %d body=%s", rec.Code, rec.Body.String())
 	}
-	if models := getModels(); len(models) != 7 {
-		t.Fatalf("expected all 7 models after reconnecting codex, got %d", len(models))
+	if models := getModels(); len(models) != magpieCount+codexCount {
+		t.Fatalf("expected all %d models after reconnecting codex, got %d", magpieCount+codexCount, len(models))
 	}
 }
 
@@ -562,7 +565,7 @@ func TestProviderDisconnectPersistsInDBAndPreservesBYOK(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
 	_ = json.Unmarshal(rec.Body.Bytes(), &models)
-	if len(models) != 7 {
-		t.Fatalf("expected 7 models (1 magpie + 5 codex + 1 byok) after reconnect, got %d", len(models))
+	if want := 1 + len(codexSrc.models) + 1; len(models) != want {
+		t.Fatalf("expected %d models (1 magpie + %d codex + 1 byok) after reconnect, got %d", want, len(codexSrc.models), len(models))
 	}
 }

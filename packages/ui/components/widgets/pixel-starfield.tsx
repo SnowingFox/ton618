@@ -10,8 +10,6 @@ import {
   buildStarfieldScene,
   evaluateStar,
   getActiveMeteor,
-  isInsideBlackHoleShadow,
-  sampleBlackHole,
   sampleCornerVeilDensity,
   sampleGalaxyDensity,
   sampleNebulaDensity,
@@ -84,7 +82,7 @@ function renderStaticBayerLayer(
   inkColor: string,
   profile: InkProfile
 ): void {
-  const { cols, rows, galaxy, blackHoles, nebulae } = scene
+  const { cols, rows, galaxy, nebulae } = scene
   const paddedCols = cols + OFFSCREEN_PAD * 2
   const paddedRows = rows + OFFSCREEN_PAD * 2
   if (offscreen.width !== paddedCols || offscreen.height !== paddedRows) {
@@ -105,30 +103,11 @@ function renderStaticBayerLayer(
     const clampedNy = Math.min(1, Math.max(0, ny))
     const outRow = row + OFFSCREEN_PAD
 
-    cell: for (let col = -OFFSCREEN_PAD; col < cols + OFFSCREEN_PAD; col++) {
+    for (let col = -OFFSCREEN_PAD; col < cols + OFFSCREEN_PAD; col++) {
       const nx = (col + 0.5) / cols
       const clampedNx = Math.min(1, Math.max(0, nx))
       const threshold = bayerThreshold8x8(col, row)
       const outCol = col + OFFSCREEN_PAD
-
-      // Black holes sit in front of everything else in the static layer: the
-      // photon ring draws solid, the disk and halo dither, and the shadow
-      // blocks nebula, galaxy and veil behind it.
-      for (const hole of blackHoles) {
-        const bh = sampleBlackHole(col, row, hole, cols, rows)
-        if (bh.tier === 2 && bh.density > 0) {
-          octx.globalAlpha = profile.photonRingAlpha * bh.density
-          octx.fillRect(outCol, outRow, 1, 1)
-          continue cell
-        }
-        if (bh.density > threshold) {
-          octx.globalAlpha =
-            bh.tier === 1 ? profile.blackHoleCoreAlpha : profile.blackHoleAlpha
-          octx.fillRect(outCol, outRow, 1, 1)
-          continue cell
-        }
-        if (bh.occludes) continue cell
-      }
 
       const galaxyDensity = sampleGalaxyDensity(col, row, galaxy, cols, rows)
       if (galaxyDensity > threshold) {
@@ -168,9 +147,8 @@ function renderStaticBayerLayer(
  *
  * Combines a Capy-inspired Bayer 8x8 ordered-dither corner fade with twinkling
  * pixel stars, open star clusters, a tilted 2-arm logarithmic pixel spiral
- * galaxy, two wispy nebulae, pixel black holes (shadow, photon ring, lensed
- * halo, edge-on accretion disk with orbiting hot spots), slow multi-layer
- * cosmic drift / damped pointer parallax, and occasional shooting stars.
+ * galaxy, two wispy nebulae, slow multi-layer cosmic drift / damped pointer
+ * parallax, and occasional shooting stars.
  *
  * Uses `currentColor` (`text-foreground`) so light and dark themes automatically
  * match existing design tokens, freezes to a calm static frame under
@@ -267,9 +245,7 @@ export function PixelStarfield({
         rows
       )
 
-      // 2. Twinkling multi-layer pixel stars, clusters, galaxy knots, veil sparkles
-      //    and accretion-disk hot spots. Free stars that drift behind a black
-      //    hole vanish into its shadow.
+      // 2. Twinkling multi-layer pixel stars, clusters, galaxy knots & veil sparkles
       ctx.fillStyle = inkColor
       for (let i = 0; i < stars.length; i++) {
         const star = stars[i]!
@@ -281,9 +257,6 @@ export function PixelStarfield({
           px,
           py
         )
-        if (!star.orbit && isInsideBlackHoleShadow(gx - px * 1.5, gy - py * 1.05, scene.blackHoles)) {
-          continue
-        }
         drawPixelStar(
           ctx,
           gx,

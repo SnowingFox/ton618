@@ -1,0 +1,27 @@
+{
+  "title": "CLI reference",
+  "pages": [
+    "index",
+    "threads",
+    "worktree",
+    "tasks",
+    "fleet",
+    "bots",
+    "issues",
+    "prs",
+    "machines",
+    "env",
+    "targets",
+    "devices",
+    "projects",
+    "models",
+    "browser",
+    "connectors",
+    "github",
+    "grants",
+    "api-keys",
+    "billing",
+    "admin",
+    "session"
+  ]
+}
