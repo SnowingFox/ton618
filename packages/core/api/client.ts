@@ -126,6 +126,9 @@ import type {
   BillingPlan,
   BillingPolicyInput,
   BillingUsageReport,
+  UsageSummary,
+  UsageSummaryBucket,
+  UsageSummarySource,
   ChangePlanInput,
   LedgerEntry,
   TopUpInput,
@@ -637,6 +640,17 @@ export interface BillingUsageQuery {
   from?: string;
   to?: string;
   groupBy?: BillingUsageReport["groupBy"];
+}
+
+export interface UsageSummaryQuery {
+  /** RFC3339; defaults to the current billing period start on the server. */
+  from?: string;
+  to?: string;
+  source?: UsageSummarySource;
+  /** Defaults to hour for ranges of 2 days or less, day otherwise. */
+  bucket?: UsageSummaryBucket;
+  /** IANA time zone for bucket boundaries (local hours and days). */
+  tz?: string;
 }
 
 export interface AdminEventsQuery extends CursorPageQuery {
@@ -2764,6 +2778,19 @@ export class Ton618ApiClient {
   ): Promise<BillingUsageReport> {
     return this.request<BillingUsageReport>("/api/billing/usage", {
       query: { from: query.from, to: query.to, groupBy: query.groupBy },
+      signal,
+    });
+  }
+
+  getUsageSummary(query: UsageSummaryQuery = {}, signal?: AbortSignal): Promise<UsageSummary> {
+    return this.request<UsageSummary>("/api/usage/summary", {
+      query: {
+        from: query.from,
+        to: query.to,
+        source: query.source && query.source !== "all" ? query.source : undefined,
+        bucket: query.bucket,
+        tz: query.tz,
+      },
       signal,
     });
   }

@@ -1,7 +1,6 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
-  useBillingAccount,
   useBillingUsage,
   useModels,
   useProbeQuotas,
@@ -34,12 +33,12 @@ import {
 } from "./usage/usage-model";
 import {
   BreakdownCard,
-  CloudMachineAllowanceCard,
   DailyActivityCard,
   MachineBreakdownCard,
   TokenMixCard,
   UsageStatGrid,
 } from "./usage/usage-sections";
+import { UsageSummarySections } from "./usage/usage-summary-sections";
 import { UsageTurnsTable } from "./usage/usage-turns-table";
 
 const TURN_LIMIT_STEPS = [200, 500] as const;
@@ -90,7 +89,6 @@ export function UsageSettings(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [range.range, range.from, range.to],
   );
-  const billingAccountQuery = useBillingAccount();
   const billingDailyQuery = useBillingUsage({
     ...billingBounds,
     groupBy: "day",
@@ -131,10 +129,13 @@ export function UsageSettings(): React.JSX.Element {
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Usage"
-        description="Tokens, spend, cloud machine time and turns across Claude Code, Codex and OpenCode."
+        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
       />
 
-      {/* Filters */}
+      <UsageSummarySections />
+
+      {/* Turns and sessions: per-harness analytics over turn usage */}
+      <h2 className="-mb-3 px-0.5 text-label font-medium text-foreground">Turns and sessions</h2>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <div className="no-scrollbar inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-secondary p-0.5 max-sm:flex max-sm:w-full">
           {RANGE_PRESETS.map((preset) => (
@@ -206,12 +207,8 @@ export function UsageSettings(): React.JSX.Element {
           machineLoading={billingDailyQuery.isLoading}
         />
 
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
           <BudgetCard harness={harness} />
-          <CloudMachineAllowanceCard
-            account={billingAccountQuery.data}
-            loading={billingAccountQuery.isLoading}
-          />
           <TokenMixCard totals={data?.totals} />
         </div>
 
