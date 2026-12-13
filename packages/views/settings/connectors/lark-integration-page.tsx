@@ -35,6 +35,8 @@ import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
 import { connectorStatusView, connectorSummary } from "./connector-form";
 import { LarkConnectDialog } from "./lark-connect-dialog";
 import {
+  larkConnectionPhase,
+  larkConnectionView,
   larkConsoleUrl,
   larkIntegrationStatus,
   larkRegionLabel,
@@ -116,9 +118,10 @@ export function LarkIntegrationPage(): React.JSX.Element {
             title="Long connection, no public URL"
             description={
               <>
-                ton618 holds a long connection to Feishu/Lark, so it works behind NAT. Only listed users are heard; the
-                bot sees each message as <code className="font-mono text-micro">[via lark · conversation &lt;id&gt; · from …]</code> and answers
-                with <code className="font-mono text-micro">ton connectors reply</code>.
+                ton618 holds a long connection to Feishu/Lark, so it works behind NAT. Each person links their ton618
+                account on their first message, and only members of this workspace are heard. The bot sees each message as{" "}
+                <code className="font-mono text-micro">[via lark · conversation &lt;id&gt; · from …]</code> and answers with{" "}
+                <code className="font-mono text-micro">ton connectors reply</code>. You can also connect a bot from its Setup tab › Messaging.
               </>
             }
           />
@@ -253,7 +256,7 @@ function RowControls({
 }
 
 function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: () => void }): React.JSX.Element {
-  const status = connectorStatusView(c);
+  const status = larkConnectionView(larkConnectionPhase(c));
   const detail = c.lastError || c.notice;
   const region = c.lark?.domain ?? "feishu";
   const appId = c.lark?.appId ?? "";
@@ -277,8 +280,10 @@ function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: ()
         <span className="flex flex-col gap-0.5">
           <span>
             <span className="font-mono">{appId || "no app id"}</span> · answers as{" "}
-            <span className="text-foreground">{c.botName || c.botId.slice(0, 8)}</span> ·{" "}
-            {users === 0 ? "no allowed users" : `${users} allowed user${users === 1 ? "" : "s"}`}
+            <AppLink to={`/bots/${c.botId}`} className="text-foreground underline-offset-4 hover:underline">
+              {c.botName || c.botId.slice(0, 8)}
+            </AppLink>
+            {users > 0 && ` · ${users} allowed without linking`}
           </span>
           {detail && <span className={c.lastError ? "text-destructive" : "text-muted-foreground-2"}>{detail}</span>}
         </span>

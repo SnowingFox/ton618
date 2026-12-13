@@ -1,0 +1,686 @@
+package connectors
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// How a Lark message reaches a bot:
+//
+//  1. Only people (never other apps), and in groups only messages that @-mention the bot.
+//  2. Commands (/help, /issue) are answered by the connector itself and never reach the bot.
+//  3. The sender must be linked to a ton618 user who is still a member of the connector's
+//     workspace. An unlinked sender gets a one-time link in a direct message; once they sign in
+//     and confirm, the message that triggered the link is delivered. Linked senders who left the
+//     workspace get a polite refusal.
+//  4. A direct chat is one ongoing conversation. A group @-mention starts a conversation keyed by
+//     its thread root; the bot also sees the group's recent messages as read-only context.
+//  5. The bot's turn sees the Lark ids (chat_id, chat_type, message_id, thread_id,
+//     sender_open_id), images as attachments, and files by key (`ton connectors file`).
+//  6. A "Typing" reaction sits on the sender's message until the bot replies.
+
+const (
+	// larkBindTTL is how long a binding link works.
+	larkBindTTL = 30 * time.Minute
+	// larkBindResend is the minimum gap between two links sent to the same sender.
+	larkBindResend = 10 * time.Minute
+	// larkGroupContextLimit is how many recent group messages the bot sees with an @-mention.
+	larkGroupContextLimit = 12
+	// larkGroupContextWindow bounds how old those messages may be.
+	larkGroupContextWindow = 2 * time.Hour
+	// larkTypingEmoji is the reaction shown while the bot works on a message.
+	larkTypingEmoji = "Typing"
+	// larkMaxInboundImages caps the images attached to one turn.
+	larkMaxInboundImages = 4
+)
+
+// LarkIdentityStore links Lark senders to ton618 users (satisfied by *db.DB).
+type LarkIdentityStore interface {
+	// LinkedUser returns the user linked to externalID on a connector ("" when none).
+	LinkedUser(ctx context.Context, connectorID, externalID string) (string, error)
+	// IsWorkspaceMember reports whether userID belongs to workspaceID.
+	IsWorkspaceMember(ctx context.Context, workspaceID, userID string) (bool, error)
+	// IssueBindToken stores the hash of a new one-time link for externalID with the pending
+	// message, unless one was issued since `since` (then it refreshes that link's pending message
+	// and reports false).
+	IssueBindToken(ctx context.Context, connectorID, externalID, externalName, tokenHash string, pending json.RawMessage, expires, since time.Time) (bool, error)
+	// MarkFirstMessage records the connector's first message from a person; true only the first time.
+	MarkFirstMessage(ctx context.Context, connectorID string) (bool, error)
+}
+
+// IssueCreator files ton618 issues for /issue (satisfied by the API server).
+type IssueCreator interface {
+	CreateIssueFromChat(ctx context.Context, c protocol.Connector, userID, title, description string) (protocol.Issue, string, error)
+}
+
+// LarkPending is the message held while its sender links their account (stored with the link).
+type LarkPending struct {
+	MessageID  string      `json:"messageId"`
+	RootID     string      `json:"rootId,omitempty"`
+	ThreadID   string      `json:"threadId,omitempty"`
+	ChatID     string      `json:"chatId"`
+	ChatType   string      `json:"chatType"`
+	SenderOpen string      `json:"senderOpenId"`
+	Text       string      `json:"text"`
+	MsgType    string      `json:"msgType,omitempty"`
+	Media      []LarkMedia `json:"media,omitempty"`
+}
+
+func (p LarkPending) message() LarkMessage {
+	return LarkMessage{
+		MessageID: p.MessageID, RootID: p.RootID, ThreadID: p.ThreadID, ChatID: p.ChatID,
+		ChatType: p.ChatType, SenderOpen: p.SenderOpen, SenderIDs: []string{p.SenderOpen},
+		SenderType: "user", Text: p.Text, MsgType: p.MsgType, Media: p.Media, MentionsBot: true,
+	}
+}
+
+func pendingFrom(m LarkMessage) LarkPending {
+	return LarkPending{
+		MessageID: m.MessageID, RootID: m.RootID, ThreadID: m.ThreadID, ChatID: m.ChatID,
+		ChatType: m.ChatType, SenderOpen: m.SenderOpen, Text: m.Text, MsgType: m.MsgType, Media: m.Media,
+	}
+}
+
+// --- Runner ---
+
+type larkRunner struct {
+	m    *Manager
+	conn protocol.Connector
+	cfg  protocol.LarkConnectorConfig
+
+	bot     LarkBot
+	allowed map[string]bool // legacy allow-list: open_id / union_id / user_id
+	rep     *reporter
+	notice  string
+
+	noticeMu sync.Mutex
+}
+
+func (r *larkRunner) run(ctx context.Context, rep *reporter) error {
+	r.rep = rep
+	if strings.TrimSpace(r.cfg.AppID) == "" || strings.TrimSpace(r.cfg.AppSecret) == "" {
+		return errors.New("lark app id and app secret are required")
+	}
+	api := r.m.larkAPI(r.conn)
+	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	bot, err := api.BotInfo(callCtx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("lark credentials check failed: %w", err)
+	}
+	r.bot = bot
+
+	allowed, unresolved := r.resolveAllowed(ctx, api)
+	r.allowed = allowed
+	if len(unresolved) > 0 {
+		r.notice = "Could not resolve " + strings.Join(unresolved, ", ") + " to open_ids (grant contact:user.id:readonly or use open_ids)."
+	}
+
+	stream := r.m.deps.NewLarkStream(r.cfg, r.onMessage, LarkStreamHooks{
+		OnReady:        func() { rep.running(r.currentNotice()) },
+		OnReconnecting: func() { rep.set(protocol.ConnectorStatusStarting, "Reconnecting to Lark…") },
+		OnError: func(err error) {
+			if err != nil && ctx.Err() == nil {
+				rep.set(protocol.ConnectorStatusError, "Lark connection: "+err.Error())
+			}
+		},
+	})
+	err = stream.Start(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err == nil {
+		err = errors.New("lark long connection closed")
+	}
+	return err
+}
+
+func (r *larkRunner) currentNotice() string {
+	r.noticeMu.Lock()
+	defer r.noticeMu.Unlock()
+	return r.notice
+}
+
+func (r *larkRunner) setNotice(n string) {
+	r.noticeMu.Lock()
+	r.notice = n
+	r.noticeMu.Unlock()
+	r.rep.running(n)
+}
+
+// resolveAllowed turns the configured allowed users (open_id, union_id, user_id or email) into a set
+// of ids, resolving emails through the contact API. Allowed users skip account linking and talk to
+// the bot as the connector's workspace owner (the behavior before linking existed).
+func (r *larkRunner) resolveAllowed(ctx context.Context, api LarkAPI) (map[string]bool, []string) {
+	allowed := make(map[string]bool)
+	var emails []string
+	for _, u := range normalizeList(r.cfg.AllowedUsers) {
+		if strings.Contains(u, "@") {
+			emails = append(emails, strings.ToLower(u))
+			continue
+		}
+		allowed[u] = true
+	}
+	if len(emails) == 0 {
+		return allowed, nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	resolved, err := api.ResolveEmails(callCtx, emails)
+	if err != nil {
+		r.m.log.Printf("connector %s: resolve allowed emails: %v", r.conn.ID, err)
+		return allowed, emails
+	}
+	var unresolved []string
+	for _, e := range emails {
+		if id := resolved[e]; id != "" {
+			allowed[id] = true
+		} else {
+			unresolved = append(unresolved, e)
+		}
+	}
+	return allowed, unresolved
+}
+
+func (r *larkRunner) isAllowListed(m LarkMessage) bool {
+	for _, id := range m.SenderIDs {
+		if r.allowed[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// onMessage handles one im.message.receive_v1 event: filter and dedupe here, then do the slow
+// work (identity, commands, delivery) asynchronously so the long connection acknowledges the
+// event promptly.
+func (r *larkRunner) onMessage(ctx context.Context, ev *larkim.P2MessageReceiveV1) error {
+	msg, ok := NormalizeLarkMessage(ev, r.bot.OpenID)
+	if !ok {
+		return nil
+	}
+	if msg.SenderType != "" && msg.SenderType != "user" {
+		return nil // other bots/apps: never answer (loop guard)
+	}
+	if msg.ChatType != "p2p" && !msg.MentionsBot {
+		return nil // groups: only when the bot is @-mentioned
+	}
+	if msg.Text == "" && len(msg.Media) == 0 {
+		return nil
+	}
+	externalID := "lark:" + msg.MessageID
+	if !r.m.claim(ctx, r.conn.ID, externalID) {
+		return nil
+	}
+	go func() {
+		hctx, cancel := context.WithTimeout(r.m.baseCtx, 3*time.Minute)
+		defer cancel()
+		if err := r.handle(hctx, msg); err != nil {
+			r.m.log.Printf("connector %s: lark message %s: %v", r.conn.ID, msg.MessageID, err)
+			r.m.unclaim(r.conn.ID, externalID)
+			r.rep.running("Last message could not reach the bot: " + err.Error())
+		}
+	}()
+	return nil
+}
+
+// handle runs the slow path for one claimed message.
+func (r *larkRunner) handle(ctx context.Context, msg LarkMessage) error {
+	if ids := r.m.deps.Identities; ids != nil {
+		if first, err := ids.MarkFirstMessage(ctx, r.conn.ID); err == nil && first {
+			r.m.broadcast(protocol.ConnectorStatusRunning)
+		}
+	}
+	userID, ok, err := r.identify(ctx, msg)
+	if err != nil || !ok {
+		return err
+	}
+	if handled, err := r.command(ctx, msg, userID); handled || err != nil {
+		return err
+	}
+	return r.m.deliverLark(ctx, r.conn, msg, userID)
+}
+
+// identify returns the ton618 user behind a message. ok=false means the message stops here (a
+// link was sent or the sender was refused).
+func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, bool, error) {
+	ids := r.m.deps.Identities
+	if r.isAllowListed(msg) {
+		return "", true, nil // allow-listed: the workspace owner speaks for them
+	}
+	if ids == nil {
+		r.setNotice(fmt.Sprintf("Ignored a message from %s (not in allowed users).", firstNonEmpty(msg.SenderOpen, "an unknown sender")))
+		return "", false, nil
+	}
+	userID, err := ids.LinkedUser(ctx, r.conn.ID, msg.SenderOpen)
+	if err != nil {
+		return "", false, err
+	}
+	if userID == "" {
+		return "", false, r.sendBindLink(ctx, msg)
+	}
+	member, err := ids.IsWorkspaceMember(ctx, r.conn.WorkspaceID, userID)
+	if err != nil {
+		return "", false, err
+	}
+	if !member {
+		r.replyNotice(ctx, msg, "Sorry, your ton618 account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
+		return "", false, nil
+	}
+	return userID, true, nil
+}
+
+// sendBindLink DMs an unlinked sender a one-time link to connect their ton618 account. The link
+// is never posted in a group: there, the bot only says to check the direct chat.
+func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
+	base := strings.TrimRight(strings.TrimSpace(r.m.deps.PublicURL), "/")
+	if base == "" {
+		r.setNotice(fmt.Sprintf("%s wrote to the bot but is not linked, and this server has no public URL (TON618_PUBLIC_URL) for the link. Add their open_id under Allowed users instead.", firstNonEmpty(msg.SenderOpen, "Someone")))
+		return nil
+	}
+	token, hash, err := newBindToken()
+	if err != nil {
+		return err
+	}
+	pending, _ := json.Marshal(pendingFrom(msg))
+	now := time.Now()
+	fresh, err := r.m.deps.Identities.IssueBindToken(ctx, r.conn.ID, msg.SenderOpen, "", hash, pending, now.Add(larkBindTTL), now.Add(-larkBindResend))
+	if err != nil {
+		return err
+	}
+	if !fresh {
+		return nil // a link went out a moment ago; it now carries this newer message
+	}
+	link := base + "/lark/bind?token=" + url.QueryEscape(token)
+	api := r.m.larkAPI(r.conn)
+	text := "Hi! Before I can help, link your ton618 account (one time). Open this link, sign in and confirm:\n" + link +
+		"\n\nI'll pick up your message as soon as you're linked. The link works once and expires in 30 minutes."
+	body, _ := json.Marshal(map[string]string{"text": text})
+	if msg.ChatType == "p2p" {
+		_, err = api.Reply(ctx, msg.MessageID, "text", string(body), false)
+	} else {
+		// A group: send the link privately (a DM by open_id) and keep the group reply generic.
+		_, err = api.Send(ctx, "open_id", msg.SenderOpen, "text", string(body))
+		if err == nil {
+			note, _ := json.Marshal(map[string]string{"text": "I sent you a direct message to link your ton618 account first."})
+			_, _ = api.Reply(ctx, msg.MessageID, "text", string(note), msg.ThreadID != "" || msg.RootID != "")
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("send binding link: %w", err)
+	}
+	r.setNotice("Sent a sign-in link to a new Lark user (" + msg.SenderOpen + "). Their message is delivered once they link their account.")
+	return nil
+}
+
+// replyNotice answers a message with a short plain-text notice from the connector.
+func (r *larkRunner) replyNotice(ctx context.Context, msg LarkMessage, text string) {
+	body, _ := json.Marshal(map[string]string{"text": text})
+	inThread := msg.ChatType != "p2p" && (msg.ThreadID != "" || msg.RootID != "")
+	if _, err := r.m.larkAPI(r.conn).Reply(ctx, msg.MessageID, "text", string(body), inThread); err != nil {
+		r.m.log.Printf("connector %s: notice reply: %v", r.conn.ID, err)
+	}
+}
+
+func newBindToken() (token, hash string, err error) {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return "", "", err
+	}
+	token = base64.RawURLEncoding.EncodeToString(b)
+	return token, HashBindToken(token), nil
+}
+
+// HashBindToken is how a binding link token is stored and looked up.
+func HashBindToken(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return hex.EncodeToString(sum[:])
+}
+
+// --- Commands ---
+
+// ParseLarkCommand splits a chat command ("/issue Fix login\nmore") into its name and the rest.
+// ok=false when the text is not a command.
+func ParseLarkCommand(text string) (name, args string, ok bool) {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "/") {
+		return "", "", false
+	}
+	first, rest, _ := strings.Cut(t, "\n")
+	fields := strings.Fields(first)
+	if len(fields) == 0 {
+		return "", "", false
+	}
+	name = strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+	if name == "" {
+		return "", "", false
+	}
+	args = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), fields[0]))
+	if rest = strings.TrimSpace(rest); rest != "" {
+		if args != "" {
+			args += "\n" + rest
+		} else {
+			args = "\n" + rest
+		}
+	}
+	return name, args, true
+}
+
+const larkHelpText = "Talk to me in plain language and I'll get to work. In groups, @-mention me.\n\n" +
+	"Commands:\n" +
+	"/issue <title>  Create a ton618 issue. Lines after the first become its description.\n" +
+	"/help  Show this message."
+
+// command answers /help and /issue. handled=false lets other text (including unknown
+// "/something") through to the bot.
+func (r *larkRunner) command(ctx context.Context, msg LarkMessage, userID string) (bool, error) {
+	name, args, ok := ParseLarkCommand(msg.Text)
+	if !ok {
+		return false, nil
+	}
+	switch name {
+	case "help":
+		r.replyNotice(ctx, msg, larkHelpText)
+		return true, nil
+	case "issue":
+		title, desc, _ := strings.Cut(args, "\n")
+		title, desc = strings.TrimSpace(title), strings.TrimSpace(desc)
+		if title == "" {
+			r.replyNotice(ctx, msg, "Usage: /issue <title>\nAnything on the following lines becomes the description.")
+			return true, nil
+		}
+		creator := r.m.deps.Issues
+		if creator == nil {
+			r.replyNotice(ctx, msg, "Creating issues from chat isn't available on this server.")
+			return true, nil
+		}
+		iss, link, err := creator.CreateIssueFromChat(ctx, r.conn, userID, title, desc)
+		if err != nil {
+			r.replyNotice(ctx, msg, "Couldn't create the issue: "+err.Error())
+			return true, nil
+		}
+		text := fmt.Sprintf("Created %s: %s", iss.Code, iss.Title)
+		if link != "" {
+			text += "\n" + link
+		}
+		r.replyNotice(ctx, msg, text)
+		return true, nil
+	}
+	return false, nil
+}
+
+// --- Delivery ---
+
+// LarkConversationKey and the turn header: a direct chat is one conversation; in a group, each
+// @-mention starts a conversation keyed by its thread root, and replies in that thread join it.
+func larkInbound(msg LarkMessage) inbound {
+	key := "lark:" + msg.ChatID
+	where := "direct message"
+	root := ""
+	if msg.ChatType != "p2p" {
+		root = firstNonEmpty(msg.RootID, msg.MessageID)
+		key += ":" + root
+		where = "group chat " + msg.ChatID
+	}
+	return inbound{
+		externalID:  "lark:" + msg.MessageID,
+		externalKey: key,
+		sender:      firstNonEmpty(msg.SenderOpen, "unknown"),
+		where:       where,
+		text:        msg.Text,
+		meta: protocol.ExternalConversationMeta{
+			ChatID:           msg.ChatID,
+			ChatType:         msg.ChatType,
+			RootMessageID:    root,
+			ReplyToMessageID: msg.MessageID,
+			ThreadID:         msg.ThreadID,
+			SenderOpenID:     msg.SenderOpen,
+			Title:            where,
+		},
+	}
+}
+
+// LarkIDsBlock is the line of Lark ids each turn sees, so a bot with its own Lark access can
+// look the message up. Empty ids are left out.
+func LarkIDsBlock(msg LarkMessage) string {
+	parts := []string{}
+	add := func(k, v string) {
+		if strings.TrimSpace(v) != "" {
+			parts = append(parts, k+"="+v)
+		}
+	}
+	add("chat_id", msg.ChatID)
+	add("chat_type", msg.ChatType)
+	add("message_id", msg.MessageID)
+	add("thread_id", msg.ThreadID)
+	add("sender_open_id", msg.SenderOpen)
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[lark ids: " + strings.Join(parts, " ") + "]"
+}
+
+// deliverLark builds the bot's message (context, ids, media) and hands it to the bot thread, with
+// a typing reaction on the sender's message until the bot replies.
+func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg LarkMessage, userID string) error {
+	api := m.larkAPI(c)
+	in := larkInbound(msg)
+	in.userID = userID
+
+	var body []string
+	if msg.ChatType != "p2p" {
+		if ctxBlock := m.larkGroupContext(ctx, api, c, msg); ctxBlock != "" {
+			body = append(body, ctxBlock)
+		}
+	}
+	if ids := LarkIDsBlock(msg); ids != "" {
+		body = append(body, ids)
+	}
+	images, files := m.larkInboundMedia(ctx, api, c, msg)
+	in.attachments = images
+	text := msg.Text
+	if len(files) > 0 {
+		text = strings.TrimSpace(text + "\n" + strings.Join(files, "\n"))
+	}
+	body = append(body, text)
+	in.text = strings.TrimSpace(strings.Join(body, "\n\n"))
+	in.preview = msg.Text
+
+	// One typing indicator per conversation: drop the one on an earlier, still unanswered message.
+	if prev, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
+		m.clearLarkTyping(ctx, api, prev)
+	}
+	reactionID := ""
+	if id, err := api.AddReaction(ctx, msg.MessageID, larkTypingEmoji); err == nil {
+		reactionID = id
+	}
+	if reactionID != "" {
+		in.meta.TypingMessageID = msg.MessageID
+		in.meta.TypingReactionID = reactionID
+	}
+	if _, err := m.deliver(ctx, c, in); err != nil {
+		if reactionID != "" {
+			_ = api.RemoveReaction(context.WithoutCancel(ctx), msg.MessageID, reactionID)
+		}
+		return err
+	}
+	return nil
+}
+
+// larkGroupContext renders the group's recent messages before msg as read-only context. Failures
+// (for example a missing history scope) just leave the context out.
+func (m *Manager) larkGroupContext(ctx context.Context, api LarkAPI, c protocol.Connector, msg LarkMessage) string {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	hist, err := api.RecentMessages(cctx, msg.ChatID, larkGroupContextLimit+1)
+	if err != nil {
+		m.log.Printf("connector %s: group context for %s: %v", c.ID, msg.ChatID, err)
+		return ""
+	}
+	return FormatLarkGroupContext(hist, msg.MessageID, time.Now())
+}
+
+// FormatLarkGroupContext renders history (newest first, as Lark returns it) oldest first,
+// leaving out the current message and anything older than the context window.
+func FormatLarkGroupContext(hist []LarkHistoryMessage, currentID string, now time.Time) string {
+	var lines []string
+	for _, h := range hist {
+		if h.MessageID == currentID {
+			continue
+		}
+		if !h.CreateTime.IsZero() && now.Sub(h.CreateTime) > larkGroupContextWindow {
+			continue
+		}
+		text := strings.TrimSpace(collapseSpaces(larkContentText(h.MsgType, h.Content)))
+		if text == "" {
+			continue
+		}
+		who := firstNonEmpty(h.SenderID, "someone")
+		if h.SenderType == "app" {
+			who = "bot " + who
+		}
+		stamp := ""
+		if !h.CreateTime.IsZero() {
+			stamp = h.CreateTime.UTC().Format("15:04") + " "
+		}
+		lines = append(lines, fmt.Sprintf("%s%s: %s", stamp, who, truncateRunes(strings.ReplaceAll(text, "\n", " "), 300)))
+		if len(lines) >= larkGroupContextLimit {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	// Lark lists newest first; show them in reading order.
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	return "[recent group messages, for context only, oldest first]\n" + strings.Join(lines, "\n") + "\n[end of context]"
+}
+
+// larkInboundMedia downloads the message's images as turn attachments (up to a few, each within
+// the harness image limit) and lists its files by key so the bot can fetch them on demand.
+func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.Connector, msg LarkMessage) ([]protocol.TurnAttachment, []string) {
+	var images []protocol.TurnAttachment
+	var files []string
+	for i, md := range msg.Media {
+		switch md.Kind {
+		case "image":
+			if len(images) >= larkMaxInboundImages {
+				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `ton connectors file <conversationId> %s`]", md.Key, md.Key))
+				continue
+			}
+			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			res, err := api.Resource(rctx, msg.MessageID, md.Key, "image")
+			cancel()
+			if err != nil {
+				m.log.Printf("connector %s: download image %s: %v", c.ID, md.Key, err)
+				files = append(files, "[image could not be downloaded: "+err.Error()+"]")
+				continue
+			}
+			mime := imageMime(res)
+			if mime == "" || len(res.Data) > LarkMaxImageBytes {
+				files = append(files, fmt.Sprintf("[image %s (%s) not attached; fetch with `ton connectors file <conversationId> %s`]", md.Key, firstNonEmpty(mime, "unsupported type"), md.Key))
+				continue
+			}
+			size := int64(len(res.Data))
+			images = append(images, protocol.TurnAttachment{
+				ID:       fmt.Sprintf("lark-%s-%d", msg.MessageID, i),
+				Kind:     "image",
+				Name:     firstNonEmpty(res.FileName, md.Key+imageExt(mime)),
+				MimeType: mime,
+				DataURL:  "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data),
+				Size:     &size,
+			})
+		case "file":
+			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key))
+		}
+	}
+	return images, files
+}
+
+func imageMime(res LarkResource) string {
+	mime := strings.ToLower(res.MimeType)
+	switch mime {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mime
+	case "image/jpg":
+		return "image/jpeg"
+	}
+	sniffed := http.DetectContentType(res.Data)
+	switch sniffed {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return sniffed
+	}
+	return ""
+}
+
+func imageExt(mime string) string {
+	switch mime {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	}
+	return ""
+}
+
+// DeliverLinkedLark delivers the message held while its sender linked their account, now as
+// userID. It replies with an error notice in the chat when delivery fails.
+func (m *Manager) DeliverLinkedLark(ctx context.Context, connectorID string, p LarkPending, userID string) error {
+	c, err := m.deps.Store.GetConnector(ctx, connectorID)
+	if err != nil {
+		return err
+	}
+	if !c.Enabled || c.Kind != protocol.ConnectorKindLark {
+		return ErrConnectorDisabled
+	}
+	msg := p.message()
+	r := &larkRunner{m: m, conn: c, rep: &reporter{m: m, id: c.ID}}
+	if c.Lark != nil {
+		r.cfg = *c.Lark
+	}
+	r.replyNotice(ctx, msg, "You're linked. Working on your message now.")
+	if handled, err := r.command(ctx, msg, userID); handled || err != nil {
+		return err
+	}
+	if err := m.deliverLark(ctx, c, msg, userID); err != nil {
+		m.log.Printf("connector %s: deliver held message %s: %v", c.ID, p.MessageID, err)
+		r.replyNotice(ctx, msg, "Linked, but your message could not reach the bot. Please send it again.")
+		return err
+	}
+	return nil
+}
+
+// ConversationFinder looks a conversation up by its external key (satisfied by *db.DB).
+type ConversationFinder interface {
+	GetExternalConversationByKey(ctx context.Context, connectorID, externalKey string) (protocol.ExternalConversation, error)
+}
+
+func (m *Manager) findConversation(ctx context.Context, connectorID, key string) (protocol.ExternalConversation, bool) {
+	f, ok := m.deps.Store.(ConversationFinder)
+	if !ok {
+		return protocol.ExternalConversation{}, false
+	}
+	conv, err := f.GetExternalConversationByKey(ctx, connectorID, key)
+	return conv, err == nil
+}

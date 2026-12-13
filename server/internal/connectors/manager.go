@@ -34,6 +34,12 @@ type Store interface {
 	PruneConnectorMessages(ctx context.Context, maxAge time.Duration) error
 }
 
+// AllConnectorsLister lists every workspace's connectors. When the Store implements it the
+// manager runs all of them, not only the default workspace's (multi-workspace servers).
+type AllConnectorsLister interface {
+	ListAllConnectors(ctx context.Context) ([]protocol.Connector, error)
+}
+
 // Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
 type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
@@ -58,6 +64,14 @@ type Deps struct {
 	GH          GHRunner
 	Logger      *log.Logger
 	WorkspaceID string
+
+	// Identities links Lark senders to ton618 users (account binding). Nil keeps the legacy
+	// allow-list only.
+	Identities LarkIdentityStore
+	// Issues files ton618 issues for the /issue chat command (nil: /issue is unavailable).
+	Issues IssueCreator
+	// PublicURL is the browser-facing base URL used in account binding links.
+	PublicURL string
 
 	// NewLarkAPI and NewLarkStream build Lark clients (default: the official SDK). Tests pass fakes.
 	NewLarkAPI    func(cfg protocol.LarkConnectorConfig) LarkAPI
@@ -144,7 +158,13 @@ func NewManager(deps Deps) *Manager {
 func (m *Manager) Start(ctx context.Context) {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
-	list, err := m.deps.Store.ListConnectors(ctx, m.deps.WorkspaceID)
+	var list []protocol.Connector
+	var err error
+	if all, ok := m.deps.Store.(AllConnectorsLister); ok {
+		list, err = all.ListAllConnectors(ctx)
+	} else {
+		list, err = m.deps.Store.ListConnectors(ctx, m.deps.WorkspaceID)
+	}
 	if err != nil {
 		m.log.Printf("list connectors: %v", err)
 		return
@@ -356,6 +376,12 @@ type inbound struct {
 	where       string
 	text        string
 	meta        protocol.ExternalConversationMeta
+	// userID is the ton618 user the sender is linked to ("" = the workspace owner).
+	userID string
+	// attachments are images delivered with the turn.
+	attachments []protocol.TurnAttachment
+	// preview is the conversation's "last message" text when text carries extra context.
+	preview string
 }
 
 // deliver upserts the conversation and sends the message into the bot thread, retrying briefly
@@ -365,7 +391,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.Sender = in.sender
 	meta.Where = in.where
 	meta.LastMessageID = in.externalID
-	meta.LastMessageText = truncateRunes(in.text, 280)
+	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
 		ConnectorID: c.ID,
@@ -376,11 +402,16 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	if err != nil {
 		return "", err
 	}
-	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, in.text)
+	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, strings.ReplaceAll(in.text, "<conversationId>", conv.ID))
+	userID := in.userID
+	if userID == "" {
+		userID = db.DefaultUserID
+	}
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, c.BotID, turn.StartTurnInput{
-			Message: msg,
-			UserID:  db.DefaultUserID,
+			Message:     msg,
+			Attachments: in.attachments,
+			UserID:      userID,
 			Source: &protocol.MessageSource{
 				Kind:   protocol.MessageSourceConnector,
 				Via:    string(c.Kind),
@@ -441,8 +472,14 @@ func (m *Manager) Test(ctx context.Context, id string) (protocol.ConnectorTestRe
 
 // Reply sends text to an external conversation through its connector.
 func (m *Manager) Reply(ctx context.Context, conversationID, text string) (protocol.ConnectorReplyResult, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
+	return m.ReplyWith(ctx, conversationID, ReplyInput{Text: text})
+}
+
+// ReplyWith sends text and files (images and files; Lark only) to an external conversation.
+func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in ReplyInput) (protocol.ConnectorReplyResult, error) {
+	text := strings.TrimSpace(in.Text)
+	in.Text = text
+	if text == "" && len(in.Files) == 0 {
 		return protocol.ConnectorReplyResult{}, errors.New("reply text is required")
 	}
 	conv, err := m.deps.Store.GetExternalConversation(ctx, conversationID)
@@ -459,8 +496,11 @@ func (m *Manager) Reply(ctx context.Context, conversationID, text string) (proto
 	var res protocol.ConnectorReplyResult
 	switch c.Kind {
 	case protocol.ConnectorKindLark:
-		res, err = m.replyLark(ctx, c, conv, text)
+		res, err = m.replyLark(ctx, c, conv, in)
 	case protocol.ConnectorKindGitHub:
+		if len(in.Files) > 0 {
+			return protocol.ConnectorReplyResult{}, errors.New("GitHub replies can't carry files; link to them in the text")
+		}
 		res, err = m.replyGitHub(ctx, c, conv, text)
 	default:
 		err = fmt.Errorf("unknown connector kind %q", c.Kind)

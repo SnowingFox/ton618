@@ -131,6 +131,17 @@ func (s *memStore) UnmarkConnectorMessage(_ context.Context, connectorID, extern
 
 func (s *memStore) PruneConnectorMessages(context.Context, time.Duration) error { return nil }
 
+func (s *memStore) GetExternalConversationByKey(_ context.Context, connectorID, key string) (protocol.ExternalConversation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.convs {
+		if c.ConnectorID == connectorID && c.ExternalKey == key {
+			return c, nil
+		}
+	}
+	return protocol.ExternalConversation{}, db.ErrNotFound
+}
+
 func (s *memStore) convByKey(key string) (protocol.ExternalConversation, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,8 +161,10 @@ func (s *memStore) status(id string) (string, string) {
 }
 
 type sent struct {
-	threadID string
-	message  string
+	threadID    string
+	message     string
+	userID      string
+	attachments []protocol.TurnAttachment
 }
 
 type fakeSender struct {
@@ -166,14 +179,15 @@ func newFakeSender() *fakeSender { return &fakeSender{ch: make(chan sent, 32)} }
 func (f *fakeSender) SendOrSteer(_ context.Context, threadID string, in turn.StartTurnInput) (turn.SendResult, error) {
 	f.mu.Lock()
 	err := f.fail
+	got := sent{threadID, in.Message, in.UserID, in.Attachments}
 	if err == nil {
-		f.sends = append(f.sends, sent{threadID, in.Message})
+		f.sends = append(f.sends, got)
 	}
 	f.mu.Unlock()
 	if err != nil {
 		return turn.SendResult{}, err
 	}
-	f.ch <- sent{threadID, in.Message}
+	f.ch <- got
 	return turn.SendResult{Turn: &protocol.TurnRecord{ID: "turn-1"}}, nil
 }
 
@@ -223,11 +237,78 @@ type larkReply struct {
 }
 
 type fakeLarkAPI struct {
-	mu      sync.Mutex
-	bot     LarkBot
-	botErr  error
-	emails  map[string]string
-	replies []larkReply
+	mu        sync.Mutex
+	bot       LarkBot
+	botErr    error
+	emails    map[string]string
+	replies   []larkReply
+	sends     []larkReply // messageID holds receiveIDType:receiveID
+	history   []LarkHistoryMessage
+	resources map[string]LarkResource
+	uploads   []string
+	reactions map[string]string // reaction id -> message id (live reactions)
+	nextReact int
+}
+
+func (f *fakeLarkAPI) Send(_ context.Context, idType, id, msgType, content string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sends = append(f.sends, larkReply{idType + ":" + id, msgType, content, false})
+	return fmt.Sprintf("om_send_%d", len(f.sends)), nil
+}
+
+func (f *fakeLarkAPI) RecentMessages(context.Context, string, int) ([]LarkHistoryMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]LarkHistoryMessage(nil), f.history...), nil
+}
+
+func (f *fakeLarkAPI) Resource(_ context.Context, messageID, key, kind string) (LarkResource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r, ok := f.resources[key]; ok {
+		return r, nil
+	}
+	return LarkResource{}, fmt.Errorf("no resource %s on %s (%s)", key, messageID, kind)
+}
+
+func (f *fakeLarkAPI) UploadImage(_ context.Context, data []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploads = append(f.uploads, "image")
+	return fmt.Sprintf("img_up_%d", len(f.uploads)), nil
+}
+
+func (f *fakeLarkAPI) UploadFile(_ context.Context, name string, data []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.uploads = append(f.uploads, "file:"+name)
+	return fmt.Sprintf("file_up_%d", len(f.uploads)), nil
+}
+
+func (f *fakeLarkAPI) AddReaction(_ context.Context, messageID, emoji string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reactions == nil {
+		f.reactions = map[string]string{}
+	}
+	f.nextReact++
+	id := fmt.Sprintf("re_%d_%s", f.nextReact, emoji)
+	f.reactions[id] = messageID
+	return id, nil
+}
+
+func (f *fakeLarkAPI) RemoveReaction(_ context.Context, messageID, reactionID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.reactions, reactionID)
+	return nil
+}
+
+func (f *fakeLarkAPI) liveReactions() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.reactions)
 }
 
 func (f *fakeLarkAPI) BotInfo(context.Context) (LarkBot, error) { return f.bot, f.botErr }
@@ -283,6 +364,11 @@ type larkHarness struct {
 
 func newLarkHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarness, protocol.Connector) {
 	t.Helper()
+	return newLarkHarnessWith(t, cfg, nil)
+}
+
+func newLarkHarnessWith(t *testing.T, cfg protocol.LarkConnectorConfig, extra func(*Deps)) (*larkHarness, protocol.Connector) {
+	t.Helper()
 	h := &larkHarness{
 		store:  newMemStore(),
 		sender: newFakeSender(),
@@ -290,9 +376,9 @@ func newLarkHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarnes
 		api:    &fakeLarkAPI{bot: LarkBot{OpenID: "ou_bot", Name: "Ton Bot"}, emails: map[string]string{"me@example.com": "ou_me"}},
 		stream: make(chan *fakeLarkStream, 4),
 	}
-	c := protocol.Connector{ID: "conn-lark", Kind: protocol.ConnectorKindLark, Name: "Feishu", BotID: "bot-1", Enabled: true, Lark: &cfg}
+	c := protocol.Connector{ID: "conn-lark", WorkspaceID: "ws-1", Kind: protocol.ConnectorKindLark, Name: "Feishu", BotID: "bot-1", Enabled: true, Lark: &cfg}
 	h.store.connectors[c.ID] = c
-	h.m = NewManager(Deps{
+	deps := Deps{
 		Store:       h.store,
 		Sender:      h.sender,
 		Broadcaster: h.bc,
@@ -306,7 +392,11 @@ func newLarkHarness(t *testing.T, cfg protocol.LarkConnectorConfig) (*larkHarnes
 		},
 		RestartBackoff: 20 * time.Millisecond,
 		SendRetryDelay: 5 * time.Millisecond,
-	})
+	}
+	if extra != nil {
+		extra(&deps)
+	}
+	h.m = NewManager(deps)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -366,7 +456,7 @@ func TestLarkDirectMessageIsDeliveredAndRepliedTo(t *testing.T) {
 	if !ok {
 		t.Fatalf("conversation lark:oc_dm not recorded")
 	}
-	wantHeader := fmt.Sprintf("[via lark · conversation %s · from ou_me · direct message]\nwhat is running?", conv.ID)
+	wantHeader := fmt.Sprintf("[via lark · conversation %s · from ou_me · direct message]\n[lark ids: chat_id=oc_dm chat_type=p2p message_id=om_1 sender_open_id=ou_me]\n\nwhat is running?", conv.ID)
 	if got.message != wantHeader {
 		t.Fatalf("message:\n got %q\nwant %q", got.message, wantHeader)
 	}
@@ -417,7 +507,7 @@ func TestLarkGroupNeedsMentionAndAllowedSender(t *testing.T) {
 	if !ok {
 		t.Fatalf("group conversation not keyed by its root message")
 	}
-	want := fmt.Sprintf("[via lark · conversation %s · from ou_me · group chat oc_grp]\nask @Ann about the deploy", conv.ID)
+	want := fmt.Sprintf("[via lark · conversation %s · from ou_me · group chat oc_grp]\n[lark ids: chat_id=oc_grp chat_type=group message_id=om_g3 sender_open_id=ou_me]\n\nask @Ann about the deploy", conv.ID)
 	if got.message != want {
 		t.Fatalf("message:\n got %q\nwant %q", got.message, want)
 	}
@@ -460,8 +550,8 @@ func TestLarkPostContentAndLongReplies(t *testing.T) {
 	}
 
 	payloads := LarkReplyPayloads("**bold** answer")
-	if len(payloads) != 1 || payloads[0].MsgType != "post" || !strings.Contains(payloads[0].Content, `"tag":"md"`) {
-		t.Fatalf("markdown reply should be a post with an md node: %+v", payloads)
+	if len(payloads) != 1 || payloads[0].MsgType != "interactive" || !strings.Contains(payloads[0].Content, `"tag":"markdown"`) {
+		t.Fatalf("markdown reply should be a card with a markdown element: %+v", payloads)
 	}
 	long := strings.Repeat("word ", 3000) // 15,000 chars
 	if p := LarkReplyPayloads(long); len(p) < 3 {

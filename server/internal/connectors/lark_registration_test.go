@@ -127,6 +127,7 @@ func beginReply(interval, expires int) map[string]any {
 
 // regLarkAPI is the BotInfo check made with the freshly minted credentials.
 type regLarkAPI struct {
+	NopLarkAPI
 	mu    sync.Mutex
 	cfgs  []protocol.LarkConnectorConfig
 	fails int // first N BotInfo calls fail
@@ -151,14 +152,6 @@ func (a *regLarkAPI) BotInfo(context.Context) (LarkBot, error) {
 		return LarkBot{}, errors.New("app not ready")
 	}
 	return LarkBot{OpenID: "ou_bot", Name: "Atlas · TON 618"}, nil
-}
-
-func (a *regLarkAPI) Reply(context.Context, string, string, string, bool) (string, error) {
-	return "", nil
-}
-
-func (a *regLarkAPI) ResolveEmails(context.Context, []string) (map[string]string, error) {
-	return map[string]string{}, nil
 }
 
 const testUnit = 10 * time.Millisecond

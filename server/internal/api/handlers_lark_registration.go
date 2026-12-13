@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		Region:      region,
 		NamePreset:  connectors.LarkBotNamePreset(firstNonBlank(name, bot.Title)),
 		Finish: func(ctx context.Context, res connectors.LarkRegistrationResult) (string, error) {
-			return s.saveRegisteredLarkConnector(ctx, workspaceID, botID, name, res)
+			return s.saveRegisteredLarkConnector(ctx, workspaceID, userID, botID, name, res)
 		},
 	})
 	if err != nil {
@@ -139,10 +140,12 @@ func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegi
 }
 
 // saveRegisteredLarkConnector stores the bot Feishu just created as a lark connector, the same way
-// POST /api/connectors does. Allowed users default to the person who scanned, so only they are
-// heard until more are added. Scanning again for an app that already has a connector in this
-// workspace refreshes that connector (Feishu rotates the secret) instead of adding a second one.
-func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
+// POST /api/connectors does. The person who scanned is linked to the signed-in ton618 user, so
+// they can talk to the bot at once; everyone else links their own account on first message.
+// Scanning again for an app that already has a connector in this workspace refreshes that
+// connector (Feishu rotates the secret) instead of adding a second one, and starts waiting for a
+// first message again.
+func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, userID, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
 	if err := s.validateBot(ctx, botID); err != nil {
 		return "", err
 	}
@@ -150,19 +153,22 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, b
 	if err != nil {
 		return "", err
 	}
+	linkInstaller := func(connectorID string) {
+		if res.InstallerOpenID == "" || userID == "" {
+			return
+		}
+		if err := s.db.LinkConnectorIdentity(ctx, connectorID, res.InstallerOpenID, "", userID); err != nil {
+			log.Printf("lark registration: link installer: %v", err)
+		}
+	}
 	for _, c := range existing {
 		if c.Kind != protocol.ConnectorKindLark || c.Lark == nil || c.Lark.AppID != res.AppID {
 			continue
-		}
-		users := append([]string{}, c.Lark.AllowedUsers...)
-		if res.InstallerOpenID != "" {
-			users = append(users, res.InstallerOpenID)
 		}
 		c.BotID = botID
 		c.Enabled = true
 		c.Lark.AppSecret = res.AppSecret
 		c.Lark.Domain = res.Region
-		c.Lark.AllowedUsers = trimList(users)
 		c.Lark.InstallerOpenID = firstNonBlank(res.InstallerOpenID, c.Lark.InstallerOpenID)
 		c.Lark.BotName = firstNonBlank(res.BotName, c.Lark.BotName)
 		c.Lark.CreatedVia = "qr"
@@ -170,14 +176,13 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, b
 		if err != nil {
 			return "", err
 		}
+		linkInstaller(updated.ID)
+		_ = s.db.ResetConnectorFirstMessage(ctx, updated.ID)
 		s.reloadConnector(updated.ID)
 		return updated.ID, nil
 	}
 
 	allowed := []string{}
-	if res.InstallerOpenID != "" {
-		allowed = append(allowed, res.InstallerOpenID)
-	}
 	enabled := true
 	connName := firstNonBlank(name, res.BotName)
 	in := connectorInput{Kind: protocol.ConnectorKindLark, Name: &connName, BotID: &botID, Enabled: &enabled}
@@ -198,6 +203,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, b
 	if err != nil {
 		return "", err
 	}
+	linkInstaller(created.ID)
 	s.reloadConnector(created.ID)
 	return created.ID, nil
 }

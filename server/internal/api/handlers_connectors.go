@@ -341,19 +341,31 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		return
 	}
 	var in struct {
-		Text string `json:"text"`
+		Text  string           `json:"text"`
+		Files []replyFileInput `json:"files"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" {
+	if conv, err := s.db.GetExternalConversation(r.Context(), chi.URLParam(r, "id")); err == nil {
+		if c, err := s.db.GetConnector(r.Context(), conv.ConnectorID); err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
+			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+			return
+		}
+	}
+	files, err := decodeReplyFiles(in.Files)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Text) == "" && len(files) == 0 {
 		writeError(w, http.StatusBadRequest, "validation_error", "text is required")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	res, err := s.connectors.Reply(ctx, chi.URLParam(r, "id"), in.Text)
+	res, err := s.connectors.ReplyWith(ctx, chi.URLParam(r, "id"), connectors.ReplyInput{Text: in.Text, Files: files})
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):

@@ -181,9 +181,13 @@ func TestLarkRegistrationEndpointsCreateConnector(t *testing.T) {
 	}
 	if full.Kind != protocol.ConnectorKindLark || full.BotID != bot.ID || !full.Enabled || full.Name != "Bot" ||
 		full.Lark.AppID != "cli_qr" || full.Lark.AppSecret != "qr-secret" || full.Lark.Domain != "feishu" ||
-		len(full.Lark.AllowedUsers) != 1 || full.Lark.AllowedUsers[0] != "ou_installer" ||
+		len(full.Lark.AllowedUsers) != 0 ||
 		full.Lark.InstallerOpenID != "ou_installer" || full.Lark.CreatedVia != "qr" || full.Lark.BotName != "Bot" {
 		t.Fatalf("stored connector %+v lark=%+v", full, full.Lark)
+	}
+	// The person who scanned is linked to the signed-in user instead of an allow-list entry.
+	if ci, err := store.GetConnectorIdentity(ctx, full.ID, "ou_installer"); err != nil || ci.UserID != db.DefaultUserID {
+		t.Fatalf("installer not linked: %+v %v", ci, err)
 	}
 
 	// Scanning again for the same app refreshes the connector instead of adding a second one.

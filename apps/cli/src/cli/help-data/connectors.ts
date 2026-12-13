@@ -3,14 +3,18 @@ import type { HelpCommand } from './types';
 export const CONNECTORS_GROUP_COMMAND: HelpCommand = {
   name: 'connectors',
   description:
-    'List Lark/GitHub connectors and their conversations; reply to an external conversation',
-  usageText: 'ton connectors <list|reply> [...args] [options]',
+    'List Lark/GitHub connectors and their conversations; reply to an external conversation; fetch files Lark users sent',
+  usageText: 'ton connectors <list|reply|file> [...args] [options]',
   subcommands: [
     ['connectors list', 'List connectors (status, last error) and recent external conversations'],
     ['connectors reply <conversationId> "<text>"', 'Reply in a Lark chat or GitHub issue/PR through its connector'],
+    ['connectors file <conversationId> <key>', 'Download an image or file a Lark user sent (key from the [file … key=…] line)'],
   ],
   options: [
     ['--file <path>', 'Read the reply text from a file (reply; for long or multi-line replies)'],
+    ['--attach <path>', 'Send an image or file with the reply (Lark only; repeatable; images up to 10 MB go inline, files up to 30 MB)'],
+    ['-o, --output <path>', 'Where to save the downloaded file (file; default: the file name in the current folder)'],
+    ['--message <messageId>', 'The Lark message that carries the file (file; default: the latest one)'],
     ['--bot <id>', 'Only conversations routed to this bot (list)'],
     ['--connector <id>', 'Only conversations of this connector (list)'],
     ['--limit <n>', 'Max conversations to list (default 20)'],
@@ -23,20 +27,24 @@ export const CONNECTORS_GROUP_COMMAND: HelpCommand = {
         ['ton connectors list', 'Show connectors and the latest conversations with their ids.'],
         ['ton connectors reply 3f2a… "Deployed, all checks green."', 'Reply where the message came from.'],
         ['ton connectors reply 3f2a… --file /tmp/answer.md', 'Send a long markdown reply from a file.'],
+        ['ton connectors reply 3f2a… "Here is the chart." --attach chart.png --attach data.csv', 'Reply with an inline image and a file (Lark).'],
+        ['ton connectors file 3f2a… file_v3_00ab -o /tmp/', 'Save a file a Lark user sent.'],
       ],
     },
   ],
   notes: [
     'Aliases: "connector", "conn".',
     'Inbound messages reach a bot as `[via lark|github · conversation <conversationId> · from <sender> · <where>]` followed by the text; answer with `ton connectors reply <conversationId> "..."`.',
-    'Lark replies go to the source message (markdown is sent as a rich post); GitHub replies are issue/PR comments.',
-    'Connectors are configured in Settings → Connectors.',
+    'Lark replies go to the source message (markdown is sent as a card, with attached images inside it); GitHub replies are issue/PR comments.',
+    'Lark messages also carry a `[lark ids: chat_id=… message_id=… sender_open_id=…]` line; in groups, recent messages come first as read-only context.',
+    'Connectors are configured on a bot (Setup → Messaging) or in Settings → Integrations.',
   ],
 };
 
 export const CONNECTORS_COMMANDS: HelpCommand[] = [
   { name: 'connectors list', description: 'List connectors and external conversations', options: [] },
   { name: 'connectors reply', description: 'Reply to a Lark chat or GitHub issue/PR', options: [] },
+  { name: 'connectors file', description: 'Download an image or file a Lark user sent', options: [] },
 ];
 
 export const AGENT_CONTEXT_HELP_COMMAND: HelpCommand = {

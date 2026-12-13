@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
@@ -116,6 +116,57 @@ describe('connectors command', () => {
     }
   });
 
+  test('reply --attach sends files as base64 (repeatable)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ton-conn-'));
+    try {
+      writeFileSync(join(dir, 'chart.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      writeFileSync(join(dir, 'data.csv'), 'a,b\n1,2\n');
+      const { runtime, requests } = createTestRuntime(() => ({
+        body: { ok: true, conversationId: conversation.id, externalIds: ['om_1', 'om_2'] },
+      }), { cwd: dir });
+      expect(
+        await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, 'Here', '--attach', 'chart.png', '--attach', 'data.csv'], dir, runtime)
+      ).toBe(0);
+      expect(requests[0]?.body).toEqual({
+        text: 'Here',
+        files: [
+          { name: 'chart.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') },
+          { name: 'data.csv', data: Buffer.from('a,b\n1,2\n').toString('base64') },
+        ],
+      });
+
+      // Files alone are a valid reply.
+      expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id, '--attach', 'chart.png'], dir, runtime)).toBe(0);
+      expect((requests[1]?.body as { text: string }).text).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('file downloads a Lark attachment to disk', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ton-conn-'));
+    try {
+      const { runtime, output, requests } = createTestRuntime(({ path }) => {
+        if (path === `/api/connectors/conversations/${conversation.id}/files/file_v3_x`) {
+          return new Response('pdf-bytes', {
+            status: 200,
+            headers: { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent('spec v2.pdf') },
+          });
+        }
+        return { status: 404, body: { error: 'not found' } };
+      }, { cwd: dir });
+      expect(await runCli(['node', 'ton', 'connectors', 'file', conversation.id, 'file_v3_x', '-o', dir], dir, runtime)).toBe(0);
+      expect(readFileSync(join(dir, 'spec v2.pdf'), 'utf-8')).toBe('pdf-bytes');
+      expect(output.stdout).toContain('Saved spec v2.pdf (application/pdf, 9 bytes)');
+      expect(requests[0]?.method).toBe('GET');
+
+      expect(await runCli(['node', 'ton', 'connectors', 'file', conversation.id], dir, runtime)).toBe(1);
+      expect(output.stderr).toContain('Usage: ton connectors file');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('reply without text fails with a usage hint and sends nothing', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id], '/repo', runtime)).toBe(1);
@@ -196,7 +247,7 @@ describe('agent-context', () => {
 
     const connectors = schema.commands.find((c) => c.command === 'connectors');
     expect(connectors?.aliases).toEqual(['connector', 'conn']);
-    expect(connectors?.subcommands.map((s) => s.command)).toEqual(['connectors list', 'connectors reply']);
+    expect(connectors?.subcommands.map((s) => s.command)).toEqual(['connectors list', 'connectors reply', 'connectors file']);
     expect(connectors?.subcommands[1]?.usage).toBe('ton connectors reply <conversationId> "<text>"');
     const file = connectors?.flags.find((f) => f.flag === '--file <path>');
     expect(file).toEqual({

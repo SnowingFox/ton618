@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { Connector, ExternalConversation } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
@@ -17,13 +17,42 @@ import {
 
 export type ConnectorsCommandOptions = GlobalCliOptions & {
   file?: string;
+  attach?: string | string[];
+  output?: string;
+  message?: string;
   bot?: string;
   connector?: string;
   limit?: number;
 };
 
 const USAGE =
-  'ton connectors <list|reply> [...args]  (reply: ton connectors reply <conversationId> "<text>" | --file <path>)';
+  'ton connectors <list|reply|file> [...args]  (reply: ton connectors reply <conversationId> "<text>" | --file <path> [--attach <path>]; file: ton connectors file <conversationId> <key> [-o <path>])';
+
+/** Lark accepts files up to 30 MB. */
+const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
+
+const resolvePath = (p: string, runtime: TonCommandRuntime): string =>
+  isAbsolute(p) ? p : resolve(runtime.cwd, p);
+
+/** Reads --attach paths (repeatable) as base64 reply files. */
+export const readAttachments = (
+  attach: string | string[] | undefined,
+  runtime: TonCommandRuntime
+): Array<{ name: string; data: string }> => {
+  const paths = (Array.isArray(attach) ? attach : attach ? [attach] : []).map(String).filter((p) => p.trim());
+  if (paths.length > 10) throw new SilentError('At most 10 --attach files per reply.');
+  return paths.map((p) => {
+    const path = resolvePath(p.trim(), runtime);
+    let size: number;
+    try {
+      size = statSync(path).size;
+    } catch (error) {
+      throw new SilentError(`Cannot read --attach ${p}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (size > MAX_ATTACH_BYTES) throw new SilentError(`--attach ${p} is larger than the 30 MB Lark limit.`);
+    return { name: basename(path), data: readFileSync(path).toString('base64') };
+  });
+};
 
 /** Human-readable connectors and recent conversations. */
 export const formatConnectorsText = (
@@ -149,12 +178,13 @@ export const runConnectorsCommand = async (
         throw new SilentError(`Usage: ${USAGE}`);
       }
       const text = readReplyText(rest.slice(1), options, runtime).trim();
-      if (!text) {
+      const files = readAttachments(options.attach, runtime);
+      if (!text && files.length === 0) {
         throw new SilentError(
-          'Reply text is required: ton connectors reply <conversationId> "<text>" (or --file <path> for long replies).'
+          'Reply text is required: ton connectors reply <conversationId> "<text>" (or --file <path> for long replies, --attach <path> for images and files).'
         );
       }
-      const result = await client.replyExternalConversation(conversationId, text);
+      const result = await client.replyExternalConversation(conversationId, text, files);
       if (isJsonMode(options)) {
         writeJson(runtime, result);
         return 0;
@@ -164,6 +194,24 @@ export const runConnectorsCommand = async (
         runtime,
         `Replied to conversation ${conversationId}${where}${result.externalIds && result.externalIds.length > 1 ? ` (${result.externalIds.length} messages)` : ''}.`
       );
+      return 0;
+    }
+
+    case 'file': {
+      const conversationId = rest[0]?.trim();
+      const key = rest[1]?.trim();
+      if (!conversationId || !key) {
+        throw new SilentError('Usage: ton connectors file <conversationId> <key> [-o <path>] [--message <messageId>]');
+      }
+      const file = await client.getConversationFile(conversationId, key, options.message?.trim() || undefined);
+      let target = options.output?.trim() ? resolvePath(options.output.trim(), runtime) : join(runtime.cwd, basename(file.name) || key);
+      if (existsSync(target) && statSync(target).isDirectory()) target = join(target, basename(file.name) || key);
+      writeFileSync(target, file.data);
+      if (isJsonMode(options)) {
+        writeJson(runtime, { path: target, name: file.name, mimeType: file.mimeType, size: file.data.byteLength });
+        return 0;
+      }
+      writeLine(runtime, `Saved ${file.name} (${file.mimeType}, ${file.data.byteLength} bytes) to ${target}`);
       return 0;
     }
 
@@ -181,12 +229,15 @@ export const registerConnectorsCommand = (
   cli
     .command(
       'connectors [...args]',
-      'List Lark/GitHub connectors and reply to external conversations'
+      'List Lark/GitHub connectors, reply to external conversations and fetch their files'
     )
     .alias('connector')
     .alias('conn')
-    .usage('ton connectors <list|reply> [...args]')
+    .usage('ton connectors <list|reply|file> [...args]')
     .option('--file <path>', 'Read the reply text from a file (reply)')
+    .option('--attach <path>', 'Send an image or file with the reply (Lark; repeatable)')
+    .option('-o, --output <path>', 'Where to save a downloaded file (file)')
+    .option('--message <messageId>', 'Lark message that carries the file (file; default: latest)')
     .option('--bot <id>', 'Only conversations of this bot (list)')
     .option('--connector <id>', 'Only conversations of this connector (list)')
     .option('--limit <n>', 'Max conversations to list (default 20)')
