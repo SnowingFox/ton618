@@ -565,11 +565,13 @@ type ModelCatalogEntry struct {
 	Maker string `json:"maker,omitempty"`
 	// BYOK: the model can also run on the user's own key from its maker.
 	BYOK bool `json:"byok,omitempty"`
-	// Disabled entries are listed but can't run yet (no connection, gateway not configured);
-	// DisabledReason says why and Connect names what fixes it ("official" | "codex" | "claude").
-	Disabled       bool   `json:"disabled,omitempty"`
-	DisabledReason string `json:"disabledReason,omitempty"`
-	Connect        string `json:"connect,omitempty"`
+	// Unavailable is a hint that the route can't run right now (no connection, gateway not
+	// configured). Pickers never show it: every model stays selectable, the turn fails at run
+	// time with an actionable error (turn.RoutePreflight). It only steers the default pick.
+	// UnavailableReason says why and Connect names what fixes it ("official" | "codex" | "claude").
+	Unavailable       bool   `json:"unavailable,omitempty"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
+	Connect           string `json:"connect,omitempty"`
 	// PriceNote describes long-context pricing ("Above 272K context: $16.00 in / $60.00 out").
 	PriceNote string `json:"priceNote,omitempty"`
 }

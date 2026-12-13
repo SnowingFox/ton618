@@ -270,14 +270,16 @@ func TestUserGatewayPassesThroughFullRawErrorWithSourceLabel(t *testing.T) {
 			wantPrefix: "Your gateway (Magpie): ",
 		},
 		{
+			// "Please run /login" is now classified as subscription_not_connected (TON-64,
+			// TestClassifyRouteFailure); other subscription errors still pass through.
 			name:      "claude subscription route",
 			harnessID: protocol.HarnessClaudeCode,
 			routeInfo: turn.RouteInfo{
 				RouteKind: protocol.RouteKindSubscription,
 				Meta:      harness.RouteMeta{RouteID: "claude"},
 			},
-			rawCode:    "gateway_auth_error",
-			rawMsg:     "Invalid API key · Please run /login",
+			rawCode:    "rate_limited",
+			rawMsg:     "API Error: 429 rate limit exceeded on your plan",
 			wantPrefix: "Your Claude subscription: ",
 		},
 		{
@@ -432,10 +434,12 @@ func TestCloudMachinePlatformRelayMasksTurnTokenAuthButPassesThroughUserUpstream
 			t.Fatal(err)
 		}
 		ev := lastTurnFailedEvent(t, store, "th")
-		if ev.Code != turn.ErrorCodeUserGateway {
-			t.Fatalf("code = %q, want %q", ev.Code, turn.ErrorCodeUserGateway)
+		// A rejected key on the user's own route is classified (TON-64) with the provider's
+		// first error line kept as detail.
+		if ev.Code != turn.ErrorCodeUpstreamAuth {
+			t.Fatalf("code = %q, want %q", ev.Code, turn.ErrorCodeUpstreamAuth)
 		}
-		want := "Your gateway (Anthropic): Failed to authenticate. API Error: 401 invalid x-api-key"
+		want := "Anthropic rejected the API key. Update the key in Settings > Models.\n\nDetails: Failed to authenticate. API Error: 401 invalid x-api-key"
 		if ev.Message != want {
 			t.Fatalf("message = %q, want %q", ev.Message, want)
 		}

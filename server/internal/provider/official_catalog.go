@@ -180,8 +180,8 @@ func OfficialCatalogEntries(reason string) []protocol.ModelCatalogEntry {
 	for _, m := range officialCatalog {
 		e := m.Entry()
 		if reason != "" {
-			e.Disabled = true
-			e.DisabledReason = reason
+			e.Unavailable = true
+			e.UnavailableReason = reason
 			e.Connect = "official"
 		}
 		out = append(out, e)

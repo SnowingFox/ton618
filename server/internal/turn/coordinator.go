@@ -265,6 +265,7 @@ type Coordinator struct {
 	subscriptionCreds  SubscriptionCredentials
 	turnTracer         TurnTracer
 	userRouteFn        UserRouteResolver
+	routeAvailability  RouteAvailability
 	skillsStore        SkillsStore
 
 	mu     sync.RWMutex
@@ -1128,6 +1129,21 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		routeInfo = userRouteFn(ctx, thread.WorkspaceID, ownerUserID, thread.RouteID, thread.ModelKey)
 	} else {
 		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	}
+	// Pickers never gate on connection state: a route that can't run fails here, before the
+	// harness starts, with a classified error the thread renders with a fix action.
+	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
+		WorkspaceID:   thread.WorkspaceID,
+		UserID:        ownerUserID,
+		Harness:       thread.Harness,
+		ModelKey:      thread.ModelKey,
+		RouteID:       thread.RouteID,
+		Route:         routeInfo,
+		TargetIsLocal: tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
+	}); rerr != nil {
+		res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
+		c.failLaunch(l, rerr.Code, rerr)
+		return
 	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
 		c.cfgMu.RLock()
