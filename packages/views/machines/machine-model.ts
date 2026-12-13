@@ -417,39 +417,39 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
   machine_capacity: {
     title: "Cloud machine couldn't start",
     body: "Your plan's memory for awake machines is in use. Let other threads finish, or put idle machines to sleep, then send a message to run the turn again.",
-    link: { label: "Open machines", to: "/machines" },
+    link: { label: "Open devices", to: "/devices" },
   },
   machine_unavailable: {
     title: "Machine unavailable",
-    body: "The machine couldn't be started or reached. Check it on the Machines page, then send a message to try again.",
-    link: { label: "Open machines", to: "/machines" },
+    body: "The machine couldn't be started or reached. Check it on the Devices page, then send a message to try again.",
+    link: { label: "Open devices", to: "/devices" },
   },
   machine_disconnected: {
     title: "Machine disconnected",
-    body: "The connection to the machine dropped before the turn finished. Check it on the Machines page, then send a message to try again.",
-    link: { label: "Open machines", to: "/machines" },
+    body: "The connection to the machine dropped before the turn finished. Check it on the Devices page, then send a message to try again.",
+    link: { label: "Open devices", to: "/devices" },
   },
   machine_asleep: {
     title: "Machine is asleep",
     body: "This cloud machine is asleep. Wake it on the Machines page or send a message to wake it automatically.",
-    link: { label: "Open machines", to: "/machines" },
+    link: { label: "Open devices", to: "/devices" },
   },
   machine_busy: {
     title: "Machine is busy",
     body: "This cloud machine is busy with another operation. Wait a moment or check it on the Machines page, then try again.",
-    link: { label: "Open machines", to: "/machines" },
+    link: { label: "Open devices", to: "/devices" },
   },
   machine_deleted: {
     title: "Machine no longer exists",
     body: "This cloud machine was deleted. Switch to another machine or create a new one on the Machines page.",
-    link: { label: "Open machines", to: "/machines" },
+    link: { label: "Open devices", to: "/devices" },
   },
 };
 
 const GENERIC_MACHINE_FAILURE: MachineFailureCopy = {
   title: "Machine error",
-  body: "The machine ran into a problem running this turn. Check it on the Machines page, then send a message to try again.",
-  link: { label: "Open machines", to: "/machines" },
+  body: "The machine ran into a problem running this turn. Check it on the Devices page, then send a message to try again.",
+  link: { label: "Open devices", to: "/devices" },
 };
 
 /**

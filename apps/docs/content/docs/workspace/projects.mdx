@@ -1,0 +1,59 @@
+---
+title: Projects
+description: A repository on a target with defaults for new threads, system instructions, an issue prefix and a machine environment.
+icon: Folder
+---
+
+A **project** is a repository ton618 knows about: where it lives (a target and a directory, or a GitHub repository to clone), and the defaults every thread started in it inherits. Projects group threads in the sidebar, own [issues](/docs/agent/issues) under their prefix, and carry the [environment](/docs/workspace/environments) cloud machines boot with.
+
+Projects keep the order you give them; they never reorder because a thread became active.
+
+## Adding a project
+
+**Projects → New project** (or **+** next to a project group in the sidebar) asks for:
+
+<Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
+
+| Field | Meaning |
+| --- | --- |
+| Devbox | The target that has the code: this computer, an SSH devbox, a paired device. |
+| Source | **Folder**: an existing directory on that target. **GitHub**: pick a repository and branch, cloned for you. |
+| Name | Shown in the sidebar. Also the source of the issue prefix. |
+| Default harness | Claude Code, Codex or OpenCode for new threads. |
+
+```bash
+ton projects create --name my-app --cwd ~/code/my-app
+ton projects create --name api --repo-url https://github.com/acme/api.git --cwd ~/code/api --clone
+```
+
+## Project page
+
+The project page has tabs for the **README**, the project's **Threads**, recent **Commits**, a **Files** browser and the **Environment**, plus uncommitted changes on the default branch. The gear opens settings.
+
+## Settings
+
+**General**: name, default branch, description, default harness and model, and a monogram accent color.
+
+**Context & environment**:
+
+### Instructions
+
+*System instructions* are added to the system prompt of every thread in the project, on top of the repository's own `CLAUDE.md` / `AGENTS.md`, which the harness reads by itself. Use them for things that are true of the project but not worth committing.
+
+### Setup script
+
+An optional shell command run when a new worktree is initialized, for example `bun install`. For cloud machines, use the richer [environment](/docs/workspace/environments) instead.
+
+## Defaults and bots
+
+Threads created in a project start with its harness, model and route unless you choose otherwise. A [bot](/docs/agent/bots) working in the project uses them for crew when its own crew settings leave them open.
+
+## CLI
+
+```bash
+ton projects list
+ton projects update my-app --harness codex --model gpt-6.2-sol
+ton projects delete my-app --yes
+```
+
+Full reference: [`ton projects`](/docs/cli/projects).

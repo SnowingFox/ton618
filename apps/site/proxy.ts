@@ -1,0 +1,77 @@
+import { readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import path from "node:path"
+import { NextResponse, type NextRequest } from "next/server"
+
+/**
+ * Dev-only bridge to a local ton618-server, mirroring the Vite proxy in apps/web/vite.config.ts.
+ *
+ * A local-mode server trusts the browser only with the local owner secret (the ton618_ls
+ * cookie, or `Authorization: Bearer ton_ls_…`). The Vite dev proxy adds that header to /api
+ * and /ws so `make dev-web` works without the login link; this does the same for `next dev`,
+ * so the site, the app and the CLI share one local session. It also rewrites a same-host
+ * Origin to the server's origin, which the server's WebSocket/CSRF origin check accepts.
+ *
+ * Never runs in production: there the tunnel routes /api, /ws and /gateway straight to the
+ * Go server, and the browser authenticates with its own session cookie.
+ */
+const DEV = process.env.NODE_ENV === "development"
+const DEV_MOCK = /^(1|true|yes)$/i.test(process.env.TON618_DEV_MOCK?.trim() ?? "")
+const SERVER_URL = (process.env.TON618_SERVER_URL || "http://127.0.0.1:8618").replace(/\/+$/, "")
+
+function isLocalTarget(target: string): boolean {
+  try {
+    const host = new URL(target).hostname.replace(/^\[|\]$/g, "").toLowerCase()
+    return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host)
+  } catch {
+    return false
+  }
+}
+
+/** Read per request: the server creates the file on first boot, possibly after Next started. */
+function localSecret(): string | undefined {
+  const configured = process.env.TON618_LOCAL_SECRET_FILE?.trim()
+  const file = configured
+    ? configured.replace(/^~(?=$|\/)/, homedir())
+    : path.join(homedir(), ".ton618", "local-secret")
+  try {
+    const secret = readFileSync(file, "utf8").trim()
+    return secret.startsWith("ton_ls_") ? secret : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function proxy(request: NextRequest) {
+  if (!DEV) return NextResponse.next()
+
+  const headers = new Headers(request.headers)
+  let changed = false
+
+  const origin = headers.get("origin")
+  const host = headers.get("host")
+  if (origin && host) {
+    try {
+      if (new URL(origin).host.toLowerCase() === host.toLowerCase()) {
+        headers.set("origin", new URL(SERVER_URL).origin)
+        changed = true
+      }
+    } catch {
+      // Malformed Origin: leave it for the server to reject.
+    }
+  }
+
+  if (!DEV_MOCK && isLocalTarget(SERVER_URL) && !headers.get("authorization")) {
+    const secret = localSecret()
+    if (secret) {
+      headers.set("authorization", `Bearer ${secret}`)
+      changed = true
+    }
+  }
+
+  return changed ? NextResponse.next({ request: { headers } }) : NextResponse.next()
+}
+
+export const config = {
+  matcher: ["/api/:path*", "/ws/:path*"],
+}

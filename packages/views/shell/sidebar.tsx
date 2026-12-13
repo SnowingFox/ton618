@@ -132,10 +132,10 @@ interface SidebarNavItem {
 // Captains have their own section under the nav.
 const NAV_ITEMS: readonly SidebarNavItem[] = [
   {
-    to: "/machines",
-    label: "Machines",
+    to: "/devices",
+    label: "Devices",
     icon: Server,
-    match: (p) => p.startsWith("/machines") || p.startsWith("/devboxes"),
+    match: (p) => p.startsWith("/devices") || p.startsWith("/machines") || p.startsWith("/devboxes"),
   },
   {
     to: "/fleet",
@@ -969,9 +969,9 @@ function SidebarAccountFooter({
             <BarChart3 className="size-3.5" />
             Usage &amp; Quotas
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => go("/machines")}>
+          <DropdownMenuItem onClick={() => go("/devices")}>
             <Server className="size-3.5" />
-            Machines
+            Devices
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => go("/settings/integrations/github")}>
             <GitHubLogo className="size-3.5" />

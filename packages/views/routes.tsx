@@ -23,6 +23,12 @@ function ThreadRoute(): React.JSX.Element {
   return <ThreadPage />;
 }
 
+/** Old `/machines/:id` links land on the same device under `/devices`. */
+function MachineRedirect(): React.JSX.Element {
+  const { machineId } = useParams<{ machineId: string }>();
+  return <Navigate to={machineId ? `/devices/${machineId}` : "/devices"} replace />;
+}
+
 /** Old `/captains/:id` links keep working. */
 function CaptainRedirect(): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
@@ -44,9 +50,11 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/issues" element={<IssuesPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
-      <Route path="/machines" element={<MachinesPage />} />
-      <Route path="/machines/:machineId" element={<MachinesPage />} />
-      <Route path="/devboxes" element={<Navigate to="/machines" replace />} />
+      <Route path="/devices" element={<MachinesPage />} />
+      <Route path="/devices/:machineId" element={<MachinesPage />} />
+      <Route path="/machines" element={<Navigate to="/devices" replace />} />
+      <Route path="/machines/:machineId" element={<MachineRedirect />} />
+      <Route path="/devboxes" element={<Navigate to="/devices" replace />} />
       <Route path="/settings/*" element={<SettingsLayout />} />
       <Route path="/admin/*" element={<AdminLayout />} />
       <Route path="*" element={<Navigate to="/new" replace />} />

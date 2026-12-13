@@ -1,0 +1,128 @@
+# One domain: landing, app and server on ton618.ai-skills.sh
+
+`apps/site` is the single front end on `ton618.ai-skills.sh`. It serves the marketing pages
+and mounts the product as a component, so the site and the app share one origin, one
+session cookie and one sign-in. The docs stay on their own domain.
+
+It works like multica (`apps/web` with `app/(landing)` and the product in one Next app),
+with one difference: the product is the existing React app (`packages/views`) mounted
+client-side. It isn't rewritten as Next pages.
+
+## Route table
+
+| Path | Owner | How |
+|---|---|---|
+| `/` | site | `app/(landing)/page.tsx`, static, SEO metadata |
+| `/features` | site | `app/(landing)/features/page.tsx`, static |
+| `/icon.svg`, `/_next/*` | site | Next assets |
+| `/docs`, `/docs/*` | docs | 308 to `DOCS_URL` (default `https://docs-ton618.ai-skills.sh`), path kept |
+| `/api/*` | server | ton618-server REST API (auth, sign-in callbacks, webhooks included) |
+| `/ws/*` | server | WebSockets: `/ws/events`, `/ws/threads/{id}`, `/ws/nodes`, `/ws/browser-host` |
+| `/gateway`, `/gateway/*` | server | model gateway and relay |
+| `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
+| anything else | app | `app/(app)/[...slug]`: client-only `Ton618WebApp` (react-router) |
+
+The app's own paths are unchanged:
+
+- `/new`, `/threads`, `/threads/:id`, `/bots/:id`, `/captains[/:id]`
+- `/fleet`, `/issues`, `/projects[/:id]`, `/machines[/:id]`, `/devboxes`
+- `/settings/*`, `/admin/*`
+- `/signin`, `/cli-auth`, `/invitations`, `/onboarding`
+
+The landing pages and the app are two route groups with their own root layouts:
+
+- `app/(landing)`: site CSS and theme.
+- `app/(app)`: the app's CSS and its pre-paint appearance script.
+
+Moving between the two groups is a full page load. Navigation inside the app stays client-side.
+
+## Tunnel ingress (production)
+
+Send these prefixes on `ton618.ai-skills.sh` straight to ton618-server, and everything else
+to the site (`next start`):
+
+```
+/api        (and /api/*)
+/ws/        (WebSocket upgrades: /ws/events, /ws/threads/*, /ws/nodes, /ws/browser-host)
+/gateway    (and /gateway/*)
+```
+
+Example `cloudflared` config:
+
+```yaml
+ingress:
+  - hostname: ton618.ai-skills.sh
+    path: ^/(api|ws|gateway)(/|$)
+    service: http://127.0.0.1:8618
+  - hostname: ton618.ai-skills.sh
+    service: http://127.0.0.1:5190
+  - hostname: docs-ton618.ai-skills.sh
+    service: http://127.0.0.1:5191
+  - service: http_status:404
+```
+
+On the server, set `TON618_PUBLIC_URL=https://ton618.ai-skills.sh`. That makes it:
+
+- build OAuth callback URLs on this host,
+- accept this origin for CORS, CSRF and WebSocket checks.
+
+`make dev-auth` already allows this origin.
+
+The local-mode login link (`/?ls=`) only matters for a local-mode server. A public jwt-mode
+server never uses it, so it doesn't need its own ingress rule.
+
+## Auth
+
+There is one cookie per origin. The server sets `ton618_session` (or, in local mode,
+`ton618_ls`) on `ton618.ai-skills.sh`, and every request from the landing pages and the app
+carries it.
+
+- **App:** `AuthGate` in `packages/views/settings/auth-gate.tsx` asks `GET /api/auth/me` on
+  load. A 401 sends you to `/signin?return=…`, the app's own sign-in page on the same origin.
+- **Landing header:** asks the same endpoint (`components/site/session.tsx`).
+  - 200 (signed in): the primary button is **Open app** and links to `/new`.
+  - 401 (signed out): **Sign in**, linking to `/signin?return=/new`, plus **Get started**,
+    linking to the docs install guide.
+  - While the check runs, both slots keep their size.
+- **Docs:** public, no auth. They link back to the app at `https://ton618.ai-skills.sh/new`.
+
+## API and WebSocket URLs
+
+The browser platform adapter (`packages/core/platform/web/platform.ts`) uses the page origin
+for `/api` and `ws(s)://<host>/ws` unless a base URL is passed. The site never passes one,
+so all calls are same-origin.
+
+- To target another server anyway, set `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_WS_BASE_URL`
+  (the Vite host still reads `VITE_API_BASE_URL` / `VITE_WS_BASE_URL`).
+
+## Env
+
+| Variable | Default | Used for |
+|---|---|---|
+| `DOCS_URL` | `http://localhost:5191` in `next dev`, else `https://docs-ton618.ai-skills.sh` | `/docs` redirect, every docs link |
+| `TON618_SERVER_URL` | `http://127.0.0.1:8618` in `next dev`, unset in production | Next proxies `/api`, `/ws`, `/gateway` to it when set |
+| `TON618_DEV_MOCK` | off | dev: don't inject the local-owner secret (sign in like production) |
+| `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | dev: the secret the proxy adds for a local-mode server |
+
+## Dev
+
+`next dev` sits in front of the Go server the way the Vite host does:
+
+- **Rewrites:** `/api`, `/ws` and `/gateway` are proxied to `TON618_SERVER_URL`. Next proxies
+  WebSocket upgrades on external rewrites.
+- **Local secret:** `proxy.ts` adds the local-owner secret for a local-mode server, so
+  `make dev-web` and the site share one local session. In production this proxy does nothing.
+
+```sh
+make server                                   # :8618 (or make dev-mock for sign-in)
+cd apps/docs && bun run dev                   # :5191
+cd apps/site && bun run dev                   # :5190, landing + app + API on one origin
+# against the mock sign-in server instead:
+TON618_SERVER_URL=http://127.0.0.1:8628 TON618_DEV_MOCK=1 bun run dev
+```
+
+With a jwt-mode server, add the site's origin to `TON618_ALLOWED_ORIGINS`. For example,
+`make dev-mock` allows `:5179` by default, so add `http://localhost:5190` to it.
+
+`apps/web` (Vite, used by the desktop dev loop) is unchanged in behaviour. It and the site
+mount the same `Ton618WebApp` from `@ton618/views`.
