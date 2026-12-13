@@ -46,6 +46,8 @@ Which harnesses can use a BYOK route depends on its protocol: Anthropic keys wor
 
 Reasoning effort is set per thread (and per bot) in the composer's model picker, with a workspace default in **Settings → General**. The levels are:
 
+<Screenshot src="model-picker.webp" alt="The model picker: models grouped by route, the effort selector and the model details card" />
+
 `low` · `medium` · `high` · `xhigh` · `max`
 
 The picker labels them Low, Medium, High, Extra High and Max. Each catalog entry lists the levels its model supports, and the picker clamps the current level to them: Claude Opus, Sonnet and Fable support all five, Claude Haiku stops at `high`, some Codex models stop at `xhigh`, and BYOK models offer `low` to `high`. ton618 passes the level to the harness natively: `--effort` for Claude Code, `effort` / `model_reasoning_effort` for Codex, and the `effort` session option for OpenCode.
