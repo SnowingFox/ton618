@@ -7,7 +7,12 @@ import type {
 } from "../protocol/blocks";
 import type {
   Connector,
+  ConnectorIdentity,
+  ConnectorReplyFile,
   ConnectorReplyResult,
+  ConversationFile,
+  LarkBindInfo,
+  LarkBindResult,
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
@@ -840,6 +845,30 @@ export class Ton618ApiClient {
     }
     const qs = params.toString();
     return qs ? `${url}?${qs}` : url;
+  }
+
+  /** GET a binary endpoint with the usual auth headers; throws Ton618ApiError on failure. */
+  private async requestRaw(path: string): Promise<Response> {
+    const headers: Record<string, string> = { ...this.defaultHeaders };
+    const token = this.getAuthToken?.();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const activeWorkspaceId = getActiveWorkspaceId();
+    if (activeWorkspaceId) headers["X-Workspace-ID"] = activeWorkspaceId;
+    const response = await this.fetchImpl(this.buildUrl(path), { method: "GET", headers });
+    if (!response.ok) {
+      let message = `GET ${path} failed with status ${response.status}`;
+      let code: string | undefined;
+      try {
+        const parsed = JSON.parse(await response.text()) as Record<string, unknown>;
+        if (typeof parsed.message === "string") message = parsed.message;
+        else if (typeof parsed.error === "string") message = parsed.error;
+        if (typeof parsed.code === "string") code = parsed.code;
+      } catch {
+        // not JSON
+      }
+      throw new Ton618ApiError(message, { status: response.status, code });
+    }
+    return response;
   }
 
   private async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -3062,14 +3091,67 @@ export class Ton618ApiClient {
     return asArray<ExternalConversation>(data);
   }
 
-  /** Send a reply into an external conversation (Lark chat, GitHub issue/PR) through its connector. */
+  /**
+   * Send a reply into an external conversation (Lark chat, GitHub issue/PR) through its
+   * connector. `files` (Lark only) go out as inline images or file messages.
+   */
   replyExternalConversation(
     conversationId: string,
     text: string,
+    files?: ConnectorReplyFile[],
   ): Promise<ConnectorReplyResult> {
     return this.request<ConnectorReplyResult>(
       `/api/connectors/conversations/${enc(conversationId)}/reply`,
-      { method: "POST", body: { text } },
+      { method: "POST", body: files && files.length > 0 ? { text, files } : { text } },
     );
+  }
+
+  /** Download an image or file a Lark user sent (`key` is its image_key / file_key). */
+  async getConversationFile(
+    conversationId: string,
+    key: string,
+    messageId?: string,
+  ): Promise<ConversationFile> {
+    const qs = messageId ? `?messageId=${enc(messageId)}` : "";
+    const res = await this.requestRaw(
+      `/api/connectors/conversations/${enc(conversationId)}/files/${enc(key)}${qs}`,
+    );
+    const rawName = res.headers.get("X-File-Name") ?? key;
+    let name = rawName;
+    try {
+      name = decodeURIComponent(rawName);
+    } catch {
+      // keep the raw header value
+    }
+    return {
+      name,
+      mimeType: res.headers.get("Content-Type") ?? "application/octet-stream",
+      data: new Uint8Array(await res.arrayBuffer()),
+    };
+  }
+
+  /** Lark users linked to ton618 accounts on a connector. */
+  async listConnectorIdentities(connectorId: string, signal?: AbortSignal): Promise<ConnectorIdentity[]> {
+    const data = await this.request<unknown>(`/api/connectors/${enc(connectorId)}/identities`, { signal });
+    return asArray<ConnectorIdentity>(data);
+  }
+
+  unlinkConnectorIdentity(connectorId: string, identityId: string): Promise<void> {
+    return this.request<void>(
+      `/api/connectors/${enc(connectorId)}/identities/${enc(identityId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** The account binding link a Lark user got from a bot. */
+  getLarkBind(token: string, signal?: AbortSignal): Promise<LarkBindInfo> {
+    return this.request<LarkBindInfo>(`/api/connectors/lark/bind/${enc(token)}`, { signal });
+  }
+
+  /** Link the Lark user behind `token` to the signed-in account. */
+  confirmLarkBind(token: string): Promise<LarkBindResult> {
+    return this.request<LarkBindResult>(`/api/connectors/lark/bind/${enc(token)}`, {
+      method: "POST",
+    });
   }
 }

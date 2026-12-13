@@ -54,14 +54,27 @@ const (
 )
 
 // larkRegistrationAddons pre-fills what the connector needs on the app creation page: read direct
-// messages and group @-mentions, reply as the bot, and the message event.
+// messages and group @-mentions, read a chat's recent messages (group context) and their images
+// and files, reply as the bot (text, cards, images, files), the "Typing" reaction, and the message
+// event. All are standard app scopes that need no admin review; im:message.group_msg (every group
+// message) is left out on purpose because it is a sensitive scope.
 var larkRegistrationAddons = map[string]any{
 	"scopes": map[string][]string{
-		"tenant": {"im:message.p2p_msg:readonly", "im:message.group_at_msg:readonly", "im:message:send_as_bot"},
+		"tenant": LarkQRScopes,
 	},
 	"events": map[string]any{
 		"items": map[string][]string{"tenant": {"im.message.receive_v1"}},
 	},
+}
+
+// LarkQRScopes are the tenant scopes requested for a bot created by QR.
+var LarkQRScopes = []string{
+	"im:message.p2p_msg:readonly",
+	"im:message.group_at_msg:readonly",
+	"im:message:readonly",
+	"im:message:send_as_bot",
+	"im:resource",
+	"im:message.reactions:write_only",
 }
 
 // LarkConsoleURL is the developer-console page of a Feishu or Lark app.

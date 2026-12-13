@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Connector } from "@ton618/core";
 import {
+  botLarkConnectors,
   larkBotChatUrl,
+  larkConnectionPhase,
+  larkConnectionView,
   larkConsoleUrl,
   larkIntegrationStatus,
   registrationErrorView,
@@ -52,5 +55,26 @@ describe("lark integration model", () => {
     expect(larkIntegrationStatus([lark({}), lark({ id: "d" })]).label).toBe("2 bots connected");
     expect(larkIntegrationStatus([lark({ status: "starting" })]).label).toBe("Connecting");
     expect(larkIntegrationStatus([lark({ kind: "github" })]).label).toBe("Not connected");
+  });
+});
+
+describe("larkConnectionPhase", () => {
+  const base = { enabled: true, status: "running", firstMessageAt: undefined as string | undefined };
+  test("waits for the first message once the long connection is up", () => {
+    expect(larkConnectionPhase(base)).toBe("waiting");
+    expect(larkConnectionView("waiting").label).toBe("Waiting for first message");
+  });
+  test("connected only after a message arrived", () => {
+    expect(larkConnectionPhase({ ...base, firstMessageAt: "2026-12-13T10:00:00Z" })).toBe("connected");
+  });
+  test("disabled, error and connecting win over the first message", () => {
+    expect(larkConnectionPhase({ ...base, enabled: false, firstMessageAt: "x" })).toBe("disabled");
+    expect(larkConnectionPhase({ ...base, status: "error", firstMessageAt: "x" })).toBe("error");
+    expect(larkConnectionPhase({ ...base, status: "starting" })).toBe("connecting");
+  });
+  test("botLarkConnectors keeps only this bot's Lark connectors", () => {
+    const mk = (id: string, kind: "lark" | "github", botId: string) =>
+      ({ id, kind, botId, name: id, enabled: true, status: "running", createdAt: "", updatedAt: "" }) as Connector;
+    expect(botLarkConnectors([mk("a", "lark", "b1"), mk("b", "github", "b1"), mk("c", "lark", "b2")], "b1").map((c) => c.id)).toEqual(["a"]);
   });
 });

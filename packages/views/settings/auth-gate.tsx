@@ -8,6 +8,7 @@ import {
 } from "../onboarding/invitations-page";
 import { OnboardingPage } from "../onboarding/onboarding-page";
 import { CliAuthPage } from "./cli-auth-page";
+import { LarkBindPage } from "./lark-bind-page";
 import { SignInPage } from "./signin-page";
 
 /** True when an error is the server's 401 (no session on a remote server). */
@@ -36,7 +37,7 @@ function AuthCheckSplash(): React.JSX.Element {
 
 /**
  * Renders bare full-screen auth/onboarding routes (/signin, /cli-auth, /invitations,
- * /onboarding) outside the app shell and routes remote users through sign-in,
+ * /onboarding, /lark/bind) outside the app shell and routes remote users through sign-in,
  * pending invitations, and onboarding. Local mode never interrupts normal app usage.
  */
 export function AuthGate({
@@ -52,7 +53,8 @@ export function AuthGate({
   const onCliAuth = pathname === "/cli-auth";
   const onInvitations = pathname === "/invitations";
   const onOnboarding = pathname === "/onboarding";
-  const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding;
+  const onLarkBind = pathname === "/lark/bind";
+  const onProtectedBareRoute = onCliAuth || onInvitations || onOnboarding || onLarkBind;
 
   const providers = useAuthProviders({
     enabled: !onSignIn,
@@ -109,6 +111,7 @@ export function AuthGate({
   if (onProtectedBareRoute) {
     if (me.isLoading) return <AuthCheckSplash />;
     if (onCliAuth) return <CliAuthPage />;
+    if (onLarkBind) return <LarkBindPage />;
     if (onInvitations) return <InvitationsPage />;
     return <OnboardingPage />;
   }

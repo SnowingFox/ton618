@@ -42,6 +42,33 @@ func (f *apiFakeLark) ResolveEmails(context.Context, []string) (map[string]strin
 	return map[string]string{}, nil
 }
 
+func (f *apiFakeLark) Send(_ context.Context, idType, id, msgType, content string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replies = append(f.replies, idType+":"+id+"|"+msgType+"|"+content)
+	return "om_send", nil
+}
+
+func (f *apiFakeLark) RecentMessages(context.Context, string, int) ([]connectors.LarkHistoryMessage, error) {
+	return nil, nil
+}
+
+func (f *apiFakeLark) Resource(context.Context, string, string, string) (connectors.LarkResource, error) {
+	return connectors.LarkResource{Data: []byte("hello"), FileName: "notes.txt", MimeType: "text/plain"}, nil
+}
+
+func (f *apiFakeLark) UploadImage(context.Context, []byte) (string, error) { return "img_up", nil }
+
+func (f *apiFakeLark) UploadFile(context.Context, string, []byte) (string, error) {
+	return "file_up", nil
+}
+
+func (f *apiFakeLark) AddReaction(context.Context, string, string) (string, error) {
+	return "re_1", nil
+}
+
+func (f *apiFakeLark) RemoveReaction(context.Context, string, string) error { return nil }
+
 type blockingStream struct{}
 
 func (blockingStream) Start(ctx context.Context) error { <-ctx.Done(); return nil }
