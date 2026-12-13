@@ -55,7 +55,7 @@ func RewindCodexThread(
 	defer func() { _ = conn.Close() }()
 
 	if _, err := conn.Call(callCtx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "ton618", "version": "0.1.0"},
+		"clientInfo":   map[string]any{"name": "ton618", "version": "0.2.0"},
 		"capabilities": map[string]any{},
 	}); err != nil {
 		return "", false
@@ -184,7 +184,7 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	defer func() { _ = conn.Close() }()
 
 	if _, err := conn.Call(callCtx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "ton618", "version": "0.1.0"},
+		"clientInfo":   map[string]any{"name": "ton618", "version": "0.2.0"},
 		"capabilities": map[string]any{},
 	}); err != nil {
 		return "", err
@@ -304,7 +304,7 @@ func RewindOpenCodeSession(
 
 	if _, err := conn.Call(callCtx, "initialize", map[string]any{
 		"protocolVersion":    1,
-		"clientInfo":         map[string]any{"name": "ton618", "version": "0.1.0"},
+		"clientInfo":         map[string]any{"name": "ton618", "version": "0.2.0"},
 		"clientCapabilities": map[string]any{},
 	}); err != nil {
 		return false

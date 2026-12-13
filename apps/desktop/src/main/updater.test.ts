@@ -8,6 +8,7 @@ import { IPC_CHANNELS } from "../shared/ipc-types";
 import {
   configurePlatformUpdateChannel,
   extractReleaseNotesText,
+  macBuildCanSelfUpdate,
   setupAutoUpdater,
   type AutoUpdaterCheckResult,
   type AutoUpdaterLike,
@@ -175,6 +176,27 @@ describe("extractReleaseNotesText", () => {
   });
 });
 
+describe("macBuildCanSelfUpdate", () => {
+  it("only trusts Developer ID signatures", () => {
+    assert.equal(
+      macBuildCanSelfUpdate(
+        "Executable=/x\nAuthority=Developer ID Application: Acme (ABCDE12345)\nAuthority=Apple Root CA\n",
+      ),
+      true,
+    );
+    assert.equal(
+      macBuildCanSelfUpdate("Executable=/x\nSignature=adhoc\nTeamIdentifier=not set\n"),
+      false,
+    );
+    assert.equal(
+      macBuildCanSelfUpdate("Authority=Apple Development: someone (XYZ)\n"),
+      false,
+    );
+    assert.equal(macBuildCanSelfUpdate(""), false);
+    assert.equal(macBuildCanSelfUpdate(null), false);
+  });
+});
+
 describe("setupAutoUpdater", () => {
   let userDataDir = "";
   let disposeHandle: (() => void) | null = null;
@@ -313,6 +335,48 @@ describe("setupAutoUpdater", () => {
       assert.equal(status.version, "0.2.5");
       assert.equal(status.manualOnly, true);
     }
+  });
+
+  it("keeps packaged builds that cannot self-update on the release-page path", async () => {
+    const { runtime, invokeIpc } = createFakeRuntime(userDataDir);
+    const { win } = makeFakeWindow();
+    let fetches = 0;
+    const handle = setupAutoUpdater({
+      getWindows: () => [win],
+      platform: "darwin",
+      arch: "arm64",
+      isPackaged: true,
+      manualUpdatesOnly: true,
+      userDataPath: userDataDir,
+      currentVersion: "0.2.0",
+      runtime,
+      startupDelayMs: 60_000,
+      periodicIntervalMs: 60_000,
+      fetchDevLatestRelease: async () => {
+        fetches += 1;
+        return {
+          ok: true,
+          latestVersion: "0.3.0",
+          available: true,
+          releaseUrl: "https://github.com/SnowingFox/ton618/releases/tag/v0.3.0",
+        };
+      },
+    });
+    disposeHandle = handle.dispose;
+
+    const result = await invokeIpc<{ ok: boolean; manualOnly?: boolean }>(
+      IPC_CHANNELS.UPDATER_CHECK,
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.manualOnly, true);
+    assert.equal(fetches, 1);
+    const status = handle.getStatus();
+    assert.equal(status.state, "available");
+    if (status.state === "available") assert.equal(status.manualOnly, true);
+
+    // Install is a no-op without a native updater (nothing to quit for).
+    await invokeIpc(IPC_CHANNELS.UPDATER_INSTALL);
+    assert.equal(handle.isQuittingForUpdate(), false);
   });
 
   it("ignores destroyed BrowserWindow instances when broadcasting", () => {

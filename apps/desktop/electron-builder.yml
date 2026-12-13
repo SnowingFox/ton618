@@ -28,6 +28,8 @@ dmg:
   artifactName: ton618-desktop-${version}-mac-${arch}.${ext}
 linux:
   executableName: ton618-desktop
+  maintainer: "TON 618 <noreply@ton618.dev>"
+  synopsis: Workspace for fleets of coding agents
   icon: resources/icon.png
   category: Development
   desktop:
