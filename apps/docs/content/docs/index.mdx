@@ -1,0 +1,74 @@
+---
+title: Welcome
+description: Run and supervise a fleet of coding agents from one workspace, on your laptop, your devboxes or managed cloud machines.
+---
+
+<Screenshot src="fleet.webp" alt="The Fleet board: threads grouped by Needs you, Working, Waiting and Idle, with bots and their crew" />
+
+TON 618 is a control plane for coding agents. You keep the agent CLIs you already trust, **Claude Code**, **Codex** and **OpenCode**, and ton618 runs them for you wherever the code lives: a folder on your laptop, a git worktree, an SSH devbox, a paired workstation or a managed cloud machine. Every turn streams into one workspace, where long-lived **bots** coordinate crew threads, track issues and stacked pull requests, answer Lark chats and GitHub mentions, and only bring you what needs a human.
+
+## Start a thread from anywhere
+
+<Cards>
+  <Card title="Web and desktop" href="/docs/get-started/install">
+    The same workspace in the browser or the desktop app on macOS, Windows and Linux.
+  </Card>
+  <Card title="The ton CLI" href="/docs/cli">
+    Everything in the UI is also a command, with `--json` and `--ai` modes for scripts and agents.
+  </Card>
+  <Card title="Lark and GitHub" href="/docs/integrations/lark">
+    Message a bot in Lark or mention it on an issue or pull request; it answers in place.
+  </Card>
+  <Card title="Your phone" href="/docs/get-started/install#web-app">
+    The layout adapts down to phone width, so you can unblock the fleet from anywhere.
+  </Card>
+</Cards>
+
+## What ton618 handles
+
+<Cards>
+  <Card title="Bots and crew" href="/docs/bots">
+    A bot is a persistent coordinator with its own soul, memory and crew rules. It hands code to crew threads and tells you only what needs you.
+  </Card>
+  <Card title="Threads on any harness" href="/docs/agent/threads">
+    Live streaming, steering mid-turn, plan mode, subagents, skills and per-thread worktrees on all three harnesses.
+  </Card>
+  <Card title="Issues and stacked PRs" href="/docs/work/issues">
+    A native issue tracker your agents file into, and stacked pull requests they open and restack themselves.
+  </Card>
+  <Card title="Cloud machines" href="/docs/workspace/machines">
+    Linux machines that sleep when idle, wake on the next message, and checkpoint your work.
+  </Card>
+  <Card title="Models and routes" href="/docs/get-started/models">
+    Your Claude and Codex subscriptions, Magpie gateways and your own API keys in one catalog.
+  </Card>
+  <Card title="Embedded browser" href="/docs/workspace/browser">
+    Agents on any machine can open, read, click through and screenshot pages in the desktop app.
+  </Card>
+</Cards>
+
+## How it fits together
+
+- **One server, one database.** `ton618-server` (Go) holds every thread, turn, issue and machine in PostgreSQL and serves the web app, the API and the WebSocket streams.
+- **Agents run where the code is.** The server drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols, on the computer the server runs on or on any node connected to it.
+- **Nodes connect outward.** A small edge daemon, `ton618-daemon`, connects other computers, Docker pool hosts and cloud machines to the server over one WebSocket.
+- **Credentials stay on the control plane.** Cloud machines never hold provider keys or GitHub tokens; model calls and `git` ask the server for short-lived, scoped credentials.
+
+Read [Architecture](/docs/resources/architecture) for the full picture.
+
+## Keep going
+
+<Cards>
+  <Card title="Quickstart" href="/docs/get-started/quickstart">
+    Run ton618 with Docker or from source and start your first thread.
+  </Card>
+  <Card title="Bots" href="/docs/bots">
+    Create a bot, give it a soul, and let it run a crew.
+  </Card>
+  <Card title="Environments" href="/docs/workspace/environments">
+    Setup scripts and prebuilds so agents on cloud machines can run your code.
+  </Card>
+  <Card title="FAQ" href="/docs/resources/faq">
+    Subscriptions, your own keys, where code runs and what leaves your machine.
+  </Card>
+</Cards>

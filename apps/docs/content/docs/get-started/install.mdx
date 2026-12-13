@@ -1,0 +1,83 @@
+---
+title: Install
+description: The desktop app, the web app, the ton CLI, and the edge daemon.
+---
+
+ton618 has one server and several clients. They all talk to the same API, so you can mix them freely: start a thread on the desktop, steer it from your phone, and let a bot watch it from the CLI.
+
+| Piece | What it is | Where it runs |
+| --- | --- | --- |
+| `ton618-server` | The control plane: API, WebSockets, turns, bots, machines, gateway. Serves the web app. | One computer or container you choose |
+| Web app | The workspace in a browser | Any browser |
+| Desktop app | The same workspace in Electron, plus the embedded browser and auto-update | macOS, Windows, Linux |
+| `ton` | The CLI for humans and agents | Your terminal and every agent thread |
+| `ton618-daemon` | The edge node that connects another computer or cloud machine to the server | Paired devices, pool hosts, cloud machines |
+
+## Desktop app
+
+Download the latest build for your platform from [GitHub Releases](https://github.com/SnowingFox/ton618/releases):
+
+| Platform | Artifacts |
+| --- | --- |
+| macOS 13+ (Apple silicon and Intel) | `.dmg`, `.zip` |
+| Windows | NSIS installer (`.exe`) |
+| Linux | `.AppImage`, `.deb` |
+
+The desktop app can run in two modes:
+
+- **Local**: it connects to `ton618-server` on this computer (`http://127.0.0.1:8618`), starting the bundled server binary if none is running, and authenticates with the local secret.
+- **Remote**: it signs in to a hosted ton618 (default `https://ton618.ai-skills.sh`) through the browser, then runs a daemon so this computer's folders, agent CLIs and Magpie relay are available to the remote workspace.
+
+Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, the `ton618://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
+
+**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background. Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
+
+## Web app
+
+`ton618-server` serves the built web app on the same port as the API. In development, `make dev-web` runs it with Vite on `http://localhost:5178` and proxies the API to `:8618`.
+
+The layout adapts down to phone width: the Fleet board, threads and gates all work on a phone, so you can approve a plan or answer a question away from your desk.
+
+<Screenshot src="phone-fleet.webp" alt="The Fleet board at phone width" narrow />
+
+## The ton CLI
+
+`ton` is a Node 20+ / Bun program in `apps/cli`. From a checkout:
+
+```bash
+make link-cli      # builds apps/cli/dist/cli.js and links ~/.local/bin/ton
+ton --version
+ton status         # server health, gateway, nodes, machines, fleet, jobs
+```
+
+Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the cloud machine image too) along with `TON618_API_URL`, `TON618_THREAD_ID` and friends, so agents can inspect and coordinate the workspace themselves.
+
+### Signing the CLI in
+
+- **Same computer as a local-mode server**: nothing to do. `ton` reads `~/.ton618/local-secret`.
+- **A remote or multi-user server**: `ton login --server https://your-host` opens the browser, then saves `{ apiUrl, token, workspaceId, user }` to `~/.ton618/config.json` (mode `0600`). `ton logout` revokes it.
+- **Scripts and CI**: create an API key with `ton api-keys create` and export it as `TON618_TOKEN`. See [API keys & tokens](/docs/account/api-keys).
+
+## The edge daemon
+
+`ton618-daemon` connects a computer to the server over `/ws/nodes`. Use it to add another laptop, a workstation or a Docker host that runs cloud machines:
+
+```bash
+cd server && go run ./cmd/ton618-daemon pair --server http://<host>:8618
+# later runs
+go run ./cmd/ton618-daemon run
+```
+
+Read [Devices & pairing](/docs/workspace/devices) for approval, `--pool` hosts and personal vs shared devices.
+
+## Agent CLIs
+
+ton618 drives these binaries on whichever target a thread runs on. Install and sign in to at least one:
+
+| Harness | Binary | How ton618 drives it |
+| --- | --- | --- |
+| Claude Code (default) | `claude` | `stream-json` input and output, stdio permission prompts, `--resume` |
+| Codex | `codex` | `codex app-server` JSON-RPC, with `codex exec --json` as fallback |
+| OpenCode | `opencode` | `opencode acp`, with `opencode run --format json` as fallback |
+
+**Settings → Harnesses** shows which CLIs each target has and can install missing ones as a background job (`ton jobs` lists them). `ton targets probe <id>` re-checks a target.

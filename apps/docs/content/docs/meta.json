@@ -1,0 +1,25 @@
+{
+  "title": "Docs",
+  "root": true,
+  "pages": [
+    "---Get started---",
+    "index",
+    "...get-started",
+    "---Agent---",
+    "...agent",
+    "---Bots & crew---",
+    "...bots",
+    "---Work---",
+    "...work",
+    "---Workspace---",
+    "...workspace",
+    "---Integrations---",
+    "...integrations",
+    "---Reference---",
+    "cli",
+    "---Account---",
+    "...account",
+    "---Resources---",
+    "...resources"
+  ]
+}
