@@ -199,7 +199,7 @@ func AuthStatus(ctx context.Context, tgt target.ExecutionTarget) ([]Account, err
 }
 
 // Token returns the OAuth token gh holds for login on host (`gh auth token`). Older gh
-// versions without --user fall back to the active account's token.
+// versions without --user fall back only if the token belongs to the requested login.
 func Token(ctx context.Context, tgt target.ExecutionTarget, host, login string) (string, error) {
 	if host == "" {
 		host = DefaultHost
@@ -212,7 +212,9 @@ func Token(ctx context.Context, tgt target.ExecutionTarget, host, login string) 
 	if err != nil {
 		return "", fmt.Errorf("gh CLI unavailable: %w", err)
 	}
+	fallback := false
 	if res != nil && res.ExitCode != 0 && login != "" && strings.Contains(strings.ToLower(res.Stderr), "unknown flag") {
+		fallback = true
 		res, err = tgt.ExecOnce(ctx, target.ExecRequest{
 			Command: "gh",
 			Args:    []string{"auth", "token", "--hostname", host},
@@ -228,6 +230,21 @@ func Token(ctx context.Context, tgt target.ExecutionTarget, host, login string) 
 	token := strings.TrimSpace(res.Stdout)
 	if token == "" || strings.ContainsAny(token, " \n\t") {
 		return "", errors.New("gh auth token printed no token")
+	}
+	if fallback {
+		// Verify this exact token, not whichever account is currently active in gh.
+		identity, err := tgt.ExecOnce(ctx, target.ExecRequest{
+			Command: "gh",
+			Args:    []string{"api", "user", "--hostname", host, "--jq", ".login"},
+			Env:     map[string]string{"GH_TOKEN": token, "GH_ENTERPRISE_TOKEN": token},
+			Timeout: 6 * time.Second,
+		})
+		if err != nil || identity == nil || identity.ExitCode != 0 {
+			return "", errors.New("cannot verify gh auth token fallback account")
+		}
+		if actual := strings.TrimSpace(identity.Stdout); !strings.EqualFold(actual, login) {
+			return "", fmt.Errorf("gh auth token fallback account %q does not match requested login %q", actual, login)
+		}
 	}
 	return token, nil
 }

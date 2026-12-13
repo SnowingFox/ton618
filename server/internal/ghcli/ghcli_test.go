@@ -1,8 +1,12 @@
 package ghcli
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 func TestParseAuthStatus(t *testing.T) {
@@ -46,5 +50,74 @@ ghe.corp.example
 	}
 	if FirstLine("\n\n  hello \nworld") != "hello" {
 		t.Fatal("FirstLine")
+	}
+}
+
+type tokenTarget struct {
+	target.ExecutionTarget
+	exec func(target.ExecRequest) (*target.ExecResult, error)
+}
+
+func (t tokenTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	return t.exec(req)
+}
+
+func TestTokenFallbackIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		host     string
+		identity string
+		probeErr bool
+		wantErr  bool
+	}{
+		{name: "same account", identity: "restricted-bot"},
+		{name: "case insensitive", identity: "Restricted-Bot"},
+		{name: "different account", identity: "owner", wantErr: true},
+		{name: "empty identity", wantErr: true},
+		{name: "verification fails", probeErr: true, wantErr: true},
+		{name: "enterprise account", host: "ghe.example.com", identity: "restricted-bot"},
+		{name: "enterprise mismatch", host: "ghe.example.com", identity: "owner", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := tc.host
+			if host == "" {
+				host = DefaultHost
+			}
+			tgt := tokenTarget{exec: func(req target.ExecRequest) (*target.ExecResult, error) {
+				switch strings.Join(req.Args, " ") {
+				case "auth token --hostname " + host + " --user restricted-bot":
+					return &target.ExecResult{ExitCode: 1, Stderr: "unknown flag: --user"}, nil
+				case "auth token --hostname " + host:
+					return &target.ExecResult{Stdout: "fallback-token\n"}, nil
+				case "api user --hostname " + host + " --jq .login":
+					if tc.probeErr {
+						return nil, errors.New("verification unavailable")
+					}
+					// Only the returned token identifies this account; the ambient token does not.
+					key := "GH_TOKEN"
+					if host != DefaultHost {
+						key = "GH_ENTERPRISE_TOKEN"
+					}
+					if req.Env[key] != "fallback-token" {
+						return &target.ExecResult{Stdout: "ambient-account"}, nil
+					}
+					return &target.ExecResult{Stdout: tc.identity + "\n"}, nil
+				default:
+					t.Fatalf("unexpected command: %v", req.Args)
+					return nil, nil
+				}
+			}}
+			got, err := Token(context.Background(), tgt, tc.host, "restricted-bot")
+			if tc.wantErr {
+				if err == nil || got != "" {
+					t.Fatalf("Token returned a credential for an unverified identity: token=%q err=%v", got, err)
+				}
+				if strings.Contains(err.Error(), "fallback-token") {
+					t.Fatal("error exposed the token")
+				}
+			} else if err != nil || got != "fallback-token" {
+				t.Fatalf("Token = %q, %v", got, err)
+			}
+		})
 	}
 }
