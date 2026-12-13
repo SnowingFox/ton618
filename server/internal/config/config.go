@@ -244,6 +244,21 @@ type OfficialGatewayConfig struct {
 	// Aliases maps a catalog model id to the id the upstream knows it by
 	// (TON618_OFFICIAL_MODEL_ALIASES="anthropic/claude-opus-5-5=auto/claude-opus-5-5,…").
 	Aliases map[string]string
+
+	// GatewayURL: Official is served by the standalone ton618-gateway (TON-66) at this URL
+	// (TON618_OFFICIAL_GATEWAY_URL); the in-process upstreams above are then unused.
+	GatewayURL string
+	// GatewayToken: service token between ton618-server and ton618-gateway
+	// (TON618_OFFICIAL_GATEWAY_TOKEN). GatewayPrincipalKey signs the per-request principal
+	// (TON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY).
+	GatewayToken        string
+	GatewayPrincipalKey string
+	// OwnerUserID / OwnerWorkspaceID: the operator. The owner may use every operator account
+	// (owner tier); members of the owner's workspace may use accounts marked team; everyone else
+	// uses the shared pool of operator API keys (TON618_OFFICIAL_OWNER_USER_ID,
+	// TON618_OFFICIAL_OWNER_WORKSPACE_ID).
+	OwnerUserID      string
+	OwnerWorkspaceID string
 }
 
 // OfficialUpstream is one upstream of the official gateway.
@@ -270,6 +285,11 @@ func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig
 		}
 		cfg.Makers[strings.ToLower(m)] = OfficialUpstream{URL: u, Key: strings.TrimSpace(getenv("TON618_OFFICIAL_UPSTREAM_" + m + "_KEY"))}
 	}
+	cfg.GatewayURL = strings.TrimRight(strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_URL")), "/")
+	cfg.GatewayToken = strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_TOKEN"))
+	cfg.GatewayPrincipalKey = strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY"))
+	cfg.OwnerUserID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_USER_ID"))
+	cfg.OwnerWorkspaceID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_WORKSPACE_ID"))
 	for _, pair := range strings.Split(getenv("TON618_OFFICIAL_MODEL_ALIASES"), ",") {
 		from, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		from, to = strings.TrimSpace(from), strings.TrimSpace(to)

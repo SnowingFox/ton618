@@ -410,8 +410,8 @@ const MACHINE_FAILURES: Record<string, MachineFailureCopy> = {
     link: { label: "Open billing", to: "/settings/billing" },
   },
   model_out_of_credits: {
-    title: "Out of model credits",
-    body: "This workspace has used its included model credits and has no balance left. Add credits, choose a plan, or switch to your own API key or Desktop Magpie.",
+    title: "Out of credits",
+    body: "Official models are billed to this workspace's credits, and none are left. Add credits or choose a plan in Billing, then send the message again.",
     link: { label: "Open billing", to: "/settings/billing" },
   },
   machine_capacity: {

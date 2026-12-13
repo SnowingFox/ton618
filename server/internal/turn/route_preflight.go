@@ -82,17 +82,14 @@ func SubscriptionNotConnected(label string) *RouteError {
 	}
 }
 
+// OfficialUnavailableMessage is the thread copy when an Official model can't run (gateway
+// unconfigured, unreachable or out of operator supply). Official is ton618's own gateway, so
+// the fix is never the user's own subscription or key: they pick another model.
+const OfficialUnavailableMessage = "Official models are temporarily unavailable. Pick another model."
+
 // OfficialUnavailable builds the error for an Official model whose gateway can't serve it.
-func OfficialUnavailable(reason string) *RouteError {
-	reason = strings.TrimSpace(reason)
-	why := "The Official gateway isn't set up on this server yet."
-	if strings.Contains(strings.ToLower(reason), "unreachable") {
-		why = "The Official gateway can't reach its upstream right now."
-	}
-	return &RouteError{
-		Code:    ErrorCodeOfficialUnavailable,
-		Message: why + " Pick another model or add your own key in Settings > Models.",
-	}
+func OfficialUnavailable(string) *RouteError {
+	return &RouteError{Code: ErrorCodeOfficialUnavailable, Message: OfficialUnavailableMessage}
 }
 
 // MissingAPIKey builds the error for a BYOK route without a usable key.
@@ -136,17 +133,20 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 	low := strings.ToLower(strings.TrimSpace(msg))
 	lowCode := strings.ToLower(strings.TrimSpace(code))
 	switch lowCode {
-	case ErrorCodeSubscriptionNotConnected, ErrorCodeOfficialUnavailable, ErrorCodeMissingAPIKey, ErrorCodeUpstreamAuth:
+	case ErrorCodeOfficialUnavailable:
+		return OfficialUnavailable("")
+	case ErrorCodeSubscriptionNotConnected, ErrorCodeMissingAPIKey, ErrorCodeUpstreamAuth:
 		return &RouteError{Code: lowCode, Message: strings.TrimSpace(msg)}
 	}
 	switch kind {
 	case protocol.RouteKindOfficial:
+		// Official is ton618's gateway: its supply problems never send the user to their own
+		// subscription or key.
 		if strings.Contains(low, "has no upstream configured") || strings.Contains(low, "has no upstream for") ||
-			strings.Contains(low, "official gateway not configured") {
-			return OfficialUnavailable("not configured")
-		}
-		if strings.Contains(low, "official gateway upstream is unreachable") {
-			return OfficialUnavailable("unreachable")
+			strings.Contains(low, "official gateway not configured") || strings.Contains(low, "official gateway upstream is unreachable") ||
+			strings.Contains(low, "official models are temporarily unavailable") || strings.Contains(low, "supply_exhausted") ||
+			strings.Contains(low, "official_unavailable") || strings.Contains(low, "upstream_auth") {
+			return OfficialUnavailable("")
 		}
 	case protocol.RouteKindSubscription:
 		if isNotLoggedIn(low) {
