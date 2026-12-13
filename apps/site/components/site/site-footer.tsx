@@ -9,6 +9,7 @@ import {
   FEATURE_PAGES,
   GITHUB_URL,
   ISSUES_URL,
+  LATEST_RELEASE_URL,
   LICENSE_URL,
   RELEASES_URL,
   SIGNIN_URL,
@@ -29,7 +30,7 @@ const COLUMNS: { heading: string; links: FooterLink[] }[] = [
     heading: "Get started",
     links: [
       { label: "Continue in web", href: SIGNIN_URL },
-      { label: "Desktop app", href: RELEASES_URL },
+      { label: "Desktop app", href: LATEST_RELEASE_URL },
       { label: "Self-host", href: "/#open-source" },
       { label: "Quickstart", href: docs("get-started/quickstart") },
     ],
@@ -98,7 +99,7 @@ export function SiteFooter() {
             </p>
             <p className="text-[13px] leading-6 text-muted-foreground">
               On <a href={SIGNIN_URL} className="font-medium text-foreground hover:opacity-70">web</a>,{" "}
-              <a href={RELEASES_URL} className="font-medium text-foreground hover:opacity-70">desktop</a> and{" "}
+              <a href={LATEST_RELEASE_URL} className="font-medium text-foreground hover:opacity-70">desktop</a> and{" "}
               <a href={docs("cli")} className="font-medium text-foreground hover:opacity-70">the CLI</a>.
             </p>
             <ThemeToggle className="-ml-2" />
