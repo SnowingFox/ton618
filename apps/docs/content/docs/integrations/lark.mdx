@@ -1,67 +1,144 @@
 ---
 title: Lark / Feishu
-description: Connect a Lark or Feishu bot so people can message your ton618 bots in direct chats and groups.
+description: Give a ton618 bot a Feishu or Lark identity so your team can message it in direct chats and groups.
 icon: MessageCircle
 ---
 
-The Lark connector links a Lark (or Feishu) app to one of your ton618 [bots](/docs/agent/bots). Direct messages to the app, and group messages that @-mention it, arrive in the bot's thread; the bot answers in the same chat.
+A Lark (or Feishu) bot lets people work with one of your ton618 [bots](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the ton618 bot does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one ton618 bot; connect another one for each ton618 bot you want in chat.
 
-It uses Lark's **long connection**: ton618 opens a persistent WebSocket to Lark, so no public URL or webhook is needed, even on a laptop.
+ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
 
 ## Connect a bot
 
-**Settings → Integrations → Lark / Feishu → Connect bot** (the row with the Lark bird logo).
-
-<Screenshot src="connectors.webp" alt="Settings › Integrations › Lark / Feishu: a connected Feishu bot and a GitHub issue and PR trigger" />
+Open the bot, then its **Setup** tab. The **Messaging** card lists the chat apps the bot answers in.
 
 <Steps>
 <Step>
 
-### Choose the region and the bot
+### Add Feishu / Lark
 
-*Where is your team?* Feishu 飞书 or Lark. Then pick the ton618 bot that answers these chats (create one on the [Fleet](/docs/agent/fleet) page first if you have none).
-
-</Step>
-<Step>
-
-### Scan, or use an existing app
-
-The quickest path: **scan the QR code** in Feishu or Lark, and it creates a Lark bot for you. No App ID or secret to copy.
-
-To use a custom app you already made in the developer console instead, choose **Connect an existing app**: add the *Bot* capability, publish a version, then paste the **App ID** and **App Secret** from Credentials.
+In **Messaging**, click **Add** next to Feishu / Lark, then choose the cloud your team is on: **Feishu 飞书** (feishu.cn) or **Lark** (larksuite.com).
 
 </Step>
 <Step>
 
-### Decide who can talk to it
+### Scan the code
 
-**Allowed users**: one `open_id` (`ou_…`) or email per line. Everyone else is ignored. The person who scanned the code is allowed automatically.
+Scan the QR code with the Feishu or Lark app on your phone and approve. Feishu creates a bot app that you own, with the permissions and the message event ton618 needs already filled in. Nothing to copy by hand. A code lasts a few minutes; if it runs out, scan again.
+
+</Step>
+<Step>
+
+### Send the first message
+
+The card now says **Waiting for first message**. Open the chat with the new bot (**Open the chat**) and say hello. When your message reaches ton618 the card switches to **Connected**.
 
 </Step>
 </Steps>
 
+**Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the ton618 bot can run; check the status dot and the bot's runtime for that.
+
+Once connected, the card offers **Manage in Feishu** (or **Manage in Lark**), which opens the app in the developer console to rename it, change its avatar or adjust permissions. The **⋯** menu opens the chat, tests the connection, shows linked accounts, pauses the bot or disconnects it. Disconnecting stops new messages; past conversations stay in the bot's thread.
+
+You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace. Choose **Advanced: connect an existing app** there if you already have a custom app and want to paste its App ID and App Secret.
+
+## Who can talk to the bot
+
+ton618 has to know which workspace member is writing before it runs anything.
+
+- **You** (the person who scanned) are linked automatically.
+- **Anyone else**: on their first message, the bot replies (in a direct chat) with a one-time link. They open it, sign in to ton618, check the account and click **Link account**. Their waiting message then goes to the bot; they don't need to send it again. In a group, the link goes out as a direct message, never into the group.
+- **People outside the workspace** can open the link but can't confirm it. If a linked person later leaves the workspace, the bot politely turns them away.
+
+Links work once and expire after 30 minutes. Sending the bot another message gets a new one (at most one every 10 minutes; a newer message replaces the one waiting).
+
+Each linked person's messages run as their own ton618 account. To see or remove links, use **⋯ → Linked accounts** on the Messaging card.
+
+<Callout>
+Linking only confirms who is writing. It doesn't add anyone to your workspace: invite teammates first (see [Teams](/docs/account/teams)).
+</Callout>
+
+Connectors set up before account linking keep their **Allowed users** list (open_ids or emails). People on it skip linking and talk to the bot as the workspace owner.
+
 ## Conversations
 
-- A **direct chat** with the Lark bot is one conversation.
-- In a **group**, add the bot to the chat and @-mention it. Each @-mention thread is its own conversation; plain group messages are ignored.
+- **Direct chat**: one ongoing conversation. Every message you send the bot continues it.
+- **Group**: add the bot to the group and @-mention it. The bot ignores messages that don't mention it. Each mention starts a conversation keyed by its topic, and replies in that topic continue it. With each mention the bot also gets the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
 
-Messages reach the ton618 bot as:
+What the bot receives looks like this:
 
 ```text
-[via lark · conversation 3f2a… · from Ada Lovelace · Release room]
-Can you check why the deploy is red?
+[via lark · conversation 3f2a… · from ou_7d1… · group chat oc_91c…]
+[recent group messages, for context only, oldest first]
+10:02 ou_4a2…: main is red since the lint change
+10:03 ou_77b…: the lint job fails on generated files
+[end of context]
+
+[lark ids: chat_id=oc_91c… chat_type=group message_id=om_5e0… thread_id=omt_1aa… sender_open_id=ou_7d1…]
+
+can you fix the lint job?
 ```
 
-and the bot replies where the message came from. Markdown is sent as a rich post.
+The `lark ids` line carries Lark's own ids (they are specific to the bot's app), so a bot with its own Lark access can look the message up. Ids that don't apply are left out.
+
+While the bot works, the message gets a **Typing** reaction. It goes away when the bot replies.
+
+## Commands
+
+The bot answers these itself; they never reach the ton618 bot's thread. In groups, @-mention the bot first.
+
+| Command | What it does |
+| --- | --- |
+| `/issue <title>` | Creates a ton618 issue in the bot's project, assigned to the bot, and replies with its code and a link. Lines after the first become the description. `/issue` alone replies with the format. |
+| `/help` | Lists the commands. |
+
+```text
+/issue Fix the redirect after login
+Safari stays on the sign-in page after a successful sign-in.
+```
+
+## Images and files
+
+**From chat to the bot.** Images (sent on their own or inside a rich-text message) reach the bot as image attachments, up to four per message and 10 MB each. Files appear as a line naming the file and its key; the bot downloads them when it needs them:
 
 ```bash
-ton connectors list                          # connectors, status, last error, recent conversations
-ton connectors reply 3f2a… "Deployed, all checks green."
-ton connectors reply 3f2a… --file /tmp/answer.md
+ton connectors file 3f2a… file_v3_00ab… -o /tmp/
 ```
 
-## Status
+**From the bot to chat.** Markdown replies go out as cards. The bot can attach images and files:
 
-The integration page lists connected bots with their status and last error. If the long connection drops, ton618 reconnects on its own.
+```bash
+ton connectors reply 3f2a… "Here is the error rate since the deploy." --attach chart.png --attach errors.csv
+```
+
+Images up to 10 MB appear inside the reply card; other files (up to 30 MB) follow as file messages in the same chat. A reply with only an image is sent as an image message.
 
 Full reference: [`ton connectors`](/docs/cli/connectors).
+
+## Permissions
+
+A bot created by QR asks for these app permissions, all of which a regular member can grant without admin review:
+
+| Permission | Why |
+| --- | --- |
+| `im:message.p2p_msg:readonly` | Read direct messages to the bot |
+| `im:message.group_at_msg:readonly` | Read group messages that @-mention the bot |
+| `im:message:readonly` | Read recent group messages for context, and the images and files in a message |
+| `im:message:send_as_bot` | Reply as the bot |
+| `im:resource` | Upload the images and files the bot sends |
+| `im:message.reactions:write_only` | Show and clear the Typing reaction |
+
+plus the `im.message.receive_v1` event, delivered over the long connection. ton618 never asks for `im:message.group_msg` (every message in every group); the bot only sees groups when someone mentions it.
+
+## Troubleshooting
+
+- **The bot never replies, and the card stays on "Waiting for first message".** In the developer console (**Manage in Feishu**), open **Events & Callbacks**. Check that the subscription mode is **long connection**, not a request URL; that `im.message.receive_v1` is subscribed; and that the version with these settings is published (and approved, if your company reviews app releases). An app set to a request URL shows Connected in the console but never delivers anything to ton618.
+- **Status says "Needs attention".** The message under the bot names the problem. *Credentials check failed* means the App Secret changed: scan the QR again (ton618 updates the existing connector) or paste the new secret under **Advanced**.
+- **The bot keeps sending me a sign-in link.** Open the newest link and click **Link account** while signed in with the account that belongs to this workspace. If the page says you're not a member, ask an admin to invite you.
+- **"The link was already used or has expired."** Send the bot any message to get a new link.
+- **The bot replies "no longer a member".** The linked ton618 account left the workspace. Get invited again, or have an admin remove the old link under **Linked accounts** so you can link another account.
+- **No group context.** The bot needs `im:message:readonly`. Bots created before this permission was added: add it in the console under **Permissions & Scopes** and publish a version.
+- **Images or files don't come through.** Add `im:resource` (sending) and `im:message:readonly` (receiving) the same way.
+- **No Typing reaction.** Add `im:message.reactions:write_only`. Everything else works without it.
+- **The bot doesn't answer in a group.** Add the bot to the group and @-mention it; it ignores messages that don't mention it.
+- **The bot is connected but nothing happens.** The ton618 bot itself has to be able to run: open it and check that its runtime (machine or computer) is online and that it isn't archived.

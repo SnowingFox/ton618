@@ -52,6 +52,8 @@ export interface Connector {
   lastError?: string;
   /** Informational note while running (e.g. ignored senders). */
   notice?: string;
+  /** When a person's message first reached the connector (RFC 3339); unset while waiting. */
+  firstMessageAt?: string;
   lark?: LarkConnectorConfig;
   github?: GitHubConnectorConfig;
   createdAt: string;
@@ -67,6 +69,10 @@ export interface ExternalConversationMeta {
   chatType?: string;
   rootMessageId?: string;
   replyToMessageId?: string;
+  /** Lark topic (thread) id of the latest message, when it is in a topic. */
+  threadId?: string;
+  /** Lark open_id of the latest sender (specific to the bot's app). */
+  senderOpenId?: string;
   repo?: string;
   number?: number;
   isPullRequest?: boolean;
@@ -172,4 +178,55 @@ export interface ListExternalConversationsParams {
   connectorId?: string;
   botId?: string;
   limit?: number;
+}
+
+/** A file sent with a reply (Lark only): base64 data, or a data: URL. */
+export interface ConnectorReplyFile {
+  name: string;
+  data: string;
+}
+
+/** A Lark user linked to a ton618 account on one connector. */
+export interface ConnectorIdentity {
+  id: string;
+  /** Lark open_id (specific to this bot's app). */
+  externalId: string;
+  userId: string;
+  userName: string;
+  userEmail?: string;
+  createdAt: string;
+}
+
+export type LarkBindStatus = "pending" | "used" | "expired" | "linked";
+
+/** `GET /api/connectors/lark/bind/{token}`: what the account binding page shows. */
+export interface LarkBindInfo {
+  status: LarkBindStatus;
+  connectorName: string;
+  botId: string;
+  botName: string;
+  cloud: "Feishu" | "Lark" | string;
+  workspaceName: string;
+  /** Whether the signed-in user is a member of the bot's workspace (and so can link). */
+  member: boolean;
+  userName: string;
+  userEmail?: string;
+  /** RFC 3339. */
+  expiresAt: string;
+  /** The held message, delivered once linked. */
+  message?: string;
+}
+
+export interface LarkBindResult {
+  ok: boolean;
+  delivered: boolean;
+  botId: string;
+  cloud: string;
+}
+
+/** A downloaded image or file of an external conversation. */
+export interface ConversationFile {
+  name: string;
+  mimeType: string;
+  data: Uint8Array;
 }

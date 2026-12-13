@@ -15,18 +15,22 @@ import (
 // --- Connectors ---
 
 const connectorColumns = `c.id, c.workspace_id, c.kind, c.name, c.bot_id, COALESCE(t.title, ''),
-	c.config, c.state, c.enabled, c.status, c.last_error, c.created_at, c.updated_at`
+	c.config, c.state, c.enabled, c.status, c.last_error, c.first_message_at, c.created_at, c.updated_at`
 
 func scanConnector(row interface{ Scan(dest ...any) error }) (protocol.Connector, error) {
 	var c protocol.Connector
 	var kind string
 	var rawConfig, rawState []byte
 	var createdAt, updatedAt time.Time
+	var firstMessageAt *time.Time
 	if err := row.Scan(
 		&c.ID, &c.WorkspaceID, &kind, &c.Name, &c.BotID, &c.BotName,
-		&rawConfig, &rawState, &c.Enabled, &c.Status, &c.LastError, &createdAt, &updatedAt,
+		&rawConfig, &rawState, &c.Enabled, &c.Status, &c.LastError, &firstMessageAt, &createdAt, &updatedAt,
 	); err != nil {
 		return protocol.Connector{}, err
+	}
+	if firstMessageAt != nil {
+		c.FirstMessageAt = formatTS(*firstMessageAt)
 	}
 	c.Kind = protocol.ConnectorKind(kind)
 	switch c.Kind {
@@ -150,6 +154,45 @@ func (d *DB) ListConnectors(ctx context.Context, workspaceID string) ([]protocol
 	return out, rows.Err()
 }
 
+// ListAllConnectors returns every workspace's connectors (the manager runs them all, whatever
+// workspace they belong to), in creation order.
+func (d *DB) ListAllConnectors(ctx context.Context) ([]protocol.Connector, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+connectorColumns+`
+		FROM connectors c LEFT JOIN threads t ON t.id = c.bot_id
+		ORDER BY c.created_at ASC, c.id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list all connectors: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.Connector, 0)
+	for rows.Next() {
+		c, err := scanConnector(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan connector: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// MarkConnectorFirstMessage records when a person's message first reached the connector. It
+// reports true only for that first call, so the caller can tell the UI once.
+func (d *DB) MarkConnectorFirstMessage(ctx context.Context, id string) (bool, error) {
+	ct, err := d.pool.Exec(ctx, `UPDATE connectors SET first_message_at = NOW() WHERE id = $1 AND first_message_at IS NULL`, id)
+	if err != nil {
+		return false, fmt.Errorf("mark connector first message: %w", err)
+	}
+	return ct.RowsAffected() == 1, nil
+}
+
+// ResetConnectorFirstMessage clears the first-message mark (a fresh QR binding starts waiting again).
+func (d *DB) ResetConnectorFirstMessage(ctx context.Context, id string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE connectors SET first_message_at = NULL WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("reset connector first message: %w", err)
+	}
+	return nil
+}
+
 // UpdateConnector writes name, bot, config and enabled. Status, last error and state are left alone.
 func (d *DB) UpdateConnector(ctx context.Context, c protocol.Connector) (protocol.Connector, error) {
 	cfg, err := connectorConfigJSON(c)
@@ -268,6 +311,18 @@ func (d *DB) GetExternalConversation(ctx context.Context, id string) (protocol.E
 	row := d.pool.QueryRow(ctx, `SELECT `+externalConversationColumns+`
 		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
 		WHERE e.id = $1`, id)
+	e, err := scanExternalConversation(row)
+	if err != nil {
+		return protocol.ExternalConversation{}, mapNotFound(err)
+	}
+	return e, nil
+}
+
+// GetExternalConversationByKey returns the conversation of a connector with an external key.
+func (d *DB) GetExternalConversationByKey(ctx context.Context, connectorID, externalKey string) (protocol.ExternalConversation, error) {
+	row := d.pool.QueryRow(ctx, `SELECT `+externalConversationColumns+`
+		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
+		WHERE e.connector_id = $1 AND e.external_key = $2`, connectorID, externalKey)
 	e, err := scanExternalConversation(row)
 	if err != nil {
 		return protocol.ExternalConversation{}, mapNotFound(err)

@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type {
+  ConnectorIdentity,
+  LarkBindInfo,
+  LarkBindResult,
   LarkRegistrationInput,
   LarkRegistrationSession,
 } from "../protocol/connectors";
@@ -58,6 +61,57 @@ export function useCancelLarkRegistration() {
     mutationFn: (sessionId) => api.cancelLarkRegistration(sessionId),
     onSettled: (_void, _err, sessionId) => {
       queryClient.removeQueries({ queryKey: larkRegistrationKeys.session(sessionId) });
+    },
+  });
+}
+
+// Account binding: Lark users linked to ton618 accounts per connector, and the /lark/bind page.
+
+export const connectorIdentityKeys = {
+  list: (connectorId: string) => ["connectors", "identities", connectorId] as const,
+  bind: (token: string) => ["connectors", "lark-bind", token] as const,
+};
+
+/** Lark users linked to ton618 accounts on a connector. */
+export function useConnectorIdentities(connectorId: string | undefined) {
+  const api = useApi();
+  return useQuery<ConnectorIdentity[]>({
+    queryKey: connectorIdentityKeys.list(connectorId ?? ""),
+    queryFn: ({ signal }) => api.listConnectorIdentities(connectorId ?? "", signal),
+    enabled: Boolean(connectorId),
+  });
+}
+
+export function useUnlinkConnectorIdentity(connectorId: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (identityId) => api.unlinkConnectorIdentity(connectorId, identityId),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.list(connectorId) });
+    },
+  });
+}
+
+/** The binding link a Lark user opened (`/lark/bind?token=…`). */
+export function useLarkBind(token: string | undefined) {
+  const api = useApi();
+  return useQuery<LarkBindInfo>({
+    queryKey: connectorIdentityKeys.bind(token ?? ""),
+    queryFn: ({ signal }) => api.getLarkBind(token ?? "", signal),
+    enabled: Boolean(token),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function useConfirmLarkBind(token: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<LarkBindResult, Error, void>({
+    mutationFn: () => api.confirmLarkBind(token),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.bind(token) });
     },
   });
 }

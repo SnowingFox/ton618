@@ -9,10 +9,10 @@ For concepts and workflows, see [Lark](/docs/integrations/lark).
 
 ## ton connectors
 
-List Lark/GitHub connectors and their conversations; reply to an external conversation
+List Lark/GitHub connectors and their conversations; reply to an external conversation; fetch files Lark users sent
 
 ```bash
-ton connectors <list|reply> [...args] [options]
+ton connectors <list|reply|file> [...args] [options]
 ```
 
 Aliases: `connector`, `conn`.
@@ -23,12 +23,16 @@ Aliases: `connector`, `conn`.
 | --- | --- |
 | `ton connectors list` | List connectors (status, last error) and recent external conversations |
 | `ton connectors reply <conversationId> "<text>"` | Reply in a Lark chat or GitHub issue/PR through its connector |
+| `ton connectors file <conversationId> <key>` | Download an image or file a Lark user sent (key from the [file … key=…] line) |
 
 **Flags**
 
 | Flag | Description |
 | --- | --- |
 | `--file <path>` | Read the reply text from a file (reply) |
+| `--attach <path>` | Send an image or file with the reply (Lark; repeatable) |
+| `-o, --output <path>` | Where to save a downloaded file (file) |
+| `--message <messageId>` | Lark message that carries the file (file; default: latest) |
 | `--bot <id>` | Only conversations of this bot (list) |
 | `--connector <id>` | Only conversations of this connector (list) |
 | `--limit <n>` | Max conversations to list (default 20) |
@@ -44,11 +48,18 @@ ton connectors reply 3f2a… "Deployed, all checks green."
 
 # Send a long markdown reply from a file.
 ton connectors reply 3f2a… --file /tmp/answer.md
+
+# Reply with an inline image and a file (Lark).
+ton connectors reply 3f2a… "Here is the chart." --attach chart.png --attach data.csv
+
+# Save a file a Lark user sent.
+ton connectors file 3f2a… file_v3_00ab -o /tmp/
 ```
 
 **Notes**
 
 - Aliases: "connector", "conn".
 - Inbound messages reach a bot as `[via lark|github · conversation <conversationId> · from <sender> · <where>]` followed by the text; answer with `ton connectors reply <conversationId> "..."`.
-- Lark replies go to the source message (markdown is sent as a rich post); GitHub replies are issue/PR comments.
-- Connectors are configured in Settings → Connectors.
+- Lark replies go to the source message (markdown is sent as a card, with attached images inside it); GitHub replies are issue/PR comments.
+- Lark messages also carry a `[lark ids: chat_id=… message_id=… sender_open_id=…]` line; in groups, recent messages come first as read-only context.
+- Connectors are configured on a bot (Setup → Messaging) or in Settings → Integrations.

@@ -29,7 +29,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
-	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/grants"
@@ -46,6 +45,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -607,6 +607,16 @@ func main() {
 		}},
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
+		// Lark account binding, /issue from chat and the links they send.
+		Identities: api.NewLarkIdentityStore(store),
+		Issues: api.NewChatIssueCreator(store, cfg.PublicURL, func(evType, issueID string, iss *protocol.Issue) {
+			ev := protocol.WorkspaceEvent{Type: evType, IssueID: issueID, Issue: iss}
+			if iss != nil {
+				ev.WorkspaceID = iss.WorkspaceID
+			}
+			realtimeHub.BroadcastWorkspaceEvent(ev)
+		}),
+		PublicURL: cfg.PublicURL,
 	})
 
 	apiServer = api.NewServer(api.Dependencies{
@@ -629,9 +639,9 @@ func main() {
 		// W3:
 		Envs: envService,
 		// W4:
-		Auth:         authSvc,
-		KV:           kvStore,
-		ModelGateway: modelGateway,
+		Auth:          authSvc,
+		KV:            kvStore,
+		ModelGateway:  modelGateway,
 		Subscriptions: subscriptionSvc,
 		// W2:
 		Machines: machineController,

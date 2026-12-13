@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -32,11 +32,23 @@ type LarkBot struct {
 type LarkAPI interface {
 	// BotInfo returns the app's bot identity (also a credential check).
 	BotInfo(ctx context.Context) (LarkBot, error)
-	// Reply answers messageID with a message of msgType ("text" | "post") and JSON content,
-	// returning the new message id.
+	// Reply answers messageID with a message of msgType ("text" | "post" | "interactive" |
+	// "image" | "file") and JSON content, returning the new message id.
 	Reply(ctx context.Context, messageID, msgType, content string, inThread bool) (string, error)
+	// Send posts a new message to receiveID of receiveIDType ("chat_id" | "open_id"), returning its id.
+	Send(ctx context.Context, receiveIDType, receiveID, msgType, content string) (string, error)
 	// ResolveEmails maps emails to open_ids (requires the contact:user.id:readonly scope).
 	ResolveEmails(ctx context.Context, emails []string) (map[string]string, error)
+	// RecentMessages returns a chat's newest messages, newest first.
+	RecentMessages(ctx context.Context, chatID string, limit int) ([]LarkHistoryMessage, error)
+	// Resource downloads an image ("image") or file ("file") attached to a message.
+	Resource(ctx context.Context, messageID, fileKey, kind string) (LarkResource, error)
+	// UploadImage and UploadFile store media for outbound messages and return its key.
+	UploadImage(ctx context.Context, data []byte) (string, error)
+	UploadFile(ctx context.Context, name string, data []byte) (string, error)
+	// AddReaction puts an emoji reaction on a message and returns the reaction id.
+	AddReaction(ctx context.Context, messageID, emoji string) (string, error)
+	RemoveReaction(ctx context.Context, messageID, reactionID string) error
 }
 
 // LarkStream is a running long connection that delivers events until ctx ends.
@@ -197,108 +209,7 @@ func (quietLarkLogger) Error(_ context.Context, args ...interface{}) {
 	log.Printf("[connectors] lark sdk: %v", fmt.Sprint(args...))
 }
 
-// --- Runner ---
-
-type larkRunner struct {
-	m    *Manager
-	conn protocol.Connector
-	cfg  protocol.LarkConnectorConfig
-
-	bot     LarkBot
-	allowed map[string]bool // open_id / union_id / user_id
-	rep     *reporter
-	notice  string
-
-	noticeMu sync.Mutex
-}
-
-func (r *larkRunner) run(ctx context.Context, rep *reporter) error {
-	r.rep = rep
-	if strings.TrimSpace(r.cfg.AppID) == "" || strings.TrimSpace(r.cfg.AppSecret) == "" {
-		return errors.New("lark app id and app secret are required")
-	}
-	api := r.m.larkAPI(r.conn)
-	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	bot, err := api.BotInfo(callCtx)
-	cancel()
-	if err != nil {
-		return fmt.Errorf("lark credentials check failed: %w", err)
-	}
-	r.bot = bot
-
-	allowed, unresolved := r.resolveAllowed(ctx, api)
-	r.allowed = allowed
-	switch {
-	case len(allowed) == 0:
-		r.notice = "No allowed users: every message is ignored. Add your open_id (ou_…) or email under Allowed users."
-	case len(unresolved) > 0:
-		r.notice = "Could not resolve " + strings.Join(unresolved, ", ") + " to open_ids (grant contact:user.id:readonly or use open_ids)."
-	}
-
-	stream := r.m.deps.NewLarkStream(r.cfg, r.onMessage, LarkStreamHooks{
-		OnReady:        func() { rep.running(r.currentNotice()) },
-		OnReconnecting: func() { rep.set(protocol.ConnectorStatusStarting, "Reconnecting to Lark…") },
-		OnError: func(err error) {
-			if err != nil && ctx.Err() == nil {
-				rep.set(protocol.ConnectorStatusError, "Lark connection: "+err.Error())
-			}
-		},
-	})
-	err = stream.Start(ctx)
-	if ctx.Err() != nil {
-		return nil
-	}
-	if err == nil {
-		err = errors.New("lark long connection closed")
-	}
-	return err
-}
-
-func (r *larkRunner) currentNotice() string {
-	r.noticeMu.Lock()
-	defer r.noticeMu.Unlock()
-	return r.notice
-}
-
-func (r *larkRunner) setNotice(n string) {
-	r.noticeMu.Lock()
-	r.notice = n
-	r.noticeMu.Unlock()
-	r.rep.running(n)
-}
-
-// resolveAllowed turns the configured allowed users (open_id, union_id, user_id or email) into a set
-// of ids, resolving emails through the contact API.
-func (r *larkRunner) resolveAllowed(ctx context.Context, api LarkAPI) (map[string]bool, []string) {
-	allowed := make(map[string]bool)
-	var emails []string
-	for _, u := range normalizeList(r.cfg.AllowedUsers) {
-		if strings.Contains(u, "@") {
-			emails = append(emails, strings.ToLower(u))
-			continue
-		}
-		allowed[u] = true
-	}
-	if len(emails) == 0 {
-		return allowed, nil
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	resolved, err := api.ResolveEmails(callCtx, emails)
-	if err != nil {
-		r.m.log.Printf("connector %s: resolve allowed emails: %v", r.conn.ID, err)
-		return allowed, emails
-	}
-	var unresolved []string
-	for _, e := range emails {
-		if id := resolved[e]; id != "" {
-			allowed[id] = true
-		} else {
-			unresolved = append(unresolved, e)
-		}
-	}
-	return allowed, unresolved
-}
+// The runner lives in lark_inbound.go.
 
 // LarkMessage is a normalized im.message.receive_v1 event.
 type LarkMessage struct {
@@ -312,6 +223,17 @@ type LarkMessage struct {
 	SenderType  string
 	Text        string
 	MentionsBot bool
+	// MsgType is the Lark message type (text, post, image, file, ...).
+	MsgType string
+	// Media lists the images and files the message carries (image_key / file_key).
+	Media []LarkMedia
+}
+
+// LarkMedia is an image or file attached to an inbound message.
+type LarkMedia struct {
+	Kind string // "image" | "file"
+	Key  string // image_key or file_key
+	Name string // file name (files only)
 }
 
 // NormalizeLarkMessage extracts the fields the connector needs, turns text/post content into plain
@@ -343,7 +265,9 @@ func NormalizeLarkMessage(ev *larkim.P2MessageReceiveV1, botOpenID string) (Lark
 		return LarkMessage{}, false
 	}
 
-	text := larkContentText(deref(msg.MessageType), deref(msg.Content))
+	out.MsgType = deref(msg.MessageType)
+	out.Media = larkContentMedia(out.MsgType, deref(msg.Content))
+	text := larkContentText(out.MsgType, deref(msg.Content))
 	for _, m := range msg.Mentions {
 		if m == nil {
 			continue
@@ -412,12 +336,14 @@ func larkContentText(msgType, content string) string {
 }
 
 type larkPostNode struct {
-	Tag    string `json:"tag"`
-	Text   string `json:"text"`
-	Href   string `json:"href"`
-	UserID string `json:"user_id"`
-	Name   string `json:"user_name"`
-	Lang   string `json:"language"`
+	Tag      string `json:"tag"`
+	Text     string `json:"text"`
+	Href     string `json:"href"`
+	UserID   string `json:"user_id"`
+	Name     string `json:"user_name"`
+	Lang     string `json:"language"`
+	ImageKey string `json:"image_key"`
+	FileKey  string `json:"file_key"`
 }
 
 type larkPostBody struct {
@@ -425,19 +351,23 @@ type larkPostBody struct {
 	Content [][]larkPostNode `json:"content"`
 }
 
-func larkPostText(content string) string {
+// parseLarkPost decodes post content, plain or wrapped in a locale key ({"zh_cn": {...}}).
+func parseLarkPost(content string) larkPostBody {
 	var body larkPostBody
 	if err := json.Unmarshal([]byte(content), &body); err != nil || (body.Title == "" && len(body.Content) == 0) {
-		// Some payloads wrap the post in a locale key ({"zh_cn": {...}}).
 		var byLocale map[string]larkPostBody
 		if json.Unmarshal([]byte(content), &byLocale) != nil {
-			return ""
+			return larkPostBody{}
 		}
 		for _, v := range byLocale {
-			body = v
-			break
+			return v
 		}
 	}
+	return body
+}
+
+func larkPostText(content string) string {
+	body := parseLarkPost(content)
 	var sb strings.Builder
 	if t := strings.TrimSpace(body.Title); t != "" {
 		sb.WriteString(t + "\n")
@@ -470,121 +400,169 @@ func larkPostText(content string) string {
 	return sb.String()
 }
 
-func (r *larkRunner) isAllowed(m LarkMessage) bool {
-	for _, id := range m.SenderIDs {
-		if r.allowed[id] {
-			return true
+// larkContentMedia lists the images and files in message content: the image of an image
+// message, the file of a file message, and the images inside a post.
+func larkContentMedia(msgType, content string) []LarkMedia {
+	switch msgType {
+	case "image":
+		var c struct {
+			ImageKey string `json:"image_key"`
 		}
-	}
-	return false
-}
-
-// onMessage handles one im.message.receive_v1 event: filter, dedupe, then deliver asynchronously so
-// the long connection acknowledges the event promptly.
-func (r *larkRunner) onMessage(ctx context.Context, ev *larkim.P2MessageReceiveV1) error {
-	msg, ok := NormalizeLarkMessage(ev, r.bot.OpenID)
-	if !ok {
-		return nil
-	}
-	if msg.SenderType != "" && msg.SenderType != "user" {
-		return nil // other bots/apps: never answer (loop guard)
-	}
-	if msg.ChatType != "p2p" && !msg.MentionsBot {
-		return nil // groups: only when the bot is @-mentioned
-	}
-	if !r.isAllowed(msg) {
-		r.setNotice(fmt.Sprintf("Ignored a message from %s (not in allowed users). Add it to Allowed users to let them talk to the bot.", firstNonEmpty(msg.SenderOpen, "an unknown sender")))
-		return nil
-	}
-	if msg.Text == "" {
-		return nil
-	}
-	externalID := "lark:" + msg.MessageID
-	if !r.m.claim(ctx, r.conn.ID, externalID) {
-		return nil
-	}
-	in := larkInbound(msg)
-	go func() {
-		dctx, cancel := context.WithTimeout(r.m.baseCtx, 2*time.Minute)
-		defer cancel()
-		if _, err := r.m.deliver(dctx, r.conn, in); err != nil {
-			r.m.log.Printf("connector %s: deliver lark message %s: %v", r.conn.ID, msg.MessageID, err)
-			r.m.unclaim(r.conn.ID, externalID)
-			r.rep.running("Last message could not reach the bot: " + err.Error())
+		if json.Unmarshal([]byte(content), &c) == nil && c.ImageKey != "" {
+			return []LarkMedia{{Kind: "image", Key: c.ImageKey}}
 		}
-	}()
+	case "file":
+		var c struct {
+			FileKey  string `json:"file_key"`
+			FileName string `json:"file_name"`
+		}
+		if json.Unmarshal([]byte(content), &c) == nil && c.FileKey != "" {
+			return []LarkMedia{{Kind: "file", Key: c.FileKey, Name: c.FileName}}
+		}
+	case "post":
+		body := parseLarkPost(content)
+		var out []LarkMedia
+		for _, para := range body.Content {
+			for _, n := range para {
+				if n.Tag == "img" && n.ImageKey != "" {
+					out = append(out, LarkMedia{Kind: "image", Key: n.ImageKey})
+				}
+			}
+		}
+		return out
+	}
 	return nil
-}
-
-// larkInbound maps a Lark message to a conversation: a direct chat is one conversation; in a group,
-// each @-mention starts a conversation keyed by its thread root, and replies in that thread join it.
-func larkInbound(msg LarkMessage) inbound {
-	key := "lark:" + msg.ChatID
-	where := "direct message"
-	root := ""
-	if msg.ChatType != "p2p" {
-		root = firstNonEmpty(msg.RootID, msg.MessageID)
-		key += ":" + root
-		where = "group chat " + msg.ChatID
-	}
-	return inbound{
-		externalID:  "lark:" + msg.MessageID,
-		externalKey: key,
-		sender:      firstNonEmpty(msg.SenderOpen, "unknown"),
-		where:       where,
-		text:        msg.Text,
-		meta: protocol.ExternalConversationMeta{
-			ChatID:           msg.ChatID,
-			ChatType:         msg.ChatType,
-			RootMessageID:    root,
-			ReplyToMessageID: msg.MessageID,
-			Title:            where,
-		},
-	}
 }
 
 // --- Reply & test ---
 
-// larkTextLimit is the largest chunk sent per Lark message (well under the 30 KB post limit).
+// larkTextLimit is the largest chunk sent per Lark message (well under the 30 KB message limit).
 const larkTextLimit = 6000
 
+// LarkPayload is one outbound Lark message.
+type LarkPayload struct{ MsgType, Content string }
+
 // LarkReplyPayloads converts reply text into Lark messages: plain text when short and free of
-// markdown, otherwise post messages with a markdown node, split into chunks.
-func LarkReplyPayloads(text string) []struct{ MsgType, Content string } {
-	var out []struct{ MsgType, Content string }
-	for _, chunk := range splitText(text, larkTextLimit) {
-		if utf8Len(chunk) <= 1500 && !looksLikeMarkdown(chunk) {
+// markdown, otherwise interactive cards with a markdown element, split into chunks. imageKeys
+// (already uploaded) go into the last card; with no text they are sent as image messages.
+func LarkReplyPayloads(text string, imageKeys ...string) []LarkPayload {
+	var out []LarkPayload
+	chunks := splitText(text, larkTextLimit)
+	if len(chunks) == 0 {
+		for _, k := range imageKeys {
+			b, _ := json.Marshal(map[string]string{"image_key": k})
+			out = append(out, LarkPayload{"image", string(b)})
+		}
+		return out
+	}
+	for i, chunk := range chunks {
+		last := i == len(chunks)-1
+		if utf8Len(chunk) <= 1500 && !looksLikeMarkdown(chunk) && !(last && len(imageKeys) > 0) {
 			b, _ := json.Marshal(map[string]string{"text": chunk})
-			out = append(out, struct{ MsgType, Content string }{"text", string(b)})
+			out = append(out, LarkPayload{"text", string(b)})
 			continue
 		}
-		post := map[string]any{
-			"zh_cn": map[string]any{
-				"title":   "",
-				"content": [][]map[string]string{{{"tag": "md", "text": chunk}}},
-			},
+		var keys []string
+		if last {
+			keys = imageKeys
 		}
-		b, _ := json.Marshal(post)
-		out = append(out, struct{ MsgType, Content string }{"post", string(b)})
+		out = append(out, LarkPayload{"interactive", LarkCard(chunk, keys)})
 	}
 	return out
 }
 
-var markdownRe = regexp.MustCompile("(?m)(```|\\*\\*|^#{1,6} |^\\s*[-*] |^\\s*\\d+\\. |\\[[^\\]]+\\]\\([^)]+\\)|`[^`]+`)")
+// LarkCard builds a card (JSON 2.0) with a markdown body and images below it. The chat list
+// preview shows the first line of the text.
+func LarkCard(markdown string, imageKeys []string) string {
+	elements := []map[string]any{}
+	if strings.TrimSpace(markdown) != "" {
+		elements = append(elements, map[string]any{"tag": "markdown", "content": markdown})
+	}
+	for _, k := range imageKeys {
+		elements = append(elements, map[string]any{
+			"tag": "img", "img_key": k, "alt": map[string]string{"tag": "plain_text", "content": ""},
+		})
+	}
+	card := map[string]any{
+		"schema": "2.0",
+		"config": map[string]any{
+			"width_mode": "fill",
+			"summary":    map[string]string{"content": truncateRunes(firstLine(markdown), 60)},
+		},
+		"body": map[string]any{"elements": elements},
+	}
+	b, _ := json.Marshal(card)
+	return string(b)
+}
+
+var markdownRe = regexp.MustCompile("(?m)(```|\\*\\*|^#{1,6} |^\\s*[-*] |^\\s*\\d+\\. |\\[[^\\]]+\\]\\([^)]+\\)|`[^`]+`|^\\|.*\\|\\s*$)")
 
 func looksLikeMarkdown(s string) bool { return markdownRe.MatchString(s) }
 
 func utf8Len(s string) int { return len([]rune(s)) }
 
-func (m *Manager) replyLark(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, text string) (protocol.ConnectorReplyResult, error) {
+// ReplyFile is an image or file an agent sends with a reply.
+type ReplyFile struct {
+	Name string
+	Data []byte
+}
+
+// ReplyInput is what an agent sends to an external conversation.
+type ReplyInput struct {
+	Text  string
+	Files []ReplyFile
+}
+
+// isReplyImage reports whether a reply file can go out as an inline image (type and size).
+func isReplyImage(f ReplyFile) bool {
+	if len(f.Data) == 0 || len(f.Data) > LarkMaxImageBytes {
+		return false
+	}
+	switch http.DetectContentType(f.Data) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
+		return true
+	}
+	return false
+}
+
+func (m *Manager) replyLark(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, in ReplyInput) (protocol.ConnectorReplyResult, error) {
 	target := firstNonEmpty(conv.Meta.ReplyToMessageID, conv.Meta.RootMessageID)
 	if target == "" {
 		return protocol.ConnectorReplyResult{}, errors.New("conversation has no Lark message to reply to")
 	}
 	api := m.larkAPI(c)
 	inThread := conv.Meta.ChatType != "p2p" && conv.Meta.RootMessageID != "" && conv.Meta.RootMessageID != conv.Meta.ReplyToMessageID
+	m.clearLarkTyping(ctx, api, conv)
+
+	// Upload media first: images go inline, everything else (or an image Lark refuses) as files.
+	var imageKeys []string
+	var fileKeys []string
+	for _, f := range in.Files {
+		if isReplyImage(f) {
+			if key, err := api.UploadImage(ctx, f.Data); err == nil {
+				imageKeys = append(imageKeys, key)
+				continue
+			} else {
+				m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
+			}
+		}
+		if len(f.Data) > LarkMaxFileBytes {
+			return protocol.ConnectorReplyResult{}, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
+		}
+		key, err := api.UploadFile(ctx, firstNonEmpty(f.Name, "file"), f.Data)
+		if err != nil {
+			return protocol.ConnectorReplyResult{}, fmt.Errorf("upload %s: %w", f.Name, err)
+		}
+		fileKeys = append(fileKeys, key)
+	}
+
+	payloads := LarkReplyPayloads(in.Text, imageKeys...)
+	for _, k := range fileKeys {
+		b, _ := json.Marshal(map[string]string{"file_key": k})
+		payloads = append(payloads, LarkPayload{"file", string(b)})
+	}
 	var ids []string
-	for _, p := range LarkReplyPayloads(text) {
+	for _, p := range payloads {
 		id, err := api.Reply(ctx, target, p.MsgType, p.Content, inThread)
 		if err != nil {
 			return protocol.ConnectorReplyResult{ExternalIDs: ids}, err
@@ -597,6 +575,53 @@ func (m *Manager) replyLark(ctx context.Context, c protocol.Connector, conv prot
 	res := protocol.ConnectorReplyResult{ExternalIDs: ids}
 	if len(ids) > 0 {
 		res.ExternalMessageID = ids[len(ids)-1]
+	}
+	return res, nil
+}
+
+// clearLarkTyping removes the "Typing" reaction left on the sender's message and forgets it.
+func (m *Manager) clearLarkTyping(ctx context.Context, api LarkAPI, conv protocol.ExternalConversation) {
+	if conv.Meta.TypingMessageID == "" || conv.Meta.TypingReactionID == "" {
+		return
+	}
+	if err := api.RemoveReaction(ctx, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
+		m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
+	}
+	meta := conv.Meta
+	meta.TypingMessageID, meta.TypingReactionID = "", ""
+	conv.Meta = meta
+	_, _ = m.deps.Store.UpsertExternalConversation(ctx, conv)
+}
+
+// LarkFile downloads an image or file of a message in a Lark conversation, for `ton connectors
+// file`. key is the image_key or file_key from the turn; messageID defaults to the conversation's
+// latest inbound message.
+func (m *Manager) LarkFile(ctx context.Context, conversationID, key, messageID string) (LarkResource, error) {
+	conv, err := m.deps.Store.GetExternalConversation(ctx, conversationID)
+	if err != nil {
+		return LarkResource{}, err
+	}
+	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+	if err != nil {
+		return LarkResource{}, err
+	}
+	if c.Kind != protocol.ConnectorKindLark {
+		return LarkResource{}, errors.New("not a Lark conversation")
+	}
+	msgID := firstNonEmpty(messageID, conv.Meta.ReplyToMessageID)
+	if msgID == "" {
+		return LarkResource{}, errors.New("conversation has no Lark message")
+	}
+	kind := "file"
+	if strings.HasPrefix(key, "img_") {
+		kind = "image"
+	}
+	res, err := m.larkAPI(c).Resource(ctx, msgID, key, kind)
+	if err != nil {
+		return LarkResource{}, err
+	}
+	if res.MimeType == "" {
+		res.MimeType = http.DetectContentType(res.Data)
 	}
 	return res, nil
 }
@@ -627,11 +652,18 @@ func (m *Manager) testLark(ctx context.Context, c protocol.Connector) protocol.C
 			msg += " The connector is disabled, so no long connection is open."
 		}
 	}
-	if len(normalizeList(c.Lark.AllowedUsers)) == 0 {
-		msg += " No allowed users yet: every message will be ignored."
+	if c.FirstMessageAt == "" && res.LongConnection {
+		msg += " Waiting for the first message: send the bot a message in " + larkCloud(c.Lark.Domain) + "."
 	}
 	res.Message = msg
 	return res
+}
+
+func larkCloud(domain string) string {
+	if strings.EqualFold(domain, "lark") {
+		return "Lark"
+	}
+	return "Feishu"
 }
 
 func deref(p *string) string {
