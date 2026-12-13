@@ -5,6 +5,7 @@ import {
   OpenCodeLogo,
 } from "@ton618/ui/icons/logos"
 
+import { HeroApp } from "@/components/site/hero-app/hero-app"
 import { Container } from "@/components/site/primitives"
 import { HeroActions } from "@/components/site/session-cta"
 import { StarfieldBackdrop } from "@/components/site/starfield-backdrop"
@@ -12,8 +13,9 @@ import { GITHUB_URL } from "@/lib/site"
 
 /**
  * A calm hero: a big two-line headline on the left, the supporting copy set
- * right on a 12-column grid, the two actions under the headline, and the
- * pixel starfield behind it all.
+ * right on a 12-column grid, the two actions under the headline, the pixel
+ * starfield behind it all, and then the first showcase: a full ton618 window
+ * with a captain at work.
  */
 export function Hero() {
   return (
@@ -65,6 +67,8 @@ export function Hero() {
             </p>
           </div>
         </div>
+
+        <HeroApp className="mt-16 pb-16 sm:mt-20 sm:pb-20" />
       </Container>
     </header>
   )

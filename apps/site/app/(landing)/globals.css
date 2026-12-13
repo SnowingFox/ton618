@@ -231,3 +231,149 @@
     animation: none;
   }
 }
+
+/* ── Hero app mock (components/site/hero-app) ─────────────────────────────
+   The app's own tokens (packages/ui/styles/tokens.css), scoped to the mock so
+   it reads like the real window in both themes. */
+.ha-root {
+  --ha-bg: oklch(99.4% 0.001 270);
+  --ha-side: oklch(97.2% 0.0015 270);
+  --ha-card: oklch(100% 0 0);
+  --ha-fg: oklch(22% 0.004 270);
+  --ha-muted-1: color-mix(in oklch, var(--ha-fg) 62%, var(--ha-bg));
+  --ha-muted-2: color-mix(in oklch, var(--ha-fg) 48%, var(--ha-bg));
+  --ha-muted-3: color-mix(in oklch, var(--ha-fg) 36%, var(--ha-bg));
+  --ha-border: oklch(0% 0 0 / 0.08);
+  --ha-border-2: oklch(0% 0 0 / 0.12);
+  --ha-soft: oklch(0% 0 0 / 0.045);
+  --ha-active: oklch(0% 0 0 / 0.06);
+  --ha-bubble: oklch(0% 0 0 / 0.05);
+  --ha-link: oklch(52% 0.175 256);
+  --ha-success: oklch(60% 0.19 145);
+  --ha-warning: oklch(60% 0.13 84);
+  --ha-complete: oklch(58% 0.18 298);
+  --ha-danger: oklch(55% 0.19 26);
+  --ha-attention: oklch(70% 0.18 42);
+  --ha-diff-add: oklch(53% 0.16 145);
+  --ha-diff-del: oklch(54% 0.17 26);
+  --ha-frame: 0 0 0 1px oklch(0 0 0 / 0.1), 0 1px 2px oklch(0 0 0 / 0.04), 0 30px 70px -30px oklch(0 0 0 / 0.28);
+}
+
+.dark .ha-root {
+  --ha-bg: oklch(17.5% 0.002 270);
+  --ha-side: oklch(14.5% 0.002 270);
+  --ha-card: oklch(21% 0.002 270);
+  --ha-fg: oklch(94% 0.0015 270);
+  --ha-muted-1: color-mix(in oklch, var(--ha-fg) 68%, var(--ha-bg));
+  --ha-muted-2: color-mix(in oklch, var(--ha-fg) 52%, var(--ha-bg));
+  --ha-muted-3: color-mix(in oklch, var(--ha-fg) 38%, var(--ha-bg));
+  --ha-border: oklch(100% 0 0 / 0.08);
+  --ha-border-2: oklch(100% 0 0 / 0.12);
+  --ha-soft: oklch(100% 0 0 / 0.06);
+  --ha-active: oklch(100% 0 0 / 0.08);
+  --ha-bubble: oklch(100% 0 0 / 0.07);
+  --ha-link: oklch(72% 0.145 252);
+  --ha-success: oklch(72% 0.16 145);
+  --ha-warning: oklch(86% 0.14 94);
+  --ha-danger: oklch(64% 0.19 26);
+  --ha-attention: oklch(76% 0.15 62);
+  --ha-diff-add: oklch(69% 0.15 145);
+  --ha-diff-del: oklch(67% 0.15 25);
+  --ha-frame: 0 0 0 1px oklch(1 0 0 / 0.1), 0 40px 90px -30px oklch(0 0 0 / 0.85);
+}
+
+.ha-window {
+  box-shadow: var(--ha-frame);
+  background: var(--ha-side);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  cursor: default;
+  user-select: none;
+}
+
+.ha-window[data-paused] * {
+  animation-play-state: paused !important;
+}
+
+/* Rows grow from zero height, so new content slides in without a jump. */
+.ha-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 320ms ease;
+}
+
+.ha-reveal[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@keyframes ha-sweep {
+  0%,
+  37.5% {
+    opacity: 1;
+  }
+  37.6%,
+  100% {
+    opacity: 0.18;
+  }
+}
+
+.ha-sweep {
+  animation: ha-sweep 880ms steps(1, end) infinite;
+}
+
+.ha-ping {
+  animation: mini-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.ha-caret {
+  animation: site-caret 1s step-end infinite;
+}
+
+.ha-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    var(--ha-muted-2) 0%,
+    var(--ha-muted-2) 40%,
+    var(--ha-fg) 50%,
+    var(--ha-muted-2) 60%,
+    var(--ha-muted-2) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: site-shimmer 2.2s linear infinite;
+}
+
+@keyframes ha-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+.ha-pop {
+  animation: ha-pop 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ha-reveal {
+    transition: none;
+  }
+
+  .ha-sweep,
+  .ha-ping,
+  .ha-caret,
+  .ha-pop {
+    animation: none;
+  }
+
+  .ha-shimmer {
+    animation: none;
+    background: none;
+    color: var(--ha-muted-2);
+  }
+}
