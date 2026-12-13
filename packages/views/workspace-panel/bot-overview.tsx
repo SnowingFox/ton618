@@ -157,6 +157,13 @@ function CrewThreadRow({
           {member.title || "Untitled thread"}
         </span>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+          <span
+            className="inline-flex shrink-0 items-center"
+            title={isCloud ? "Cloud machine" : "Local"}
+          >
+            <EnvIcon aria-label={isCloud ? "Cloud machine" : "Local"} className="size-3 text-muted-foreground-2" />
+          </span>
+          <span className="text-muted-foreground-3">·</span>
           {modelSlug && (
             <>
               <span className="inline-flex min-w-0 items-center gap-1">
@@ -171,13 +178,6 @@ function CrewThreadRow({
               <span className="text-muted-foreground-3">·</span>
             </>
           )}
-          <span
-            className="inline-flex shrink-0 items-center"
-            title={isCloud ? "Cloud machine" : "Local"}
-          >
-            <EnvIcon aria-label={isCloud ? "Cloud machine" : "Local"} className="size-3 text-muted-foreground-2" />
-          </span>
-          <span className="text-muted-foreground-3">·</span>
           {member.code && (
             <>
               <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
