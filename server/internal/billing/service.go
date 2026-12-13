@@ -853,7 +853,7 @@ func (l *Ledger) AdmitModel(ctx context.Context, workspaceID string) Admission {
 		return Admission{Allowed: true}
 	}
 	return l.deny(workspaceID, CodeOutOfCredits,
-		"Out of credits: add balance or choose a plan, or run the model on your own API key or subscription", map[string]any{"kind": "model"})
+		"Out of credits", map[string]any{"kind": "model"})
 }
 
 // --- admin operations ---
