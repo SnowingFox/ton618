@@ -58,7 +58,7 @@ export interface StarfieldScene {
   cols: number
   rows: number
   galaxy: GalaxyGeometry
-  nebulae: readonly NebulaGeometry[]
+  nebula: NebulaGeometry
   stars: readonly PixelStar[]
 }
 
@@ -277,22 +277,15 @@ export function sampleGalaxyDensity(
 }
 
 /**
- * Two wispy emission nebulae: one stretched across the open top sky, one
- * around the lower-right star cluster.
+ * One wispy emission nebula stretched across the open top sky, between the
+ * corner veil and the spiral galaxy.
  */
-export function computeNebulae(cols: number, rows: number): NebulaGeometry[] {
+export function computeNebula(cols: number, rows: number): NebulaGeometry {
   const aspect = cols / Math.max(1, rows)
-  const isWide = aspect >= 1.05
-  if (isWide) {
-    return [
-      { cx: cols * 0.47, cy: rows * 0.1, rx: cols * 0.15, ry: rows * 0.075, rotation: -0.12, seed: 0x5eed1, strength: 0.66 },
-      { cx: cols * 0.75, cy: rows * 0.8, rx: cols * 0.12, ry: rows * 0.11, rotation: 0.35, seed: 0x5eed2, strength: 0.72 },
-    ]
+  if (aspect >= 1.05) {
+    return { cx: cols * 0.47, cy: rows * 0.1, rx: cols * 0.15, ry: rows * 0.075, rotation: -0.12, seed: 0x5eed1, strength: 0.66 }
   }
-  return [
-    { cx: cols * 0.32, cy: rows * 0.09, rx: cols * 0.26, ry: rows * 0.06, rotation: -0.1, seed: 0x5eed1, strength: 0.62 },
-    { cx: cols * 0.7, cy: rows * 0.91, rx: cols * 0.22, ry: rows * 0.065, rotation: 0.18, seed: 0x5eed2, strength: 0.66 },
-  ]
+  return { cx: cols * 0.32, cy: rows * 0.09, rx: cols * 0.26, ry: rows * 0.06, rotation: -0.1, seed: 0x5eed1, strength: 0.62 }
 }
 
 function hash2(ix: number, iy: number, seed: number): number {
@@ -380,7 +373,7 @@ export function buildStarfieldScene(
   const minDim = Math.min(safeCols, safeRows)
   const rng = mulberry32(seed)
   const galaxy = computeGalaxyGeometry(safeCols, safeRows)
-  const nebulae = computeNebulae(safeCols, safeRows)
+  const nebula = computeNebula(safeCols, safeRows)
   const stars: PixelStar[] = []
 
   // Layer drift velocities (cells/sec): gentle shallow diagonal cosmic drift
@@ -460,9 +453,9 @@ export function buildStarfieldScene(
   }> = [
     // Upper-left open cluster nestled inside the Capy dither fade
     { nx: 0.14, ny: 0.22, radiusRatio: 0.075, count: 10, layer: 1, hasDiamond: true },
-    // Lower-left-of-center cluster
-    { nx: 0.31, ny: 0.9, radiusRatio: 0.06, count: 7, layer: 1, hasDiamond: true },
-    // Lower-right cluster: young stars lighting the lower-right nebula
+    // Lower-left open cluster counter-balancing the upper-right spiral galaxy
+    { nx: 0.13, ny: 0.81, radiusRatio: 0.068, count: 8, layer: 1, hasDiamond: true },
+    // Lower-right delicate cluster tucked into the bottom-right wisp
     { nx: 0.87, ny: 0.82, radiusRatio: 0.055, count: 6, layer: 0, hasDiamond: false },
   ]
 
@@ -595,7 +588,7 @@ export function buildStarfieldScene(
     cols: safeCols,
     rows: safeRows,
     galaxy,
-    nebulae,
+    nebula,
     stars,
   }
 }
