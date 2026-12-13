@@ -16,7 +16,7 @@ import { Section } from "@/components/site/primitives"
  */
 export function Products() {
   return (
-    <Section id="products" aria-label="Products" className="mt-24 sm:mt-36">
+    <Section id="products" aria-label="Products" className="mt-4 sm:mt-8">
       <p className="mb-6 text-[13px] leading-5 font-medium text-muted-foreground">Products</p>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:gap-5">
         <ProductCard
