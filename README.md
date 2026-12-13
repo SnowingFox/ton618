@@ -142,6 +142,27 @@ make link-cli       # build `ton` and link it to ~/.local/bin/ton
 
 `make help` lists every target; `make dev-auth` runs the server with multi-user sign-in ([auth setup](docs/auth-and-product-setup.md)).
 
+### One domain for the site, the app and the API
+
+In production one domain serves everything: `apps/site` hosts the landing pages and mounts the app, and the Go server answers `/api`, `/ws` and `/gateway`. One origin means one session cookie and one sign-in. The docs keep their own domain.
+
+| Path on `ton618.ai-skills.sh` | Served by |
+|---|---|
+| `/`, `/features` | `apps/site` landing pages |
+| `/new`, `/threads/*`, `/bots/*`, `/fleet`, `/issues`, `/machines/*`, `/settings/*`, `/signin` … | the app (`packages/views`), mounted client-side by `apps/site` |
+| `/api/*`, `/ws/*`, `/gateway/*` | `ton618-server` |
+| `/docs/*` | 308 redirect to `docs-ton618.ai-skills.sh` (`apps/docs`) |
+
+Run it locally the same way:
+
+```bash
+make server                       # ton618-server on :8618
+cd apps/docs && bun run dev       # docs on :5191
+cd apps/site && bun run dev       # site + app on :5190; proxies /api, /ws, /gateway to :8618
+```
+
+In production, route `/api`, `/ws` and `/gateway` to the server and everything else to `next start` (`apps/site`), and set `TON618_PUBLIC_URL=https://ton618.ai-skills.sh` on the server. [apps/site/ROUTING.md](apps/site/ROUTING.md) has the full route table, a `cloudflared` example and the environment variables (`DOCS_URL`, `TON618_SERVER_URL`).
+
 <details>
 <summary>The local owner and the local secret</summary>
 
@@ -214,11 +235,11 @@ One Go server holds all durable state in PostgreSQL: threads, turns, bots, issue
 
 ```text
 apps/
-  web/       Vite + React app (served by ton618-server in production)
+  site/      ton618.ai-skills.sh: landing pages + the app on one domain (Next.js)
+  docs/      docs-ton618.ai-skills.sh (Fumadocs)
+  web/       Vite host for the same app (dev loop; ton618-server can serve its build)
   desktop/   Electron app (built-in browser host, auto-update)
   cli/       `ton`: command-line client for people and agents
-  site/      Marketing site (ton618.ai-skills.sh)
-  docs/      Documentation (docs-ton618.ai-skills.sh, Fumadocs)
 packages/
   core/      Protocol types, REST + WebSocket client, stores and query hooks
   views/     Shared screens: home, threads, fleet, bots, issues, machines, projects, settings
