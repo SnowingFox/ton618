@@ -526,6 +526,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/quotas", s.handleListQuotas)
 		api.Post("/quotas/probe", s.handleProbeQuotas)
 		api.Get("/usage", s.handleGetUsage)
+		api.Get("/usage/summary", s.handleGetUsageSummary)
 
 		// Execution Targets
 		api.Get("/targets", s.handleListTargets)
