@@ -1,6 +1,7 @@
 import * as React from "react";
-import { ArrowUpRight } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
 import {
+  useCaptains,
   useFleetSummary,
   useIssue,
   useThreads,
@@ -12,7 +13,9 @@ import {
   type Thread,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
+import { AppLink } from "../navigation";
 
 /* -------------------------------------------------------------------------- */
 /* Model                                                                      */
@@ -341,19 +344,65 @@ export function inboundPreviewText(message: InboundMessage): string {
   return message.body.replace(/\s+/g, " ").trim();
 }
 
-/** "Message from TH-78" line above the bubble, with linked sender chips. */
+/** The sending thread when it is a Captain (avatar, name, id), else undefined. */
+function useCaptainSender(message: InboundMessage) {
+  const captains = useCaptains({ staleTime: 30_000 });
+  const thread = useResolvedThreadRef(
+    message.kind === "thread" ? message.threadId : undefined,
+    message.kind === "thread" ? message.threadCode : undefined,
+  );
+  if (message.kind !== "thread") return undefined;
+  const id = message.threadId || (thread ? refId(thread) : undefined);
+  const code = message.threadCode?.toUpperCase();
+  const card = (captains.data ?? []).find(
+    (c) => (id && c.id === id) || (code && c.code?.toUpperCase() === code),
+  );
+  if (card) return { id: card.id, name: card.title || "Captain", avatar: card.captainAvatar };
+  if (message.isBot || (thread && "isCaptain" in thread && thread.isCaptain)) {
+    return { id: id ?? "", name: message.title || thread?.title || "Captain", avatar: undefined };
+  }
+  return undefined;
+}
+
+/**
+ * "Message from …" header above an inbound bubble: a Captain shows its pixel avatar and name,
+ * another thread a chat glyph and its title, both linking to the sender; issue comments and
+ * connector messages keep their linked chips.
+ */
 function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.Element {
-  const chipClass = "mx-0 text-[11.5px]";
+  const captain = useCaptainSender(message);
+  const thread = useResolvedThreadRef(
+    message.kind === "thread" && !captain ? message.threadId : undefined,
+    message.kind === "thread" && !captain ? message.threadCode : undefined,
+  );
+  const chipClass = "mx-0 text-[12px]";
+  const senderLink =
+    "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground-1 underline decoration-border-3 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-1 focus-visible:ring-ring/40";
+
+  let icon: React.ReactNode = <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
   let from: React.ReactNode;
   switch (message.kind) {
     case "thread":
-      from = (
-        <ThreadRefChip
-          threadId={message.threadId}
-          threadCode={message.threadCode}
-          className={chipClass}
-        />
-      );
+      if (captain) {
+        icon = <CaptainAvatar avatar={captain.avatar} name={captain.name} seed={captain.id || captain.name} size={16} />;
+        from = captain.id ? (
+          <AppLink to={`/bots/${captain.id}`} className={senderLink}>
+            <span className="truncate">{captain.name}</span>
+          </AppLink>
+        ) : (
+          <span className="truncate text-muted-foreground-1">{captain.name}</span>
+        );
+      } else {
+        const title = message.title || thread?.title;
+        const id = message.threadId || (thread ? refId(thread) : undefined);
+        from = id && title ? (
+          <AppLink to={`/threads/${id}`} className={senderLink} title={message.threadCode}>
+            <span className="truncate">{title}</span>
+          </AppLink>
+        ) : (
+          <ThreadRefChip threadId={message.threadId} threadCode={message.threadCode} className={chipClass} />
+        );
+      }
       break;
     case "crew_update":
       from = message.items.length > 0 ? (
@@ -398,9 +447,10 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
   return (
     <span
       data-slot="inbound-message-from"
-      className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1 pr-1 text-[11.5px] text-muted-foreground-2"
+      data-sender={captain ? "captain" : message.kind}
+      className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 text-muted-foreground-2"
     >
-      <ArrowUpRight aria-hidden="true" className="size-3 shrink-0 rotate-180 text-muted-foreground-3" />
+      <span className="inline-flex shrink-0 items-center">{icon}</span>
       <span className="shrink-0">{lead}</span>
       {from}
     </span>

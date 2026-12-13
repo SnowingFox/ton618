@@ -14,6 +14,7 @@ client-side. It isn't rewritten as Next pages.
 |---|---|---|
 | `/` | site | `app/(landing)/page.tsx`, static, SEO metadata |
 | `/features` | site | `app/(landing)/features/page.tsx`, static |
+| `/features/threads`, `/features/captains`, `/features/machines` | site | `app/(landing)/features/[slug]/page.tsx`, static (`FEATURE_PAGES` in `lib/site.ts`) |
 | `/icon.svg`, `/_next/*` | site | Next assets |
 | `/docs`, `/docs/*` | docs | 308 to `DOCS_URL` (default `https://docs-ton618.ai-skills.sh`), path kept |
 | `/api/*` | server | ton618-server REST API (auth, sign-in callbacks, webhooks included) |
@@ -81,9 +82,12 @@ carries it.
   load. A 401 sends you to `/signin?return=…`, the app's own sign-in page on the same origin.
 - **Landing header:** asks the same endpoint (`components/site/session.tsx`).
   - 200 (signed in): the primary button is **Open app** and links to `/new`.
-  - 401 (signed out): **Sign in**, linking to `/signin?return=/new`, plus **Get started**,
-    linking to the docs install guide.
+  - 401 (signed out): **Sign in** plus **Continue in web**, both linking to
+    `/signin?return=/new`.
   - While the check runs, both slots keep their size.
+- **Hero and CTA:** **Download the desktop app** (GitHub releases) next to **Continue in web**,
+  which links to `/new` when signed in and `/signin?return=/new` otherwise. The label never
+  changes, only the link.
 - **Docs:** public, no auth. They link back to the app at `https://ton618.ai-skills.sh/new`.
 
 ## API and WebSocket URLs

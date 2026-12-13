@@ -89,39 +89,82 @@ html > body[data-scroll-locked] {
   letter-spacing: 0.02em;
 }
 
-/* ── docs.capy.ai-style chrome ─────────────────────────────────────────────
- * Sidebar flush with the background, the page in a hairline card with large
- * radius, a quiet TOC on the right, and generous line height. */
+/* ── Docs chrome ───────────────────────────────────────────────────────────
+ * A dense sidebar flush with the background, the page on a hairline panel with
+ * a 12px radius, one 760px measure, and a quiet TOC. Type: 15px body at 1.7,
+ * 28px titles, 18px h2. Cards, callouts, code and tables share one 10px radius,
+ * a hairline ring and the same soft surface, so nothing shouts. */
 :root {
-  --fd-sidebar-width: 268px;
-  --fd-toc-width: 240px;
+  --fd-sidebar-width: 252px;
+  --fd-toc-width: 232px;
+  --ton-radius-card: 10px;
+  --ton-ring: 0 0 0 1px var(--color-fd-border);
+  --ton-ring-strong: 0 0 0 1px color-mix(in oklch, var(--color-fd-foreground) 14%, transparent);
+  --ton-panel: oklch(100% 0 0);
+  --ton-section: oklch(0% 0 0 / 0.035);
 }
 
+.dark {
+  --ton-panel: oklch(16.5% 0.002 270);
+  --ton-section: oklch(100% 0 0 / 0.04);
+}
+
+/* Sidebar: no card, no border, compact 34px rows. */
 #nd-sidebar {
   background: var(--color-fd-background);
   border-inline-end: 0;
+  font-size: 14px;
 }
 
+#nd-sidebar a[data-active],
+#nd-sidebar button {
+  min-height: 32px;
+  padding-block: 6px;
+  border-radius: 7px;
+}
+
+#nd-sidebar a[data-active="true"] {
+  background: var(--ton-section);
+  color: var(--color-fd-foreground);
+  font-weight: 500;
+}
+
+#nd-sidebar a[data-active="false"]:hover {
+  background: var(--ton-section);
+  color: var(--color-fd-foreground);
+}
+
+/* Section labels (`---Section---` in meta.json): small, muted, tight to their rows. */
+#nd-sidebar p {
+  margin-top: 20px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-fd-muted-foreground);
+}
+
+#nd-sidebar p:first-child {
+  margin-top: 4px;
+}
+
+/* The page sits on a panel with a hairline ring, like a window in the app. */
 #nd-docs-layout main {
-  padding: 10px 10px 10px 0;
+  padding: 8px 8px 8px 0;
 }
 
 #nd-page {
-  max-width: 860px;
   font-size: 15px;
 }
 
 @media (min-width: 768px) {
-  #nd-docs-layout main {
-    padding-block: 10px;
-  }
   #nd-docs-layout main > #nd-page {
-    background: var(--color-fd-card);
-    border: 1px solid var(--color-fd-border);
-    border-radius: 16px;
+    background: var(--ton-panel);
+    box-shadow: var(--ton-ring);
+    border-radius: 12px;
     max-width: none;
-    min-height: calc(100dvh - 20px);
-    padding-inline: clamp(24px, 4vw, 56px);
+    min-height: calc(100dvh - 16px);
+    padding-inline: clamp(24px, 4vw, 64px);
+    padding-top: 56px;
   }
   #nd-docs-layout main > #nd-page > * {
     width: 100%;
@@ -131,35 +174,186 @@ html > body[data-scroll-locked] {
 }
 
 #nd-page h1 {
-  font-size: 2rem;
-  letter-spacing: -0.02em;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
   font-weight: 600;
+  text-wrap: balance;
 }
 
 #nd-page .prose {
   font-size: 15px;
-  line-height: 1.75;
+  line-height: 1.7;
+  --tw-prose-body: color-mix(in oklch, var(--color-fd-foreground) 86%, var(--color-fd-background));
+  --tw-prose-bold: var(--color-fd-foreground);
+  --tw-prose-headings: var(--color-fd-foreground);
 }
 
-#nd-page .prose :where(h2) {
-  font-size: 1.4rem;
+#nd-page .prose :where(h2):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+  font-size: 19px;
+  line-height: 1.3;
   letter-spacing: -0.015em;
-  font-weight: 500;
+  font-weight: 600;
   margin-top: 2.6em;
+  margin-bottom: 0.7em;
 }
 
-#nd-page .prose :where(h3) {
-  font-size: 1.1rem;
+#nd-page .prose :where(h3):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
+  font-size: 16px;
+  font-weight: 600;
+  margin-top: 2em;
+}
+
+#nd-page .prose :where(p, ul, ol):not(:where([class~="not-prose"] *)) {
+  margin-block: 0.85em;
+}
+
+#nd-page .prose :where(li):not(:where([class~="not-prose"] *)) {
+  margin-block: 0.3em;
+}
+
+#nd-page .prose :where(code):not(:where(pre *, [class~="not-prose"] *)) {
+  border: 0;
+  border-radius: 5px;
+  padding: 0.12em 0.38em;
+  background: var(--ton-section);
+  box-shadow: var(--ton-ring);
+  font-size: 0.86em;
+  font-weight: 450;
+}
+
+/* Tables: one hairline frame, a tinted header row, roomy cells. */
+#nd-page .prose :where(table):not(:where([class~="not-prose"] *)) {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: var(--ton-radius-card);
+  box-shadow: var(--ton-ring);
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.55;
+  margin-block: 1.4em;
+}
+
+#nd-page .prose :where(thead th):not(:where([class~="not-prose"] *)) {
+  background: var(--ton-section);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-fd-foreground);
+}
+
+#nd-page .prose :where(th, td):not(:where([class~="not-prose"] *)) {
+  padding: 9px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--color-fd-border);
+  text-align: start;
+}
+
+#nd-page .prose :where(tbody tr:last-child td):not(:where([class~="not-prose"] *)) {
+  border-bottom: 0;
+}
+
+/* Code blocks: the panel tint, a hairline ring, a quieter title bar. */
+#nd-page figure.shiki {
+  border: 0;
+  border-radius: var(--ton-radius-card);
+  box-shadow: var(--ton-ring);
+  background: color-mix(in oklch, var(--color-fd-muted) 70%, var(--ton-panel));
+  margin-block: 1.2em;
+}
+
+#nd-page figure.shiki pre {
+  font-size: 12.75px;
+  line-height: 1.7;
+}
+
+#nd-page figure.shiki > div:first-child:not(:only-child) {
+  height: 36px;
+  font-size: 12.5px;
+  background: var(--ton-section);
+}
+
+/* Cards: compact tiles with an icon chip, hairline ring, lift on hover. */
+#nd-page .grid > [data-card] {
+  border: 0;
+  border-radius: var(--ton-radius-card);
+  background: var(--ton-panel);
+  box-shadow: var(--ton-ring);
+  padding: 14px 16px;
+  transition: box-shadow 150ms, background-color 150ms;
+}
+
+#nd-page .grid > a[data-card]:hover {
+  background: var(--ton-panel);
+  box-shadow: var(--ton-ring-strong), 0 6px 18px -10px oklch(0% 0 0 / 0.18);
+}
+
+#nd-page .grid > [data-card] > div:first-child:has(svg) {
+  box-shadow: none;
+  border: 0;
+  background: var(--ton-section);
+  color: var(--color-fd-foreground);
+  border-radius: 7px;
+  padding: 7px;
+  margin-bottom: 10px;
+}
+
+#nd-page .grid > [data-card] h3 {
+  margin: 0 0 2px;
+  font-size: 14px;
   font-weight: 500;
 }
 
-#nd-page .prose :where(table) {
+#nd-page .grid > [data-card] > div:last-child {
   font-size: 13.5px;
   line-height: 1.55;
 }
 
+#nd-page .prose .grid:has(> [data-card]) {
+  gap: 8px;
+  margin-block: 1.2em 2em;
+}
+
+/* Callouts: a flat card with the type's color only on the icon. */
+#nd-page .prose div:has(> div[role="none"]) {
+  border: 0;
+  border-radius: var(--ton-radius-card);
+  background: var(--ton-panel);
+  box-shadow: var(--ton-ring);
+  padding: 14px 16px;
+  gap: 10px;
+  font-size: 14px;
+}
+
+#nd-page .prose div:has(> div[role="none"]) > div[role="none"] {
+  display: none;
+}
+
+/* Steps: numbered rail with round number badges. */
+#nd-page .fd-steps {
+  border-inline-start-color: var(--color-fd-border);
+}
+
+#nd-page .fd-step::before {
+  background: var(--ton-panel);
+  box-shadow: var(--ton-ring-strong);
+  color: var(--color-fd-muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Screenshots: the same ring and radius as everything else. */
+#nd-page figure.not-prose > div:first-child:has(> img) {
+  border: 0;
+  border-radius: 12px;
+  box-shadow: var(--ton-ring), 0 18px 40px -24px oklch(0% 0 0 / 0.25);
+}
+
+/* Right rail: quiet, small, aligned to the title. */
 #nd-toc {
-  padding-top: 3.5rem;
+  padding-top: 56px;
+  font-size: 13px;
 }
 
 #nd-toc .ton-quiet-action {
@@ -171,11 +365,4 @@ html > body[data-scroll-locked] {
 
 #nd-toc .ton-quiet-action:hover {
   color: var(--color-fd-foreground);
-}
-
-/* Section labels in the sidebar: small and muted, like capy. */
-#nd-sidebar p {
-  font-size: 13px;
-  color: var(--color-fd-muted-foreground);
-  font-weight: 400;
 }
