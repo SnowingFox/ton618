@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -668,6 +669,13 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 		}
 	}
 
+	if turns, err := store.ListTurns(ctx, crew.ID); err != nil || len(turns) == 0 {
+		t.Fatalf("crew turns: %v (%d)", err, len(turns))
+	} else if src := turns[len(turns)-1].Source; src == nil || src.Kind != protocol.MessageSourceIssueComment ||
+		src.IssueCode != iss.Code || src.Author != "Alice" {
+		t.Fatalf("issue comment wake source = %+v", src)
+	}
+
 	// 2. User comment explicitly mentioning @<CaptainTitle> wakes the captain instead of crew.
 	postComment("", `{"body":"Hey @`+botName+`, can we split this into two PRs?","authorName":"Alice"}`)
 	got = waitWake(bot.ID)
@@ -694,4 +702,136 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	if !strings.Contains(got.prompt, "Following up after crew archived") {
 		t.Fatalf("fallback captain wake prompt unexpected:\n%s", got.prompt)
 	}
+}
+
+// TestThreadMessageRecordsSender covers POST /api/threads/{id}/messages (`ton threads tell`):
+// only an agent thread may send, the turn carries a thread source naming the sender (so the UI
+// does not draw it as the owner's message), and the agent still gets a plain-text header.
+func TestThreadMessageRecordsSender(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	suffix := uuid.NewString()[:6]
+
+	bot, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base,
+		BotHome: filepath.Join(base, "bot-home"), Title: "TellBot " + suffix, TitleSource: "user",
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread bot: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+	crew, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base,
+		Title: "Tell Crew " + suffix, TitleSource: "user", Harness: protocol.HarnessClaudeCode, CaptainID: bot.ID,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread crew: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), crew.ID) })
+	other, err := store.CreateThread(ctx, protocol.Thread{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base,
+		Title: "Unrelated " + suffix, TitleSource: "user", Harness: protocol.HarnessClaudeCode,
+	})
+	if err != nil {
+		t.Fatalf("CreateThread other: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), other.ID) })
+
+	calls := make(chan issueWakeCall, 10)
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", filepath.Join(base, "wt")))
+	reg := harness.NewRegistry(nil)
+	reg.Register(&issueWakeFakeRunner{id: protocol.HarnessClaudeCode, calls: calls})
+	coord := turn.NewCoordinator(store, hub, reg, nil, nil)
+	coord.SetCrewWakeDebounce(10 * time.Second)
+	t.Cleanup(func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		coord.Shutdown(shutCtx)
+	})
+	tokens := map[string]auth.Principal{
+		"ton_tt_crew": {Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: crew.ID, TurnID: "tu-c"},
+	}
+	router := NewServer(Dependencies{
+		Config: config.Config{AuthMode: "local"}, DB: store, NodeHub: hub, Coordinator: coord,
+		Auth: fakeResolver{tokens: tokens},
+	}).Router()
+
+	post := func(token, acting, threadID, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/threads/"+threadID+"/messages", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if token == "" {
+			req.RemoteAddr = "127.0.0.1:50000"
+			req.Host = "127.0.0.1:8618"
+		} else {
+			req.RemoteAddr = "192.168.5.2:1"
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if acting != "" {
+			req.Header.Set(ActingThreadHeader, acting)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// The owner has no sender thread.
+	if rec := post("", "", crew.ID, `{"message":"hi"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no_sender") {
+		t.Fatalf("owner message: %d %s", rec.Code, rec.Body)
+	}
+	// A thread cannot message itself.
+	if rec := post("", crew.ID, crew.ID, `{"message":"hi"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("self message: %d %s", rec.Code, rec.Body)
+	}
+	// A crew turn token cannot message an unrelated thread.
+	if rec := post("ton_tt_crew", "", other.ID, `{"message":"hi"}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("crew -> unrelated: %d %s", rec.Code, rec.Body)
+	}
+
+	// The captain (local CLI, acting-thread header) messages its idle crew: a turn starts.
+	rec := post("", bot.ID, crew.ID, `{"message":"Please rebase on main."}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("captain -> crew: %d %s", rec.Code, rec.Body)
+	}
+	var tr protocol.TurnRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
+		t.Fatal(err)
+	}
+	if tr.Source == nil || tr.Source.Kind != protocol.MessageSourceThread || tr.Source.ThreadID != bot.ID || !tr.Source.IsBot {
+		t.Fatalf("turn source = %+v, want thread source from bot %s", tr.Source, bot.ID)
+	}
+	select {
+	case c := <-calls:
+		want := fmt.Sprintf("[message from %s %q]\nPlease rebase on main.", bot.Code, bot.Title)
+		if c.threadID != crew.ID || !strings.Contains(c.prompt, want) {
+			t.Fatalf("crew prompt = %q (thread %s), want it to contain %q", c.prompt, c.threadID, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the crew turn")
+	}
+	_ = coord.WaitThreadIdle(ctx, crew.ID)
+	stored, err := store.GetTurn(ctx, tr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Source == nil || stored.Source.ThreadID != bot.ID || stored.Source.ThreadCode != bot.Code {
+		t.Fatalf("stored turn source = %+v", stored.Source)
+	}
+
+	// The crew (turn token) replies to its captain.
+	if rec := post("ton_tt_crew", "", bot.ID, `{"message":"Rebased, tests pass."}`); rec.Code != http.StatusCreated && rec.Code != http.StatusAccepted {
+		t.Fatalf("crew -> captain: %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case c := <-calls:
+		if c.threadID != bot.ID || !strings.Contains(c.prompt, "[message from "+crew.Code) {
+			t.Fatalf("captain prompt = %q (thread %s)", c.prompt, c.threadID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the captain turn")
+	}
+	_ = coord.WaitThreadIdle(ctx, bot.ID)
 }

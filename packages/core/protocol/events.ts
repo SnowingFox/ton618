@@ -24,6 +24,7 @@ import type { QuotaStatus, QuotaWindow } from "./models";
 import type {
   ExecutionTarget,
   GitHeadInfo,
+  MessageSource,
   NodeInfo,
   NodeStatus,
   TargetStatus,
@@ -42,6 +43,8 @@ export interface TurnStartedEvent {
   fastMode?: boolean;
   planMode?: boolean;
   userMessage?: string;
+  /** Set when an agent or integration sent the message that started this turn. */
+  source?: MessageSource;
   startedAt?: string;
 }
 
@@ -267,6 +270,8 @@ export interface TurnSteeredEvent {
   /** All steer IDs coalesced into this combined message (when multiple were queued). */
   mergedSteerIds?: string[];
   attachments?: TurnAttachment[];
+  /** Set when an agent or integration sent this steer. */
+  source?: MessageSource;
   ts?: string;
 }
 

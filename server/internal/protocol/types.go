@@ -287,6 +287,9 @@ type ChatBlock struct {
 	Text           string           `json:"text,omitempty"`
 	SteerText      string           `json:"steerText,omitempty"`
 	Attachments    []TurnAttachment `json:"attachments,omitempty"`
+	// Source is set when the steer came from another thread, a crew update, an issue comment
+	// or a connector rather than the owner (steer blocks and turn_steered events).
+	Source *MessageSource `json:"source,omitempty"`
 
 	// task (subagent / background shell / monitor)
 	Task *BackgroundTask `json:"task,omitempty"`
@@ -312,6 +315,8 @@ type StreamEvent struct {
 	PlanMode    *bool       `json:"planMode,omitempty"`
 	UserMessage string      `json:"userMessage,omitempty"`
 	StartedAt   string      `json:"startedAt,omitempty"`
+	// Source (turn_started / turn_steered): who sent the message when it was not the owner.
+	Source *MessageSource `json:"source,omitempty"`
 
 	// text_delta / thinking_delta / thinking_done
 	Delta      string `json:"delta,omitempty"`
@@ -1268,6 +1273,7 @@ type TurnRecord struct {
 	TurnIndex                 int              `json:"turnIndex,omitempty"`
 	UserMessage               string           `json:"userMessage"`
 	Attachments               []TurnAttachment `json:"attachments,omitempty"`
+	Source                    *MessageSource   `json:"source,omitempty"`
 	Harness                   HarnessID        `json:"harness"`
 	ModelKey                  string           `json:"modelKey"`
 	RouteID                   string           `json:"routeId"`

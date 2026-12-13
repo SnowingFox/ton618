@@ -12,6 +12,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
     ['threads create [options]', 'Create a thread (optionally as your crew and/or with initial message)'],
     ['threads send <id> <message>', 'Send a new user turn to an idle thread'],
     ['threads steer <id> <text>', 'Steer an actively running turn mid-flight'],
+    ['threads tell <id> <message>', 'Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle.'],
     ['threads cancel <id>', 'Cancel the active turn on a thread'],
     ['threads compact <id>', 'Compact conversation context on a thread'],
     ['threads update <id> [options]', 'Update title, harness, model, effort, permission, pin, archive'],
@@ -43,7 +44,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       title: 'Creating & sending turns',
       options: [
         ['--title <title>', 'Thread title (create, update)'],
-        ['-m, --message <text>', 'Initial or turn message (create, send)'],
+        ['-m, --message <text>', 'Initial or turn message (create, send, steer, tell)'],
         ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain); project, machine and model default to the bot\'s crew settings'],
         ['--cwd <path>', 'Working directory (create)'],
         ['--branch <name>', 'Git branch (create)'],
@@ -92,6 +93,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['ton threads create --crew --title "Fix tests" --message "Run go test and fix failures"', 'Spawn a crew thread assigned to $TON618_BOT_ID and launch turn 1.'],
         ['ton threads send abe88bb5 "Summarize your changes"', 'Send a follow-up turn.'],
         ['ton threads steer abe88bb5 "Skip UI tests for now"', 'Steer an in-flight turn.'],
+        ['ton threads tell TH-74 "TON-57 is ready for review"', 'From inside a thread: message your captain or a crew thread as yourself (not as the owner).'],
         ['ton threads watch abe88bb5 --wait-timeout 180', 'Wait until the thread finishes or needs attention.'],
       ],
     },
@@ -109,6 +111,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
     'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).',
     'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',
+    '`tell` only works inside a ton618 thread ($TON618_THREAD_ID); the recipient sees the message as from your thread. Use `send` to act as the owner.',
     '`create --crew` without --project leaves the project to the server: the issue\'s project, else the bot\'s. A bot past its maxConcurrentCrew gets HTTP 429 `crew_limit`.',
   ],
 };
@@ -121,6 +124,7 @@ export const THREADS_COMMANDS: HelpCommand[] = [
   { name: 'threads create', description: 'Spawn a new thread (optionally as a bot\'s crew)', options: [] },
   { name: 'threads send', description: 'Send a message turn to a thread', options: [] },
   { name: 'threads steer', description: 'Steer an active turn mid-flight', options: [] },
+  { name: 'threads tell', description: 'Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle.', options: [] },
   { name: 'threads cancel', description: 'Cancel an active turn', options: [] },
   { name: 'threads watch', description: 'Wait until a thread leaves running state', options: [] },
 ];

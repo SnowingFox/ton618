@@ -72,6 +72,7 @@ func TestTurnTokenMayCall(t *testing.T) {
 		Target:   func() string { return "tg1" },
 		Machine:  func() string { return "m1" },
 		Controls: func(id string) bool { return id == "th-crew" },
+		Teammate: func(id string) bool { return id == "th-captain" || id == "th-sibling" },
 	}
 	noMachine := sc
 	noMachine.Machine = func() string { return "" }
@@ -154,6 +155,13 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/threads/th-own/turns/tu1/edit", sc, false},
 		{"POST", "/api/threads/th-own/turns/tu1/rewind", sc, false},
 		{"POST", "/api/threads/th-own/compact", sc, false},
+		// Thread messages (`ton threads tell`): crew, captain and fellow crew; not itself or others.
+		{"POST", "/api/threads/th-crew/messages", sc, true},
+		{"POST", "/api/threads/th-captain/messages", sc, true},
+		{"POST", "/api/threads/th-sibling/messages", sc, true},
+		{"POST", "/api/threads/th-own/messages", sc, false},
+		{"POST", "/api/threads/th-other/messages", sc, false},
+		{"POST", "/api/threads/th-captain/turns", sc, false},
 		// A human decides approvals, plans and questions, on every thread.
 		{"POST", "/api/threads/th-own/approvals/a1/decide", sc, false},
 		{"POST", "/api/threads/th-crew/approvals/a1/decide", sc, false},

@@ -5,6 +5,7 @@ import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
 import {
   resolveCaptainRef,
+  resolveCurrentThreadId,
   resolveThreadId,
   type TonCommandRuntime,
 } from '../../runtime';
@@ -52,6 +53,53 @@ export const runThreadsSendCommand = async (
   writeLine(
     runtime,
     `Sent turn ${turn.id} on thread ${shortId(threadId)}  status=${formatStatus(turn.status, colorize)}  harness=${turn.harness}`
+  );
+  return 0;
+};
+
+/**
+ * `ton threads tell <id> <message>`: message another thread as the calling agent thread. The
+ * recipient sees it as from this thread (not the owner). Steers a running turn, starts one when idle.
+ */
+export const runThreadsTellCommand = async (
+  rawId: string | undefined,
+  messageParts: string[],
+  options: ThreadsControlOptions,
+  runtime: TonCommandRuntime
+): Promise<number> => {
+  const message = options.message?.trim() || messageParts.join(' ').trim();
+  if (!rawId || !message) {
+    throw new SilentError('Usage: ton threads tell <threadId> <message>');
+  }
+  const selfId = resolveCurrentThreadId(runtime);
+  if (!selfId) {
+    throw new SilentError(
+      'ton threads tell only works inside a ton618 thread ($TON618_THREAD_ID is unset). To message a thread as the owner, use `ton threads send <threadId> <message>`.'
+    );
+  }
+
+  const client = runtime.createClient(options);
+  const threadId = await resolveThreadId(client, rawId, runtime, options);
+  if (threadId === selfId) {
+    throw new SilentError('Cannot tell your own thread; pass another thread id.');
+  }
+  const res = await client.tellThread(threadId, { message });
+
+  if (isJsonMode(options)) {
+    writeJson(runtime, res);
+    return 0;
+  }
+  if (isSteeredTurnResponse(res)) {
+    writeLine(
+      runtime,
+      `Told thread ${shortId(threadId)} (steered running turn ${res.turnId}, status=${res.status}).`
+    );
+    return 0;
+  }
+  const colorize = shouldColorize(options, runtime);
+  writeLine(
+    runtime,
+    `Told thread ${shortId(threadId)}: started turn ${res.id}  status=${formatStatus(res.status, colorize)}`
   );
   return 0;
 };

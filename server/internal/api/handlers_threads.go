@@ -962,6 +962,130 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, res.Turn)
 }
 
+// agentSenderThread is the agent thread making this request: the turn token's thread, or for
+// a local-owner caller (an agent on the server's own computer) the ActingThreadHeader thread.
+// ok is false for the owner's own requests.
+func (s *Server) agentSenderThread(r *http.Request) (protocol.Thread, bool) {
+	p := auth.FromContext(r.Context())
+	threadID := ""
+	switch p.Kind {
+	case auth.PrincipalTurn:
+		threadID = strings.TrimSpace(p.ThreadID)
+	case auth.PrincipalLocalOwner:
+		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+	}
+	if threadID == "" || s.db == nil {
+		return protocol.Thread{}, false
+	}
+	th, err := s.db.GetThread(r.Context(), threadID)
+	if err != nil {
+		return protocol.Thread{}, false
+	}
+	return th, true
+}
+
+// threadMessageHeader is the plain-text first line the receiving agent sees; the UI draws the
+// structured Source instead.
+func threadMessageHeader(sender protocol.Thread) string {
+	ref := strings.TrimSpace(sender.Code)
+	if ref == "" {
+		ref = sender.ID
+	}
+	title := strings.Join(strings.Fields(sender.Title), " ")
+	if title == "" {
+		return "[message from " + ref + "]"
+	}
+	return fmt.Sprintf("[message from %s %q]", ref, title)
+}
+
+// handleSendThreadMessage is `ton threads tell`: an agent thread messages another thread as
+// itself. It steers the target's live turn or starts one, like POST /turns, but the turn or
+// steer records the sender so the UI does not draw it as the owner's own message.
+func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	target, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
+		return
+	}
+	sender, isAgent := s.agentSenderThread(r)
+	if !isAgent {
+		writeError(w, http.StatusBadRequest, "no_sender",
+			"only an agent thread can send a thread message; use POST /turns (ton threads send) as the owner")
+		return
+	}
+	if sender.ID == target.ID {
+		writeError(w, http.StatusBadRequest, "validation_error", "a thread cannot message itself")
+		return
+	}
+	var in struct {
+		Message     string                    `json:"message"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	body := strings.TrimSpace(in.Message)
+	if body == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
+		return
+	}
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew.
+	if target.CaptainID != "" && target.Status == protocol.ThreadStatusIdle {
+		if bot, err := s.db.GetThread(r.Context(), target.CaptainID); err == nil && bot.IsCaptain {
+			unlock, ok := s.crewLimitAllowsExcluding(w, r, bot, target.ID)
+			if !ok {
+				return
+			}
+			defer unlock()
+		}
+	}
+
+	message := threadMessageHeader(sender)
+	if body != "" {
+		message += "\n" + body
+	}
+	_, callerUserID := s.machineWorkspace(r)
+	res, err := s.coordinator.SendOrSteer(r.Context(), target.ID, turn.StartTurnInput{
+		Message:     message,
+		Attachments: in.Attachments,
+		UserID:      callerUserID,
+		AutoWake:    true,
+		Source: &protocol.MessageSource{
+			Kind:       protocol.MessageSourceThread,
+			ThreadID:   sender.ID,
+			ThreadCode: strings.TrimSpace(sender.Code),
+			Title:      strings.TrimSpace(sender.Title),
+			IsBot:      sender.IsCaptain,
+		},
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrTurnAlreadyActive):
+			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
+		}
+		return
+	}
+	if res.Steer != nil {
+		writeJSON(w, http.StatusAccepted, struct {
+			Steered bool   `json:"steered"`
+			SteerID string `json:"steerId"`
+			TurnID  string `json:"turnId"`
+			Status  string `json:"status"`
+		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
+		return
+	}
+	writeJSON(w, http.StatusCreated, res.Turn)
+}
+
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {

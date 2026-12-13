@@ -139,6 +139,10 @@ type StartTurnInput struct {
 	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
 	// they do not reset the per-bot consecutive auto-wake cap.
 	AutoWake bool
+	// Source records who sent Message when it was not the owner (another thread, a crew
+	// update, an issue comment or a connector). It is stored on the turn / steer block so the
+	// UI shows the real sender instead of the owner's bubble. Nil = the owner.
+	Source *protocol.MessageSource
 }
 
 type managedTurn struct {
@@ -165,6 +169,41 @@ type managedTurn struct {
 	gwErrMessage      string
 	isCloudMachine    bool
 	usedPlatformRelay bool
+	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
+	// when it consumes the steer carries the same source as the request.
+	steerMu      sync.Mutex
+	steerSources map[string]*protocol.MessageSource
+}
+
+func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageSource) {
+	if m == nil || src == nil || strings.TrimSpace(steerID) == "" {
+		return
+	}
+	m.steerMu.Lock()
+	if m.steerSources == nil {
+		m.steerSources = make(map[string]*protocol.MessageSource)
+	}
+	m.steerSources[steerID] = src
+	m.steerMu.Unlock()
+}
+
+// steerSource returns the source recorded for steerID, falling back to the first merged steer
+// that has one (Claude Code merges steers queued between tool calls into one message).
+func (m *managedTurn) steerSource(steerID string, merged []string) *protocol.MessageSource {
+	if m == nil {
+		return nil
+	}
+	m.steerMu.Lock()
+	defer m.steerMu.Unlock()
+	if src := m.steerSources[strings.TrimSpace(steerID)]; src != nil {
+		return src
+	}
+	for _, id := range merged {
+		if src := m.steerSources[strings.TrimSpace(id)]; src != nil {
+			return src
+		}
+	}
+	return nil
 }
 
 // UserTurnTokenIssuer is optionally implemented by auth.Service to bind the owning user ID
@@ -218,7 +257,7 @@ type Coordinator struct {
 	checkouts          projectCheckouts // per foreign target: where a project's repo is checked out
 	botFiles           botFileTracker
 	crewWaker          *crewWakeCoalescer
-	crewWakeForward    func(botID, message string)
+	crewWakeForward    func(botID, message string, source *protocol.MessageSource)
 	titleGenFn         func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate        machines.Gate
 	turnTokens         TurnTokenIssuer
@@ -725,6 +764,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		UserID:      input.UserID,
 		UserMessage: input.Message,
 		Attachments: input.Attachments,
+		Source:      input.Source,
 		Harness:     thread.Harness,
 		ModelKey:    thread.ModelKey,
 		RouteID:     thread.RouteID,
@@ -763,6 +803,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 		PlanMode:    &planMode,
 		UserMessage: input.Message,
 		StartedAt:   turnRecord.StartedAt,
+		Source:      input.Source,
 	})
 	c.broadcastThreadSnapshot(ctx, thread.ID)
 
@@ -1293,6 +1334,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					ev.Code = classified.Code
 					ev.Message = classified.Message
 				}
+				if ev.Type == "turn_steered" && ev.Source == nil {
+					ev.Source = l.m.steerSource(ev.SteerID, ev.MergedSteerIDs)
+				}
 				_, _ = norm.Emit(context.Background(), ev)
 				if ev.Type == "plan_proposed" && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
 					sum := strings.TrimSpace(ev.Title)
@@ -1410,7 +1454,7 @@ type SendResult struct {
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.canSteer(ctx, threadID) {
-			receipt, err := c.SteerTurnWithAttachments(ctx, threadID, input.Message, input.Attachments)
+			receipt, err := c.SteerTurnFrom(ctx, threadID, input.Message, input.Attachments, input.Source)
 			if err == nil {
 				if !input.AutoWake && c.crewWaker != nil {
 					c.crewWaker.ResetBot(threadID)
@@ -2119,6 +2163,13 @@ func isClosedInputErr(err error) bool {
 }
 
 func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error) {
+	return c.SteerTurnFrom(ctx, threadID, text, attachments, nil)
+}
+
+// SteerTurnFrom is SteerTurnWithAttachments with the steer's sender recorded (nil = the owner),
+// so its steer block shows who sent it. A steer forwarded to a draining older server keeps its
+// text header but loses the structured source; the UI falls back to parsing that header.
+func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource) (protocol.SteerReceipt, error) {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" && len(attachments) == 0 {
 		return protocol.SteerReceipt{}, errors.New("steer text is required")
@@ -2135,6 +2186,9 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 	}
 
 	steerID := uuid.NewString()
+	// Record before handing it to the harness: it may consume the steer and emit turn_steered
+	// before SteerWithOptions returns.
+	m.rememberSteerSource(steerID, source)
 	if steerable, ok := active.(harness.SteerableTurn); ok {
 		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
 			SteerID:     steerID,
@@ -2154,6 +2208,9 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 		sid := receipt.SteerID
 		if sid == "" {
 			sid = steerID
+		}
+		if sid != steerID {
+			m.rememberSteerSource(sid, source)
 		}
 		return protocol.SteerReceipt{
 			SteerID: sid,
@@ -2176,6 +2233,7 @@ func (c *Coordinator) SteerTurnWithAttachments(ctx context.Context, threadID, te
 			Text:        trimmed,
 			SteerText:   trimmed,
 			Attachments: attachments,
+			Source:      source,
 			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
 	}
