@@ -17,6 +17,7 @@ import {
   copyText,
   formatDuration,
   toast,
+  ModelName,
 } from "@ton618/ui";
 import { shortModelLabel } from "./issue-model";
 import { PanelIconButton } from "./issue-primitives";
@@ -115,7 +116,14 @@ function SideMessageItem({
           </div>
           {(modelSlug || message.durationMs !== undefined || message.content) && (
             <div className="flex items-center gap-1.5 text-micro text-muted-foreground-3 tabular-nums">
-              {modelSlug && <span className="truncate font-mono text-[10.5px]">{modelSlug}</span>}
+              {modelSlug && (
+                <ModelName
+                  name={modelSlug}
+                  model={message.model}
+                  size={11}
+                  nameClassName="font-mono text-[10.5px]"
+                />
+              )}
               {modelSlug && message.durationMs !== undefined && <span>·</span>}
               {message.durationMs !== undefined && (
                 <span>{formatDuration(message.durationMs)}</span>

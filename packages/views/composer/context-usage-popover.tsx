@@ -16,6 +16,7 @@ import {
   TooltipContent,
   TooltipTrigger,
   cn,
+  ModelName,
 } from "@ton618/ui";
 import { formatTokens } from "../common/format";
 import { useIsMobile } from "./use-is-mobile";
@@ -217,7 +218,7 @@ function ContextUsageBody({
           {isEstimate ? "~" : ""}
           {usedLabel} / {maxLabel} tokens
         </span>
-        {usage.model && <span className="truncate">{usage.model}</span>}
+        {usage.model && <ModelName name={usage.model} size={11} />}
       </div>
 
       {/* Segmented progress bar */}

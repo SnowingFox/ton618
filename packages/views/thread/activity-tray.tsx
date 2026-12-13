@@ -24,6 +24,7 @@ import {
   toast,
   useTaskElapsed,
   type SubagentTaskStatus,
+  ModelName,
 } from "@ton618/ui";
 import {
   getShellOutputTail,
@@ -222,9 +223,8 @@ function SubagentRow({
   const task = entry.task;
   const status = task.status as SubagentTaskStatus;
   const active = isTaskActive(task);
-  const meta = [task.subagentType ?? task.role, task.model].filter((p): p is string =>
-    Boolean(p?.trim()),
-  );
+  const role = (task.subagentType ?? task.role)?.trim();
+  const model = task.model?.trim();
 
   return (
     <button
@@ -261,9 +261,11 @@ function SubagentRow({
           {status === "error" ? "Failed" : status === "stopped" ? "Stopped" : "Done"}
         </span>
       )}
-      {meta.length > 0 && (
-        <span className="hidden shrink-0 truncate text-[12px] text-muted-foreground-3 md:inline">
-          {meta.join(" · ")}
+      {(role || model) && (
+        <span className="hidden min-w-0 shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground-3 md:inline-flex">
+          {role && <span className="truncate">{role}</span>}
+          {role && model && <span aria-hidden="true">·</span>}
+          {model && <ModelName name={model} size={11} />}
         </span>
       )}
       <span className="shrink-0 text-[12px] text-muted-foreground-3 tabular-nums">

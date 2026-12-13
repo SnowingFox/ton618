@@ -43,6 +43,7 @@ import {
   cn,
   formatResetTime,
   toast,
+  ModelName,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import {
@@ -1070,12 +1071,12 @@ function ProviderConnectionRow({
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {models.map((mid) => (
-                  <span
+                  <ModelName
                     key={mid}
-                    className="rounded-md bg-secondary/60 px-2 py-0.5 font-mono text-micro text-muted-foreground-1"
-                  >
-                    {mid}
-                  </span>
+                    name={mid}
+                    size={11}
+                    className="gap-1 rounded-md bg-secondary/60 px-2 py-0.5 font-mono text-micro text-muted-foreground-1"
+                  />
                 ))}
               </div>
             )}

@@ -45,3 +45,14 @@ export {
   type ProviderLogoId,
   type ProviderLogoProps,
 } from "./logos"
+
+export {
+  ModelLogo,
+  ModelName,
+  UnknownModelLogo,
+  inferModelMaker,
+  normalizeModelMaker,
+  type ModelMaker,
+  type ModelLogoProps,
+  type ModelNameProps,
+} from "./model-logo"

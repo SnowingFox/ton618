@@ -39,6 +39,7 @@ import {
   Skeleton,
   cn,
   toast,
+  ModelName,
 } from "@ton618/ui";
 import {
   LEDGER_SOURCE_LABEL,
@@ -1086,7 +1087,9 @@ function ledgerTypeTone(entry: LedgerEntry): "neutral" | "credit" | "debit" {
 
 function ledgerDescription(entry: LedgerEntry): React.ReactNode {
   if (entry.description) return entry.description;
-  if (entry.entryType === "model_usage" && entry.modelKey) return entry.modelKey;
+  if (entry.entryType === "model_usage" && entry.modelKey) {
+    return <ModelName name={entry.modelKey} size={12} />;
+  }
   if (entry.machineId) return `Machine ${entry.machineId.slice(0, 8)}`;
   return "—";
 }

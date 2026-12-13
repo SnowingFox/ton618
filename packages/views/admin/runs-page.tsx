@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { AdminRun } from "@ton618/core";
 import { useAdminRuns } from "@ton618/core";
-import { HarnessLogo } from "@ton618/ui";
+import { HarnessLogo, ModelName } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
 import { useNavigation } from "../navigation";
 import { formatLatency, formatMicros, formatTimestamp } from "./admin-format";
@@ -64,9 +64,11 @@ const COLUMNS: AdminColumn<AdminRun>[] = [
     cell: (r) => (
       <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground-1">
         <HarnessLogo harness={r.harness as never} size={12} className="shrink-0" />
-        <span className="truncate" title={r.model}>
-          {r.model || r.harness}
-        </span>
+        {r.model ? (
+          <ModelName name={r.model} size={12} title={r.model} />
+        ) : (
+          <span className="truncate">{r.harness}</span>
+        )}
       </span>
     ),
   },
