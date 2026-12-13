@@ -10,7 +10,7 @@ export const CAPTAINS_GROUP_COMMAND: HelpCommand = {
     ['bots show [botId]', 'Show a bot: role, runtime, home folder, crew'],
     ['bots create --name <name> [options]', 'Create a bot (its home is made on its runtime)'],
     ['bots update <id> [options]', 'Update a bot\'s name, description, model, pin, or archive'],
-    ['bots crew [botId]', 'List a bot\'s crew threads: id, status, title, harness, branch or worktree, last activity (default: $TON618_BOT_ID)'],
+    ['bots crew [botId]', 'List a bot\'s crew threads: id, status, title, harness, branch or worktree, stacked layer (parent, +ahead/-behind, RESTACK), last activity (default: $TON618_BOT_ID)'],
     ['bots recruit <threadId> [botId]', 'Assign an existing thread to a bot'],
     ['bots release <threadId> [botId]', 'Unassign a crew thread from a bot'],
     ['bot soul [--set-file <path>]', 'Print the bot\'s SOUL.md, or replace it from a file'],

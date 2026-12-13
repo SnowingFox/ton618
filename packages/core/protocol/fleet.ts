@@ -192,6 +192,41 @@ export interface BotPullRequestsResponse {
   pullRequests: PullRequestInfo[];
 }
 
+/**
+ * One branch's place in a stacked-diff chain, read from git metadata
+ * (`branch.<name>.ton-parent` / `ton-landed`) on the checkout that holds it.
+ */
+export interface BranchLayer {
+  branch: string;
+  /** Branch this layer is stacked on (a layer, a batch branch or trunk). */
+  parent?: string;
+  head?: string;
+  parentHead?: string;
+  /** Commits relative to `parent`; `behind > 0` means the parent moved since the last restack. */
+  ahead: number;
+  behind: number;
+  /** Set once `ton prs land` merged the layer into that branch. */
+  landedInto?: string;
+}
+
+/** A crew thread's branch as a layer of the bot's stacked diffs. */
+export interface BotStackLayer extends BranchLayer {
+  threadId?: string;
+  threadCode?: string;
+  threadTitle?: string;
+  status?: string;
+  /** Crew thread working on `parent`, when one does. */
+  parentThreadId?: string;
+  /** Branches stacked on this one. */
+  children?: string[];
+  needsRestack?: boolean;
+}
+
+export interface BotStackResponse {
+  botId: string;
+  layers: BotStackLayer[];
+}
+
 // ---------------------------------------------------------------------------
 // Background jobs (harness install)
 // ---------------------------------------------------------------------------

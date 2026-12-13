@@ -28,6 +28,7 @@ Aliases: `thread`, `th`.
 | `ton threads create [options]` | Create a thread (optionally as your crew and/or with initial message) |
 | `ton threads send <id> <message>` | Send a new user turn to an idle thread |
 | `ton threads steer <id> <text>` | Steer an actively running turn mid-flight |
+| `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle. |
 | `ton threads cancel <id>` | Cancel the active turn on a thread |
 | `ton threads compact <id>` | Compact conversation context on a thread |
 | `ton threads update <id> [options]` | Update title, harness, model, effort, permission, pin, archive |
@@ -53,7 +54,7 @@ Aliases: `thread`, `th`.
 | `--full` | Disable truncation in show output (show) |
 | `--blocks` | Include tool calls and thinking blocks (show) |
 | `--title <title>` | Thread title (create, update) |
-| `-m, --message <text>` | Message text (create, send, steer) |
+| `-m, --message <text>` | Message text (create, send, steer, tell) |
 | `--crew` | Assign created thread to the active bot (create) |
 | `--cwd <path>` | Working directory (create) |
 | `--branch <name>` | Git branch (create) |
@@ -112,6 +113,9 @@ ton threads send abe88bb5 "Summarize your changes"
 # Steer an in-flight turn.
 ton threads steer abe88bb5 "Skip UI tests for now"
 
+# From inside a thread: message your captain or a crew thread as yourself (not as the owner).
+ton threads tell TH-74 "TON-57 is ready for review"
+
 # Wait until the thread finishes or needs attention.
 ton threads watch abe88bb5 --wait-timeout 180
 
@@ -130,4 +134,5 @@ ton threads plan <id> <planId> approve
 - Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).
 - Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).
 - Git worktrees and branch moves live under `ton worktree` (alias `wt`).
+- `tell` only works inside a ton618 thread ($TON618_THREAD_ID); the recipient sees the message as from your thread. Use `send` to act as the owner.
 - `create --crew` without --project leaves the project to the server: the issue's project, else the bot's. A bot past its maxConcurrentCrew gets HTTP 429 `crew_limit`.

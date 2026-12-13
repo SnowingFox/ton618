@@ -23,6 +23,17 @@ import {
 import { formatStatus, renderTable, truncate } from '../ui/format';
 import { isPathInside, normalizePath } from '../ui/git';
 import { parseGitHubPRUrl } from './issues';
+import {
+  computeLayerRestackPlan,
+  executeLayerRestack,
+  formatLayerPlanText,
+  formatLayerResultsText,
+  formatLayerTreeText,
+  landLayer,
+  readLocalLayers,
+  trackLayer,
+  type LocalLayer,
+} from './prs-layers';
 
 export type PRsCommandOptions = GlobalCliOptions & {
   project?: string | number;
@@ -38,10 +49,13 @@ export type PRsCommandOptions = GlobalCliOptions & {
   issue?: string | number;
   push?: boolean;
   dryRun?: boolean;
+  into?: string | number;
+  squash?: boolean;
+  message?: string;
 };
 
 const USAGE =
-  'ton prs <list|stack|create|restack> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
+  'ton prs <list|stack|create|restack|land|track> [...args] [--project <id>] [--bot <id>] [--thread <id|me>]';
 
 export type PRScopeResult =
   | { kind: 'bot'; botId: string; raw: BotPullRequestsResponse; pullRequests: PullRequestInfo[] }
@@ -719,6 +733,13 @@ const extractPRUrlFromGhOutput = (stdout: string): string | undefined => {
   return undefined;
 };
 
+type LayerView = LocalLayer | (import('@ton618/core/protocol').BotStackLayer);
+
+const currentBranchOf = async (runtime: TonCommandRuntime): Promise<string | undefined> => {
+  const res = await runtime.runGit(['symbolic-ref', '-q', '--short', 'HEAD'], runtime.cwd);
+  return res.exitCode === 0 ? res.stdout.trim() || undefined : undefined;
+};
+
 export const runPRsCommand = async (
   args: string[],
   options: PRsCommandOptions,
@@ -743,13 +764,88 @@ export const runPRsCommand = async (
 
     case 'stack':
     case 'stacks': {
-      const scope = await fetchScopedPRs(client, options, runtime);
+      // PR stacks from GitHub plus branch-chain layers (git metadata): from the server for a
+      // bot's crew (`--bot`, or inside a bot), else from the repository in the current directory.
+      let scope: PRScopeResult | undefined;
+      let scopeError: unknown;
+      try {
+        scope = await fetchScopedPRs(client, options, runtime);
+      } catch (err) {
+        scopeError = err;
+      }
+      let layers: LayerView[] = [];
+      if (scope?.kind === 'bot') {
+        try {
+          layers = (await client.getBotStack(scope.botId)).layers ?? [];
+        } catch {
+          layers = [];
+        }
+      } else {
+        layers = await readLocalLayers(runtime, runtime.cwd).catch(() => [] as LocalLayer[]);
+      }
+      if (!scope && layers.length === 0) throw scopeError;
+      const prs = scope?.pullRequests ?? [];
       if (isJsonMode(options)) {
-        const grouped = groupPRStacks(scope.pullRequests);
-        writeJson(runtime, grouped);
+        writeJson(runtime, { ...groupPRStacks(prs), layers });
         return 0;
       }
-      writeLine(runtime, formatPRStacksText(scope.pullRequests, colorize));
+      const parts: string[] = [];
+      const tree = formatLayerTreeText(layers, colorize);
+      if (scope) {
+        const prText = formatPRStacksText(prs, colorize);
+        // Without stacked PRs the PR section is noise when branch layers exist.
+        if (!tree || groupPRStacks(prs).stacks.length > 0) parts.push(prText);
+      }
+      if (tree) parts.push(tree);
+      writeLine(runtime, parts.join('\n\n'));
+      return 0;
+    }
+
+    case 'track': {
+      // Record a branch's stacked-diff parent (what --base does for a new crew worktree).
+      const parent = optString(options.base) ?? optString(options.stackOn);
+      const branch = rest[0]?.trim() || (await currentBranchOf(runtime));
+      if (!parent || !branch) {
+        throw new SilentError('Usage: ton prs track [<branch>] --base <parent-branch>');
+      }
+      const tracked = await trackLayer(runtime, runtime.cwd, branch, parent);
+      if (isJsonMode(options)) {
+        writeJson(runtime, tracked);
+        return 0;
+      }
+      writeLine(runtime, `Tracking ${tracked.branch} as a layer on ${tracked.parent}${tracked.parentSha ? ` (fork point ${tracked.parentSha.slice(0, 8)})` : ''}.`);
+      return 0;
+    }
+
+    case 'land': {
+      const branch = rest[0]?.trim() || (await currentBranchOf(runtime));
+      if (!branch) {
+        throw new SilentError('Usage: ton prs land [<branch>] [--into <parent>] [--squash [--message "..."]] [--push] [--dry-run]');
+      }
+      const res = await landLayer(runtime, runtime.cwd, {
+        branch,
+        into: optString(options.into),
+        squash: options.squash === true,
+        message: optString(options.message),
+        push: options.push === true,
+        dryRun: options.dryRun === true,
+      });
+      if (isJsonMode(options)) {
+        writeJson(runtime, res);
+        return 0;
+      }
+      if ('dryRun' in res) {
+        const kids = res.children.length > 0 ? ` Then re-parent and restack: ${res.children.join(', ')}.` : '';
+        writeLine(runtime, `Would land ${res.branch} into ${res.into} (${res.mode}).${kids}`);
+        return 0;
+      }
+      const lines = [
+        `Landed ${res.branch} into ${res.into} (${res.mode}): ${res.oldInto.slice(0, 8)} -> ${res.newInto.slice(0, 8)}${res.pushed ? `, pushed ${res.into}` : ''}.`,
+      ];
+      if (res.reparented.length > 0) {
+        lines.push(formatLayerResultsText(res.restack, `Re-parented onto ${res.into} and restacked:`));
+      }
+      writeLine(runtime, lines.join('\n'));
       return 0;
     }
 
@@ -821,6 +917,14 @@ export const runPRsCommand = async (
         );
       }
 
+      // A PR opened on another branch makes this branch a layer on it (for restack/land).
+      if (rawStackOn && baseBranch) {
+        const head = await currentBranchOf(runtime);
+        if (head && head !== baseBranch) {
+          await trackLayer(runtime, runtime.cwd, head, baseBranch).catch(() => undefined);
+        }
+      }
+
       const prUrl = extractPRUrlFromGhOutput(ghRes.stdout);
       const issueRaw =
         optString(options.issue) || runtime.env.TON618_ISSUE_CODE?.trim();
@@ -873,16 +977,42 @@ export const runPRsCommand = async (
       const push = options.push === true;
       const dryRun = options.dryRun === true;
 
-      const scope = await fetchScopedPRs(client, options, runtime, {
-        allowCwdFallback: true,
-      });
-
       const branchRes = await runtime.runGit(
         ['symbolic-ref', '-q', '--short', 'HEAD'],
         runtime.cwd
       );
       const currentBranch =
         branchRes.exitCode === 0 ? branchRes.stdout.trim() || undefined : undefined;
+
+      // Branch-chain layers (git metadata) first: they cover stacks inside one batch branch
+      // and layers that have no pull request yet.
+      const localLayers = await readLocalLayers(runtime, runtime.cwd).catch(() => [] as LocalLayer[]);
+      const layerSteps = computeLayerRestackPlan(localLayers, { currentBranch, baseRef });
+      if (layerSteps.length > 0) {
+        if (dryRun) {
+          if (isJsonMode(options)) {
+            writeJson(runtime, { mode: 'layers', dryRun, push, currentBranch: currentBranch ?? null, base: baseRef ?? null, steps: layerSteps, executed: [] });
+            return 0;
+          }
+          writeLine(runtime, formatLayerPlanText(layerSteps, { push, colorize }));
+          return 0;
+        }
+        const results = await executeLayerRestack(runtime, runtime.cwd, layerSteps, { push });
+        if (isJsonMode(options)) {
+          writeJson(runtime, { mode: 'layers', dryRun, push, currentBranch: currentBranch ?? null, base: baseRef ?? null, steps: layerSteps, executed: results });
+          return 0;
+        }
+        const rebased = results.filter((r) => r.status === 'rebased').length;
+        writeLine(
+          runtime,
+          formatLayerResultsText(results, `Restacked ${rebased} of ${results.length} layer${results.length === 1 ? '' : 's'}${push ? ' (pushed with --force-with-lease)' : ''}:`)
+        );
+        return results.some((r) => r.status === 'skipped') ? 1 : 0;
+      }
+
+      const scope = await fetchScopedPRs(client, options, runtime, {
+        allowCwdFallback: true,
+      });
 
       const plan = computeRestackPlan(scope.pullRequests, {
         currentBranch,
@@ -1011,7 +1141,7 @@ export const registerPRsCommand = (
   cli
     .command(
       'prs [...args]',
-      'Inspect pull requests, view stacked diffs, create PRs, and restack branches'
+      'Inspect pull requests, view stacked diffs, create PRs, restack and land stacked branches'
     )
     .alias('pr')
     .usage(USAGE)
@@ -1021,13 +1151,16 @@ export const registerPRsCommand = (
     .option('--refresh', 'Bypass PR cache and refresh from GitHub (list, stack)')
     .option('--title <title>', 'Pull request title (create)')
     .option('--body <text>', 'Pull request description body (create)')
-    .option('--base <ref>', 'Base branch (create) or base branch to restack all open stacks onto (restack)')
+    .option('--base <ref>', 'Base branch (create), parent branch (track), or base whose stacks to restack (restack)')
     .option('--stack-on <ref>', 'Stack on a PR number or branch name (create)')
     .option('--draft', 'Create pull request as draft (create)')
     .option('--ready', 'Create pull request ready for review (create)')
     .option('--issue <code|id>', 'Link created PR to an issue and set status to in_review (create; default $TON618_ISSUE_CODE)')
-    .option('--push', 'Force-push rebased branches with --force-with-lease (restack)')
-    .option('--dry-run', 'Print the rebase plan without modifying git state (restack)')
+    .option('--push', 'Push: rebased branches with --force-with-lease (restack, land) and the landed-into branch (land)')
+    .option('--dry-run', 'Print the plan without modifying git state (restack, land)')
+    .option('--into <branch>', 'Branch to land into; default the recorded parent (land)')
+    .option('--squash', 'Land as one squash commit instead of a fast-forward (land)')
+    .option('--message <text>', 'Squash commit subject (land --squash)')
     .action((args: string[] | undefined, options: PRsCommandOptions) =>
       runPRsCommand((args ?? []).map(String), options, runtime)
     );

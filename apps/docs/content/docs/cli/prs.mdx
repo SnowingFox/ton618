@@ -9,10 +9,10 @@ For concepts and workflows, see [Pull requests & stacked diffs](/docs/agent/pull
 
 ## ton prs
 
-Inspect pull requests, view stacked diff chains, create PRs, and restack branches bottom-up
+Inspect pull requests, view stacked diffs (PR stacks and branch layers), create PRs, restack and land layers
 
 ```bash
-ton prs <list|stack|create|restack> [...args] [options]
+ton prs <list|stack|create|restack|land|track> [...args] [options]
 ```
 
 Aliases: `pr`.
@@ -22,9 +22,11 @@ Aliases: `pr`.
 | Usage | Description |
 | --- | --- |
 | `ton prs list [options]` | List pull requests with state, stack position, checks, branches, and diff |
-| `ton prs stack [options]` | Group pull requests into stacked chains printed bottom-up (1/3, 2/3, 3/3) |
+| `ton prs stack [options]` | Show stacked PR chains and branch layers bottom-up (parent, ahead/behind, needs restack); with --bot, your crew's layers |
 | `ton prs create --title "..." [options]` | Push HEAD, open a PR via gh, optionally stack on another PR and link an issue |
-| `ton prs restack [options]` | Rebase stacked branches bottom-up onto their parent (supports --dry-run and --push) |
+| `ton prs restack [options]` | Rebase stacked layers bottom-up onto their parents, branch chains first, else PR stacks (--dry-run, --push) |
+| `ton prs land [<branch>] [options]` | Merge a finished layer into its parent or batch branch (fast-forward or --squash), then re-parent and restack its children |
+| `ton prs track [<branch>] --base <parent>` | Record a branch as a layer on \<parent\> (done for you by --base on crew/worktree creation) |
 
 **Flags**
 
@@ -36,13 +38,16 @@ Aliases: `pr`.
 | `--refresh` | Bypass PR cache and refresh from GitHub (list, stack) |
 | `--title <title>` | Pull request title (create) |
 | `--body <text>` | Pull request description body (create) |
-| `--base <ref>` | Base branch (create) or base branch to restack all open stacks onto (restack) |
+| `--base <ref>` | Base branch (create), parent branch (track), or base whose stacks to restack (restack) |
 | `--stack-on <ref>` | Stack on a PR number or branch name (create) |
 | `--draft` | Create pull request as draft (create) |
 | `--ready` | Create pull request ready for review (create) |
 | `--issue <code\|id>` | Link created PR to an issue and set status to in_review (create; default $TON618_ISSUE_CODE) |
-| `--push` | Force-push rebased branches with --force-with-lease (restack) |
-| `--dry-run` | Print the rebase plan without modifying git state (restack) |
+| `--push` | Push: rebased branches with --force-with-lease (restack, land) and the landed-into branch (land) |
+| `--dry-run` | Print the plan without modifying git state (restack, land) |
+| `--into <branch>` | Branch to land into; default the recorded parent (land) |
+| `--squash` | Land as one squash commit instead of a fast-forward (land) |
+| `--message <text>` | Squash commit subject (land --squash) |
 
 **Examples**
 
@@ -64,6 +69,24 @@ ton prs restack --dry-run
 
 # Rebase all open stacks targeting main and force-push with lease.
 ton prs restack --base main --push
+
+# Create the batch branch the layers will land into.
+git switch -c batch/auth origin/main && git push -u origin batch/auth
+
+# Start a crew on a layer of the batch (its parent is recorded).
+ton threads create --crew --issue TON-21 --worktree --base batch/auth --message '...'
+
+# Start a dependent layer right away, on top of the first.
+ton threads create --crew --issue TON-22 --worktree --base <TON-21 branch> --message '...'
+
+# See every crew's layer: parent, ahead/behind, needs restack.
+ton prs stack --bot me
+
+# Land a finished layer into batch/auth and restack the layers above it.
+ton prs land ton618/ton-21-auth-api --push
+
+# Open the one PR for the batch from the batch branch.
+ton prs create --base main --title 'Auth: API + UI'
 ```
 
 **Notes**
@@ -71,3 +94,5 @@ ton prs restack --base main --push
 - Alias: "pr" (e.g. `ton pr ls`, `ton pr stack`, `ton pr restack --dry-run`).
 - `prs create` runs `git push -u origin HEAD` when needed and calls `gh pr create` in the current working directory.
 - When `--issue <code|id>` or $TON618_ISSUE_CODE is set on `prs create`, the new PR is automatically linked and the issue transitions to `in_review`.
+- Layers are git metadata shared by every worktree of a repository: `branch.<name>.ton-parent` (parent branch), `ton-parent-sha` (fork point) and `ton-landed`. They are recorded by `--base` on `ton threads create --crew --worktree` and `ton worktree create`, by `prs create --stack-on`, and by `prs track`.
+- `prs restack` rebases each layer in the worktree that has it checked out (a temporary worktree when none does) and replays only the layer's own commits. A layer with uncommitted changes is skipped, with everything above it.
