@@ -1,0 +1,43 @@
+---
+title: Billing
+description: Plans, included machine minutes and model credits, the balance, usage reports and the ledger.
+---
+
+Billing covers two things ton618 provides itself: **cloud machine time** and **platform model credits** (the [official gateway](/docs/get-started/models#platform-gateway)). Your own subscriptions and API keys are billed by their providers and cost nothing on ton618.
+
+## Plans
+
+| Plan | Price / month | Machine minutes | Model credits | Largest machine |
+| --- | --- | --- | --- | --- |
+| Free | $0 | 0 | $0 | none |
+| Lite | $20 | 30,000 | $20 | `large` |
+| Pro | $100 | 150,000 | $100 | `ultra` |
+| Max | $200 | 300,000 | $200 | `hyper` |
+| Enterprise | custom | custom | custom | `bigguy` |
+
+Machine minutes are used at the size's rate per wall-clock minute awake (`small` 1, `medium` 2, `large` 4 … see [sizes](/docs/workspace/machines#sizes)). Past the included minutes, machines cost $0.10 per 60 machine-minutes from the balance. Model credits are drawn per token at the model's price, then from the balance.
+
+Workspaces on a local-mode server start on Lite.
+
+## Balance and out of credits
+
+The **balance** is prepaid credit in dollars. When included allowances and the balance run out, the **out-of-credits policy** decides: `block` stops new machine time and official-gateway calls (errors with `out_of_credits`, HTTP 402), `allow_overdraft` lets the balance go negative.
+
+## Where to look
+
+**Settings → Billing**: plan and allowances, credits and top-up, the out-of-credits policy, and the ledger. **Settings → Usage & Quotas** breaks spend down by day, model, machine and turn.
+
+```bash
+ton billing                                # plan, period, minutes and credits used, balance
+ton billing plans                          # plans (* = current)
+ton billing usage --group-by machine       # or day, model, thread, member
+ton billing ledger --limit 20              # append-only ledger, newest first
+ton billing topup 25 --note "December"     # admin
+ton billing plan pro                       # admin
+```
+
+Amounts are integer micro-dollars on the wire and print as dollars.
+
+## Stripe
+
+Without Stripe keys, plan changes and top-ups apply immediately against the ledger, which suits self-hosting. With `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` set, they go through Stripe Checkout and the billing portal; point the webhook at `/api/webhooks/stripe`.

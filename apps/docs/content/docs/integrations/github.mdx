@@ -1,0 +1,78 @@
+---
+title: GitHub
+description: Sign in with GitHub, give agents repository access through the ton618 GitHub App, and let bots answer @ton618 mentions on issues and pull requests.
+---
+
+GitHub shows up in three places in ton618:
+
+| Piece | What it does | Set up in |
+| --- | --- | --- |
+| **GitHub App** | Sign-in with GitHub, and repository access for agents on cloud machines | **Settings → Integrations → GitHub**, `ton github-app` |
+| **`gh` on a target** | Lists and opens pull requests, imports issues | Your `gh auth login` on that target |
+| **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a bot | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
+
+## The GitHub App
+
+The ton618 GitHub App is how a workspace reaches repositories without anyone's personal token on a machine. Agents clone, push and open pull requests through short-lived installation tokens that the server mints per repository.
+
+### Registering the app (self-hosting)
+
+A hosted ton618 ships with its own app. When you self-host, register one through GitHub's manifest flow:
+
+```bash
+ton github-app create                 # or: --org acme
+```
+
+The browser opens GitHub; click **Create GitHub App**, and the callback on your ton618 finishes the setup. You can do the same from **Settings → Integrations → GitHub → Create GitHub App** (owners and admins). The private key and client secret stay on the server, encrypted, and are never printed.
+
+Default permissions: contents, pull requests, issues, statuses and workflows (write); metadata, actions, checks, members and email addresses (read). Locally there is no public webhook URL, so installations are re-listed on demand.
+
+A deployment can instead pin its own app with `TON618_GITHUB_APP_ID`, `TON618_GITHUB_APP_SLUG`, `TON618_GITHUB_APP_CLIENT_ID`, `TON618_GITHUB_APP_CLIENT_SECRET`, `TON618_GITHUB_APP_PRIVATE_KEY` (or `_FILE`) and optionally `TON618_GITHUB_APP_WEBHOOK_SECRET` (webhook URL `/api/webhooks/github`).
+
+### Connecting your account and repositories
+
+**Settings → Integrations → GitHub**:
+
+- **Your account**: connect your GitHub login. Pushes made on your behalf are attributed to you.
+- **Workspace app**: the accounts and organizations where the app is installed. **Install on GitHub** (or *Install on another account*) and **Manage access on GitHub** choose which repositories it can reach.
+- **Repositories**: what agents can clone, push to and open pull requests on.
+
+```bash
+ton github-app show             # the app, its owner, install link and installations
+ton github installations        # accounts and repositories it can reach
+ton auth login                  # sign in with GitHub from the CLI
+```
+
+### Who may sign in
+
+With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `org:<name>` entries. Empty lets only the first user in, as owner.
+
+## Issue and PR mentions
+
+A **GitHub trigger** polls repositories through a target's `gh` login and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a bot. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+
+| Setting | Meaning |
+| --- | --- |
+| Repositories | `owner/name` list to watch |
+| Trigger word | Default `@ton618` |
+| Allowed logins | Only these GitHub users can trigger it (empty: only the account `gh` is signed in as) |
+| Poll interval | Default 45 seconds, minimum 15, backing off to 10 minutes on errors |
+| Bot | The bot that answers |
+
+The bot sees the message as `[via github · conversation <id> · from <login> · <owner/repo#n>]` followed by the text, and answers with a comment:
+
+```bash
+ton connectors reply 3f2a… "Fixed in #43, deploying now."
+ton connectors reply 3f2a… --file /tmp/answer.md
+```
+
+Replies carry a hidden marker so a bot never answers itself.
+
+## Credentials for git on machines
+
+On cloud machines, `git` and `gh` use a credential helper that asks the server for a token. The server checks [grants](/docs/account/security#credential-broker-and-grants) and returns a short-lived, repository-scoped token; nothing long-lived is stored on the machine.
+
+```bash
+ton grants discover github        # connect the GitHub account from `gh auth`
+ton grants create --connector github --principal machine:3f2a --resource repo:acme/api --actions read,write
+```
