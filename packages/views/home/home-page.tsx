@@ -397,7 +397,7 @@ export function HomePage(): React.JSX.Element {
       opts?: { skipFundingCheck?: boolean },
     ) => {
       if (!isCloudAuto && !activeTarget && !selectedMachine) {
-        toast.error("No machine available. Add one on the Machines page first.");
+        toast.error("No machine available. Add one on the Devices page first.");
         return;
       }
 
@@ -879,11 +879,11 @@ export function HomePage(): React.JSX.Element {
                     )}
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
-                      onClick={() => nav.push("/machines")}
+                      onClick={() => nav.push("/devices")}
                       className="text-muted-foreground-1 hover:text-foreground"
                     >
                       <Settings2 className="size-3.5" />
-                      <span>Manage machines</span>
+                      <span>Manage devices</span>
                     </DropdownMenuItem>
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
@@ -1099,7 +1099,7 @@ export function HomePage(): React.JSX.Element {
                   </button>
                   <button
                     type="button"
-                    onClick={() => nav.push("/machines")}
+                    onClick={() => nav.push("/devices")}
                     className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border-2 bg-card/85 px-2.5 text-caption text-muted-foreground-1 shadow-plate backdrop-blur-[2px] transition-colors hover:border-border-3 hover:bg-card hover:text-foreground"
                   >
                     <Server className="size-3" />

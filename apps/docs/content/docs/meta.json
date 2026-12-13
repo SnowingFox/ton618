@@ -1,0 +1,21 @@
+{
+  "title": "Docs",
+  "root": true,
+  "pages": [
+    "---Get started---",
+    "index",
+    "...get-started",
+    "---Agent---",
+    "...agent",
+    "---Workspace---",
+    "...workspace",
+    "---Integrations---",
+    "...integrations",
+    "---CLI---",
+    "...cli",
+    "---Account---",
+    "...account",
+    "---Resources---",
+    "...resources"
+  ]
+}

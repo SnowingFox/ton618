@@ -1,9 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { Menu } from "lucide-react"
+import Link from "next/link"
+import { NavigationMenu } from "@base-ui/react/navigation-menu"
+import { ArrowRight, ChevronDown, Menu } from "lucide-react"
 import { cn } from "cn"
 import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
+import { GitHubLogo } from "@ton618/ui/icons/logos"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -12,7 +15,12 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet"
-import { GITHUB_URL, NAV_LINKS, RELEASES_URL } from "@/lib/site"
+import { HeaderCta, MobileCta } from "@/components/site/session-cta"
+import { ThemeToggle } from "@/components/site/theme-toggle"
+import { DOCS_URL, FEATURES, GITHUB_URL } from "@/lib/site"
+
+const triggerCls =
+  "inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground"
 
 export function SiteHeader() {
   const [scrolled, setScrolled] = React.useState(false)
@@ -34,67 +42,172 @@ export function SiteHeader() {
           : "border-transparent bg-background"
       )}
     >
-      <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center justify-between px-5 sm:px-8">
-        <a
-          href="#top"
-          className="flex items-center gap-2.5 text-foreground"
+      <div className="mx-auto flex h-16 w-full max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
+        <Link
+          href="/"
+          className="flex items-center gap-2.5 rounded-md text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           aria-label="TON 618 home"
         >
           <Ton618Mark size={22} />
-          <span className="text-[15px] font-semibold tracking-[-0.02em]">
+          <span className="text-[15px] font-semibold tracking-[-0.03em]">
             TON 618
           </span>
-        </a>
+        </Link>
 
-        <nav className="hidden items-center gap-7 md:flex" aria-label="Main">
-          {NAV_LINKS.map((link) => (
-            <a
-              key={link.href}
-              href={link.href}
-              className="text-[14.5px] text-muted-foreground transition-colors hover:text-foreground"
+        <NavigationMenu.Root className="hidden md:block" aria-label="Main">
+          <NavigationMenu.List className="flex items-center gap-1">
+            <NavigationMenu.Item>
+              <NavigationMenu.Trigger className={triggerCls}>
+                Product
+                <NavigationMenu.Icon className="transition-transform duration-200 data-popup-open:rotate-180">
+                  <ChevronDown aria-hidden className="size-3.5" />
+                </NavigationMenu.Icon>
+              </NavigationMenu.Trigger>
+              <NavigationMenu.Content className="w-[min(640px,calc(100vw-40px))] p-2 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0">
+                <div className="grid grid-cols-[1fr_200px] gap-2">
+                  <ul className="grid grid-cols-2 gap-0.5">
+                    {FEATURES.map((f) => (
+                      <li key={f.id}>
+                        <NavigationMenu.Link
+                          render={<Link href={`/features#${f.id}`} />}
+                          className="block rounded-lg px-3 py-2 outline-none hover:bg-accent focus-visible:bg-accent"
+                        >
+                          <span className="block text-[13.5px] font-medium text-foreground">
+                            {f.label}
+                          </span>
+                          <span className="block text-[12.5px] text-muted-foreground">
+                            {f.blurb}
+                          </span>
+                        </NavigationMenu.Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <NavigationMenu.Link
+                    render={<Link href="/features" />}
+                    className="group flex flex-col justify-between rounded-xl border border-border bg-surface p-4 outline-none hover:border-border-2 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Ton618Mark size={36} />
+                    <span>
+                      <span className="flex items-center gap-1 text-[14px] font-medium">
+                        All features
+                        <ArrowRight
+                          aria-hidden
+                          className="size-3.5 transition-transform group-hover:translate-x-0.5"
+                        />
+                      </span>
+                      <span className="mt-1 block text-[12.5px] leading-snug text-muted-foreground">
+                        Twelve parts of one workbench, with screenshots.
+                      </span>
+                    </span>
+                  </NavigationMenu.Link>
+                </div>
+              </NavigationMenu.Content>
+            </NavigationMenu.Item>
+            <NavigationMenu.Item>
+              <NavigationMenu.Link
+                render={<a href={DOCS_URL} />}
+                className={triggerCls}
+              >
+                Docs
+              </NavigationMenu.Link>
+            </NavigationMenu.Item>
+            <NavigationMenu.Item>
+              <NavigationMenu.Link
+                render={<Link href="/#open-source" />}
+                className={triggerCls}
+              >
+                Self-host
+              </NavigationMenu.Link>
+            </NavigationMenu.Item>
+            <NavigationMenu.Item>
+              <NavigationMenu.Link
+                render={<a href={GITHUB_URL} />}
+                className={triggerCls}
+              >
+                GitHub
+              </NavigationMenu.Link>
+            </NavigationMenu.Item>
+          </NavigationMenu.List>
+
+          <NavigationMenu.Portal>
+            <NavigationMenu.Positioner
+              sideOffset={10}
+              collisionPadding={{ left: 20, right: 20 }}
+              className="z-50 h-(--positioner-height) w-(--positioner-width) max-w-(--available-width)"
             >
-              {link.label}
-            </a>
-          ))}
-        </nav>
+              <NavigationMenu.Popup className="relative h-(--popup-height) w-(--popup-width) origin-(--transform-origin) overflow-hidden rounded-2xl border border-border-2 bg-popover text-popover-foreground shadow-[0_24px_60px_-20px_oklch(0_0_0/0.35)] transition-[opacity,transform] duration-150 data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
+                <NavigationMenu.Viewport className="relative size-full overflow-hidden" />
+              </NavigationMenu.Popup>
+            </NavigationMenu.Positioner>
+          </NavigationMenu.Portal>
+        </NavigationMenu.Root>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <ThemeToggle />
           <a
             href={GITHUB_URL}
-            className="hidden px-3 text-[14.5px] text-muted-foreground transition-colors hover:text-foreground sm:inline"
+            aria-label="TON 618 on GitHub"
+            className="hidden size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:grid md:hidden"
           >
-            GitHub
+            <GitHubLogo size={17} />
           </a>
-          <Button
-            size="pill"
-            nativeButton={false}
-            render={<a href={RELEASES_URL} />}
-          >
-            Download
-          </Button>
+          <HeaderCta className="hidden sm:flex" />
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger
               render={
                 <Button
                   variant="ghost"
                   size="icon-lg"
-                  className="md:hidden"
+                  className="rounded-full md:hidden"
                   aria-label="Open menu"
                 />
               }
             >
               <Menu className="size-5" />
             </SheetTrigger>
-            <SheetContent side="right" className="w-[82%] bg-background p-6">
+            <SheetContent
+              side="right"
+              className="w-[86%] overflow-y-auto bg-background p-6"
+            >
               <SheetTitle className="flex items-center gap-2.5 text-base">
                 <Ton618Mark size={20} />
                 TON 618
               </SheetTitle>
-              <nav className="mt-6 flex flex-col" aria-label="Mobile">
-                {[...NAV_LINKS, { href: GITHUB_URL, label: "GitHub" }].map(
-                  (link) => (
+              <nav className="mt-2 flex flex-col" aria-label="Mobile">
+                <p className="pt-4 pb-2 font-mono text-[11.5px] tracking-[0.08em] text-faint uppercase">
+                  Features
+                </p>
+                <ul className="grid grid-cols-2 gap-x-4 border-b border-border pb-4">
+                  {FEATURES.map((f) => (
+                    <li key={f.id}>
+                      <Link
+                        href={`/features#${f.id}`}
+                        onClick={() => setOpen(false)}
+                        className="block py-1.5 text-[15px] text-muted-foreground hover:text-foreground"
+                      >
+                        {f.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                {[
+                  { href: "/features", label: "All features" },
+                  { href: DOCS_URL, label: "Docs" },
+                  { href: "/#open-source", label: "Self-host" },
+                  { href: GITHUB_URL, label: "GitHub" },
+                ].map((link) =>
+                  link.href.startsWith("/") ? (
+                    <Link
+                      key={link.label}
+                      href={link.href}
+                      onClick={() => setOpen(false)}
+                      className="border-b border-border py-3.5 text-lg text-foreground"
+                    >
+                      {link.label}
+                    </Link>
+                  ) : (
                     <a
-                      key={link.href}
+                      key={link.label}
                       href={link.href}
                       onClick={() => setOpen(false)}
                       className="border-b border-border py-3.5 text-lg text-foreground"
@@ -104,6 +217,7 @@ export function SiteHeader() {
                   )
                 )}
               </nav>
+              <MobileCta />
             </SheetContent>
           </Sheet>
         </div>

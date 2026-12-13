@@ -3,17 +3,15 @@ import * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { PixelStarfield } from "./pixel-starfield"
 import {
+  DARK_INK_PROFILE,
   DEFAULT_STARFIELD_SEED,
+  LIGHT_INK_PROFILE,
   bayerThreshold8x8,
   buildStarfieldScene,
-  computeBlackHoles,
   computeGalaxyGeometry,
   computeNebulae,
   evaluateStar,
   getActiveMeteor,
-  isInsideBlackHoleShadow,
-  orbitPosition,
-  sampleBlackHole,
   sampleCornerVeilDensity,
   sampleGalaxyDensity,
   sampleNebulaDensity,
@@ -145,69 +143,17 @@ describe("PixelStarfield", () => {
     }
   })
 
-  test("places black holes outside the composer: two on wide screens, one on narrow", () => {
-    const wide = computeBlackHoles(400, 280)
-    expect(wide.length).toBe(2)
-    const narrow = computeBlackHoles(130, 280)
-    expect(narrow.length).toBe(1)
-
-    for (const [cols, rows, holes] of [
-      [400, 280, wide],
-      [130, 280, narrow],
-    ] as const) {
-      for (const hole of holes) {
-        expect(hole.cx).toBeGreaterThan(0)
-        expect(hole.cx).toBeLessThan(cols)
-        expect(hole.cy).toBeGreaterThan(0)
-        expect(hole.cy).toBeLessThan(rows)
-        expect(hole.diskReach).toBeGreaterThan(hole.shadowRadius * 2)
-        expect(sanctuaryClearance(hole.cx / cols, hole.cy / rows, cols / rows)).toBeGreaterThan(0.6)
-      }
-    }
-  })
-
-  test("draws a black hole as an empty shadow, a photon ring and a disk crossing in front", () => {
-    const cols = 400
-    const rows = 280
-    const hole = computeBlackHoles(cols, rows)[0]!
-    const at = (dx: number, dy: number) =>
-      sampleBlackHole(
-        Math.floor(hole.cx + dx),
-        Math.floor(hole.cy + dy),
-        hole,
-        cols,
-        rows
-      )
-
-    // Upper shadow: empty but hides what is behind it
-    const shadowTop = at(0, -hole.shadowRadius * 0.6)
-    expect(shadowTop.occludes).toBe(true)
-    expect(shadowTop.density).toBe(0)
-
-    // Photon ring right above the shadow edge
-    const ring = at(0, -hole.shadowRadius - 0.6)
-    expect(ring.tier).toBe(2)
-    expect(ring.density).toBeGreaterThan(0.9)
-
-    // The disk crosses in front of the shadow center
-    expect(at(0, 0).density).toBeGreaterThan(0.4)
-
-    // The disk band reaches well beyond the shadow on both sides
-    const reach = hole.shadowRadius * 2
-    const cosT = Math.cos(hole.tilt)
-    const sinT = Math.sin(hole.tilt)
-    expect(at(reach * cosT, reach * sinT).density).toBeGreaterThan(0.2)
-    expect(at(-reach * cosT, -reach * sinT).density).toBeGreaterThan(0.2)
-
-    // Far away: nothing
-    expect(at(hole.diskReach * 2, hole.diskReach * 2).density).toBe(0)
-  })
-
-  test("nebulae have wispy structure and never enter the composer sanctuary", () => {
+  test("two compact nebulae, top and lower-right, have wispy structure and never enter the composer sanctuary", () => {
     const cols = 400
     const rows = 280
     const nebulae = computeNebulae(cols, rows)
     expect(nebulae.length).toBe(2)
+    const [top, lowerRight] = nebulae
+    expect(top!.cy).toBeLessThan(rows * 0.2)
+    expect(lowerRight!.cx).toBeGreaterThan(cols * 0.6)
+    expect(lowerRight!.cy).toBeGreaterThan(rows * 0.6)
+    // Compact: each stays within an eighth of the width
+    for (const nebula of nebulae) expect(nebula.rx).toBeLessThanOrEqual(cols * 0.125)
 
     for (const nebula of nebulae) {
       let lit = 0
@@ -237,29 +183,18 @@ describe("PixelStarfield", () => {
     }
   })
 
-  test("accretion-disk hot spots orbit and hide while behind the shadow", () => {
+  test("nebulae stay quiet: fainter than the galaxy in both themes", () => {
+    for (const profile of [LIGHT_INK_PROFILE, DARK_INK_PROFILE]) {
+      expect(profile.nebulaAlpha).toBeLessThan(profile.galaxyAlpha * 0.5)
+      expect(profile.nebulaCoreAlpha).toBeLessThan(profile.galaxyCoreAlpha * 0.5)
+      expect(profile.nebulaAlpha).toBeLessThan(profile.veilAlpha)
+    }
+  })
+
+  test("the scene has no black holes: only nebulae, the galaxy, the veil and stars", () => {
     const scene = buildStarfieldScene(400, 280)
-    expect(scene.blackHoles.length).toBe(2)
+    expect(Object.keys(scene).sort()).toEqual(["cols", "galaxy", "nebulae", "rows", "stars"])
     expect(scene.nebulae.length).toBe(2)
-
-    const knots = scene.stars.filter((s) => s.orbit)
-    expect(knots.length).toBe(10)
-
-    const knot = knots[0]!
-    const a = evaluateStar(knot, 0, scene.cols, scene.rows, 0, 0)
-    const b = evaluateStar(knot, 3, scene.cols, scene.rows, 0, 0)
-    expect(a.gx !== b.gx || a.gy !== b.gy).toBe(true)
-
-    // Put the knot directly behind the black hole: hidden
-    const orbit = { ...knot.orbit!, radius: knot.orbit!.shadowRadius * 0.5, phase: -Math.PI / 2 }
-    expect(orbitPosition(orbit, 0).hidden).toBe(true)
-    expect(evaluateStar({ ...knot, orbit }, 0, scene.cols, scene.rows, 0, 0).alpha).toBe(0)
-    // Directly in front: visible
-    const front = { ...orbit, phase: Math.PI / 2 }
-    expect(orbitPosition(front, 0).hidden).toBe(false)
-
-    const hole = scene.blackHoles[0]!
-    expect(isInsideBlackHoleShadow(Math.floor(hole.cx), Math.floor(hole.cy), scene.blackHoles)).toBe(true)
-    expect(isInsideBlackHoleShadow(2, 2, scene.blackHoles)).toBe(false)
+    expect(scene.stars.every((s) => !("orbit" in s))).toBe(true)
   })
 })

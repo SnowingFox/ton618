@@ -1,0 +1,39 @@
+---
+title: MCP servers
+description: Configure Model Context Protocol servers once in ton618 and every harness gets them, on every target.
+icon: Plug
+---
+
+ton618 keeps its own list of **MCP servers** and hands them to the harness at the start of every turn, so a tool you add once is available to Claude Code and OpenCode threads on your laptop, your devboxes and your cloud machines alike.
+
+## Adding servers
+
+**Settings → Instructions & MCP → MCP Servers**. Each server has:
+
+<Screenshot src="integrations.webp" alt="Settings › Integrations: GitHub, Lark / Feishu and MCP servers with their status" />
+
+| Field | Meaning |
+| --- | --- |
+| Transport | `stdio` (a command), `http`, `sse` or `streamable_http` (a URL) |
+| Command / URL | What to run or connect to, with arguments, headers and environment |
+| Scope | **Workspace** (everyone), **project**, **user** or **personal** |
+
+Workspace-scoped servers can be edited by admins and owners.
+
+### Import from this computer
+
+The desktop app can scan `~/.claude.json` and `~/.claude/settings.json` and import the MCP servers you already use with Claude Code. Import is a one-time copy: ton618 does not keep reading those files.
+
+## How harnesses receive them
+
+| Harness | How |
+| --- | --- |
+| Claude Code | `--mcp-config` with the servers for the thread's workspace, project and user |
+| OpenCode | The `mcpServers` of the ACP session |
+| Codex | Not passed per turn yet; Codex uses the MCP servers in its own configuration on the target |
+
+## Listing them
+
+```bash
+ton mcp           # configured MCP servers
+```

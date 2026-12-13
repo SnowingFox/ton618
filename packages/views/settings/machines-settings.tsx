@@ -41,8 +41,8 @@ export function MachinesSettings(): React.JSX.Element {
           </p>
         </div>
 
-        <Button size="sm" variant="outline" onClick={() => nav.push("/machines")}>
-          <span>Manage machines</span>
+        <Button size="sm" variant="outline" onClick={() => nav.push("/devices")}>
+          <span>Manage devices</span>
           <ArrowRight className="size-3.5" />
         </Button>
       </div>

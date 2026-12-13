@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Deploy ton618 to the Lighthouse host (ton618.ai-skills.sh + docs-ton618.ai-skills.sh).
+#
+#   deploy/lighthouse/deploy.sh [git-ref]      default: origin/main
+#
+# Cross-compiles ton618-server for linux/amd64 here, uploads it with a `git archive` of the
+# ref, then on the host: provisions what is missing (remote.sh setup), builds apps/site and
+# apps/docs, switches /opt/ton618/current and restarts the three services.
+#
+# Env: TON618_DEPLOY_HOST (ubuntu@170.106.106.170), TON618_DEPLOY_KEY (~/.ssh/id_ed25519_ton618_deploy)
+set -euo pipefail
+
+HOST="${TON618_DEPLOY_HOST:-ubuntu@170.106.106.170}"
+KEY="${TON618_DEPLOY_KEY:-$HOME/.ssh/id_ed25519_ton618_deploy}"
+REF="${1:-origin/main}"
+REPO="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+HERE="$REPO/deploy/lighthouse"
+SSH=(ssh -i "$KEY" -o BatchMode=yes "$HOST")
+
+log() { printf '\033[1;32m[deploy]\033[0m %s\n' "$*"; }
+
+cd "$REPO"
+[ "$REF" = "origin/main" ] && git fetch -q origin main
+REV="$(git rev-parse --short=12 "$REF^{commit}")"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+
+log "release $REV ($REF)"
+git archive --format=tar.gz -o "$STAGE/source.tar.gz" "$REV"
+
+log "building ton618-server (linux/amd64)"
+tmpsrc="$STAGE/src"
+mkdir -p "$tmpsrc" && tar -xzf "$STAGE/source.tar.gz" -C "$tmpsrc" server
+(cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+  -o "$STAGE/ton618-server" ./cmd/ton618-server)
+rm -rf "$tmpsrc"
+
+# The host-side scripts and units come from this checkout (deploy/lighthouse).
+mkdir -p "$STAGE/deploy" && cp -R "$HERE/." "$STAGE/deploy/"
+
+REMOTE="/tmp/ton618-deploy-$REV"
+log "uploading to $HOST:$REMOTE"
+"${SSH[@]}" "rm -rf '$REMOTE' && mkdir -p '$REMOTE'"
+rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE/ton618-server" "$STAGE/deploy" "$HOST:$REMOTE/"
+
+log "remote setup"
+"${SSH[@]}" "sudo bash '$REMOTE/deploy/remote.sh' setup"
+log "remote release (bun install + next build, a few minutes)"
+"${SSH[@]}" "sudo bash '$REMOTE/deploy/remote.sh' release '$REMOTE' '$REV'"
+
+log "health"
+for _ in $(seq 1 30); do
+  if "${SSH[@]}" "curl -fsS -o /dev/null http://127.0.0.1:8000/api/health && curl -fsS -o /dev/null http://127.0.0.1:3000/ && curl -fsS -o /dev/null http://127.0.0.1:8001/docs"; then
+    log "deployed $REV: https://ton618.ai-skills.sh  https://docs-ton618.ai-skills.sh/docs"
+    exit 0
+  fi
+  sleep 2
+done
+echo "services did not become healthy; check: ssh $HOST 'sudo journalctl -u ton618-server -u ton618-site -u ton618-docs -n 100'" >&2
+exit 1
