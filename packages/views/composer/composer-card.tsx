@@ -56,8 +56,8 @@ import {
   filterSlashCommands,
   getActiveMentionToken,
   getActiveSlashToken,
-  hasLeadingBtwToken,
   hasLeadingPlanToken,
+  hasLeadingSideToken,
   prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
@@ -84,8 +84,8 @@ export interface ComposerCardProps {
   onCancel?: () => void;
   /** While streaming, Enter / the send arrow call `onSteer ?? onSubmit`. */
   onSteer?: (text: string, meta?: ComposerSubmitMeta) => void;
-  /** Ask a side question via `/btw <question>` without interrupting the main turn. */
-  onBtw?: (question: string) => void;
+  /** Open a side chat via `/side <question>` (or `/btw`) without interrupting the main turn. */
+  onSide?: (question: string) => void;
   onCompact?: () => void;
   onClear?: () => void;
   /** Optional thread id for the context usage indicator & popover. */
@@ -144,7 +144,7 @@ export function ComposerCard({
   onSubmit,
   onCancel,
   onSteer,
-  onBtw,
+  onSide,
   onCompact,
   onClear,
   threadId,
@@ -244,7 +244,7 @@ export function ComposerCard({
 
   const hasPlanText = hasLeadingPlanToken(value);
   const planActive = planMode || hasPlanText;
-  const hasBtwText = hasLeadingBtwToken(value);
+  const hasSideText = hasLeadingSideToken(value);
 
   const filteredCommands = React.useMemo(
     () =>
@@ -255,10 +255,10 @@ export function ComposerCard({
   );
   const filteredSkills = React.useMemo(
     () =>
-      slashToken && !hasBtwText
+      slashToken && !hasSideText
         ? filterSkills(availableSkills, slashToken.query)
         : [],
-    [slashToken, hasBtwText, availableSkills],
+    [slashToken, hasSideText, availableSkills],
   );
   const slashEntries = React.useMemo<SlashMenuEntry[]>(
     () => [
@@ -556,9 +556,6 @@ export function ComposerCard({
       case "side":
         replaceActiveSlashWithText("/side");
         return;
-      case "btw":
-        replaceActiveSlashWithText("/btw");
-        return;
       case "fast":
         onChange("");
         onFastModeChange(!fastMode);
@@ -650,7 +647,7 @@ export function ComposerCard({
 
   const requiresModel = submitAction.type === "submit";
   const canSend =
-    submitAction.type === "btw"
+    submitAction.type === "side"
       ? true
       : submitAction.type !== "none" &&
         !isSubmitting &&
@@ -663,12 +660,12 @@ export function ComposerCard({
       case "slash":
         executeSlash(submitAction.command);
         return;
-      case "btw":
+      case "side":
         onChange("");
-        if (onBtw) {
-          onBtw(submitAction.question);
+        if (onSide) {
+          onSide(submitAction.question);
         } else {
-          toast.info("Open a thread to ask a /btw side question.");
+          toast.info("Open a thread to start a /side chat.");
         }
         return;
       case "steer":
@@ -779,7 +776,7 @@ export function ComposerCard({
     <div
       data-slot="composer-card"
       data-plan-mode={hasPlanText || undefined}
-      data-btw-mode={hasBtwText || undefined}
+      data-side-mode={hasSideText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
       onDragEnter={handleDragEnter}
@@ -851,7 +848,7 @@ export function ComposerCard({
                 >
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
                     {item.id === "plan" && <ListTodo className="size-3" />}
-                    {(item.id === "side" || item.id === "btw") && (
+                    {item.id === "side" && (
                       <MessageCircleQuestion className="size-3" />
                     )}
                     {item.id === "compact" && <Minimize2 className="size-3" />}
@@ -863,7 +860,7 @@ export function ComposerCard({
                       "shrink-0 font-medium",
                       item.id === "plan"
                         ? "text-token-plan"
-                        : item.id === "side" || item.id === "btw"
+                        : item.id === "side"
                           ? "text-token-btw"
                           : "font-mono text-foreground",
                     )}
@@ -1222,8 +1219,8 @@ export function ComposerCard({
                     disabled={!canSend}
                     onClick={triggerPrimaryAction}
                     aria-label={
-                      hasBtwText
-                        ? "Ask side question"
+                      hasSideText
+                        ? "Open side chat"
                         : isStreaming
                           ? "Send without interrupting"
                           : "Send message"
@@ -1243,8 +1240,8 @@ export function ComposerCard({
               <TooltipContent side="top">
                 <span className="inline-flex items-center gap-1">
                   <span>
-                    {hasBtwText
-                      ? "Ask side question (/btw)"
+                    {hasSideText
+                      ? "Open side chat (/side)"
                       : requiresModel && !hasValidModel
                         ? "Select a model to send"
                         : isStreaming

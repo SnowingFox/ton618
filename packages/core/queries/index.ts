@@ -59,7 +59,6 @@ import type {
   CreateCaptainInput,
   FleetSummary,
   GatewayRelayStatus,
-  BtwAnswer,
   RewindTurnResult,
   SteerReceipt,
   ThreadContextUsage,
@@ -1237,13 +1236,6 @@ export function useRewindTurn() {
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
-  });
-}
-
-export function useAskBtw() {
-  const api = useApi();
-  return useMutation<BtwAnswer, Error, { threadId: string; question: string }>({
-    mutationFn: ({ threadId, question }) => api.askBtw(threadId, { question }),
   });
 }
 
