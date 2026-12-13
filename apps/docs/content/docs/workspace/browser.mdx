@@ -12,6 +12,8 @@ It is how an agent checks its own work: open the dev server, click through the f
 
 The desktop app connects to the server's `/ws/browser-host`. `ton browser` calls the server's `/api/browser`, which relays to the desktop. Each tab belongs to a thread; tabs live in a persistent session (`persist:ton618-browser`), so cookies and logins survive restarts.
 
+<Screenshot src="browser.webp" alt="The desktop app's built-in browser: a tab the agent opened with ton browser open, next to its thread" />
+
 Without a connected desktop app, `ton browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`TON618_BROWSER_HOST_ALLOW_REMOTE=1` to lift that).
 
 ## Driving it

@@ -19,11 +19,15 @@ Older per-tool modes (*Ask*, *Accept edits*, *Auto*) were folded into Skip permi
 
 An **approval** appears when a harness still asks for permission, for example in plan mode, or when a local Claude Code settings file downgrades the bypass. The thread moves to `awaiting_approval` and the tray above the composer shows the tool call with **Deny**, **Allow for session** and **Allow**. When the cause is a downgraded setting, the tray offers **Enable Skip Permissions** to fix it.
 
+<Screenshot src="approval.webp" alt="The approval tray for a Bash command with Deny, Allow for session, Allow and Enable Skip Permissions" />
+
 Approval decisions: `approve`, `approve_for_session`, `deny`.
 
 ## Questions
 
 Agents can ask you structured questions: Claude Code's `AskUserQuestion` tool and Codex's user-input requests. The thread moves to `awaiting_question`, and the question tray shows each question with its options (single or multi-select, with previews where given), an **Other…** field when free text is allowed, and **Submit** or **Skip all**.
+
+<Screenshot src="question.webp" alt="The question tray: a two-question form with options, Other…, Skip and Next" />
 
 ## Answering from the CLI
 
