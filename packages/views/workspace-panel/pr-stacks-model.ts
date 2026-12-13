@@ -290,3 +290,93 @@ export function countPullRequests(entries: readonly PullRequestDisplayEntry[]): 
   }
   return total;
 }
+
+/** Status groups of the PR list, in display order. Draft PRs count as open. */
+export type PullRequestStatusGroupId = "open" | "merged" | "closed";
+
+export const PULL_REQUEST_STATUS_GROUPS: readonly {
+  id: PullRequestStatusGroupId;
+  label: string;
+}[] = [
+  { id: "open", label: "Open" },
+  { id: "merged", label: "Merged" },
+  { id: "closed", label: "Closed" },
+];
+
+export function pullRequestStatusGroup(pr: PullRequestInfo): PullRequestStatusGroupId {
+  const state = effectivePullRequestState(pr);
+  if (state === "merged") return "merged";
+  if (state === "closed") return "closed";
+  return "open";
+}
+
+export interface PullRequestStatusSection {
+  id: PullRequestStatusGroupId;
+  label: string;
+  pullRequests: PullRequestInfo[];
+}
+
+/**
+ * Deduped PRs split into Open / Merged / Closed sections (empty sections dropped), each
+ * sorted most recently updated first. `filter` keeps one status; `query` matches the
+ * title, number, branch or linked issue codes (case-insensitive).
+ */
+export function groupPullRequestsByStatus(
+  prs: readonly PullRequestInfo[],
+  options: { filter?: PullRequestStatusGroupId | "all"; query?: string } = {},
+): PullRequestStatusSection[] {
+  const filter = options.filter ?? "all";
+  const q = options.query?.trim().toLowerCase() ?? "";
+  const unique = new Map<string, PullRequestInfo>();
+  for (const pr of prs) {
+    const key = canonicalPrKey(pr);
+    const existing = unique.get(key);
+    unique.set(key, existing ? { ...existing, ...pr } : pr);
+  }
+  const buckets = new Map<PullRequestStatusGroupId, PullRequestInfo[]>();
+  for (const pr of unique.values()) {
+    const group = pullRequestStatusGroup(pr);
+    if (filter !== "all" && group !== filter) continue;
+    if (q && !pullRequestMatchesQuery(pr, q)) continue;
+    const bucket = buckets.get(group) ?? [];
+    bucket.push(pr);
+    buckets.set(group, bucket);
+  }
+  const out: PullRequestStatusSection[] = [];
+  for (const { id, label } of PULL_REQUEST_STATUS_GROUPS) {
+    const list = buckets.get(id);
+    if (!list || list.length === 0) continue;
+    out.push({ id, label, pullRequests: list.sort(comparePrRecency) });
+  }
+  return out;
+}
+
+/** Count of deduped PRs per status group (for the filter chips). */
+export function countPullRequestsByStatus(
+  prs: readonly PullRequestInfo[],
+): Record<PullRequestStatusGroupId | "all", number> {
+  const counts = { all: 0, open: 0, merged: 0, closed: 0 };
+  const seen = new Set<string>();
+  for (const pr of prs) {
+    const key = canonicalPrKey(pr);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    counts.all += 1;
+    counts[pullRequestStatusGroup(pr)] += 1;
+  }
+  return counts;
+}
+
+function pullRequestMatchesQuery(pr: PullRequestInfo, q: string): boolean {
+  const haystack = [
+    pr.title ?? "",
+    `#${pr.number}`,
+    String(pr.number),
+    pr.headBranch ?? "",
+    pr.baseBranch ?? "",
+    ...(pr.matchedIssueCodes ?? []),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(q);
+}

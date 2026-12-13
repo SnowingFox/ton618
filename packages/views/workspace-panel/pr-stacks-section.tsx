@@ -2,13 +2,13 @@ import * as React from "react";
 import {
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
-  Layers,
   RotateCw,
+  Search,
+  X,
 } from "lucide-react";
 import {
   usePlatform,
@@ -26,13 +26,16 @@ import {
   TooltipTrigger,
   cn,
 } from "@ton618/ui";
-import { formatPRLabel } from "../git/pr-refs";
+import { formatRelativeTime } from "../common/format";
+import { PanelIconButton } from "./issue-primitives";
 import {
+  PULL_REQUEST_STATUS_GROUPS,
+  countPullRequestsByStatus,
   effectivePullRequestState,
   formatStackLayerChip,
-  groupPullRequestsWithStacks,
+  groupPullRequestsByStatus,
   type PullRequestSort,
-  type PullRequestStackGroup,
+  type PullRequestStatusGroupId,
 } from "./pr-stacks-model";
 
 export interface PRStacksSectionProps {
@@ -48,8 +51,10 @@ export interface PRStacksSectionProps {
   sort?: PullRequestSort;
   /** Hide the built-in header (the caller renders its own). */
   hideHeader?: boolean;
-  /** Placeholder cards while loading; match the usual number of rows (default 3). */
+  /** Placeholder rows while loading; match the usual number of rows (default 3). */
   skeletonCount?: number;
+  /** Status chips (All / Open / Merged / Closed) and search above the list. */
+  showFilters?: boolean;
   className?: string;
 }
 
@@ -112,25 +117,21 @@ function checksDotMeta(state: string | undefined): {
   }
 }
 
-function PRRow({
-  pr,
-  layerChip,
-  stacked = false,
-  isFirstInStack = false,
-  isLastInStack = false,
-}: {
-  pr: PullRequestInfo;
-  layerChip?: string;
-  stacked?: boolean;
-  isFirstInStack?: boolean;
-  isLastInStack?: boolean;
-}): React.JSX.Element {
+/** Stack position chip (`2/3`) when the PR is one layer of a stack, else undefined. */
+function stackChip(pr: PullRequestInfo): string | undefined {
+  if (!pr.stackId || !pr.stackSize || pr.stackSize <= 1) return undefined;
+  return formatStackLayerChip(pr, (pr.stackPosition ?? 1) - 1, pr.stackSize);
+}
+
+function PRRow({ pr }: { pr: PullRequestInfo }): React.JSX.Element {
   const platform = usePlatform();
   const state = effectivePullRequestState(pr);
   const { Icon, iconClass, label: stateLabel } = prStateIconMeta(state);
   const checks = checksDotMeta(pr.checksState);
-  const prLabel = formatPRLabel(pr, false);
   const hasDiffStats = (pr.additions ?? 0) > 0 || (pr.deletions ?? 0) > 0;
+  const issueCodes = pr.matchedIssueCodes ?? [];
+  const layer = stackChip(pr);
+  const age = formatRelativeTime(pr.updatedAt);
 
   const handleOpen = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -143,63 +144,43 @@ function PRRow({
       target="_blank"
       rel="noreferrer"
       onClick={handleOpen}
+      title={pr.headBranch ? `${pr.baseBranch ? `${pr.baseBranch} ← ` : ""}${pr.headBranch}` : undefined}
       data-slot="pr-stack-row"
       data-pr-state={state}
-      className={cn(
-        "group/pr relative flex min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/75 focus-visible:bg-secondary/75",
-        stacked && "rounded-none first:rounded-t-md last:rounded-b-md",
-      )}
+      className="group/pr flex min-w-0 items-start gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/60 focus-visible:bg-secondary/60"
     >
-      {stacked && (
-        <span
-          aria-hidden="true"
-          className="relative flex w-3 shrink-0 self-stretch justify-center"
-        >
-          {!isFirstInStack && (
-            <span className="absolute top-0 bottom-1/2 w-px bg-border-2" />
-          )}
-          {!isLastInStack && (
-            <span className="absolute top-1/2 bottom-0 w-px bg-border-2" />
-          )}
-          <span
-            className={cn(
-              "relative z-10 mt-[5px] size-1.5 rounded-full ring-2 ring-card",
-              state === "open"
-                ? "bg-success"
-                : state === "merged"
-                  ? "bg-purple-600 dark:bg-purple-400"
-                  : state === "closed"
-                    ? "bg-destructive"
-                    : "bg-muted-foreground-2",
-            )}
-          />
-        </span>
-      )}
-
       <Tooltip>
-        <TooltipTrigger
-          render={
-            <span className="mt-[2px] flex shrink-0 items-center justify-center" />
-          }
-        >
+        <TooltipTrigger render={<span className="mt-px flex h-[18px] shrink-0 items-center" />}>
           <Icon className={cn("size-3.5 shrink-0", iconClass)} aria-hidden="true" />
         </TooltipTrigger>
         <TooltipContent side="left">{stateLabel}</TooltipContent>
       </Tooltip>
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5">
-          {layerChip && (
-            <span className="shrink-0 rounded-[4px] border-[0.5px] border-border-2 bg-secondary px-1 font-mono text-[10px] leading-[15px] font-medium text-muted-foreground-1 tabular-nums">
-              {layerChip}
-            </span>
-          )}
-          <span className="shrink-0 font-mono text-micro text-muted-foreground-2 tabular-nums">
-            {prLabel}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-caption font-medium text-foreground/90 group-hover/pr:text-foreground">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground/90 group-hover/pr:text-foreground">
             {pr.title || `Pull request #${pr.number}`}
           </span>
+          {age && (
+            <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">{age}</span>
+          )}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
+          <span className="shrink-0 text-muted-foreground-3">#{pr.number}</span>
+          {hasDiffStats && (
+            <span className="shrink-0">
+              <span className="text-diff-add">+{pr.additions ?? 0}</span>{" "}
+              <span className="text-diff-del">−{pr.deletions ?? 0}</span>
+            </span>
+          )}
+          {layer && (
+            <span className="shrink-0 rounded-[4px] bg-secondary px-1 text-[10.5px] leading-4 font-medium text-muted-foreground-1">
+              {layer}
+            </span>
+          )}
+          {issueCodes.length > 0 && (
+            <span className="min-w-0 truncate text-muted-foreground-1">{issueCodes.join(", ")}</span>
+          )}
           {checks && (
             <Tooltip>
               <TooltipTrigger
@@ -213,66 +194,9 @@ function PRRow({
               <TooltipContent side="left">{checks.label}</TooltipContent>
             </Tooltip>
           )}
-          <ExternalLink
-            aria-hidden="true"
-            className="size-3 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity group-hover/pr:opacity-100"
-          />
         </span>
-
-        {(pr.headBranch || hasDiffStats) && (
-          <span className="flex min-w-0 items-center gap-2 text-[11px] leading-4 text-muted-foreground-3">
-            {pr.headBranch && (
-              <span className="min-w-0 truncate font-mono">
-                {pr.baseBranch ? `${pr.baseBranch} ← ${pr.headBranch}` : pr.headBranch}
-              </span>
-            )}
-            {hasDiffStats && (
-              <span className="ml-auto shrink-0 font-mono tabular-nums">
-                <span className="text-diff-add">+{pr.additions ?? 0}</span>{" "}
-                <span className="text-diff-del">−{pr.deletions ?? 0}</span>
-              </span>
-            )}
-          </span>
-        )}
       </span>
     </a>
-  );
-}
-
-function StackGroupCard({
-  group,
-}: {
-  group: PullRequestStackGroup;
-}): React.JSX.Element {
-  return (
-    <div
-      data-slot="pr-stack-group"
-      className="flex flex-col overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/65"
-    >
-      <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 bg-secondary/40 px-2.5 py-1 text-[10.5px] font-medium text-muted-foreground-2">
-        <Layers className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-        <span className="truncate">
-          Stack · <span className="tabular-nums">{group.layers.length}</span> PRs
-        </span>
-        {group.repo && (
-          <span className="ml-auto truncate font-mono text-muted-foreground-3">
-            {group.repo}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-col divide-y-[0.5px] divide-border-1/70">
-        {group.layers.map((pr, idx) => (
-          <PRRow
-            key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`}
-            pr={pr}
-            layerChip={formatStackLayerChip(pr, idx, group.layers.length)}
-            stacked
-            isFirstInStack={idx === 0}
-            isLastInStack={idx === group.layers.length - 1}
-          />
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -282,26 +206,104 @@ export function PRStacksSectionSkeleton({
   count?: number;
 } = {}): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-1.5" aria-hidden="true">
+    <div className="flex flex-col gap-0.5" aria-hidden="true">
       {Array.from({ length: count }, (_, i) => (
-        <div
-          key={i}
-          className="flex items-start gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/50 px-2.5 py-2"
-        >
+        <div key={i} className="flex items-start gap-2.5 px-2 py-1.5">
           <Skeleton className="mt-0.5 size-3.5 shrink-0 rounded-full" />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
-              <Skeleton className="h-3 w-14 rounded-[3px]" />
-              <Skeleton className="h-3 w-36 rounded-[3px]" />
-            </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-0.5">
             <div className="flex items-center justify-between gap-2">
-              <Skeleton className="h-2.5 w-28 rounded-[3px]" />
-              <Skeleton className="h-2.5 w-12 rounded-[3px]" />
+              <Skeleton className="h-3.5 w-48 rounded-[3px]" />
+              <Skeleton className="h-3 w-5 rounded-[3px]" />
             </div>
+            <Skeleton className="h-3 w-28 rounded-[3px]" />
           </div>
         </div>
       ))}
     </div>
+  );
+}
+
+/** Rows without status sub-headers (embedded under a parent section header). */
+function FlatList({
+  pullRequests,
+  limit,
+}: {
+  pullRequests: readonly PullRequestInfo[];
+  limit: number;
+}): React.JSX.Element {
+  const [showAll, setShowAll] = React.useState(false);
+  const visible = showAll ? pullRequests : pullRequests.slice(0, limit);
+  const hidden = pullRequests.length - visible.length;
+  return (
+    <div className="flex flex-col">
+      {visible.map((pr) => (
+        <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
+      ))}
+      {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+        >
+          {showAll ? "Show less" : `Show ${hidden} more`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const STATUS_CHIP =
+  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] px-2.5 text-caption font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/25";
+
+/** Collapsible status group (Open / Merged / Closed) with its own "Show N more". */
+function StatusGroup({
+  label,
+  pullRequests,
+  limit,
+}: {
+  label: string;
+  pullRequests: readonly PullRequestInfo[];
+  limit: number;
+}): React.JSX.Element {
+  const [open, setOpen] = React.useState(true);
+  const [showAll, setShowAll] = React.useState(false);
+  const visible = showAll ? pullRequests : pullRequests.slice(0, limit);
+  const hidden = pullRequests.length - visible.length;
+  return (
+    <section data-slot="pr-status-group" className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
+      >
+        <span>{label}</span>
+        <span className="text-caption text-muted-foreground-2 tabular-nums">{pullRequests.length}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150",
+            !open && "-rotate-90",
+          )}
+        />
+      </button>
+      {open && (
+        <div className="flex flex-col">
+          {visible.map((pr) => (
+            <PRRow key={`${pr.fullRepo ?? pr.repo ?? ""}#${pr.number}`} pr={pr} />
+          ))}
+          {(hidden > 0 || (showAll && pullRequests.length > limit)) && (
+            <button
+              type="button"
+              onClick={() => setShowAll((v) => !v)}
+              className="ml-6 inline-flex h-7 w-fit cursor-pointer items-center rounded-md px-2 text-caption text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+            >
+              {showAll ? "Show less" : `Show ${hidden} more`}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -317,30 +319,104 @@ export function PRStacksSection({
   sort = "status",
   hideHeader = false,
   skeletonCount,
+  showFilters = false,
   className,
 }: PRStacksSectionProps): React.JSX.Element {
   const [open, setOpen] = React.useState(defaultOpen);
-  const [showAll, setShowAll] = React.useState(false);
+  const [filter, setFilter] = React.useState<PullRequestStatusGroupId | "all">("all");
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [query, setQuery] = React.useState("");
 
-  const entries = React.useMemo(
-    () => groupPullRequestsWithStacks(pullRequests ?? [], sort),
-    [pullRequests, sort],
-  );
-  const totalCount = pullRequests?.length ?? 0;
-  const openCount = React.useMemo(
-    () =>
-      (pullRequests ?? []).filter((pr) => {
-        const st = effectivePullRequestState(pr);
-        return st === "open" || st === "draft";
-      }).length,
+  const counts = React.useMemo(
+    () => countPullRequestsByStatus(pullRequests ?? []),
     [pullRequests],
   );
+  const sections = React.useMemo(
+    () => groupPullRequestsByStatus(pullRequests ?? [], { filter, query }),
+    [pullRequests, filter, query],
+  );
+  const totalCount = counts.all;
+  const openCount = counts.open;
 
-  const visibleEntries = showAll ? entries : entries.slice(0, defaultLimit);
-  const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
+  const chips = showFilters && totalCount > 0 && (
+    <div className="flex items-center gap-1.5">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+        {(
+          [{ id: "all", label: "All" }, ...PULL_REQUEST_STATUS_GROUPS] as {
+            id: PullRequestStatusGroupId | "all";
+            label: string;
+          }[]
+        )
+          .filter((chip) => chip.id === "all" || counts[chip.id] > 0)
+          .map((chip) => {
+            const active = filter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(chip.id)}
+                className={cn(
+                  STATUS_CHIP,
+                  active
+                    ? "border-border-2 bg-secondary text-foreground"
+                    : "border-border-1 text-muted-foreground-1 hover:bg-secondary/50 hover:text-foreground",
+                )}
+              >
+                <span>{chip.label}</span>
+                <span className="text-muted-foreground-2 tabular-nums">{counts[chip.id]}</span>
+              </button>
+            );
+          })}
+      </div>
+      <PanelIconButton
+        aria-label="Search pull requests"
+        title="Search"
+        active={searchOpen || Boolean(query)}
+        onClick={() => {
+          setSearchOpen((v) => !v);
+          if (searchOpen) setQuery("");
+        }}
+      >
+        <Search />
+      </PanelIconButton>
+    </div>
+  );
+
+  const search = showFilters && searchOpen && (
+    <div className="relative flex items-center">
+      <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
+      <input
+        autoFocus
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setQuery("");
+            setSearchOpen(false);
+          }
+        }}
+        placeholder="Search pull requests…"
+        aria-label="Search pull requests"
+        className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+      />
+      {query && (
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => setQuery("")}
+          className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  );
 
   const body = (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-2">
+      {chips}
+      {search}
       {isLoading ? (
         <PRStacksSectionSkeleton count={skeletonCount} />
       ) : error && totalCount === 0 ? (
@@ -361,41 +437,32 @@ export function PRStacksSection({
             </Button>
           )}
         </div>
-      ) : entries.length === 0 ? (
+      ) : totalCount === 0 ? (
         <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-3 text-center text-micro text-muted-foreground-2">
           {emptyMessage}
         </div>
+      ) : sections.length === 0 ? (
+        <p className="px-2 py-2 text-caption text-muted-foreground-3">No pull requests match.</p>
+      ) : showFilters ? (
+        sections.map((section) => (
+          <StatusGroup
+            key={section.id}
+            label={section.label}
+            pullRequests={section.pullRequests}
+            limit={defaultLimit}
+          />
+        ))
       ) : (
-        <>
-          {visibleEntries.map((entry) =>
-            entry.kind === "stack" ? (
-              <StackGroupCard key={`stack:${entry.stackId}`} group={entry} />
-            ) : (
-              <div
-                key={`pr:${entry.pr.fullRepo ?? entry.pr.repo ?? ""}#${entry.pr.number}`}
-                className="rounded-lg border-[0.5px] border-border-1 bg-card/55"
-              >
-                <PRRow pr={entry.pr} />
-              </div>
-            ),
-          )}
-
-          {(hiddenCount > 0 || (showAll && entries.length > defaultLimit)) && (
-            <button
-              type="button"
-              onClick={() => setShowAll((prev) => !prev)}
-              className="inline-flex h-6 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-            >
-              <ChevronDown
-                className={cn(
-                  "size-3 transition-transform duration-150",
-                  showAll && "rotate-180",
-                )}
-              />
-              {showAll ? "Show less" : `Show ${hiddenCount} more`}
-            </button>
-          )}
-        </>
+        <FlatList
+          pullRequests={
+            sort === "recent"
+              ? sections
+                  .flatMap((section) => section.pullRequests)
+                  .sort((a, b) => (Date.parse(b.updatedAt ?? "") || 0) - (Date.parse(a.updatedAt ?? "") || 0))
+              : sections.flatMap((section) => section.pullRequests)
+          }
+          limit={defaultLimit}
+        />
       )}
     </div>
   );
