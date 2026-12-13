@@ -74,12 +74,12 @@ export function MachinesPage(): React.JSX.Element {
   const remoteTargets = devboxTargets.filter((t) => t.kind === "ssh");
   const embeddedNode = (nodesQuery.data ?? []).find((n) => n.embedded);
 
-  const openMachine = (machine: MachineView) => nav.push(`/machines/${machine.id}`);
-  const closeMachine = () => nav.push("/machines");
+  const openMachine = (machine: MachineView) => nav.push(`/devices/${machine.id}`);
+  const closeMachine = () => nav.push("/devices");
 
   return (
     <div data-slot="machines-page" className="flex min-h-0 flex-1 flex-col">
-      <TopBar title="Machines" />
+      <TopBar title="Devices" />
 
       <div ref={layout.containerRef} className="relative flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
@@ -173,7 +173,7 @@ export function MachinesPage(): React.JSX.Element {
               description={
                 embeddedNode
                   ? `${embeddedNode.hostname} · ${embeddedNode.os}/${embeddedNode.arch} and any other machines connected to run threads locally.`
-                  : "This computer and any other machines connected to run threads locally."
+                  : "This computer and any other devices connected to run threads locally."
               }
               action={
                 <SectionActionButton
