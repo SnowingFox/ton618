@@ -6,15 +6,14 @@ export const ISSUES_URL = `${GITHUB_URL}/issues`
 export const CHANGELOG_URL = `${GITHUB_URL}/commits/main`
 
 /**
- * Where the docs live. The Fumadocs app (apps/docs) serves everything under
- * `/docs`, so by default the marketing site links to the same path and the
- * deployment routes it (see `DOCS_ORIGIN` in next.config.ts). Set
- * `NEXT_PUBLIC_DOCS_URL` to point at a separate docs host instead.
+ * Where the docs live. The Fumadocs app (apps/docs) has its own domain,
+ * docs-ton618.ai-skills.sh, and serves every page under `/docs`; the site links
+ * there directly. Set `NEXT_PUBLIC_DOCS_URL` to point at another docs host
+ * (for example http://localhost:5191/docs in development).
  */
-export const DOCS_URL = (process.env.NEXT_PUBLIC_DOCS_URL ?? "/docs").replace(
-  /\/$/,
-  ""
-)
+export const DOCS_URL = (
+  process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs-ton618.ai-skills.sh/docs"
+).replace(/\/$/, "")
 
 export function docs(path = ""): string {
   return path ? `${DOCS_URL}/${path.replace(/^\//, "")}` : DOCS_URL

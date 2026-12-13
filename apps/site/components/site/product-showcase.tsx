@@ -10,22 +10,27 @@ const VIEWS: { value: ShotName; label: string; alt: string }[] = [
   {
     value: "captain",
     label: "Captain",
-    alt: "A Captain thread reporting release status, with its panel listing the issues that need you, the ones in progress, and its crew threads",
+    alt: "A Captain (Release Bot) reporting release status, with its panel listing the issue that needs you, the issues in progress, its crew threads and a pull request stack",
   },
   {
     value: "fleet",
     label: "Fleet",
-    alt: "The Fleet board: counts for working, needs you, waiting and idle, a plan waiting for review, the Release Captain and every thread with its machine and cost",
+    alt: "The Fleet board: counts for working, needs you, waiting and idle, a plan, an approval and a question waiting on you, the Captain and its background tasks",
+  },
+  {
+    value: "issues",
+    label: "Issues",
+    alt: "The Issues board: an issue that needs you and two in progress, with linked pull requests, sub-issue progress and assignees",
   },
   {
     value: "plan",
     label: "Plan mode",
-    alt: "A /plan turn: the agent's proposed approach and a plan card with Request changes, View plan and Build",
+    alt: "A /plan turn: the agent's proposed approach and a plan with Request changes, View plan and Build",
   },
   {
     value: "thread",
     label: "Thread",
-    alt: "A thread transcript with per-turn file change cards and the composer showing the model and the worktree branch",
+    alt: "A crew thread: the agent's summary, a file changes card and the composer showing the model and the worktree branch",
   },
 ]
 
