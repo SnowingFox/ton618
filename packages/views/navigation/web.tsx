@@ -1,10 +1,8 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import {
-  NavigationProvider,
-  type NavigationAdapter,
-} from "@ton618/views";
+import { NavigationProvider, type NavigationAdapter } from "./index";
 
+/** NavigationAdapter over react-router (BrowserRouter), for the web hosts of the app. */
 export function WebNavigationProvider({
   children,
 }: {

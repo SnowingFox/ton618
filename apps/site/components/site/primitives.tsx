@@ -110,7 +110,7 @@ export function TextLink({
     "group inline-flex items-center gap-1.5 text-[15px] font-medium text-foreground underline-offset-4 hover:underline",
     className
   )
-  if (href.startsWith("/") && !href.startsWith("/docs")) {
+  if (href.startsWith("/")) {
     return (
       <Link href={href} className={cls}>
         {inner}

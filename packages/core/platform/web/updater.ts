@@ -1,10 +1,10 @@
-import {
-  Ton618ApiClient,
-  type ManualUpdateCheckResult,
-  type PlatformUpdaterBridge,
-  type UpdaterPreferences,
-  type UpdateStatus,
-} from "@ton618/core";
+import { Ton618ApiClient } from "../../api/client";
+import type {
+  ManualUpdateCheckResult,
+  PlatformUpdaterBridge,
+  UpdaterPreferences,
+  UpdateStatus,
+} from "../types";
 
 const AUTO_UPDATE_STORAGE_KEY = "ton618.updater.automaticUpdates";
 const STARTUP_CHECK_DELAY_MS = 5_000;

@@ -7,6 +7,8 @@ export {
   type NavigationProviderProps,
   type AppLinkProps,
 } from "./navigation";
+export { WebNavigationProvider } from "./navigation/web";
+export { Ton618WebApp, type Ton618WebAppProps } from "./web-app";
 
 export {
   Ton618Shell,

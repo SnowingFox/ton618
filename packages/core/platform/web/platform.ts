@@ -1,9 +1,22 @@
-import {
-  createIndexedDbSnapshotCache,
-  type PlatformAdapter,
-  type PlatformOS,
-} from "@ton618/core";
-import { createWebUpdaterBridge } from "./web-updater";
+import { createIndexedDbSnapshotCache } from "../snapshot-cache";
+import type { PlatformAdapter, PlatformOS } from "../types";
+import { createWebUpdaterBridge } from "./updater";
+
+/**
+ * The browser PlatformAdapter, shared by every web host of the app: the Vite SPA (apps/web)
+ * and the Next.js site (apps/site), which mounts the same app under its own routes.
+ *
+ * API and WebSocket URLs default to the page's own origin, so the app works behind any host
+ * that routes /api, /ws and /gateway to ton618-server on the same domain (the Vite proxy in
+ * dev, Next rewrites, or a tunnel/ingress in production). Set an explicit base only to talk
+ * to a server on another origin.
+ */
+export interface WebPlatformOptions {
+  /** HTTP origin of ton618-server; defaults to the page origin. */
+  apiBaseUrl?: string;
+  /** ws(s) origin of ton618-server; defaults to the page origin with ws(s)://. */
+  wsBaseUrl?: string;
+}
 
 function detectBrowserOS(): PlatformOS {
   if (typeof navigator === "undefined") return "web";
@@ -14,8 +27,7 @@ function detectBrowserOS(): PlatformOS {
   return "web";
 }
 
-function resolveApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
+function resolveApiBaseUrl(configured?: string): string {
   if (configured && configured.trim().length > 0) {
     return configured.trim().replace(/\/+$/, "");
   }
@@ -25,8 +37,7 @@ function resolveApiBaseUrl(): string {
   return "http://127.0.0.1:8618";
 }
 
-function resolveWsBaseUrl(): string {
-  const configured = import.meta.env.VITE_WS_BASE_URL as string | undefined;
+function resolveWsBaseUrl(configured?: string): string {
   if (configured && configured.trim().length > 0) {
     return configured.trim().replace(/\/+$/, "");
   }
@@ -37,15 +48,15 @@ function resolveWsBaseUrl(): string {
   return "ws://127.0.0.1:8618";
 }
 
-export function createWebPlatformAdapter(): PlatformAdapter {
-  const apiBaseUrl = resolveApiBaseUrl();
+export function createWebPlatformAdapter(options: WebPlatformOptions = {}): PlatformAdapter {
+  const apiBaseUrl = resolveApiBaseUrl(options.apiBaseUrl);
   const updater = createWebUpdaterBridge(apiBaseUrl);
 
   return {
     isDesktop: false,
     os: detectBrowserOS(),
     apiBaseUrl,
-    wsBaseUrl: resolveWsBaseUrl(),
+    wsBaseUrl: resolveWsBaseUrl(options.wsBaseUrl),
     updater,
     snapshotCache: createIndexedDbSnapshotCache(),
     openExternal(url: string): void {
