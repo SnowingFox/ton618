@@ -1,0 +1,15 @@
+export const appName = "TON 618"
+export const docsRoute = "/docs"
+
+export const gitConfig = {
+  user: "SnowingFox",
+  repo: "ton618",
+  branch: "main",
+}
+
+export const GITHUB_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`
+
+/** Path of a docs page's MDX source inside the monorepo, for "Edit on GitHub". */
+export function sourcePath(pagePath: string): string {
+  return `apps/docs/content/docs/${pagePath}`
+}
