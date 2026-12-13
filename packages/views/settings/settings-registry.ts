@@ -181,8 +181,10 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     group: "system",
     groupLabel: "System",
     title: "Usage & Quotas",
-    description: "Tokens, cloud machine time, spend, per-turn usage, budget and live subscription limits.",
+    description: "What's left this period, spend and tokens, per-turn usage, budget and live subscription limits.",
     rows: [
+      { title: "What's left", keywords: ["credits", "remaining", "machine minutes", "runs out", "reset", "period", "billing"] },
+      { title: "Spend and tokens", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
       { title: "Usage overview", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache"] },
       { title: "Cloud machine time", keywords: ["cloud", "machine", "minutes", "hours", "awake", "ram", "compute"] },
       { title: "Date range", keywords: ["24h", "7d", "30d", "90d", "all", "custom", "from", "to"] },

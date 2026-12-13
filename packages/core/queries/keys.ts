@@ -8,6 +8,7 @@ import type {
   GatewayRequestsQuery,
   ListThreadsParams,
   MachineMetricsRange,
+  UsageSummaryQuery,
 } from "../api/client";
 import type { BrowserHostStatus } from "../protocol/browser";
 import type { WorkspaceEvent } from "../protocol/events";
@@ -185,6 +186,17 @@ export const queryKeys = {
     ledger: (limit: number) => ["billing", "ledger", limit] as const,
     usage: (q: BillingUsageQuery) =>
       ["billing", "usage", q.groupBy ?? "day", q.from ?? "", q.to ?? ""] as const,
+    /** Under billing so billing.updated (metering tick, top-up) refreshes it. */
+    summary: (q: UsageSummaryQuery) =>
+      [
+        "billing",
+        "summary",
+        q.from ?? "",
+        q.to ?? "",
+        q.source ?? "all",
+        q.bucket ?? "",
+        q.tz ?? "",
+      ] as const,
   },
   permissionConnectors: {
     all: ["permissions", "connectors"] as const,

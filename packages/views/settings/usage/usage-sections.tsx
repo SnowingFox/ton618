@@ -1,7 +1,6 @@
 import * as React from "react";
-import { ArrowRight, Cloud } from "lucide-react";
+import { Cloud } from "lucide-react";
 import type {
-  BillingAccount,
   BillingUsageBucket,
   UsageBreakdownRow,
   UsageDailyPoint,
@@ -16,10 +15,8 @@ import {
 } from "@ton618/ui";
 import {
   formatCount,
-  formatDate,
   formatMicros,
 } from "../../admin/admin-format";
-import { AppLink } from "../../navigation";
 import {
   buildHeatmapWeeks,
   cacheHitRate,
@@ -162,127 +159,6 @@ export const UsageStatGrid = React.memo(function UsageStatGrid({
     </div>
   );
 });
-
-// ---------------------------------------------------------------------------
-// Cloud machine allowance (current billing period)
-// ---------------------------------------------------------------------------
-
-export const CloudMachineAllowanceCard = React.memo(
-  function CloudMachineAllowanceCard({
-    account,
-    loading,
-  }: {
-    account: BillingAccount | undefined;
-    loading: boolean;
-  }): React.JSX.Element {
-    const included = account?.machineMinutesIncluded ?? 0;
-    const used = account?.machineMinutesUsed ?? 0;
-    const share = included > 0 ? Math.min(1, Math.max(0, used / included)) : 0;
-    const remaining = Math.max(0, included - used);
-    const memoryCapGb =
-      account?.plan.memoryCapGb && account.plan.memoryCapGb > 0
-        ? account.plan.memoryCapGb
-        : account && account.balanceMicros > 0
-          ? 128
-          : 0;
-    const awakeMemoryGb = account?.awakeMemoryGb ?? 0;
-    const memoryShare =
-      memoryCapGb > 0 ? Math.min(1, Math.max(0, awakeMemoryGb / memoryCapGb)) : 0;
-
-    const barTone =
-      share >= 0.9
-        ? "bg-destructive"
-        : share >= 0.75
-          ? "bg-warning"
-          : "bg-foreground/75";
-
-    return (
-      <UsageCard
-        title="Cloud machine allowance"
-        aside={
-          <AppLink
-            to="/settings/billing"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-muted-foreground-2 transition-colors hover:text-foreground"
-          >
-            <span>Billing</span>
-            <ArrowRight className="size-3 shrink-0" />
-          </AppLink>
-        }
-      >
-        <div className="flex flex-col gap-2.5">
-          <div className="flex items-baseline gap-1.5 tabular-nums">
-            {loading ? (
-              <Skeleton className="h-6 w-28" />
-            ) : (
-              <span className="text-title font-semibold tracking-[-0.02em] text-foreground">
-                {formatCount(used)}
-              </span>
-            )}
-            <span className="truncate text-caption text-muted-foreground-2">
-              {loading
-                ? ""
-                : included > 0
-                  ? `of ${formatCount(included)} m-min used`
-                  : "m-min · pay-as-you-go balance"}
-            </span>
-            {!loading && included > 0 && (
-              <span
-                className={cn(
-                  "ml-auto shrink-0 text-caption tabular-nums",
-                  share >= 0.9 ? "text-destructive" : "text-muted-foreground-1",
-                )}
-              >
-                {Math.round(share * 100)}%
-              </span>
-            )}
-          </div>
-
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-            <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-700 ease-out",
-                loading ? "bg-transparent" : barTone,
-              )}
-              style={{ width: `${included > 0 ? Math.min(100, share * 100) : 0}%` }}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-micro text-muted-foreground-2 tabular-nums">
-            {loading ? (
-              <Skeleton className="h-3.5 w-44" />
-            ) : (
-              <>
-                <span>
-                  {included > 0
-                    ? `${formatCount(remaining)} m-min left · resets ${formatDate(account?.periodEnd)}`
-                    : account
-                      ? `${account.plan.name} plan · balance ${formatMicros(account.balanceMicros)}`
-                      : "Billing data unavailable"}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-1 w-10 overflow-hidden rounded-full bg-secondary">
-                    <span
-                      className={cn(
-                        "block h-full rounded-full",
-                        memoryShare >= 0.9
-                          ? "bg-destructive"
-                          : "bg-foreground/65",
-                      )}
-                      style={{ width: `${memoryShare * 100}%` }}
-                    />
-                  </span>
-                  <span>
-                    {formatCount(awakeMemoryGb)} / {formatCount(memoryCapGb)} GB awake
-                  </span>
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </UsageCard>
-    );
-  },
-);
 
 // ---------------------------------------------------------------------------
 // Token mix

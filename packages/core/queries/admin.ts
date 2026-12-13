@@ -24,6 +24,7 @@ import type {
   CheckoutPlanInput,
   GatewayRequestsQuery,
   MachineMetricsRange,
+  UsageSummaryQuery,
 } from "../api/client";
 import { useApi } from "../platform/context";
 import type {
@@ -49,6 +50,7 @@ import type {
   BillingPlan,
   BillingPolicyInput,
   BillingUsageReport,
+  UsageSummary,
   ChangePlanInput,
   LedgerEntry,
   TopUpInput,
@@ -172,6 +174,21 @@ export function useBillingUsage(
     ...options,
     queryKey: queryKeys.billing.usage(query),
     queryFn: ({ signal }) => api.getBillingUsage(query, signal),
+  });
+}
+
+/** What's left this period plus spend, est. API value and tokens over a range (GET /api/usage/summary). */
+export function useUsageSummary(
+  query: UsageSummaryQuery,
+  options?: QueryOptionOverrides<UsageSummary, ReturnType<typeof queryKeys.billing.summary>>,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 30_000,
+    placeholderData: (prev) => prev,
+    ...options,
+    queryKey: queryKeys.billing.summary(query),
+    queryFn: ({ signal }) => api.getUsageSummary(query, signal),
   });
 }
 
