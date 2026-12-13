@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, type PlatformAdapter } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
-  InboundMessageCard,
+  InboundMessageBubble,
+  inboundPreviewText,
   parseCrewUpdateLine,
   resolveInboundMessage,
 } from "./inbound-message";
@@ -136,42 +137,30 @@ describe("resolveInboundMessage", () => {
   });
 });
 
-describe("InboundMessageCard", () => {
-  test("crew update renders compact rows, not the raw header", () => {
-    const msg = resolveInboundMessage(CREW_TEXT, {
-      kind: "crew_update",
-      items: [
-        {
-          threadId: "t-78",
-          threadCode: "TH-78",
-          title: "README refresh (TON-57)",
-          status: "completed",
-          branch: "ton618/ton-57-readme",
-          summary: "Mark #37 ready",
-        },
-      ],
-    })!;
-    const html = render(<InboundMessageCard message={msg} />);
-    expect(html).toContain('data-slot="inbound-message"');
-    expect(html).toContain("Crew update");
-    expect(html).toContain("TH-78");
-    expect(html).toContain("README refresh (TON-57)");
-    expect(html).toContain('href="/threads/t-78"');
-    expect(html).not.toContain("[crew update]");
-  });
-
-  test("thread message shows the sender, not the owner", () => {
+describe("InboundMessageBubble", () => {
+  test("labels the bubble with its sender and clamps to two lines", () => {
     const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
       kind: "thread",
       threadId: "bot-1",
       threadCode: "TH-74",
       title: "ton618",
     })!;
-    const html = render(<InboundMessageCard message={msg} />);
+    const html = render(<InboundMessageBubble message={msg} />);
+    expect(html).toContain('data-variant="bubble"');
+    expect(html).toContain("Message from");
     expect(html).toContain("TH-74");
-    expect(html).toContain("ton618");
-    expect(html).toContain("sent a message");
+    expect(html).toContain("line-clamp-2");
     expect(html).toContain("ping");
     expect(html).not.toContain("[message from");
+  });
+
+  test("crew update bubble names each crew thread and summarises it in one line", () => {
+    const msg = resolveInboundMessage(CREW_TEXT)!;
+    const html = render(<InboundMessageBubble message={msg} />);
+    expect(html).toContain("Crew update from");
+    expect(html).toContain("TH-78");
+    expect(inboundPreviewText(msg)).toBe(
+      'README refresh (TON-57) (completed): Mark #37 ready and wait for your go before merging. · Docs "site" (failed)',
+    );
   });
 });
