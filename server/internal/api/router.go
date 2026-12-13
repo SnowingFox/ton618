@@ -618,6 +618,7 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/threads/{id}", s.handleUpdateThread)
 		api.Delete("/threads/{id}", s.handleDeleteThread)
 		api.Post("/threads/{id}/turns", s.handleSendTurn)
+		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)

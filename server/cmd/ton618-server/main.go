@@ -153,12 +153,12 @@ func main() {
 				gitWatcher.CheckThread(threadID)
 			}
 		},
-		OnCrewWake: func(botID, message string) {
+		OnCrewWake: func(botID, message string, source *protocol.MessageSource) {
 			// A draining older server finished a crew turn and handed off its [crew update] wake;
 			// run the Captain turn on this active generation (wait briefly if coordinator is still wiring).
 			for i := 0; i < 40; i++ {
 				if c := coordinatorRef.Load(); c != nil {
-					c.DeliverForwardedCrewWake(botID, message)
+					c.DeliverForwardedCrewWake(botID, message, source)
 					return
 				}
 				time.Sleep(50 * time.Millisecond)

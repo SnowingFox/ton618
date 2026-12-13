@@ -39,7 +39,7 @@ type PeerHub struct {
 	selfPID       int
 	broadcaster   turn.Broadcaster
 	onTurnDone    func(threadID string)
-	onCrewWake    func(botID, message string)
+	onCrewWake    func(botID, message string, source *protocol.MessageSource)
 	onPeerDropped func(orphanedThreadIDs []string)
 
 	mu      sync.RWMutex
@@ -53,7 +53,7 @@ type PeerHubConfig struct {
 	Dir           string
 	Broadcaster   turn.Broadcaster
 	OnTurnDone    func(threadID string)
-	OnCrewWake    func(botID, message string)
+	OnCrewWake    func(botID, message string, source *protocol.MessageSource)
 	OnPeerDropped func(orphanedThreadIDs []string)
 }
 
@@ -234,7 +234,7 @@ func (h *PeerHub) handleFrame(pc *peerConn, frame peerStreamFrame) {
 
 	case "crew_wake":
 		if frame.BotID != "" && frame.Message != "" && h.onCrewWake != nil {
-			go h.onCrewWake(frame.BotID, frame.Message)
+			go h.onCrewWake(frame.BotID, frame.Message, frame.Source)
 		}
 	}
 }

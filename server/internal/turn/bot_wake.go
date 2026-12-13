@@ -48,10 +48,10 @@ type crewWakeCoalescer struct {
 	stopped        bool
 	pending        map[string]*botWakeBucket
 	consecutive    map[string]int
-	deliver        func(botID, message string)
+	deliver        func(botID, message string, source *protocol.MessageSource)
 }
 
-func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string)) *crewWakeCoalescer {
+func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string, source *protocol.MessageSource)) *crewWakeCoalescer {
 	if debounce <= 0 {
 		debounce = defaultCrewWakeDebounce
 	}
@@ -155,7 +155,25 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 	if len(evs) == 0 || deliver == nil {
 		return
 	}
-	deliver(botID, formatCrewWakeMessage(evs))
+	deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs))
+}
+
+// crewWakeSource is the structured form of a [crew update] message for the UI.
+func crewWakeSource(evs []crewWakeEvent) *protocol.MessageSource {
+	src := &protocol.MessageSource{Kind: protocol.MessageSourceCrewUpdate}
+	for _, ev := range evs {
+		src.Items = append(src.Items, protocol.MessageSourceItem{
+			ThreadID:    ev.ThreadID,
+			ThreadCode:  strings.TrimSpace(ev.Code),
+			Title:       strings.TrimSpace(ev.Title),
+			Status:      strings.TrimSpace(ev.Status),
+			IssueCode:   strings.TrimSpace(ev.IssueCode),
+			IssueStatus: strings.TrimSpace(ev.IssueStatus),
+			Branch:      strings.TrimSpace(ev.Branch),
+			Summary:     strings.TrimSpace(ev.Summary),
+		})
+	}
+	return src
 }
 
 // ResetBot clears the consecutive auto-wake counter when a human starts or steers a turn on botID.
@@ -216,6 +234,7 @@ func (w *crewWakeCoalescer) FlushPending() {
 	type delivery struct {
 		botID   string
 		message string
+		source  *protocol.MessageSource
 	}
 	var out []delivery
 	for botID, b := range w.pending {
@@ -236,7 +255,7 @@ func (w *crewWakeCoalescer) FlushPending() {
 			continue
 		}
 		w.consecutive[botID]++
-		out = append(out, delivery{botID: botID, message: formatCrewWakeMessage(evs)})
+		out = append(out, delivery{botID: botID, message: formatCrewWakeMessage(evs), source: crewWakeSource(evs)})
 	}
 	deliver := w.deliver
 	w.mu.Unlock()
@@ -245,7 +264,7 @@ func (w *crewWakeCoalescer) FlushPending() {
 		return
 	}
 	for _, d := range out {
-		deliver(d.botID, d.message)
+		deliver(d.botID, d.message, d.source)
 	}
 }
 
@@ -327,7 +346,7 @@ func (c *Coordinator) SetCrewWakeDebounce(d time.Duration) {
 // SetCrewWakeForwarder installs a relay callback (used during hot-reload drain) so crew
 // completion wakes are handed off to the new active server generation instead of starting
 // a new turn inside the draining process.
-func (c *Coordinator) SetCrewWakeForwarder(fn func(botID, message string)) {
+func (c *Coordinator) SetCrewWakeForwarder(fn func(botID, message string, source *protocol.MessageSource)) {
 	c.cfgMu.Lock()
 	c.crewWakeForward = fn
 	c.cfgMu.Unlock()
@@ -344,8 +363,8 @@ func (c *Coordinator) FlushPendingCrewWakes() {
 
 // DeliverForwardedCrewWake receives a crew-to-bot wake forwarded from a draining older server
 // generation and delivers it into the Captain thread on this active generation.
-func (c *Coordinator) DeliverForwardedCrewWake(botID, message string) {
-	c.deliverCrewWakeLocal(botID, message)
+func (c *Coordinator) DeliverForwardedCrewWake(botID, message string, source *protocol.MessageSource) {
+	c.deliverCrewWakeLocal(botID, message, source)
 }
 
 func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread protocol.Thread, status, summary string) {
@@ -396,18 +415,18 @@ func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thr
 	return protocol.Issue{}, false
 }
 
-func (c *Coordinator) deliverCrewWake(botID, message string) {
+func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) {
 	c.cfgMu.RLock()
 	forward := c.crewWakeForward
 	c.cfgMu.RUnlock()
 	if forward != nil {
-		forward(botID, message)
+		forward(botID, message, source)
 		return
 	}
-	c.deliverCrewWakeLocal(botID, message)
+	c.deliverCrewWakeLocal(botID, message, source)
 }
 
-func (c *Coordinator) deliverCrewWakeLocal(botID, message string) {
+func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protocol.MessageSource) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -418,6 +437,7 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string) {
 	_, _ = c.SendOrSteer(ctx, botID, StartTurnInput{
 		Message:  message,
 		AutoWake: true,
+		Source:   source,
 	})
 }
 
@@ -701,6 +721,19 @@ func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID str
 		Message:  formatIssueCommentWakeMessage(issue, comment),
 		UserID:   userID,
 		AutoWake: !isHuman,
+		Source:   issueCommentSource(issue, comment),
 	})
 	return err
+}
+
+// issueCommentSource is the structured form of an [issue comment] message for the UI.
+func issueCommentSource(issue protocol.Issue, comment protocol.IssueComment) *protocol.MessageSource {
+	return &protocol.MessageSource{
+		Kind:        protocol.MessageSourceIssueComment,
+		IssueCode:   strings.TrimSpace(issue.Code),
+		IssueStatus: strings.TrimSpace(string(issue.Status)),
+		Title:       strings.TrimSpace(issue.Title),
+		Author:      strings.TrimSpace(comment.AuthorName),
+		AuthorKind:  strings.TrimSpace(comment.AuthorKind),
+	}
 }

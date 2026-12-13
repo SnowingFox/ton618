@@ -381,6 +381,12 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		_, err = m.deps.Sender.SendOrSteer(ctx, c.BotID, turn.StartTurnInput{
 			Message: msg,
 			UserID:  db.DefaultUserID,
+			Source: &protocol.MessageSource{
+				Kind:   protocol.MessageSourceConnector,
+				Via:    string(c.Kind),
+				Author: oneLine(in.sender, ""),
+				Title:  oneLine(in.where, ""),
+			},
 		})
 		if err == nil {
 			return conv.ID, nil

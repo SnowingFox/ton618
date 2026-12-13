@@ -209,7 +209,7 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 		OnTurnDone: func(threadID string) {
 			turnDoneCh <- threadID
 		},
-		OnCrewWake: func(botID, message string) {
+		OnCrewWake: func(botID, message string, _ *protocol.MessageSource) {
 			crewWakeCh <- [2]string{botID, message}
 		},
 	})
@@ -270,7 +270,7 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 	}
 
 	// Verify crew-to-bot wake handoff from draining peer -> active server.
-	drainSrv.PublishCrewWake("bot-1", "[crew update]\n- TH-76 [completed] — done")
+	drainSrv.PublishCrewWake("bot-1", "[crew update]\n- TH-76 [completed] — done", &protocol.MessageSource{Kind: protocol.MessageSourceCrewUpdate})
 	select {
 	case wake := <-crewWakeCh:
 		if wake[0] != "bot-1" || !strings.Contains(wake[1], "TH-76") {

@@ -46,6 +46,7 @@ type peerStreamFrame struct {
 	TurnID         string                      `json:"turnId,omitempty"`
 	BotID          string                      `json:"botId,omitempty"`
 	Message        string                      `json:"message,omitempty"`
+	Source         *protocol.MessageSource     `json:"source,omitempty"`
 	ThreadEvent    *protocol.ThreadEventRecord `json:"threadEvent,omitempty"`
 	WorkspaceEvent *protocol.WorkspaceEvent    `json:"workspaceEvent,omitempty"`
 }
@@ -205,8 +206,8 @@ func (d *DrainServer) PublishTurnFinished(threadID string) {
 // PublishCrewWake hands a crew-to-bot auto-wake message off to the active server generation
 // so the draining process can exit cleanly without starting a brand-new turn itself or dropping
 // the wake during its 2s debounce window.
-func (d *DrainServer) PublishCrewWake(botID, message string) {
-	d.publishFrame(peerStreamFrame{Kind: "crew_wake", BotID: botID, Message: message})
+func (d *DrainServer) PublishCrewWake(botID, message string, source *protocol.MessageSource) {
+	d.publishFrame(peerStreamFrame{Kind: "crew_wake", BotID: botID, Message: message, Source: source})
 }
 
 func (d *DrainServer) publishFrame(frame peerStreamFrame) {
