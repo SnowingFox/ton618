@@ -5,50 +5,83 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { useSession } from "@/components/site/session"
-import { APP_URL, SIGNIN_URL, docs } from "@/lib/site"
+import { APP_URL, RELEASES_URL, SIGNIN_URL } from "@/lib/site"
 
 /**
- * The header's primary actions. Signed in: one "Open app" button into the product (/new).
- * Signed out: "Sign in" (the app's own /signin on this origin) and "Get started". While the
- * session check is in flight both slots keep their signed-out width, so nothing shifts.
+ * Where "Continue in web" goes: the app (/new) with a session, the app's own sign-in page
+ * otherwise. While the check runs it points at sign-in, which forwards to /new anyway.
+ */
+export function useWebHref(): string {
+  return useSession() === "signed-in" ? APP_URL : SIGNIN_URL
+}
+
+/**
+ * The hero's two actions: "Download the desktop app" and "Continue in web". The label never
+ * changes with the session, only the link, so nothing moves when the check returns.
+ */
+export function HeroActions({ className }: { className?: string }) {
+  const href = useWebHref()
+  return (
+    <div className={cn("flex flex-wrap items-center gap-2.5", className)}>
+      <Button size="pill" nativeButton={false} render={<a href={RELEASES_URL} />}>
+        <DownloadGlyph />
+        Download the desktop app
+      </Button>
+      <Button
+        size="pill"
+        variant="outline"
+        nativeButton={false}
+        render={<a href={href} />}
+        className="border-border-2 bg-background/60 backdrop-blur dark:bg-background/40"
+      >
+        Continue in web
+        <ArrowRight aria-hidden className="size-4" />
+      </Button>
+    </div>
+  )
+}
+
+/** A pixel down-arrow in the mark's 1-bit style. */
+function DownloadGlyph() {
+  return (
+    <svg aria-hidden viewBox="0 0 8 8" className="size-3.5" fill="currentColor" shapeRendering="crispEdges">
+      <rect x="3" y="0" width="2" height="4" />
+      <rect x="1" y="3" width="6" height="1" />
+      <rect x="2" y="4" width="4" height="1" />
+      <rect x="3" y="5" width="2" height="1" />
+      <rect x="0" y="7" width="8" height="1" />
+    </svg>
+  )
+}
+
+/**
+ * The header's primary action. Signed in: "Open app" into the product (/new). Signed out:
+ * "Sign in" plus "Continue in web" (both to /signin). The button keeps one width either way,
+ * and the slot is held invisible while the session check runs, so the header never shifts.
  */
 export function HeaderCta({ className }: { className?: string }) {
   const session = useSession()
   const signedIn = session === "signed-in"
   const pending = session === "unknown"
 
-  if (signedIn) {
-    return (
-      <Button
-        size="pill"
-        nativeButton={false}
-        render={<a href={APP_URL} />}
-        className={cn("ml-1", className)}
-      >
-        Open app
-        <ArrowRight aria-hidden className="size-4" />
-      </Button>
-    )
-  }
-
   return (
     <span
-      className={cn("flex items-center gap-1.5", pending && "opacity-0", className)}
+      className={cn("flex items-center gap-1", pending && "opacity-0", className)}
       aria-hidden={pending || undefined}
     >
       <a
-        href={SIGNIN_URL}
-        className="hidden h-10 items-center rounded-full px-3.5 text-[14.5px] text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
+        href={signedIn ? RELEASES_URL : SIGNIN_URL}
+        className="hidden h-9 items-center rounded-full px-3 text-[14px] text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
       >
-        Sign in
+        {signedIn ? "Download" : "Sign in"}
       </a>
       <Button
         size="pill"
         nativeButton={false}
-        render={<a href={docs("get-started/install")} />}
-        className="ml-1"
+        render={<a href={signedIn ? APP_URL : SIGNIN_URL} />}
+        className="h-9 min-w-[8.75rem] px-4 text-[14px]"
       >
-        Get started
+        {signedIn ? "Open app" : "Continue in web"}
       </Button>
     </span>
   )
@@ -57,37 +90,26 @@ export function HeaderCta({ className }: { className?: string }) {
 /** Full-width variant for the mobile sheet. */
 export function MobileCta() {
   const session = useSession()
-  if (session === "signed-in") {
-    return (
-      <Button
-        size="pill-lg"
-        nativeButton={false}
-        render={<a href={APP_URL} />}
-        className="mt-6 w-full"
-      >
-        Open app
-        <ArrowRight aria-hidden className="size-[18px]" />
-      </Button>
-    )
-  }
+  const signedIn = session === "signed-in"
   return (
     <div className="mt-6 flex flex-col gap-2">
       <Button
         size="pill-lg"
         nativeButton={false}
-        render={<a href={docs("get-started/install")} />}
+        render={<a href={signedIn ? APP_URL : SIGNIN_URL} />}
         className="w-full"
       >
-        Get started
+        {signedIn ? "Open app" : "Continue in web"}
+        <ArrowRight aria-hidden className="size-[18px]" />
       </Button>
       <Button
         size="pill-lg"
         variant="outline"
         nativeButton={false}
-        render={<a href={SIGNIN_URL} />}
+        render={<a href={RELEASES_URL} />}
         className="w-full border-border-2 bg-transparent dark:bg-transparent"
       >
-        Sign in
+        Download the desktop app
       </Button>
     </div>
   )
