@@ -58,10 +58,11 @@ const POINTS = [
 
 export function OpenSource() {
   return (
-    <Section id="open-source">
+    <Section id="open-source" aria-labelledby="oss-title">
       <div className="grid gap-12 lg:grid-cols-[1fr_1.2fr]">
         <div>
           <SectionHeader
+            id="oss-title"
             eyebrow="Open source"
             title="Yours to run."
             muted="On your hardware, under your rules."
@@ -81,7 +82,7 @@ export function OpenSource() {
 
         <Tabs.Root
           defaultValue="docker"
-          className="min-w-0 self-start rounded-2xl border border-border bg-card p-5 sm:p-7"
+          className="min-w-0 self-start rounded-[24px] bg-surface p-5 sm:p-7"
         >
           <Tabs.List
             aria-label="Install options"
@@ -128,7 +129,7 @@ function CodeBlock({ lines }: { lines: readonly string[] }) {
   }
 
   return (
-    <Inset className="relative mt-4 min-h-[128px] overflow-x-auto p-4 pr-12 font-mono text-[12.5px] leading-[1.9]">
+    <Inset className="relative mt-4 bg-background dark:bg-card min-h-[128px] overflow-x-auto p-4 pr-12 font-mono text-[12.5px] leading-[1.9]">
       <button
         type="button"
         onClick={copy}

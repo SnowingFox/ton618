@@ -1,4 +1,3 @@
-import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import {
   ClaudeCodeLogo,
@@ -6,87 +5,67 @@ import {
   OpenCodeLogo,
 } from "@ton618/ui/icons/logos"
 
-import { Button } from "@/components/ui/button"
 import { Container } from "@/components/site/primitives"
-import { ProductShowcase } from "@/components/site/product-showcase"
+import { HeroActions } from "@/components/site/session-cta"
 import { StarfieldBackdrop } from "@/components/site/starfield-backdrop"
-import { GITHUB_URL, RELEASES_URL, docs } from "@/lib/site"
+import { GITHUB_URL } from "@/lib/site"
 
+/**
+ * A calm hero: a big two-line headline on the left, the supporting copy set
+ * right on a 12-column grid, the two actions under the headline, and the
+ * pixel starfield behind it all.
+ */
 export function Hero() {
   return (
-    <section id="top" className="relative overflow-hidden">
+    <header id="top" className="relative overflow-hidden">
       <StarfieldBackdrop />
-      <Container className="relative">
-        <div className="border-border pt-16 pb-14 sm:pt-24 lg:border-x lg:px-12">
+      <Container className="relative pt-20 sm:pt-28">
+        <div className="mb-7 flex flex-wrap items-center gap-x-2 gap-y-3 text-[13px]">
+          <span className="font-mono text-[12px] tracking-[0.06em] text-foreground uppercase">
+            TON 618
+          </span>
           <a
             href={GITHUB_URL}
-            className="group inline-flex items-center gap-2 rounded-full border border-border bg-background/70 py-1 pr-3 pl-1 text-[13px] text-muted-foreground backdrop-blur transition-colors hover:text-foreground"
+            className="group ml-2 inline-flex items-center gap-1.5 border-l border-border-2 pl-4 text-muted-foreground transition-colors hover:text-foreground"
           >
-            <span className="rounded-full bg-foreground px-2 py-0.5 font-mono text-[11px] font-medium text-background">
-              MIT
-            </span>
-            Open source and self-hostable
+            Open source, MIT, self-hostable
             <ArrowRight
               aria-hidden
-              className="size-3.5 transition-transform group-hover:translate-x-0.5"
+              className="size-3 transition-transform group-hover:translate-x-0.5"
             />
           </a>
+        </div>
 
-          <h1 className="mt-7 max-w-[15ch] text-[42px] leading-[1.03] font-[500] tracking-[-0.04em] text-balance sm:text-[60px] lg:text-[72px]">
-            The workbench for coding-agent fleets.
+        <div className="grid gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-0">
+          <h1 className="text-[44px] leading-[1.02] font-[550] tracking-[-0.045em] text-balance sm:text-[60px] lg:col-span-7 lg:row-start-1 lg:pr-6 lg:text-[72px]">
+            Run a fleet of coding agents.
           </h1>
-
-          <p className="mt-6 max-w-[560px] text-[17px] leading-[1.6] text-pretty text-muted-foreground sm:text-[19px]">
-            Run Claude Code, Codex and OpenCode on cloud machines, SSH devboxes
-            or your laptop. Captains split the work into crew, track issues and
-            PRs, and only bring you what needs you.
+          <p className="max-w-[44ch] text-[18px] leading-[30px] text-pretty lg:col-span-4 lg:col-start-9 lg:row-span-2 lg:row-start-1 lg:pt-3">
+            <span className="font-medium text-foreground">
+              The open-source workbench for Claude Code, Codex and OpenCode.
+            </span>{" "}
+            <span className="text-muted-foreground">
+              Captains split the work across machines, track issues and stacked
+              PRs, and only bring you what needs you.
+            </span>
           </p>
-
-          <div className="mt-9 flex flex-wrap items-center gap-3">
-            <Button
-              size="pill-lg"
-              nativeButton={false}
-              render={<a href={docs("get-started/install")} />}
-            >
-              Get started
-              <ArrowRight aria-hidden className="size-[18px]" />
-            </Button>
-            <Button
-              size="pill-lg"
-              variant="outline"
-              nativeButton={false}
-              render={<a href={RELEASES_URL} />}
-              className="border-border-2 bg-background/60 backdrop-blur dark:bg-background/40"
-            >
-              Download the desktop app
-            </Button>
-          </div>
-          <p className="mt-4 text-[13.5px] text-faint">
-            macOS, Linux and Windows. Or{" "}
-            <Link href="/#open-source" className="underline underline-offset-4 hover:text-foreground">
-              run the server in Docker
-            </Link>{" "}
-            and use it from any browser.
-          </p>
-
-          <div className="mt-12">
-            <ProductShowcase />
-          </div>
-
-          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-[14px] text-muted-foreground">
-            <span>Drives the agents you already use</span>
-            <span className="flex items-center gap-2 text-foreground">
-              <ClaudeCodeLogo size={18} mono /> Claude Code
-            </span>
-            <span className="flex items-center gap-2 text-foreground">
-              <CodexLogo size={18} /> Codex
-            </span>
-            <span className="flex items-center gap-2 text-foreground">
-              <OpenCodeLogo size={18} /> OpenCode
-            </span>
+          <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:mt-9">
+            <HeroActions />
+            <p className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px] text-muted-foreground">
+              <span className="text-faint">Drives the agents you already use</span>
+              <span className="flex items-center gap-1.5 text-foreground">
+                <ClaudeCodeLogo size={15} mono /> Claude Code
+              </span>
+              <span className="flex items-center gap-1.5 text-foreground">
+                <CodexLogo size={15} /> Codex
+              </span>
+              <span className="flex items-center gap-1.5 text-foreground">
+                <OpenCodeLogo size={15} /> OpenCode
+              </span>
+            </p>
           </div>
         </div>
       </Container>
-    </section>
+    </header>
   )
 }
