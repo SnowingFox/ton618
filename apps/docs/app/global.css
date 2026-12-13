@@ -88,3 +88,94 @@ html > body[data-scroll-locked] {
 #nd-sidebar p {
   letter-spacing: 0.02em;
 }
+
+/* ── docs.capy.ai-style chrome ─────────────────────────────────────────────
+ * Sidebar flush with the background, the page in a hairline card with large
+ * radius, a quiet TOC on the right, and generous line height. */
+:root {
+  --fd-sidebar-width: 268px;
+  --fd-toc-width: 240px;
+}
+
+#nd-sidebar {
+  background: var(--color-fd-background);
+  border-inline-end: 0;
+}
+
+#nd-docs-layout main {
+  padding: 10px 10px 10px 0;
+}
+
+#nd-page {
+  max-width: 860px;
+  font-size: 15px;
+}
+
+@media (min-width: 768px) {
+  #nd-docs-layout main {
+    padding-block: 10px;
+  }
+  #nd-docs-layout main > #nd-page {
+    background: var(--color-fd-card);
+    border: 1px solid var(--color-fd-border);
+    border-radius: 16px;
+    max-width: none;
+    min-height: calc(100dvh - 20px);
+    padding-inline: clamp(24px, 4vw, 56px);
+  }
+  #nd-docs-layout main > #nd-page > * {
+    width: 100%;
+    max-width: 760px;
+    margin-inline: auto;
+  }
+}
+
+#nd-page h1 {
+  font-size: 2rem;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+#nd-page .prose {
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+#nd-page .prose :where(h2) {
+  font-size: 1.4rem;
+  letter-spacing: -0.015em;
+  font-weight: 500;
+  margin-top: 2.6em;
+}
+
+#nd-page .prose :where(h3) {
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+
+#nd-page .prose :where(table) {
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+#nd-toc {
+  padding-top: 3.5rem;
+}
+
+#nd-toc .ton-quiet-action {
+  color: var(--color-fd-muted-foreground);
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
+}
+
+#nd-toc .ton-quiet-action:hover {
+  color: var(--color-fd-foreground);
+}
+
+/* Section labels in the sidebar: small and muted, like capy. */
+#nd-sidebar p {
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+  font-weight: 400;
+}

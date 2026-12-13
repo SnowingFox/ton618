@@ -1,0 +1,97 @@
+---
+title: Bots
+description: A long-lived agent that runs other threads for you and only brings you what needs you.
+icon: Bot
+---
+
+A **bot** is a long-lived agent that runs other threads for you. Use one for work that outgrows a single thread, such as a feature that spans several pull requests or a queue of requests from your team. You tell it what it's for; it files the work as issues, starts a crew thread for each piece, reads their reports, and tells you only what needs you.
+
+<Screenshot src="captain.webp" alt="A bot thread reporting status, with its workspace panel showing crew threads, bot files and issues" />
+
+The threads a bot runs are its [crew](/docs/agent/crew). Each crew thread is a full thread in its own worktree. The bot keeps its role, memory and rules in a home folder, so it picks up where it stopped. Use one bot per area or feature.
+
+Bots used to be called **Captains**, and some places still use that name: the **New Captain** button, `ton captains`, `--captain` and `$TON618_CAPTAIN_ID` all mean bots.
+
+## Create a bot
+
+- **New Captain** in the sidebar's bots section, on the [Fleet](/docs/agent/fleet) page, or in the command palette (⌘K) opens the bot dialog: name, face, description, project, runtime, harness and model.
+- **⋯ → Promote to Captain** turns an existing thread into a bot. It keeps its history.
+- From a terminal: `ton bots create --name "Ops" --description "Watches deploys and CI" --project my-app`.
+
+The description becomes the first line of the bot's `SOUL.md`. In your first message, tell the bot what it's for and how you like to hear from it; it writes that into its soul and memory.
+
+Every bot gets a pixel face drawn from its id, so renaming it keeps the face. Pick another face, background or glyph in the dialog.
+
+## Talk with a bot
+
+A bot's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
+
+- When a crew thread finishes, errors or needs input, the bot wakes on its own and decides what to do next. It does not repeat every update to you.
+- When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the bot says exactly what it needs.
+- Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
+
+## The bot panel
+
+Opening a bot switches the workspace panel to bot mode:
+
+| Tab | What it holds |
+| --- | --- |
+| **Overview** | The crew with status, branch and last activity, and what needs you |
+| **Issues** | The bot's issues and sub-issues |
+| **Files** | The bot's home folder, editable in place |
+| **Setup** | Runtime and crew settings, and *Demote to thread* |
+
+## Bot settings
+
+The **Setup** tab:
+
+| Setting | What it does |
+| --- | --- |
+| **Captain runtime** | Where the bot itself runs: a local or SSH target, or a cloud machine |
+| **Crew placement** | Where crew threads run |
+| **Crew harness**, **Crew model** | Defaults for new crew; the project's defaults apply when empty |
+| **Max concurrent crew** | 1–20, default 4. Running and waiting crew count; idle and finished ones don't |
+| **Branch prefix** | Prefix for crew branches |
+| **Open PRs as draft** | Crew open draft pull requests |
+| **Auto-wake on crew finish** | Wake the bot when a crew thread finishes (on by default) |
+| **Environment variables** | Non-secret defaults passed to every crew run |
+
+## The home folder
+
+Each bot has a home folder on its runtime, `~/.ton618/bots/<name>-<id>/`. It holds notes, never code; code work happens in crew worktrees.
+
+| File | What it holds |
+| --- | --- |
+| `SOUL.md` | Who the bot is: role, voice, boundaries. Changes only when you ask |
+| `MEMORY.md` | Durable facts, one dated line each, newest first. The first 200 lines load every turn |
+| `memory/` | Details behind memory lines, one file per topic |
+| `CREW.md` | Rules added to every crew thread's instructions |
+| `NOTES.md` | The bot's scratchpad for plans and drafts |
+| `reports/`, `renders/` | Reports and visual artifacts to show you |
+
+ton618 creates these once and never overwrites them. Edit them in the **Files** tab, or:
+
+```bash
+ton bot soul --set-file ./soul.md
+ton bot memory add "Owner wants one-line status updates"
+ton bot crew-rules --set-file ./CREW.md
+ton bot notes
+ton bot files
+```
+
+## What a bot knows each turn
+
+ton618 briefs the bot at the start of every turn: its setup (project, runtime, crew defaults), its soul, its memory as notes to consult, its rules and standard flow, its crew rules and notes, up to 20 of its open issues, and a live snapshot of its crew. Its first rule is to coordinate rather than code.
+
+## Turn a bot back into a thread
+
+**Demote to thread** under *Lifecycle* in the **Setup** tab turns the bot back into an ordinary thread. It keeps its conversation.
+
+To put a bot away without losing anything, archive it:
+
+```bash
+ton bots list
+ton bots update <id> --archive
+```
+
+Full reference: [`ton bots`](/docs/cli/bots).

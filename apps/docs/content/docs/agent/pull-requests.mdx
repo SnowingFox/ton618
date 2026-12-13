@@ -1,6 +1,7 @@
 ---
 title: Pull requests & stacked diffs
 description: Open PRs from a thread, see them as stacks, and restack a chain of branches bottom-up.
+icon: GitPullRequest
 ---
 
 Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, groups dependent PRs into **stacks**, and rebases whole stacks when the bottom moves.
@@ -16,7 +17,7 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 `ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed and runs `gh pr create` in the thread's working directory. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
 
-Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/bots#setup)).
+Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/agent/bots#bot-settings)).
 
 ## Stacks
 

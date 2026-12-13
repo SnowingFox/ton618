@@ -1,162 +1,79 @@
 ---
 title: Quickstart
-description: Run ton618 with Docker or from source, sign in as the local owner, and start your first thread.
+description: From an empty server to a merged pull request.
+icon: Zap
 ---
 
-You need at least one agent CLI, `claude`, `codex` or `opencode`, installed and signed in on the computer where agents will run. ton618 drives those binaries; it does not replace them.
-
-<Tabs items={["Docker", "From source"]}>
-<Tab value="Docker">
-
-Docker Compose starts PostgreSQL 17 and `ton618-server`, which also serves the web app on port **8618**.
+ton618 runs the coding agents you already use, Claude Code, Codex or OpenCode, in threads you can watch and steer, and opens a pull request when the work is done. Follow these steps to go from nothing to a merged pull request.
 
 <Steps>
 <Step>
 
-### Start the stack
+### Run ton618
+
+Start the server with Docker Compose, which brings PostgreSQL and serves the app on port 8618:
 
 ```bash
 git clone https://github.com/SnowingFox/ton618.git && cd ton618
 docker compose up --build -d
+docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'   # open this login link once
 ```
+
+Prefer running from source or the desktop app? See [Install](/docs/get-started/install).
 
 </Step>
 <Step>
 
-### Sign in as the local owner
+### Connect an agent
 
-The browser reaches the container through the Docker bridge, not loopback, so the server prints a one-time login link at startup. Open it once; it sets an `HttpOnly` cookie.
+Sign in to at least one agent CLI (`claude`, `codex` or `opencode`) on the computer where agents will run. It shows up as a model route in the composer. To use your own API keys instead, add them in **Settings → Models & Connections**. See [Models & routes](/docs/get-started/models).
 
-```bash
-docker compose logs ton618 | grep -o 'http://[^ ]*?ls=[^ ]*'
-```
+Running the server in Docker? Pair your own computer so agents can reach your repositories and CLIs: [Devices & pairing](/docs/workspace/devices).
 
 </Step>
 <Step>
 
-### Point the CLI at it (optional)
+### Set up the project
 
-```bash
-export TON618_TOKEN="$(docker compose exec -T ton618 cat /var/lib/ton618/local-secret)"
-ton status
-```
+**Projects → New project**: pick the device that has the code and a folder, or a GitHub repository to clone. For cloud machines, fill in the project's **Environment** with setup scripts. See [Projects](/docs/workspace/projects).
 
 </Step>
 <Step>
 
-### Connect your own computer
+### Start a thread
 
-The container only sees its own filesystem. To run agents against repositories, `~/.ssh/config` and agent CLIs on your computer, pair it as a device:
-
-```bash
-cd server && go run ./cmd/ton618-daemon pair --server http://127.0.0.1:8618
-```
-
-Approve the printed code in **Machines → Your devices**, or with `ton devices approve <code>`. See [Devices & pairing](/docs/workspace/devices).
-
-</Step>
-</Steps>
-
-The optional `platform-magpie` profile adds a headless Magpie gateway for platform-billed models: `docker compose --profile platform-magpie up -d`. See [Models & routes](/docs/get-started/models#platform-gateway).
-
-</Tab>
-<Tab value="From source">
-
-You need [Bun](https://bun.sh), Go 1.25 and Docker (for PostgreSQL and cloud machines).
-
-<Steps>
-<Step>
-
-### Install and start the database
-
-```bash
-git clone https://github.com/SnowingFox/ton618.git && cd ton618
-make db-up          # PostgreSQL 17 on :5438
-make install        # bun install + go mod tidy
-```
+Pick the project on the home screen, choose the harness, model and effort in the composer, and describe one task. Turn on a worktree in the branch menu so the agent works on its own branch.
 
 </Step>
 <Step>
 
-### Build the machine image (for cloud machines)
+### Follow the thread
 
-```bash
-make machine-image  # ton618/machine:latest: daemon, ton CLI and Claude Code
-```
-
-Skip this if you only run agents locally or on SSH devboxes.
+The transcript streams the agent's text, commands and file changes as they happen. Send a message any time to steer it without stopping it. The **Changes** tab shows the diff as it grows. If the agent needs you, the thread moves to **Needs you** on the Fleet board.
 
 </Step>
 <Step>
 
-### Run the server and the app
+### Review the pull request
 
-```bash
-make server         # ton618-server on 127.0.0.1:8618 (embedded local node included)
-make dev-web        # web app on http://localhost:5178
-# or
-make dev-desktop    # the Electron app
-```
+Ask the agent to open a PR. It runs `ton prs create`, which pushes the branch and opens the pull request on GitHub. The PR appears in the **Pull requests** tab of the workspace panel with its checks.
 
 </Step>
 <Step>
 
-### Link the CLI
+### Merge
 
-```bash
-make link-cli       # builds apps/cli and links ~/.local/bin/ton
-ton status
-```
-
-</Step>
-</Steps>
-
-In the default `local` auth mode the person at this computer is the owner. The CLI, the desktop app and the Vite dev proxy read `~/.ton618/local-secret` automatically, so there is nothing to sign in to. See [Security](/docs/account/security#local-owner-and-the-local-secret).
-
-</Tab>
-</Tabs>
-
-## Start your first thread
-
-<Steps>
-<Step>
-
-### Add a project
-
-Open **Projects → New project** and pick a folder on a target, or from a terminal:
-
-```bash
-ton projects create --name my-app --cwd ~/code/my-app
-```
-
-</Step>
-<Step>
-
-### Send a message
-
-Pick the project on the home screen, choose a harness and model in the composer, and send. The turn streams live: text, tool calls, file changes and a summary card when it ends.
-
-```bash
-ton threads create --project my-app --message "Run the tests and fix anything that fails"
-```
-
-</Step>
-<Step>
-
-### Steer, review, ship
-
-Send another message while it works to [steer](/docs/agent/threads#steering) the running turn. Review the diff in the **Changes** tab, then let the agent open a PR with `ton prs create`.
+Merge on GitHub. If the PR was part of a stack, `ton prs restack --push` moves the ones above it onto the new base.
 
 </Step>
 </Steps>
 
 <Screenshot src="thread.webp" alt="A thread with the agent's summary, file change cards and the composer" caption="A thread: streamed summary, per-turn file changes, and the composer with model and branch." />
 
-## Next steps
+## Good to know
 
-<Cards>
-  <Card title="Create a bot" href="/docs/bots">Hand a bot an outcome and let it run a crew.</Card>
-  <Card title="Spin up a cloud machine" href="/docs/workspace/machines">Run agents on a machine that sleeps when idle.</Card>
-  <Card title="Connect your models" href="/docs/get-started/models">Subscriptions, Magpie and your own API keys.</Card>
-  <Card title="Learn the CLI" href="/docs/cli">Drive everything from a terminal or from another agent.</Card>
-</Cards>
+- ton618 never charges for tokens on your own subscriptions or API keys. Cloud machines and platform-gateway models use your plan's minutes and credits. See [Billing](/docs/account/billing).
+- Turns run on the server and the target, not in your browser. Close the tab and the thread keeps going.
+- A message sent while the agent works is a steer: it reaches the agent at its next step. **Stop turn** interrupts. See [Steering](/docs/agent/threads#send-and-steer-messages).
+- For work that spans several PRs, create a [bot](/docs/agent/bots). It files issues, starts a crew thread per piece and reports back.
+- Everything here is also a command: `ton threads create`, `ton prs create`, `ton fleet`. See the [CLI reference](/docs/cli).

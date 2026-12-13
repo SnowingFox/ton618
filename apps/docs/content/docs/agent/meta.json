@@ -1,1 +1,1 @@
-{ "title": "Agent", "pages": ["threads", "plan-mode", "subagents", "slash-commands", "background-tasks", "rewind", "approvals"] }
+{ "title": "Agent", "pages": ["threads", "background-tasks", "subagents", "plan-mode", "bots", "crew", "fleet", "issues", "pull-requests", "slash-commands", "approvals", "rewind"] }

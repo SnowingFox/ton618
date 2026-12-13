@@ -1,6 +1,7 @@
 ---
 title: Crew
 description: How a bot starts, briefs, watches and wakes on its crew threads, from issue to pull request.
+icon: Users
 ---
 
 **Crew** are ordinary [threads](/docs/agent/threads) assigned to a bot. The bot starts them, briefs them, watches them and wakes when they finish. You can open any crew thread and talk to it directly; it is just a thread.
@@ -8,14 +9,14 @@ description: How a bot starts, briefs, watches and wakes on its crew threads, fr
 ## The standard flow
 
 
-1. The bot files the work: a parent [issue](/docs/work/issues) and a sub-issue per piece.
+1. The bot files the work: a parent [issue](/docs/agent/issues) and a sub-issue per piece.
 2. For each piece it starts a crew thread in its own worktree:
 
    ```bash
    ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12, run the tests, open a PR"
    ```
 
-   This links and assigns the issue and moves it to `in_progress`. Project, runtime, harness and model come from the bot's [setup](/docs/bots#setup). To stack the next piece on the previous one, pass `--base <branch-of-the-piece-below>`.
+   This links and assigns the issue and moves it to `in_progress`. Project, runtime, harness and model come from the bot's [setup](/docs/agent/bots#bot-settings). To stack the next piece on the previous one, pass `--base <branch-of-the-piece-below>`.
 3. The crew thread works, comments progress on its issue, and opens a PR with `ton prs create`, which links it and moves the issue to `in_review`.
 4. The bot reviews, reports to you, and does not merge unless you told it to.
 
@@ -36,7 +37,7 @@ A bot can have at most **Max concurrent crew** (default 4) running or waiting at
 
 When a crew thread finishes, errors or needs input, the bot is woken (debounced by 2 seconds, at most 10 automatic wakes in a row) so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
 
-Comments on issues wake threads too: a human comment wakes the thread it @-mentions, else the issue's assignee, else its bot. See [Issues](/docs/work/issues#comments-and-mentions).
+Comments on issues wake threads too: a human comment wakes the thread it @-mentions, else the issue's assignee, else its bot. See [Issues](/docs/agent/issues#comments-and-mentions).
 
 ## Escalation
 
@@ -47,7 +48,7 @@ ton issues update TON-12 --status needs_you
 ton issues comment TON-12 "Need the prod OAuth client id"
 ```
 
-Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/bots/fleet) board and on the bot's card. When you reply on a `needs_you` issue, it moves back to `in_progress` (or `todo` if unassigned) and the thread wakes.
+Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/agent/fleet) board and on the bot's card. When you reply on a `needs_you` issue, it moves back to `in_progress` (or `todo` if unassigned) and the thread wakes.
 
 ## Managing crew
 

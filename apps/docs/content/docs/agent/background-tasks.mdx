@@ -1,6 +1,7 @@
 ---
 title: Background tasks
 description: Subagents, background shells and monitors that outlive a turn, and how to watch and stop them.
+icon: Repeat
 ---
 
 Agents often start work that keeps running after their turn ends: a subagent exploring the codebase, a dev server, a test watcher. ton618 tracks each one as a **background task** attached to its thread.
@@ -19,7 +20,7 @@ Statuses: `running`, `waiting`, `completed`, `error`, `stopped`. A task with no 
 
 - **Activity pill**: above the composer, a pill summarizes the thread's tasks ("2 running, 1 waiting").
 - **Activity panel**: open it for tabs *All*, *Subagents*, *Shell* and */btw*, with live output and a **Stop** button per row.
-- **Fleet**: the [Fleet](/docs/bots/fleet) board lists active background tasks across every thread.
+- **Fleet**: the [Fleet](/docs/agent/fleet) board lists active background tasks across every thread.
 
 Stopping a turn does not stop its background tasks, the same as pressing Esc in Claude Code. Stop them individually.
 

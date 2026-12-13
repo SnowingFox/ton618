@@ -1,0 +1,57 @@
+---
+title: FAQ
+description: Answers about subscriptions and keys, where code runs, what leaves your machine, and how ton618 relates to the agent CLIs.
+icon: CircleHelp
+---
+
+## Does ton618 replace Claude Code, Codex or OpenCode?
+
+No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols. You keep their tools, skills, MCP servers, settings and sign-ins. ton618 adds what one CLI does not have: many threads at once, bots that coordinate them, machines to run them on, issues and pull requests, and one place to watch it all.
+
+## Can I use my Claude or ChatGPT subscription?
+
+Yes. A signed-in Claude Code or Codex CLI on a target appears as a `subscription` route in the model picker, with its 5-hour and 7-day windows. ton618 never charges for those tokens. See [Models & routes](/docs/get-started/models).
+
+## Can I use my own API keys?
+
+Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a devbox or cloud machine.
+
+## Where does my code run?
+
+Wherever you point the thread: a folder on the computer running the server, a git worktree, an SSH devbox, a paired device, or a managed cloud machine. The server itself only stores conversation state, issues and settings; it does not need a copy of your repository unless it is also the target.
+
+## What happens when I close the app?
+
+Nothing stops. Turns run on the server and the target, not in your browser. Reopen the app, the web UI or `ton fleet` and pick up where things are.
+
+## Is a message I send mid-turn going to interrupt the agent?
+
+No. A message sent while a turn runs is a **steer**: it reaches the agent at its next step. Use **Stop turn** to interrupt. See [Steering](/docs/agent/threads#send-and-steer-messages).
+
+## What's the difference between a bot and a thread?
+
+A thread does work. A bot is a long-lived thread that coordinates: it has a home folder with its soul, memory and crew rules, files issues, starts crew threads in worktrees, and tells you only what needs you. See [Bots](/docs/agent/bots).
+
+## Are ton618 issues GitHub Issues?
+
+No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub issues into it, and bots can answer mentions on GitHub issues through the [GitHub trigger](/docs/integrations/github#issue-and-pr-mentions).
+
+## Do cloud machines cost money when idle?
+
+Not when asleep. A machine sleeps two minutes after its last run and costs nothing while sleeping; it wakes on the next message. Awake time uses machine minutes at its size's rate. See [Machines](/docs/workspace/machines#sleep-and-wake).
+
+## Do I need Docker?
+
+Only for PostgreSQL in the quickstart and for cloud machines on the Docker provider. Threads on your own computer and on SSH devboxes need no Docker.
+
+## Can my agents use a browser?
+
+Yes, through the [embedded browser](/docs/workspace/browser) in the desktop app. Agents on any target can open pages, click, fill forms, read the console and take screenshots with `ton browser`.
+
+## Can agents approve their own plans?
+
+No. Approvals, plans and questions need a human; the server refuses those decisions from agent turn tokens.
+
+## Is it open source?
+
+Yes, MIT licensed. The repository is [SnowingFox/ton618](https://github.com/SnowingFox/ton618).

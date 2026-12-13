@@ -1,0 +1,75 @@
+---
+title: Architecture
+description: How the server, nodes, targets and harnesses fit together, and where state and credentials live.
+icon: Network
+---
+
+ton618 is one Go server with one PostgreSQL database, a few clients, and edge nodes that run agents wherever your code is.
+
+```text
+ Clients                     Control plane                    Nodes and targets
+ ───────                     ─────────────                    ─────────────────
+ Web app      ─┐                                          ┌─ Embedded local node ─┬─ local folders, worktrees
+ Desktop app  ─┼──► ton618-server (Go) ◄──► PostgreSQL     │                       ├─ SSH devboxes
+ ton CLI      ─┘    REST · WebSocket · turns · bots       │                       └─ Docker containers
+                    issues/PRs · machines · connectors  ──┤
+                    auth · billing · gateway · browser    └─ ton618-daemon (/ws/nodes)
+                                                              paired devices, pool hosts, cloud machines
+                                                                      │
+                                                                      ▼
+                                                    claude · codex · opencode
+```
+
+## The server
+
+`ton618-server` is the control plane. It serves the REST API, the replaying WebSocket stream the apps subscribe to, and the built web app. It coordinates turns (starting harnesses, streaming their output, steering, gates), runs bots and their crew, tracks issues, pull requests and machines, holds connectors, auth, billing and the model gateway, and bridges the desktop browser. All durable state lives in PostgreSQL; an optional Redis (`TON618_REDIS_URL`) holds rate limits and caches.
+
+It hot-reloads without dropping running turns (`make reload`).
+
+## Nodes and targets
+
+A **node** is a process that can run commands: the **embedded local node** inside the server, or a `ton618-daemon` connected over `/ws/nodes` from a paired device, a Docker pool host or a cloud machine.
+
+A **target** is where a thread runs. Every target, local folder, SSH devbox, Docker container or cloud machine, implements the same interface: run a process with streaming I/O, read and write files, git and worktree operations, skill discovery. That is why threads behave the same everywhere.
+
+## Harnesses
+
+ton618 does not reimplement the agent loop. It runs the harness CLIs over their native protocols:
+
+| Harness | Protocol |
+| --- | --- |
+| Claude Code | `claude -p` with `stream-json` in and out, stdio permission prompts, `--resume` |
+| Codex | `codex app-server` JSON-RPC (long-lived), `codex exec --json` fallback |
+| OpenCode | `opencode acp` (long-lived), `opencode run --format json` fallback |
+
+Output is normalized into one block model (text, thinking, tool calls, file changes, subagents, gates) so the transcript looks the same whichever harness ran.
+
+## Credentials
+
+- Provider keys and connector secrets are encrypted at rest on the server.
+- Each turn gets a **turn token** (`ton_tt_…`) scoped to the gateway and to the API calls agents need.
+- Model calls go through the **gateway**, which attaches the real key.
+- `git` on machines asks the **credential broker**, which checks **grants** and mints short-lived tokens.
+- Cloud machines connect to a separate **machine listener** that trusts only tokens.
+
+## Repository layout
+
+```text
+apps/
+  web/        Vite + React SPA
+  desktop/    Electron app (embedded browser, auto-update)
+  cli/        ton
+  site/       marketing site
+  docs/       this documentation (Fumadocs)
+packages/
+  core/       protocol types, API and WebSocket client, stores
+  views/      shared screens
+  ui/         design system and tokens
+server/
+  cmd/ton618-server, cmd/ton618-daemon
+  internal/   api, turn, harness, target, machines, envs, checkpoint, gateway,
+              grants, connectors, githubapp, auth, billing, telemetry, …
+deploy/
+  machines/   cloud machine image
+  cloudflare/ Cloudflare Containers worker
+```
