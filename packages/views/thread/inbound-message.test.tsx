@@ -188,3 +188,34 @@ describe("crew update stack signal", () => {
     expect(crewStackNote({ threadId: "x" })).toBe("");
   });
 });
+
+describe("MessageFromLine sender", () => {
+  test("a Captain sender shows its pixel avatar and name", () => {
+    const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
+      kind: "thread",
+      threadId: "bot-1",
+      threadCode: "TH-74",
+      title: "ton618",
+      isBot: true,
+    })!;
+    const html = render(<InboundMessageBubble message={msg} />);
+    expect(html).toContain('data-sender="captain"');
+    expect(html).toContain('data-slot="captain-avatar"');
+    expect(html).toContain("ton618");
+    expect(html).toContain('href="/bots/bot-1"');
+  });
+
+  test("a plain thread sender shows the chat glyph and links to the thread by title", () => {
+    const msg = resolveInboundMessage('[message from TH-90 "Docs site"]\nping', {
+      kind: "thread",
+      threadId: "th-90",
+      threadCode: "TH-90",
+      title: "Docs site",
+    })!;
+    const html = render(<InboundMessageBubble message={msg} />);
+    expect(html).toContain('data-sender="thread"');
+    expect(html).not.toContain('data-slot="captain-avatar"');
+    expect(html).toContain("Docs site");
+    expect(html).toContain('href="/threads/th-90"');
+  });
+});
