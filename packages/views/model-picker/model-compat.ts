@@ -23,6 +23,17 @@ export function isModelCompatible(
   return Array.isArray(entry.harnesses) && entry.harnesses.includes(harness);
 }
 
+/**
+ * A compatible entry can only be picked when it isn't disabled. Disabled entries (Official
+ * without a gateway, a subscription that isn't connected) stay listed with a Connect action.
+ */
+export function isModelSelectable(
+  entry: Pick<ModelCatalogEntry, "harnesses" | "disabled">,
+  harness: HarnessId,
+): boolean {
+  return isModelCompatible(entry, harness) && !entry.disabled;
+}
+
 export function filterCompatibleModels(
   models: readonly ModelCatalogEntry[],
   harness: HarnessId,
@@ -73,7 +84,7 @@ function preferRoute(
  * route → the same model name on another route → a favorite → a featured model →
  * the first compatible model. Within a tier the current route (then the current
  * route kind, e.g. subscription vs Magpie) wins ties.
- * Returns `undefined` only when no model in the catalog supports the harness.
+ * Disabled entries are never picked. Returns `undefined` when no runnable model supports the harness.
  */
 export function pickCompatibleModel(
   models: readonly ModelCatalogEntry[],
@@ -81,7 +92,8 @@ export function pickCompatibleModel(
   current?: CurrentModelRef | null,
   favorites: readonly FavoriteModelSlot[] = [],
 ): ModelCatalogEntry | undefined {
-  const compatible = filterCompatibleModels(models, harness);
+  // Never auto-pick an entry that can't run yet.
+  const compatible = models.filter((m) => isModelSelectable(m, harness));
   if (compatible.length === 0) return undefined;
 
   const currentKey = current?.modelKey ?? undefined;

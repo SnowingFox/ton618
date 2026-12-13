@@ -14,6 +14,7 @@ import {
   useDeleteProvider,
   useDiscoverProviders,
   useGatewayStatus,
+  useModelConnections,
   useProbeProvider,
   useProbeQuotas,
   useProviders,
@@ -57,6 +58,7 @@ import {
 } from "./model-catalog";
 import { formatHostFromUrl, wireApiLabel } from "./provider-presets";
 import { useProviderActions } from "./use-provider-actions";
+import { WebConnectionList } from "./web-sign-in";
 
 function findQuotaWindow(
   windows: readonly QuotaWindow[],
@@ -158,7 +160,16 @@ function sourceDisplayLabel(src: string): string {
   }
 }
 
-export function ConnectionsSection(): React.JSX.Element {
+export interface ConnectionsSectionProps {
+  /** Deep link (`?connect=codex|claude`): open that provider's connect sheet once. */
+  connectTarget?: "codex" | "claude" | null;
+  onConnectHandled?: () => void;
+}
+
+export function ConnectionsSection({
+  connectTarget = null,
+  onConnectHandled,
+}: ConnectionsSectionProps = {}): React.JSX.Element {
   const quotasQuery = useQuotas();
   const providersQuery = useProviders();
   const gatewayQuery = useGatewayStatus();
@@ -227,7 +238,9 @@ export function ConnectionsSection(): React.JSX.Element {
     [providersQuery.data],
   );
 
-  const totalConnections = connectedSubs.length + customProviders.length;
+  const webConnections = useModelConnections();
+  const totalConnections =
+    connectedSubs.length + customProviders.length + (webConnections.data?.length ?? 0);
   const isLoading = quotasQuery.isLoading && providersQuery.isLoading;
 
   // Show connected + explicitly disconnected subscriptions; when zero connections exist at all,
@@ -248,6 +261,14 @@ export function ConnectionsSection(): React.JSX.Element {
     setInitialPresetId(presetId ?? null);
     setSheetOpen(true);
   };
+
+  React.useEffect(() => {
+    if (!connectTarget) return;
+    openAddSheet(connectTarget);
+    onConnectHandled?.();
+    // Only when the deep link changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectTarget]);
 
   const openEditSheet = (prov: ProviderConfig) => {
     setEditingProvider(prov);
@@ -429,6 +450,9 @@ export function ConnectionsSection(): React.JSX.Element {
               />
             ))}
 
+            {/* Subscriptions signed in on the web (user-level, stored encrypted on the server) */}
+            <WebConnectionList className="px-4" />
+
             {/* Configured API Key & Custom Endpoint rows */}
             {customProviders.map((prov) => (
               <ProviderConnectionRow
@@ -452,7 +476,7 @@ export function ConnectionsSection(): React.JSX.Element {
             {totalConnections === 0 && (
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <span className="text-caption text-muted-foreground-2">
-                  Sign in via CLI or connect an API key or custom endpoint.
+                  Sign in to Codex or Claude on the web, or connect an API key or custom endpoint.
                 </span>
                 <button
                   type="button"

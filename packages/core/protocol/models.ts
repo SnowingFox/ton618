@@ -32,6 +32,58 @@ export interface ModelCatalogEntry {
   badge?: string;
   providerModelId?: string;
   older?: boolean;
+  /** Company that makes the model (`anthropic`, `openai`, `xai`, `moonshotai`, `zai`, `deepseek`, `google`, `qwen`, `minimax`). */
+  maker?: string;
+  /** The model can also run on the user's own key from its maker. */
+  byok?: boolean;
+  /** Listed but can't run yet (no connection, or the Official gateway is unavailable). */
+  disabled?: boolean;
+  /** Why a disabled entry can't run ("Official gateway not configured"). */
+  disabledReason?: string;
+  /** What the Connect action of a disabled entry opens. */
+  connect?: ModelConnectTarget;
+  /** Tiered pricing detail ("Above 272K context: $16.00 in / $60.00 out"). */
+  priceNote?: string;
+}
+
+/** Settings → Models deep link a disabled catalog entry points at. */
+export type ModelConnectTarget = "official" | "codex" | "claude";
+
+/** A user-level subscription signed in on the web, reused by every thread, bot and subagent. */
+export type ModelConnectionProvider = "codex" | "claude";
+
+export interface ModelConnection {
+  id: string;
+  provider: ModelConnectionProvider;
+  label: string;
+  accountLabel?: string;
+  planType?: string;
+  status: "connected" | "needs_reconnect";
+  lastError?: string;
+  expiresAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CodexDeviceStatus = "pending" | "connected" | "expired" | "denied" | "error";
+
+/** An OpenAI device-code sign-in for a Codex (ChatGPT) subscription. */
+export interface CodexDeviceSession {
+  sessionId: string;
+  status: CodexDeviceStatus;
+  userCode: string;
+  verificationUrl: string;
+  /** Poll cadence in seconds. */
+  interval: number;
+  expiresAt: string;
+  message?: string;
+  connection?: ModelConnection;
+}
+
+export interface ConnectClaudeInput {
+  /** The token `claude setup-token` prints (sk-ant-oat01-…). */
+  token: string;
+  label?: string;
 }
 
 export interface QuotaWindow {

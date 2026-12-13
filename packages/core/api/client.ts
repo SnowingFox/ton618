@@ -16,7 +16,14 @@ import type {
   ListExternalConversationsParams,
   UpdateConnectorInput,
 } from "../protocol/connectors";
-import type { ModelCatalogEntry, ModelRouteKind, QuotaStatus } from "../protocol/models";
+import type {
+  CodexDeviceSession,
+  ConnectClaudeInput,
+  ModelCatalogEntry,
+  ModelConnection,
+  ModelRouteKind,
+  QuotaStatus,
+} from "../protocol/models";
 import type {
   BackgroundJob,
   BotFileContent,
@@ -2221,6 +2228,44 @@ export class Ton618ApiClient {
   // Gateway relay
   getGatewayStatus(signal?: AbortSignal): Promise<GatewayRelayStatus> {
     return this.request<GatewayRelayStatus>("/api/gateway/status", { signal });
+  }
+
+  // Model connections: user-level subscriptions signed in on the web.
+  async listModelConnections(signal?: AbortSignal): Promise<ModelConnection[]> {
+    const data = await this.request<ModelConnection[] | null>("/api/model-connections", { signal });
+    return Array.isArray(data) ? data : [];
+  }
+
+  /** Start an OpenAI device-code sign-in for a Codex (ChatGPT) subscription. */
+  startCodexDevice(): Promise<CodexDeviceSession> {
+    return this.request<CodexDeviceSession>("/api/model-connections/codex/device", {
+      method: "POST",
+    });
+  }
+
+  getCodexDevice(sessionId: string, signal?: AbortSignal): Promise<CodexDeviceSession> {
+    return this.request<CodexDeviceSession>(
+      `/api/model-connections/codex/device/${enc(sessionId)}`,
+      { signal },
+    );
+  }
+
+  cancelCodexDevice(sessionId: string): Promise<void> {
+    return this.request<void>(`/api/model-connections/codex/device/${enc(sessionId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  /** Save a Claude subscription from a `claude setup-token` token. */
+  connectClaude(input: ConnectClaudeInput): Promise<ModelConnection> {
+    return this.request<ModelConnection>("/api/model-connections/claude", {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  deleteModelConnection(id: string): Promise<void> {
+    return this.request<void>(`/api/model-connections/${enc(id)}`, { method: "DELETE" });
   }
 
   // Usage analytics

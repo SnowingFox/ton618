@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"net/http"
 	"strings"
 
@@ -49,19 +50,23 @@ func (s *Server) handleInstallTargetHarness(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleGatewayStatus(w http.ResponseWriter, r *http.Request) {
-	if s.gateway == nil {
-		writeJSON(w, http.StatusOK, protocol.GatewayRelayStatus{
-			Mode:              "relay",
-			DaemonOnline:      false,
-			MagpieReachable:   false,
-			RelayBaseURL:      "",
-			OfficialAvailable: false,
-		})
+	st := protocol.GatewayRelayStatus{Mode: "relay"}
+	if s.gateway != nil {
+		st = s.gateway.StatusFor(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
+	}
+	s.fillOfficialStatus(&st)
+	writeJSON(w, http.StatusOK, st)
+}
+
+// fillOfficialStatus sets whether the official model gateway (W4) is configured and can serve
+// requests, and why not.
+func (s *Server) fillOfficialStatus(st *protocol.GatewayRelayStatus) {
+	if s.modelGateway == nil {
+		st.OfficialAvailable, st.OfficialConfigured, st.OfficialReason = false, false, gateway.OfficialReasonNotConfigured
 		return
 	}
-	st := s.gateway.StatusFor(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
-	st.OfficialAvailable = s.officialAvailable()
-	writeJSON(w, http.StatusOK, st)
+	ok, reason := s.modelGateway.OfficialStatus("")
+	st.OfficialAvailable, st.OfficialConfigured, st.OfficialReason = ok, s.modelGateway.OfficialConfigured(), reason
 }
 
 // officialAvailable reports whether the official model gateway (W4) can serve requests.

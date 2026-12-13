@@ -264,6 +264,10 @@ export interface GatewayRelayStatus {
   magpieUrl?: string;
   relayBaseUrl: string;
   officialAvailable: boolean;
+  /** The server has an Official gateway upstream configured (TON618_OFFICIAL_UPSTREAM_URL). */
+  officialConfigured?: boolean;
+  /** Why Official can't serve requests ("Official gateway not configured"). */
+  officialReason?: string;
 }
 
 // ---------------------------------------------------------------------------

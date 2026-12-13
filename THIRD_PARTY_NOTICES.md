@@ -17,9 +17,9 @@ assets, each governed by its respective license:
 - **`@lobehub/icons-static-svg`** — Copyright (c) 2023 LobeHub
   License: MIT (`https://github.com/lobehub/lobe-icons`)
   SVG path data in `packages/ui/icons/logos.tsx` is inlined from this package.
-- **`@douyinfe/semi-icons`** — Copyright (c) 2021 DouyinFE
-  License: MIT (`https://github.com/DouyinFE/semi-design`)
-  The Lark / Feishu mark (`LarkLogo` in `packages/ui/icons/logos.tsx`) is inlined from `feishu_logo.svg`.
+- **Lark / Feishu mark** — the official three-color bird (`LarkLogo` in `packages/ui/icons/logos.tsx`),
+  copied from the logo the Lark desktop client ships. Trademark of Beijing Feishu Technology Co., Ltd.;
+  used only to identify the Lark / Feishu integration.
 
 ## Design Inspiration
 

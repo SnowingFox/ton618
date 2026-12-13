@@ -458,7 +458,8 @@ func TestOfficialModelsAndErrors(t *testing.T) {
 		Object string           `json:"object"`
 		Data   []map[string]any `json:"data"`
 	}
-	if json.Unmarshal([]byte(body), &list) != nil || list.Object != "list" || list.Data[0]["owned_by"] != "claude-2" {
+	if json.Unmarshal([]byte(body), &list) != nil || list.Object != "list" || list.Data[0]["id"] != "anthropic/claude-fable-5-2" ||
+		list.Data[len(list.Data)-1]["owned_by"] != "claude-2" {
 		t.Fatalf("models envelope %s", body)
 	}
 

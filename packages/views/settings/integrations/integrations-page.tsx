@@ -12,7 +12,7 @@ interface IntegrationEntry {
   icon: React.ReactNode;
 }
 
-/** Fixed order (never by status). */
+/** Fixed order (never by status). MCP servers live under Settings → Instructions & MCP. */
 const ENTRIES: readonly IntegrationEntry[] = [
   {
     id: "github",

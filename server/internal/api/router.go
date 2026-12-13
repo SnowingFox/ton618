@@ -25,6 +25,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -78,6 +79,8 @@ type Server struct {
 	// Machines round (W5): billing ledger and permission grants.
 	ledger     *billing.Ledger
 	grantStore *grants.Store
+	// subscriptions: web-signed-in model subscriptions (nil = feature off).
+	subscriptions *subscriptions.Service
 	stripe     *billing.StripeClient
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
@@ -151,6 +154,8 @@ type Dependencies struct {
 	// /api/api-keys.
 	KV           kv.Store
 	ModelGateway *gateway.ModelGateway
+	// Subscriptions holds users' web-signed-in model subscriptions (Codex, Claude).
+	Subscriptions *subscriptions.Service
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
 	GitHub     *githubapp.Platform
 	Connectors *connectors.Manager
@@ -190,6 +195,7 @@ func NewServer(deps Dependencies) *Server {
 		metrics:               newMetricsCache(),
 		ledger:                deps.Ledger,
 		grantStore:            deps.GrantStore,
+		subscriptions:         deps.Subscriptions,
 		envs:                  deps.Envs,
 		machines:              deps.Machines,
 		devAuth:               deps.Config.DevAuthEnabled(),
@@ -511,6 +517,12 @@ func (s *Server) Router() http.Handler {
 
 		// Models, Quotas & Usage Analytics
 		api.Get("/models", s.handleListModels)
+		api.Get("/model-connections", s.handleListModelConnections)
+		api.Post("/model-connections/claude", s.handleConnectClaude)
+		api.Post("/model-connections/codex/device", s.handleStartCodexDevice)
+		api.Get("/model-connections/codex/device/{sessionId}", s.handleGetCodexDevice)
+		api.Delete("/model-connections/codex/device/{sessionId}", s.handleCancelCodexDevice)
+		api.Delete("/model-connections/{id}", s.handleDeleteModelConnection)
 		api.Get("/quotas", s.handleListQuotas)
 		api.Post("/quotas/probe", s.handleProbeQuotas)
 		api.Get("/usage", s.handleGetUsage)
@@ -858,6 +870,9 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	var disc *provider.AggregatedDiscovery
 	if ok && rt != nil {
 		disc = s.aggregator.DiscoverAllFiltered(ctx, rt, targetID, disabled)
+	} else if s.aggregator != nil {
+		// No node: still list what the server itself serves (the Official catalog).
+		disc = s.aggregator.DiscoverServerSide(ctx, targetID, disabled)
 	} else {
 		disc = &provider.AggregatedDiscovery{
 			Providers: []protocol.DiscoveredProvider{},
@@ -916,6 +931,10 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		}
 		disc.Models = filteredModels
 	}
+	if disc != nil && !(ok && rt != nil) {
+		// No paired computer ran discovery (a fresh hosted server, or the user's device is offline).
+		disc.Models = s.withSubscriptionCatalog(ctx, userID, disc.Models, disabled)
+	}
 
 	s.discoveryMu.Lock()
 	if s.discoveryCache == nil {
@@ -930,4 +949,32 @@ func (s *Server) invalidateDiscoveryCache() {
 	s.discoveryMu.Lock()
 	s.discoveryCache = make(map[string]cachedDiscoveryEntry)
 	s.discoveryMu.Unlock()
+}
+
+// withSubscriptionCatalog lists the Claude and Codex subscription models when no paired computer
+// reported its CLIs (a fresh hosted server): they run on the user's web
+// sign-in when there is one, and otherwise come back disabled with a Connect action, so the
+// picker is never empty.
+func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, models []protocol.ModelCatalogEntry, disabled map[string]bool) []protocol.ModelCatalogEntry {
+	present := map[string]bool{}
+	for _, m := range models {
+		if strings.HasPrefix(m.RouteID, "subscription:") {
+			present[m.RouteID] = true
+		}
+	}
+	add := func(routeID, provider, reason string, entries []protocol.ModelCatalogEntry) {
+		if present[routeID] || disabled[provider] {
+			return
+		}
+		connected := s.subscriptions != nil && s.subscriptions.HasConnection(ctx, userID, provider)
+		for _, e := range entries {
+			if !connected {
+				e.Disabled, e.DisabledReason, e.Connect = true, reason, provider
+			}
+			models = append(models, e)
+		}
+	}
+	add("subscription:claude", "claude", "Connect your Claude subscription", provider.BuiltinClaudeModels(protocol.RouteKindSubscription, "Claude Subscription"))
+	add("subscription:codex", "codex", "Connect your Codex subscription", provider.BuiltinCodexModels(protocol.RouteKindSubscription, "Codex Subscription"))
+	return models
 }

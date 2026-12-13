@@ -266,12 +266,29 @@ export function compactPath(path?: string): string {
  * Brand logo for a model row: looks at the model name/key first (Grok, MiniMax,
  * Gemini served via Cursor/OpenRouter still get their own logo), then the provider.
  */
+/** Catalog `maker` ids (Official route, Capy-style `maker/model`) → logo / brand keys. */
+const MAKER_BRANDS: Record<string, string> = {
+  anthropic: "anthropic",
+  openai: "openai",
+  google: "google",
+  deepseek: "deepseek",
+  xai: "grok",
+  moonshotai: "kimi",
+  moonshot: "kimi",
+  zai: "zai",
+  qwen: "qwen",
+  minimax: "minimax",
+  mistral: "mistral",
+};
+
 export function resolveModelBrandLogo(
   model: Pick<
     ModelCatalogEntry,
     "key" | "name" | "provider" | "routeId" | "routeKind" | "routeLabel"
-  >,
+  > & { maker?: string },
 ): string {
+  const maker = model.maker?.trim().toLowerCase();
+  if (maker) return MAKER_BRANDS[maker] ?? maker;
   const hay = `${model.name} ${model.key.split("/").pop() ?? ""}`.toLowerCase();
   if (hay.includes("claude")) return "anthropic";
   if (/\bgpt|\bo\d|codex/.test(hay)) return "openai";

@@ -53,8 +53,12 @@ export function ProductShowcase() {
             key={v.value}
             value={v.value}
             className={cn(
-              "h-8 rounded-full px-3.5 text-[13.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:px-4",
-              "data-active:bg-foreground data-active:text-background"
+              "h-8 cursor-pointer rounded-full px-3.5 text-[13.5px] text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4",
+              // Inactive tabs brighten on hover. Active styles live on their own selector: Tailwind
+              // compiles `data-active:` to a zero-specificity :where(), so a plain `hover:text-foreground`
+              // used to beat `data-active:text-background` and left the active pill's label invisible.
+              "not-data-active:hover:bg-accent not-data-active:hover:text-foreground",
+              "data-active:bg-foreground data-active:font-medium data-active:text-background data-active:shadow-sm"
             )}
           >
             {v.label}
