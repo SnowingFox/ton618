@@ -245,6 +245,7 @@ func NewServer(deps Dependencies) *Server {
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
+		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		if deps.DB != nil {
 			s.coordinator.SetSkillsStore(deps.DB)
 		}
@@ -423,6 +424,50 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	}
 }
 
+// routeAvailabilityForTurn fails a turn fast when its model's route can't run for the owner:
+// the catalog marks such entries Unavailable (a hint pickers never show), so the turn gets a
+// classified error with a fix action instead of a hung or raw harness failure.
+func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePreflightInput) *turn.RouteError {
+	routeID := strings.TrimSpace(in.RouteID)
+	if routeID == "" {
+		routeID = strings.TrimSpace(in.Route.Meta.RouteID)
+	}
+	isSubscription := strings.HasPrefix(routeID, "subscription:")
+	if in.Route.RouteKind == protocol.RouteKindOfficial || routeID == provider.OfficialRouteID {
+		if s.modelGateway != nil {
+			maker := ""
+			if m, ok := provider.LookupOfficialModel(strings.TrimPrefix(in.ModelKey, provider.OfficialRouteID+"/")); ok {
+				maker = m.Maker
+			}
+			if ok, reason := s.modelGateway.OfficialStatus(maker); !ok {
+				return turn.OfficialUnavailable(reason)
+			}
+		}
+		return nil
+	}
+	if !isSubscription {
+		return nil
+	}
+	// A subscription runs on the owner's web sign-in, or on a CLI login on their own computer.
+	provKey := provider.NormalizeProviderKey(routeID)
+	if s.subscriptions != nil && in.UserID != "" && s.subscriptions.HasConnection(ctx, in.UserID, provKey) {
+		return nil
+	}
+	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, "", "", false)
+	if disc == nil {
+		return nil
+	}
+	for _, m := range disc.Models {
+		if m.RouteID == routeID && m.Key == in.ModelKey {
+			if m.Unavailable {
+				return turn.SubscriptionNotConnected(turn.SubscriptionLabel(in.Harness, routeID))
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
 // officialGatewayBaseURL is the official gateway as reached from this server's host
 // (TON618_PUBLIC_URL, else the listen address); the coordinator rewrites it per target.
 func (s *Server) officialGatewayBaseURL() string {
@@ -526,6 +571,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/quotas", s.handleListQuotas)
 		api.Post("/quotas/probe", s.handleProbeQuotas)
 		api.Get("/usage", s.handleGetUsage)
+		api.Get("/usage/summary", s.handleGetUsageSummary)
 
 		// Execution Targets
 		api.Get("/targets", s.handleListTargets)
@@ -969,7 +1015,7 @@ func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, mod
 		connected := s.subscriptions != nil && s.subscriptions.HasConnection(ctx, userID, provider)
 		for _, e := range entries {
 			if !connected {
-				e.Disabled, e.DisabledReason, e.Connect = true, reason, provider
+				e.Unavailable, e.UnavailableReason, e.Connect = true, reason, provider
 			}
 			models = append(models, e)
 		}

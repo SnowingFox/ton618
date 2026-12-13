@@ -82,6 +82,78 @@ export interface BillingUsageReport {
   buckets: BillingUsageBucket[];
 }
 
+/** GET /api/usage/summary: what's left this period, plus spend and tokens over a range. */
+export type UsageSummarySource = "all" | "ton618" | "own";
+export type UsageSummaryBucket = "hour" | "day";
+
+export interface UsageSummaryMetrics {
+  /** Drawn from workspace credits (included model credits + balance), micro-USD. */
+  billedMicros: number;
+  /** Own plans and keys priced at catalog list price (not billed), micro-USD. */
+  estApiMicros: number;
+  tokens: number;
+}
+
+export interface UsageSummaryTotals extends UsageSummaryMetrics {
+  modelBilledMicros: number;
+  machineBilledMicros: number;
+  promptTokens: number;
+  cacheReadTokens: number;
+  /** cacheReadTokens / promptTokens, 0..1. */
+  cacheReadShare: number;
+  /** Own-plan tokens on models no catalog prices (left out of estApiMicros). */
+  unpricedTokens: number;
+  unpricedModels: string[];
+}
+
+export interface UsageSummaryBucketPoint extends UsageSummaryMetrics {
+  /** Bucket start (RFC3339, UTC); buckets are local hours or days in `timeZone`. */
+  start: string;
+}
+
+export interface UsageSummarySeries {
+  key: string;
+  label: string;
+  totals: UsageSummaryMetrics;
+  /** Per-bucket values aligned with UsageSummary.buckets. */
+  billed: number[];
+  estApi: number[];
+  tokens: number[];
+}
+
+export interface UsageAllowanceCard {
+  key: "credits" | "machine_minutes";
+  unit: "micros" | "minutes";
+  label: string;
+  remaining: number;
+  /** 0 when the plan includes none. */
+  total: number;
+  fractionLeft: number;
+  resetsAt: string;
+  runsOutFirst: boolean;
+  includedRemaining?: number;
+  balanceMicros?: number;
+}
+
+export interface UsageSummary {
+  from: string;
+  to: string;
+  bucket: UsageSummaryBucket;
+  source: UsageSummarySource;
+  timeZone: string;
+  planId: string;
+  planName: string;
+  period: { start: string; end: string; daysLeft: number };
+  allowances: UsageAllowanceCard[];
+  totals: UsageSummaryTotals;
+  buckets: UsageSummaryBucketPoint[];
+  splits: {
+    model: UsageSummarySeries[];
+    member: UsageSummarySeries[];
+    private: UsageSummarySeries[];
+  };
+}
+
 export interface TopUpInput {
   amountMicros: number;
   note?: string;

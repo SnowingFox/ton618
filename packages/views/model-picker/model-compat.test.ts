@@ -205,7 +205,7 @@ describe("findModelEntry", () => {
   });
 });
 
-describe("disabled entries", () => {
+describe("unavailable routes (no connection gating)", () => {
   const officialOff = entry({
     key: "official/anthropic/claude-opus-5-5",
     name: "Claude Opus 5.5",
@@ -213,8 +213,8 @@ describe("disabled entries", () => {
     routeKind: "official",
     harnesses: ["claude-code", "opencode"],
     featured: true,
-    disabled: true,
-    disabledReason: "Official gateway not configured",
+    unavailable: true,
+    unavailableReason: "Official gateway not configured",
     connect: "official",
   });
   const sonnetOn = entry({
@@ -225,29 +225,31 @@ describe("disabled entries", () => {
     harnesses: ["claude-code", "opencode"],
   });
 
-  test("isModelSelectable needs a compatible, enabled entry", () => {
-    expect(isModelSelectable(officialOff, "claude-code")).toBe(false);
+  test("every compatible entry is selectable, whatever its connection state", () => {
+    expect(isModelSelectable(officialOff, "claude-code")).toBe(true);
     expect(isModelSelectable(sonnetOn, "claude-code")).toBe(true);
     expect(isModelSelectable(sonnetOn, "codex")).toBe(false);
   });
 
-  test("pickCompatibleModel never picks a disabled entry, even the current or a featured one", () => {
-    const models = [officialOff, sonnetOn];
+  test("the user's current model is kept even when its route can't run", () => {
     expect(
-      pickCompatibleModel(models, "claude-code", {
+      pickCompatibleModel([officialOff, sonnetOn], "claude-code", {
         modelKey: officialOff.key,
         routeId: officialOff.routeId,
       })?.key,
-    ).toBe(sonnetOn.key);
-    expect(pickCompatibleModel(models, "claude-code")?.key).toBe(sonnetOn.key);
+    ).toBe(officialOff.key);
+  });
+
+  test("defaults prefer a runnable model over a featured unavailable one", () => {
+    expect(pickCompatibleModel([officialOff, sonnetOn], "claude-code")?.key).toBe(sonnetOn.key);
     expect(
-      pickCompatibleModel(models, "claude-code", null, [
+      pickCompatibleModel([officialOff, sonnetOn], "claude-code", null, [
         { modelKey: officialOff.key, routeId: officialOff.routeId },
       ] as never)?.key,
     ).toBe(sonnetOn.key);
   });
 
-  test("returns undefined when only disabled entries support the harness", () => {
-    expect(pickCompatibleModel([officialOff], "claude-code")).toBeUndefined();
+  test("with nothing runnable, the catalog default still applies (it errors at run time)", () => {
+    expect(pickCompatibleModel([officialOff], "claude-code")?.key).toBe(officialOff.key);
   });
 });

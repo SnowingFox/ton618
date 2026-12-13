@@ -36,11 +36,15 @@ export interface ModelCatalogEntry {
   maker?: string;
   /** The model can also run on the user's own key from its maker. */
   byok?: boolean;
-  /** Listed but can't run yet (no connection, or the Official gateway is unavailable). */
-  disabled?: boolean;
-  /** Why a disabled entry can't run ("Official gateway not configured"). */
-  disabledReason?: string;
-  /** What the Connect action of a disabled entry opens. */
+  /**
+   * Hint that the route can't run right now (no connection, Official gateway unconfigured).
+   * Never shown in pickers (every model is selectable; the turn fails at run time with an
+   * actionable error). Only used to prefer a runnable default.
+   */
+  unavailable?: boolean;
+  /** Why the route can't run ("Official gateway not configured"); settings only. */
+  unavailableReason?: string;
+  /** What fixes an unavailable route (Settings → Models deep link). */
   connect?: ModelConnectTarget;
   /** Tiered pricing detail ("Above 272K context: $16.00 in / $60.00 out"). */
   priceNote?: string;
