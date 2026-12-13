@@ -106,7 +106,7 @@ func TestOfficialSourceListsCatalogDisabledWithoutUpstream(t *testing.T) {
 		t.Fatalf("provider %+v, %d models", res.Provider, len(res.Models))
 	}
 	for _, m := range res.Models {
-		if !m.Disabled || m.DisabledReason != "Official gateway not configured" || m.Connect != "official" {
+		if !m.Unavailable || m.UnavailableReason != "Official gateway not configured" || m.Connect != "official" {
 			t.Fatalf("model %s should be disabled: %+v", m.Key, m)
 		}
 	}
@@ -122,13 +122,13 @@ func TestOfficialSourceAvailability(t *testing.T) {
 		t.Fatalf("provider %+v", res.Provider)
 	}
 	for _, m := range res.Models {
-		if m.Disabled {
+		if m.Unavailable {
 			t.Fatalf("model %s disabled with a live upstream", m.Key)
 		}
 	}
 
 	down, _ := NewOfficialSource("http://127.0.0.1:1", "").Discover(context.Background(), nil, "")
-	if down.Provider.Available || !down.Provider.Configured || !down.Models[0].Disabled || down.Models[0].DisabledReason != "Official gateway unreachable" {
+	if down.Provider.Available || !down.Provider.Configured || !down.Models[0].Unavailable || down.Models[0].UnavailableReason != "Official gateway unreachable" {
 		t.Fatalf("unreachable upstream: %+v %+v", down.Provider, down.Models[0])
 	}
 
@@ -142,8 +142,8 @@ func TestOfficialSourceAvailability(t *testing.T) {
 	})
 	res, _ = src.Discover(context.Background(), nil, "")
 	for _, m := range res.Models {
-		if (m.Maker == "anthropic") == m.Disabled {
-			t.Fatalf("model %s disabled=%v", m.Key, m.Disabled)
+		if (m.Maker == "anthropic") == m.Unavailable {
+			t.Fatalf("model %s disabled=%v", m.Key, m.Unavailable)
 		}
 	}
 }
