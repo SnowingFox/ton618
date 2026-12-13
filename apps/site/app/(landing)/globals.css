@@ -3,9 +3,9 @@
 @import "shadcn/tailwind.css";
 
 /* Components borrowed from the app's UI package. */
-@source "../../../packages/ui/icons";
-@source "../../../packages/ui/components/glass/dot-grid-loader.tsx";
-@source "../../../packages/ui/components/widgets/pixel-starfield.tsx";
+@source "../../../../packages/ui/icons";
+@source "../../../../packages/ui/components/glass/dot-grid-loader.tsx";
+@source "../../../../packages/ui/components/widgets/pixel-starfield.tsx";
 
 @custom-variant dark (&:is(.dark *));
 

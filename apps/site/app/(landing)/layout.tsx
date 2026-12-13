@@ -1,19 +1,21 @@
 import type { Metadata, Viewport } from "next"
 import localFont from "next/font/local"
 
+import { SessionProvider } from "@/components/site/session"
+
 import "./globals.css"
 
 // The same self-hosted variable faces the app ships, so the site and the
 // product read as one thing.
 const inter = localFont({
-  src: "../../../packages/ui/assets/fonts/InterVariable.woff2",
+  src: "../../../../packages/ui/assets/fonts/InterVariable.woff2",
   variable: "--font-inter",
   weight: "100 900",
   display: "swap",
 })
 
 const geistMono = localFont({
-  src: "../../../packages/ui/assets/fonts/GeistMono-Variable.woff2",
+  src: "../../../../packages/ui/assets/fonts/GeistMono-Variable.woff2",
   variable: "--font-geist-mono",
   weight: "100 900",
   display: "swap",
@@ -59,7 +61,7 @@ export default function RootLayout({
         >
           Skip to content
         </a>
-        {children}
+        <SessionProvider>{children}</SessionProvider>
       </body>
     </html>
   )

@@ -60,7 +60,7 @@ const COLUMNS: { heading: string; links: FooterLink[] }[] = [
 function FooterAnchor({ href, label }: FooterLink) {
   const cls =
     "text-[14px] text-muted-foreground transition-colors hover:text-foreground"
-  if (href.startsWith("/") && !href.startsWith("/docs")) {
+  if (href.startsWith("/")) {
     return (
       <Link href={href} className={cls}>
         {label}

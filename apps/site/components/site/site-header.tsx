@@ -15,8 +15,9 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet"
+import { HeaderCta, MobileCta } from "@/components/site/session-cta"
 import { ThemeToggle } from "@/components/site/theme-toggle"
-import { DOCS_URL, FEATURES, GITHUB_URL, docs } from "@/lib/site"
+import { DOCS_URL, FEATURES, GITHUB_URL } from "@/lib/site"
 
 const triggerCls =
   "inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:text-foreground"
@@ -150,14 +151,7 @@ export function SiteHeader() {
           >
             <GitHubLogo size={17} />
           </a>
-          <Button
-            size="pill"
-            nativeButton={false}
-            render={<a href={docs("get-started/install")} />}
-            className="ml-1 hidden sm:inline-flex"
-          >
-            Get started
-          </Button>
+          <HeaderCta className="hidden sm:flex" />
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger
               render={
@@ -202,7 +196,7 @@ export function SiteHeader() {
                   { href: "/#open-source", label: "Self-host" },
                   { href: GITHUB_URL, label: "GitHub" },
                 ].map((link) =>
-                  link.href.startsWith("/") && !link.href.startsWith("/docs") ? (
+                  link.href.startsWith("/") ? (
                     <Link
                       key={link.label}
                       href={link.href}
@@ -223,14 +217,7 @@ export function SiteHeader() {
                   )
                 )}
               </nav>
-              <Button
-                size="pill-lg"
-                nativeButton={false}
-                render={<a href={docs("get-started/install")} />}
-                className="mt-6 w-full"
-              >
-                Get started
-              </Button>
+              <MobileCta />
             </SheetContent>
           </Sheet>
         </div>

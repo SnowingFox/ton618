@@ -6,18 +6,29 @@ export const ISSUES_URL = `${GITHUB_URL}/issues`
 export const CHANGELOG_URL = `${GITHUB_URL}/commits/main`
 
 /**
- * Where the docs live. The Fumadocs app (apps/docs) has its own domain,
- * docs-ton618.ai-skills.sh, and serves every page under `/docs`; the site links
- * there directly. Set `NEXT_PUBLIC_DOCS_URL` to point at another docs host
- * (for example http://localhost:5191/docs in development).
+ * The docs site lives on its own domain (apps/docs, Fumadocs, served under /docs there).
+ * next.config.ts resolves DOCS_URL (env, default https://docs-ton618.ai-skills.sh, or the local
+ * docs app at http://localhost:5191 in `next dev`) and inlines it; /docs on this domain 308s
+ * there too.
  */
-export const DOCS_URL = (
-  process.env.NEXT_PUBLIC_DOCS_URL ?? "https://docs-ton618.ai-skills.sh/docs"
-).replace(/\/$/, "")
+export const DOCS_ORIGIN = (process.env.DOCS_URL || "https://docs-ton618.ai-skills.sh").replace(
+  /\/+$/,
+  ""
+)
+/** `NEXT_PUBLIC_DOCS_URL` (a full docs URL, e.g. http://localhost:5191/docs) still overrides it. */
+export const DOCS_URL = (process.env.NEXT_PUBLIC_DOCS_URL || `${DOCS_ORIGIN}/docs`).replace(
+  /\/+$/,
+  ""
+)
 
 export function docs(path = ""): string {
   return path ? `${DOCS_URL}/${path.replace(/^\//, "")}` : DOCS_URL
 }
+
+/** The product's start page, on this same domain. */
+export const APP_URL = "/new"
+/** The app's own sign-in page (same origin, same session cookie). */
+export const SIGNIN_URL = "/signin?return=%2Fnew"
 
 export type FeatureLink = {
   id: string
