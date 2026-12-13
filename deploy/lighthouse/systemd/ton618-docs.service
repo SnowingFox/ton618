@@ -1,0 +1,25 @@
+[Unit]
+Description=ton618 docs (apps/docs, next start)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ton618
+Group=ton618
+WorkingDirectory=/opt/ton618/current/apps/docs
+Environment=HOME=/var/lib/ton618
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=NODE_OPTIONS=--max-old-space-size=384
+ExecStart=/usr/local/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 8001
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/ton618/current/apps/docs/.next
+
+[Install]
+WantedBy=multi-user.target
