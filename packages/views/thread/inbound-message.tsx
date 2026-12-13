@@ -385,7 +385,7 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
   );
   const chipClass = "mx-0 text-[12px]";
   const senderLink =
-    "inline-flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground-1 underline decoration-border-3 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-1 focus-visible:ring-ring/40";
+    "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm text-muted-foreground-1 underline decoration-border-3 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-1 focus-visible:ring-ring/40";
 
   let icon: React.ReactNode = <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
   let from: React.ReactNode;
@@ -416,7 +416,7 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       // The crew chips carry their own thread glyph.
       if (message.items.length > 0) icon = null;
       from = message.items.length > 0 ? (
-        <span className="inline-flex flex-wrap items-center gap-x-1">
+        <span className="inline-flex min-w-0 items-center gap-x-1">
           {message.items.map((it, idx) => (
             <ThreadRefChip
               key={`${it.threadId || it.threadCode}-${idx}`}
@@ -462,11 +462,11 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
     <span
       data-slot="inbound-message-from"
       data-sender={captain ? "captain" : message.kind}
-      className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 text-muted-foreground-2"
+      className="flex min-w-0 max-w-full items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 whitespace-nowrap text-muted-foreground-2"
     >
       {icon && <span className="inline-flex shrink-0 items-center">{icon}</span>}
       <span className="shrink-0">{lead}</span>
-      {from}
+      <span className="flex min-w-0 items-center overflow-hidden">{from}</span>
     </span>
   );
 }
@@ -479,10 +479,13 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
 export function InboundMessageBubble({
   message,
   attachments,
+  timestamp,
   className,
 }: {
   message: InboundMessage;
   attachments?: React.ReactNode;
+  /** Relative time ("2m ago") shown at the end of the sender line. */
+  timestamp?: string;
   className?: string;
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
@@ -506,7 +509,14 @@ export function InboundMessageBubble({
     }
   };
 
-  const line = <MessageFromLine message={message} />;
+  const line = (
+    <span className="flex min-w-0 max-w-full items-center justify-end gap-2">
+      <MessageFromLine message={message} />
+      {timestamp && (
+        <span className="shrink-0 text-[11.5px] leading-5 text-muted-foreground-3 tabular-nums">{timestamp}</span>
+      )}
+    </span>
+  );
   return (
     <div
       data-slot="inbound-message"
