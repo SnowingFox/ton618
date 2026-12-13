@@ -30,6 +30,11 @@ const USAGE =
 
 /** Lark accepts files up to 30 MB. */
 const MAX_ATTACH_BYTES = 30 * 1024 * 1024;
+/**
+ * The server reads JSON bodies up to 150 MiB; base64 grows files by 4/3, so keep the raw total
+ * under ~100 MiB (room for the text and JSON framing).
+ */
+export const MAX_ATTACH_TOTAL_BYTES = 100 * 1024 * 1024;
 
 const resolvePath = (p: string, runtime: TonCommandRuntime): string =>
   isAbsolute(p) ? p : resolve(runtime.cwd, p);
@@ -41,6 +46,7 @@ export const readAttachments = (
 ): Array<{ name: string; data: string }> => {
   const paths = (Array.isArray(attach) ? attach : attach ? [attach] : []).map(String).filter((p) => p.trim());
   if (paths.length > 10) throw new SilentError('At most 10 --attach files per reply.');
+  let total = 0;
   return paths.map((p) => {
     const path = resolvePath(p.trim(), runtime);
     let size: number;
@@ -50,6 +56,10 @@ export const readAttachments = (
       throw new SilentError(`Cannot read --attach ${p}: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (size > MAX_ATTACH_BYTES) throw new SilentError(`--attach ${p} is larger than the 30 MB Lark limit.`);
+    total += size;
+    if (total > MAX_ATTACH_TOTAL_BYTES) {
+      throw new SilentError('The --attach files add up to more than 100 MB, more than one reply can carry. Send them in several replies.');
+    }
     return { name: basename(path), data: readFileSync(path).toString('base64') };
   });
 };

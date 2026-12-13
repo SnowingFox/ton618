@@ -50,7 +50,7 @@ type RemoteLedger interface {
 
 // Configured reports whether Official goes to ton618-gateway.
 func (r *RemoteOfficial) Configured() bool {
-	return r != nil && strings.TrimSpace(r.URL) != "" && len(r.Token) >= 32 && len(r.PrincipalKey) >= 16
+	return r != nil && strings.TrimSpace(r.URL) != "" && len(r.Token) >= 32 && len(r.PrincipalKey) >= 32 // same minimums as ton618-gateway
 }
 
 type remoteState struct {

@@ -7,6 +7,7 @@ import {
   larkConnectionView,
   larkConsoleUrl,
   larkIntegrationStatus,
+  larkMessagingCardState,
   registrationErrorView,
   remainingMs,
 } from "./lark-integration-model";
@@ -27,6 +28,19 @@ function lark(partial: Partial<Connector>): Connector {
 }
 
 describe("lark integration model", () => {
+  test("the Messaging card is captain-only", () => {
+    expect(larkMessagingCardState({ isCaptain: true }, true, false)).toBe("show");
+    // A crew thread opened on a bot route, a plain thread, a subagent's parent thread: hidden.
+    expect(larkMessagingCardState({ captainId: "cap" }, false, false)).toBe("hide");
+    expect(larkMessagingCardState({}, false, false)).toBe("hide");
+    // The thread prop wins over a stale captains list.
+    expect(larkMessagingCardState({ isCaptain: false }, true, false)).toBe("hide");
+    // Without the thread, the captains list decides; while it loads keep the footprint.
+    expect(larkMessagingCardState(undefined, true, true)).toBe("show");
+    expect(larkMessagingCardState(undefined, false, true)).toBe("loading");
+    expect(larkMessagingCardState(undefined, false, false)).toBe("hide");
+  });
+
   test("console and chat links follow the region", () => {
     expect(larkConsoleUrl("feishu", "cli_a")).toBe("https://open.feishu.cn/app/cli_a");
     expect(larkConsoleUrl("lark", "cli_a")).toBe("https://open.larksuite.com/app/cli_a");

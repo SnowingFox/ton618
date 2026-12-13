@@ -34,6 +34,7 @@ function useStoryClock(root: React.RefObject<HTMLElement | null>) {
   const reduced = React.useRef(false)
   const frozen = React.useRef<number | null>(null)
   const clock = React.useRef(0)
+  const wake = React.useRef<() => void>(() => {})
 
   React.useEffect(() => {
     const el = root.current
@@ -48,12 +49,17 @@ function useStoryClock(root: React.RefObject<HTMLElement | null>) {
     let raf = 0
     let last = 0
     let acc = 0
+    const isRunning = () => visible.current && !hovering.current && !reduced.current && frozen.current == null
     const tick = (now: number) => {
-      raf = requestAnimationFrame(tick)
       const dt = last ? Math.min(100, now - last) : 0
       last = now
-      const running = visible.current && !hovering.current && !reduced.current && frozen.current == null
-      if (!running) return
+      if (!isRunning()) {
+        // Idle (offscreen, hovered, reduced motion, frozen): stop the loop; wake() restarts it.
+        raf = 0
+        last = 0
+        return
+      }
+      raf = requestAnimationFrame(tick)
       clock.current = (clock.current + dt) % T.loop
       acc += dt
       if (acc >= FRAME_MS) {
@@ -62,10 +68,16 @@ function useStoryClock(root: React.RefObject<HTMLElement | null>) {
       }
     }
 
+    const wakeLoop = () => {
+      if (!raf && isRunning()) raf = requestAnimationFrame(tick)
+    }
+    wake.current = wakeLoop
+
     const io = new IntersectionObserver(
       ([entry]) => {
         visible.current = !!entry?.isIntersecting
         setPaused(!visible.current || hovering.current)
+        wakeLoop()
       },
       { threshold: 0.15 }
     )
@@ -74,12 +86,14 @@ function useStoryClock(root: React.RefObject<HTMLElement | null>) {
     const onMotion = () => {
       reduced.current = mq.matches
       if (mq.matches) setT(FINAL_T)
+      wakeLoop()
     }
     mq.addEventListener("change", onMotion)
 
-    raf = requestAnimationFrame(tick)
+    wakeLoop()
     return () => {
-      cancelAnimationFrame(raf)
+      wake.current = () => {}
+      if (raf) cancelAnimationFrame(raf)
       io.disconnect()
       mq.removeEventListener("change", onMotion)
     }
@@ -88,6 +102,7 @@ function useStoryClock(root: React.RefObject<HTMLElement | null>) {
   const setHover = React.useCallback((on: boolean) => {
     hovering.current = on
     setPaused(on || !visible.current)
+    wake.current()
   }, [])
 
   return { t, paused, ready, setHover }

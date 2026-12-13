@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 type memStore struct {
@@ -279,5 +282,27 @@ func TestUnavailableWithoutSecretKey(t *testing.T) {
 	}
 	if c, err := svc.CredentialFor(context.Background(), "u", protocol.HarnessClaudeCode, "subscription:claude"); c != nil || err != nil {
 		t.Fatalf("%v %v", c, err)
+	}
+}
+
+// A placed Codex sign-in is removed when the turn ends, so it doesn't stay readable on a shared
+// target.
+func TestUnplaceRemovesCodexSignIn(t *testing.T) {
+	home := t.TempDir()
+	tgt := target.NewLocalTarget(home, home, map[string]string{"HOME": home})
+	cred := &Credential{ConnectionID: "conn-1", Provider: ProviderCodex, CodexAuth: []byte(`{"tokens":{}}`)}
+	env, err := Materialize(context.Background(), tgt, cred)
+	if err != nil {
+		t.Fatalf("materialize: %v", err)
+	}
+	auth := filepath.Join(env["CODEX_HOME"], "auth.json")
+	if _, err := os.Stat(auth); err != nil {
+		t.Fatalf("auth.json not placed: %v", err)
+	}
+	if err := Unplace(context.Background(), tgt, cred); err != nil {
+		t.Fatalf("unplace: %v", err)
+	}
+	if _, err := os.Stat(auth); !os.IsNotExist(err) {
+		t.Fatalf("auth.json still on disk after the turn: %v", err)
 	}
 }

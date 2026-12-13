@@ -185,6 +185,12 @@ function BindBody({
             <Row label="Bot">{larkBindBotName(info)}</Row>
             <Row label="Workspace">{info.workspaceName || "—"}</Row>
             <Row label="Your ton618 account">{info.userEmail || info.userName || "Signed-in user"}</Row>
+            {info.senderId && (
+              <Row label={`${info.cloud} sender`}>
+                <span className="font-mono text-[11px]">{shortSenderId(info.senderId)}</span>
+                {info.senderWhere ? <span className="text-muted-foreground-2"> · {info.senderWhere}</span> : null}
+              </Row>
+            )}
             {info.message && (
               <div className="flex flex-col gap-1 px-3.5 py-2.5 text-caption">
                 <span className="text-muted-foreground-2">Your message</span>
@@ -197,7 +203,8 @@ function BindBody({
             <div className="flex items-start gap-2 text-caption text-muted-foreground-2">
               <ShieldCheck className="mt-px size-3.5 shrink-0" />
               <span>
-                Confirm only if you just messaged {larkBindBotName(info)} in {info.cloud}. Messages you send it will run as this account.
+                Confirm only if you just messaged {larkBindBotName(info)} in {info.cloud} yourself. If someone sent you this link,
+                don&apos;t confirm it: their messages would run as your account.
               </span>
             </div>
           ) : (
@@ -235,6 +242,11 @@ function BindBody({
       );
     }
   }
+}
+
+/** ou_1234…cdef: enough of a Lark open_id to compare without the whole string. */
+function shortSenderId(id: string): string {
+  return id.length > 14 ? `${id.slice(0, 7)}…${id.slice(-4)}` : id;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }): React.JSX.Element {

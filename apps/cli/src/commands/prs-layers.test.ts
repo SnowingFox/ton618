@@ -101,6 +101,17 @@ describe('ton prs branch-chain layers', () => {
     expect(computeLayerRestackPlan(layers, { currentBranch: 'unrelated' })).toEqual([]);
   });
 
+  test('a bare restack on trunk never sweeps every branch made from trunk', () => {
+    const L = (branch: string, parent: string): LocalLayer => ({ branch, parent, ahead: 1, behind: 1 });
+    const layers = [L('feat/a', 'main'), L('feat/b', 'main'), L('feat/b2', 'feat/b'), L('x', 'prod')];
+    expect(computeLayerRestackPlan(layers, { currentBranch: 'main' })).toEqual([]);
+    expect(computeLayerRestackPlan(layers, { currentBranch: 'prod', trunk: 'prod' })).toEqual([]);
+    // On purpose: --base main restacks the layers on trunk.
+    expect(computeLayerRestackPlan(layers, { baseRef: 'main' }).map((s) => s.branch)).toEqual(['feat/a', 'feat/b', 'feat/b2']);
+    // From inside a stack, only that chain.
+    expect(computeLayerRestackPlan(layers, { currentBranch: 'feat/b2' }).map((s) => s.branch)).toEqual(['feat/b', 'feat/b2']);
+  });
+
   test('formatLayerTreeText shows the shape, ahead/behind and restack need', () => {
     const text = formatLayerTreeText(
       [

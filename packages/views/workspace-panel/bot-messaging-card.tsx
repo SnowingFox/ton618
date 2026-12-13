@@ -36,7 +36,8 @@ import {
 import { StatusDot } from "../settings/settings-page-header";
 
 /**
- * Setup › Messaging: the chat apps this bot answers in. One Feishu/Lark bot per ton618 bot: add it
+ * Setup › Messaging: the chat apps this bot answers in. Captains only: plain threads, crew
+ * threads and subagents never show it (see larkMessagingCardState) and the server refuses them. One Feishu/Lark bot per ton618 bot: add it
  * by QR, then watch it go from "Waiting for first message" to "Connected". "Manage in Feishu"
  * opens the app in the developer console; the menu tests, pauses, shows linked accounts or
  * disconnects it.
@@ -60,14 +61,7 @@ export function BotMessagingCard({ botId }: { botId: string }): React.JSX.Elemen
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2.5 py-1" aria-hidden="true">
-          <Skeleton className="size-7 rounded-md" />
-          <div className="flex flex-1 flex-col gap-1.5">
-            <Skeleton className="h-3.5 w-32 rounded-[3px]" />
-            <Skeleton className="h-3 w-44 rounded-[3px]" />
-          </div>
-          <Skeleton className="h-6 w-24 rounded-md" />
-        </div>
+        <MessagingRowSkeleton />
       ) : mine.length === 0 ? (
         <div className="flex items-center gap-2.5 py-0.5">
           <span className="grid size-7 shrink-0 place-items-center rounded-md border-[0.5px] border-border-2 bg-background text-foreground">
@@ -91,6 +85,32 @@ export function BotMessagingCard({ botId }: { botId: string }): React.JSX.Elemen
       )}
 
       {connectOpen && <LarkConnectDialog botId={botId} onClose={() => setConnectOpen(false)} />}
+    </section>
+  );
+}
+
+function MessagingRowSkeleton(): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-2.5 py-1" aria-hidden="true">
+      <Skeleton className="size-7 rounded-md" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <Skeleton className="h-3.5 w-32 rounded-[3px]" />
+        <Skeleton className="h-3 w-44 rounded-[3px]" />
+      </div>
+      <Skeleton className="h-6 w-24 rounded-md" />
+    </div>
+  );
+}
+
+/** Same footprint as BotMessagingCard, while it is not yet known whether this is a captain. */
+export function BotMessagingCardSkeleton(): React.JSX.Element {
+  return (
+    <section
+      aria-hidden="true"
+      className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3"
+    >
+      <Skeleton className="h-3 w-16 rounded-[3px]" />
+      <MessagingRowSkeleton />
     </section>
   );
 }

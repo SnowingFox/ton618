@@ -562,6 +562,25 @@ func Materialize(ctx context.Context, tgt target.ExecutionTarget, cred *Credenti
 	return env, nil
 }
 
+// Unplace removes a Codex connection's auth.json from the target once the turn is over, so the
+// sign-in (with its refresh token) doesn't stay on disk where later runs of other users on a
+// shared target could read it. Session files stay, so resuming the thread still works; the next
+// turn places a fresh auth.json.
+func Unplace(ctx context.Context, tgt target.ExecutionTarget, cred *Credential) error {
+	if tgt == nil || cred == nil || len(cred.CodexAuth) == 0 {
+		return nil
+	}
+	dir := `"$HOME/.ton618/codex-subscriptions/` + shellSafe(cred.ConnectionID) + `"`
+	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: "rm -f " + dir + "/auth.json " + dir + "/auth.json.tmp", Shell: true, Timeout: 15 * time.Second})
+	if err != nil {
+		return fmt.Errorf("remove codex sign-in: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("remove codex sign-in: exit %d", res.ExitCode)
+	}
+	return nil
+}
+
 func shellSafe(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' {

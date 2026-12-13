@@ -184,6 +184,18 @@ export const trackLayer = async (
   return { branch, parent, parentSha: fork };
 };
 
+const TRUNK_NAMES = new Set(['main', 'master', 'trunk', 'develop']);
+
+/** Whether branch is the repository's trunk (origin/HEAD's branch, or a conventional name). */
+export const isTrunkBranch = (branch: string, trunk?: string): boolean =>
+  (trunk ? branch === trunk : false) || TRUNK_NAMES.has(branch);
+
+/** origin/HEAD's branch name ("" when the remote has no HEAD recorded). */
+export const readTrunkBranch = async (runtime: TonCommandRuntime, cwd: string): Promise<string> => {
+  const res = await runtime.runGit(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'], cwd);
+  return res.exitCode === 0 ? res.stdout.trim().replace(/^origin\//, '') : '';
+};
+
 const activeLayers = (layers: LocalLayer[]) => layers.filter((l) => l.parent && !l.landedInto);
 
 const childrenMap = (layers: LocalLayer[]): Map<string, string[]> => {
@@ -202,11 +214,14 @@ const childrenMap = (layers: LocalLayer[]): Map<string, string[]> => {
  * - `roots`: restack exactly these layers and everything stacked on them.
  * - `baseRef`: every layer stacked directly on that branch, and their descendants.
  * - `currentBranch`: the whole chain containing it, from its lowest layer up (when the current
- *   branch is a batch or trunk branch, every layer stacked on it).
+ *   branch is a batch branch, every layer stacked on it). On trunk (`trunk` names it) a bare
+ *   restack plans nothing: every branch made from trunk records it as parent, so sweeping them
+ *   would rebase and force-push unrelated branches in other agents' worktrees. Pass `baseRef`
+ *   to restack the layers on trunk on purpose.
  */
 export const computeLayerRestackPlan = (
   layers: LocalLayer[],
-  opts: { currentBranch?: string; baseRef?: string; roots?: string[] }
+  opts: { currentBranch?: string; baseRef?: string; roots?: string[]; trunk?: string }
 ): LayerRestackStep[] => {
   const active = activeLayers(layers);
   const byBranch = new Map(active.map((l) => [l.branch, l]));
@@ -227,7 +242,7 @@ export const computeLayerRestackPlan = (
         seen.add(top);
       }
       roots = [top];
-    } else {
+    } else if (!isTrunkBranch(cur, opts.trunk)) {
       roots = kids.get(cur) ?? [];
     }
   }

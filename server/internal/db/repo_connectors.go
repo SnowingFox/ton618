@@ -306,6 +306,20 @@ func (d *DB) UpsertExternalConversation(ctx context.Context, e protocol.External
 	return d.GetExternalConversation(ctx, id)
 }
 
+// ClearConversationTyping removes typingMessageId/typingReactionId from a conversation's meta when
+// they still match, leaving every other field (and a newer typing reaction) alone.
+func (d *DB) ClearConversationTyping(ctx context.Context, conversationID, typingMessageID, typingReactionID string) error {
+	_, err := d.pool.Exec(ctx, `
+		UPDATE external_conversations
+		SET meta = meta - 'typingMessageId' - 'typingReactionId'
+		WHERE id = $1 AND meta->>'typingMessageId' = $2 AND meta->>'typingReactionId' = $3`,
+		conversationID, typingMessageID, typingReactionID)
+	if err != nil {
+		return fmt.Errorf("clear conversation typing: %w", err)
+	}
+	return nil
+}
+
 // GetExternalConversation returns one conversation with its connector's kind, name and bot.
 func (d *DB) GetExternalConversation(ctx context.Context, id string) (protocol.ExternalConversation, error) {
 	row := d.pool.QueryRow(ctx, `SELECT `+externalConversationColumns+`

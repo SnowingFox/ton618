@@ -618,6 +618,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	if demoted {
 		s.releaseBotCrew(ctx, updated.WorkspaceID, updated.ID)
+		s.disableBotConnectors(ctx, updated.WorkspaceID, updated.ID)
 	}
 	if s.realtimeHub != nil {
 		cp := updated

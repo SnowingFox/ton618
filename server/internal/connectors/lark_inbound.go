@@ -61,6 +61,15 @@ type LarkIdentityStore interface {
 	IssueBindToken(ctx context.Context, connectorID, externalID, externalName, tokenHash string, pending json.RawMessage, expires, since time.Time) (bool, error)
 	// MarkFirstMessage records the connector's first message from a person; true only the first time.
 	MarkFirstMessage(ctx context.Context, connectorID string) (bool, error)
+	// RevokeBindToken deletes an unused link, used when it could not be sent so that the next
+	// message issues a fresh one instead of waiting out the resend interval.
+	RevokeBindToken(ctx context.Context, connectorID, tokenHash string) error
+}
+
+// BindTokenPruner drops link rows long past their expiry (they hold the sender's held message).
+// The manager prunes at start when its identity store implements it.
+type BindTokenPruner interface {
+	PruneBindTokens(ctx context.Context, maxAge time.Duration) error
 }
 
 // IssueCreator files ton618 issues for /issue (satisfied by the API server).
@@ -243,7 +252,7 @@ func (r *larkRunner) onMessage(ctx context.Context, ev *larkim.P2MessageReceiveV
 func (r *larkRunner) handle(ctx context.Context, msg LarkMessage) error {
 	if ids := r.m.deps.Identities; ids != nil {
 		if first, err := ids.MarkFirstMessage(ctx, r.conn.ID); err == nil && first {
-			r.m.broadcast(protocol.ConnectorStatusRunning)
+			r.m.broadcast(r.conn.ID, protocol.ConnectorStatusRunning)
 		}
 	}
 	userID, ok, err := r.identify(ctx, msg)
@@ -322,6 +331,12 @@ func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
 		}
 	}
 	if err != nil {
+		// Without this the stored link would block a new one for larkBindResend while the sender
+		// never received it.
+		if rerr := r.m.deps.Identities.RevokeBindToken(context.WithoutCancel(ctx), r.conn.ID, hash); rerr != nil {
+			r.m.log.Printf("connector %s: revoke unsent bind token: %v", r.conn.ID, rerr)
+		}
+		r.setNotice(fmt.Sprintf("Could not send the account link to %s: %v. They get a new link with their next message.", firstNonEmpty(msg.SenderOpen, "a new Lark user"), err))
 		return fmt.Errorf("send binding link: %w", err)
 	}
 	r.setNotice("Sent a sign-in link to a new Lark user (" + msg.SenderOpen + "). Their message is delivered once they link their account.")
@@ -522,14 +537,15 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	return nil
 }
 
-// larkGroupContext renders the group's recent messages before msg as read-only context. Failures
-// (for example a missing history scope) just leave the context out.
+// larkGroupContext renders the group's recent messages before msg as read-only context. Lark only
+// lists a group's history to apps holding im:message.group_msg, a sensitive scope that QR setup
+// does not request; without it (or on any other failure) the context is left out.
 func (m *Manager) larkGroupContext(ctx context.Context, api LarkAPI, c protocol.Connector, msg LarkMessage) string {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	hist, err := api.RecentMessages(cctx, msg.ChatID, larkGroupContextLimit+1)
 	if err != nil {
-		m.log.Printf("connector %s: group context for %s: %v", c.ID, msg.ChatID, err)
+		m.log.Printf("connector %s: group context for %s unavailable (needs im:message.group_msg): %v", c.ID, msg.ChatID, err)
 		return ""
 	}
 	return FormatLarkGroupContext(hist, msg.MessageID, time.Now())
@@ -582,7 +598,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 		switch md.Kind {
 		case "image":
 			if len(images) >= larkMaxInboundImages {
-				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `ton connectors file <conversationId> %s`]", md.Key, md.Key))
+				files = append(files, fmt.Sprintf("[image %s: more images than fit in one turn; fetch with `ton connectors file <conversationId> %s --message %s`]", md.Key, md.Key, msg.MessageID))
 				continue
 			}
 			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -595,7 +611,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 			}
 			mime := imageMime(res)
 			if mime == "" || len(res.Data) > LarkMaxImageBytes {
-				files = append(files, fmt.Sprintf("[image %s (%s) not attached; fetch with `ton connectors file <conversationId> %s`]", md.Key, firstNonEmpty(mime, "unsupported type"), md.Key))
+				files = append(files, fmt.Sprintf("[image %s (%s) not attached; fetch with `ton connectors file <conversationId> %s --message %s`]", md.Key, firstNonEmpty(mime, "unsupported type"), md.Key, msg.MessageID))
 				continue
 			}
 			size := int64(len(res.Data))
@@ -608,7 +624,7 @@ func (m *Manager) larkInboundMedia(ctx context.Context, api LarkAPI, c protocol.
 				Size:     &size,
 			})
 		case "file":
-			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key))
+			files = append(files, fmt.Sprintf("[file %q key=%s: download with `ton connectors file <conversationId> %s --message %s`]", firstNonEmpty(md.Name, "file"), md.Key, md.Key, msg.MessageID))
 		}
 	}
 	return images, files
