@@ -265,6 +265,8 @@ function CodeChip({ code }: { code: string }): React.JSX.Element {
 
 function CrewUpdateRow({ item }: { item: MessageSourceItem }): React.JSX.Element {
   const label = statusLabel(item.status);
+  // Crew summaries are the last line of the crew's reply, often a markdown bullet ("- …").
+  const summary = item.summary?.replace(/^[-*•]\s+/, "").trim();
   const tooltip = [item.title, item.branch ? `branch: ${item.branch}` : ""]
     .filter(Boolean)
     .join("\n");
@@ -288,9 +290,9 @@ function CrewUpdateRow({ item }: { item: MessageSourceItem }): React.JSX.Element
           <span className="shrink-0 text-micro text-muted-foreground-2">{label}</span>
         )}
       </span>
-      {item.summary && (
+      {summary && (
         <span className="block truncate pl-3 text-micro text-muted-foreground-2">
-          {item.summary}
+          {summary}
         </span>
       )}
     </>
