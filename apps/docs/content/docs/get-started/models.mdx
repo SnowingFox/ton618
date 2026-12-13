@@ -30,7 +30,7 @@ ton models --route byok            # only your own keys
 
 The model picker groups models into Favorites, Featured, and one section per route (the Official route splits into one section per maker), with older models collapsed; search across all of them. Star a model in its detail card to pin it to Favorites with its effort and fast setting.
 
-A model that can't run yet stays in the picker, greyed out, with the reason ("Official gateway not configured", "Connect your Codex subscription") and a **Connect** action that opens the right place in **Settings → Models**. The composer never picks such a model on its own.
+Every model is selectable: the picker never shows connection state. If you send a turn on a model whose route can't run (subscription not connected, Official gateway not set up, missing or rejected API key), the turn fails right away with an error block that says what failed, why, and a button to fix it (**Connect Codex**, **Connect Claude**, **Open Settings > Models**). For a new thread the composer prefers a model that can run, when there is one.
 
 **Settings → Models & Connections → Add connection** groups the presets the way you are likely to think about them:
 
@@ -139,7 +139,7 @@ Prices are USD per 1M tokens. Tiered prices apply above the context size shown i
 
 **Harnesses.** The gateway speaks both the Anthropic (`/v1/messages`) and OpenAI (`/v1/chat/completions`, `/v1/responses`) wire formats. Claude Code runs any model through the Anthropic endpoint, OpenCode runs both, and Codex runs OpenAI models only.
 
-When a server has no Official gateway (or its upstream is down), these models stay in the picker, disabled, with *Official gateway not configured*. Until then you can run the same models on your own API key.
+When a server has no Official gateway (or its upstream is down), these models are still listed, and a turn on one fails with *Official models unavailable*. Until then you can run the same models on your own API key.
 
 API keys with the `gateway` scope can call it directly; **Settings → API keys → Official API** shows ready-to-paste `curl` examples.
 
@@ -149,7 +149,7 @@ The Official gateway forwards to an upstream you choose (OpenRouter, a Magpie, o
 
 | Variable | Meaning |
 | --- | --- |
-| `TON618_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed but disabled. |
+| `TON618_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed, but turns on them fail with an "unavailable" error. |
 | `TON618_OFFICIAL_UPSTREAM_KEY` | Bearer key sent to that upstream. |
 | `TON618_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.3=z-ai/glm-5.3,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
 | `TON618_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `ANTHROPIC`, `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
