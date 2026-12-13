@@ -16,7 +16,6 @@ import {
 } from "@ton618/core";
 import {
   DotGridLoader,
-  ProviderLogo,
   Skeleton,
   SubagentStatusIndicator,
   TextShimmer,
@@ -24,6 +23,7 @@ import {
   formatDuration,
   getSubagentStatusText,
   type SubagentTaskStatus,
+  ModelLogo,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { AppLink } from "../navigation";
@@ -39,7 +39,6 @@ import {
 import { RecruitPopover, SpawnCrewPopover } from "./crew-popovers";
 import {
   botOverviewSections,
-  guessModelBrandLogo,
   isThreadAwaitingOwner,
   partitionOverviewSubagents,
   partitionOverviewThreads,
@@ -124,7 +123,6 @@ function CrewThreadRow({
   const EnvIcon = isCloud ? Cloud : Laptop;
   const lead = prs[0];
   const modelSlug = shortModelLabel(member.modelKey);
-  const modelLogo = guessModelBrandLogo(member.modelKey);
 
   return (
     <AppLink
@@ -160,8 +158,8 @@ function CrewThreadRow({
           {modelSlug && (
             <>
               <span className="inline-flex min-w-0 items-center gap-1">
-                <ProviderLogo
-                  provider={modelLogo}
+                <ModelLogo
+                  model={member.modelKey}
                   size={12}
                   mono
                   className="shrink-0 opacity-80"

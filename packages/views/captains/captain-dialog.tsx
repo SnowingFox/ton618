@@ -52,6 +52,7 @@ import {
   Switch,
   cn,
   toast,
+  ModelLogo,
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { machineStatusMeta } from "../machines/machine-model";
@@ -1137,7 +1138,14 @@ export function CaptainForm({
                             className="-mt-1 truncate pb-1.5 text-micro text-muted-foreground-2"
                             title={`Crew run on ${captainRuntimeLabel} with ${effectiveCrewModelLabel}`}
                           >
-                            Crew run on {captainRuntimeLabel} with {effectiveCrewModelLabel}
+                            Crew run on {captainRuntimeLabel} with{" "}
+                            <ModelLogo
+                              model={`${crewModelInherited ? modelKey : crewModelKey} ${effectiveCrewModelLabel}`}
+                              size={11}
+                              mono
+                              className="inline-block -translate-y-px align-middle"
+                            />{" "}
+                            {effectiveCrewModelLabel}
                           </p>
                         )}
                       </div>

@@ -56,6 +56,7 @@ import {
   useTaskElapsed,
   type SideSheetPresentation,
   type SubagentTaskStatus,
+  ModelName,
 } from "@ton618/ui";
 import { getHarnessLabel } from "../common/format";
 import { PullRequestBadge } from "../git/pr-badge";
@@ -361,21 +362,26 @@ function SubagentOverview({
                     const parts = [
                       entry.task.subagentType ?? entry.task.role,
                       h ? getHarnessLabel(h) : undefined,
-                      m,
                     ].filter(Boolean);
                     const prs = resolvePullRequestRefs(
                       extractPullRequestRefsFromTask(entry.task, entry.toolCall),
                       repoPRs,
                     );
-                    if (parts.length === 0 && prs.length === 0) return null;
+                    if (parts.length === 0 && !m && prs.length === 0) return null;
                     return (
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground-3">
                         {parts.length > 0 && (
                           <span className="truncate">{parts.join(" · ")}</span>
                         )}
-                        {prs.length > 0 && (
+                        {m && (
                           <>
                             {parts.length > 0 && <span aria-hidden="true">·</span>}
+                            <ModelName name={m} size={11} />
+                          </>
+                        )}
+                        {prs.length > 0 && (
+                          <>
+                            {(parts.length > 0 || m) && <span aria-hidden="true">·</span>}
                             {prs.slice(0, 2).map((pr) => (
                               <PullRequestBadge key={pr.url} pr={pr} />
                             ))}
@@ -884,7 +890,10 @@ function SubagentConversation({
           <SubagentStatsInline stats={stats} leadingSeparator className="shrink-0" />
           {harnessLabel && <span className="shrink-0">· {harnessLabel}</span>}
           {resolvedModel && (
-            <span className="min-w-0 truncate font-mono text-[11px]">· {resolvedModel}</span>
+            <>
+              <span aria-hidden="true" className="shrink-0">·</span>
+              <ModelName name={resolvedModel} size={11} nameClassName="font-mono text-[11px]" />
+            </>
           )}
           {subagentPRs.length > 0 && (
             <>

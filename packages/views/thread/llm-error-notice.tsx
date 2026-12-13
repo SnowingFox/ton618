@@ -1,5 +1,6 @@
 import * as React from "react";
 import { AlertCircle, CloudOff } from "lucide-react";
+import { ErrorModelChip } from "./route-error-notice";
 
 const LLM_GATEWAY_ERROR_CODES = new Set([
   "user_gateway_error",
@@ -238,6 +239,8 @@ export interface LlmErrorNoticeProps {
   code?: string;
   message?: string;
   gatewayLabel?: string;
+  /** The turn's model key; shown with its maker logo beside the title. */
+  model?: string;
 }
 
 /**
@@ -251,6 +254,7 @@ export function LlmErrorNotice({
   code,
   message,
   gatewayLabel,
+  model,
 }: LlmErrorNoticeProps): React.JSX.Element | null {
   const parsed = parseLlmGatewayError(code, message, gatewayLabel);
   if (!parsed) {
@@ -267,7 +271,10 @@ export function LlmErrorNotice({
       >
         <CloudOff className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="font-medium text-foreground">{parsed.title}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-medium text-foreground">{parsed.title}</span>
+            {model?.trim() && <ErrorModelChip model={model} />}
+          </span>
           <span className="text-foreground/80">{parsed.body}</span>
         </div>
       </div>
@@ -291,6 +298,7 @@ export function LlmErrorNotice({
           >
             {parsed.badge}
           </span>
+          {model?.trim() && <ErrorModelChip model={model} />}
         </div>
         {parsed.detail && (
           <pre

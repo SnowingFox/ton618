@@ -6,6 +6,7 @@ import {
   PopoverTrigger,
   Skeleton,
   cn,
+  ModelName,
 } from "@ton618/ui";
 import { formatTokens } from "../common/format";
 import { useNavigation } from "../navigation";
@@ -467,9 +468,13 @@ export function ThreadUsagePopover({
                   title={item.modelKey}
                   className="flex min-w-0 items-center justify-between gap-2 rounded-md px-1 py-1 text-[12px] tabular-nums"
                 >
-                  <span className="min-w-0 flex-1 truncate text-foreground/90">
-                    {formatModelDisplayName(item.modelKey)}
-                  </span>
+                  <ModelName
+                    name={formatModelDisplayName(item.modelKey)}
+                    model={item.modelKey}
+                    size={12}
+                    className="flex-1 text-foreground/90"
+                    logoClassName="text-muted-foreground-1"
+                  />
                   <span className="shrink-0 text-muted-foreground-2">
                     {formatTokens(item.totalTokens)}
                   </span>

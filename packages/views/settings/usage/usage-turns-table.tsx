@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { UsageTurnRow } from "@ton618/core";
-import { Button, HarnessLogo, SpinningLoader, cn } from "@ton618/ui";
+import { Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";
@@ -133,7 +133,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
               </div>
               <div className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2 tabular-nums">
                 <HarnessLogo harness={turn.harness as never} size={11} className="shrink-0" />
-                <span className="min-w-0 truncate">{modelName(turn.model)}</span>
+                <ModelName name={modelName(turn.model)} model={`${turn.model} ${modelName(turn.model)}`} size={11} title={turn.model} />
                 <span className="ml-auto shrink-0">{TIME_FMT.format(new Date(turn.createdAt))}</span>
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-micro text-muted-foreground-3 tabular-nums">
@@ -178,9 +178,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
                     </AppLink>
                     <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
                       <HarnessLogo harness={turn.harness as never} size={11} className="shrink-0" />
-                      <span className="truncate" title={turn.model}>
-                        {modelName(turn.model)}
-                      </span>
+                      <ModelName name={modelName(turn.model)} model={`${turn.model} ${modelName(turn.model)}`} size={11} title={turn.model} />
                     </span>
                   </td>
                   <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
