@@ -23,6 +23,7 @@ import type {
   BotFilesResponse,
   BotMemory,
   BotPullRequestsResponse,
+  BotStackResponse,
   BotSoul,
   BtwAnswer,
   BtwQuestionInput,
@@ -2332,6 +2333,11 @@ export class Ton618ApiClient {
         signal,
       },
     );
+  }
+
+  /** Stacked-diff layers of a bot's live crew (parent, ahead/behind, needs restack). */
+  getBotStack(botId: string, signal?: AbortSignal): Promise<BotStackResponse> {
+    return this.request<BotStackResponse>(`/api/bots/${enc(botId)}/stack`, { signal });
   }
 
   listBotFiles(

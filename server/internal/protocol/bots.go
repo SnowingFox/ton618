@@ -93,3 +93,41 @@ type BotPullRequestsResponse struct {
 	BotID        string            `json:"botId"`
 	PullRequests []PullRequestInfo `json:"pullRequests"`
 }
+
+// BranchLayer is one branch's place in a stacked-diff chain, read from git metadata
+// (branch.<name>.ton-parent / ton-landed) on the checkout that holds it.
+type BranchLayer struct {
+	Branch string `json:"branch"`
+	// Parent is the branch this layer is stacked on (another layer, a batch branch or trunk);
+	// empty when none is recorded.
+	Parent     string `json:"parent,omitempty"`
+	Head       string `json:"head,omitempty"`
+	ParentHead string `json:"parentHead,omitempty"`
+	// Ahead / Behind count commits relative to Parent; Behind > 0 means Parent moved since
+	// the layer last rebased, so it needs a restack.
+	Ahead  int `json:"ahead"`
+	Behind int `json:"behind"`
+	// LandedInto is set once `ton prs land` merged the layer into that branch.
+	LandedInto string `json:"landedInto,omitempty"`
+}
+
+// BotStackLayer is a crew thread's branch as a layer of the bot's stacked diffs.
+type BotStackLayer struct {
+	BranchLayer
+	ThreadID    string `json:"threadId,omitempty"`
+	ThreadCode  string `json:"threadCode,omitempty"`
+	ThreadTitle string `json:"threadTitle,omitempty"`
+	Status      string `json:"status,omitempty"`
+	// ParentThreadID is the crew thread working on Parent, when one does.
+	ParentThreadID string `json:"parentThreadId,omitempty"`
+	// Children are the branches stacked on this one.
+	Children []string `json:"children,omitempty"`
+	// NeedsRestack: Parent has commits this layer does not (Behind > 0) and it hasn't landed.
+	NeedsRestack bool `json:"needsRestack,omitempty"`
+}
+
+// BotStackResponse lists the stacked-diff layers of a bot's crew (GET /api/bots/{id}/stack).
+type BotStackResponse struct {
+	BotID  string          `json:"botId"`
+	Layers []BotStackLayer `json:"layers"`
+}

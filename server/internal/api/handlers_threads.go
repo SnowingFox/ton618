@@ -315,6 +315,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		worktreePath = wt.Path
+		if baseBranch != "" {
+			// Record the stacked-diff parent so `ton prs stack|restack|land` know this layer
+			// even before (or without) a pull request. Best effort: a sha base is no branch.
+			recordStackParent(ctx, target.Git(execTarget), wt.Path, branch, baseBranch)
+		}
 	}
 
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {

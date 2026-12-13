@@ -16,7 +16,7 @@ icon: Users
    ton threads create --crew --issue TON-12 --worktree --message "Implement TON-12, run the tests, open a PR"
    ```
 
-   This links and assigns the issue and moves it to `in_progress`. Project, runtime, harness and model come from the bot's [setup](/docs/agent/bots#bot-settings). To stack the next piece on the previous one, pass `--base <branch-of-the-piece-below>`.
+   This links and assigns the issue and moves it to `in_progress`. Project, runtime, harness and model come from the bot's [setup](/docs/agent/bots#bot-settings). A piece that depends on another can start right away as a stacked layer: pass `--base <branch-of-the-piece-below>` (see [Stacked diffs](/docs/agent/pull-requests#stacked-diffs)); whether to stack is the bot's call.
 3. The crew thread works, comments progress on its issue, and opens a PR with `ton prs create`, which links it and moves the issue to `in_review`.
 4. The bot reviews, reports to you, and does not merge unless you told it to.
 
@@ -28,6 +28,7 @@ Each crew turn gets:
 - The bot's non-secret environment variables.
 - `TON618_CAPTAIN_ID` (its bot), `TON618_ISSUE_CODE` (its issue, when linked), `TON618_THREAD_CODE`, `TON618_BRANCH`, `TON618_WORKTREE_PATH`, `TON618_PROJECT_ID`.
 - A note to open PRs as drafts when the bot's *Open PRs as draft* is on.
+- How to work as a stacked layer: `ton prs restack` after the parent moves, push an interface early when others build on it, and `ton prs land` when the bot ships the batch as one PR.
 
 ## Limits
 
@@ -36,6 +37,8 @@ A bot can have at most **Max concurrent crew** (default 4) running or waiting at
 ## Waking the bot
 
 When a crew thread finishes, errors or needs input, the bot is woken (debounced by 2 seconds, at most 10 automatic wakes in a row) so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
+
+When the crew's branch is a stacked layer, the wake also says which layers fell behind their parent (a `[stack]` line), so the bot can restack them or tell their crew to.
 
 Comments on issues wake threads too: a human comment wakes the thread it @-mentions, else the issue's assignee, else its bot. See [Issues](/docs/agent/issues#comments-and-mentions).
 
@@ -58,4 +61,7 @@ ton bots crew --archived --json
 ton bots recruit 2e12067d          # bring an existing thread into the crew
 ton bots release 2e12067d          # let it go
 ton prs list --bot me              # your crew's pull requests
+ton prs stack --bot me             # your crew's stacked layers: parent, ahead/behind, needs restack
 ```
+
+`ton bots crew` adds a **LAYER** column when any crew branch is stacked, for example `on batch/auth +3/-0 1 child` or `on ton618/ton-12-auth +1/-2 RESTACK`.

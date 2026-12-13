@@ -297,10 +297,12 @@ describe('ton prs CLI commands', () => {
       runtime
     );
     expect(code).toBe(0);
-    expect(gitCalls).toEqual([
+    // After gh, --stack-on records the layer parent in git config (covered by prs-layers tests).
+    expect(gitCalls.slice(0, 2)).toEqual([
       { args: ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], cwd: '/repo/wt-part3' },
       { args: ['push', '-u', 'origin', 'HEAD'], cwd: '/repo/wt-part3' },
     ]);
+    expect(gitCalls.some((c) => c.args[0] === 'symbolic-ref')).toBe(true);
     expect(ghCalls).toEqual([
       {
         args: [
@@ -400,7 +402,7 @@ describe('ton prs CLI commands', () => {
     expect(
       await runCli(['node', 'ton', 'prs', 'restack', '--dry-run', '--push'], '/repo', runtime)
     ).toBe(0);
-    expect(gitCalls).toEqual([['symbolic-ref', '-q', '--short', 'HEAD']]);
+    expect(gitCalls.filter((a) => a[0] !== 'config')).toEqual([['symbolic-ref', '-q', '--short', 'HEAD']]);
     expect(output.stdout).toContain('Restack plan (dry-run, 2 steps):');
     expect(output.stdout).toContain('1. PR #11 (2/3): git rebase feat/part-1 feat/part-2');
     expect(output.stdout).toContain('git push --force-with-lease origin feat/part-2');
@@ -431,7 +433,8 @@ describe('ton prs CLI commands', () => {
     );
 
     expect(await runCli(['node', 'ton', 'prs', 'restack', '--push'], '/repo', runtime)).toBe(0);
-    expect(gitCalls).toEqual([
+    // No branch layers recorded (the config probe returns nothing): the PR-based plan runs.
+    expect(gitCalls.filter((a) => a[0] !== 'config')).toEqual([
       ['symbolic-ref', '-q', '--short', 'HEAD'],
       ['rev-parse', '-q', '--verify', 'feat/part-2'],
       ['rebase', 'feat/part-1', 'feat/part-2'],

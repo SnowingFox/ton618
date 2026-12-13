@@ -253,7 +253,9 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 		"`ton issues list",
 		"`ton prs list",
 		"`ton prs create --base <branch> [--stack-on <branch>]",
-		"`ton prs restack`",
+		"`ton prs restack [--push]`",
+		"`ton prs land <branch> [--into <parent>] [--squash] [--push]`",
+		"`ton prs stack`",
 		"`ton bot crew-rules|notes|files`",
 		"ton threads create --crew --issue <code> --worktree --message",
 		"`--base <branch>` to branch off another branch",
@@ -511,7 +513,7 @@ func TestBuildBotPreambleStandardFlow(t *testing.T) {
 		"`ton issues create --title \"...\"` for the ask (the parent), then one sub-issue per piece: `ton issues create --title \"...\" --parent <code>`",
 		"Start one crew thread per sub-issue: `ton threads create --crew --issue <code> --worktree --message \"...\"`",
 		"project, machine and model come from Your setup",
-		"Stack pieces that touch the same files: `--base <branch of the piece below>`",
+		"Pieces that depend on each other can run at the same time as stacked layers (see Stacked diffs in Rules)",
 		"opens a pull request with `ton prs create` (`--draft` when Your setup says drafts",
 		"links the PR to the issue and moves the issue to in_review",
 		"reports back with the PR link",
@@ -537,5 +539,52 @@ func TestBuildWorkspaceCLIBriefCrewMustOpenPR(t *testing.T) {
 	}
 	if solo := BuildWorkspaceCLIBrief(protocol.Thread{ID: "t-1"}, "http://x"); strings.Contains(solo, "You are crew of bot") {
 		t.Fatalf("threads without a bot are not crew:\n%s", solo)
+	}
+}
+
+// Stacked diffs are offered as a capability: what they are for, the commands for both modes
+// (stacked PRs and layers inside one batch PR), restack and land, and that using them is the
+// bot's call. Nothing in the flow mandates stacking (TON-62).
+func TestBuildBotPreambleStackedDiffsIsACapability(t *testing.T) {
+	got := BuildBotPreamble(BotPreambleInput{Bot: setupBot(), Home: "/h"})
+	if !strings.Contains(got, BotStackedDiffs) {
+		t.Fatalf("Rules must carry the stacked-diffs capability:\n%s", got)
+	}
+	for _, want := range []string{
+		"a capability, not a requirement",
+		"pieces that depend on each other but should run in parallel",
+		"pieces that touch the same files",
+		"publishing an interface layer early",
+		"`ton threads create --crew --issue <code> --worktree --base <parent-branch>",
+		"`ton prs create --base <parent-branch>`",
+		"one PR for the whole batch",
+		"`ton prs land <branch>`",
+		"`ton prs restack`",
+		"`[stack]`",
+		"Whether and when to stack is your call.",
+	} {
+		if !strings.Contains(BotStackedDiffs, want) {
+			t.Errorf("stacked-diffs capability missing %q", want)
+		}
+	}
+	if !strings.HasSuffix(BotStackedDiffs, "Whether and when to stack is your call.") {
+		t.Error("the capability must end by leaving the decision to the bot")
+	}
+	for _, banned := range []string{"Stack pieces that touch the same files", "always stack", "Always stack", "must stack"} {
+		if strings.Contains(got, banned) {
+			t.Errorf("preamble must not mandate stacking (%q):\n%s", banned, got)
+		}
+	}
+}
+
+func TestBuildWorkspaceCLIBriefCrewKnowsLayerCommands(t *testing.T) {
+	crew := BuildWorkspaceCLIBrief(protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"}, "http://x")
+	for _, want := range []string{"`ton prs restack`", "`ton prs land`", "`ton prs stack`", "`ton prs create --base <parent>`", "interface"} {
+		if !strings.Contains(crew, want) {
+			t.Errorf("crew brief missing %q:\n%s", want, crew)
+		}
+	}
+	if solo := BuildWorkspaceCLIBrief(protocol.Thread{ID: "t-1"}, "http://x"); strings.Contains(solo, CrewStackLine) {
+		t.Fatal("threads without a bot get no crew stack line")
 	}
 }

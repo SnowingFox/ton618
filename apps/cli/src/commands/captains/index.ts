@@ -1,4 +1,4 @@
-import type { CaptainCard, Thread } from '@ton618/core/protocol';
+import type { BotStackLayer, CaptainCard, Thread } from '@ton618/core/protocol';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve as resolvePath } from 'node:path';
 import type { CAC } from 'cac';
@@ -60,35 +60,66 @@ export const formatCaptainListText = (
   ].join('\n');
 };
 
+/** LAYER cell for a crew thread: `on <parent> +ahead/-behind`, restack need, children. */
+export const formatLayerCell = (layer: BotStackLayer | undefined, colorize: boolean): string => {
+  if (!layer) return '-';
+  const parts: string[] = [];
+  if (layer.landedInto) {
+    parts.push(`landed in ${layer.landedInto}`);
+  } else if (layer.parent) {
+    parts.push(`on ${layer.parent} +${layer.ahead}/-${layer.behind}`);
+    if (layer.needsRestack) parts.push(colorize ? pc.yellow('RESTACK') : 'RESTACK');
+  }
+  if (layer.children && layer.children.length > 0) {
+    parts.push(`${layer.children.length} child${layer.children.length === 1 ? '' : 'ren'}`);
+  }
+  return parts.join(' ') || '-';
+};
+
 export const formatCrewListText = (
   captainId: string,
   crew: Thread[],
   colorize: boolean,
   now: Date,
-  home?: string
+  home?: string,
+  layers: BotStackLayer[] = []
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (crew.length === 0) {
     return `${bold(`Crew for bot ${shortId(captainId)} (0):`)}\n  (no crew threads assigned)`;
   }
 
-  const rows = crew.map((t) => [
-    shortId(t.id),
-    formatStatus(t.status, colorize),
-    truncate(t.title || 'untitled', 36),
-    t.harness,
-    formatWhere(t, home, 36),
-    formatRelativeTime(t.lastActivityAt, now),
-  ]);
+  // The LAYER column only appears when some crew branch is a stacked layer.
+  const layerByThread = new Map<string, BotStackLayer>();
+  for (const l of layers) {
+    if (l.threadId) layerByThread.set(l.threadId, l);
+  }
+  const showLayers = layerByThread.size > 0;
 
-  return [
-    bold(`Crew for bot ${shortId(captainId)} (${crew.length}):`),
-    renderTable(
-      ['ID', 'STATUS', 'TITLE', 'HARNESS', 'WHERE', 'ACTIVE'],
-      rows,
-      colorize
-    ),
-  ].join('\n');
+  const rows = crew.map((t) => {
+    const row = [
+      shortId(t.id),
+      formatStatus(t.status, colorize),
+      truncate(t.title || 'untitled', 36),
+      t.harness,
+      formatWhere(t, home, 36),
+    ];
+    if (showLayers) row.push(formatLayerCell(layerByThread.get(t.id), colorize));
+    row.push(formatRelativeTime(t.lastActivityAt, now));
+    return row;
+  });
+  const headers = ['ID', 'STATUS', 'TITLE', 'HARNESS', 'WHERE'];
+  if (showLayers) headers.push('LAYER');
+  headers.push('ACTIVE');
+
+  const lines = [bold(`Crew for bot ${shortId(captainId)} (${crew.length}):`), renderTable(headers, rows, colorize)];
+  const behind = layers.filter((l) => l.needsRestack);
+  if (behind.length > 0) {
+    lines.push(
+      `${behind.length} layer${behind.length === 1 ? '' : 's'} behind ${behind.length === 1 ? 'its parent' : 'their parents'} (${behind.map((l) => l.branch).join(', ')}): restack with \`ton prs restack\` in that worktree, or \`ton threads tell <id> "restack on <parent>"\`. Shape: \`ton prs stack\`.`
+    );
+  }
+  return lines.join('\n');
 };
 
 /** Text for `ton bots show`: who the bot is, where its home is, and its crew. */
@@ -259,6 +290,10 @@ export const runCaptainsCommand = async (
         writeJson(runtime, crew);
         return 0;
       }
+      // Stack layers are best effort: crew still lists when git on a target can't be read.
+      const layers = crew.some((t) => !t.archived && t.branch)
+        ? await client.getBotStack(captainId).then((r) => r.layers ?? [], () => [])
+        : [];
       writeLine(
         runtime,
         formatCrewListText(
@@ -266,7 +301,8 @@ export const runCaptainsCommand = async (
           crew,
           colorize,
           runtime.now(),
-          runtime.env.HOME
+          runtime.env.HOME,
+          layers
         )
       );
       return 0;

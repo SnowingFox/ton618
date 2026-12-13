@@ -605,6 +605,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/bots/{id}/file", s.handleGetBotFile)
 		api.Put("/bots/{id}/file", s.handlePutBotFile)
 		api.Get("/bots/{id}/prs", s.handleGetBotPRs)
+		api.Get("/bots/{id}/stack", s.handleGetBotStack)
 
 		// Threads & Turns
 		api.Get("/threads", s.handleListThreads)
