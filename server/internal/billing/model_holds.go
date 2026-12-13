@@ -1,0 +1,241 @@
+package billing
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+)
+
+// Official model billing: reserve, then settle.
+//
+// Official is ton618's own gateway and it is billed: every Official request is charged to the
+// calling workspace's credits at the catalog list price, and only what the credits allow.
+//
+//  1. ReserveModel holds a hold (an estimate for the call, at most what is left) against the
+//     workspace's credits under the account lock, so concurrent streams can't spend the same
+//     credits twice. A workspace with nothing left is refused (out_of_credits).
+//  2. The call streams. ExtendModelReservation grows the hold as tokens arrive; when it can't
+//     (the credits ran out mid-stream) the gateway stops the stream.
+//  3. SettleModel releases the hold and charges the actual cost, never more than was held, so
+//     the balance never goes negative. Settling twice (or after the hold expired) is a no-op.
+//
+// Holds live in the billing_model_holds table; a hold that is never settled (a crash) expires
+// after HoldTTL and stops counting.
+//
+// The only non-billed Official traffic is the operator's own owner-only subscription usage:
+// RecordModelEstimate writes it with its list-price value as an estimate (no credits drawn, no
+// ledger debit), shown on Usage as "Est. API value".
+
+// HoldTTL bounds how long an unsettled hold counts against the credits.
+const HoldTTL = 30 * time.Minute
+
+// ErrHoldNotFound: the hold is unknown, settled already or expired.
+var ErrHoldNotFound = errors.New("billing: model hold not found")
+
+// ModelHold is a reservation against a workspace's credits for one Official request.
+type ModelHold struct {
+	ID          string    `json:"id"`
+	WorkspaceID string    `json:"workspaceId"`
+	Micros      int64     `json:"micros"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+}
+
+// ReserveModel holds up to wantMicros of the workspace's credits (included model credits plus
+// balance, minus open holds) for request reqID. It holds less when less is left and refuses
+// (Admission.Allowed=false, out_of_credits) when nothing is. Repeating a reqID returns the
+// existing hold.
+func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros int64) (ModelHold, Admission) {
+	if strings.TrimSpace(workspaceID) == "" || strings.TrimSpace(reqID) == "" {
+		return ModelHold{}, Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: a hold needs a workspace and a request id"}
+	}
+	if wantMicros <= 0 {
+		wantMicros = 1
+	}
+	var hold ModelHold
+	var denied bool
+	err := l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		if h, ok, err := tx.GetModelHold(ctx, reqID, now); err != nil {
+			return err
+		} else if ok {
+			hold = ModelHold{ID: h.ID, WorkspaceID: workspaceID, Micros: h.Micros, ExpiresAt: h.ExpiresAt}
+			return nil
+		}
+		held, err := tx.OpenModelHoldMicros(ctx, now)
+		if err != nil {
+			return err
+		}
+		avail := spendableMicros(*a, *p) - held
+		if a.OutOfCreditsPolicy == PolicyAllowOverdraft {
+			avail = wantMicros
+		}
+		if avail <= 0 {
+			denied = true
+			return nil
+		}
+		amount := min(wantMicros, avail)
+		expires := now.Add(HoldTTL)
+		if err := tx.InsertModelHold(ctx, db.ModelHoldRow{ID: reqID, UserID: userID, Micros: amount, ExpiresAt: expires, CreatedAt: now}); err != nil {
+			return err
+		}
+		hold = ModelHold{ID: reqID, WorkspaceID: workspaceID, Micros: amount, ExpiresAt: expires}
+		return nil
+	})
+	if err != nil {
+		return ModelHold{}, Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
+	}
+	if denied {
+		return ModelHold{}, l.deny(workspaceID, CodeOutOfCredits, "Out of credits", map[string]any{"kind": "model"})
+	}
+	return hold, Admission{Allowed: true}
+}
+
+// ExtendModelReservation grows hold reqID to totalMicros. It returns the new held amount; less
+// than totalMicros means the credits ran out (the caller stops the stream).
+func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error) {
+	var out int64
+	err := l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		h, ok, err := tx.GetModelHold(ctx, reqID, now)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrHoldNotFound
+		}
+		if totalMicros <= h.Micros {
+			out = h.Micros
+			return nil
+		}
+		held, err := tx.OpenModelHoldMicros(ctx, now)
+		if err != nil {
+			return err
+		}
+		avail := spendableMicros(*a, *p) - held // what is left beyond every open hold
+		grow := totalMicros - h.Micros
+		if a.OutOfCreditsPolicy != PolicyAllowOverdraft {
+			grow = min(grow, max(0, avail))
+		}
+		out = h.Micros + grow
+		if grow > 0 {
+			return tx.UpdateModelHold(ctx, reqID, out, now.Add(HoldTTL))
+		}
+		return nil
+	})
+	return out, err
+}
+
+// SettleModel closes hold u.IdempotencyKey's request: the hold is released and the actual cost
+// (capped at the held amount, so credits never go negative) is drawn and written to the
+// ledger. It returns the charged micros. Settling an unknown or settled hold charges nothing.
+func (l *Ledger) SettleModel(ctx context.Context, reqID string, u ModelUsage) (int64, error) {
+	if strings.TrimSpace(u.WorkspaceID) == "" {
+		return 0, errors.New("billing: settle needs a workspace id")
+	}
+	key := u.IdempotencyKey
+	if key == "" {
+		key = "gw:" + reqID
+	}
+	var charged int64
+	err := l.withAccount(ctx, u.WorkspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
+		h, ok, err := tx.GetModelHold(ctx, reqID, time.Time{})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errDuplicate // settled already (or never held): charge nothing twice
+		}
+		if err := tx.DeleteModelHold(ctx, reqID); err != nil {
+			return err
+		}
+		if exists, err := tx.LedgerKeyExists(ctx, key); err != nil || exists {
+			if err == nil {
+				err = errDuplicate
+			}
+			return err
+		}
+		cost := max(0, u.CostMicros)
+		capped := min(cost, h.Micros)
+		if a.OutOfCreditsPolicy == PolicyAllowOverdraft {
+			capped = cost
+		}
+		paid := drawCredits(a, *p, capped)
+		charged = paid.fromModel + paid.fromBalance
+		quantity := map[string]any{
+			"inputTokens": u.InputTokens, "outputTokens": u.OutputTokens,
+			"cacheReadTokens": u.CacheReadTokens, "cacheWriteTokens": u.CacheWriteTokens,
+			"costMicros": cost, "heldMicros": h.Micros, "official": true,
+		}
+		if u.Provider != "" {
+			quantity["provider"] = u.Provider
+		}
+		if cost > charged {
+			quantity["unbilledMicros"] = cost - charged
+			quantity["outOfCredits"] = true
+		}
+		base := db.BillingLedgerEntry{
+			EntryType: EntryModelUsage, ThreadID: u.ThreadID, TurnID: u.TurnID, UserID: u.UserID,
+			APIKeyID: u.APIKeyID, ModelKey: u.ModelKey, CreatedAt: now,
+		}
+		desc := fmt.Sprintf("%s, %d in / %d out tokens", modelLabel(u.ModelKey), u.InputTokens, u.OutputTokens)
+		var entries []db.BillingLedgerEntry
+		if paid.fromModel > 0 || paid.fromBalance == 0 {
+			e := base
+			e.Source, e.AmountMicros, e.Description, e.Quantity = SourceIncludedModel, -paid.fromModel, desc, quantity
+			entries = append(entries, e)
+		}
+		if paid.fromBalance > 0 {
+			e := base
+			e.Source, e.AmountMicros, e.Description = SourceBalance, -paid.fromBalance, desc
+			e.Quantity = copyQuantity(quantity)
+			if len(entries) > 0 {
+				e.Quantity = map[string]any{"costMicros": cost} // tokens counted once, on the first row
+			}
+			entries = append(entries, e)
+		}
+		ok, err = writeEntries(ctx, tx, key, entries)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errDuplicate
+		}
+		return nil
+	})
+	if errors.Is(err, errDuplicate) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if charged > 0 {
+		l.notify(u.WorkspaceID)
+	}
+	return charged, nil
+}
+
+// ReleaseModel drops a hold without charging (the call failed before any usage).
+func (l *Ledger) ReleaseModel(ctx context.Context, workspaceID, reqID string) error {
+	return l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, _ *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
+		return tx.DeleteModelHold(ctx, reqID)
+	})
+}
+
+// RecordModelEstimate records operator-subscription usage on Official: never billed and never a
+// credit debit. The ledger row has amount 0, source "external" and the list-price value in
+// quantity.estMicros, so Usage shows it as "Est. API value" and Billing ignores it.
+func (l *Ledger) RecordModelEstimate(ctx context.Context, u ModelUsage) error {
+	u.BYOK = true
+	if u.IdempotencyKey == "" {
+		return errors.New("billing: an estimate needs an idempotency key")
+	}
+	return l.RecordModelUsage(ctx, u)
+}
+
+// spendableMicros is what the workspace can still spend: included model credits left plus the
+// purchased balance (never below zero).
+func spendableMicros(a db.BillingAccount, p db.BillingPlan) int64 {
+	return remainingModel(a, p) + max(0, a.BalanceMicros)
+}

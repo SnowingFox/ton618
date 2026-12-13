@@ -44,6 +44,14 @@ import {
 import { ModelDetailCard } from "./model-detail-card";
 import { matchQuotaForModel } from "./model-quota";
 
+/** Window event that opens the composer's model picker (see `openModelPicker`). */
+export const OPEN_MODEL_PICKER_EVENT = "ton618:open-model-picker";
+
+/** Opens the composer's model picker, e.g. from an error block's "Pick another model". */
+export function openModelPicker(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(OPEN_MODEL_PICKER_EVENT));
+}
+
 export interface ModelPickerProps {
   harness: HarnessId;
   targetId?: string | null;
@@ -379,6 +387,15 @@ export function ModelPicker({
 
   const railGroups = query ? [] : groups;
   const railVisible = railGroups.length > 1;
+
+  // Error blocks ("Official models are temporarily unavailable. Pick another model.") open the
+  // composer's picker through this window event.
+  React.useEffect(() => {
+    if (disabled) return;
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_MODEL_PICKER_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_MODEL_PICKER_EVENT, onOpen);
+  }, [disabled]);
 
   // Reset transient state when the popover/sheet closes.
   React.useEffect(() => {

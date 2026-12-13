@@ -1,0 +1,14 @@
+[Unit]
+Description=ton618 supply network: dummy link 10.86.0.1/32 for magpie, nftables guard
+Before=magpie.service ton618-gateway.service
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/bin/sh -c 'ip link show t618supply >/dev/null 2>&1 || ip link add t618supply type dummy; ip addr replace 10.86.0.1/32 dev t618supply; ip link set t618supply up'
+ExecStart=/usr/sbin/nft -f /etc/ton618/ton618-supply.nft
+ExecStop=-/usr/sbin/nft delete table inet ton618_supply
+
+[Install]
+WantedBy=multi-user.target
