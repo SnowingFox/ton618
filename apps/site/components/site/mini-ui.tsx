@@ -223,11 +223,12 @@ export function MiniCrewList({
       <ul className="mt-0.5">
         {rows.map((r) => {
           // The row's model leads its meta line: its maker logo goes first, else the harness.
-          const Logo = inferModelMaker(r.meta)
-            ? (p: { size: number }) => <ModelLogo model={r.meta} size={p.size} mono />
-            : r.harness
-              ? HARNESS_LOGO[r.harness]
-              : null
+          const HarnessIcon = r.harness ? HARNESS_LOGO[r.harness] : null
+          const logo = inferModelMaker(r.meta) ? (
+            <ModelLogo model={r.meta} size={11} mono />
+          ) : HarnessIcon ? (
+            <HarnessIcon size={11} />
+          ) : null
           return (
             <li key={r.title} className="flex flex-col gap-0.5 rounded-[9px] px-2 py-1.5">
               <span className="flex min-w-0 items-center gap-2">
@@ -243,7 +244,7 @@ export function MiniCrewList({
                 </span>
               </span>
               <span className="flex min-w-0 items-center gap-1.5 pl-6 text-[11.5px] whitespace-nowrap text-faint">
-                {Logo ? <Logo size={11} /> : null}
+                {logo}
                 <span className="truncate">{r.meta}</span>
               </span>
             </li>

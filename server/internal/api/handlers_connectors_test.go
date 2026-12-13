@@ -129,7 +129,7 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 	})
 
 	// Validation: bot must be a bot thread, secret required.
-	if rec := do(http.MethodPost, "/api/connectors", `{"kind":"lark","botId":"`+plain.ID+`","lark":{"appId":"cli_x","appSecret":"s"}}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not a bot") {
+	if rec := do(http.MethodPost, "/api/connectors", `{"kind":"lark","botId":"`+plain.ID+`","lark":{"appId":"cli_x","appSecret":"s"}}`); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not_a_captain") {
 		t.Fatalf("non-bot thread accepted: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(http.MethodPost, "/api/connectors", `{"kind":"lark","botId":"`+bot.ID+`","lark":{"appId":"cli_x"}}`); rec.Code != http.StatusBadRequest {
@@ -246,5 +246,76 @@ func TestConnectorsCRUDMasksSecretsAndReplies(t *testing.T) {
 	}
 	if rec := do(http.MethodPost, "/api/connectors", `{"kind":"github","botId":"`+bot.ID+`","github":{"repos":["not a repo"]}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid repo accepted: %d", rec.Code)
+	}
+}
+
+// TestConnectorsAreCaptainOnly covers the captain-only rule on every way to bind a chat app:
+// create, re-point (PATCH botId) and QR registration refuse plain, crew and other-workspace
+// threads with a clear 4xx, and demoting a captain pauses its connectors.
+func TestConnectorsAreCaptainOnly(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store})
+	router := srv.Router()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		var rdr io.Reader
+		if body != "" {
+			rdr = bytes.NewBufferString(body)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	mk := func(th protocol.Thread) protocol.Thread {
+		th.WorkspaceID, th.TargetID, th.Harness = db.DefaultWorkspaceID, db.DefaultLocalTargetID, protocol.HarnessClaudeCode
+		out, err := store.CreateThread(ctx, th)
+		if err != nil {
+			t.Fatalf("create thread: %v", err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), out.ID) })
+		return out
+	}
+	captain := mk(protocol.Thread{Title: "Captain", IsCaptain: true})
+	crew := mk(protocol.Thread{Title: "Crew", CaptainID: captain.ID})
+	plain := mk(protocol.Thread{Title: "Plain"})
+
+	body := func(botID string) string {
+		return `{"kind":"lark","botId":"` + botID + `","lark":{"appId":"cli_cap","appSecret":"s"}}`
+	}
+	for name, id := range map[string]string{"plain": plain.ID, "crew": crew.ID} {
+		rec := do(http.MethodPost, "/api/connectors", body(id))
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "only captains") {
+			t.Fatalf("%s thread: create = %d %s, want 422 only captains", name, rec.Code, rec.Body.String())
+		}
+		rec = do(http.MethodPost, "/api/connectors/lark/register", `{"botId":"`+id+`"}`)
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not_a_captain") {
+			t.Fatalf("%s thread: QR register = %d %s, want 422", name, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec := do(http.MethodPost, "/api/connectors", body(captain.ID))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("captain create = %d %s", rec.Code, rec.Body.String())
+	}
+	var created protocol.Connector
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), created.ID) })
+
+	// Re-pointing the connector at a crew thread is refused too.
+	if rec := do(http.MethodPatch, "/api/connectors/"+created.ID, `{"botId":"`+crew.ID+`"}`); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PATCH to crew = %d %s, want 422", rec.Code, rec.Body.String())
+	}
+	if got, _ := store.GetConnector(ctx, created.ID); got.BotID != captain.ID {
+		t.Fatalf("connector moved to %s", got.BotID)
+	}
+
+	// Demoting the captain pauses its connectors.
+	if rec := do(http.MethodPatch, "/api/threads/"+captain.ID, `{"isCaptain":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("demote = %d %s", rec.Code, rec.Body.String())
+	}
+	if got, _ := store.GetConnector(ctx, created.ID); got.Enabled {
+		t.Fatal("a demoted captain's connector should be paused")
 	}
 }

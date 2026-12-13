@@ -37,9 +37,10 @@ func (s *Server) handleGetBotStack(w http.ResponseWriter, r *http.Request) {
 		wsID = s.callerWorkspaceID(r)
 	}
 	crew, err := s.db.ListThreads(r.Context(), db.ThreadFilter{
-		WorkspaceID: wsID,
-		CaptainID:   bot.ID,
-		Limit:       200,
+		WorkspaceID:  wsID,
+		CaptainID:    bot.ID,
+		ViewerUserID: s.callerUserID(r), // never list other members' private crew threads
+		Limit:        200,
 	})
 	if err != nil {
 		handleDBError(w, err, "list crew failed")

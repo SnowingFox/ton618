@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/billing"
 )
@@ -196,5 +197,34 @@ func TestRecordModelEstimateIsNeverBilled(t *testing.T) {
 		if e.EntryType == billing.EntryModelUsage && (e.AmountMicros != 0 || e.Source != billing.SourceExternal) {
 			t.Fatalf("estimate is a debit: %+v", e)
 		}
+	}
+}
+
+// A stream whose cost stays under its hold must not lose the hold after HoldTTL: every extend
+// call refreshes the expiry, even when the hold doesn't grow.
+func TestExtendWithinHoldRefreshesExpiry(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	ws := newWorkspace(t, store)
+	l := newLedger(store, billing.Options{})
+	if _, err := l.TopUp(ctx, ws, 10_000, "", billing.Actor{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-long", 8_000); !adm.Allowed {
+		t.Fatal(adm)
+	}
+	// Age the hold to just before its TTL.
+	if _, err := store.Pool().Exec(ctx, `UPDATE billing_model_holds SET expires_at = NOW() + interval '5 seconds' WHERE id = 'req-long'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := l.ExtendModelReservation(ctx, ws, "req-long", 3_000); err != nil || got != 8_000 {
+		t.Fatalf("extend within hold = %d, %v", got, err)
+	}
+	var left float64
+	if err := store.Pool().QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM expires_at - NOW()) FROM billing_model_holds WHERE id = 'req-long'`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left < float64(billing.HoldTTL/time.Second)-60 {
+		t.Fatalf("hold expiry not refreshed: %.0fs left", left)
 	}
 }

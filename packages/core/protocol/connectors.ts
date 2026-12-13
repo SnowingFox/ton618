@@ -215,6 +215,10 @@ export interface LarkBindInfo {
   expiresAt: string;
   /** The held message, delivered once linked. */
   message?: string;
+  /** Lark open_id of the person who asked for the link. */
+  senderId?: string;
+  /** Where they wrote: "direct message" | "group chat". */
+  senderWhere?: string;
 }
 
 export interface LarkBindResult {

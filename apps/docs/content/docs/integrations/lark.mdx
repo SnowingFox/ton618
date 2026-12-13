@@ -6,6 +6,10 @@ icon: MessageCircle
 
 A Lark (or Feishu) bot lets people work with one of your ton618 [bots](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the ton618 bot does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one ton618 bot; connect another one for each ton618 bot you want in chat.
 
+<Callout title="Only captains can be connected to Lark">
+A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected, and their pages have no Messaging card. Messages from Lark always go to the captain's conversation; the captain may start crew to do the work, but crew never receive Lark messages directly. Crew can still answer in the chat when the captain hands them the conversation id (see [Replying from crew](#replying-from-crew)).
+</Callout>
+
 ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
 
 ## Connect a bot
@@ -42,6 +46,12 @@ Once connected, the card offers **Manage in Feishu** (or **Manage in Lark**), wh
 
 You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace. Choose **Advanced: connect an existing app** there if you already have a custom app and want to paste its App ID and App Secret.
 
+## Replying from crew
+
+When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `ton connectors reply <id> "…"`: the reply goes out through the captain's connector, into the captain's conversation. The captain can also wait for the crew report and reply itself.
+
+If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Setup › Messaging**.
+
 ## Who can talk to the bot
 
 ton618 has to know which workspace member is writing before it runs anything.
@@ -63,7 +73,7 @@ Connectors set up before account linking keep their **Allowed users** list (open
 ## Conversations
 
 - **Direct chat**: one ongoing conversation. Every message you send the bot continues it.
-- **Group**: add the bot to the group and @-mention it. The bot ignores messages that don't mention it. Each mention starts a conversation keyed by its topic, and replies in that topic continue it. With each mention the bot also gets the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
+- **Group**: add the bot to the group and @-mention it. The bot ignores messages that don't mention it. Each mention starts a conversation keyed by its topic, and replies in that topic continue it. If the app may read the group's history (see [Group context](#group-context) below), each mention also brings the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
 
 What the bot receives looks like this:
 
@@ -123,10 +133,14 @@ A bot created by QR asks for these app permissions, all of which a regular membe
 | --- | --- |
 | `im:message.p2p_msg:readonly` | Read direct messages to the bot |
 | `im:message.group_at_msg:readonly` | Read group messages that @-mention the bot |
-| `im:message:readonly` | Read recent group messages for context, and the images and files in a message |
+| `im:message:readonly` | Read the images and files in a message |
 | `im:message:send_as_bot` | Reply as the bot |
 | `im:resource` | Upload the images and files the bot sends |
 | `im:message.reactions:write_only` | Show and clear the Typing reaction |
+
+### Group context
+
+Reading a group's recent messages needs one more permission, `im:message.group_msg` (read all messages in groups). Feishu treats it as sensitive and a workspace admin has to approve it, so QR setup leaves it out. To turn group context on, open **Manage in Feishu**, add `im:message.group_msg` under permissions and publish a new version. Without it the bot still answers @-mentions; it just doesn't see the messages before them.
 
 plus the `im.message.receive_v1` event, delivered over the long connection. ton618 never asks for `im:message.group_msg` (every message in every group); the bot only sees groups when someone mentions it.
 

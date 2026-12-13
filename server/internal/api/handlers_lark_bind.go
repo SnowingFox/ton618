@@ -59,6 +59,14 @@ func (s larkIdentityStore) IssueBindToken(ctx context.Context, connectorID, exte
 	})
 }
 
+func (s larkIdentityStore) RevokeBindToken(ctx context.Context, connectorID, tokenHash string) error {
+	return s.db.DeleteUnusedConnectorBindToken(ctx, connectorID, tokenHash)
+}
+
+func (s larkIdentityStore) PruneBindTokens(ctx context.Context, maxAge time.Duration) error {
+	return s.db.PruneConnectorBindTokens(ctx, maxAge)
+}
+
 func (s larkIdentityStore) MarkFirstMessage(ctx context.Context, connectorID string) (bool, error) {
 	return s.db.MarkConnectorFirstMessage(ctx, connectorID)
 }
@@ -143,6 +151,11 @@ type LarkBindInfo struct {
 	ExpiresAt string `json:"expiresAt"`
 	// Message is the held message, shown so the user knows what will be delivered.
 	Message string `json:"message,omitempty"`
+	// SenderID is the Lark open_id of the person who asked for the link and SenderWhere where they
+	// wrote ("direct message" | "group chat"), so a member can tell a link forwarded by someone
+	// else from their own.
+	SenderID    string `json:"senderId,omitempty"`
+	SenderWhere string `json:"senderWhere,omitempty"`
 }
 
 func (s *Server) loadBindToken(w http.ResponseWriter, r *http.Request) (db.ConnectorBindToken, protocol.Connector, bool) {
@@ -190,7 +203,13 @@ func (s *Server) handleGetLarkBind(w http.ResponseWriter, r *http.Request) {
 	var pending connectors.LarkPending
 	if json.Unmarshal(t.Pending, &pending) == nil {
 		info.Message = truncateForBind(pending.Text)
+		if pending.ChatType == "p2p" {
+			info.SenderWhere = "direct message"
+		} else if pending.ChatType != "" {
+			info.SenderWhere = "group chat"
+		}
 	}
+	info.SenderID = t.ExternalID
 	if ws, err := s.db.GetWorkspace(r.Context(), c.WorkspaceID); err == nil {
 		info.WorkspaceName = ws.Name
 	}
@@ -247,7 +266,9 @@ func (s *Server) handleConfirmLarkBind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delivered := false
-	if s.connectors != nil {
+	// A paused connector (or one whose bot is no longer a captain) delivers nothing: don't tell the
+	// person their message is being worked on. The link itself still counts.
+	if s.connectors != nil && c.Enabled && s.validateBot(r.Context(), c.WorkspaceID, c.BotID) == nil {
 		var pending connectors.LarkPending
 		if json.Unmarshal(t.Pending, &pending) == nil && pending.MessageID != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

@@ -140,7 +140,7 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	rec := as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
 	var info LarkBindInfo
 	_ = json.Unmarshal(rec.Body.Bytes(), &info)
-	if rec.Code != http.StatusOK || info.Status != "pending" || !info.Member || info.Message != "deploy status?" || info.Cloud != "Feishu" || info.BotID != bot.ID {
+	if rec.Code != http.StatusOK || info.Status != "pending" || !info.Member || info.Message != "deploy status?" || info.Cloud != "Feishu" || info.BotID != bot.ID || info.SenderID != "ou_ada" || info.SenderWhere != "direct message" {
 		t.Fatalf("bind info: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := as(member, http.MethodGet, "/api/connectors/lark/bind/nope", ""); rec.Code != http.StatusNotFound {
@@ -179,6 +179,31 @@ func TestLarkBindLinkFlow(t *testing.T) {
 
 	if rec := as(member, http.MethodPost, "/api/connectors/lark/bind/"+token, ""); rec.Code != http.StatusGone {
 		t.Fatalf("reused link: %d %s", rec.Code, rec.Body.String())
+	}
+	// The used link no longer keeps the sender's message.
+	if bt, err := store.GetConnectorBindToken(ctx, connectors.HashBindToken(token)); err != nil || string(bt.Pending) != "{}" {
+		t.Fatalf("consumed link still holds its message: %s %v", bt.Pending, err)
+	}
+
+	// A paused connector delivers nothing, so the page must not say the bot is on it.
+	paused := "tok-paused-" + suffix
+	if err := store.CreateConnectorBindToken(ctx, connectors.HashBindToken(paused), db.ConnectorBindToken{
+		ConnectorID: conn.ID, ExternalID: "ou_bob", Pending: pending, ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	pc, _ := store.GetConnector(ctx, conn.ID)
+	pc.Enabled = false
+	if _, err := store.UpdateConnector(ctx, pc); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if rec := as(member, http.MethodPost, "/api/connectors/lark/bind/"+paused, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"delivered":false`) {
+		t.Fatalf("paused confirm: %d %s", rec.Code, rec.Body.String())
+	}
+	pc.Enabled = true
+	_, _ = store.UpdateConnector(ctx, pc)
+	if ci, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_bob"); err == nil {
+		_ = store.UnlinkConnectorIdentity(ctx, conn.ID, ci.ID)
 	}
 	rec = as(member, http.MethodGet, "/api/connectors/lark/bind/"+token, "")
 	_ = json.Unmarshal(rec.Body.Bytes(), &info)

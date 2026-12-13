@@ -79,3 +79,16 @@ func TestParseStackLayers(t *testing.T) {
 		t.Fatalf("ParseStackLayers: %+v", got)
 	}
 }
+
+func TestIsTrunkBranchName(t *testing.T) {
+	for _, name := range []string{"main", "origin/main", "refs/heads/master", "develop"} {
+		if !target.IsTrunkBranchName(name) {
+			t.Fatalf("%q should be trunk", name)
+		}
+	}
+	for _, name := range []string{"fix/signup-api", "main-2", "feat/main"} {
+		if target.IsTrunkBranchName(name) {
+			t.Fatalf("%q should not be trunk", name)
+		}
+	}
+}

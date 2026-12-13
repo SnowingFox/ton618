@@ -49,7 +49,8 @@ import {
   toast,
 } from "@ton618/ui";
 import { BotMemoryNotesList } from "../captains/bot-soul-panel";
-import { BotMessagingCard } from "./bot-messaging-card";
+import { BotMessagingCard, BotMessagingCardSkeleton } from "./bot-messaging-card";
+import { larkMessagingCardState } from "../settings/connectors/lark-integration-model";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
@@ -340,6 +341,7 @@ export function SetupTab({
 
   const card = (captainsQuery.data ?? []).find((c) => c.id === botId);
   const bot = thread ?? card;
+  const messagingState = larkMessagingCardState(thread, Boolean(card), captainsQuery.isLoading);
   const targets = targetsQuery.data ?? [];
   const machines = React.useMemo(
     () =>
@@ -965,8 +967,12 @@ export function SetupTab({
         )}
       </section>
 
-      {/* 3. Messaging (Feishu / Lark) */}
-      <BotMessagingCard botId={botId} />
+      {/* 3. Messaging (Feishu / Lark): captains only */}
+      {messagingState === "show" ? (
+        <BotMessagingCard botId={botId} />
+      ) : messagingState === "loading" ? (
+        <BotMessagingCardSkeleton />
+      ) : null}
 
       {/* 4. Instructions & Memory */}
       <InstructionsMemoryCard botId={botId} />
