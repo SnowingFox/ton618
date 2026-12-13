@@ -1,0 +1,26 @@
+# PostgreSQL 17 for ton618 on the Lighthouse host. Installed to /etc/ton618/postgres.compose.yml
+# and run by server-setup.sh with `docker compose -p ton618 up -d`. Bound to loopback only.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ton618-postgres
+    restart: always
+    env_file: /etc/ton618/postgres.env # POSTGRES_PASSWORD (root, 0600)
+    environment:
+      POSTGRES_USER: ton618
+      POSTGRES_DB: ton618
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ton618_pgdata:/var/lib/postgresql/data
+    shm_size: 128mb
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_connections=100"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ton618 -d ton618"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  ton618_pgdata:
+    name: ton618_pgdata
