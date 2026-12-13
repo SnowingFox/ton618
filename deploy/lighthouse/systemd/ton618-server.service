@@ -1,0 +1,42 @@
+[Unit]
+Description=ton618 server (Go API + WebSockets, jwt auth)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ton618
+Group=ton618
+WorkingDirectory=/var/lib/ton618
+Environment=HOME=/var/lib/ton618
+# Secrets and per-host settings (DATABASE_URL, Google OAuth, public URL). Root-only, 0600.
+EnvironmentFile=/etc/ton618/env
+# Fixed production settings. Values here override /etc/ton618/env.
+Environment=TON618_ADDR=127.0.0.1:8000
+Environment=TON618_AUTH_MODE=jwt
+Environment=TON618_ENV=production
+Environment=TON618_EMBEDDED_LOCAL_NODE=false
+Environment=TON618_MACHINES_ENABLED=false
+Environment=TON618_MACHINE_ADDR=off
+Environment=TON618_LOCAL_TRUST=secret
+Environment=TON618_SECRET_KEY_FILE=/var/lib/ton618/secret.key
+Environment=TON618_LOCAL_SECRET_FILE=/var/lib/ton618/local-secret
+Environment=TON618_MACHINE_ADDR_FILE=/var/lib/ton618/machine-addr.json
+Environment=TON618_BLOB_DIR=/var/lib/ton618/blobs
+Environment=TON618_WORKTREE_ROOT=/var/lib/ton618/worktrees
+ExecStart=/opt/ton618/bin/ton618-server
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ton618
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
