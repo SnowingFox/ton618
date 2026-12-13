@@ -1,0 +1,73 @@
+"use client"
+
+import { Tabs } from "@base-ui/react/tabs"
+import { cn } from "cn"
+
+import { Screenshot } from "@/components/site/screenshot"
+import type { ShotName } from "@/components/site/shots"
+
+const VIEWS: { value: ShotName; label: string; alt: string }[] = [
+  {
+    value: "captain",
+    label: "Captain",
+    alt: "A Captain thread reporting release status, with its panel listing the issues that need you, the ones in progress, and its crew threads",
+  },
+  {
+    value: "fleet",
+    label: "Fleet",
+    alt: "The Fleet board: counts for working, needs you, waiting and idle, a plan waiting for review, the Release Captain and every thread with its machine and cost",
+  },
+  {
+    value: "plan",
+    label: "Plan mode",
+    alt: "A /plan turn: the agent's proposed approach and a plan card with Request changes, View plan and Build",
+  },
+  {
+    value: "thread",
+    label: "Thread",
+    alt: "A thread transcript with per-turn file change cards and the composer showing the model and the worktree branch",
+  },
+]
+
+/** The hero's product window: real screenshots behind a segmented control. */
+export function ProductShowcase() {
+  return (
+    <Tabs.Root defaultValue="captain" className="flex flex-col items-center">
+      <Tabs.List
+        aria-label="Product views"
+        className="relative inline-flex rounded-full border border-border bg-background/80 p-1 backdrop-blur"
+      >
+        {VIEWS.map((v) => (
+          <Tabs.Tab
+            key={v.value}
+            value={v.value}
+            className={cn(
+              "h-8 rounded-full px-3.5 text-[13.5px] text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring sm:px-4",
+              "data-active:bg-foreground data-active:text-background"
+            )}
+          >
+            {v.label}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+      {/* Panels stay mounted (images preloaded) and share one aspect ratio, so switching never resizes the window. */}
+      <div className="mt-6 w-full">
+        {VIEWS.map((v, i) => (
+          <Tabs.Panel
+            key={v.value}
+            value={v.value}
+            keepMounted
+            className="outline-none"
+          >
+            <Screenshot
+              name={v.value}
+              alt={v.alt}
+              priority={i === 0}
+              sizes="(min-width: 1200px) 1100px, 100vw"
+            />
+          </Tabs.Panel>
+        ))}
+      </div>
+    </Tabs.Root>
+  )
+}

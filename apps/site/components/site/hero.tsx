@@ -1,109 +1,91 @@
-import { ArrowRight, Download } from "lucide-react"
+import Link from "next/link"
+import { ArrowRight } from "lucide-react"
 import {
-  AnthropicLogo,
   ClaudeCodeLogo,
   CodexLogo,
-  DeepSeekLogo,
-  GeminiLogo,
-  KimiLogo,
-  OpenAILogo,
   OpenCodeLogo,
-  OpenRouterLogo,
-  QwenLogo,
 } from "@ton618/ui/icons/logos"
 
 import { Button } from "@/components/ui/button"
 import { Container } from "@/components/site/primitives"
-import { ProductWindow } from "@/components/site/product-window"
-import { DitherField } from "@/components/site/dither-field"
-import { GITHUB_URL, RELEASES_URL } from "@/lib/site"
-
-const WORKS_WITH = [
-  { name: "Claude Code", Logo: ClaudeCodeLogo },
-  { name: "Codex", Logo: CodexLogo },
-  { name: "OpenCode", Logo: OpenCodeLogo },
-  { name: "Anthropic", Logo: AnthropicLogo },
-  { name: "OpenAI", Logo: OpenAILogo },
-  { name: "Gemini", Logo: GeminiLogo },
-  { name: "DeepSeek", Logo: DeepSeekLogo },
-  { name: "Qwen", Logo: QwenLogo },
-  { name: "Kimi", Logo: KimiLogo },
-  { name: "OpenRouter", Logo: OpenRouterLogo },
-] as const
+import { ProductShowcase } from "@/components/site/product-showcase"
+import { StarfieldBackdrop } from "@/components/site/starfield-backdrop"
+import { GITHUB_URL, RELEASES_URL, docs } from "@/lib/site"
 
 export function Hero() {
   return (
-    <section id="top" className="relative pt-16 sm:pt-24">
-      <Container>
-        <div className="flex items-center gap-3 text-[14px]">
-          <span className="font-semibold tracking-[0.06em] uppercase">
-            TON 618
-          </span>
-          <span aria-hidden className="h-4 w-px bg-border-2" />
-          <span className="text-muted-foreground">
-            The workbench for coding-agent fleets
-          </span>
-        </div>
-
-        <h1 className="mt-7 max-w-4xl text-[44px] leading-[1.02] font-[520] tracking-[-0.035em] text-balance sm:text-[64px] lg:text-[76px]">
-          Put a whole fleet of agents to work.
-        </h1>
-
-        <p className="mt-6 max-w-2xl text-[18px] leading-[1.6] text-pretty text-muted-foreground sm:text-[20px]">
-          <span className="text-foreground">
-            Run Claude Code, Codex and OpenCode side by side.
-          </span>{" "}
-          On your laptop, your devboxes or in Docker, with Captains that keep
-          the crew moving and only ask for you when it matters.
-        </p>
-
-        <div className="mt-9 flex flex-wrap items-center gap-3">
-          <Button
-            size="pill-lg"
-            nativeButton={false}
-            render={<a href={RELEASES_URL} />}
+    <section id="top" className="relative overflow-hidden">
+      <StarfieldBackdrop />
+      <Container className="relative">
+        <div className="border-border pt-16 pb-14 sm:pt-24 lg:border-x lg:px-12">
+          <a
+            href={GITHUB_URL}
+            className="group inline-flex items-center gap-2 rounded-full border border-border bg-background/70 py-1 pr-3 pl-1 text-[13px] text-muted-foreground backdrop-blur transition-colors hover:text-foreground"
           >
-            <Download className="size-[18px]" />
-            Download for macOS
-          </Button>
-          <Button
-            size="pill-lg"
-            variant="outline"
-            nativeButton={false}
-            render={<a href={GITHUB_URL} />}
-            className="border-border-2 bg-transparent dark:bg-transparent"
-          >
-            Self-host with Docker
-            <ArrowRight className="size-[18px]" />
-          </Button>
-        </div>
-        <p className="mt-4 text-[13.5px] text-faint">
-          Free and open source. Also on Linux, Windows and the web.
-        </p>
-      </Container>
+            <span className="rounded-full bg-foreground px-2 py-0.5 font-mono text-[11px] font-medium text-background">
+              MIT
+            </span>
+            Open source and self-hostable
+            <ArrowRight
+              aria-hidden
+              className="size-3.5 transition-transform group-hover:translate-x-0.5"
+            />
+          </a>
 
-      <Container className="mt-16 sm:mt-20">
-        <div className="relative overflow-hidden rounded-[28px] border border-border bg-[radial-gradient(120%_80%_at_50%_0%,oklch(0.34_0.045_62/0.75),transparent_62%),linear-gradient(180deg,oklch(0.22_0.008_62),oklch(0.17_0.003_67))] px-3 pt-10 sm:px-10 sm:pt-16">
-          <DitherField className="absolute inset-0 size-full text-[oklch(0.86_0.06_70)] opacity-[0.16]" />
-          <ProductWindow />
-        </div>
-      </Container>
+          <h1 className="mt-7 max-w-[15ch] text-[42px] leading-[1.03] font-[500] tracking-[-0.04em] text-balance sm:text-[60px] lg:text-[72px]">
+            The workbench for coding-agent fleets.
+          </h1>
 
-      <Container className="mt-14">
-        <p className="text-center text-[14px] text-muted-foreground">
-          Works with the agents and models you already pay for
-        </p>
-        <ul className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          {WORKS_WITH.map(({ name, Logo }) => (
-            <li
-              key={name}
-              className="flex h-[72px] items-center justify-center gap-2.5 rounded-2xl bg-card/70 text-[15px] font-medium text-muted-foreground"
+          <p className="mt-6 max-w-[560px] text-[17px] leading-[1.6] text-pretty text-muted-foreground sm:text-[19px]">
+            Run Claude Code, Codex and OpenCode on cloud machines, SSH devboxes
+            or your laptop. Captains split the work into crew, track issues and
+            PRs, and only bring you what needs you.
+          </p>
+
+          <div className="mt-9 flex flex-wrap items-center gap-3">
+            <Button
+              size="pill-lg"
+              nativeButton={false}
+              render={<a href={docs("get-started/install")} />}
             >
-              <Logo size={20} mono className="text-foreground/85" />
-              {name}
-            </li>
-          ))}
-        </ul>
+              Get started
+              <ArrowRight aria-hidden className="size-[18px]" />
+            </Button>
+            <Button
+              size="pill-lg"
+              variant="outline"
+              nativeButton={false}
+              render={<a href={RELEASES_URL} />}
+              className="border-border-2 bg-background/60 backdrop-blur dark:bg-background/40"
+            >
+              Download the desktop app
+            </Button>
+          </div>
+          <p className="mt-4 text-[13.5px] text-faint">
+            macOS, Linux and Windows. Or{" "}
+            <Link href="/#open-source" className="underline underline-offset-4 hover:text-foreground">
+              run the server in Docker
+            </Link>{" "}
+            and use it from any browser.
+          </p>
+
+          <div className="mt-12">
+            <ProductShowcase />
+          </div>
+
+          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-[14px] text-muted-foreground">
+            <span>Drives the agents you already use</span>
+            <span className="flex items-center gap-2 text-foreground">
+              <ClaudeCodeLogo size={18} mono /> Claude Code
+            </span>
+            <span className="flex items-center gap-2 text-foreground">
+              <CodexLogo size={18} /> Codex
+            </span>
+            <span className="flex items-center gap-2 text-foreground">
+              <OpenCodeLogo size={18} /> OpenCode
+            </span>
+          </div>
+        </div>
       </Container>
     </section>
   )
