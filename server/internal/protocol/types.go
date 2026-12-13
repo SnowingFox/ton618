@@ -388,9 +388,20 @@ type StreamEvent struct {
 	ContextUsedPercent *float64   `json:"contextUsedPercent,omitempty"`
 	ContextWindow      *int       `json:"contextWindow,omitempty"`
 	StopReason         string     `json:"stopReason,omitempty"`
+	// UsageSnapshot is the harness's cumulative session counters after this turn_usage
+	// (server-internal: the normalizer persists it as the next turn's baseline and never
+	// serializes it to clients or thread_events).
+	UsageSnapshot *UsageSnapshot `json:"-"`
 
 	// turn_waiting: the main agent is idle, waiting on N background tasks (0 clears).
 	WaitingOn *int `json:"waitingOn,omitempty"`
+
+	// turn_retrying: the harness is backing off after a retryable API error (429, 5xx,
+	// overloaded). Cleared by the next main-agent output or the end of the turn.
+	Attempt     *int   `json:"attempt,omitempty"`
+	MaxRetries  *int   `json:"maxRetries,omitempty"`
+	ErrorStatus *int   `json:"errorStatus,omitempty"`
+	RetryAt     string `json:"retryAt,omitempty"`
 
 	// task_started / task_updated / task_completed
 	Task         *BackgroundTask    `json:"task,omitempty"`
@@ -1094,6 +1105,45 @@ type TurnUsage struct {
 	CostUSD            float64  `json:"costUsd,omitempty"`
 	ContextUsedPercent *float64 `json:"contextUsedPercent,omitempty"`
 	ContextWindow      *int     `json:"contextWindow,omitempty"`
+}
+
+// UsageCounters are cumulative token and cost counters for one model in a harness session.
+type UsageCounters struct {
+	Input        int64   `json:"input"`
+	Output       int64   `json:"output"`
+	CacheRead    int64   `json:"cacheRead"`
+	CacheWrite   int64   `json:"cacheWrite"`
+	CacheWrite5m int64   `json:"cacheWrite5m,omitempty"`
+	CacheWrite1h int64   `json:"cacheWrite1h,omitempty"`
+	Reasoning    int64   `json:"reasoning,omitempty"`
+	CostUSD      float64 `json:"costUsd,omitempty"`
+}
+
+// Sub returns c − base field by field.
+func (c UsageCounters) Sub(base UsageCounters) UsageCounters {
+	return UsageCounters{
+		Input:        c.Input - base.Input,
+		Output:       c.Output - base.Output,
+		CacheRead:    c.CacheRead - base.CacheRead,
+		CacheWrite:   c.CacheWrite - base.CacheWrite,
+		CacheWrite5m: c.CacheWrite5m - base.CacheWrite5m,
+		CacheWrite1h: c.CacheWrite1h - base.CacheWrite1h,
+		Reasoning:    c.Reasoning - base.Reasoning,
+		CostUSD:      c.CostUSD - base.CostUSD,
+	}
+}
+
+// NonNegative reports whether every counter is ≥ 0 (cost tolerates float rounding).
+func (c UsageCounters) NonNegative() bool {
+	return c.Input >= 0 && c.Output >= 0 && c.CacheRead >= 0 && c.CacheWrite >= 0 &&
+		c.CacheWrite5m >= 0 && c.CacheWrite1h >= 0 && c.Reasoning >= 0 && c.CostUSD >= -1e-9
+}
+
+// UsageSnapshot is a harness session's cumulative usage per model (Claude Code modelUsage,
+// Codex tokenUsage.total). Stored per thread as the baseline for the next turn's delta.
+type UsageSnapshot struct {
+	SessionID string                   `json:"sessionId"`
+	Models    map[string]UsageCounters `json:"models"`
 }
 
 // TurnAttachment matches @ton618/core/protocol TurnAttachment.

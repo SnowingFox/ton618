@@ -13,8 +13,10 @@ import type {
 } from "../protocol/blocks";
 import type { ThreadDetail } from "../protocol/targets";
 import {
+  evictRetainedThreads,
   getOrderedBlocks,
   getOrderedTurns,
+  MAX_RETAINED_THREADS,
   getRunningThreadTasks,
   getThreadTasks,
   useThreadStreamStore,
@@ -895,6 +897,38 @@ describe("thread_rewound", () => {
     assert.equal(useThreadStreamStore.getState().threads[THREAD_ID]!.lastAppliedSeq, 6);
   });
 
+  it("tracks turn_retrying on the turn and clears it once the model answers", () => {
+    const store = useThreadStreamStore.getState();
+    store.hydrate(THREAD_ID, makeBaseDetail());
+    store.applyEvent(THREAD_ID, 1, "2026-12-09T10:00:00.000Z", {
+      type: "turn_started",
+      turnId: TURN_ID,
+    });
+    store.applyEvent(THREAD_ID, 2, "2026-12-09T10:00:01.000Z", {
+      type: "turn_retrying",
+      turnId: TURN_ID,
+      attempt: 2,
+      maxRetries: 10,
+      errorStatus: 429,
+      retryAfterMs: 30_000,
+      message: "Rate limited by the model provider",
+    });
+    let turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.retrying?.attempt, 2);
+    assert.equal(turn.retrying?.maxRetries, 10);
+    assert.equal(turn.retrying?.errorStatus, 429);
+    assert.equal(turn.retrying?.retryAt, "2026-12-09T10:00:31.000Z");
+
+    store.applyEvent(THREAD_ID, 3, "2026-12-09T10:00:40.000Z", {
+      type: "thinking_delta",
+      turnId: TURN_ID,
+      blockId: "thinking-1",
+      delta: "Picking up",
+    });
+    turn = useThreadStreamStore.getState().threads[THREAD_ID]!.turnsById[TURN_ID]!;
+    assert.equal(turn.retrying, undefined);
+  });
+
   it("merges task snapshot metadata (usage, agentId, prompt) from task events", () => {
     const store = useThreadStreamStore.getState();
     store.hydrate(THREAD_ID, makeBaseDetail());
@@ -1448,5 +1482,79 @@ describe("optimistic turns & merged steers", () => {
     assert.equal(after.hasMoreTurns, false);
     assert.equal(after.totalTurns, 6);
     assert.equal(after.lastAppliedSeq, 60);
+  });
+});
+
+describe("in-memory thread eviction", () => {
+  beforeEach(() => {
+    useThreadStreamStore.getState().reset();
+  });
+
+  const open = (id: string, status: "idle" | "running" = "idle") => {
+    useThreadStreamStore.getState().setActiveThread(id);
+    useThreadStreamStore.getState().hydrate(
+      id,
+      makeBaseDetail({
+        thread: { ...makeBaseDetail().thread, id, status },
+        turns:
+          status === "running"
+            ? [
+                {
+                  id: `${id}-turn`,
+                  threadId: id,
+                  userMessage: "go",
+                  harness: "claude-code",
+                  modelKey: "m",
+                  routeId: "r",
+                  status: "running",
+                  startedAt: "2026-12-09T10:00:01.000Z",
+                },
+              ]
+            : [],
+        liveActive: status === "running",
+        activeTurnId: status === "running" ? `${id}-turn` : undefined,
+      }),
+    );
+  };
+
+  it("keeps at most MAX_RETAINED_THREADS, dropping the least recently opened", () => {
+    for (let i = 0; i < MAX_RETAINED_THREADS + 5; i += 1) open(`t${i}`);
+    const ids = Object.keys(useThreadStreamStore.getState().threads);
+    assert.equal(ids.length, MAX_RETAINED_THREADS);
+    assert.ok(!ids.includes("t0"));
+    assert.ok(!ids.includes("t4"));
+    assert.ok(ids.includes("t5"));
+    assert.ok(ids.includes(`t${MAX_RETAINED_THREADS + 4}`));
+  });
+
+  it("reopening a thread makes it recent again", () => {
+    for (let i = 0; i < MAX_RETAINED_THREADS; i += 1) open(`t${i}`);
+    useThreadStreamStore.getState().setActiveThread("t0");
+    open("fresh");
+    const ids = Object.keys(useThreadStreamStore.getState().threads);
+    assert.ok(ids.includes("t0"));
+    assert.ok(!ids.includes("t1"));
+  });
+
+  it("never evicts the active thread or one with a live turn", () => {
+    open("live", "running");
+    open("pinned");
+    for (let i = 0; i < MAX_RETAINED_THREADS + 3; i += 1) {
+      useThreadStreamStore.getState().hydrate(`bg${i}`, makeBaseDetail({ thread: { ...makeBaseDetail().thread, id: `bg${i}` } }));
+    }
+    const threads = useThreadStreamStore.getState().threads;
+    assert.ok("live" in threads);
+    assert.ok("pinned" in threads);
+    assert.equal(useThreadStreamStore.getState().activeThreadId, "pinned");
+    assert.equal(Object.keys(threads).length, MAX_RETAINED_THREADS);
+  });
+
+  it("evictRetainedThreads keeps everything when all candidates are busy", () => {
+    open("a", "running");
+    open("b", "running");
+    open("c", "running");
+    const { threads } = useThreadStreamStore.getState();
+    const result = evictRetainedThreads(threads, ["a", "b", "c"], "c", 1);
+    assert.deepEqual(Object.keys(result.threads).sort(), ["a", "b", "c"]);
   });
 });

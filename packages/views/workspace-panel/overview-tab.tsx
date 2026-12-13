@@ -1,7 +1,8 @@
 import * as React from "react";
 import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
-  useProjectPRs,
+  useIssue,
+  useIssues,
   useThreadPRs,
   type Issue,
   type PullRequestInfo,
@@ -17,6 +18,7 @@ import {
   getSubagentStatusText,
   type SubagentTaskStatus,
 } from "@ton618/ui";
+import { extractCreatedPullRequestRefsFromBlocks } from "../git/pr-refs";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -36,6 +38,8 @@ import {
 } from "./issue-primitives";
 import type { PullRequestSort } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
+import { collectThreadPullRequests, orderThreadIssues } from "./thread-context-model";
+import { ThreadContextSection } from "./thread-context-section";
 import type { WorkspacePanelTab } from "./workspace-panel-store";
 
 export { RecruitPopover, SpawnCrewPopover } from "./crew-popovers";
@@ -186,6 +190,7 @@ function ThreadOverview({
   pendingNeedsYou,
   onOpenTab,
   onOpenSubagent,
+  onOpenIssue,
   className,
 }: OverviewTabProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<ThreadSectionId>>(() => new Set());
@@ -201,9 +206,14 @@ function ThreadOverview({
     });
 
   const threadPRsQuery = useThreadPRs(threadId);
-  const projectPRsQuery = useProjectPRs(thread?.projectId ? thread.projectId : undefined, {
-    enabled: Boolean(thread?.projectId),
-  });
+  // Issues assigned to or linking this thread (server: issues.assigned_thread_id + issue_links).
+  const issuesQuery = useIssues({ threadId, limit: 50 });
+  const issues = React.useMemo(
+    () => orderThreadIssues(issuesQuery.data ?? [], threadId),
+    [issuesQuery.data, threadId],
+  );
+  const primaryIssue = issues[0];
+  const parentIssueQuery = useIssue(primaryIssue?.parentIssueId, { staleTime: 30_000 });
 
   const subagents = React.useMemo(() => {
     const raw = collapseSubagentLineages(
@@ -225,17 +235,30 @@ function ThreadOverview({
     }));
   }, [stream]);
 
-  const pullRequests = React.useMemo<PullRequestInfo[]>(() => {
-    const list: PullRequestInfo[] = [];
-    if (threadPRsQuery.data?.branchPr) list.push(threadPRsQuery.data.branchPr);
-    if (threadPRsQuery.data?.pullRequests) list.push(...threadPRsQuery.data.pullRequests);
-    if (projectPRsQuery.data?.pullRequests) list.push(...projectPRsQuery.data.pullRequests);
-    return list;
-  }, [threadPRsQuery.data, projectPRsQuery.data]);
+  const createdPrRefs = React.useMemo(() => {
+    if (!stream) return [];
+    const blocks = stream.blockOrder
+      .map((id) => stream.blocksById[id])
+      .filter((b): b is NonNullable<typeof b> => Boolean(b));
+    return extractCreatedPullRequestRefsFromBlocks(blocks);
+  }, [stream]);
 
-  const prsLoading =
-    threadPRsQuery.isLoading && (!thread?.projectId || projectPRsQuery.isLoading);
-  const prsError = threadPRsQuery.error ?? projectPRsQuery.error;
+  // Only this thread's PRs: its branch PR, PRs it opened, PRs linked to its issues. The repo's
+  // other recent PRs (`threadPRsQuery.data.pullRequests`) only fill in state and titles.
+  const pullRequests = React.useMemo<PullRequestInfo[]>(
+    () =>
+      collectThreadPullRequests({
+        branchPr: threadPRsQuery.data?.branchPr,
+        transcriptRefs: createdPrRefs,
+        issues,
+        repoPRs: threadPRsQuery.data?.pullRequests,
+      }),
+    [threadPRsQuery.data, createdPrRefs, issues],
+  );
+
+  const prsLoading = threadPRsQuery.isLoading || issuesQuery.isLoading;
+  const prsError =
+    pullRequests.length === 0 ? (threadPRsQuery.error ?? issuesQuery.error) : null;
 
   const inferredThreadNeedsYou: PendingNeedsYou | null = React.useMemo(() => {
     if (pendingNeedsYou) return pendingNeedsYou;
@@ -263,6 +286,18 @@ function ThreadOverview({
       data-slot="workspace-overview-tab"
       className={cn("flex flex-col gap-3 px-3 py-3", className)}
     >
+      {/* 0. Context: the captain this thread is crew of and the issue(s) it works on */}
+      <ThreadContextSection
+        threadId={threadId}
+        thread={thread}
+        issues={issues}
+        issuesLoading={issuesQuery.isLoading}
+        parentIssue={parentIssueQuery.data?.issue}
+        parentIssueLoading={parentIssueQuery.isLoading}
+        onOpenIssue={onOpenIssue}
+        onOpenIssuesTab={() => onOpenTab("issues")}
+      />
+
       {/* 1. Needs you */}
       {inferredThreadNeedsYou && (
         <section data-slot="needs-you-strip" data-section="needs-you" className="flex flex-col gap-0.5">
@@ -293,7 +328,50 @@ function ThreadOverview({
         </section>
       )}
 
-      {/* 2. Subagents — active first, recently completed behind */}
+      {/* 2. Pull requests — this thread's only: open/draft first, merged/closed behind */}
+      <section data-section="pull-requests" className="flex flex-col gap-1">
+        <SectionHeader
+          label="Pull requests"
+          count={prsLoading ? null : pullRequests.length}
+          open={!collapsed.has("prs")}
+          onToggle={() => toggle("prs")}
+          actions={
+            <PanelIconButton
+              aria-label={prSort === "status" ? "Sorted by status" : "Sorted by most recent"}
+              title={
+                prSort === "status"
+                  ? "Sorted by status — switch to recent"
+                  : "Sorted by recent — switch to status"
+              }
+              active={prSort === "recent"}
+              onClick={() => setPrSort((s) => (s === "status" ? "recent" : "status"))}
+            >
+              <ArrowUpDown />
+            </PanelIconButton>
+          }
+        />
+        <CollapsibleGroup open={!collapsed.has("prs")}>
+          {!prsLoading && !prsError && pullRequests.length === 0 ? (
+            <p className="px-1.5 py-2 text-caption text-muted-foreground-3">
+              No pull requests for this thread yet.
+            </p>
+          ) : (
+            <PRStacksSection
+              hideHeader
+              sort={prSort}
+              pullRequests={pullRequests}
+              isLoading={prsLoading}
+              skeletonCount={1}
+              error={prsError}
+              onRetry={() => {
+                void threadPRsQuery.refetch();
+                void issuesQuery.refetch();
+              }}
+            />
+          )}
+        </CollapsibleGroup>
+      </section>
+      {/* 3. Subagents — active first, recently completed behind */}
       <section data-slot="thread-subagents-section" data-section="subagents" className="flex flex-col gap-0.5">
         <SectionHeader
           label="Subagents"
@@ -361,42 +439,6 @@ function ThreadOverview({
         </CollapsibleGroup>
       </section>
 
-      {/* 3. Pull requests — open/draft first, merged/closed behind */}
-      <section data-section="pull-requests" className="flex flex-col gap-1">
-        <SectionHeader
-          label="Pull requests"
-          count={prsLoading ? null : pullRequests.length}
-          open={!collapsed.has("prs")}
-          onToggle={() => toggle("prs")}
-          actions={
-            <PanelIconButton
-              aria-label={prSort === "status" ? "Sorted by status" : "Sorted by most recent"}
-              title={
-                prSort === "status"
-                  ? "Sorted by status — switch to recent"
-                  : "Sorted by recent — switch to status"
-              }
-              active={prSort === "recent"}
-              onClick={() => setPrSort((s) => (s === "status" ? "recent" : "status"))}
-            >
-              <ArrowUpDown />
-            </PanelIconButton>
-          }
-        />
-        <CollapsibleGroup open={!collapsed.has("prs")}>
-          <PRStacksSection
-            hideHeader
-            sort={prSort}
-            pullRequests={pullRequests}
-            isLoading={prsLoading}
-            error={prsError}
-            onRetry={() => {
-              void threadPRsQuery.refetch();
-              if (thread?.projectId) void projectPRsQuery.refetch();
-            }}
-          />
-        </CollapsibleGroup>
-      </section>
     </div>
   );
 }

@@ -4,9 +4,10 @@ import {
   useBotPRs,
   useCaptainCrew,
   useIssues,
-  usePrefetchThread,
+  usePrefetchThreadOnHover,
   useTargets,
   type Issue,
+  type PrefetchThreadOnHover,
   type PullRequestInfo,
   type Thread,
   type ThreadStreamState,
@@ -114,7 +115,7 @@ function CrewThreadRow({
   isCloud: boolean;
   prs: readonly PullRequestInfo[];
   onNavigate?: (threadId: string) => void;
-  onPrefetch?: (threadId: string) => void;
+  onPrefetch?: PrefetchThreadOnHover;
 }) {
   const running = member.status === "running";
   const EnvIcon = isCloud ? Cloud : Laptop;
@@ -125,8 +126,10 @@ function CrewThreadRow({
   return (
     <AppLink
       to={`/threads/${member.id}`}
-      onMouseEnter={() => onPrefetch?.(member.id)}
-      onFocus={() => onPrefetch?.(member.id)}
+      onMouseEnter={() => onPrefetch?.start(member.id)}
+      onMouseLeave={() => onPrefetch?.cancel(member.id)}
+      onFocus={() => onPrefetch?.start(member.id)}
+      onBlur={() => onPrefetch?.cancel(member.id)}
       onClick={(e) => {
         if (onNavigate) {
           e.preventDefault();
@@ -230,7 +233,7 @@ function NeedsYouThreadRow({
 }: {
   member: Thread;
   onNavigate?: (threadId: string) => void;
-  onPrefetch?: (threadId: string) => void;
+  onPrefetch?: PrefetchThreadOnHover;
 }) {
   const label =
     member.status === "awaiting_approval"
@@ -241,8 +244,10 @@ function NeedsYouThreadRow({
   return (
     <AppLink
       to={`/threads/${member.id}`}
-      onMouseEnter={() => onPrefetch?.(member.id)}
-      onFocus={() => onPrefetch?.(member.id)}
+      onMouseEnter={() => onPrefetch?.start(member.id)}
+      onMouseLeave={() => onPrefetch?.cancel(member.id)}
+      onFocus={() => onPrefetch?.start(member.id)}
+      onBlur={() => onPrefetch?.cancel(member.id)}
       onClick={(e) => {
         if (onNavigate) {
           e.preventDefault();
@@ -367,7 +372,7 @@ export function BotOverview({
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
   const prsQuery = useBotPRs(botId);
   const targetsQuery = useTargets();
-  const prefetchThread = usePrefetchThread();
+  const prefetchThread = usePrefetchThreadOnHover();
 
   const bot = useBotIdentity(botId, thread, true);
   const crewList = React.useMemo(() => crewQuery.data ?? [], [crewQuery.data]);

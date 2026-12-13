@@ -145,6 +145,67 @@ export function extractPullRequestRefsFromBlocks(
   return out;
 }
 
+/** A tool call that opens a pull request: `gh pr create`, `ton prs create`, a create-PR MCP tool. */
+const CREATE_PR_CALL_RE =
+  /\bgh\s+pr\s+create\b|\bton\s+prs?\s+create\b|\bhub\s+pull-request\b|create_pull_request|pull_request_create/i;
+/** Output of a PR-creating command, for subagent steps that do not record the command. */
+const CREATED_PR_OUTPUT_RE = /\bcreated\s+(?:draft\s+)?(?:pr|pull\s+request)\b/i;
+
+function stringifyValue(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (value == null) return undefined;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return undefined;
+  }
+}
+
+const createdPrRefCache = new WeakMap<ChatBlock, ExtractedPullRequestRef[]>();
+
+function extractCreatedPullRequestRefsFromBlock(blk: ChatBlock): ExtractedPullRequestRef[] {
+  const cached = createdPrRefCache.get(blk);
+  if (cached) return cached;
+  const sources: Array<string | undefined> = [];
+  if (blk.kind === "tool_call") {
+    if (CREATE_PR_CALL_RE.test(`${blk.toolName} ${stringifyValue(blk.input) ?? ""}`)) {
+      sources.push(stringifyValue(blk.output));
+    }
+  } else if (blk.kind === "task") {
+    for (const step of blk.task.steps ?? []) {
+      if (step.kind !== "tool_call" || typeof step.output !== "string") continue;
+      const call = `${step.toolName ?? ""} ${step.title ?? ""} ${step.content ?? ""}`;
+      if (CREATE_PR_CALL_RE.test(call) || CREATED_PR_OUTPUT_RE.test(step.output)) {
+        sources.push(step.output);
+      }
+    }
+  }
+  const refs = collectFromStrings(sources);
+  createdPrRefCache.set(blk, refs);
+  return refs;
+}
+
+/**
+ * GitHub PR links a thread opened itself: the output of PR-creating tool calls in its transcript,
+ * including its subagents'. Unlike `extractPullRequestRefsFromBlocks`, URLs that only appear in
+ * listings (`ton prs list`, `gh pr list`) or in prose are ignored.
+ */
+export function extractCreatedPullRequestRefsFromBlocks(
+  blocks: readonly ChatBlock[],
+): ExtractedPullRequestRef[] {
+  const seen = new Set<string>();
+  const out: ExtractedPullRequestRef[] = [];
+  for (const blk of blocks) {
+    for (const ref of extractCreatedPullRequestRefsFromBlock(blk)) {
+      const key = prKey(ref.fullRepo, ref.number);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(ref);
+    }
+  }
+  return out;
+}
+
 /**
  * Enrich extracted URL refs against live repo PR metadata from the server so
  * badges show accurate state (`open` / `draft` / `merged` / `closed`) and title.

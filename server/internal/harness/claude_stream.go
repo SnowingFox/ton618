@@ -77,6 +77,7 @@ func (t *claudeActiveTurn) handleStreamEvent(raw json.RawMessage) {
 				t.msgOutputTokens = u.OutputTokens
 				t.liveOutputTokens += u.OutputTokens
 			}
+			t.noteMainRequestUsageLocked(u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens)
 		}
 		t.stateMu.Unlock()
 

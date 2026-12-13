@@ -2,11 +2,36 @@ import type {
   LocalAuthProbeResult,
   LocalDiscoveryResult,
 } from "../protocol/auth";
+import type { ThreadDetail } from "../protocol/targets";
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
+}
+
+/** A persisted thread detail window (see `PlatformSnapshotCache`). */
+export interface ThreadSnapshotRecord {
+  scope: string;
+  threadId: string;
+  latestSeq: number;
+  /** Epoch ms when the snapshot was written. */
+  savedAt: number;
+  detail: ThreadDetail;
+}
+
+/**
+ * Async, persistent cache of recent thread detail windows, keyed by a scope (server
+ * origin + signed-in user + workspace) and thread id. Bounded (LRU); every method
+ * resolves even when storage fails, so callers treat a miss and an error the same.
+ */
+export interface PlatformSnapshotCache {
+  get(scope: string, threadId: string): Promise<ThreadSnapshotRecord | null>;
+  put(scope: string, threadId: string, detail: ThreadDetail, latestSeq: number): Promise<void>;
+  /** Drop the thread's snapshot in every scope (rewind, edit, delete, archive). */
+  delete(threadId: string): Promise<void>;
+  /** Drop everything (sign-out). */
+  clear(): Promise<void>;
 }
 
 export type PlatformOS = "macos" | "windows" | "linux" | "web" | "unknown";
@@ -216,4 +241,6 @@ export interface PlatformAdapter {
   scanLocalSkillsAndMCP?: () => Promise<LocalDiscoveryResult | null>;
   /** Desktop only: manage local/remote server connection, browser sign-in & relay enrollment. */
   desktopAuth?: PlatformDesktopAuthBridge;
+  /** Persistent thread snapshots so reopened threads paint before the network answers. */
+  snapshotCache?: PlatformSnapshotCache;
 }

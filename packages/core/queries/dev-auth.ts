@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type { DevAuthLoginInput, DevAuthLoginResult, DevPersonasResponse } from "../protocol/auth";
+import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
+import { clearThreadSnapshots } from "./thread-snapshots";
 
 export const devAuthKeys = {
   personas: ["devAuth", "personas"] as const,
@@ -56,6 +58,8 @@ export function useDevAuthDeleteMockData() {
   return useMutation({
     mutationFn: () => api.devAuthDeleteMockData(),
     onSuccess: () => {
+      clearThreadSnapshots();
+      useThreadStreamStore.getState().reset();
       useWorkspaceStore.getState().clear();
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "devAuth" });
     },
@@ -68,6 +72,8 @@ export function useDevAuthLogoutAllMock() {
   return useMutation({
     mutationFn: () => api.devAuthLogoutAllMock(),
     onSuccess: () => {
+      clearThreadSnapshots();
+      useThreadStreamStore.getState().reset();
       useWorkspaceStore.getState().clear();
       queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== "devAuth" });
     },
