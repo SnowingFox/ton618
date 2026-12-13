@@ -1,28 +1,27 @@
-import { Captains } from "@/components/site/captains"
-import { Closing, SiteFooter } from "@/components/site/closing"
+import { Cta } from "@/components/site/cta"
+import { FeatureGrid } from "@/components/site/feature-grid"
 import { Hero } from "@/components/site/hero"
+import { HowItWorks } from "@/components/site/how-it-works"
+import { Integrations } from "@/components/site/integrations"
 import { Models } from "@/components/site/models"
-import { Pricing } from "@/components/site/pricing"
-import { Products } from "@/components/site/products"
+import { OpenSource } from "@/components/site/open-source"
 import { RunAnywhere } from "@/components/site/run-anywhere"
+import { SiteFooter } from "@/components/site/site-footer"
 import { SiteHeader } from "@/components/site/site-header"
-import { UseCases } from "@/components/site/use-cases"
-import { Workflow } from "@/components/site/workflow"
 
 export default function Page() {
   return (
     <>
       <SiteHeader />
-      <main>
+      <main id="main">
         <Hero />
-        <Products />
-        <Captains />
-        <Workflow />
-        <UseCases />
-        <Models />
+        <HowItWorks />
+        <FeatureGrid />
         <RunAnywhere />
-        <Pricing />
-        <Closing />
+        <Models />
+        <Integrations />
+        <OpenSource />
+        <Cta />
       </main>
       <SiteFooter />
     </>

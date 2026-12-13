@@ -20,15 +20,23 @@ const geistMono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: "TON 618 — Run a fleet of coding agents from one workbench",
+  title: {
+    default: "TON 618: the open-source workbench for coding-agent fleets",
+    template: "%s · TON 618",
+  },
   description:
-    "TON 618 runs Claude Code, Codex and OpenCode side by side on your laptop, your devboxes and Docker. Captains supervise the crew and only interrupt you when something needs you.",
+    "Run Claude Code, Codex and OpenCode on cloud machines, SSH devboxes or your laptop. Captains coordinate the crew, track issues and stacked PRs, and only bring you what needs you.",
 }
 
 export const viewport: Viewport = {
-  themeColor: "#151413",
-  colorScheme: "dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fcfcfd" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d0d0f" },
+  ],
 }
+
+// Runs before paint so the stored or system theme never flashes.
+const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem("ton618-site-theme");var d=t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.classList.toggle("dark",d)}catch(e){}})()`
 
 export default function RootLayout({
   children,
@@ -38,9 +46,21 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${inter.variable} ${geistMono.variable} antialiased`}
+      suppressHydrationWarning
+      className={`${inter.variable} ${geistMono.variable} antialiased`}
     >
-      <body>{children}</body>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body>
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-full focus:bg-foreground focus:px-4 focus:py-2 focus:text-background"
+        >
+          Skip to content
+        </a>
+        {children}
+      </body>
     </html>
   )
 }
