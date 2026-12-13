@@ -1,4 +1,4 @@
-import type { TurnAttachment, TurnUsage } from "./targets";
+import type { MessageSource, TurnAttachment, TurnUsage } from "./targets";
 
 export type HarnessId = "claude-code" | "codex" | "opencode";
 
@@ -222,6 +222,8 @@ export interface SteerBlock extends ChatBlockBase {
   text: string;
   steerText?: string;
   attachments?: TurnAttachment[];
+  /** Set when an agent or integration sent this steer; absent when the owner typed it. */
+  source?: MessageSource;
 }
 
 export interface ErrorBlock extends ChatBlockBase {

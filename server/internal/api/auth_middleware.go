@@ -20,20 +20,20 @@ import (
 // publicAPIPaths need no principal: health checks, unauthenticated pairing, sign-in endpoints,
 // and Stripe webhook (verified via HMAC signature inside handler).
 var publicAPIPaths = map[string]bool{
-	"/api/health":              true,
-	"/api/devices/pair/start":  true,
-	"/api/devices/pair/poll":   true,
-	"/api/auth/github/login":   true,
-	"/api/auth/github/callback": true,
-	"/api/auth/google/login":   true,
-	"/api/auth/google/callback": true,
-	"/api/auth/email/start":    true,
-	"/api/auth/email/verify":   true,
+	"/api/health":                true,
+	"/api/devices/pair/start":    true,
+	"/api/devices/pair/poll":     true,
+	"/api/auth/github/login":     true,
+	"/api/auth/github/callback":  true,
+	"/api/auth/google/login":     true,
+	"/api/auth/google/callback":  true,
+	"/api/auth/email/start":      true,
+	"/api/auth/email/verify":     true,
 	"/api/auth/desktop/exchange": true,
-	"/api/auth/cli/exchange":   true,
-	"/api/auth/logout":         true,
-	"/api/auth/providers":      true,
-	"/api/webhooks/stripe":     true,
+	"/api/auth/cli/exchange":     true,
+	"/api/auth/logout":           true,
+	"/api/auth/providers":        true,
+	"/api/webhooks/stripe":       true,
 	// GitHub returns here from authorize/install pages; a single-use KV state binds the flow.
 	"/api/integrations/github/callback": true,
 	// Verified with X-Hub-Signature-256 inside the handler.
@@ -254,6 +254,17 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 		th, err := s.db.GetThread(ctx, threadID)
 		return err == nil && th.WorkspaceID == own.WorkspaceID && th.CaptainID == p.ThreadID
 	}
+	sc.Teammate = func(threadID string) bool {
+		self, ok := load()
+		if !ok || self.CaptainID == "" {
+			return false
+		}
+		if threadID == self.CaptainID {
+			return true
+		}
+		th, err := s.db.GetThread(ctx, threadID)
+		return err == nil && th.WorkspaceID == self.WorkspaceID && th.CaptainID == self.CaptainID
+	}
 	return sc
 }
 
@@ -320,6 +331,9 @@ type TurnScope struct {
 	// Controls reports whether threadID is the token's thread or one of its crew (a thread whose
 	// captainId is the token's thread).
 	Controls func(threadID string) bool
+	// Teammate reports whether threadID is the token thread's captain or another crew thread of
+	// that captain: threads a crew member may message (`ton threads tell`) but not control.
+	Teammate func(threadID string) bool
 }
 
 func (sc TurnScope) target() string {
@@ -334,6 +348,18 @@ func (sc TurnScope) machine() string {
 		return ""
 	}
 	return sc.Machine()
+}
+
+// mayMessage reports whether the token's thread may send threadID a thread message: its crew,
+// its captain, or a fellow crew thread of the same captain.
+func (sc TurnScope) mayMessage(threadID string) bool {
+	if threadID == "" || threadID == sc.ThreadID {
+		return false
+	}
+	if sc.controls(threadID) {
+		return true
+	}
+	return sc.Teammate != nil && sc.Teammate(threadID)
 }
 
 func (sc TurnScope) controls(threadID string) bool {
@@ -375,6 +401,7 @@ var turnThreadActions = map[string]bool{
 //   - POST /threads (the handler pins the new thread to the token thread's target and mode,
 //     see turnThreadCreate), and turns/steer/cancel/btw/worktree/task control on its own
 //     thread and its crew;
+//   - POST /threads/{id}/messages to its crew, its captain and fellow crew of that captain;
 //   - the routes of its own target (worktrees, branches, git, files);
 //   - POST /machines/{id}/keep-awake on its own machine only.
 //
@@ -417,6 +444,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	switch {
 	case method == http.MethodPost && p == "/threads":
 		return true // handler-enforced: own target (or bot's CrewTarget/CrewMachine), own permission mode
+	case method == http.MethodPost && seg[0] == "threads" && len(seg) == 3 && seg[2] == "messages":
+		return sc.mayMessage(seg[1]) // `ton threads tell`: its crew, its captain, fellow crew
 	case seg[0] == "threads" && len(seg) >= 3:
 		return turnThreadActions[fmt.Sprintf("%s %s/%d", method, seg[2], len(seg))] && sc.controls(seg[1])
 	case seg[0] == "issues":

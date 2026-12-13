@@ -34,6 +34,7 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	sb.WriteString("- Inspect a thread (turns, recent messages, pending approvals/questions/plans, tasks, liveActive): `ton threads show <id>` (add `--tail 20` or `--full`)\n")
 	sb.WriteString("- List / filter threads: `ton threads list [--status running] [--captain me] [--project <id>]`\n")
 	sb.WriteString("- Spawn a crew thread assigned to you: `ton threads create --crew --title \"...\" --message \"...\" [--project <id>] [--harness claude-code|codex|opencode]`\n")
+	sb.WriteString("- Message another thread as yourself (shown as from you, not the owner): `ton threads tell <id> \"...\"`; use it to reply to your captain or another crew thread.\n")
 	sb.WriteString("- Control threads: `ton threads send <id> \"...\"`, `ton threads steer <id> \"...\"`, `ton threads cancel <id>`, `ton threads watch <id>`\n")
 	sb.WriteString("- Unblock interactive gates (host targets only; inside a container or machine a human decides): `ton threads approve <id> <approvalId> approve|deny`, `ton threads answer <id> <questionId> --answer <qid>=<val>`, `ton threads plan <id> <planId> approve|request_changes`\n")
 	sb.WriteString("- Background tasks & jobs: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`\n")

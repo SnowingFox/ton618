@@ -1031,6 +1031,7 @@ function reduceThreadEventInner(
         turnIndex: existingTurn?.turnIndex,
         userMessage: event.userMessage ?? existingTurn?.userMessage ?? "",
         attachments: existingTurn?.attachments ?? optimisticAttachments,
+        source: event.source ?? existingTurn?.source,
         harness: event.harness ?? existingTurn?.harness ?? "claude-code",
         modelKey: event.modelKey ?? existingTurn?.modelKey ?? "",
         routeId: event.routeId ?? existingTurn?.routeId ?? "",
@@ -2178,6 +2179,9 @@ function reduceThreadEventInner(
         text: steerText || rawText,
         steerText: steerText || rawText,
         attachments: resolvedAttachments,
+        source:
+          event.source ??
+          (existingSteer?.kind === "steer" ? existingSteer.source : undefined),
         createdAt: existingSteer?.createdAt ?? ts,
         updatedAt: ts,
       };

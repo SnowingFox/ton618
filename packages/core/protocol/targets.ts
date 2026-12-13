@@ -494,12 +494,55 @@ export type TurnStatus =
   | "failed"
   | "cancelled";
 
+/** Who sent a turn's message or a steer when it was not the owner typing it. */
+export type MessageSourceKind = "thread" | "crew_update" | "issue_comment" | "connector";
+
+/** One crew thread in a `crew_update` message. */
+export interface MessageSourceItem {
+  threadId: string;
+  threadCode?: string;
+  title?: string;
+  status?: string;
+  issueCode?: string;
+  issueStatus?: string;
+  branch?: string;
+  summary?: string;
+}
+
+/**
+ * Origin of a message delivered to a thread by an agent or an integration rather than the
+ * owner. Absent on `TurnRecord` / `SteerBlock` means the owner typed it.
+ */
+export interface MessageSource {
+  kind: MessageSourceKind;
+  /** kind=thread: the sending thread. */
+  threadId?: string;
+  threadCode?: string;
+  /** thread: sender title; issue_comment: issue title; connector: where (chat/repo). */
+  title?: string;
+  /** thread: the sender is a Captain. */
+  isBot?: boolean;
+  /** issue_comment */
+  issueCode?: string;
+  issueStatus?: string;
+  /** issue_comment author / connector sender. */
+  author?: string;
+  /** issue_comment: user | bot | thread */
+  authorKind?: string;
+  /** connector: lark | github */
+  via?: string;
+  /** crew_update: one per crew thread. */
+  items?: MessageSourceItem[];
+}
+
 export interface TurnRecord {
   id: string;
   threadId: string;
   turnIndex?: number;
   userMessage: string;
   attachments?: TurnAttachment[];
+  /** Set when an agent or integration sent this message; absent when the owner typed it. */
+  source?: MessageSource;
   harness: HarnessId;
   modelKey: string;
   routeId: string;

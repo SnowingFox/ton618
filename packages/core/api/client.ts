@@ -466,6 +466,12 @@ export interface SteeredTurnResponse extends SteerReceipt {
 /** Either the newly started turn, or a steer receipt when the message joined a live turn. */
 export type SendTurnResult = TurnRecord | SteeredTurnResponse;
 
+/** Body of POST /api/threads/{id}/messages (agent-to-thread message). */
+export interface TellThreadInput {
+  message: string;
+  attachments?: TurnAttachment[];
+}
+
 export function isSteeredTurnResponse(
   res: SendTurnResult | undefined,
 ): res is SteeredTurnResponse {
@@ -1470,6 +1476,17 @@ export class Ton618ApiClient {
   /** Start a turn, or steer the live one when the thread already has a running turn. */
   sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
     return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  /**
+   * Message another thread as the calling agent thread (not the owner): steers its live turn,
+   * or starts a turn when it is idle. Only agent threads may call this (400 `no_sender` otherwise).
+   */
+  tellThread(threadId: string, input: TellThreadInput): Promise<SendTurnResult> {
+    return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/messages`, {
       method: "POST",
       body: input,
     });
