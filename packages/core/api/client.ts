@@ -853,6 +853,12 @@ export class Ton618ApiClient {
     }
 
     let bodyStr: string | undefined;
+    if (method !== "GET" && method !== "HEAD") {
+      // Every mutation is JSON, even bodiless ones (POST /codex/device, DELETE …): the server's
+      // CSRF guard refuses browser mutations without a JSON Content-Type, and proxies such as
+      // the Cloudflare tunnel can make an empty body look like a typeless one.
+      headers["Content-Type"] = "application/json";
+    }
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
       bodyStr = JSON.stringify(options.body);
