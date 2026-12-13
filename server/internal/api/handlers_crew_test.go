@@ -304,4 +304,32 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 			t.Fatalf("owner release should detach, got archived=%v captainId=%q", gotOwner.Archived, gotOwner.CaptainID)
 		}
 	})
+
+	t.Run("deleting a captain thread archives its crew instead of orphaning them", func(t *testing.T) {
+		capBot := mkBot("Deleted Captain "+suffix, nil)
+		crewTh, err := srv.db.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID,
+			TargetID:    botMachine.TargetID,
+			Title:       "crew of a deleted captain",
+			Harness:     protocol.HarnessClaudeCode,
+			Status:      protocol.ThreadStatusIdle,
+			CaptainID:   capBot.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.db.DeleteThread(context.Background(), crewTh.ID) })
+
+		rec := call("", "", http.MethodDelete, "/api/threads/"+capBot.ID, nil)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("delete captain thread: %d %s", rec.Code, rec.Body)
+		}
+		got, err := srv.db.GetThread(ctx, crewTh.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.Archived || got.CaptainID != capBot.ID {
+			t.Fatalf("crew after captain delete: archived=%v captainId=%q, want archived with captainId kept", got.Archived, got.CaptainID)
+		}
+	})
 }

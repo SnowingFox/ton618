@@ -862,6 +862,14 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 		_ = s.coordinator.CancelTurn(r.Context(), id)
 	}
+	// A deleted captain's crew would otherwise lose their captain and fall into the owner's
+	// thread list; archive them first, as DELETE /bots/{id} does.
+	if existing.IsCaptain {
+		if err := s.archiveBotCrew(r.Context(), existing.WorkspaceID, existing.ID); err != nil {
+			handleDBError(w, err, "archive crew failed")
+			return
+		}
+	}
 	if err := s.db.DeleteThread(r.Context(), id); err != nil {
 		handleDBError(w, err, "thread not found")
 		return

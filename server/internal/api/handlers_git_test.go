@@ -191,6 +191,33 @@ func TestGitAndThreadWorktreeEndpoints(t *testing.T) {
 		t.Fatalf("remove worktree: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// Delete branch: refused while a checkout is on it, unmerged needs force, then deleted.
+	// The primary checkout is on feat/c (see "checkout in place" above).
+	if rec = do(http.MethodDelete, tgt+"/branches", map[string]any{"cwd": repo, "name": "feat/c"}); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "branch_checked_out") {
+		t.Fatalf("deleting the checked-out branch should be 409 branch_checked_out, got %d %s", rec.Code, rec.Body.String())
+	}
+	isolatedGit(t, repo, "checkout", "-q", "main")
+	isolatedGit(t, repo, "checkout", "-q", "-b", "feat/unmerged")
+	isolatedGit(t, repo, "commit", "-q", "--allow-empty", "-m", "wip")
+	isolatedGit(t, repo, "checkout", "-q", "main")
+	if rec = do(http.MethodDelete, tgt+"/branches", map[string]any{"cwd": repo, "name": "feat/unmerged"}); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "branch_not_merged") {
+		t.Fatalf("unmerged branch should be 409 branch_not_merged, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = do(http.MethodDelete, tgt+"/branches", map[string]any{"cwd": repo, "name": "feat/unmerged", "force": true}); rec.Code != http.StatusNoContent {
+		t.Fatalf("force delete branch: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = do(http.MethodDelete, tgt+"/branches", map[string]any{"cwd": repo, "name": "feat/a"}); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete merged branch whose worktree was removed: %d %s", rec.Code, rec.Body.String())
+	}
+	if out := isolatedGit(t, repo, "branch", "--list", "feat/a", "feat/unmerged"); strings.TrimSpace(out) != "" {
+		t.Fatalf("branches still present: %q", out)
+	}
+	if rec = do(http.MethodDelete, tgt+"/branches", map[string]any{"cwd": repo, "name": "-rf"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("flag-like branch name should be 400, got %d", rec.Code)
+	}
+
 	// Fleet summary exposes where each thread works.
 	if fleet, err := srv.BuildFleetSummary(ctx, db.DefaultWorkspaceID); err == nil {
 		for _, ft := range fleet.Threads {
