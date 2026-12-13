@@ -357,11 +357,23 @@ func (c *Coordinator) SetSubscriptionCredentials(s SubscriptionCredentials) {
 	c.cfgMu.Unlock()
 }
 
+// SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
+// owner's, and only when the owner sent the turn (or nobody did: crew updates, wakes). A turn
+// another member or a linked chat user sent never gets the owner's token, which the agent could
+// otherwise read from its environment; it runs on the target's own CLI login instead.
+func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
+	owner, sender := strings.TrimSpace(ownerUserID), strings.TrimSpace(senderUserID)
+	if sender != "" && sender != owner {
+		return ""
+	}
+	return owner
+}
+
 // applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
 // turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
 // the target. Without a connection the harness uses the target's own CLI login, as before.
 func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
-	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string) {
+	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) {
 	c.cfgMu.RLock()
 	src := c.subscriptionCreds
 	c.cfgMu.RUnlock()
@@ -384,6 +396,13 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 	}
 	for k, v := range env {
 		extraEnv[k] = v
+	}
+	if len(cred.CodexAuth) > 0 && res != nil {
+		res.cleanup = append(res.cleanup, func(ctx context.Context) {
+			if err := subscriptions.Unplace(ctx, execTarget, cred); err != nil {
+				log.Printf("turn: %v", err)
+			}
+		})
 	}
 }
 
@@ -884,12 +903,14 @@ type turnLaunch struct {
 
 // turnResources are acquired during launch and released when the turn ends.
 type turnResources struct {
-	lease     machines.TurnLease
-	token     string
-	tokens    TurnTokenIssuer
-	traceID   string
-	span      func(name string, start time.Time, err error, attrs map[string]any)
-	finish    func(status, errMsg string)
+	lease   machines.TurnLease
+	token   string
+	tokens  TurnTokenIssuer
+	traceID string
+	span    func(name string, start time.Time, err error, attrs map[string]any)
+	finish  func(status, errMsg string)
+	// cleanup runs when the turn ends (e.g. removing a placed Codex sign-in).
+	cleanup   []func(ctx context.Context)
 	releaseMu sync.Once
 }
 
@@ -908,6 +929,9 @@ func (r *turnResources) release(status, errMsg string) {
 		defer cancel()
 		if r.token != "" && r.tokens != nil {
 			r.tokens.RevokeTurnToken(ctx, r.token)
+		}
+		for _, fn := range r.cleanup {
+			fn(ctx)
 		}
 		if r.lease != nil {
 			r.lease.Release(ctx)
@@ -1304,7 +1328,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, ownerUserID, execTarget, extraEnv)
+	c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(ownerUserID, input.UserID), execTarget, extraEnv, res)
 	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a

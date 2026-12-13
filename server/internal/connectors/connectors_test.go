@@ -101,6 +101,17 @@ func (s *memStore) UpsertExternalConversation(_ context.Context, e protocol.Exte
 	return e, nil
 }
 
+func (s *memStore) ClearConversationTyping(_ context.Context, id, typingMessageID, typingReactionID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.convs[id]
+	if ok && cur.Meta.TypingMessageID == typingMessageID && cur.Meta.TypingReactionID == typingReactionID {
+		cur.Meta.TypingMessageID, cur.Meta.TypingReactionID = "", ""
+		s.convs[id] = cur
+	}
+	return nil
+}
+
 func (s *memStore) GetExternalConversation(_ context.Context, id string) (protocol.ExternalConversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

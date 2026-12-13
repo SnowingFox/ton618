@@ -25,6 +25,7 @@ import { isPathInside, normalizePath } from '../ui/git';
 import { parseGitHubPRUrl } from './issues';
 import {
   computeLayerRestackPlan,
+  readTrunkBranch,
   executeLayerRestack,
   formatLayerPlanText,
   formatLayerResultsText,
@@ -987,7 +988,12 @@ export const runPRsCommand = async (
       // Branch-chain layers (git metadata) first: they cover stacks inside one batch branch
       // and layers that have no pull request yet.
       const localLayers = await readLocalLayers(runtime, runtime.cwd).catch(() => [] as LocalLayer[]);
-      const layerSteps = computeLayerRestackPlan(localLayers, { currentBranch, baseRef });
+      // origin/HEAD only matters when the current branch is not a layer itself (is it trunk?).
+      const trunk =
+        localLayers.length > 0 && currentBranch && !baseRef && !localLayers.some((l) => l.branch === currentBranch)
+          ? await readTrunkBranch(runtime, runtime.cwd).catch(() => '')
+          : '';
+      const layerSteps = computeLayerRestackPlan(localLayers, { currentBranch, baseRef, trunk });
       if (layerSteps.length > 0) {
         if (dryRun) {
           if (isJsonMode(options)) {

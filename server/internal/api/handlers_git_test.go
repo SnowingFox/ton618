@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -260,6 +261,26 @@ func TestUnknownNodeTargetIsUnavailable(t *testing.T) {
 		srv.Router().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, url, nil))
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "node_unavailable") {
 			t.Fatalf("%s: want 503 node_unavailable, got %d %s", url, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// Target git routes (status, worktrees, branch delete…) refuse a target of another workspace.
+func TestTargetGitRoutesAreWorkspaceScoped(t *testing.T) {
+	store := openAPITestDB(t)
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", t.TempDir()))
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: hub})
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/api/targets/"+db.DefaultLocalTargetID+"/head?cwd=/tmp", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/targets/"+db.DefaultLocalTargetID+"/branches", strings.NewReader(`{"cwd":"/tmp","name":"main","force":true}`)),
+	} {
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{Kind: auth.PrincipalUser, UserID: "u-other", WorkspaceID: "ws-other", Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}}))
+		rec := httptest.NewRecorder()
+		srv.Router().ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s from another workspace: %d %s", req.Method, req.URL.Path, rec.Code, rec.Body.String())
 		}
 	}
 }

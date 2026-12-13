@@ -322,3 +322,23 @@ describe('agent-context', () => {
     ]);
   });
 });
+
+describe('connectors reply --attach limits', () => {
+  test('refuses attachments that add up to more than one request can carry', async () => {
+    const { readAttachments } = await import('../../src/commands/connectors');
+    const dir = mkdtempSync(join(tmpdir(), 'ton-attach-'));
+    try {
+      const big = Buffer.alloc(26 * 1024 * 1024);
+      const paths = ['a', 'b', 'c', 'd'].map((n) => {
+        const p = join(dir, `${n}.bin`);
+        writeFileSync(p, big);
+        return p;
+      });
+      const { runtime } = createTestRuntime(() => ({ status: 200, body: {} }));
+      expect(() => readAttachments(paths, runtime)).toThrow(/100 MB/);
+      expect(readAttachments(paths.slice(0, 3), runtime)).toHaveLength(3);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -32,12 +32,69 @@ type Store interface {
 	MarkConnectorMessage(ctx context.Context, connectorID, externalID string) (bool, error)
 	UnmarkConnectorMessage(ctx context.Context, connectorID, externalID string) error
 	PruneConnectorMessages(ctx context.Context, maxAge time.Duration) error
+	// ClearConversationTyping forgets the typing reaction of a conversation only while it is still
+	// the given one (a targeted update, so a newer message's meta is never overwritten).
+	ClearConversationTyping(ctx context.Context, conversationID, typingMessageID, typingReactionID string) error
 }
 
 // AllConnectorsLister lists every workspace's connectors. When the Store implements it the
 // manager runs all of them, not only the default workspace's (multi-workspace servers).
 type AllConnectorsLister interface {
 	ListAllConnectors(ctx context.Context) ([]protocol.Connector, error)
+}
+
+// ThreadGetter looks up threads. When the Store implements it (the real *db.DB does), the
+// manager checks that a connector's bot is still a captain before running it or delivering to
+// it: only captains can be connected to chat apps, so a connector bound to a plain thread, a
+// crew thread or a subagent never starts and never delivers.
+type ThreadGetter interface {
+	GetThread(ctx context.Context, id string) (protocol.Thread, error)
+}
+
+// WorkspaceOwnerResolver finds who speaks for allow-listed senders (no linked account) on a
+// connector: the user who created its captain, else the connector workspace's first owner.
+type WorkspaceOwnerResolver interface {
+	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
+}
+
+// connectorOwner is the ton618 user that allow-listed (unlinked) senders run as. It used to be
+// the server's local default user, which is not even a member of other workspaces on a
+// multi-workspace server.
+func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
+	if tg, ok := m.deps.Store.(ThreadGetter); ok {
+		if t, err := tg.GetThread(ctx, c.BotID); err == nil && t.CreatedByUserID != "" {
+			return t.CreatedByUserID
+		}
+	}
+	if r, ok := m.deps.Store.(WorkspaceOwnerResolver); ok && c.WorkspaceID != "" {
+		if uid, err := r.WorkspaceOwnerUserID(ctx, c.WorkspaceID); err == nil && uid != "" {
+			return uid
+		}
+	}
+	return db.DefaultUserID
+}
+
+// ErrBotNotCaptain is returned when a connector's bot thread is not a captain.
+var ErrBotNotCaptain = errors.New("only captains can be connected to a chat app")
+
+// checkCaptain reports ErrBotNotCaptain when c's bot exists but is not a captain. Lookup errors
+// other than not-found are ignored (the coordinator rejects unknown threads anyway).
+func (m *Manager) checkCaptain(ctx context.Context, c protocol.Connector) error {
+	tg, ok := m.deps.Store.(ThreadGetter)
+	if !ok {
+		return nil
+	}
+	t, err := tg.GetThread(ctx, c.BotID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return fmt.Errorf("%w: bot %s not found", ErrBotNotCaptain, c.BotID)
+		}
+		return nil
+	}
+	if !t.IsCaptain {
+		return fmt.Errorf("%w: thread %s is not a captain", ErrBotNotCaptain, c.BotID)
+	}
+	return nil
 }
 
 // Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
@@ -95,8 +152,11 @@ type Manager struct {
 	cancel   context.CancelFunc
 	runners  map[string]*runnerHandle
 	statuses map[string]statusEntry
-	larkAPIs map[string]cachedLarkAPI
-	closed   bool
+	// workspaces maps connector id to its workspace, so connectors.updated reaches that
+	// workspace\'s clients (an untagged event only reaches the default workspace).
+	workspaces map[string]string
+	larkAPIs   map[string]cachedLarkAPI
+	closed     bool
 }
 
 type runnerHandle struct {
@@ -144,13 +204,14 @@ func NewManager(deps Deps) *Manager {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		deps:     deps,
-		log:      deps.Logger,
-		baseCtx:  ctx,
-		cancel:   cancel,
-		runners:  make(map[string]*runnerHandle),
-		statuses: make(map[string]statusEntry),
-		larkAPIs: make(map[string]cachedLarkAPI),
+		deps:       deps,
+		log:        deps.Logger,
+		baseCtx:    ctx,
+		cancel:     cancel,
+		runners:    make(map[string]*runnerHandle),
+		statuses:   make(map[string]statusEntry),
+		workspaces: make(map[string]string),
+		larkAPIs:   make(map[string]cachedLarkAPI),
 	}
 }
 
@@ -170,10 +231,15 @@ func (m *Manager) Start(ctx context.Context) {
 		return
 	}
 	_ = m.deps.Store.PruneConnectorMessages(ctx, 30*24*time.Hour)
+	if p, ok := m.deps.Identities.(BindTokenPruner); ok {
+		if err := p.PruneBindTokens(ctx, 7*24*time.Hour); err != nil {
+			m.log.Printf("prune bind tokens: %v", err)
+		}
+	}
 	for _, c := range list {
 		m.apply(c)
 	}
-	m.broadcast("")
+	m.broadcast("", "")
 }
 
 // Reload restarts (or stops) the runner of connector id after it was created, changed or deleted.
@@ -186,14 +252,15 @@ func (m *Manager) Reload(ctx context.Context, id string) {
 	m.mu.Unlock()
 	c, err := m.deps.Store.GetConnector(ctx, id)
 	if err != nil {
+		m.broadcast(id, "")
 		m.mu.Lock()
 		delete(m.statuses, id)
+		delete(m.workspaces, id)
 		m.mu.Unlock()
-		m.broadcast("")
 		return
 	}
 	m.apply(c)
-	m.broadcast("")
+	m.broadcast(id, "")
 }
 
 // Close stops every runner and waits up to ctx for them to exit.
@@ -222,8 +289,19 @@ func (m *Manager) Close(ctx context.Context) {
 // runner the connector already has. Callers hold reloadMu.
 func (m *Manager) apply(c protocol.Connector) {
 	m.stopRunner(c.ID)
+	m.mu.Lock()
+	m.workspaces[c.ID] = c.WorkspaceID
+	m.mu.Unlock()
 	if !c.Enabled {
 		m.setStatus(c.ID, protocol.ConnectorStatusDisabled, "")
+		return
+	}
+	cctx, ccancel := context.WithTimeout(m.baseCtx, 5*time.Second)
+	err := m.checkCaptain(cctx, c)
+	ccancel()
+	if err != nil {
+		m.log.Printf("connector %s not started: %v", c.ID, err)
+		m.setStatus(c.ID, protocol.ConnectorStatusError, err.Error()+". Reconnect it from a captain's Setup › Messaging.")
 		return
 	}
 	m.mu.Lock()
@@ -353,17 +431,39 @@ func (m *Manager) setStatus(id, status, lastError string) {
 	if err := m.deps.Store.UpdateConnectorStatus(ctx, id, status, lastError); err != nil && !errors.Is(err, db.ErrNotFound) {
 		m.log.Printf("connector %s: record status: %v", id, err)
 	}
-	m.broadcast(status)
+	m.broadcast(id, status)
 }
 
-func (m *Manager) broadcast(status string) {
+// broadcast tells connector id's workspace that connectors changed ("" id: every workspace the
+// manager has seen, used after Start).
+func (m *Manager) broadcast(id, status string) {
 	if m.deps.Broadcaster == nil {
 		return
 	}
-	m.deps.Broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		Type:   protocol.ConnectorsUpdatedEvent,
-		Status: status,
-	})
+	m.mu.Lock()
+	var targets []string
+	if id != "" {
+		targets = []string{m.workspaces[id]}
+	} else {
+		seen := map[string]bool{}
+		for _, ws := range m.workspaces {
+			if !seen[ws] {
+				seen[ws] = true
+				targets = append(targets, ws)
+			}
+		}
+		if len(targets) == 0 {
+			targets = []string{""}
+		}
+	}
+	m.mu.Unlock()
+	for _, ws := range targets {
+		m.deps.Broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			WorkspaceID: ws,
+			Type:        protocol.ConnectorsUpdatedEvent,
+			Status:      status,
+		})
+	}
 }
 
 // --- Inbound delivery ---
@@ -387,6 +487,11 @@ type inbound struct {
 // deliver upserts the conversation and sends the message into the bot thread, retrying briefly
 // while the bot's live turn cannot take input. It returns the conversation id.
 func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound) (string, error) {
+	// Inbound chat messages only ever go to the bound captain's conversation; crew threads and
+	// subagents never receive them directly (the captain may start crew to do the work).
+	if err := m.checkCaptain(ctx, c); err != nil {
+		return "", err
+	}
 	meta := in.meta
 	meta.Sender = in.sender
 	meta.Where = in.where
@@ -405,7 +510,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, strings.ReplaceAll(in.text, "<conversationId>", conv.ID))
 	userID := in.userID
 	if userID == "" {
-		userID = db.DefaultUserID
+		userID = m.connectorOwner(ctx, c)
 	}
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, c.BotID, turn.StartTurnInput{

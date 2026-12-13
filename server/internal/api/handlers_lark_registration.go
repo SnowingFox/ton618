@@ -69,7 +69,7 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if !bot.IsCaptain {
-		writeError(w, http.StatusBadRequest, "validation_error", "thread "+botID+" is not a bot")
+		writeBotValidationError(w, errNotCaptain{threadID: botID})
 		return
 	}
 	name := strings.TrimSpace(in.Name)
@@ -146,7 +146,7 @@ func (s *Server) larkRegistrationJSON(ctx context.Context, v connectors.LarkRegi
 // connector (Feishu rotates the secret) instead of adding a second one, and starts waiting for a
 // first message again.
 func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, userID, botID, name string, res connectors.LarkRegistrationResult) (string, error) {
-	if err := s.validateBot(ctx, botID); err != nil {
+	if err := s.validateBot(ctx, workspaceID, botID); err != nil {
 		return "", err
 	}
 	existing, err := s.db.ListConnectors(ctx, workspaceID)

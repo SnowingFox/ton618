@@ -125,3 +125,17 @@ func TestOfficialUnavailableCopyNeverPointsAtOwnCredentials(t *testing.T) {
 		t.Fatalf("a persisted old message passed through: %+v", got)
 	}
 }
+
+func TestSubscriptionCredentialUserOnlyForTheOwner(t *testing.T) {
+	cases := []struct{ owner, sender, want string }{
+		{"u-owner", "u-owner", "u-owner"},
+		{"u-owner", "", "u-owner"}, // automated turn (crew update, wake)
+		{"u-owner", "u-other", ""}, // another member sent it
+		{"u-owner", " u-owner ", "u-owner"},
+	}
+	for _, c := range cases {
+		if got := SubscriptionCredentialUser(c.owner, c.sender); got != c.want {
+			t.Fatalf("SubscriptionCredentialUser(%q, %q) = %q, want %q", c.owner, c.sender, got, c.want)
+		}
+	}
+}

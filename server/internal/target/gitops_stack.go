@@ -35,6 +35,17 @@ func NormalizeParentBranch(parent string) string {
 	return p
 }
 
+// IsTrunkBranchName reports whether name is a conventional trunk branch. A branch made from trunk
+// is not a stacked layer: recording trunk as its parent would make every ordinary branch a
+// "layer on main" that a restack from trunk then rebases.
+func IsTrunkBranchName(name string) bool {
+	switch NormalizeParentBranch(name) {
+	case "main", "master", "trunk", "develop":
+		return true
+	}
+	return false
+}
+
 // SetBranchParent records parent as the stacked-diff parent of branch in the repository
 // containing cwd (git config branch.<branch>.ton-parent).
 func (g GitOps) SetBranchParent(ctx context.Context, cwd, branch, parent string) error {
