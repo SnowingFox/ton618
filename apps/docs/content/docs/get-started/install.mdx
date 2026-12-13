@@ -16,13 +16,21 @@ ton618 has one server and several clients. They all talk to the same API, so you
 
 ## Desktop app
 
-Download the latest build for your platform from [GitHub Releases](https://github.com/SnowingFox/ton618/releases):
+Download the latest build for your platform from [GitHub Releases](https://github.com/SnowingFox/ton618/releases/latest):
 
 | Platform | Artifacts |
 | --- | --- |
-| macOS 13+ (Apple silicon and Intel) | `.dmg`, `.zip` |
-| Windows | NSIS installer (`.exe`) |
-| Linux | `.AppImage`, `.deb` |
+| macOS 13+ (Apple silicon and Intel) | `.dmg`, `.zip` (`arm64` or `x64`) |
+| Linux (x64 and arm64) | `.AppImage`, `.deb` |
+| Windows | Not published yet; run the web app |
+
+**macOS builds are not notarized yet.** The first time, right-click **TON 618** in Applications and choose **Open**, or run:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/TON 618.app"
+```
+
+Until the builds are signed with a Developer ID, the app can't update itself in the background on macOS: it tells you when a new release is out and links to the download.
 
 The desktop app can run in two modes:
 
@@ -31,7 +39,7 @@ The desktop app can run in two modes:
 
 Desktop-only features: multi-tab windows, the [embedded browser](/docs/workspace/browser) that agents drive with `ton browser`, the `ton618://` deep link for sign-in, and the personal [Magpie relay](/docs/get-started/models#magpie).
 
-**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background. Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
+**Auto-update** is on by default: the app checks GitHub Releases and installs new versions in the background (on macOS, once builds are signed; see above). Turn it off in **Settings → Updates**. `ton update` checks for a newer release from the terminal.
 
 ## Web app
 

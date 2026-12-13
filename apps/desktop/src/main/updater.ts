@@ -127,6 +127,12 @@ export interface SetupAutoUpdaterOptions {
   autoUpdater?: AutoUpdaterLike;
   runtime?: UpdaterElectronRuntime;
   fetchDevLatestRelease?: (currentVersion: string) => Promise<DevReleaseCheckOutcome>;
+  /**
+   * Skip electron-updater and only point at the GitHub release (the "View
+   * release" path). Defaults to true for macOS builds without a Developer ID
+   * signature, where Squirrel.Mac rejects every downloaded update.
+   */
+  manualUpdatesOnly?: boolean;
   onBeforeInstall?: () => void | Promise<void>;
   onInstallAborted?: () => void | Promise<void>;
   onBeforeQuitForUpdate?: () => void;
@@ -222,6 +228,39 @@ function loadElectronRuntime(): Required<UpdaterElectronRuntime> {
     nativeAutoUpdater: electron.autoUpdater,
     fetch: fetchImpl,
   };
+}
+
+/**
+ * Squirrel.Mac only installs an update whose signature satisfies the running
+ * app's designated requirement. Ad-hoc and unsigned builds (no Developer ID)
+ * have a cdhash-pinned requirement that no new build can meet, so the update
+ * would download in the background and then fail. Those builds stay on the
+ * manual "View release" path instead.
+ */
+export function macBuildCanSelfUpdate(
+  codesignOutput: string | null,
+): boolean {
+  if (!codesignOutput) return false;
+  return /^Authority=Developer ID Application:/m.test(codesignOutput);
+}
+
+function readMacCodesignInfo(execPath: string): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { spawnSync } = require("node:child_process") as typeof import("node:child_process");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { resolve } = require("node:path") as typeof import("node:path");
+    // <App>.app/Contents/MacOS/<exe> -> <App>.app
+    const bundle = resolve(execPath, "..", "..", "..");
+    const res = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", bundle], {
+      encoding: "utf8",
+      timeout: 3_000,
+    });
+    // codesign -d prints its report on stderr.
+    return `${res.stdout ?? ""}${res.stderr ?? ""}`;
+  } catch {
+    return null;
+  }
 }
 
 function loadElectronAutoUpdater(): AutoUpdaterLike {
@@ -337,6 +376,13 @@ export function setupAutoUpdater(
     options.periodicIntervalMs ?? PERIODIC_CHECK_INTERVAL_MS;
   const installWatchdogMs =
     options.installWatchdogMs ?? INSTALL_QUIT_WATCHDOG_MS;
+  const manualUpdatesOnly =
+    options.manualUpdatesOnly ??
+    (isPackaged &&
+      !options.autoUpdater &&
+      platform === "darwin" &&
+      process.env.TON618_FORCE_NATIVE_UPDATER !== "1" &&
+      !macBuildCanSelfUpdate(readMacCodesignInfo(process.execPath)));
   const fetchDevLatestRelease =
     options.fetchDevLatestRelease ??
     ((version: string) => fetchLatestGitHubReleaseForDev(version, fetchFn));
@@ -379,7 +425,7 @@ export function setupAutoUpdater(
   };
 
   let updater: AutoUpdaterLike | null = null;
-  if (isPackaged) {
+  if (isPackaged && !manualUpdatesOnly) {
     updater = options.autoUpdater ?? loadElectronAutoUpdater();
     // Silent background updates: download automatically once an update is found
     // and apply on next quit or when the user clicks Restart.
@@ -518,9 +564,13 @@ export function setupAutoUpdater(
       return;
     }
     void preferencesReady
-      .then(() => {
+      .then(async (): Promise<void> => {
         if (disposed || !automaticUpdatesEnabled) return;
-        return checkForUpdatesOnce();
+        if (!updater) {
+          await checkGitHubRelease(false);
+          return;
+        }
+        await checkForUpdatesOnce();
       })
       .catch((err) => {
         console.error(errorPrefix, err);
@@ -561,6 +611,50 @@ export function setupAutoUpdater(
     }
   };
 
+  // Unpackaged dev builds and macOS builds that cannot self-update: check
+  // GitHub Releases metadata without invoking Squirrel/electron-updater and
+  // offer the release page ("manualOnly").
+  const checkGitHubRelease = async (
+    userInitiated: boolean,
+  ): Promise<ManualUpdateCheckResult> => {
+    const flag = userInitiated ? { userInitiated: true } : {};
+    broadcastStatus({ state: "checking", ...flag });
+    const outcome = await fetchDevLatestRelease(currentVersion);
+    lastCheckAt = Date.now();
+    if (!outcome.ok) {
+      broadcastStatus({ state: "error", message: outcome.error, ...flag });
+      return { ok: false, error: outcome.error };
+    }
+    if (outcome.available) {
+      broadcastStatus({
+        state: "available",
+        version: outcome.latestVersion,
+        releaseUrl: outcome.releaseUrl,
+        releaseNotes: outcome.releaseNotes,
+        publishedAt: outcome.publishedAt,
+        manualOnly: true,
+        ...flag,
+      });
+    } else {
+      broadcastStatus({
+        state: "not-available",
+        currentVersion,
+        latestVersion: outcome.latestVersion,
+        checkedAt: new Date().toISOString(),
+        ...flag,
+      });
+    }
+    return {
+      ok: true,
+      currentVersion,
+      latestVersion: outcome.latestVersion,
+      available: outcome.available,
+      releaseUrl: outcome.releaseUrl,
+      releaseNotes: outcome.releaseNotes,
+      manualOnly: true,
+    };
+  };
+
   const performManualCheck = async (): Promise<ManualUpdateCheckResult> => {
     if (currentStatus.state === "downloaded") {
       return {
@@ -573,49 +667,7 @@ export function setupAutoUpdater(
       };
     }
 
-    if (!updater) {
-      // Unpackaged dev build: check GitHub Releases metadata cleanly without
-      // invoking Squirrel/electron-updater (which requires a packaged bundle).
-      broadcastStatus({ state: "checking", userInitiated: true });
-      const outcome = await fetchDevLatestRelease(currentVersion);
-      lastCheckAt = Date.now();
-      if (!outcome.ok) {
-        broadcastStatus({
-          state: "error",
-          message: outcome.error,
-          userInitiated: true,
-        });
-        return { ok: false, error: outcome.error };
-      }
-      if (outcome.available) {
-        broadcastStatus({
-          state: "available",
-          version: outcome.latestVersion,
-          releaseUrl: outcome.releaseUrl,
-          releaseNotes: outcome.releaseNotes,
-          publishedAt: outcome.publishedAt,
-          manualOnly: true,
-          userInitiated: true,
-        });
-      } else {
-        broadcastStatus({
-          state: "not-available",
-          currentVersion,
-          latestVersion: outcome.latestVersion,
-          checkedAt: new Date().toISOString(),
-          userInitiated: true,
-        });
-      }
-      return {
-        ok: true,
-        currentVersion,
-        latestVersion: outcome.latestVersion,
-        available: outcome.available,
-        releaseUrl: outcome.releaseUrl,
-        releaseNotes: outcome.releaseNotes,
-        manualOnly: true,
-      };
-    }
+    if (!updater) return checkGitHubRelease(true);
 
     pendingUserInitiated = true;
     broadcastStatus({ state: "checking", userInitiated: true });
