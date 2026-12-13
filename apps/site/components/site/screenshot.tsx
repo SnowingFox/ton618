@@ -9,6 +9,7 @@ import { SHOTS, type ShotName } from "@/components/site/shots"
  */
 export function Screenshot({
   name,
+  darkName,
   alt,
   className,
   imageClassName,
@@ -17,6 +18,8 @@ export function Screenshot({
   mat = true,
 }: {
   name: ShotName
+  /** Shown instead of `name` in dark mode (same dimensions). */
+  darkName?: ShotName
   alt: string
   className?: string
   imageClassName?: string
@@ -41,9 +44,23 @@ export function Screenshot({
         placeholder="blur"
         className={cn(
           "h-auto w-full rounded-[10px] border border-border",
+          darkName && "dark:hidden",
           imageClassName
         )}
       />
+      {darkName ? (
+        <Image
+          src={SHOTS[darkName]}
+          alt={alt}
+          sizes={sizes}
+          priority={priority}
+          placeholder="blur"
+          className={cn(
+            "hidden h-auto w-full rounded-[10px] border border-border dark:block",
+            imageClassName
+          )}
+        />
+      ) : null}
     </figure>
   )
 }

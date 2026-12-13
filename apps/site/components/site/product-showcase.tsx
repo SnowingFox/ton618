@@ -6,7 +6,13 @@ import { cn } from "cn"
 import { Screenshot } from "@/components/site/screenshot"
 import type { ShotName } from "@/components/site/shots"
 
-const VIEWS: { value: ShotName; label: string; alt: string }[] = [
+const VIEWS: { value: ShotName; dark?: ShotName; label: string; alt: string }[] = [
+  {
+    value: "homeLight",
+    dark: "homeDark",
+    label: "Home",
+    alt: "The TON 618 home page: a composer with project, cloud machine and model pickers over the pixel starfield, and the sidebar with the Release Bot captain and recent threads",
+  },
   {
     value: "captain",
     label: "Captain",
@@ -37,7 +43,7 @@ const VIEWS: { value: ShotName; label: string; alt: string }[] = [
 /** The hero's product window: real screenshots behind a segmented control. */
 export function ProductShowcase() {
   return (
-    <Tabs.Root defaultValue="captain" className="flex flex-col items-center">
+    <Tabs.Root defaultValue="homeLight" className="flex flex-col items-center">
       <Tabs.List
         aria-label="Product views"
         className="relative inline-flex rounded-full border border-border bg-background/80 p-1 backdrop-blur"
@@ -66,6 +72,7 @@ export function ProductShowcase() {
           >
             <Screenshot
               name={v.value}
+              darkName={v.dark}
               alt={v.alt}
               priority={i === 0}
               sizes="(min-width: 1200px) 1100px, 100vw"
