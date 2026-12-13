@@ -734,15 +734,11 @@ export const TurnView = React.memo(function TurnView({
     >
       {/* Message from an agent or integration: one sender line; the text opens on hover */}
       {inboundMessage && (
-        <div className="flex justify-end">
-          <div className="flex max-w-[85%] min-w-0 items-center gap-2">
-            {timestampLabel && (
-              <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
-                {timestampLabel}
-              </span>
-            )}
+        <div className="flex min-w-0 justify-end">
+          <div className="flex min-w-0 max-w-full justify-end sm:max-w-[85%]">
             <InboundMessageBubble
               message={inboundMessage}
+              timestamp={timestampLabel || undefined}
               attachments={
                 turn.attachments && turn.attachments.length > 0 ? (
                   <AttachmentThumbnails attachments={turn.attachments} />
