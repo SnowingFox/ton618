@@ -1,0 +1,79 @@
+---
+title: Devices & pairing
+description: Connect another computer or a Docker host to the server with an approval code, and choose who can use it.
+icon: Laptop
+---
+
+A **device** is a computer connected to the ton618 server through the edge daemon, `ton618-daemon`. Once paired, its folders, `~/.ssh/config`, agent CLIs and Magpie relay are available to the workspace as if it were the server's own computer. Devices are always on: no sleep, no lifecycle, no billing.
+
+There are two kinds:
+
+| Kind | Use it for | Access |
+| --- | --- | --- |
+| **Device** | A laptop or workstation whose repositories agents should work in | Personal (default) or shared |
+| **Pool node** (`--pool`) | A Docker host that runs [cloud machines](/docs/workspace/machines#providers) | Always shared |
+
+The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only pair *other* computers.
+
+## Pair a device
+
+<Steps>
+<Step>
+
+### Start pairing on the device
+
+```bash
+cd server && go run ./cmd/ton618-daemon pair --server http://<host>:8618
+# a Docker host for cloud machines:
+go run ./cmd/ton618-daemon pair --server http://<host>:8618 --pool
+```
+
+It prints a pairing code such as `K7QX-2M9P` and waits. Codes expire after 10 minutes.
+
+</Step>
+<Step>
+
+### Approve it
+
+In **Machines → Your devices**, find the pending request and click **Approve**. Choose a name and the access, and confirm that *this code is on a machine I am setting up right now*. Or from a terminal:
+
+```bash
+ton devices pairings                                    # pending requests
+ton devices approve K7QX-2M9P --name gpu-box --shared
+```
+
+Only admins can approve shared devices and pool nodes.
+
+</Step>
+<Step>
+
+### It connects
+
+The daemon saves its node token (`ton_nt_…`) to `~/.ton618/daemon.json` (mode `0600`) and connects over `/ws/nodes`. On later runs:
+
+```bash
+go run ./cmd/ton618-daemon run
+```
+
+</Step>
+</Steps>
+
+`pair` flags: `--server` (required), `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
+
+## Personal and shared
+
+- **Personal** devices are usable only by the person who paired them.
+- **Shared** devices are usable by everyone in the workspace.
+
+The desktop app pairs its own computer automatically when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)).
+
+## Revoke
+
+**Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect.
+
+```bash
+ton devices list        # online state, access and platform
+ton nodes               # every connected node, embedded included
+```
+
+Full reference: [`ton devices`](/docs/cli/devices).

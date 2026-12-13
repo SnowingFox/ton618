@@ -1,0 +1,82 @@
+---
+title: Environments
+description: The project's machine environment, kept in .ton618/setup.json, with versions, startup tasks, commands and prebuilt snapshots.
+icon: Hexagon
+---
+
+An **environment** tells cloud machines how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Edit it in the project's **Environment** tab, or keep it in the repository as `.ton618/setup.json`.
+
+## The Environment tab
+
+<Screenshot src="project-env.webp" alt="A project's Environment tab: machine size, repositories, setup and startup tasks, and commands" />
+
+| Section | What it holds |
+| --- | --- |
+| **Machine** | The size new machines and snapshot builds use (workspace default: Large). Running machines keep theirs. |
+| **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
+| **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
+| **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |
+| **Environment variables** | Non-secret `KEY=value` lines loaded into setup scripts, startup tasks and the agent's shell. `TON618_*` keys are reserved. |
+| **Snapshots** | Prebuild a machine image so new machines boot ready (below). |
+
+Saving creates a new **version** with an optional note.
+
+## setup.json
+
+The repository file covers the scripts, timeouts, startup tasks and commands. Size, repositories, environment variables and snapshot settings stay in the app.
+
+```json title=".ton618/setup.json"
+{
+  "format_version": 1,
+  "scripts": {
+    "initialize": "bun install && cp .env.example .env",
+    "refresh": "bun install"
+  },
+  "timeouts": { "initialize": 900, "refresh": 300 },
+  "startup": [
+    { "name": "postgres", "command": "docker compose up -d postgres", "timeout": 120 },
+    { "name": "web", "command": "bun run dev", "port": 5173 }
+  ],
+  "commands": [
+    { "name": "test", "command": "bun test" },
+    { "name": "typecheck", "command": "bun run typecheck" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format_version` | Required, `1`. |
+| `scripts.initialize` | Bash, run from the repository directory with passwordless sudo, on fresh clones and prebuilds. |
+| `scripts.refresh` | Run on restored checkouts whose `HEAD` moved. |
+| `timeouts.initialize`, `timeouts.refresh` | Seconds, 60–3600. Defaults 900 and 300. |
+| `startup[]` | `name`, `command`, optional `cwd`, `port` and `timeout` (1–3600 s, default 300). Run in order on every boot. |
+| `commands[]` | `name`, `command`, optional `cwd`, `port` and `icon`. Run on demand. |
+
+Unknown fields are rejected, and the file may be at most 256 KB (64 KB per script, 32 startup tasks, 64 commands). Repositories are capped at 20 per environment.
+
+## Versions and sync
+
+```bash
+ton env show                                      # repos, scripts, startup, commands, prebuild state
+ton env export --out .ton618/setup.json           # write the current spec into the repo
+ton env edit --file .ton618/setup.json --note "add redis"   # validate and save a new version
+ton env versions                                  # history (* = current)
+ton env rollback 3                                # make version 3 current again
+ton env sync                                      # re-read setup.json from the default branch
+```
+
+## Snapshots (prebuilds)
+
+With **Snapshot this environment** on, ton618 builds a machine image ahead of time: a temporary build machine clones the repositories, runs `initialize`, is scrubbed of secrets, and is snapshotted. New machines then boot from the snapshot instead of starting cold.
+
+A build is keyed by the base image, repository commits, environment version, disk tier and provider, so identical inputs never rebuild. An hourly check (`TON618_PREBUILD_CHECK_EVERY`) rebuilds when commits, setup or size change; enabling snapshots does not build right away. **Also snapshot smaller machine sizes** builds one image per disk tier. A failed build leaves the previous snapshot serving, and build history keeps each phase's log.
+
+```bash
+ton env prebuild --wait          # build now and wait
+ton env prebuild --test --wait   # a test build that never becomes current
+ton env prebuilds
+ton env prebuild-log <id>
+```
+
+Full reference: [`ton env`](/docs/cli/env).

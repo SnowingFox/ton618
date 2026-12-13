@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { cn } from "cn"
 
@@ -13,12 +14,62 @@ export function Container({
   )
 }
 
-/** Hairline with a short bright tick at the left edge. */
-export function Rule({ className }: { className?: string }) {
+/** A square pixel where a section rule meets the column guide lines. */
+function Pip({ className }: { className?: string }) {
   return (
-    <div aria-hidden className={cn("relative h-px w-full bg-border", className)}>
-      <span className="absolute top-0 left-0 h-px w-2.5 bg-foreground" />
-    </div>
+    <span
+      aria-hidden
+      className={cn(
+        "absolute -top-[4px] hidden size-[7px] border border-border-2 bg-background lg:block",
+        className
+      )}
+    />
+  )
+}
+
+/**
+ * A page section inside the framed column: thin vertical guides on both sides
+ * and a full-width hairline on top with pixel joints, so the page reads as one
+ * continuous ruled sheet.
+ */
+export function Section({
+  id,
+  children,
+  className,
+  innerClassName,
+  ruled = true,
+  "aria-label": ariaLabel,
+}: {
+  id?: string
+  children: React.ReactNode
+  className?: string
+  innerClassName?: string
+  ruled?: boolean
+  "aria-label"?: string
+}) {
+  return (
+    <section
+      id={id}
+      aria-label={ariaLabel}
+      className={cn("relative", ruled && "border-t border-border", className)}
+    >
+      <Container>
+        <div
+          className={cn(
+            "relative border-border py-20 sm:py-28 lg:border-x lg:px-12",
+            innerClassName
+          )}
+        >
+          {ruled ? (
+            <>
+              <Pip className="-left-[4px]" />
+              <Pip className="-right-[4px]" />
+            </>
+          ) : null}
+          {children}
+        </div>
+      </Container>
+    </section>
   )
 }
 
@@ -29,7 +80,7 @@ export function Eyebrow({
   return (
     <p
       className={cn(
-        "text-[13px] font-semibold tracking-[0.08em] text-muted-foreground uppercase",
+        "font-mono text-[12px] font-medium tracking-[0.08em] text-muted-foreground uppercase",
         className
       )}
       {...props}
@@ -46,42 +97,73 @@ export function TextLink({
   children: React.ReactNode
   className?: string
 }) {
-  return (
-    <a
-      href={href}
-      className={cn(
-        "group inline-flex items-center gap-1.5 text-[15px] font-medium text-foreground transition-opacity hover:opacity-80",
-        className
-      )}
-    >
+  const inner = (
+    <>
       {children}
-      <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+      <ArrowRight
+        aria-hidden
+        className="size-4 transition-transform group-hover:translate-x-0.5"
+      />
+    </>
+  )
+  const cls = cn(
+    "group inline-flex items-center gap-1.5 text-[15px] font-medium text-foreground underline-offset-4 hover:underline",
+    className
+  )
+  if (href.startsWith("/")) {
+    return (
+      <Link href={href} className={cls}>
+        {inner}
+      </Link>
+    )
+  }
+  return (
+    <a href={href} className={cls}>
+      {inner}
     </a>
   )
 }
 
+/**
+ * Two-tone section heading: the first line in full ink, the second muted.
+ */
 export function SectionHeader({
   eyebrow,
   title,
+  muted,
   lead,
   link,
+  align = "left",
   className,
 }: {
-  eyebrow: string
+  eyebrow?: string
   title: React.ReactNode
+  muted?: React.ReactNode
   lead?: React.ReactNode
   link?: { href: string; label: string }
+  align?: "left" | "center"
   className?: string
 }) {
   return (
-    <div className={cn("flex flex-col", className)}>
-      <Rule />
-      <Eyebrow className="mt-8">{eyebrow}</Eyebrow>
-      <h2 className="mt-3 max-w-3xl text-[34px] leading-[1.08] font-[520] tracking-[-0.025em] text-balance sm:text-[46px]">
+    <div
+      className={cn(
+        "flex flex-col",
+        align === "center" && "items-center text-center",
+        className
+      )}
+    >
+      {eyebrow ? <Eyebrow className="mb-4">{eyebrow}</Eyebrow> : null}
+      <h2 className="max-w-3xl text-[32px] leading-[1.1] font-[500] tracking-[-0.03em] text-balance sm:text-[42px]">
         {title}
+        {muted ? (
+          <>
+            <br className="hidden sm:block" />{" "}
+            <span className="text-muted-foreground">{muted}</span>
+          </>
+        ) : null}
       </h2>
       {lead ? (
-        <p className="mt-5 max-w-2xl text-[17px] leading-[1.65] text-pretty text-muted-foreground">
+        <p className="mt-5 max-w-2xl text-[16.5px] leading-[1.65] text-pretty text-muted-foreground">
           {lead}
         </p>
       ) : null}
@@ -94,51 +176,7 @@ export function SectionHeader({
   )
 }
 
-/** Large rounded surface used for every feature card on the page. */
-export function Panel({
-  title,
-  tag,
-  description,
-  children,
-  className,
-  dashed = false,
-}: {
-  title: React.ReactNode
-  tag?: string
-  description?: React.ReactNode
-  children?: React.ReactNode
-  className?: string
-  dashed?: boolean
-}) {
-  return (
-    <div
-      className={cn(
-        "relative flex min-w-0 flex-col overflow-hidden rounded-[28px] p-7 sm:p-8",
-        dashed ? "border border-dashed border-border-2" : "bg-card",
-        className
-      )}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <h3 className="text-[26px] leading-tight font-[500] tracking-[-0.02em]">
-          {title}
-        </h3>
-        {tag ? (
-          <span className="mt-2 shrink-0 text-[11.5px] font-semibold tracking-[0.08em] text-faint uppercase">
-            {tag}
-          </span>
-        ) : null}
-      </div>
-      {description ? (
-        <p className="mt-3 max-w-sm text-[15.5px] leading-[1.6] text-pretty text-muted-foreground">
-          {description}
-        </p>
-      ) : null}
-      {children}
-    </div>
-  )
-}
-
-/** A raised inner surface for mock UI inside a panel. */
+/** A raised inner surface for code blocks and small mock UI. */
 export function Inset({
   className,
   ...props
@@ -146,7 +184,7 @@ export function Inset({
   return (
     <div
       className={cn(
-        "rounded-2xl border border-border bg-surface-2/70 shadow-[0_1px_0_0_oklch(1_0_0/0.04)_inset]",
+        "rounded-xl border border-border bg-surface",
         className
       )}
       {...props}

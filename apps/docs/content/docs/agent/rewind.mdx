@@ -1,0 +1,38 @@
+---
+title: Rewind & edit
+description: Rewind a thread to any message, optionally restoring files, or edit a message and run it again.
+icon: History
+---
+
+Every user message in a thread is a checkpoint you can go back to.
+
+## Rewind to a message
+
+Hover a message you sent and choose **Rewind to here** (the history icon). Pick one of:
+
+<Screenshot src="rewind.webp" alt="The Rewind popover on a message: Rewind conversation, or Rewind conversation + restore files" />
+
+| Option | Effect |
+| --- | --- |
+| **Rewind conversation** | That turn and everything after it are removed from the thread and from the agent's session. Files on disk stay as they are. |
+| **Rewind conversation + restore files** | Also restores the files the agent changed in those turns to how they were before. |
+
+The rewound message goes back into the composer, so you can change it and send it again. Rewind needs the thread to be idle (*Stop the agent to rewind*).
+
+## Edit a message
+
+Choose **Edit message** (the pencil) on any message you sent, change it, and **Save & Send**. ton618 cancels a running turn if there is one, removes that turn and everything after it, and runs the edited message as a new turn. Editing an earlier message tells the agent it is an edited version.
+
+## Per harness
+
+| Harness | Conversation rewind | File restore |
+| --- | --- | --- |
+| Claude Code | Resumes the session at that point as a fork | Yes, through Claude Code's SDK file checkpoints |
+| Codex | `thread/revert`, falling back to fork or rollback | No |
+| OpenCode | `session/revert` | No |
+
+On Codex and OpenCode, rewind the conversation and use the [Changes](/docs/agent/threads#branches-and-worktrees) tab or git to undo file edits.
+
+## Machine checkpoints
+
+Rewind works on the thread's conversation. Cloud machines also have **machine checkpoints**: snapshots of the whole workspace (branch, unpushed commits, diffs, sessions) that survive sleep and can be restored onto a fresh machine. See [Machines](/docs/workspace/machines#checkpoints-and-restore).

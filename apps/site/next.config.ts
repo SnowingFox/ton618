@@ -1,9 +1,75 @@
 import type { NextConfig } from "next"
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants"
 
-const nextConfig: NextConfig = {
-  // Brand marks, the dot-grid loader and the quota meter come straight from
-  // the workspace UI package as TypeScript source.
-  transpilePackages: ["@ton618/ui"],
+/**
+ * One domain for the landing pages and the product (ton618.ai-skills.sh):
+ *
+ *   /, /features            landing pages, app/(landing), server-rendered
+ *   /new, /threads/:id, ... the product, app/(app)/[...slug], client-only Ton618WebApp
+ *   /api/*, /ws/*, /gateway ton618-server (tunnel ingress in production; rewrites below in dev)
+ *   /docs, /docs/*          308 to the docs site on its own domain (DOCS_URL)
+ *
+ * Env:
+ *   DOCS_URL           docs origin. Default: http://localhost:5191 in `next dev`,
+ *                      https://docs-ton618.ai-skills.sh otherwise.
+ *   TON618_SERVER_URL  ton618-server origin to proxy /api, /ws and /gateway to. Default
+ *                      http://127.0.0.1:8618 in `next dev`; unset in production, where the
+ *                      tunnel routes those paths to the Go server before they reach Next.
+ */
+export const SERVER_PATHS = ["/api", "/ws", "/gateway"] as const
+
+const trimSlash = (url: string) => url.trim().replace(/\/+$/, "")
+
+export default function config(phase: string): NextConfig {
+  const dev = phase === PHASE_DEVELOPMENT_SERVER
+  const docsUrl = trimSlash(
+    process.env.DOCS_URL ||
+      (dev ? "http://localhost:5191" : "https://docs-ton618.ai-skills.sh")
+  )
+  const serverUrl = trimSlash(
+    process.env.TON618_SERVER_URL || (dev ? "http://127.0.0.1:8618" : "")
+  )
+
+  return {
+    // The brand marks, starfield, and the whole app (core + views) come from the workspace
+    // packages as TypeScript source.
+    transpilePackages: ["@ton618/ui", "@ton618/core", "@ton618/views"],
+    // The dev badge sits bottom-left, on top of the app's account menu.
+    devIndicators: false,
+    // Inlined for client and server code (lib/site.ts reads it).
+    env: { DOCS_URL: docsUrl },
+    experimental: {
+      // Long-running API calls (uploads, turn starts) through the dev proxy.
+      proxyTimeout: 10 * 60 * 1000,
+    },
+    async redirects() {
+      return [
+        { source: "/docs", destination: `${docsUrl}/docs`, permanent: true },
+        {
+          source: "/docs/:path*",
+          destination: `${docsUrl}/docs/:path*`,
+          permanent: true,
+        },
+      ]
+    },
+    async rewrites() {
+      if (!serverUrl) return { beforeFiles: [] }
+      return {
+        // beforeFiles: these must win over the app's catch-all route and the landing page.
+        beforeFiles: [
+          ...SERVER_PATHS.flatMap((p) => [
+            { source: p, destination: `${serverUrl}${p}` },
+            { source: `${p}/:path*`, destination: `${serverUrl}${p}/:path*` },
+          ]),
+          // Local-mode login link printed by ton618-server (`/?ls=<secret>`): the server sets
+          // the ton618_ls cookie on this origin and redirects back to /.
+          {
+            source: "/",
+            has: [{ type: "query", key: "ls" }],
+            destination: `${serverUrl}/`,
+          },
+        ],
+      }
+    },
+  }
 }
-
-export default nextConfig
