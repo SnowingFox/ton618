@@ -30,7 +30,7 @@ ton models --route byok            # only your own keys
 
 The model picker groups models into Favorites, Featured, and one section per route (the Official route splits into one section per maker), with older models collapsed; search across all of them. Star a model in its detail card to pin it to Favorites with its effort and fast setting.
 
-Every model is selectable: the picker never shows connection state. If you send a turn on a model whose route can't run (subscription not connected, Official gateway not set up, missing or rejected API key), the turn fails right away with an error block that says what failed, why, and a button to fix it (**Connect Codex**, **Connect Claude**, **Open Settings > Models**). For a new thread the composer prefers a model that can run, when there is one.
+Every model is selectable: the picker never shows connection state. If you send a turn on a model whose route can't run (subscription not connected, missing or rejected API key), the turn fails right away with an error block that says what failed, why, and a button to fix it (**Connect Codex**, **Connect Claude**, **Open Settings > Models**). When an Official model can't run, the block offers **Pick another model**; out of credits links to **Billing**. For a new thread the composer prefers a model that can run, when there is one.
 
 **Settings → Models & Connections → Add connection** groups the presets the way you are likely to think about them:
 
@@ -103,6 +103,15 @@ Magpie is a local model gateway that pools subscriptions and keys behind one Ope
 ## Official gateway
 
 The **TON 618 Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls are metered per token at the provider's list price, with no markup, and drawn from the plan's included model credits, then from the balance. **BYOK** means you can also run the model on your own key from its maker.
+
+### Official uses only ton618's own supply
+
+Official is ton618's gateway: ton618 owns and maintains the supply and the relay behind it.
+
+- **Never your credentials.** An Official request never uses any user's subscription (web device-code or CLI sign-in) or BYOK key, never falls back to them, and never pools them. Your own subscriptions and keys stay on their own routes (`subscription`, `byok`, `magpie`) and serve only your own turns.
+- **Operator supply only.** The gateway serves Official from accounts and API keys the operator registered on the server (for example an OpenRouter key for DeepSeek, MiniMax and Z.ai). The operator's own subscription accounts serve only the operator (owner-only, the default) or the operator's workspace members (team), per account. Never anyone else.
+- **Billed, never overdrawn.** Each request reserves credits before it runs and settles at list price afterwards. A request that the credits can't cover is refused with **Out of credits**, and a stream stops when the credits run out, so the balance never goes negative. The only Official usage that isn't billed is the operator's own subscription usage, which **Usage & Quotas** shows as *Est. API value*.
+- **Only what has supply.** The catalog lists only the Official models with supply for you. When Official can't serve, the thread says *Official models are temporarily unavailable. Pick another model.*
 
 Prices are USD per 1M tokens. Tiered prices apply above the context size shown in brackets.
 

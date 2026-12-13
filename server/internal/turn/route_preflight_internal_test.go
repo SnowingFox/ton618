@@ -26,11 +26,11 @@ func TestClassifyRouteFailure(t *testing.T) {
 		{"subscription token expired", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
 			"gateway_auth_error", "API Error: 401 OAuth token has expired", ErrorCodeUpstreamAuth, "Reconnect it in Settings > Models"},
 		{"official not configured", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "isn't set up"},
+			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model."},
 		{"official maker missing", protocol.HarnessOpenCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
 			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Pick another model"},
 		{"official unreachable", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "can't reach"},
+			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "Official models are temporarily unavailable. Pick another model."},
 		{"byok key rejected", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter", Provider: "openrouter"},
 			"provider_error", "API Error: 401 invalid x-api-key", ErrorCodeUpstreamAuth, "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 invalid x-api-key"},
 		{"byok key missing", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "DeepSeek"},
@@ -47,6 +47,10 @@ func TestClassifyRouteFailure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := classifyRouteFailure(tc.h, tc.kind, tc.meta, tc.code, tc.msg)
+			if got != nil && got.Code == ErrorCodeOfficialUnavailable &&
+				(strings.Contains(got.Message, "Settings") || strings.Contains(strings.ToLower(got.Message), "your own")) {
+				t.Fatalf("Official copy points at the user's own key or subscription: %q", got.Message)
+			}
 			if tc.wantCode == "" {
 				if got != nil {
 					t.Fatalf("got %+v, want nil", got)
@@ -103,5 +107,21 @@ func TestSubscriptionLabel(t *testing.T) {
 		if got := SubscriptionLabel(tc.h, tc.route); got != tc.want {
 			t.Fatalf("SubscriptionLabel(%s,%q) = %q, want %q", tc.h, tc.route, got, tc.want)
 		}
+	}
+}
+
+// Official is ton618's gateway: when it can't serve, the copy never sends users to connect
+// their own subscription or key.
+func TestOfficialUnavailableCopyNeverPointsAtOwnCredentials(t *testing.T) {
+	for _, reason := range []string{"", "Official gateway not configured", "Official gateway unreachable", "No Official supply for this model"} {
+		e := OfficialUnavailable(reason)
+		if e.Code != ErrorCodeOfficialUnavailable || e.Message != "Official models are temporarily unavailable. Pick another model." {
+			t.Fatalf("OfficialUnavailable(%q) = %+v", reason, e)
+		}
+	}
+	got := classifyRouteFailure(protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
+		"official_unavailable", "The Official gateway isn't set up on this server yet. Pick another model or add your own key in Settings > Models.")
+	if got == nil || strings.Contains(got.Message, "own key") || strings.Contains(got.Message, "Settings") {
+		t.Fatalf("a persisted old message passed through: %+v", got)
 	}
 }

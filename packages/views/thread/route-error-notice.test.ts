@@ -17,10 +17,27 @@ describe("routeErrorCopy", () => {
     expect(claude?.action.href).toBe("/settings/models?connect=claude");
   });
 
-  test("official unavailable and missing key point at Settings > Models", () => {
-    expect(routeErrorCopy("official_unavailable", "Official models are unavailable.")?.action.href).toBe(
-      "/settings/models",
+  test("official unavailable offers another model, never the user's own key or Settings", () => {
+    for (const msg of [
+      "Official models are temporarily unavailable. Pick another model.",
+      // An older persisted turn with the pre-TON-66 copy still renders the new copy.
+      "The Official gateway isn't set up on this server yet. Pick another model or add your own key in Settings > Models.",
+    ]) {
+      const c = routeErrorCopy("official_unavailable", msg);
+      expect(c?.body).toBe("Official models are temporarily unavailable. Pick another model.");
+      expect(c?.action).toEqual({ label: "Pick another model", pickModel: true });
+      expect(c?.action.href).toBeUndefined();
+      expect(c?.body).not.toContain("own key");
+      expect(c?.body).not.toContain("Settings");
+    }
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, { code: "official_unavailable", message: "x" }),
     );
+    expect(html).toContain("Pick another model");
+    expect(html).not.toContain("/settings/models");
+  });
+
+  test("missing key points at Settings > Models", () => {
     expect(routeErrorCopy("missing_api_key", "No API key for DeepSeek.")?.action.label).toBe("Add API key");
   });
 

@@ -102,6 +102,10 @@ type ModelGateway struct {
 
 	routeMu    sync.Mutex
 	routeCache map[string]cachedRoute
+
+	// remote: Official served by ton618-gateway (TON-66); nil keeps the in-process path.
+	remote      *RemoteOfficial
+	remoteState *remoteState
 }
 
 type cachedRoute struct {
@@ -160,6 +164,7 @@ func (g *ModelGateway) Mount(r chi.Router) {
 	r.Handle("/gateway/official/*", http.HandlerFunc(g.ServeOfficial))
 	r.Handle("/gateway/r/{routeId}", http.HandlerFunc(g.ServeRoute))
 	r.Handle("/gateway/r/{routeId}/*", http.HandlerFunc(g.ServeRoute))
+	g.MountInternal(r)
 }
 
 // Warm loads the official price catalog (call once at boot, off the request path).
@@ -180,11 +185,16 @@ const (
 )
 
 // OfficialConfigured reports whether any official upstream is set.
-func (g *ModelGateway) OfficialConfigured() bool { return g.official.Configured() }
+func (g *ModelGateway) OfficialConfigured() bool {
+	return g.remote.Configured() || g.official.Configured()
+}
 
 // OfficialStatus reports whether a maker's catalog models can run on the official gateway
 // ("" = any maker), with the reason when they can't. Never blocks.
 func (g *ModelGateway) OfficialStatus(maker string) (bool, string) {
+	if g.remote.Configured() {
+		return g.remoteOfficialStatus(maker)
+	}
 	if !g.official.Configured() {
 		return false, OfficialReasonNotConfigured
 	}
@@ -279,6 +289,10 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !g.allowRate(w, r, p, reqID, start, "official", endpoint) {
+		return
+	}
+	if g.remote.Configured() {
+		g.serveRemoteOfficial(w, r, p, reqID, start, endpoint)
 		return
 	}
 	if !g.official.Configured() {
