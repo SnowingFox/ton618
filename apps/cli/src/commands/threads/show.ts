@@ -291,7 +291,7 @@ export const runThreadsShowCommand = async (
 
   const client = runtime.createClient(options);
   const threadId = await resolveThreadId(client, rawId, runtime, options);
-  const detail = await client.getThread(threadId);
+  const detail = await client.getThread(threadId, undefined, { includeTasks: true });
 
   if (isJsonMode(options)) {
     writeJson(runtime, detail);

@@ -5,7 +5,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnswerQuestionInput,
   CreateBranchInput,
@@ -36,6 +36,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { useApi, usePlatform } from "../platform/context";
+import { createHoverIntent, type HoverIntent } from "./hover-intent";
 import type { ApprovalDecision } from "../protocol/blocks";
 import type {
   Connector,
@@ -105,11 +106,17 @@ import type {
   WorktreeInfo,
   WorktreeList,
 } from "../protocol/targets";
+import { shouldHydrateFromServer } from "../stores/thread-snapshot";
 import {
   useThreadStreamStore,
   type ThreadStreamState,
 } from "../stores/thread-stream-store";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
+import {
+  discardThreadSnapshot,
+  hydrateThreadFromSnapshot,
+  scheduleThreadSnapshot,
+} from "./thread-snapshots";
 
 export { applyWorkspaceEventToQueryClient, queryKeys };
 export * from "./machines";
@@ -120,6 +127,8 @@ export * from "./issues";
 export * from "./connectors";
 export * from "./dev-auth";
 export * from "./integrations";
+export * from "./hover-intent";
+export * from "./thread-snapshots";
 
 type QueryOptionOverrides<
   TData,
@@ -276,7 +285,11 @@ export function useThreads(
   });
 }
 
-export const DEFAULT_THREAD_WINDOW_TURNS = 12;
+/**
+ * Turns fetched when a thread opens and per "load earlier turns" page. Kept small: one
+ * big turn can carry megabytes of tool output and subagent steps.
+ */
+export const DEFAULT_THREAD_WINDOW_TURNS = 6;
 
 export type UseThreadOptions = QueryOptionOverrides<ThreadDetail, QueryKey> &
   GetThreadOptions;
@@ -335,13 +348,43 @@ export function usePrefetchThread() {
           );
           if (!detail) return;
           const current = useThreadStreamStore.getState().threads[threadId];
-          if (!current || detail.latestSeq > current.lastAppliedSeq) {
+          if (shouldHydrateFromServer(current, detail)) {
             useThreadStreamStore.getState().hydrate(threadId, detail);
+            scheduleThreadSnapshot(threadId);
           }
         })
         .catch(() => {});
     },
     [api, queryClient],
+  );
+}
+
+export interface PrefetchThreadOnHover {
+  /** Pointer entered / focus reached a thread row. */
+  start: (threadId: string) => void;
+  /** Pointer left / focus left the row. */
+  cancel: (threadId?: string) => void;
+}
+
+/**
+ * Hover-intent prefetch: the thread detail is only fetched once the pointer rests on a
+ * row for `PREFETCH_HOVER_INTENT_MS`, so sweeping over the sidebar fetches nothing.
+ */
+export function usePrefetchThreadOnHover(): PrefetchThreadOnHover {
+  const prefetch = usePrefetchThread();
+  const prefetchRef = useRef(prefetch);
+  prefetchRef.current = prefetch;
+  const intentRef = useRef<HoverIntent | null>(null);
+  if (intentRef.current === null) {
+    intentRef.current = createHoverIntent((threadId) => prefetchRef.current(threadId));
+  }
+  useEffect(() => () => intentRef.current?.cancel(), []);
+  return useMemo(
+    () => ({
+      start: (threadId: string) => intentRef.current?.enter(threadId),
+      cancel: (threadId?: string) => intentRef.current?.leave(threadId),
+    }),
+    [],
   );
 }
 
@@ -382,7 +425,8 @@ export function useLoadEarlierTurns(
     if (!threadId) return false;
     if (inFlightIdsRef.current.has(threadId)) return false;
     const stream = useThreadStreamStore.getState().threads[threadId];
-    if (!stream || !stream.hasMoreTurns) return false;
+    // Snapshot state is replaced wholesale by the server detail; page onto that instead.
+    if (!stream || !stream.hasMoreTurns || stream.hydratedFromSnapshot) return false;
     const beforeTurnIndex =
       stream.oldestTurnIndex ??
       stream.turnsById[stream.turnOrder[0] ?? ""]?.turnIndex ??
@@ -789,25 +833,56 @@ export function useThreadStream(
   );
   const clientRef = useRef<ThreadWSClient | null>(null);
 
+  // The thread on screen is never evicted from memory; opening it bumps its recency.
+  useEffect(() => {
+    if (!threadId) return;
+    useThreadStreamStore.getState().setActiveThread(threadId);
+    return () => {
+      if (useThreadStreamStore.getState().activeThreadId === threadId) {
+        useThreadStreamStore.getState().setActiveThread(null);
+      }
+    };
+  }, [threadId]);
+
+  // No in-memory state yet: paint the persisted snapshot while the network loads.
+  // The server detail then replaces it whatever its seq (shouldHydrateFromServer).
+  useEffect(() => {
+    if (!threadId || threadQuery.data) return;
+    if (useThreadStreamStore.getState().threads[threadId]) return;
+    void hydrateThreadFromSnapshot(threadId);
+    // Only on thread switch; a later snapshot read could never win against live data.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+
   useEffect(() => {
     if (!threadId || !threadQuery.data) return;
     const current = useThreadStreamStore.getState().threads[threadId];
-    const liveDiverged =
-      current !== undefined &&
-      threadQuery.data.liveActive !== undefined &&
-      threadQuery.data.liveActive !== Boolean(current.activeTurnId);
     // Avoid rebuilding the entire thread state on equal-seq background refetches;
-    // only re-hydrate on first load, newer seqs, or live-status divergence.
-    if (
-      !current ||
-      threadQuery.data.latestSeq > current.lastAppliedSeq ||
-      liveDiverged
-    ) {
+    // only re-hydrate on first load, newer seqs, live-status divergence, or over a snapshot.
+    if (shouldHydrateFromServer(current, threadQuery.data)) {
       useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
+      scheduleThreadSnapshot(threadId);
     }
   }, [threadId, threadQuery.data]);
 
-  const readyToStream = Boolean(threadId) && !threadQuery.isPending;
+  // The server could not load the thread: never leave disk state standing in for it
+  // (the page shows the error), and forget it for good when the thread is gone.
+  const loadError = threadQuery.error;
+  useEffect(() => {
+    if (!threadId || !loadError) return;
+    const current = useThreadStreamStore.getState().threads[threadId];
+    if (!current?.hydratedFromSnapshot) return;
+    useThreadStreamStore.getState().clearThread(threadId);
+    const status = (loadError as { status?: unknown }).status;
+    if (status === 403 || status === 404) discardThreadSnapshot(threadId);
+  }, [threadId, loadError]);
+
+  // The WS resumes from the stream's seq, so it waits until server state replaced a
+  // snapshot (one effect after the detail lands): never resume from disk state.
+  const snapshotOnly = useThreadStreamStore((state) =>
+    threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
+  );
+  const readyToStream = Boolean(threadId) && !threadQuery.isPending && !snapshotOnly;
 
   useEffect(() => {
     if (!threadId || !readyToStream) return;
@@ -903,10 +978,15 @@ export function useThreadStream(
         void queryClient.invalidateQueries({
           queryKey: queryKeys.threads.context(threadId),
         });
+        // Persist the finished turn (after the batch above lands in the store).
+        scheduleThreadSnapshot(threadId);
       } else if (eventType === "turn_usage") {
         void queryClient.invalidateQueries({
           queryKey: queryKeys.threads.context(threadId),
         });
+      } else if (eventType === "thread_rewound") {
+        // Rewound elsewhere: overwrite the persisted window with the trimmed one.
+        scheduleThreadSnapshot(threadId);
       }
     });
 
@@ -957,6 +1037,7 @@ export function useUpdateThread() {
   return useMutation<Thread, Error, { id: string; patch: UpdateThreadInput }>({
     mutationFn: ({ id, patch }) => api.updateThread(id, patch),
     onSuccess: (updated, vars) => {
+      if (vars.patch.archived) discardThreadSnapshot(updated.id);
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(updated.id),
         (prev) => (prev ? { ...prev, thread: updated } : prev),
@@ -1048,6 +1129,7 @@ export function useDeleteThread() {
   return useMutation<void, Error, string>({
     mutationFn: (id) => api.deleteThread(id),
     onSuccess: (_data, id) => {
+      discardThreadSnapshot(id);
       useThreadStreamStore.getState().clearThread(id);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
@@ -1084,6 +1166,7 @@ export function useEditTurn() {
     mutationFn: ({ threadId, turnId, input }) =>
       api.editTurn(threadId, turnId, input),
     onSuccess: async (_turn, { threadId }) => {
+      discardThreadSnapshot(threadId);
       try {
         const fresh = await api.getThread(threadId, undefined, {
           limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
@@ -1094,6 +1177,7 @@ export function useEditTurn() {
           fresh,
         );
         useThreadStreamStore.getState().hydrate(threadId, fresh);
+        scheduleThreadSnapshot(threadId);
       } catch {
         useThreadStreamStore.getState().clearThread(threadId);
         void queryClient.invalidateQueries({
@@ -1143,6 +1227,7 @@ export function useRewindTurn() {
       api.rewindTurn(threadId, turnId, { restoreFiles }),
     onSuccess: (_data, { threadId }) => {
       // Server truncated turns/blocks; drop the local stream so it rehydrates.
+      discardThreadSnapshot(threadId);
       useThreadStreamStore.getState().clearThread(threadId);
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
@@ -1653,7 +1738,10 @@ export function useUpdateCaptain() {
     { id: string; patch: UpdateCaptainInput }
   >({
     mutationFn: ({ id, patch }) => api.updateCaptain(id, patch),
-    onSuccess: () => invalidateCaptainQueries(queryClient),
+    onSuccess: (_card, { id, patch }) => {
+      if (patch.archived) discardThreadSnapshot(id);
+      invalidateCaptainQueries(queryClient);
+    },
   });
 }
 

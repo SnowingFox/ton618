@@ -119,7 +119,7 @@ func (t *claudeActiveTurn) handleResult(
 	userMsgUUIDs []string,
 	queuedTurnCount int,
 ) {
-	usage := parseClaudeResultUsage(rawModelUsage, rawUsage, totalCostUSD)
+	usage, usageSnap := t.computeResultUsage(rawModelUsage, rawUsage, totalCostUSD)
 
 	type consumedSteer struct {
 		id          string
@@ -234,6 +234,7 @@ func (t *claudeActiveTurn) handleResult(
 			CostUSD:            &usage.CostUSD,
 			ContextUsedPercent: usage.ContextUsedPercent,
 			ContextWindow:      usage.ContextWindow,
+			UsageSnapshot:      usageSnap,
 		})
 	}
 
@@ -411,79 +412,4 @@ func looksLikeClaudeAPIErrorText(text string) bool {
 		isContextLimitText(low) ||
 		strings.Contains(low, "credit balance is too low") ||
 		strings.Contains(low, "exceeded your current quota")
-}
-
-func parseClaudeResultUsage(rawModelUsage, rawUsage json.RawMessage, totalCostUSD *float64) *protocol.TurnUsage {
-	var u protocol.TurnUsage
-	hasAny := false
-
-	if len(rawModelUsage) > 0 {
-		var modelUsage map[string]struct {
-			InputTokens              int64   `json:"inputTokens"`
-			OutputTokens             int64   `json:"outputTokens"`
-			CacheReadInputTokens     int64   `json:"cacheReadInputTokens"`
-			CacheCreationInputTokens int64   `json:"cacheCreationInputTokens"`
-			CostUSD                  float64 `json:"costUSD"`
-			ContextWindow            int     `json:"contextWindow"`
-		}
-		if json.Unmarshal(rawModelUsage, &modelUsage) == nil && len(modelUsage) > 0 {
-			hasAny = true
-			maxCtx := 0
-			for _, mu := range modelUsage {
-				u.InputTokens += mu.InputTokens
-				u.OutputTokens += mu.OutputTokens
-				u.CacheReadTokens += mu.CacheReadInputTokens
-				u.CacheWriteTokens += mu.CacheCreationInputTokens
-				u.CostUSD += mu.CostUSD
-				if mu.ContextWindow > maxCtx {
-					maxCtx = mu.ContextWindow
-				}
-			}
-			if maxCtx > 0 {
-				u.ContextWindow = &maxCtx
-			}
-		}
-	}
-
-	if len(rawUsage) > 0 {
-		var flat struct {
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-			OutputTokensDetails      *struct {
-				ThinkingTokens int64 `json:"thinking_tokens"`
-			} `json:"output_tokens_details"`
-		}
-		if json.Unmarshal(rawUsage, &flat) == nil {
-			if !hasAny {
-				hasAny = true
-				u.InputTokens = flat.InputTokens
-				u.OutputTokens = flat.OutputTokens
-				u.CacheReadTokens = flat.CacheReadInputTokens
-				u.CacheWriteTokens = flat.CacheCreationInputTokens
-			}
-			if flat.OutputTokensDetails != nil && flat.OutputTokensDetails.ThinkingTokens > 0 {
-				hasAny = true
-				u.ReasoningTokens = flat.OutputTokensDetails.ThinkingTokens
-			}
-		}
-	}
-
-	if totalCostUSD != nil && *totalCostUSD > 0 {
-		hasAny = true
-		u.CostUSD = *totalCostUSD
-	}
-
-	if !hasAny {
-		return nil
-	}
-
-	u.TotalTokens = u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens
-	if u.ContextWindow != nil && *u.ContextWindow > 0 {
-		ctxTokens := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
-		pct := clampPercent(float64(ctxTokens) / float64(*u.ContextWindow) * 100.0)
-		u.ContextUsedPercent = &pct
-	}
-	return &u
 }

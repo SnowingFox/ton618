@@ -1492,6 +1492,9 @@ func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex
 type ThreadDetailOptions struct {
 	LimitTurns         int
 	CompactAttachments bool
+	// IncludeTasks fills the top-level Tasks list. It repeats the task carried by every
+	// task block (often the bulk of a large window), so callers that read blocks skip it.
+	IncludeTasks bool
 }
 
 const (
@@ -1502,7 +1505,7 @@ const (
 
 // GetThreadDetail hydrates a thread alongside all its turns (with attached usage & steers) and blocks.
 func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.ThreadDetail, error) {
-	return d.GetThreadDetailWindow(ctx, threadID, ThreadDetailOptions{})
+	return d.GetThreadDetailWindow(ctx, threadID, ThreadDetailOptions{IncludeTasks: true})
 }
 
 // GetThreadDetailWindow hydrates a thread with optional tail-window turn paging and
@@ -1582,9 +1585,11 @@ func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts Th
 	}
 
 	var tasks []protocol.BackgroundTask
-	for _, b := range blocks {
-		if b.Kind == protocol.BlockKindTask && b.Task != nil {
-			tasks = append(tasks, *b.Task)
+	if opts.IncludeTasks {
+		for _, b := range blocks {
+			if b.Kind == protocol.BlockKindTask && b.Task != nil {
+				tasks = append(tasks, *b.Task)
+			}
 		}
 	}
 	btwEntries, _ := d.ListBtwEntries(ctx, threadID)

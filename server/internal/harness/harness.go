@@ -46,6 +46,9 @@ type RouteMeta struct {
 	ContextWindow   int               `json:"contextWindow,omitempty"`
 	WireAPI         string            `json:"wireApi,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
+	// Pricing is the catalog list price of the routed model (USD per 1M tokens), used to
+	// price per-turn usage instead of the harness's own estimate. Nil when unknown.
+	Pricing *protocol.ModelPricing `json:"pricing,omitempty"`
 }
 
 // TurnRequest defines all parameters needed to start a single turn on a coding harness.
@@ -69,6 +72,10 @@ type TurnRequest struct {
 	MCPServers         []protocol.MCPServer
 	PermissionMode     string
 	ExtraEnv           map[string]string
+	// UsageBaseline is the harness session's cumulative usage after the thread's previous
+	// turn (nil when unknown). Harnesses whose usage counters are running session totals
+	// subtract it to report this turn's own usage.
+	UsageBaseline *protocol.UsageSnapshot
 }
 
 // SteerInput carries a mid-turn steering message with optional attachments and a client-visible steer ID.

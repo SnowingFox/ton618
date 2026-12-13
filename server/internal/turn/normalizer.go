@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ type Normalizer struct {
 	workspaceID string
 	modelKey    string
 	provider    string
+	harness     string
 
 	mu                    sync.Mutex
 	blocks                map[string]*protocol.ChatBlock
@@ -62,6 +64,7 @@ func NewNormalizer(
 		workspaceID:       thread.WorkspaceID,
 		modelKey:          thread.ModelKey,
 		provider:          providerName,
+		harness:           string(thread.Harness),
 		blocks:            make(map[string]*protocol.ChatBlock),
 		dirty:             make(map[string]bool),
 		toolBlockByCallID: make(map[string]string),
@@ -120,10 +123,13 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 		updatedQuota = n.persistLiveQuota(ctx, &ev)
 	}
 
-	// Persist TurnUsage when a turn_usage event arrives.
+	// Persist TurnUsage when a turn_usage event arrives. The cumulative session snapshot is
+	// server-internal: store it as the next turn's baseline and drop it from the event.
 	if ev.Type == "turn_usage" {
 		n.persistUsage(ctx, ev)
+		n.persistUsageBaseline(ctx, ev.UsageSnapshot)
 	}
+	ev.UsageSnapshot = nil
 
 	// Ensure plan_proposed always carries a normalized Overview for floating plan trays.
 	if ev.Type == "plan_proposed" && ev.Overview == "" && ev.Markdown != "" {
@@ -1190,6 +1196,25 @@ func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) 
 	n.mu.Unlock()
 
 	_, _ = n.store.InsertTurnUsage(ctx, u)
+}
+
+func (n *Normalizer) persistUsageBaseline(ctx context.Context, snap *protocol.UsageSnapshot) {
+	if snap == nil || strings.TrimSpace(snap.SessionID) == "" {
+		return
+	}
+	bs, ok := n.store.(UsageBaselineStore)
+	if !ok {
+		return
+	}
+	n.mu.Lock()
+	harnessID := n.harness
+	n.mu.Unlock()
+	if harnessID == "" {
+		return
+	}
+	if err := bs.PutUsageBaseline(ctx, n.threadID, harnessID, snap.SessionID, *snap); err != nil {
+		log.Printf("thread %s: persist usage baseline: %v", n.threadID, err)
+	}
 }
 
 func (n *Normalizer) persistLiveQuota(ctx context.Context, ev *protocol.StreamEvent) *protocol.QuotaStatus {

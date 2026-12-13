@@ -76,7 +76,7 @@ export const runTasksCommand = async (
           runtime,
           options
         );
-        const detail = await client.getThread(threadId);
+        const detail = await client.getThread(threadId, undefined, { includeTasks: true });
         const allTasks: FleetBackgroundTask[] = (
           detail.tasks && detail.tasks.length > 0
             ? detail.tasks

@@ -69,11 +69,27 @@ export interface ThreadStreamState {
   hasMoreTurns: boolean;
   oldestTurnIndex: number | null;
   totalTurns: number;
+  /**
+   * Painted from a persisted snapshot and not yet confirmed by the server. The next
+   * server detail replaces it whatever its seq (see `shouldHydrateFromServer`).
+   */
+  hydratedFromSnapshot?: boolean;
+}
+
+export interface HydrateOptions {
+  /** The detail is a persisted snapshot, not a server response. */
+  fromSnapshot?: boolean;
 }
 
 export interface ThreadStreamStore {
   threads: Record<string, ThreadStreamState>;
-  hydrate: (threadId: string, detail: ThreadDetail) => void;
+  /** Thread ids, least recently opened first (drives in-memory eviction). */
+  recentThreadIds: string[];
+  /** The thread on screen; never evicted. */
+  activeThreadId: string | null;
+  /** Mark a thread as on screen (or none) and evict beyond `MAX_RETAINED_THREADS`. */
+  setActiveThread: (threadId: string | null) => void;
+  hydrate: (threadId: string, detail: ThreadDetail, options?: HydrateOptions) => void;
   prependHistory: (threadId: string, page: ThreadHistoryPage) => void;
   applyEvent: (
     threadId: string,
@@ -750,6 +766,22 @@ function hydrateThreadState(
   return next;
 }
 
+/**
+ * What survives when server data replaces snapshot state: only local-only work
+ * (optimistic turns, cached steer attachments). Snapshot turns and blocks are not
+ * carried over as "older history" (they may have been rewound away); their objects
+ * are still offered for identity reuse when the server sends identical ones.
+ */
+function snapshotCarryOver(existing: ThreadStreamState): ThreadStreamState {
+  return {
+    ...existing,
+    turnOrder: existing.turnOrder.filter((id) => id.startsWith("optimistic-")),
+    blockOrder: [],
+    hasMoreTurns: false,
+    oldestTurnIndex: null,
+  };
+}
+
 function prependHistoryToState(
   prev: ThreadStreamState,
   page: ThreadHistoryPage,
@@ -948,15 +980,20 @@ export function reduceThreadEvent(
     return prev;
   }
   const next = reduceThreadEventInner(prev, seq, ts, event);
+  // Any main-agent output (or the end of the turn) also ends a retry back-off.
   if (!CLEARS_TURN_WAITING.has(event.type) || !("turnId" in event)) {
     return next;
   }
   const turnId = event.turnId;
   const turn = turnId ? next.turnsById[turnId] : undefined;
-  if (!turnId || !turn || turn.waitingOnTasks === undefined) {
+  if (
+    !turnId ||
+    !turn ||
+    (turn.waitingOnTasks === undefined && turn.retrying === undefined)
+  ) {
     return next;
   }
-  const { waitingOnTasks: _cleared, ...rest } = turn;
+  const { waitingOnTasks: _cleared, retrying: _retrying, ...rest } = turn;
   return { ...next, turnsById: { ...next.turnsById, [turnId]: rest } };
 }
 
@@ -985,6 +1022,33 @@ function reduceThreadEventInner(
                 ...rest,
                 machineStatus: { stage: event.status, message: event.message },
               },
+        },
+      };
+    }
+    case "turn_retrying": {
+      const existingTurn = prev.turnsById[event.turnId];
+      if (!existingTurn) {
+        return { ...prev, lastAppliedSeq: seq };
+      }
+      return {
+        ...prev,
+        lastAppliedSeq: seq,
+        turnsById: {
+          ...prev.turnsById,
+          [event.turnId]: {
+            ...existingTurn,
+            retrying: {
+              attempt: event.attempt,
+              maxRetries: event.maxRetries,
+              errorStatus: event.errorStatus,
+              retryAt:
+                event.retryAt ??
+                (event.retryAfterMs !== undefined
+                  ? new Date(Date.parse(ts) + event.retryAfterMs).toISOString()
+                  : undefined),
+              message: event.message,
+            },
+          },
         },
       };
     }
@@ -2435,24 +2499,96 @@ function reduceThreadEventInner(
   }
 }
 
+/** Threads kept in memory; older ones are rebuilt from a snapshot or the network. */
+export const MAX_RETAINED_THREADS = 20;
+
+/** A live or streaming turn: its state can't be rebuilt from a snapshot. */
+function isThreadBusy(state: ThreadStreamState): boolean {
+  if (state.activeTurnId) return true;
+  if (state.status === "running") return true;
+  return (
+    Object.keys(state.activeTextBlockIdByTurn).length > 0 ||
+    Object.keys(state.activeThinkingBlockIdByTurn).length > 0
+  );
+}
+
+/** Move `threadId` to the most-recent end. */
+function touchRecent(recent: readonly string[], threadId: string): string[] {
+  const next = recent.filter((id) => id !== threadId);
+  next.push(threadId);
+  return next;
+}
+
+/**
+ * Drop the least recently opened threads beyond `max`, never the active thread, the
+ * most recently touched one, nor one with a live or streaming turn. Pure.
+ */
+export function evictRetainedThreads(
+  threads: Record<string, ThreadStreamState>,
+  recent: readonly string[],
+  activeThreadId: string | null,
+  max: number = MAX_RETAINED_THREADS,
+): { threads: Record<string, ThreadStreamState>; recentThreadIds: string[] } {
+  const ordered = recent.filter((id) => id in threads);
+  for (const id of Object.keys(threads)) {
+    if (!ordered.includes(id)) ordered.unshift(id);
+  }
+  let excess = ordered.length - max;
+  if (excess <= 0) {
+    return { threads, recentThreadIds: ordered.length === recent.length ? [...recent] : ordered };
+  }
+  const evicted = new Set<string>();
+  const newest = ordered[ordered.length - 1];
+  for (const id of ordered) {
+    if (excess <= 0) break;
+    const state = threads[id];
+    if (!state || id === activeThreadId || id === newest || isThreadBusy(state)) continue;
+    evicted.add(id);
+    excess -= 1;
+  }
+  if (evicted.size === 0) return { threads, recentThreadIds: ordered };
+  const nextThreads: Record<string, ThreadStreamState> = {};
+  for (const [id, state] of Object.entries(threads)) {
+    if (!evicted.has(id)) nextThreads[id] = state;
+  }
+  return { threads: nextThreads, recentThreadIds: ordered.filter((id) => !evicted.has(id)) };
+}
+
 export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   threads: {},
+  recentThreadIds: [],
+  activeThreadId: null,
 
-  hydrate: (threadId, detail) =>
+  setActiveThread: (threadId) =>
+    set((store) => {
+      if (!threadId) {
+        return store.activeThreadId === null ? store : { activeThreadId: null };
+      }
+      const recent = touchRecent(store.recentThreadIds, threadId);
+      const evicted = evictRetainedThreads(store.threads, recent, threadId);
+      return { activeThreadId: threadId, ...evicted };
+    }),
+
+  hydrate: (threadId, detail, options) =>
     set((store) => {
       const existing = store.threads[threadId];
       const existingWsStatus = existing?.wsStatus ?? "idle";
-      return {
-        threads: {
-          ...store.threads,
-          [threadId]: hydrateThreadState(
-            threadId,
-            detail,
-            existingWsStatus,
-            existing,
-          ),
-        },
-      };
+      const fromSnapshot = Boolean(options?.fromSnapshot);
+      const next = hydrateThreadState(
+        threadId,
+        detail,
+        existingWsStatus,
+        existing?.hydratedFromSnapshot ? snapshotCarryOver(existing) : existing,
+      );
+      if (fromSnapshot) next.hydratedFromSnapshot = true;
+      const threads = { ...store.threads, [threadId]: next };
+      if (existing) return { threads };
+      // A thread new to memory (opened, prefetched): keep the retained set bounded.
+      return evictRetainedThreads(
+        threads,
+        touchRecent(store.recentThreadIds, threadId),
+        store.activeThreadId,
+      );
     }),
 
   prependHistory: (threadId, page) =>
@@ -2662,10 +2798,13 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       if (!(threadId in store.threads)) return store;
       const nextThreads = { ...store.threads };
       delete nextThreads[threadId];
-      return { threads: nextThreads };
+      return {
+        threads: nextThreads,
+        recentThreadIds: store.recentThreadIds.filter((id) => id !== threadId),
+      };
     }),
 
-  reset: () => set({ threads: {} }),
+  reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null }),
 }));
 
 export function getOrderedBlocks(

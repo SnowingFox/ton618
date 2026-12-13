@@ -75,6 +75,27 @@ func TestThreadPagingAndAttachmentEndpoints(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("UpsertBlock %d: %v", i, err)
 		}
+		if i == 5 {
+			seq++
+			if _, err := store.UpsertBlock(ctx, protocol.ChatBlock{
+				ID:       fmt.Sprintf("api-task-%s", turnRec.ID),
+				ThreadID: thr.ID,
+				TurnID:   turnRec.ID,
+				Kind:     protocol.BlockKindTask,
+				Seq:      seq,
+				Task: &protocol.BackgroundTask{
+					ID:       "api-task-1",
+					TaskID:   "api-task-1",
+					ThreadID: thr.ID,
+					TurnID:   turnRec.ID,
+					Kind:     protocol.BackgroundTaskShell,
+					Title:    "build",
+					Status:   protocol.BackgroundTaskCompleted,
+				},
+			}); err != nil {
+				t.Fatalf("UpsertBlock task: %v", err)
+			}
+		}
 		if _, err := store.InsertTurnUsage(ctx, protocol.TurnUsage{
 			TurnID:       turnRec.ID,
 			ThreadID:     thr.ID,
@@ -105,6 +126,29 @@ func TestThreadPagingAndAttachmentEndpoints(t *testing.T) {
 	if detail.UsageTotals == nil || detail.UsageTotals.TotalTokens != 7500 || detail.UsageTotals.TurnCount != 5 {
 		t.Fatalf("expected full 5-turn usage totals (7500 tokens), got %+v", detail.UsageTotals)
 	}
+	// The top-level tasks list repeats the task blocks; it is opt-in.
+	if len(detail.Tasks) != 0 {
+		t.Fatalf("expected no top-level tasks without includeTasks, got %d", len(detail.Tasks))
+	}
+	sawTaskBlock := false
+	for _, b := range detail.Blocks {
+		if b.Kind == protocol.BlockKindTask && b.Task != nil && b.Task.TaskID == "api-task-1" {
+			sawTaskBlock = true
+		}
+	}
+	if !sawTaskBlock {
+		t.Fatalf("expected the task block in the window")
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/threads/%s?limitTurns=2&includeTasks=1", thr.ID), nil))
+	var withTasks protocol.ThreadDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &withTasks); err != nil {
+		t.Fatalf("decode thread detail with tasks: %v", err)
+	}
+	if len(withTasks.Tasks) != 1 || withTasks.Tasks[0].TaskID != "api-task-1" {
+		t.Fatalf("expected one top-level task with includeTasks=1, got %+v", withTasks.Tasks)
+	}
+
 	wantAttURL := fmt.Sprintf("/api/threads/%s/attachments/att-png", thr.ID)
 	if len(detail.Turns[1].Attachments) < 1 || detail.Turns[1].Attachments[0].DataURL != wantAttURL {
 		t.Fatalf("expected compacted attachment URL %q, got %+v", wantAttURL, detail.Turns[1].Attachments)

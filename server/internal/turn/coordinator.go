@@ -65,6 +65,14 @@ type BtwStore interface {
 	CreateBtwEntry(ctx context.Context, entry protocol.BtwAnswer) (protocol.BtwAnswer, error)
 }
 
+// UsageBaselineStore is an optional Store extension (implemented by *db.DB) that keeps the
+// harness session's cumulative usage after each turn, so the next turn records only its own
+// usage when the harness reports running session totals.
+type UsageBaselineStore interface {
+	GetUsageBaseline(ctx context.Context, threadID string) (harness string, snapshot *protocol.UsageSnapshot, err error)
+	PutUsageBaseline(ctx context.Context, threadID, harness, sessionID string, snapshot protocol.UsageSnapshot) error
+}
+
 // IssueStore is an optional Store extension (implemented by *db.DB) for loading issues linked to a thread.
 type IssueStore interface {
 	ListIssuesForThread(ctx context.Context, workspaceID, threadID string) ([]protocol.Issue, error)
@@ -1308,6 +1316,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		MCPServers:         mcpServers,
 		PermissionMode:     thread.PermissionMode,
 		ExtraEnv:           extraEnv,
+		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 
 	if ctx.Err() != nil {
@@ -2899,6 +2908,20 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 			ProviderModelID: modelKey,
 		},
 	}
+}
+
+// loadUsageBaseline returns the thread's stored cumulative usage snapshot when it was recorded
+// by the same harness (nil otherwise, or when the store does not keep baselines).
+func (c *Coordinator) loadUsageBaseline(ctx context.Context, thread protocol.Thread) *protocol.UsageSnapshot {
+	bs, ok := c.store.(UsageBaselineStore)
+	if !ok {
+		return nil
+	}
+	h, snap, err := bs.GetUsageBaseline(ctx, thread.ID)
+	if err != nil || snap == nil || h != string(thread.Harness) {
+		return nil
+	}
+	return snap
 }
 
 func deriveThreadTitle(msg string) string {

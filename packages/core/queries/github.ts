@@ -16,8 +16,10 @@ import type {
   GitHubInstallation,
   WorkspaceUser,
 } from "../protocol/auth";
+import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
+import { clearThreadSnapshots } from "./thread-snapshots";
 
 type Overrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -91,6 +93,8 @@ export function useLogout() {
   return useMutation<{ ok: boolean }, Error, void>({
     mutationFn: () => api.logout(),
     onSuccess: () => {
+      clearThreadSnapshots();
+      useThreadStreamStore.getState().reset();
       useWorkspaceStore.getState().clear();
       void queryClient.invalidateQueries({ queryKey: ["auth"] });
     },
