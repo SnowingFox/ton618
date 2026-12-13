@@ -1,4 +1,5 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared"
+import { ArrowUpRight } from "lucide-react"
 import { Ton618Mark } from "@ton618/ui/icons/ton618-mark"
 
 import { APP_URL, GITHUB_URL } from "./shared"
@@ -15,6 +16,14 @@ export function baseOptions(): BaseLayoutProps {
       url: "/docs",
     },
     githubUrl: GITHUB_URL,
-    links: [{ text: "Open ton618", url: APP_URL, external: true }],
+    links: [
+      {
+        type: "main",
+        text: "Open ton618",
+        icon: <ArrowUpRight />,
+        url: APP_URL,
+        external: true,
+      },
+    ],
   }
 }

@@ -6,7 +6,7 @@ icon: GitPullRequest
 
 Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, groups dependent PRs into **stacks**, and rebases whole stacks when the bottom moves.
 
-## Opening a PR
+## Open a pull request
 
 From inside a thread:
 
@@ -19,7 +19,7 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/agent/bots#bot-settings)).
 
-## Stacks
+## Stack pull requests
 
 A PR whose base branch is another PR's head branch is stacked on it. ton618 groups connected PRs into chains and numbers them bottom-up (`1/3`, `2/3`, `3/3`), so a large change can be reviewed in small layers.
 
@@ -33,7 +33,7 @@ ton prs stack --project my-app  # chains printed bottom-up with checks and URLs
 
 PR data comes from `gh pr list` on the project's target and is cached for a minute; `--refresh` bypasses the cache.
 
-## Restacking
+## Restack after a merge
 
 When a lower PR changes or merges, the PRs above it need rebasing. `ton prs restack` does it bottom-up:
 
@@ -48,12 +48,20 @@ Each branch is rebased onto its parent. When a parent PR has already merged, its
 
 Pushing uses the [credential broker](/docs/account/security#credential-broker-and-grants) on cloud machines, so no GitHub token lives on the machine.
 
-## Stacking crew work
+## Stack crew work
 
 A bot can split a feature into a stack by basing each crew thread on the branch below it:
 
 ```bash
 ton threads create --crew --issue TON-13 --worktree --base ton618/ton-12-auth --message "…"
 ```
+
+## Good to know
+
+- `ton prs create` links the PR to the thread's issue automatically when `$TON618_ISSUE_CODE` is set, so crew threads never need `--issue`.
+- PR lists are cached for a minute; pass `--refresh` after pushing.
+- Restack never changes base branches on GitHub.
+- `ton prs restack --dry-run` is safe to run any time: it only prints the plan.
+
 
 Full reference: [`ton prs`](/docs/cli/prs).

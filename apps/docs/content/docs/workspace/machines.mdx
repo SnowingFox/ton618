@@ -20,7 +20,7 @@ Pick a default target in **Settings → Machines**, or per project and per threa
 
 A cloud machine is a container built from the ton618 machine image (`ton618/machine:latest`, built with `make machine-image`): the edge daemon, the `ton` CLI and Claude Code on Linux, with your project's repositories cloned under `/workspace`. It connects back to the server on its own, so it needs no inbound access.
 
-### Creating one
+### Create a machine
 
 **Machines → New machine**, or:
 
@@ -40,7 +40,7 @@ New machines use the project's [environment](/docs/workspace/environments): its 
 
 `ton machines config` shows the configured providers and lifecycle policy.
 
-### Sizes
+### Choose a size
 
 | Size | vCPU | Memory | Disk | Machine-min / min | Smallest plan |
 | --- | --- | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ New machines use the project's [environment](/docs/workspace/environments): its 
 
 A machine uses machine-minutes at its size's rate while it is awake; asleep costs nothing. See [Billing](/docs/account/billing). `ton machines sizes` prints the table with prices and plan locks. On a local Docker host you can cap real resources with `TON618_MACHINE_MAX_CPU` and `TON618_MACHINE_MAX_MEMORY_MB`.
 
-### Sleep and wake
+### Sleep, wake and keep awake
 
 Machines manage themselves:
 
@@ -88,7 +88,7 @@ ton machines events api                # lifecycle and telemetry events
 
 The machine card counts down to sleep, and the detail sheet has **Sleep now**, **Keep awake 4h**, **Checkpoint now** and **Delete machine**.
 
-### Checkpoints
+### Checkpoints and restore
 
 A **checkpoint** is a portable snapshot of a machine's work: the branch, unpushed commits (as a git bundle), staged and unstaged diffs, untracked files, the agent's session history, and other workspace files outside the repositories. One is taken before every sleep; take one any time with **Checkpoint now** or `ton machines checkpoint <id>`.
 
@@ -100,7 +100,7 @@ Limits: 2 MB per untracked file, 64 MB of session history, 512 MB per checkpoint
 
 Cloud machines never hold provider keys or GitHub tokens. Model calls go through the [gateway](/docs/get-started/models#the-gateway) with a turn token, and `git` / `gh` ask the server for short-lived, repository-scoped credentials through the [credential broker](/docs/account/security#credential-broker-and-grants).
 
-## SSH devboxes
+## Add an SSH devbox
 
 Any host in `~/.ssh/config` can be a target. **Machines → SSH devboxes → Add** lists the hosts it finds (rescan any time), or enter host, user, port, name, identity file and a default folder by hand.
 
@@ -113,7 +113,7 @@ ton618 uses your system OpenSSH, resolving each alias with `ssh -G`, and shares 
 
 The agent CLIs must be installed on the devbox; **Settings → Harnesses** can install them.
 
-## Docker container targets
+## Use a Docker container
 
 An existing container can also be a target (by container id or name, with optional image, user, workdir, compose file and service). Commands run inside it with `docker exec`.
 
@@ -122,8 +122,17 @@ ton targets discover docker
 ton targets docker my-container restart
 ```
 
-## Your devices
+## Add your own devices
 
 The computer running the server is always available as the **embedded local node**. Other computers join by pairing; see [Devices & pairing](/docs/workspace/devices).
+
+## Good to know
+
+- You rarely need to wake a machine by hand: sending its thread a message wakes it, and the turn starts once it is ready.
+- Asleep costs nothing. A machine sleeps 2 minutes after its last run, keeping its disk.
+- Keep-awake holds a machine for 1 to 4 hours, for example while you test a preview.
+- `machine_asleep` (HTTP 409) means wake it first; `out_of_credits` (HTTP 402) means check `ton billing`.
+- Cloud machines never hold provider keys or GitHub tokens.
+
 
 Full references: [`ton machines`](/docs/cli/machines), [`ton targets`](/docs/cli/targets).
