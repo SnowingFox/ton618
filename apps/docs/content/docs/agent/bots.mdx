@@ -36,7 +36,7 @@ Opening a bot switches the workspace panel to bot mode:
 
 | Tab | What it holds |
 | --- | --- |
-| **Overview** | The crew with status, branch and last activity, and what needs you |
+| **Overview** | The crew with status, branch and last activity, what needs you, its pull requests, and a **Stack** tree when crew branches are stacked (parent, ahead, needs restack) |
 | **Issues** | The bot's issues and sub-issues |
 | **Files** | The bot's home folder, editable in place |
 | **Setup** | Runtime and crew settings, and *Demote to thread* |
@@ -100,6 +100,7 @@ ton bots update <id> --archive
 
 - Use one bot per area or feature. A bot with a clear soul and crew rules needs far fewer questions answered.
 - A bot runs at most **Max concurrent crew** crew at once; past that, it waits for one to finish before starting another.
+- A bot can run dependent pieces in parallel as [stacked layers](/docs/agent/pull-requests#stacked-diffs), shipped as separate stacked PRs or landed into one batch PR. It decides when stacking is worth it.
 - Bots don't merge pull requests unless you tell them to.
 - Approvals, plans and questions on crew threads always come to you; a bot cannot decide them.
 - To get fewer interruptions, say so: "Decide small choices yourself and tell me what you picked." The bot keeps it in memory.

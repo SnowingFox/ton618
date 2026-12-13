@@ -311,6 +311,18 @@ function viaLabel(via: string | undefined): string {
   return via || "Connector";
 }
 
+/** Parent-moved signal of a crew update item: which stacked layers fell behind. */
+export function crewStackNote(item: MessageSourceItem): string {
+  const parts: string[] = [];
+  if (item.stackParent && (item.stackBehind ?? 0) > 0) {
+    parts.push(`${item.stackBehind} behind ${item.stackParent}`);
+  }
+  if (item.restackChildren && item.restackChildren.length > 0) {
+    parts.push(`behind it: ${item.restackChildren.join(", ")}`);
+  }
+  return parts.length > 0 ? `Restack: ${parts.join("; ")}` : "";
+}
+
 /** One-line plain text of an inbound message, for the 2-line bubble. */
 export function inboundPreviewText(message: InboundMessage): string {
   if (message.kind === "crew_update") {
@@ -320,7 +332,9 @@ export function inboundPreviewText(message: InboundMessage): string {
         const head = [it.title || it.threadCode, it.status && `(${statusLabel(it.status)})`]
           .filter(Boolean)
           .join(" ");
-        return summary ? `${head}: ${summary}` : head;
+        const line = summary ? `${head}: ${summary}` : head;
+        const stack = crewStackNote(it);
+        return stack ? `${line} (${stack})` : line;
       })
       .join(" · ");
   }

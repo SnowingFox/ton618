@@ -235,9 +235,39 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
+		if base := strings.TrimSpace(in.Base); base != "" {
+			recordStackParent(r.Context(), gt, wt.Path, strings.TrimSpace(in.Branch), base)
+		}
 		s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
 	}
 	writeJSON(w, status, wt)
+}
+
+// recordStackParent records base as the stacked-diff parent of branch (git config
+// branch.<branch>.ton-parent) when base names a local or origin branch. Errors are ignored:
+// the worktree is usable without the metadata.
+func recordStackParent(ctx context.Context, gt target.GitTarget, cwd, branch, base string) {
+	sg, ok := gt.(interface {
+		BranchExists(ctx context.Context, cwd, name string) (bool, error)
+		SetBranchParent(ctx context.Context, cwd, branch, parent string) error
+		RemoteBranchExists(ctx context.Context, cwd, name string) (bool, error)
+	})
+	if !ok {
+		return
+	}
+	parent := target.NormalizeParentBranch(base)
+	if parent == "" || parent == branch {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	local, _ := sg.BranchExists(ctx, cwd, parent)
+	if !local {
+		if remote, _ := sg.RemoteBranchExists(ctx, cwd, parent); !remote {
+			return
+		}
+	}
+	_ = sg.SetBranchParent(ctx, cwd, branch, parent)
 }
 
 func (s *Server) handleRemoveTargetWorktree(w http.ResponseWriter, r *http.Request) {
@@ -526,6 +556,9 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		result.Worktree, result.Created = wt, created
+		if created && strings.TrimSpace(in.Base) != "" {
+			recordStackParent(ctx, gt, wt.Path, branch, strings.TrimSpace(in.Base))
+		}
 		thread = repointThread(thread, head.RepoRoot, wt.Path, branch, wt.IsMain)
 
 	case "checkout":
@@ -561,6 +594,9 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			result.Created = create
+			if create && strings.TrimSpace(in.Base) != "" {
+				recordStackParent(ctx, gt, head.WorktreeRoot, branch, strings.TrimSpace(in.Base))
+			}
 			thread.Branch = branch
 		}
 	}

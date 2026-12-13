@@ -1,10 +1,10 @@
 ---
 title: Pull requests & stacked diffs
-description: Open PRs from a thread, see them as stacks, and restack a chain of branches bottom-up.
+description: Open PRs from a thread, stack dependent work as layers (separate PRs or one batch PR), restack when a parent moves, and land finished layers.
 icon: GitPullRequest
 ---
 
-Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, groups dependent PRs into **stacks**, and rebases whole stacks when the bottom moves.
+Crew threads ship their work as GitHub pull requests. ton618 opens them, links them to issues, and lets a bot run dependent work as **stacked layers**: branches built on other crew branches, restacked when a parent moves, shipped as separate stacked PRs or landed into one batch PR.
 
 ## Open a pull request
 
@@ -19,51 +19,109 @@ ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 
 Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/agent/bots#bot-settings)).
 
-## Stack pull requests
+## Stacked diffs
 
-A PR whose base branch is another PR's head branch is stacked on it. ton618 groups connected PRs into chains and numbers them bottom-up (`1/3`, `2/3`, `3/3`), so a large change can be reviewed in small layers.
+A stacked layer is a branch built on another branch instead of on trunk. Stacking is a capability, not a rule: the bot decides when it helps. Typical reasons:
 
-<Screenshot src="prs.webp" alt="A bot's Pull requests panel: a stack of three PRs with checks, and a merged PR" />
+- **Dependent work in parallel.** The child starts before the parent is finished, instead of waiting for it to merge.
+- **The same files.** Pieces that touch the same code are applied in order, so each conflict is resolved once, in one place.
+- **An interface first.** The parent crew commits and pushes its types, stubs and file names early; children build against that, and a restack brings in the parent's later commits.
 
-The **Pull requests** tab of the workspace panel shows stacked and standalone PRs with their state, checks, branches and diff size. From the CLI:
+Layers are plain git metadata shared by every worktree of the repository (`branch.<name>.ton-parent`, plus the fork point and a landed marker), so they work with or without pull requests.
 
-```bash
-ton prs list                    # for the active bot, thread or project
-ton prs list --bot me           # inside a bot: your crew's PRs
-ton prs stack --project my-app  # chains printed bottom-up with checks and URLs
-```
-
-PR data comes from `gh pr list` on the project's target and is cached for a minute; `--refresh` bypasses the cache.
-
-## Restack after a merge
-
-When a lower PR changes or merges, the PRs above it need rebasing. `ton prs restack` does it bottom-up:
-
-```bash
-ton prs restack --dry-run          # print the plan, touch nothing
-ton prs restack                    # rebase the current branch's stack
-ton prs restack --push             # and force-push with --force-with-lease
-ton prs restack --base main --push # every open stack rooted at main
-```
-
-Each branch is rebased onto its parent. When a parent PR has already merged, its child is moved onto the trunk with `git rebase --onto <trunk> <merged-branch>`. Your original branch is checked out again at the end. Restack does not change PR base branches on GitHub; retarget a PR whose parent merged if GitHub has not done it for you.
-
-Pushing uses the [credential broker](/docs/account/security#credential-broker-and-grants) on cloud machines, so no GitHub token lives on the machine.
-
-## Stack crew work
-
-A bot can split a feature into a stack by basing each crew thread on the branch below it:
+### Start a layer
 
 ```bash
 ton threads create --crew --issue TON-13 --worktree --base ton618/ton-12-auth --message "…"
 ```
+
+`--base` branches the crew's worktree off the parent and records the parent. `ton worktree create <branch> --base <parent>` and `ton prs create --stack-on` record it too; `ton prs track <branch> --base <parent>` records one for a branch you made by hand.
+
+### Ship it: separate stacked PRs or one batch PR
+
+**Separate stacked PRs.** Each layer opens its own PR on its parent:
+
+```bash
+ton prs create --base ton618/ton-12-auth --title "[2/3] Auth: API handlers"
+```
+
+**One PR for the batch.** Layers land into a batch branch, and the batch ships as a single PR:
+
+```bash
+git switch -c batch/auth origin/main && git push -u origin batch/auth
+ton threads create --crew --issue TON-12 --worktree --base batch/auth --message "…"
+ton threads create --crew --issue TON-13 --worktree --base <TON-12's branch> --message "…"
+# …as each layer finishes, bottom-up:
+ton prs land ton618/ton-12-auth --push
+ton prs land ton618/ton-13-auth-ui --push
+ton prs create --base main --title "Auth: API + UI"   # from the batch branch
+```
+
+## See the stack
+
+```bash
+ton prs stack                 # PR stacks and the branch layers of this repository
+ton prs stack --bot me        # inside a bot: every crew's layer
+ton bots crew                 # crew list with a LAYER column
+```
+
+```text
+Branch stack on batch/auth (2 layers):
+  batch/auth
+  └─ ton618/ton-12-auth  3 ahead · up to date · TH-41 running
+     └─ ton618/ton-13-auth-ui  1 ahead · 2 behind: needs restack · TH-42 idle
+```
+
+**Behind** counts the parent's commits a layer doesn't have yet. The bot panel's **Stack** section shows the same tree, and the PR tab groups stacked PRs into chains numbered bottom-up (`1/3`, `2/3`, `3/3`).
+
+<Screenshot src="prs.webp" alt="A bot's Pull requests panel: a stack of three PRs with checks, and a merged PR" />
+
+PR data comes from `gh pr list` on the project's target and is cached for a minute; `--refresh` bypasses the cache.
+
+## When a parent moves
+
+When a crew turn ends, the bot's `[crew update]` carries a `[stack]` line if layers fell behind:
+
+```text
+[crew update]
+- TH-41 "Auth API" [completed] (branch: ton618/ton-12-auth)
+  [stack] stacked on it and now behind: ton618/ton-13-auth-ui (2 behind) (restack: `ton prs restack`)
+```
+
+The bot then restacks, or tells the child crew to (`ton threads tell <id> "…"`).
+
+## Restack
+
+```bash
+ton prs restack --dry-run          # print the plan, touch nothing
+ton prs restack                    # rebase the current branch's stack bottom-up
+ton prs restack --push             # and force-push with --force-with-lease
+ton prs restack --base batch/auth  # every layer stacked on batch/auth
+```
+
+Branch layers come first. Each layer is rebased in the worktree that has it checked out (a temporary worktree when none does) and replays only its own commits, so a parent rewritten by its own restack or by a squash doesn't duplicate work. A layer with uncommitted changes is skipped, together with the layers above it, and reported. A conflict in your own worktree is left for `git rebase --continue`; elsewhere the rebase is aborted and the layer is named.
+
+Without recorded layers, restack falls back to PR stacks: each PR branch is rebased onto its parent PR's branch, and a child of a merged PR moves onto trunk with `git rebase --onto <trunk> <merged-branch>`. Restack never changes base branches on GitHub.
+
+## Land a layer
+
+```bash
+ton prs land                                  # the current branch, into its recorded parent
+ton prs land ton618/ton-12-auth --into batch/auth --squash --message "Auth API" --push
+ton prs land ton618/ton-12-auth --dry-run
+```
+
+`land` brings the layer up to date with its parent, then fast-forwards the parent to it (or adds one squash commit with `--squash`), marks the layer landed, moves the layers that were stacked on it onto the parent and restacks them. `--push` pushes the parent and force-pushes the restacked children.
+
+Pushing uses the [credential broker](/docs/account/security#credential-broker-and-grants) on cloud machines, so no GitHub token lives on the machine.
 
 ## Good to know
 
 - `ton prs create` links the PR to the thread's issue automatically when `$TON618_ISSUE_CODE` is set, so crew threads never need `--issue`.
 - PR lists are cached for a minute; pass `--refresh` after pushing.
 - Restack never changes base branches on GitHub.
-- `ton prs restack --dry-run` is safe to run any time: it only prints the plan.
+- `ton prs restack --dry-run` and `ton prs land --dry-run` are safe to run any time: they only print the plan.
+- A layer that already contains its parent is left alone, so running restack again is harmless.
 
 
 Full reference: [`ton prs`](/docs/cli/prs).

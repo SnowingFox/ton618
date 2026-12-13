@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, type PlatformAdapter } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
+  crewStackNote,
   InboundMessageBubble,
   inboundPreviewText,
   parseCrewUpdateLine,
@@ -162,5 +163,28 @@ describe("InboundMessageBubble", () => {
     expect(inboundPreviewText(msg)).toBe(
       'README refresh (TON-57) (completed): Mark #37 ready and wait for your go before merging. · Docs "site" (failed)',
     );
+  });
+});
+
+describe("crew update stack signal", () => {
+  test("the preview names the layers that fell behind", () => {
+    const msg = resolveInboundMessage("[crew update]\n- TH-1 \"API\" [completed] (branch: feat/api)", {
+      kind: "crew_update",
+      items: [
+        {
+          threadId: "t-1",
+          threadCode: "TH-1",
+          title: "API",
+          status: "completed",
+          branch: "feat/api",
+          restackChildren: ["feat/ui (2 behind)"],
+        },
+      ],
+    })!;
+    expect(inboundPreviewText(msg)).toContain("(Restack: behind it: feat/ui (2 behind))");
+    expect(crewStackNote({ threadId: "x", stackParent: "batch/x", stackBehind: 3 })).toBe(
+      "Restack: 3 behind batch/x",
+    );
+    expect(crewStackNote({ threadId: "x" })).toBe("");
   });
 });

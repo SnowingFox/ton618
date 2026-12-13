@@ -26,6 +26,12 @@ type MessageSourceItem struct {
 	IssueStatus string `json:"issueStatus,omitempty"`
 	Branch      string `json:"branch,omitempty"`
 	Summary     string `json:"summary,omitempty"`
+	// StackParent / StackBehind: the crew branch is a stacked layer on StackParent and is
+	// StackBehind commits behind it (the parent moved; it needs a restack).
+	StackParent string `json:"stackParent,omitempty"`
+	StackBehind int    `json:"stackBehind,omitempty"`
+	// RestackChildren are branches stacked on this crew's branch that are now behind it.
+	RestackChildren []string `json:"restackChildren,omitempty"`
 }
 
 // MessageSource describes a non-owner origin of a turn prompt or steer. Nil means the owner.

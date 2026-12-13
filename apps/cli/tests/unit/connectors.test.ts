@@ -266,6 +266,8 @@ describe('agent-context', () => {
       'stack',
       'create',
       'restack',
+      'land',
+      'track',
     ]);
   });
 });

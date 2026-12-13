@@ -1,0 +1,81 @@
+package target_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+)
+
+func TestStackLayersReadsParentAheadBehindAndLanded(t *testing.T) {
+	lt, repo, run := gitTestTarget(t)
+	ctx := context.Background()
+	gt, ok := target.Git(lt).(interface {
+		SetBranchParent(ctx context.Context, cwd, branch, parent string) error
+		StackLayers(ctx context.Context, cwd string, branches []string) ([]protocol.BranchLayer, error)
+	})
+	if !ok {
+		t.Fatal("local target must provide the stack-layer git ops")
+	}
+
+	// main <- layer-1 <- layer-2 ; layer-1 gets a commit after layer-2 branched off it.
+	run(repo, "switch", "-q", "-c", "layer-1")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "l1 interface")
+	run(repo, "switch", "-q", "-c", "layer-2")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "l2 work")
+	run(repo, "switch", "-q", "layer-1")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "l1 more")
+
+	if err := gt.SetBranchParent(ctx, repo, "layer-1", "origin/main"); err != nil {
+		t.Fatalf("SetBranchParent layer-1: %v", err)
+	}
+	if err := gt.SetBranchParent(ctx, repo, "layer-2", "layer-1"); err != nil {
+		t.Fatalf("SetBranchParent layer-2: %v", err)
+	}
+	if err := gt.SetBranchParent(ctx, repo, "layer-2", "layer-2"); err == nil {
+		t.Fatal("a branch cannot be its own parent")
+	}
+	if got := run(repo, "config", "--get", "branch.layer-1.ton-parent"); got != "main" {
+		t.Fatalf("origin/ prefix must be stripped, got %q", got)
+	}
+	if got, want := run(repo, "config", "--get", "branch.layer-2.ton-parent-sha"), run(repo, "merge-base", "layer-1", "layer-2"); got != want {
+		t.Fatalf("parent sha = %q, want fork point %q", got, want)
+	}
+
+	all, err := gt.StackLayers(ctx, repo, nil)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("StackLayers(all): %+v err=%v", all, err)
+	}
+	byBranch := map[string]int{}
+	for i, l := range all {
+		byBranch[l.Branch] = i
+	}
+	l1, l2 := all[byBranch["layer-1"]], all[byBranch["layer-2"]]
+	if l1.Parent != "main" || l1.Ahead != 2 || l1.Behind != 0 {
+		t.Fatalf("layer-1: %+v", l1)
+	}
+	if l2.Parent != "layer-1" || l2.Ahead != 1 || l2.Behind != 1 || l2.Head == "" || l2.ParentHead == "" {
+		t.Fatalf("layer-2 must be 1 ahead / 1 behind layer-1: %+v", l2)
+	}
+
+	run(repo, "config", "branch.layer-2.ton-landed", "layer-1")
+	only, err := gt.StackLayers(ctx, repo, []string{"layer-2", "bad name", "layer-2"})
+	if err != nil || len(only) != 1 || only[0].LandedInto != "layer-1" {
+		t.Fatalf("StackLayers(named): %+v err=%v", only, err)
+	}
+
+	// An unstacked branch reports no parent.
+	run(repo, "branch", "solo", "main")
+	solo, err := gt.StackLayers(ctx, repo, []string{"solo"})
+	if err != nil || len(solo) != 1 || solo[0].Parent != "" || solo[0].Behind != 0 {
+		t.Fatalf("solo: %+v err=%v", solo, err)
+	}
+}
+
+func TestParseStackLayers(t *testing.T) {
+	got := target.ParseStackLayers("a\tmain\tsha1\tsha0\t3\t2\t\n\nb\t\t\t\t\t\t\nc\ta\tx\ty\t1\t0\ta\n")
+	if len(got) != 3 || got[0].Ahead != 3 || got[0].Behind != 2 || got[1].Parent != "" || got[2].LandedInto != "a" {
+		t.Fatalf("ParseStackLayers: %+v", got)
+	}
+}
