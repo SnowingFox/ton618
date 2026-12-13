@@ -1,0 +1,100 @@
+---
+title: Models & routes
+description: One model catalog from your subscriptions, Magpie gateways and your own API keys, with effort levels, fast mode and quota windows.
+icon: Cpu
+---
+
+ton618 merges every model you can reach into one **catalog**. Each entry is a model reached through a **route**: the same model can appear more than once, for example Claude Opus through your Claude subscription and through an Anthropic API key. When you pick a model in the composer you pick the route too, and ton618 points the harness at it for that turn.
+
+<Screenshot src="models.webp" alt="Models & Connections settings: connected accounts, BYOK providers, gateway relay status and the model catalog" />
+
+Manage connections in **Settings → Models & Connections**, or inspect them with `ton models`, `ton providers` and `ton quotas`.
+
+## Route kinds
+
+| Route kind | What it is | Billing |
+| --- | --- | --- |
+| `subscription` | A signed-in Claude Code or Codex account on a target (`claude` / `codex` login), or the OpenCode CLI | Your subscription; ton618 shows its 5h / 7d windows |
+| `magpie` | A [Magpie](#magpie) gateway, usually the personal relay on `127.0.0.1:3425` | Whatever Magpie routes to; $0 on ton618 |
+| `byok` | Your own API key or endpoint: Anthropic, OpenAI, OpenRouter, Google, xAI, coding plans, or any OpenAI- / Anthropic-compatible URL | Your provider bills you; $0 on ton618 |
+| `official` | The ton618 [platform gateway](#platform-gateway) | Workspace credits ([Billing](/docs/account/billing)) |
+| `builtin` | Models the OpenCode CLI ships with, needing no extra connection | Per provider |
+
+```bash
+ton models                         # the whole catalog
+ton models --harness codex         # what Codex can use
+ton models --route byok            # only your own keys
+```
+
+## Connections
+
+The model picker groups models into Favorites, Featured, and one section per route, with older models collapsed; search across all of them. Star a model in its detail card to pin it to Favorites with its effort and fast setting.
+
+**Settings → Models & Connections → Add connection** groups the presets the way you are likely to think about them:
+
+| Group | Presets |
+| --- | --- |
+| Subscriptions & Local | Codex (chatgpt.com), Claude, OpenCode (local CLI), Magpie (`127.0.0.1:3425`) |
+| Coding plans | OpenCode Go, GLM Coding Plan (z.ai), Kimi Code, DeepSeek, Ollama (`127.0.0.1:11434`) |
+| API keys & custom endpoints | Anthropic, OpenAI, OpenRouter, Google, xAI, Custom endpoint |
+
+A custom endpoint takes a base URL, a key and the wire API (*Chat completions*, *Responses* or *Anthropic messages*). A connection can be scoped to the whole workspace or kept personal. Keys are encrypted on the server and never sent to targets or cloud machines: harness traffic goes through the [gateway](#the-gateway) with a turn-scoped token.
+
+Which harnesses can use a BYOK route depends on its protocol: Anthropic keys work with Claude Code and OpenCode, OpenAI keys with Codex and OpenCode, and other endpoints with all three.
+
+## Effort levels
+
+Reasoning effort is set per thread (and per bot) in the composer's model picker, with a workspace default in **Settings → General**. The levels are:
+
+`low` · `medium` · `high` · `xhigh` · `max`
+
+The picker labels them Low, Medium, High, Extra High and Max. Each catalog entry lists the levels its model supports, and the picker clamps the current level to them: Claude Opus, Sonnet and Fable support all five, Claude Haiku stops at `high`, some Codex models stop at `xhigh`, and BYOK models offer `low` to `high`. ton618 passes the level to the harness natively: `--effort` for Claude Code, `effort` / `model_reasoning_effort` for Codex, and the `effort` session option for OpenCode.
+
+```bash
+ton threads create --model claude-opus-5-5 --effort high --message "..."
+ton threads update abe88bb5 --effort max
+```
+
+## Fast mode
+
+Codex models support **fast mode**, which requests the priority service tier. Toggle it with the *Fast mode* switch in the model detail card, `/fast` in the composer, or `--fast` on `ton threads create`. Switching to a model without fast support turns it off.
+
+## Quota windows
+
+For subscription routes, ton618 tracks the provider's rate-limit windows, typically a rolling **5-hour** and **7-day** window (Magpie adds a 24-hour one), and shows how much is left right in the model picker and in **Settings → Usage & Quotas**. Quotas come from the CLI's own status, from Magpie, or from a live probe.
+
+```bash
+ton quotas                 # remaining 5h / 7d windows across providers
+ton quotas --probe         # run a live probe first
+```
+
+## The gateway
+
+Agents never see your provider keys. When a turn starts, ton618 mints a turn token (`ton_tt_…`) and points the harness at the gateway:
+
+- `/gateway/r/{routeId}/v1/*`: a Magpie or BYOK route. The server attaches the real key and forwards the request. Recorded at $0.
+- `/gateway/official/v1/*`: the platform gateway, metered and billed to workspace credits.
+
+This is what lets a thread on an SSH devbox or a cloud machine use the API key you added on your laptop. `ton gateway` shows the relay status.
+
+## Magpie
+
+Magpie is a local model gateway that pools subscriptions and keys behind one OpenAI- and Anthropic-compatible endpoint. ton618 supports it in two ways:
+
+- **Personal relay** (desktop): a signed-in desktop app enrolls this computer and streams responses from your local Magpie on `127.0.0.1:3425` to the server over `/ws/nodes`. It is owner-only: teammates and other workspaces can never use it, and it costs nothing on ton618.
+- **Server-side Magpie**: set `TON618_MAGPIE_URL` and the server discovers Magpie's models as a `magpie` route.
+
+## Platform gateway
+
+A hosted ton618 can offer models without any keys of your own through the **official** route. Calls are metered per token and drawn from the plan's included model credits, then from the balance. Self-hosters back it with headless Magpie (`docker compose --profile platform-magpie up -d`) or any upstream via `TON618_OFFICIAL_UPSTREAM_URL` and `TON618_OFFICIAL_UPSTREAM_KEY`.
+
+API keys with the `gateway` scope can call it directly; **Settings → API keys → Official API** shows ready-to-paste `curl` examples.
+
+## Usage
+
+```bash
+ton usage --range 7d                  # tokens and cost by harness and model
+ton usage --from 2026-12-01 --to 2026-12-13
+```
+
+**Settings → Usage & Quotas** adds a daily heatmap, per-turn usage, cloud machine time and a monthly budget.

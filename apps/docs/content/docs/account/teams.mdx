@@ -1,0 +1,40 @@
+---
+title: Teams & sign-in
+description: Personal and team workspaces, roles, invitations, private threads, and how people sign in.
+icon: UsersRound
+---
+
+Everything in ton618 lives in a **workspace**: threads, bots, projects, issues, machines, keys and billing. A workspace is either **personal** (just you) or a **team** (shared threads, roles and invitations).
+
+## Auth modes
+
+| Mode | When | Who you are |
+| --- | --- | --- |
+| `local` (default) | A single-user install on your own computer | The person at this computer is the owner. No sign-in; the CLI and apps use the [local secret](/docs/account/security#local-owner-and-the-local-secret). |
+| `jwt` | A shared or hosted server (`TON618_AUTH_MODE=jwt`) | Everyone signs in. |
+
+In `jwt` mode people sign in with **GitHub**, **Google** or a **6-digit email code**. GitHub sign-in uses the [GitHub App](/docs/integrations/github#the-github-app) or a standalone OAuth app; Google turns on when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set; email codes are sent through Cloudflare Email, Resend or SMTP (`TON618_EMAIL_PROVIDER`). New users go through a short onboarding.
+
+The CLI signs in with `ton login` (browser) or `ton auth login` (GitHub); the desktop app signs in through the browser and the `ton618://` link.
+
+## Roles
+
+| Role | Can |
+| --- | --- |
+| **Owner** | Everything, including granting or removing the owner role. The last owner cannot be demoted or removed. |
+| **Admin** | Workspace settings, invitations, member roles and removal, shared devices and pool nodes, workspace skills and MCP servers, `admin` API keys, billing changes, the observability console. |
+| **Member** | Work: threads, bots, issues, projects, personal devices and keys. |
+
+Anyone can leave a workspace.
+
+## Invitations
+
+**Settings → Workspace & Members → Invitations**: invite teammates by email. They get a link (`/invitations?invite=…`) to join with the role you chose. Sending an invitation turns a personal workspace into a team.
+
+## Private threads
+
+A team workspace has a **default thread visibility** (*Workspace* or *Private*) and a switch to **allow private threads** at all. Private threads are visible only to their creator, hidden even from admins. Change a thread's visibility from its menu.
+
+## Workspace settings
+
+**Settings → Workspace & Members** holds the workspace name, kind (personal or team), privacy defaults, members and invitations.
