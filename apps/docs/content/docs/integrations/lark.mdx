@@ -1,0 +1,64 @@
+---
+title: Lark / Feishu
+description: Connect a Lark or Feishu bot so people can message your ton618 bots in direct chats and groups.
+---
+
+The Lark connector links a Lark (or Feishu) app to one of your ton618 [bots](/docs/bots). Direct messages to the app, and group messages that @-mention it, arrive in the bot's thread; the bot answers in the same chat.
+
+It uses Lark's **long connection**: ton618 opens a persistent WebSocket to Lark, so no public URL or webhook is needed, even on a laptop.
+
+## Connect a bot
+
+**Settings → Integrations → Lark / Feishu → Connect bot**.
+
+<Steps>
+<Step>
+
+### Choose the region and the bot
+
+*Where is your team?* Feishu 飞书 or Lark. Then pick the ton618 bot that answers these chats (create one on the [Fleet](/docs/bots/fleet) page first if you have none).
+
+</Step>
+<Step>
+
+### Scan, or use an existing app
+
+The quickest path: **scan the QR code** in Feishu or Lark, and it creates a Lark bot for you. No App ID or secret to copy.
+
+To use a custom app you already made in the developer console instead, choose **Connect an existing app**: add the *Bot* capability, publish a version, then paste the **App ID** and **App Secret** from Credentials.
+
+</Step>
+<Step>
+
+### Decide who can talk to it
+
+**Allowed users**: one `open_id` (`ou_…`) or email per line. Everyone else is ignored. The person who scanned the code is allowed automatically.
+
+</Step>
+</Steps>
+
+## Conversations
+
+- A **direct chat** with the Lark bot is one conversation.
+- In a **group**, add the bot to the chat and @-mention it. Each @-mention thread is its own conversation; plain group messages are ignored.
+
+Messages reach the ton618 bot as:
+
+```text
+[via lark · conversation 3f2a… · from Ada Lovelace · Release room]
+Can you check why the deploy is red?
+```
+
+and the bot replies where the message came from. Markdown is sent as a rich post.
+
+```bash
+ton connectors list                          # connectors, status, last error, recent conversations
+ton connectors reply 3f2a… "Deployed, all checks green."
+ton connectors reply 3f2a… --file /tmp/answer.md
+```
+
+## Status
+
+The integration page lists connected bots with their status and last error. If the long connection drops, ton618 reconnects on its own.
+
+Full reference: [`ton connectors`](/docs/cli/connectors).
