@@ -1,11 +1,12 @@
 ---
 title: Plan mode
 description: Let the agent explore read-only and propose a plan; build it, edit it, or ask for changes before anything is written.
+icon: ListChecks
 ---
 
-<Screenshot src="plan.webp" alt="A plan docked above the composer with Request changes, View plan and Build actions" />
-
 In **plan mode** the agent can read, search and run read-only commands, but it cannot edit files. When it has a plan, the turn ends, the thread moves to `awaiting_plan`, and the plan docks above the composer for you to decide.
+
+<Screenshot src="plan.webp" alt="A plan docked above the composer with Request changes, View plan and Build actions" />
 
 ## Turning it on
 
@@ -46,4 +47,4 @@ ton threads plan abe88bb5 <planId> request_changes --feedback "Split the migrati
 ton threads plan abe88bb5 <planId> edit_and_approve --markdown "$(cat plan.md)"
 ```
 
-Plan decisions need a human principal: an agent's turn token cannot approve plans, approvals or questions, so a bot cannot rubber-stamp its own crew. Bots escalate instead (see [Crew](/docs/bots/crew#escalation)).
+Plan decisions need a human principal: an agent's turn token cannot approve plans, approvals or questions, so a bot cannot rubber-stamp its own crew. Bots escalate instead (see [Crew](/docs/agent/crew#escalation)).

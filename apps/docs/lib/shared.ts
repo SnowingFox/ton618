@@ -7,6 +7,9 @@ export const gitConfig = {
   branch: "main",
 }
 
+/** Where "Open ton618" points: the hosted app. */
+export const APP_URL = "https://ton618.ai-skills.sh"
+
 export const GITHUB_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`
 
 /** Path of a docs page's MDX source inside the monorepo, for "Edit on GitHub". */

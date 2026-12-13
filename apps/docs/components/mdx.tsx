@@ -3,6 +3,7 @@ import { ImageZoom } from "fumadocs-ui/components/image-zoom"
 import { Step, Steps } from "fumadocs-ui/components/steps"
 import { Tab, Tabs } from "fumadocs-ui/components/tabs"
 import { Accordion, Accordions } from "fumadocs-ui/components/accordion"
+import { AppWindow, Github, Globe, KeyRound, MessageCircle, Terminal } from "lucide-react"
 import type { MDXComponents } from "mdx/types"
 
 import { Screenshot } from "./screenshot"
@@ -18,6 +19,12 @@ export function getMDXComponents(components?: MDXComponents) {
     Accordion,
     Accordions,
     Screenshot,
+    AppWindow,
+    Github,
+    Globe,
+    KeyRound,
+    MessageCircle,
+    Terminal,
     ...components,
   } satisfies MDXComponents
 }
