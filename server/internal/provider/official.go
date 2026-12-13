@@ -110,7 +110,7 @@ func (o *OfficialSource) Discover(ctx context.Context, _ node.NodeRuntime, _ str
 	for _, m := range officialCatalog {
 		e := m.Entry()
 		if reason := reasons[m.Maker]; reason != "" {
-			e.Disabled, e.DisabledReason, e.Connect = true, reason, "official"
+			e.Unavailable, e.UnavailableReason, e.Connect = true, reason, "official"
 		}
 		res.Models = append(res.Models, e)
 		res.Provider.Models = append(res.Provider.Models, e.Key)

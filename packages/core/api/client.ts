@@ -126,6 +126,9 @@ import type {
   BillingPlan,
   BillingPolicyInput,
   BillingUsageReport,
+  UsageSummary,
+  UsageSummaryBucket,
+  UsageSummarySource,
   ChangePlanInput,
   LedgerEntry,
   TopUpInput,
@@ -639,6 +642,17 @@ export interface BillingUsageQuery {
   groupBy?: BillingUsageReport["groupBy"];
 }
 
+export interface UsageSummaryQuery {
+  /** RFC3339; defaults to the current billing period start on the server. */
+  from?: string;
+  to?: string;
+  source?: UsageSummarySource;
+  /** Defaults to hour for ranges of 2 days or less, day otherwise. */
+  bucket?: UsageSummaryBucket;
+  /** IANA time zone for bucket boundaries (local hours and days). */
+  tz?: string;
+}
+
 export interface AdminEventsQuery extends CursorPageQuery {
   type?: string;
   machineId?: string;
@@ -853,6 +867,12 @@ export class Ton618ApiClient {
     }
 
     let bodyStr: string | undefined;
+    if (method !== "GET" && method !== "HEAD") {
+      // Every mutation is JSON, even bodiless ones (POST /codex/device, DELETE …): the server's
+      // CSRF guard refuses browser mutations without a JSON Content-Type, and proxies such as
+      // the Cloudflare tunnel can make an empty body look like a typeless one.
+      headers["Content-Type"] = "application/json";
+    }
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
       bodyStr = JSON.stringify(options.body);
@@ -2764,6 +2784,19 @@ export class Ton618ApiClient {
   ): Promise<BillingUsageReport> {
     return this.request<BillingUsageReport>("/api/billing/usage", {
       query: { from: query.from, to: query.to, groupBy: query.groupBy },
+      signal,
+    });
+  }
+
+  getUsageSummary(query: UsageSummaryQuery = {}, signal?: AbortSignal): Promise<UsageSummary> {
+    return this.request<UsageSummary>("/api/usage/summary", {
+      query: {
+        from: query.from,
+        to: query.to,
+        source: query.source && query.source !== "all" ? query.source : undefined,
+        bucket: query.bucket,
+        tz: query.tz,
+      },
       signal,
     });
   }

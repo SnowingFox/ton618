@@ -1,0 +1,136 @@
+import * as React from "react";
+import { AlertCircle, ArrowUpRight } from "lucide-react";
+import { Button } from "@ton618/ui";
+import { useOptionalNavigation } from "../navigation";
+
+/**
+ * Route failures the server classifies (turn.RoutePreflight / classifyRouteFailure): the
+ * model's route can't run. Pickers never gate on connection state, so this block is where the
+ * user learns why and how to fix it.
+ */
+export const ROUTE_ERROR_CODES = [
+  "subscription_not_connected",
+  "official_unavailable",
+  "missing_api_key",
+  "upstream_auth_failed",
+] as const;
+export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
+
+export interface RouteErrorCopy {
+  title: string;
+  /** One sentence of why (the server's message, minus any "Details:" tail). */
+  body: string;
+  /** The provider's first error line, when the server kept one. */
+  detail?: string;
+  action: { label: string; href: string };
+}
+
+export function isRouteError(code?: string): code is RouteErrorCode {
+  return (ROUTE_ERROR_CODES as readonly string[]).includes(code?.trim().toLowerCase() ?? "");
+}
+
+function subscriptionProvider(message: string): "codex" | "claude" | undefined {
+  const low = message.toLowerCase();
+  if (low.startsWith("codex") || low.includes("codex subscription")) return "codex";
+  if (low.startsWith("claude") || low.includes("claude subscription")) return "claude";
+  return undefined;
+}
+
+/** Title, body and fix action for a classified route error; undefined for other codes. */
+export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy | undefined {
+  if (!isRouteError(code)) return undefined;
+  const raw = (message ?? "").trim();
+  const [head, ...rest] = raw.split(/\n\s*\nDetails:\s*/);
+  const body = (head ?? "").trim();
+  const detail = rest.join(" ").trim() || undefined;
+  const normalized = code.trim().toLowerCase() as RouteErrorCode;
+  // The title already says what failed; drop a leading sentence that only repeats it.
+  const why = body.replace(/^[^.]*\b(not connected|unavailable)\.\s+/i, "") || body;
+  switch (normalized) {
+    case "subscription_not_connected": {
+      const provider = subscriptionProvider(body);
+      const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
+      return {
+        title: name ? `${name} subscription not connected` : "Subscription not connected",
+        body: why || "Connect the subscription to run this model.",
+        action: provider
+          ? { label: `Connect ${name}`, href: `/settings/models?connect=${provider}` }
+          : { label: "Open Settings > Models", href: "/settings/models" },
+      };
+    }
+    case "official_unavailable":
+      return {
+        title: "Official models unavailable",
+        body: why || "The Official gateway can't serve this model right now.",
+        action: { label: "Open Settings > Models", href: "/settings/models" },
+      };
+    case "missing_api_key":
+      return {
+        title: "API key missing",
+        body: body || "Add an API key to run this model.",
+        action: { label: "Add API key", href: "/settings/models" },
+      };
+    case "upstream_auth_failed": {
+      const provider = subscriptionProvider(body);
+      return {
+        title: "Sign-in rejected",
+        body: body || "The provider rejected the credential.",
+        detail,
+        action: provider
+          ? {
+              label: `Reconnect ${provider === "codex" ? "Codex" : "Claude"}`,
+              href: `/settings/models?connect=${provider}`,
+            }
+          : { label: "Open Settings > Models", href: "/settings/models" },
+      };
+    }
+  }
+}
+
+export function RouteErrorNotice({
+  code,
+  message,
+}: {
+  code?: string;
+  message?: string;
+}): React.JSX.Element | null {
+  const nav = useOptionalNavigation();
+  const copy = routeErrorCopy(code, message);
+  if (!copy) return null;
+  return (
+    <div
+      data-slot="route-error-notice"
+      data-code={code}
+      className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/30 px-3.5 py-2.5 text-caption"
+    >
+      <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium text-destructive">{copy.title}</span>
+          <span className="text-foreground/85">{copy.body}</span>
+          {copy.detail && (
+            <span className="break-words font-mono text-micro text-muted-foreground-2">
+              {copy.detail}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          {nav ? (
+            <Button type="button" size="xs" onClick={() => nav.push(copy.action.href)}>
+              {copy.action.label}
+              <ArrowUpRight className="size-3" />
+            </Button>
+          ) : (
+            <a
+              href={copy.action.href}
+              className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-micro font-medium text-primary-foreground"
+            >
+              {copy.action.label}
+              <ArrowUpRight className="size-3" />
+            </a>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

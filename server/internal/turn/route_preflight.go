@@ -1,0 +1,226 @@
+package turn
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// Route error codes: the turn's model route can't run. Pickers list every model without
+// connection state, so these are what the user sees instead: a clear error block in the
+// thread with one sentence of why and a fix action (the client maps the code to the button).
+const (
+	// ErrorCodeSubscriptionNotConnected: a subscription route (Claude / Codex) with no web
+	// sign-in and no CLI login on the target.
+	ErrorCodeSubscriptionNotConnected = "subscription_not_connected"
+	// ErrorCodeOfficialUnavailable: the Official gateway has no upstream for the model's maker
+	// (not configured) or the upstream is unreachable.
+	ErrorCodeOfficialUnavailable = "official_unavailable"
+	// ErrorCodeMissingAPIKey: a BYOK route without a usable key, or a route that no longer exists.
+	ErrorCodeMissingAPIKey = "missing_api_key"
+	// ErrorCodeUpstreamAuth: the provider rejected the credential (401/403, expired login).
+	ErrorCodeUpstreamAuth = "upstream_auth_failed"
+)
+
+// RouteError is a classified route failure with copy fit for the thread's error block.
+type RouteError struct {
+	Code    string
+	Message string
+}
+
+func (e *RouteError) Error() string { return e.Message }
+
+// RouteAvailability reports whether a resolved route can run for the turn's owner. It is
+// wired by the API server (subscriptions, Official gateway status); nil means "assume yes".
+// Return a *RouteError to fail the turn before the harness starts, nil to proceed.
+type RouteAvailability func(ctx context.Context, in RoutePreflightInput) *RouteError
+
+// RoutePreflightInput is what a RouteAvailability check sees.
+type RoutePreflightInput struct {
+	WorkspaceID string
+	UserID      string
+	Harness     protocol.HarnessID
+	ModelKey    string
+	RouteID     string
+	Route       RouteInfo
+	// TargetIsLocal: the turn runs on the owner's own paired computer, whose CLI login may
+	// serve a subscription route even without a web sign-in.
+	TargetIsLocal bool
+}
+
+// SetRouteAvailability installs the pre-launch route check.
+func (c *Coordinator) SetRouteAvailability(fn RouteAvailability) {
+	c.cfgMu.Lock()
+	c.routeAvailability = fn
+	c.cfgMu.Unlock()
+}
+
+// SubscriptionLabel names a subscription route for copy ("Claude", "Codex").
+func SubscriptionLabel(h protocol.HarnessID, routeID string) string {
+	r := strings.ToLower(routeID)
+	switch {
+	case strings.Contains(r, "claude") || (r == "" && h == protocol.HarnessClaudeCode):
+		return "Claude"
+	case strings.Contains(r, "codex") || (r == "" && h == protocol.HarnessCodex):
+		return "Codex"
+	case h == protocol.HarnessClaudeCode:
+		return "Claude"
+	case h == protocol.HarnessCodex:
+		return "Codex"
+	}
+	return "subscription"
+}
+
+// SubscriptionNotConnected builds the error for a subscription route with no sign-in.
+func SubscriptionNotConnected(label string) *RouteError {
+	return &RouteError{
+		Code:    ErrorCodeSubscriptionNotConnected,
+		Message: label + " subscription not connected. Connect it in Settings > Models to run this model.",
+	}
+}
+
+// OfficialUnavailable builds the error for an Official model whose gateway can't serve it.
+func OfficialUnavailable(reason string) *RouteError {
+	reason = strings.TrimSpace(reason)
+	why := "The Official gateway isn't set up on this server yet."
+	if strings.Contains(strings.ToLower(reason), "unreachable") {
+		why = "The Official gateway can't reach its upstream right now."
+	}
+	return &RouteError{
+		Code:    ErrorCodeOfficialUnavailable,
+		Message: why + " Pick another model or add your own key in Settings > Models.",
+	}
+}
+
+// MissingAPIKey builds the error for a BYOK route without a usable key.
+func MissingAPIKey(label string) *RouteError {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "this provider"
+	}
+	return &RouteError{
+		Code:    ErrorCodeMissingAPIKey,
+		Message: "No API key for " + label + ". Add one in Settings > Models to run this model.",
+	}
+}
+
+// preflightRoute runs the installed availability check plus the structural checks the
+// coordinator can do alone (a BYOK route with neither base URL nor key).
+func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput) *RouteError {
+	c.cfgMu.RLock()
+	fn := c.routeAvailability
+	c.cfgMu.RUnlock()
+	if fn != nil {
+		if err := fn(ctx, in); err != nil {
+			return err
+		}
+	}
+	if in.Route.RouteKind == protocol.RouteKindBYOK &&
+		strings.TrimSpace(in.Route.Meta.BaseURL) == "" && strings.TrimSpace(in.Route.Meta.APIKey) == "" {
+		label := in.Route.Meta.RouteLabel
+		if label == "" {
+			label = in.Route.Meta.Provider
+		}
+		return MissingAPIKey(label)
+	}
+	return nil
+}
+
+// classifyRouteFailure turns a raw harness / gateway failure on a route into a RouteError when
+// it is clearly a route problem the user can fix (not connected, auth rejected, gateway
+// unconfigured). Returns nil for anything else, which the general error policy handles.
+func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, meta harness.RouteMeta, code, msg string) *RouteError {
+	low := strings.ToLower(strings.TrimSpace(msg))
+	lowCode := strings.ToLower(strings.TrimSpace(code))
+	switch lowCode {
+	case ErrorCodeSubscriptionNotConnected, ErrorCodeOfficialUnavailable, ErrorCodeMissingAPIKey, ErrorCodeUpstreamAuth:
+		return &RouteError{Code: lowCode, Message: strings.TrimSpace(msg)}
+	}
+	switch kind {
+	case protocol.RouteKindOfficial:
+		if strings.Contains(low, "has no upstream configured") || strings.Contains(low, "has no upstream for") ||
+			strings.Contains(low, "official gateway not configured") {
+			return OfficialUnavailable("not configured")
+		}
+		if strings.Contains(low, "official gateway upstream is unreachable") {
+			return OfficialUnavailable("unreachable")
+		}
+	case protocol.RouteKindSubscription:
+		if isNotLoggedIn(low) {
+			return SubscriptionNotConnected(SubscriptionLabel(h, meta.RouteID))
+		}
+		if isAuthRejected(low) {
+			label := SubscriptionLabel(h, meta.RouteID)
+			return &RouteError{
+				Code:    ErrorCodeUpstreamAuth,
+				Message: label + " rejected the sign-in (expired or revoked). Reconnect it in Settings > Models." + rawDetail(msg),
+			}
+		}
+	case protocol.RouteKindBYOK, protocol.RouteKindBuiltin:
+		if strings.Contains(low, "missing api key") || strings.Contains(low, "no api key") || strings.Contains(low, "api key is required") {
+			label := cleanGatewayDisplayName(meta.RouteLabel, meta.Provider)
+			return MissingAPIKey(label)
+		}
+		if isAuthRejected(low) {
+			label := cleanGatewayDisplayName(meta.RouteLabel, meta.Provider)
+			if label == "" {
+				label = "Your provider"
+			}
+			return &RouteError{
+				Code:    ErrorCodeUpstreamAuth,
+				Message: label + " rejected the API key. Update the key in Settings > Models." + rawDetail(msg),
+			}
+		}
+	}
+	return nil
+}
+
+func isNotLoggedIn(low string) bool {
+	return strings.Contains(low, "not logged in") ||
+		strings.Contains(low, "please run /login") ||
+		strings.Contains(low, "run `codex login`") ||
+		strings.Contains(low, "run codex login") ||
+		strings.Contains(low, "no credentials found") ||
+		strings.Contains(low, "not signed in")
+}
+
+func isAuthRejected(low string) bool {
+	return strings.Contains(low, "invalid api key") ||
+		strings.Contains(low, "invalid x-api-key") ||
+		strings.Contains(low, "invalid_api_key") ||
+		strings.Contains(low, "authentication_error") ||
+		strings.Contains(low, "failed to authenticate") ||
+		strings.Contains(low, "oauth token has expired") ||
+		strings.Contains(low, "token expired") ||
+		strings.Contains(low, "refresh token") && strings.Contains(low, "invalid") ||
+		strings.Contains(low, "api error: 401") ||
+		strings.Contains(low, "api error: 403") ||
+		strings.Contains(low, "status 401") ||
+		strings.Contains(low, "status code 401") ||
+		strings.Contains(low, "401 unauthorized")
+}
+
+// rawDetail keeps the provider's first error line (never a stack trace) for the user's own
+// routes, so a key problem stays debuggable: "\n\nDetails: API Error: 401 invalid x-api-key".
+func rawDetail(msg string) string {
+	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(msg), "\n", 2)[0])
+	if line == "" {
+		return ""
+	}
+	if len(line) > 200 {
+		line = line[:200] + "…"
+	}
+	return "\n\nDetails: " + line
+}
+
+// asRouteError unwraps a *RouteError.
+func asRouteError(err error) (*RouteError, bool) {
+	var re *RouteError
+	if errors.As(err, &re) {
+		return re, true
+	}
+	return nil, false
+}

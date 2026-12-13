@@ -30,6 +30,11 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "error_max_structured_output_retries",
   "server_restarted",
   "start_turn_failed",
+  // Classified route failures render RouteErrorNotice (with a fix action).
+  "subscription_not_connected",
+  "official_unavailable",
+  "missing_api_key",
+  "upstream_auth_failed",
 ]);
 
 /**
@@ -80,6 +85,10 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   out_of_credits: "Out of credits",
   model_out_of_credits: "Out of model credits",
   insufficient_credits: "Out of model credits",
+  subscription_not_connected: "Subscription not connected",
+  official_unavailable: "Official models unavailable",
+  missing_api_key: "API key missing",
+  upstream_auth_failed: "Sign-in rejected",
 };
 
 /**

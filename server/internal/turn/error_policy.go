@@ -88,8 +88,8 @@ func (c *Coordinator) classifyErrorForTurn(
 	})
 	if res.Sanitized {
 		log.Printf(
-			"turn %s (thread %s, route=%s/%s): sanitized managed gateway error (rawCode=%q): %s",
-			turnID, thread.ID, turnReq.RouteKind, routeMeta.RouteID, rawCode, rawMessage,
+			"turn %s (thread %s, route=%s/%s): sanitized turn error as %s (rawCode=%q): %s",
+			turnID, thread.ID, turnReq.RouteKind, routeMeta.RouteID, res.Code, rawCode, rawMessage,
 		)
 	}
 	return res
@@ -195,7 +195,14 @@ func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 		}
 	}
 
-	// 5. Route-aware LLM / gateway / auth / network classification.
+	// 5. Route problems the user can fix (subscription not connected, key rejected, Official
+	//    gateway unconfigured) get a classified code and one actionable sentence; the raw error
+	//    is logged server-side (Sanitized).
+	if re := classifyRouteFailure(in.Harness, in.RouteKind, in.RouteMeta, code, msg); re != nil {
+		return turnFailureResult{Code: re.Code, Message: re.Message, Sanitized: re.Message != msg}
+	}
+
+	// 6. Route-aware LLM / gateway / auth / network classification.
 	if isLLMOrGatewayFailure(code, msg) {
 		if managedRoute || (in.UsedPlatformRelay && isInternalPlatformRelayError(msg)) {
 			return turnFailureResult{

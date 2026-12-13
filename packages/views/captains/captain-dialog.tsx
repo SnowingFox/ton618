@@ -284,9 +284,11 @@ function compatibleModel(
   models: ModelCatalogEntry[],
   harness: HarnessId,
 ): ModelCatalogEntry | undefined {
-  // Disabled entries (not connected yet) are listed but never picked automatically.
-  const runnable = models.filter((m) => m.harnesses.includes(harness) && !m.disabled);
-  return runnable.find((m) => m.featured) ?? runnable[0];
+  // Prefer a model whose route can run; with none, the catalog default (it errors at run time).
+  const compatible = models.filter((m) => m.harnesses.includes(harness));
+  const runnable = compatible.filter((m) => !m.unavailable);
+  const pool = runnable.length > 0 ? runnable : compatible;
+  return pool.find((m) => m.featured && !m.older) ?? pool.find((m) => !m.older) ?? pool[0];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -551,7 +553,7 @@ export function CaptainForm({
     const current = models.find(
       (m) => m.key === modelKey && (!routeId || m.routeId === routeId),
     );
-    if (current && current.harnesses.includes(harness) && !current.disabled) return;
+    if (current && current.harnesses.includes(harness)) return;
     const next = compatibleModel(models, harness);
     if (next) {
       setModelKey(next.key);
@@ -568,7 +570,7 @@ export function CaptainForm({
     const current = models.find(
       (m) => m.key === crewModelKey && (!crewRouteId || m.routeId === crewRouteId),
     );
-    if (current && current.harnesses.includes(effectiveCrewHarness) && !current.disabled) return;
+    if (current && current.harnesses.includes(effectiveCrewHarness)) return;
     const next = compatibleModel(models, effectiveCrewHarness);
     if (next) {
       setCrewModelKey(next.key);

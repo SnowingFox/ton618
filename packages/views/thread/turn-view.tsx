@@ -60,6 +60,7 @@ import {
   formatGenericErrorTitle,
   isLlmGatewayError,
 } from "./llm-error-notice";
+import { RouteErrorNotice, isRouteError } from "./route-error-notice";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, resolveInboundMessage } from "./inbound-message";
 import {
@@ -1222,6 +1223,8 @@ export const TurnView = React.memo(function TurnView({
                     cwd={cwd}
                     message={block.message}
                   />
+                ) : isRouteError(block.code) ? (
+                  <RouteErrorNotice key={block.id} code={block.code} message={block.message} />
                 ) : machineFailureCopy(block.code) ? (
                   <MachineFailureNotice
                     key={block.id}
@@ -1357,6 +1360,8 @@ export const TurnView = React.memo(function TurnView({
               cwd={cwd}
               message={turn.errorMessage}
             />
+          ) : isRouteError(turn.errorCode) ? (
+            <RouteErrorNotice code={turn.errorCode} message={turn.errorMessage} />
           ) : machineFailureCopy(turn.errorCode) ? (
             <MachineFailureNotice code={turn.errorCode} message={turn.errorMessage} />
           ) : isLlmGatewayError(turn.errorCode, turn.errorMessage) ? (

@@ -10,7 +10,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Terminal,
   Unplug,
   Users,
   X,
@@ -56,6 +55,7 @@ import {
   type HeaderRow,
   type ProviderPreset,
 } from "./provider-presets";
+import { Disclosure, OtherWayRow } from "./disclosure";
 import { useProviderActions } from "./use-provider-actions";
 import { ClaudeWebSignIn, CodexWebSignIn } from "./web-sign-in";
 
@@ -182,11 +182,15 @@ export function AddConnectionSheet({
   const [selectedModels, setSelectedModels] = React.useState<string[]>([]);
   const [modelFilter, setModelFilter] = React.useState("");
   const [newModelInput, setNewModelInput] = React.useState("");
+  // "More options" of the API-key form (scope, name, URL, format, headers, models).
+  const [moreOpen, setMoreOpen] = React.useState(false);
 
   // Verification states
   const [probeState, setProbeState] = React.useState<ProbeState | null>(null);
   const [subChecked, setSubChecked] = React.useState(false);
   const [copiedCmd, setCopiedCmd] = React.useState(false);
+  // A Codex device code is on screen: the sheet shows only the code and its actions.
+  const [signInPending, setSignInPending] = React.useState(false);
 
   const nextHeaderIdRef = React.useRef(0);
 
@@ -208,6 +212,7 @@ export function AddConnectionSheet({
       setNewModelInput("");
       setProbeState(null);
       setSubChecked(false);
+      setMoreOpen(false);
       if (forceConfigure) {
         setStep("configure");
       } else if (preset.id === "magpie") {
@@ -232,12 +237,16 @@ export function AddConnectionSheet({
     setProbeState(null);
     setSubChecked(false);
     setCopiedCmd(false);
+    setSignInPending(false);
+    setMoreOpen(false);
 
     if (editingProvider) {
       const matched = findPresetForProvider(editingProvider) ?? null;
       const initialModels = mergeModels(editingProvider.models ?? [], []);
       setSelectedPreset(matched);
       setStep("configure");
+      // Editing shows every field: the details are what the user came to change.
+      setMoreOpen(true);
       setName(editingProvider.name);
       setKind(editingProvider.kind || "custom");
       setScope(editingProvider.scope === "workspace" ? "workspace" : "personal");
@@ -337,7 +346,12 @@ export function AddConnectionSheet({
 
   const isVerified = !credentialsModified || isCheckValidForCurrent;
   const isSubmitting = createProvider.isPending || updateProvider.isPending;
-  const canSubmit = Boolean(baseUrl.trim()) && isVerified && !isSubmitting;
+  const isChecking = probeProvider.isPending;
+  // The primary button checks unverified details itself, then saves.
+  const canStart = Boolean(baseUrl.trim()) && !isSubmitting && !isChecking;
+  // Key-only presets keep the URL under "More options"; custom endpoints and Magpie show it.
+  const showUrlUpFront =
+    selectedPreset?.id === "custom" || selectedPreset?.id === "magpie" || !selectedPreset;
 
   const handleAddHeader = () => {
     nextHeaderIdRef.current += 1;
@@ -361,11 +375,13 @@ export function AddConnectionSheet({
     setHeaders((prev) => prev.filter((row) => row.id !== id));
   };
 
-  const handleCheckConnection = async () => {
+  /** Runs the connection check; resolves to the models to save when it passes, else null. */
+  const handleCheckConnection = async (): Promise<string[] | null> => {
     const trimmedUrl = baseUrl.trim();
     if (!trimmedUrl) {
       toast.error("Enter a Base URL first");
-      return;
+      setMoreOpen(true);
+      return null;
     }
 
     const fp = currentFingerprint;
@@ -382,16 +398,17 @@ export function AddConnectionSheet({
 
       setProbeState({ fingerprint: fp, result });
 
-      if (result.ok && result.models.length > 0) {
-        const previousSet = new Set(availableModels);
-        const newlyDiscovered = result.models.filter((m) => !previousSet.has(m));
-        setAvailableModels((prev) => mergeModels(prev, result.models));
-        setSelectedModels((prev) =>
-          prev.length === 0
-            ? mergeModels([], result.models)
-            : mergeModels(prev, newlyDiscovered),
-        );
-      }
+      if (!result.ok) return null;
+      if (result.models.length === 0) return selectedModels;
+      const previousSet = new Set(availableModels);
+      const newlyDiscovered = result.models.filter((m) => !previousSet.has(m));
+      const nextSelected =
+        selectedModels.length === 0
+          ? mergeModels([], result.models)
+          : mergeModels(selectedModels, newlyDiscovered);
+      setAvailableModels((prev) => mergeModels(prev, result.models));
+      setSelectedModels(nextSelected);
+      return nextSelected;
     } catch (err) {
       setProbeState({
         fingerprint: fp,
@@ -402,6 +419,7 @@ export function AddConnectionSheet({
           error: err instanceof Error ? err.message : "Verification failed",
         },
       });
+      return null;
     }
   };
 
@@ -421,9 +439,16 @@ export function AddConnectionSheet({
     setNewModelInput("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canStart) return;
+    // One primary action: check the connection first when it hasn't passed for these details.
+    let models = selectedModels;
+    if (!isVerified) {
+      const checked = await handleCheckConnection();
+      if (!checked) return;
+      models = checked;
+    }
 
     const trimmedUrl = baseUrl.trim();
     const resolvedName =
@@ -446,7 +471,7 @@ export function AddConnectionSheet({
             apiKey: apiKey.trim() ? apiKey.trim() : undefined,
             clearApiKey: clearApiKey || undefined,
             headers: headersRecord,
-            models: selectedModels,
+            models,
           },
         },
         {
@@ -471,7 +496,7 @@ export function AddConnectionSheet({
         apiKey: apiKey.trim() || undefined,
         headers:
           Object.keys(headersRecord).length > 0 ? headersRecord : undefined,
-        models: selectedModels,
+        models,
         enabled: true,
       },
       {
@@ -624,6 +649,11 @@ export function AddConnectionSheet({
         ? `Connect ${selectedPreset.name}`
         : "Connect endpoint";
 
+  const primaryConfigureLabel =
+    !selectedPreset || selectedPreset.id === "custom" || selectedPreset.apiKeyOptional
+      ? "Connect"
+      : "Add API key";
+
   const checkButtonLabel =
     selectedPreset?.group === "api_keys" && selectedPreset.id !== "custom"
       ? "Check key"
@@ -640,11 +670,47 @@ export function AddConnectionSheet({
   const magpieDisconnecting = disconnectingId === "magpie";
   const magpieReconnecting = reconnectingId === "magpie";
 
+  /** Paired-device CLI check: "Check connection", or "Refresh status" once a session is found. */
+  const renderCliCheckButton = (primary: boolean) => (
+    <button
+      type="button"
+      disabled={subChecking}
+      onClick={() => void handleSubscriptionCheck()}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+        primary
+          ? "h-9 w-fit px-4 text-[13px] bg-foreground text-background hover:bg-foreground/90"
+          : "h-7 px-3 text-[12.5px] bg-secondary/75 text-foreground hover:bg-secondary",
+      )}
+    >
+      {subChecking && <DotGridLoader size={11} />}
+      <span>
+        {subChecking ? "Checking…" : activeSubConnected ? "Refresh status" : "Check connection"}
+      </span>
+    </button>
+  );
+
+  const renderCliCheckResult = () =>
+    subChecked && !activeSubDisconnected ? (
+      <p
+        className={cn(
+          "text-[12.5px]",
+          activeSubConnected
+            ? "text-emerald-700 dark:text-emerald-400"
+            : "text-muted-foreground-2",
+        )}
+      >
+        {activeSubConnected ? "CLI session found." : "No CLI session found."}
+      </p>
+    ) : null;
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
         showCloseButton={false}
+        // Opening on a deep link must not paint a focus ring on the back arrow.
+        initialFocus={step === "picker"}
         className="flex h-full w-full flex-col gap-0 bg-card p-0 sm:max-w-[520px]"
       >
         {/* ── Step 1: Provider Picker ────────────────────────────────────── */}
@@ -827,9 +893,7 @@ export function AddConnectionSheet({
                   <ProviderLogo provider={selectedPreset.logo} size={16} mono />
                 </span>
                 <SheetTitle className="truncate text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-                  {activeSubConnected
-                    ? selectedPreset.name
-                    : `Connect ${selectedPreset.name}`}
+                  {selectedPreset.name}
                 </SheetTitle>
               </div>
               <Button
@@ -844,238 +908,152 @@ export function AddConnectionSheet({
               </Button>
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
-              {/* Web sign-in first (no local CLI needed); the CLI and API key stay as alternatives. */}
-              {hasWebSignIn(selectedPreset.id) && (
-                <div className="flex flex-col gap-3 border-b border-border-1 pb-6 mb-6">
-                  {selectedPreset.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
-                </div>
-              )}
-              {hasWebSignIn(selectedPreset.id) && (
-                <p className="-mt-2 pb-3 text-[11.5px] font-medium tracking-wide text-muted-foreground-3 uppercase">
-                  Or use a CLI login on a paired device
-                </p>
-              )}
-              {/* Local discovery status section (flat on canvas) */}
-              <div className="flex flex-col gap-3.5 pb-6">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[14px] font-semibold text-foreground">
-                        {selectedPreset.name} subscription
-                      </h3>
-                      <ConnectionStatusPill
-                        tone={
-                          activeSubConnected
-                            ? "connected"
-                            : activeSubDisconnected
-                              ? "disconnected"
-                              : "muted"
-                        }
-                        label={
-                          activeSubConnected
-                            ? "Connected"
-                            : activeSubDisconnected
-                              ? "Disconnected"
-                              : "Not signed in"
-                        }
-                      />
-                    </div>
-                    <p className="text-[13px] leading-relaxed text-muted-foreground-2">
-                      {activeSubDisconnected
-                        ? `Disconnected from this workspace. Models and quotas from ${selectedPreset.name} stay hidden until you reconnect.`
-                        : activeSubConnected && activeSubView
-                          ? describeSubscription(activeSubView)
-                          : "Discover local credentials signed in on your machine or devbox."}
-                    </p>
-                  </div>
-                </div>
-
-                {activeSubConnected &&
-                  activeSubView &&
-                  activeSubView.windows.length > 0 && (
-                    <div className="rounded-xl bg-secondary/45 px-4 py-3">
-                      <QuotaWindows
-                        windows={activeSubView.windows}
-                        className="justify-start"
-                      />
-                    </div>
-                  )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {activeSubDisconnected ? (
-                    <button
-                      type="button"
-                      disabled={subReconnecting}
-                      onClick={() =>
-                        void handleReconnectSubscription(
-                          activeSubKey,
-                          selectedPreset.name,
-                        )
-                      }
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      {subReconnecting ? (
-                        <DotGridLoader size={11} />
-                      ) : (
-                        <RefreshCw className="size-3.5" />
-                      )}
-                      <span>{subReconnecting ? "Reconnecting…" : "Reconnect"}</span>
-                    </button>
-                  ) : activeSubConnected ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={subChecking}
-                        onClick={() => void handleSubscriptionCheck()}
-                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
-                      >
-                        <RefreshCw
-                          className={cn(
-                            "size-3.5 text-muted-foreground-1",
-                            subChecking && "animate-spin",
-                          )}
-                        />
-                        <span>{subChecking ? "Checking…" : "Refresh status"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={subDisconnecting}
-                        onClick={() =>
-                          void handleDisconnectSubscription(
-                            activeSubKey,
-                            selectedPreset.name,
-                          )
-                        }
-                        className="ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-muted-foreground-2 transition-colors hover:bg-destructive-soft/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
-                      >
-                        {subDisconnecting ? (
-                          <DotGridLoader size={11} />
-                        ) : (
-                          <Unplug className="size-3.5" />
-                        )}
-                        <span>
-                          {subDisconnecting ? "Disconnecting…" : "Disconnect"}
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
+              <div className="flex flex-col gap-3">
+                {/* A CLI session found on a paired device: compact row, like a web connection. */}
+                {!signInPending && (activeSubConnected || activeSubDisconnected) && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-3 py-2.5">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
+                        <ProviderLogo provider={selectedPreset.logo} size={16} mono />
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate text-[13.5px] font-medium text-foreground">
+                            {selectedPreset.name} CLI
+                          </span>
+                          <ConnectionStatusPill
+                            tone={activeSubConnected ? "connected" : "disconnected"}
+                            label={activeSubConnected ? "Connected" : "Disconnected"}
+                          />
                         </span>
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={subChecking}
-                      onClick={() => void handleSubscriptionCheck()}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      {subChecking && <DotGridLoader size={11} />}
-                      <span>
-                        {subChecking ? "Checking…" : "Check connection"}
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                {subChecked && !activeSubDisconnected && (
-                  <p
-                    className={cn(
-                      "text-[12.5px]",
-                      activeSubConnected
-                        ? "text-emerald-700 dark:text-emerald-400"
-                        : "text-muted-foreground-2",
-                    )}
-                  >
-                    {activeSubConnected
-                      ? "Confirmed active local session."
-                      : "No active session detected yet. Sign in below, then check again."}
-                  </p>
-                )}
-
-                {/* Only show Desktop relay note when not connected on web */}
-                {!isDesktop && !activeSubConnected && !activeSubDisconnected && (
-                  <div className="mt-1 flex items-start gap-2.5 rounded-xl bg-secondary/45 px-4 py-3 text-[12.5px]">
-                    <Laptop className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="font-medium text-foreground">
-                        Local CLI discovery uses TON 618 Desktop
-                      </span>
-                      <span className="leading-relaxed text-muted-foreground-2">
-                        Open the Desktop app to detect your local{" "}
-                        {selectedPreset.name} CLI session, or connect with an API
-                        key below.
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* CLI sign-in section (clean hairline separation, zero outer card) */}
-              {selectedPreset.cliLoginCommand && (
-                <div className="flex flex-col gap-2.5 border-t border-border-1 py-6">
-                  <div className="flex items-center gap-2 text-[13.5px] font-medium text-foreground">
-                    <Terminal className="size-3.5 text-muted-foreground-2" />
-                    <span>Sign in from terminal</span>
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-muted-foreground-2">
-                    Run this command on your machine or devbox. TON 618 picks up
-                    your subscription automatically without storing raw tokens.
-                  </p>
-                  <div className="mt-1 flex items-center justify-between gap-2 rounded-xl bg-secondary/55 px-3.5 py-2.5">
-                    <div className="flex min-w-0 items-center gap-2 font-mono text-[12.5px]">
-                      <span
-                        aria-hidden="true"
-                        className="select-none text-muted-foreground-3"
-                      >
-                        $
-                      </span>
-                      <code className="truncate text-foreground">
-                        {selectedPreset.cliLoginCommand}
-                      </code>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Copy login command"
-                      onClick={() =>
-                        void handleCopyCli(selectedPreset.cliLoginCommand!)
-                      }
-                      className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-                    >
-                      {copiedCmd ? (
-                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span className="truncate text-[12.5px] text-muted-foreground-2">
+                          {activeSubConnected && activeSubView
+                            ? describeSubscription(activeSubView)
+                            : "Hidden until you reconnect"}
+                        </span>
+                      </div>
+                      {activeSubDisconnected ? (
+                        <button
+                          type="button"
+                          disabled={subReconnecting}
+                          onClick={() =>
+                            void handleReconnectSubscription(activeSubKey, selectedPreset.name)
+                          }
+                          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-2.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          {subReconnecting ? (
+                            <DotGridLoader size={11} />
+                          ) : (
+                            <RefreshCw className="size-3.5" />
+                          )}
+                          <span>Reconnect</span>
+                        </button>
                       ) : (
-                        <Copy className="size-3.5" />
+                        <button
+                          type="button"
+                          disabled={subDisconnecting}
+                          onClick={() =>
+                            void handleDisconnectSubscription(activeSubKey, selectedPreset.name)
+                          }
+                          className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-muted-foreground-2 transition-colors hover:bg-destructive-soft/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
+                        >
+                          {subDisconnecting ? (
+                            <DotGridLoader size={11} />
+                          ) : (
+                            <Unplug className="size-3.5" />
+                          )}
+                          <span>Disconnect</span>
+                        </button>
                       )}
-                    </button>
+                    </div>
+                    {activeSubConnected && activeSubView && activeSubView.windows.length > 0 && (
+                      <div className="rounded-xl bg-secondary/45 px-4 py-3">
+                        <QuotaWindows windows={activeSubView.windows} className="justify-start" />
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* API key fallback row (directly on canvas, zero nested box) */}
-              <div className="flex items-center justify-between gap-4 border-t border-border-1 pt-6">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="text-[13.5px] font-medium text-foreground">
-                    Prefer an API key?
-                  </span>
-                  <span className="text-[12.5px] text-muted-foreground-2">
-                    Configure a direct endpoint and API key instead.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={switchSubscriptionToApiKey}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center rounded-lg bg-secondary/75 px-3.5 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary"
-                >
-                  Use API key
-                </button>
+                {selectedPreset.id === "codex" ? (
+                  <CodexWebSignIn
+                    hasOtherConnection={activeSubConnected}
+                    onPendingChange={setSignInPending}
+                  />
+                ) : selectedPreset.id === "claude" ? (
+                  <ClaudeWebSignIn hasOtherConnection={activeSubConnected} />
+                ) : (
+                  /* CLI-only subscriptions (OpenCode): the paired-device check is the primary. */
+                  <>
+                    {!activeSubConnected && !activeSubDisconnected && (
+                      <p className="text-[13px] text-muted-foreground-2">
+                        Sign in with the {selectedPreset.name} CLI on a paired device.
+                      </p>
+                    )}
+                    {!activeSubDisconnected && renderCliCheckButton(!activeSubConnected)}
+                    {renderCliCheckResult()}
+                  </>
+                )}
               </div>
-            </div>
 
-            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border-1 bg-card px-6 py-3.5">
-              <button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-secondary/75 px-4 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary"
-              >
-                Done
-              </button>
+              {!signInPending && (
+                <Disclosure label="Other ways to connect">
+                  <div className="flex flex-col divide-y divide-border-1">
+                    {hasWebSignIn(selectedPreset.id) && (
+                      <OtherWayRow
+                        title="CLI on a paired device"
+                        detail={
+                          isDesktop
+                            ? "Use a CLI login on this machine or a devbox."
+                            : "Needs TON 618 Desktop or a paired devbox."
+                        }
+                        action={activeSubDisconnected ? undefined : renderCliCheckButton(false)}
+                      >
+                        {renderCliCheckResult()}
+                      </OtherWayRow>
+                    )}
+                    {selectedPreset.cliLoginCommand && (
+                      <OtherWayRow title="Sign in from a terminal">
+                        <div className="flex items-center justify-between gap-2 rounded-xl bg-secondary/55 py-1.5 pr-1.5 pl-3.5">
+                          <div className="flex min-w-0 items-center gap-2 font-mono text-[12.5px]">
+                            <span aria-hidden="true" className="select-none text-muted-foreground-3">
+                              $
+                            </span>
+                            <code className="truncate text-foreground">
+                              {selectedPreset.cliLoginCommand}
+                            </code>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label="Copy login command"
+                            onClick={() => void handleCopyCli(selectedPreset.cliLoginCommand!)}
+                            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                          >
+                            {copiedCmd ? (
+                              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="size-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </OtherWayRow>
+                    )}
+                    <OtherWayRow
+                      title="API key"
+                      detail="Connect a direct endpoint instead."
+                      action={
+                        <button
+                          type="button"
+                          onClick={switchSubscriptionToApiKey}
+                          className="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-lg bg-secondary/75 px-3 text-[12.5px] font-medium text-foreground transition-colors hover:bg-secondary"
+                        >
+                          Use API key
+                        </button>
+                      }
+                    />
+                  </div>
+                </Disclosure>
+              )}
             </div>
           </>
         )}
@@ -1290,7 +1268,7 @@ export function AddConnectionSheet({
         {/* ── Step 4: Configure BYOK / Custom Endpoint ───────────────────── */}
         {step === "configure" && (
           <form
-            onSubmit={handleSubmit}
+            onSubmit={(e) => void handleSubmit(e)}
             className="flex min-h-0 flex-1 flex-col"
           >
             {/* Sticky Header */}
@@ -1331,140 +1309,28 @@ export function AddConnectionSheet({
               </Button>
             </div>
 
-            {/* Scrollable Body */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
-              {/* Endpoint Section */}
-              <div className="flex flex-col gap-4 pb-6">
-                <div className="text-[12px] font-medium text-muted-foreground-2">
-                  Endpoint &amp; credentials
-                </div>
-
-                {/* Scope 2-option selector */}
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[12.5px] font-medium text-muted-foreground-1">
-                    Scope
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="Connection scope"
-                    className="grid grid-cols-2 gap-2"
-                  >
-                    {(
-                      [
-                        {
-                          value: "personal" as const,
-                          title: "Personal",
-                          subtitle: "Private to your account",
-                          Icon: Lock,
-                        },
-                        {
-                          value: "workspace" as const,
-                          title: "Workspace",
-                          subtitle: "Shared with teammates",
-                          Icon: Users,
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = scope === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setScope(opt.value)}
-                          className={cn(
-                            "flex cursor-pointer items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
-                            active
-                              ? "bg-secondary/85 text-foreground ring-1 ring-foreground/20"
-                              : "bg-secondary/35 text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
-                          )}
-                        >
-                          <opt.Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                          <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate text-[13px] font-medium text-foreground">
-                              {opt.title}
-                            </span>
-                            <span className="truncate text-[11.5px] text-muted-foreground-2">
-                              {opt.subtitle}
-                            </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+            {/* Scrollable Body: the key up front, everything else under "More options". */}
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-6">
+              <div className="flex flex-col gap-4">
+                {showUrlUpFront && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label
+                      htmlFor="conn-url"
+                      className="text-[12.5px] text-muted-foreground-1"
+                    >
+                      Base URL
+                    </Label>
+                    <Input
+                      id="conn-url"
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="https://api.example.com/v1"
+                      className="h-9 rounded-lg font-mono text-[12.5px]"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
                   </div>
-                </div>
-
-                {/* Name */}
-                <div className="flex flex-col gap-1.5">
-                  <Label
-                    htmlFor="conn-name"
-                    className="text-[12.5px] text-muted-foreground-1"
-                  >
-                    Name
-                  </Label>
-                  <Input
-                    id="conn-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={
-                      selectedPreset?.defaultName || "My custom endpoint"
-                    }
-                    className="h-9 rounded-lg"
-                  />
-                </div>
-
-                {/* Base URL */}
-                <div className="flex flex-col gap-1.5">
-                  <Label
-                    htmlFor="conn-url"
-                    className="text-[12.5px] text-muted-foreground-1"
-                  >
-                    Base URL
-                  </Label>
-                  <Input
-                    id="conn-url"
-                    value={baseUrl}
-                    onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="https://api.example.com/v1"
-                    className="h-9 rounded-lg font-mono text-[12.5px]"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </div>
-
-                {/* API format 3-segment toggle */}
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-[12.5px] font-medium text-muted-foreground-1">
-                    API format
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="API format"
-                    className="grid grid-cols-3 gap-1 rounded-xl bg-secondary/55 p-1"
-                  >
-                    {WIRE_API_OPTIONS.map((opt) => {
-                      const active = wireApi === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setWireApi(opt.value)}
-                          className={cn(
-                            "cursor-pointer whitespace-nowrap rounded-lg px-2 py-1.5 text-center text-[12px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
-                            active
-                              ? "bg-card font-medium text-foreground shadow-plate"
-                              : "text-muted-foreground-2 hover:text-foreground",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                )}
 
                 {/* API key */}
                 <div className="flex flex-col gap-1.5">
@@ -1531,282 +1397,398 @@ export function AddConnectionSheet({
                   </div>
                   {isEdit && editingProvider?.hasApiKey && !clearApiKey && (
                     <span className="text-[11.5px] text-muted-foreground-3">
-                      Stored key {editingProvider.apiKeyHint || "configured"} ·
-                      reused during verification unless replaced.
+                      Stored key {editingProvider.apiKeyHint || "configured"}
                     </span>
                   )}
                 </div>
 
-                {/* Custom Headers */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium text-muted-foreground-1">
-                      Headers
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAddHeader}
-                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/75 hover:text-foreground"
-                    >
-                      <Plus className="size-3" />
-                      <span>Add header</span>
-                    </button>
-                  </div>
-                  {headers.length > 0 && (
-                    <div className="flex flex-col gap-1.5">
-                      {headers.map((row) => (
-                        <div
-                          key={row.id}
-                          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-1.5"
-                        >
-                          <Input
-                            value={row.key}
-                            onChange={(e) =>
-                              handleUpdateHeader(row.id, "key", e.target.value)
-                            }
-                            placeholder="Header name"
-                            aria-label="Header name"
-                            className="h-8 rounded-lg font-mono text-[12px]"
-                            autoComplete="off"
-                            spellCheck={false}
-                          />
-                          <Input
-                            value={row.value}
-                            onChange={(e) =>
-                              handleUpdateHeader(
-                                row.id,
-                                "value",
-                                e.target.value,
-                              )
-                            }
-                            placeholder="Value"
-                            aria-label="Header value"
-                            className="h-8 rounded-lg font-mono text-[12px]"
-                            autoComplete="off"
-                            spellCheck={false}
-                          />
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label="Remove header"
-                            onClick={() => handleRemoveHeader(row.id)}
-                            className="rounded-lg text-muted-foreground-2 hover:text-foreground"
-                          >
-                            <X className="size-3.5" />
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Verification Row */}
-                <div className="flex flex-col gap-2.5 pt-1">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={probeProvider.isPending || !baseUrl.trim()}
-                      onClick={() => void handleCheckConnection()}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
-                    >
-                      {probeProvider.isPending && <DotGridLoader size={11} />}
-                      <span>
-                        {probeProvider.isPending
-                          ? "Checking…"
-                          : checkButtonLabel}
-                      </span>
-                    </button>
-                    <span className="text-[12.5px] text-muted-foreground-2">
-                      Verifies reachability and fetches available models
+                {isCheckValidForCurrent && probeState && (
+                  <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-[12.5px] text-emerald-700 dark:text-emerald-400">
+                    <Check className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 tabular-nums">
+                      Connected · {probeState.result.latencyMs}ms ·{" "}
+                      {probeState.result.models.length}{" "}
+                      {probeState.result.models.length === 1 ? "model" : "models"}
                     </span>
                   </div>
+                )}
 
-                  {isCheckValidForCurrent && probeState && (
-                    <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3.5 py-2.5 text-[12.5px] text-emerald-700 dark:text-emerald-400">
-                      <Check className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 tabular-nums">
-                        Connected · {probeState.result.latencyMs}ms ·{" "}
-                        {probeState.result.models.length}{" "}
-                        {probeState.result.models.length === 1
-                          ? "model"
-                          : "models"}{" "}
-                        available
-                      </span>
-                    </div>
-                  )}
+                {isCheckFailedForCurrent && probeState && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl bg-destructive-soft/65 px-3.5 py-2.5 text-[12.5px] text-destructive"
+                  >
+                    <span className="min-w-0 flex-1 leading-relaxed">
+                      {probeState.result.error || "Unable to connect to endpoint"}
+                    </span>
+                  </div>
+                )}
 
-                  {isCheckFailedForCurrent && probeState && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-xl bg-destructive-soft/65 px-3.5 py-2.5 text-[12.5px] text-destructive"
-                    >
-                      <span className="min-w-0 flex-1 leading-relaxed">
-                        {probeState.result.error ||
-                          "Unable to connect to endpoint"}
-                      </span>
-                    </div>
-                  )}
-
-                  {isCheckStale && (
-                    <div className="rounded-xl bg-secondary/45 px-3.5 py-2 text-[12.5px] text-muted-foreground-2">
-                      Connection details changed — run {checkButtonLabel} again
-                      to verify.
-                    </div>
-                  )}
-                </div>
+                {isCheckStale && (
+                  <div className="rounded-xl bg-secondary/45 px-3.5 py-2 text-[12.5px] text-muted-foreground-2">
+                    Details changed since the last check.
+                  </div>
+                )}
               </div>
 
-              {/* Models Section (flat borderless inset panel, hairline separated) */}
-              <div className="flex flex-col gap-2.5 border-t border-border-1 pt-6">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-medium text-foreground tabular-nums">
-                    Serves {selectedModels.length}{" "}
-                    {selectedModels.length === 1 ? "model" : "models"}
-                  </span>
-                  {availableModels.length > 0 && (
-                    <div className="flex items-center gap-3 text-[12px]">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedModels([...availableModels])
-                        }
-                        className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
+              <Disclosure
+                label={isEdit ? "Details" : "More options"}
+                open={moreOpen}
+                onOpenChange={setMoreOpen}
+              >
+                <div className="flex flex-col gap-4">
+                    {/* Scope 2-option selector */}
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[12.5px] font-medium text-muted-foreground-1">
+                        Scope
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Connection scope"
+                        className="grid grid-cols-2 gap-2"
                       >
-                        Select all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedModels([])}
-                        className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
-                      >
-                        None
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-col overflow-hidden rounded-xl bg-secondary/40">
-                  {availableModels.length > 6 && (
-                    <div className="border-b border-border-1/70 px-3 py-2">
-                      <div className="flex h-7 items-center gap-1.5 rounded-lg bg-card/75 px-2.5">
-                        <Search className="size-3 shrink-0 text-muted-foreground-2" />
-                        <input
-                          type="text"
-                          value={modelFilter}
-                          onChange={(e) => setModelFilter(e.target.value)}
-                          placeholder={`Filter ${availableModels.length} models`}
-                          className="h-full min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground-3"
-                        />
-                        {modelFilter && (
-                          <button
-                            type="button"
-                            aria-label="Clear model filter"
-                            onClick={() => setModelFilter("")}
-                            className="cursor-pointer text-muted-foreground-2 hover:text-foreground"
-                          >
-                            <X className="size-3" />
-                          </button>
-                        )}
+                        {(
+                          [
+                            {
+                              value: "personal" as const,
+                              title: "Personal",
+                              subtitle: "Private to your account",
+                              Icon: Lock,
+                            },
+                            {
+                              value: "workspace" as const,
+                              title: "Workspace",
+                              subtitle: "Shared with teammates",
+                              Icon: Users,
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = scope === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => setScope(opt.value)}
+                              className={cn(
+                                "flex cursor-pointer items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                                active
+                                  ? "bg-secondary/85 text-foreground ring-1 ring-foreground/20"
+                                  : "bg-secondary/35 text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
+                              )}
+                            >
+                              <opt.Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
+                              <span className="flex min-w-0 flex-col gap-0.5">
+                                <span className="truncate text-[13px] font-medium text-foreground">
+                                  {opt.title}
+                                </span>
+                                <span className="truncate text-[11.5px] text-muted-foreground-2">
+                                  {opt.subtitle}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
-                  )}
 
-                  {availableModels.length === 0 ? (
-                    <div className="px-4 py-5 text-center text-[12.5px] text-muted-foreground-2">
-                      Run {checkButtonLabel} to discover models, or add a model
-                      ID manually below.
-                    </div>
-                  ) : visibleModels.length === 0 ? (
-                    <div className="px-4 py-5 text-center text-[12.5px] text-muted-foreground-2">
-                      No models match “{modelFilter.trim()}”.
-                    </div>
-                  ) : (
-                    <div className="max-h-52 divide-y divide-border-1/50 overflow-y-auto">
-                      {visibleModels.map((modelId) => {
-                        const checked = selectedModels.includes(modelId);
-                        return (
-                          <button
-                            key={modelId}
-                            type="button"
-                            role="checkbox"
-                            aria-checked={checked}
-                            onClick={() => handleToggleModel(modelId)}
-                            className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-secondary/50"
-                          >
-                            <span
-                              className={cn(
-                                "flex size-4 shrink-0 items-center justify-center rounded-[5px] transition-colors",
-                                checked
-                                  ? "bg-foreground text-background"
-                                  : "bg-card ring-1 ring-border-2",
-                              )}
-                            >
-                              {checked && <Check className="size-2.5" />}
-                            </span>
-                            <span
-                              className={cn(
-                                "min-w-0 flex-1 truncate font-mono text-[12.5px]",
-                                checked
-                                  ? "text-foreground"
-                                  : "text-muted-foreground-2",
-                              )}
-                            >
-                              {modelId}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Inline + Add model row */}
-                  <div className="flex items-center gap-2 border-t border-border-1/70 p-2.5">
-                    <Input
-                      value={newModelInput}
-                      onChange={(e) => setNewModelInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleAddCustomModel();
+                    {/* Name */}
+                    <div className="flex flex-col gap-1.5">
+                      <Label
+                        htmlFor="conn-name"
+                        className="text-[12.5px] text-muted-foreground-1"
+                      >
+                        Name
+                      </Label>
+                      <Input
+                        id="conn-name"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder={
+                          selectedPreset?.defaultName || "My custom endpoint"
                         }
-                      }}
-                      placeholder="Add model ID manually"
-                      aria-label="Add model ID"
-                      className="h-8 min-w-0 flex-1 rounded-lg bg-card font-mono text-[12px]"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    <button
-                      type="button"
-                      disabled={!newModelInput.trim()}
-                      onClick={handleAddCustomModel}
-                      className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-secondary/85 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-45"
-                    >
-                      <Plus className="size-3" />
-                      <span>Add</span>
-                    </button>
+                        className="h-9 rounded-lg"
+                      />
+                    </div>
+
+                    {!showUrlUpFront && (
+                      <div className="flex flex-col gap-1.5">
+                        <Label
+                          htmlFor="conn-url"
+                          className="text-[12.5px] text-muted-foreground-1"
+                        >
+                          Base URL
+                        </Label>
+                        <Input
+                          id="conn-url"
+                          value={baseUrl}
+                          onChange={(e) => setBaseUrl(e.target.value)}
+                          placeholder="https://api.example.com/v1"
+                          className="h-9 rounded-lg font-mono text-[12.5px]"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </div>
+                    )}
+
+                    {/* API format 3-segment toggle */}
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-[12.5px] font-medium text-muted-foreground-1">
+                        API format
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="API format"
+                        className="grid grid-cols-3 gap-1 rounded-xl bg-secondary/55 p-1"
+                      >
+                        {WIRE_API_OPTIONS.map((opt) => {
+                          const active = wireApi === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => setWireApi(opt.value)}
+                              className={cn(
+                                "cursor-pointer whitespace-nowrap rounded-lg px-2 py-1.5 text-center text-[12px] transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                                active
+                                  ? "bg-card font-medium text-foreground shadow-plate"
+                                  : "text-muted-foreground-2 hover:text-foreground",
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Custom Headers */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-medium text-muted-foreground-1">
+                          Headers
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleAddHeader}
+                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary/75 hover:text-foreground"
+                        >
+                          <Plus className="size-3" />
+                          <span>Add header</span>
+                        </button>
+                      </div>
+                      {headers.length > 0 && (
+                        <div className="flex flex-col gap-1.5">
+                          {headers.map((row) => (
+                            <div
+                              key={row.id}
+                              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-1.5"
+                            >
+                              <Input
+                                value={row.key}
+                                onChange={(e) =>
+                                  handleUpdateHeader(row.id, "key", e.target.value)
+                                }
+                                placeholder="Header name"
+                                aria-label="Header name"
+                                className="h-8 rounded-lg font-mono text-[12px]"
+                                autoComplete="off"
+                                spellCheck={false}
+                              />
+                              <Input
+                                value={row.value}
+                                onChange={(e) =>
+                                  handleUpdateHeader(
+                                    row.id,
+                                    "value",
+                                    e.target.value,
+                                  )
+                                }
+                                placeholder="Value"
+                                aria-label="Header value"
+                                className="h-8 rounded-lg font-mono text-[12px]"
+                                autoComplete="off"
+                                spellCheck={false}
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label="Remove header"
+                                onClick={() => handleRemoveHeader(row.id)}
+                                className="rounded-lg text-muted-foreground-2 hover:text-foreground"
+                              >
+                                <X className="size-3.5" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={probeProvider.isPending || !baseUrl.trim()}
+                        onClick={() => void handleCheckConnection()}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {probeProvider.isPending && <DotGridLoader size={11} />}
+                        <span>{probeProvider.isPending ? "Checking…" : checkButtonLabel}</span>
+                      </button>
+                      <span className="text-[12.5px] text-muted-foreground-2">
+                        Also lists the models.
+                      </span>
+                    </div>
+
+                  {/* Models Section (flat borderless inset panel, hairline separated) */}
+                  <div className="flex flex-col gap-2.5 border-t border-border-1 pt-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-foreground tabular-nums">
+                        Serves {selectedModels.length}{" "}
+                        {selectedModels.length === 1 ? "model" : "models"}
+                      </span>
+                      {availableModels.length > 0 && (
+                        <div className="flex items-center gap-3 text-[12px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedModels([...availableModels])
+                            }
+                            className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
+                          >
+                            Select all
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedModels([])}
+                            className="cursor-pointer text-muted-foreground-2 transition-colors hover:text-foreground"
+                          >
+                            None
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col overflow-hidden rounded-xl bg-secondary/40">
+                      {availableModels.length > 6 && (
+                        <div className="border-b border-border-1/70 px-3 py-2">
+                          <div className="flex h-7 items-center gap-1.5 rounded-lg bg-card/75 px-2.5">
+                            <Search className="size-3 shrink-0 text-muted-foreground-2" />
+                            <input
+                              type="text"
+                              value={modelFilter}
+                              onChange={(e) => setModelFilter(e.target.value)}
+                              placeholder={`Filter ${availableModels.length} models`}
+                              className="h-full min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground-3"
+                            />
+                            {modelFilter && (
+                              <button
+                                type="button"
+                                aria-label="Clear model filter"
+                                onClick={() => setModelFilter("")}
+                                className="cursor-pointer text-muted-foreground-2 hover:text-foreground"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {availableModels.length === 0 ? (
+                        <div className="px-4 py-5 text-center text-[12.5px] text-muted-foreground-2">
+                          {checkButtonLabel} to list models, or add one below.
+                        </div>
+                      ) : visibleModels.length === 0 ? (
+                        <div className="px-4 py-5 text-center text-[12.5px] text-muted-foreground-2">
+                          No models match “{modelFilter.trim()}”.
+                        </div>
+                      ) : (
+                        <div className="max-h-52 divide-y divide-border-1/50 overflow-y-auto">
+                          {visibleModels.map((modelId) => {
+                            const checked = selectedModels.includes(modelId);
+                            return (
+                              <button
+                                key={modelId}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={checked}
+                                onClick={() => handleToggleModel(modelId)}
+                                className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-secondary/50"
+                              >
+                                <span
+                                  className={cn(
+                                    "flex size-4 shrink-0 items-center justify-center rounded-[5px] transition-colors",
+                                    checked
+                                      ? "bg-foreground text-background"
+                                      : "bg-card ring-1 ring-border-2",
+                                  )}
+                                >
+                                  {checked && <Check className="size-2.5" />}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "min-w-0 flex-1 truncate font-mono text-[12.5px]",
+                                    checked
+                                      ? "text-foreground"
+                                      : "text-muted-foreground-2",
+                                  )}
+                                >
+                                  {modelId}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Inline + Add model row */}
+                      <div className="flex items-center gap-2 border-t border-border-1/70 p-2.5">
+                        <Input
+                          value={newModelInput}
+                          onChange={(e) => setNewModelInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAddCustomModel();
+                            }
+                          }}
+                          placeholder="Add model ID manually"
+                          aria-label="Add model ID"
+                          className="h-8 min-w-0 flex-1 rounded-lg bg-card font-mono text-[12px]"
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        <button
+                          type="button"
+                          disabled={!newModelInput.trim()}
+                          onClick={handleAddCustomModel}
+                          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-secondary/85 px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-45"
+                        >
+                          <Plus className="size-3" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </Disclosure>
             </div>
 
-            {/* Sticky Footer with Mandatory Verification Gate */}
+            {/* Sticky footer: one primary action that verifies, then saves. */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border-1 bg-card px-6 py-3.5">
               <div className="min-w-0 text-[12px] text-muted-foreground-2">
-                {!isVerified ? (
-                  <span>
-                    {isEdit
-                      ? `Run ${checkButtonLabel} to verify updated credentials`
-                      : `Run ${checkButtonLabel} to verify before connecting`}
-                  </span>
-                ) : isCheckValidForCurrent ? (
+                {isCheckValidForCurrent && (
                   <ConnectionStatusPill
                     tone="connected"
                     label="Verified"
                     className="px-2 py-0.5 text-[11px]"
                   />
-                ) : null}
+                )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <button
@@ -1818,18 +1800,20 @@ export function AddConnectionSheet({
                 </button>
                 <button
                   type="submit"
-                  disabled={!canSubmit}
+                  disabled={!canStart}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-4 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-40"
                 >
-                  {isSubmitting && <DotGridLoader size={11} />}
+                  {(isSubmitting || isChecking) && <DotGridLoader size={11} />}
                   <span>
-                    {isEdit
-                      ? isSubmitting
-                        ? "Saving…"
-                        : "Save changes"
+                    {isChecking
+                      ? "Checking…"
                       : isSubmitting
-                        ? "Connecting…"
-                        : "Connect"}
+                        ? isEdit
+                          ? "Saving…"
+                          : "Adding…"
+                        : isEdit
+                          ? "Save changes"
+                          : primaryConfigureLabel}
                   </span>
                 </button>
               </div>

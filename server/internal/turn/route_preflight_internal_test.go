@@ -1,0 +1,107 @@
+package turn
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+func TestClassifyRouteFailure(t *testing.T) {
+	cases := []struct {
+		name     string
+		h        protocol.HarnessID
+		kind     protocol.ModelRouteKind
+		meta     harness.RouteMeta
+		code     string
+		msg      string
+		wantCode string // "" = not a route failure
+		wantIn   string
+	}{
+		{"claude not logged in", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"claude_error", "Invalid API key · Please run /login", ErrorCodeSubscriptionNotConnected, "Claude subscription not connected"},
+		{"codex not logged in", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:codex"},
+			"codex_error", "Not logged in. Run `codex login` first.", ErrorCodeSubscriptionNotConnected, "Codex subscription not connected"},
+		{"subscription token expired", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"gateway_auth_error", "API Error: 401 OAuth token has expired", ErrorCodeUpstreamAuth, "Reconnect it in Settings > Models"},
+		{"official not configured", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
+			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "isn't set up"},
+		{"official maker missing", protocol.HarnessOpenCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
+			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Pick another model"},
+		{"official unreachable", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
+			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "can't reach"},
+		{"byok key rejected", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter", Provider: "openrouter"},
+			"provider_error", "API Error: 401 invalid x-api-key", ErrorCodeUpstreamAuth, "OpenRouter rejected the API key. Update the key in Settings > Models.\n\nDetails: API Error: 401 invalid x-api-key"},
+		{"byok key missing", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "DeepSeek"},
+			"", "missing api key for provider", ErrorCodeMissingAPIKey, "No API key for DeepSeek"},
+		{"preclassified code passes", protocol.HarnessCodex, protocol.RouteKindSubscription, harness.RouteMeta{},
+			ErrorCodeSubscriptionNotConnected, "Codex subscription not connected.", ErrorCodeSubscriptionNotConnected, "Codex"},
+		{"official 5xx is not a route failure", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
+			"llm_error", "API Error: 500 internal server error", "", ""},
+		{"rate limit is not a route failure", protocol.HarnessClaudeCode, protocol.RouteKindSubscription, harness.RouteMeta{RouteID: "subscription:claude"},
+			"rate_limited", "API Error: 429 rate limit", "", ""},
+		{"magpie auth stays a gateway error", protocol.HarnessClaudeCode, protocol.RouteKindMagpie, harness.RouteMeta{RouteID: "magpie"},
+			"gateway_auth_error", "API Error: 401 invalid api key", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyRouteFailure(tc.h, tc.kind, tc.meta, tc.code, tc.msg)
+			if tc.wantCode == "" {
+				if got != nil {
+					t.Fatalf("got %+v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Code != tc.wantCode || !strings.Contains(got.Message, tc.wantIn) {
+				t.Fatalf("got %+v, want code %q containing %q", got, tc.wantCode, tc.wantIn)
+			}
+		})
+	}
+}
+
+func TestClassifyTurnFailureRouteErrorsAreSanitizedAndActionable(t *testing.T) {
+	res := classifyTurnFailure(turnFailureInput{
+		Harness:   protocol.HarnessClaudeCode,
+		RouteKind: protocol.RouteKindSubscription,
+		RouteMeta: harness.RouteMeta{RouteID: "subscription:claude"},
+		Code:      "claude_error",
+		Message:   "Error: Invalid API key · Please run /login\n    at Object.<anonymous> (cli.js:12:3)",
+	})
+	if res.Code != ErrorCodeSubscriptionNotConnected || !res.Sanitized || strings.Contains(res.Message, "cli.js") {
+		t.Fatalf("got %+v", res)
+	}
+	// Official upstream 503 with no upstream configured: classified, not masked behind the generic gateway notice.
+	res = classifyTurnFailure(turnFailureInput{
+		Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindOfficial,
+		RouteMeta: harness.RouteMeta{RouteID: "official"}, Code: "llm_error",
+		Message: "API Error: 503 the official gateway has no upstream configured",
+	})
+	if res.Code != ErrorCodeOfficialUnavailable {
+		t.Fatalf("official: got %+v", res)
+	}
+	// Billing still wins over route classification.
+	res = classifyTurnFailure(turnFailureInput{
+		RouteKind: protocol.RouteKindOfficial, Code: "out_of_credits", Message: "Out of credits",
+	})
+	if res.Code != "out_of_credits" {
+		t.Fatalf("billing: got %+v", res)
+	}
+}
+
+func TestSubscriptionLabel(t *testing.T) {
+	for _, tc := range []struct {
+		h     protocol.HarnessID
+		route string
+		want  string
+	}{
+		{protocol.HarnessClaudeCode, "subscription:claude", "Claude"},
+		{protocol.HarnessCodex, "subscription:codex", "Codex"},
+		{protocol.HarnessCodex, "", "Codex"},
+		{protocol.HarnessOpenCode, "", "subscription"},
+	} {
+		if got := SubscriptionLabel(tc.h, tc.route); got != tc.want {
+			t.Fatalf("SubscriptionLabel(%s,%q) = %q, want %q", tc.h, tc.route, got, tc.want)
+		}
+	}
+}
