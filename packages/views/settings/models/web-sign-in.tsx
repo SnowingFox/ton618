@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Copy, ExternalLink, Globe, KeyRound, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Unplug } from "lucide-react";
 import {
   useCancelCodexDevice,
   useCodexDeviceSession,
@@ -10,9 +10,18 @@ import {
   type ModelConnection,
   type ModelConnectionProvider,
 } from "@ton618/core";
-import { DotGridLoader, Input, ProviderLogo, Skeleton, cn, toast } from "@ton618/ui";
+import {
+  DotGridLoader,
+  Input,
+  ProviderLogo,
+  Skeleton,
+  cn,
+  copyText,
+  toast,
+} from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ConnectionStatusPill } from "./add-connection-sheet";
+import { codexPrerequisiteHint, type CodexPrerequisiteHint } from "./codex-device-hint";
 
 /*
  * Web sign-in for subscriptions (Settings → Models → Connect Codex / Claude). The connection is
@@ -21,10 +30,12 @@ import { ConnectionStatusPill } from "./add-connection-sheet";
  * `claude setup-token` prints (Anthropic has no web OAuth for third-party apps).
  */
 
-const PRIMARY_BUTTON =
-  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-foreground px-3.5 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50";
-const SECONDARY_BUTTON =
+export const PRIMARY_BUTTON =
+  "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-foreground px-4 text-[13px] font-medium text-background transition-colors hover:bg-foreground/90 disabled:pointer-events-none disabled:opacity-50";
+export const SECONDARY_BUTTON =
   "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50";
+export const QUIET_BUTTON =
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium text-muted-foreground-2 transition-colors hover:bg-secondary/75 hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
 
 export const MODEL_CONNECTION_LABELS: Record<ModelConnectionProvider, string> = {
   codex: "Codex (ChatGPT)",
@@ -38,24 +49,19 @@ function connectionLogo(provider: ModelConnectionProvider): string {
 /** Web-connected subscriptions of one provider (or all when `provider` is omitted). */
 export function WebConnectionList({
   provider,
+  compact = false,
   className,
 }: {
   provider?: ModelConnectionProvider;
+  /** Account and plan only (the connect sheet); the full list adds when it was signed in. */
+  compact?: boolean;
   className?: string;
 }): React.JSX.Element | null {
   const query = useModelConnections();
   const remove = useDeleteModelConnection();
   const rows = (query.data ?? []).filter((c) => !provider || c.provider === provider);
   if (query.isLoading) {
-    return (
-      <div className={cn("flex items-center gap-3 py-2", className)}>
-        <Skeleton className="size-8 rounded-xl" />
-        <div className="flex flex-1 flex-col gap-1.5">
-          <Skeleton className="h-3.5 w-28" />
-          <Skeleton className="h-3 w-40" />
-        </div>
-      </div>
-    );
+    return <WebConnectionRowSkeleton className={className} />;
   }
   if (rows.length === 0) return null;
   return (
@@ -64,10 +70,11 @@ export function WebConnectionList({
         <WebConnectionRow
           key={c.id}
           connection={c}
+          compact={compact}
           removing={remove.isPending && remove.variables === c.id}
           onRemove={() =>
             remove.mutate(c.id, {
-              onSuccess: () => toast.success(`Removed ${c.label}`),
+              onSuccess: () => toast.success(`Disconnected ${c.label}`),
               onError: (err) => toast.error(err.message),
             })
           }
@@ -77,22 +84,37 @@ export function WebConnectionList({
   );
 }
 
+function WebConnectionRowSkeleton({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <div className={cn("flex items-center gap-3 py-2.5", className)}>
+      <Skeleton className="size-8 rounded-xl" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <Skeleton className="h-3.5 w-28" />
+        <Skeleton className="h-3 w-40" />
+      </div>
+    </div>
+  );
+}
+
 function WebConnectionRow({
   connection,
+  compact,
   removing,
   onRemove,
 }: {
   connection: ModelConnection;
+  compact: boolean;
   removing: boolean;
   onRemove: () => void;
 }): React.JSX.Element {
   const detail = [
     connection.accountLabel,
     connection.planType ? `${connection.planType} plan` : "",
-    `Signed in on the web ${formatRelativeTimeAgo(connection.createdAt)}`,
+    compact ? "" : `Signed in on the web ${formatRelativeTimeAgo(connection.createdAt)}`,
   ]
     .filter(Boolean)
     .join(" · ");
+  const needsReconnect = connection.status === "needs_reconnect";
   return (
     <div className="flex items-center gap-3 py-2.5">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-secondary/65 text-foreground">
@@ -104,15 +126,15 @@ function WebConnectionRow({
             {connection.label || MODEL_CONNECTION_LABELS[connection.provider]}
           </span>
           <ConnectionStatusPill
-            tone={connection.status === "connected" ? "connected" : "disconnected"}
-            label={connection.status === "connected" ? "Connected" : "Reconnect needed"}
+            tone={needsReconnect ? "disconnected" : "connected"}
+            label={needsReconnect ? "Reconnect needed" : "Connected"}
           />
         </span>
-        <span className="truncate text-[12.5px] text-muted-foreground-2">
-          {connection.status === "needs_reconnect" && connection.lastError
-            ? connection.lastError
-            : detail}
-        </span>
+        {(needsReconnect && connection.lastError) || detail ? (
+          <span className="truncate text-[12.5px] text-muted-foreground-2">
+            {needsReconnect && connection.lastError ? connection.lastError : detail}
+          </span>
+        ) : null}
       </div>
       <button
         type="button"
@@ -120,47 +142,122 @@ function WebConnectionRow({
         onClick={onRemove}
         className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-muted-foreground-2 transition-colors hover:bg-destructive-soft/50 hover:text-destructive disabled:pointer-events-none disabled:opacity-50"
       >
-        {removing ? <DotGridLoader size={11} /> : <Trash2 className="size-3.5" />}
-        <span>Remove</span>
+        {removing ? <DotGridLoader size={11} /> : <Unplug className="size-3.5" />}
+        <span>Disconnect</span>
       </button>
     </div>
   );
 }
 
-function SectionHeading({
-  icon,
-  title,
-  badge,
+/** Copy button with a short check-mark confirmation. */
+function CopyButton({
+  text,
+  label,
+  className,
+  iconClassName = "size-4",
 }: {
-  icon: React.ReactNode;
-  title: string;
-  badge?: string;
+  text: string;
+  label: string;
+  className?: string;
+  iconClassName?: string;
 }): React.JSX.Element {
+  const [copied, setCopied] = React.useState(false);
   return (
-    <div className="flex items-center gap-2 text-[13.5px] font-medium text-foreground">
-      {icon}
-      <span>{title}</span>
-      {badge && (
-        <span className="rounded-full bg-secondary px-1.5 py-px text-[10.5px] font-medium text-muted-foreground-1">
-          {badge}
-        </span>
+    <button
+      type="button"
+      aria-label={label}
+      onClick={async () => {
+        if (await copyText(text)) {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1500);
+        } else {
+          toast.error("Couldn't copy");
+        }
+      }}
+      className={cn(
+        "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground",
+        className,
       )}
+    >
+      {copied ? (
+        <Check className={cn(iconClassName, "text-emerald-600 dark:text-emerald-400")} />
+      ) : (
+        <Copy className={iconClassName} />
+      )}
+    </button>
+  );
+}
+
+/** How many web connections a provider has, and whether the list is still loading. */
+function useProviderConnections(provider: ModelConnectionProvider) {
+  const query = useModelConnections();
+  return {
+    loading: query.isLoading,
+    count: (query.data ?? []).filter((c) => c.provider === provider).length,
+  };
+}
+
+function SignInSkeleton(): React.JSX.Element {
+  return (
+    <div className="flex flex-col gap-3">
+      <Skeleton className="h-3.5 w-64" />
+      <Skeleton className="h-9 w-44 rounded-lg" />
     </div>
   );
 }
 
-/** Codex: OpenAI device-code sign-in (no CLI needed). */
-export function CodexWebSignIn(): React.JSX.Element {
+/** The one inline hint for a disabled device-code setting; never shown otherwise. */
+export function CodexPrerequisiteNote({
+  hint,
+}: {
+  hint: CodexPrerequisiteHint;
+}): React.JSX.Element {
+  return (
+    <p className="text-[12.5px] leading-relaxed text-muted-foreground-1">
+      {hint === "workspace" ? (
+        <>Ask your workspace owner to allow device-code sign-in for Codex, then try again.</>
+      ) : (
+        <>
+          Turn on <span className="font-medium text-foreground">device code authorization for Codex</span>{" "}
+          in{" "}
+          <a
+            href="https://chatgpt.com/#settings/Security"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline decoration-border-2 underline-offset-2 transition-colors hover:text-foreground"
+          >
+            ChatGPT Settings → Security
+          </a>
+          , then try again.
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Codex: OpenAI device-code sign-in (no CLI needed). Idle: one "Sign in with ChatGPT" button.
+ * Pending: the code, "Open verification page" and a waiting indicator. Connected: compact rows.
+ */
+export function CodexWebSignIn({
+  hasOtherConnection = false,
+  onPendingChange,
+}: {
+  /** A paired-device CLI session already connects Codex: offer sign-in as a quiet action. */
+  hasOtherConnection?: boolean;
+  /** Told when a device code goes on screen and off it (the sheet hides everything else). */
+  onPendingChange?: (pending: boolean) => void;
+}): React.JSX.Element {
   const start = useStartCodexDevice();
   const cancel = useCancelCodexDevice();
+  const connections = useProviderConnections("codex");
   const [sessionId, setSessionId] = React.useState<string | undefined>(undefined);
   const sessionQuery = useCodexDeviceSession(sessionId);
   const session = sessionQuery.data ?? start.data;
-  const [copied, setCopied] = React.useState(false);
   const status = sessionId ? session?.status : undefined;
 
   React.useEffect(() => {
-    if (status === "connected") toast.success("Codex subscription connected");
+    if (status === "connected") toast.success("Codex connected");
   }, [status]);
 
   // Stop polling a pending session when the sheet closes.
@@ -175,137 +272,136 @@ export function CodexWebSignIn(): React.JSX.Element {
   );
 
   const begin = () => {
-    setCopied(false);
+    // Drop a settled session so its error doesn't linger while the new code is requested.
+    setSessionId(undefined);
     start.mutate(undefined, {
       onSuccess: (s) => setSessionId(s.sessionId),
-      onError: (err) => toast.error(err.message),
     });
   };
 
-  const copyCode = async () => {
-    if (!session?.userCode) return;
-    try {
-      await navigator.clipboard.writeText(session.userCode);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      toast.error("Couldn't copy the code");
-    }
+  const stop = () => {
+    if (sessionId) cancel.mutate(sessionId);
+    setSessionId(undefined);
+    start.reset();
   };
 
   const pending = status === "pending";
+  const showingCode = pending && Boolean(session);
+  React.useEffect(() => {
+    onPendingChange?.(showingCode);
+  }, [showingCode, onPendingChange]);
   const failed = status === "expired" || status === "denied" || status === "error";
+  const startError = start.error?.message;
+  const errorText = failed
+    ? session?.message ||
+      (status === "expired"
+        ? "The code expired."
+        : status === "denied"
+          ? "OpenAI declined the sign-in."
+          : "The sign-in failed.")
+    : startError;
+  const hint = codexPrerequisiteHint({
+    status: failed ? status : undefined,
+    message: failed ? session?.message : undefined,
+    error: startError,
+  });
+
+  if (connections.loading) return <SignInSkeleton />;
+  const connected = connections.count > 0 || hasOtherConnection;
+
+  if (pending && session) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 rounded-xl bg-secondary/45 py-3 pr-2 pl-4">
+          <code className="min-w-0 flex-1 truncate font-mono text-[26px] font-semibold tracking-[0.18em] text-foreground tabular-nums">
+            {session.userCode}
+          </code>
+          <CopyButton text={session.userCode} label="Copy code" />
+        </div>
+        <a
+          href={session.verificationUrl}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={cn(PRIMARY_BUTTON, "w-full")}
+        >
+          <ExternalLink className="size-3.5" />
+          <span>Open verification page</span>
+        </a>
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground-2">
+            <DotGridLoader size={11} />
+            <span className="ton-shimmer">Waiting for approval</span>
+          </span>
+          <button type="button" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
-      <SectionHeading
-        icon={<Globe className="size-3.5 text-muted-foreground-2" />}
-        title="Sign in with ChatGPT"
-        badge="Recommended"
-      />
-      <p className="text-[13px] leading-relaxed text-muted-foreground-2">
-        Authorize on OpenAI with a one-time device code. No CLI needed: the sign-in is saved to
-        your account (encrypted) and every thread, bot and subagent uses it, on any device.
-      </p>
-
-      {pending && session ? (
-        <div className="flex flex-col gap-3 rounded-xl bg-secondary/45 px-4 py-3.5">
-          <span className="text-[12.5px] text-muted-foreground-2">
-            1. Copy this code. 2. Open the verification page, sign in to ChatGPT and enter it.
-          </span>
-          <div className="flex items-center gap-2">
-            <code className="min-w-0 flex-1 truncate font-mono text-[22px] font-semibold tracking-[0.18em] text-foreground tabular-nums">
-              {session.userCode}
-            </code>
-            <button
-              type="button"
-              aria-label="Copy code"
-              onClick={() => void copyCode()}
-              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-            >
-              {copied ? (
-                <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <Copy className="size-4" />
-              )}
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={session.verificationUrl}
-              target="_blank"
-              rel="noreferrer noopener"
-              className={PRIMARY_BUTTON}
-            >
-              <ExternalLink className="size-3.5" />
-              <span>Open verification page</span>
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                if (sessionId) cancel.mutate(sessionId);
-                setSessionId(undefined);
-                start.reset();
-              }}
-              className={SECONDARY_BUTTON}
-            >
-              Cancel
-            </button>
-            <span className="ml-auto flex items-center gap-1.5 text-[12.5px] text-muted-foreground-2">
-              <DotGridLoader size={11} />
-              <span className="text-shimmer">Waiting for approval…</span>
-            </span>
-          </div>
+      <WebConnectionList provider="codex" compact />
+      {errorText ? (
+        <div className="flex flex-col gap-1">
+          <p role="alert" className="text-[12.5px] text-destructive">
+            {errorText}
+          </p>
+          {hint && <CodexPrerequisiteNote hint={hint} />}
         </div>
+      ) : null}
+      {connected && !errorText ? (
+        <button
+          type="button"
+          disabled={start.isPending}
+          onClick={begin}
+          className={cn(QUIET_BUTTON, "-ml-3 w-fit")}
+        >
+          {start.isPending && <DotGridLoader size={11} />}
+          <span>
+            {start.isPending
+              ? "Starting…"
+              : connections.count > 0
+                ? "Sign in another ChatGPT account"
+                : "Sign in with ChatGPT"}
+          </span>
+        </button>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={start.isPending} onClick={begin} className={PRIMARY_BUTTON}>
+        <>
+          {!connected && !errorText && (
+            <p className="text-[13px] text-muted-foreground-2">
+              Use your ChatGPT plan in every thread, on any device.
+            </p>
+          )}
+          <button
+            type="button"
+            disabled={start.isPending}
+            onClick={begin}
+            className={cn(PRIMARY_BUTTON, "w-fit")}
+          >
             {start.isPending && <DotGridLoader size={11} />}
             <span>
-              {status === "connected"
-                ? "Add another account"
-                : start.isPending
-                  ? "Starting…"
-                  : failed
-                    ? "Try again"
-                    : "Get a device code"}
+              {start.isPending ? "Starting…" : errorText ? "Try again" : "Sign in with ChatGPT"}
             </span>
           </button>
-          {status === "connected" && (
-            <span className="text-[12.5px] text-emerald-700 dark:text-emerald-400">
-              Connected. New turns run on this subscription.
-            </span>
-          )}
-          {failed && (
-            <span className="text-[12.5px] text-destructive">
-              {session?.message ||
-                (status === "expired"
-                  ? "The code expired. Get a new one."
-                  : status === "denied"
-                    ? "The sign-in was declined on OpenAI."
-                    : "The sign-in failed.")}
-            </span>
-          )}
-        </div>
+        </>
       )}
-
-      <p className="text-[12px] leading-relaxed text-muted-foreground-3">
-        Personal ChatGPT accounts: turn on <span className="text-muted-foreground-1">Enable device
-        code authorization for Codex</span> in ChatGPT Settings → Security first. Workspace accounts:
-        your workspace owner allows device-code sign-in under Workspace settings → Permissions &
-        roles → Codex Local.
-      </p>
-
-      <WebConnectionList provider="codex" />
     </div>
   );
 }
 
 /** Claude: paste the long-lived token `claude setup-token` prints. */
-export function ClaudeWebSignIn(): React.JSX.Element {
+export function ClaudeWebSignIn({
+  hasOtherConnection = false,
+}: {
+  /** A paired-device CLI session already connects Claude: offer the paste as a quiet action. */
+  hasOtherConnection?: boolean;
+}): React.JSX.Element {
   const connect = useConnectClaude();
+  const connections = useProviderConnections("claude");
+  const [editing, setEditing] = React.useState(false);
   const [token, setToken] = React.useState("");
-  const [copied, setCopied] = React.useState(false);
   const trimmed = token.trim();
   const looksValid = trimmed.startsWith("sk-ant-");
 
@@ -315,85 +411,107 @@ export function ClaudeWebSignIn(): React.JSX.Element {
       {
         onSuccess: () => {
           setToken("");
-          toast.success("Claude subscription connected");
+          setEditing(false);
+          toast.success("Claude connected");
         },
         onError: (err) => toast.error(err.message),
       },
     );
   };
 
-  const copyCmd = async () => {
-    try {
-      await navigator.clipboard.writeText("claude setup-token");
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      toast.error("Couldn't copy the command");
-    }
-  };
+  if (connections.loading) return <SignInSkeleton />;
+  const connected = connections.count > 0 || hasOtherConnection;
+
+  if (editing) {
+    return (
+      <div className="flex flex-col gap-2">
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (looksValid && !connect.isPending) save();
+          }}
+        >
+          <Input
+            type="password"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Claude setup token"
+            placeholder="sk-ant-oat01-…"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            className="h-9 flex-1 rounded-lg font-mono text-[12.5px]"
+          />
+          <button
+            type="submit"
+            disabled={!looksValid || connect.isPending}
+            className={PRIMARY_BUTTON}
+          >
+            {connect.isPending && <DotGridLoader size={11} />}
+            <span>{connect.isPending ? "Saving…" : "Save"}</span>
+          </button>
+        </form>
+        <div className="flex items-center justify-between gap-2">
+          {trimmed && !looksValid ? (
+            <p className="text-[12.5px] text-destructive">
+              Tokens start with <code className="font-mono">sk-ant-</code>.
+            </p>
+          ) : (
+            <p className="flex min-w-0 items-center gap-1 text-[12.5px] text-muted-foreground-2">
+              <span>Run</span>
+              <code className="rounded bg-secondary/75 px-1 py-px font-mono text-[12px] text-foreground">
+                claude setup-token
+              </code>
+              <CopyButton
+                text="claude setup-token"
+                label="Copy command"
+                className="size-6 rounded-md"
+                iconClassName="size-3"
+              />
+              <span>and paste the result.</span>
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setEditing(false);
+              setToken("");
+            }}
+            className={cn(QUIET_BUTTON, "-mr-3 h-7 shrink-0")}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3">
-      <SectionHeading
-        icon={<KeyRound className="size-3.5 text-muted-foreground-2" />}
-        title="Paste a setup token"
-        badge="Recommended"
-      />
-      <p className="text-[13px] leading-relaxed text-muted-foreground-2">
-        Anthropic doesn't offer a web sign-in for Claude subscriptions in third-party apps. Run
-        this once on any computer with the Claude CLI, sign in with your Pro or Max plan, and paste
-        the token it prints. The token is stored encrypted on your account and every thread, bot
-        and subagent uses it, on any device.
-      </p>
-      <div className="flex items-center justify-between gap-2 rounded-xl bg-secondary/55 px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-2 font-mono text-[12.5px]">
-          <span aria-hidden="true" className="select-none text-muted-foreground-3">
-            $
-          </span>
-          <code className="truncate text-foreground">claude setup-token</code>
-        </div>
+      <WebConnectionList provider="claude" compact />
+      {connected ? (
         <button
           type="button"
-          aria-label="Copy command"
-          onClick={() => void copyCmd()}
-          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+          onClick={() => setEditing(true)}
+          className={cn(QUIET_BUTTON, "-ml-3 w-fit")}
         >
-          {copied ? (
-            <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-          ) : (
-            <Copy className="size-3.5" />
-          )}
+          {connections.count > 0 ? "Paste another token" : "Paste token"}
         </button>
-      </div>
-      <div className="flex items-center gap-2">
-        <Input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="sk-ant-oat01-…"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && looksValid && !connect.isPending) save();
-          }}
-          className="h-8 flex-1 font-mono text-[12.5px]"
-        />
-        <button
-          type="button"
-          disabled={!looksValid || connect.isPending}
-          onClick={save}
-          className={PRIMARY_BUTTON}
-        >
-          {connect.isPending && <DotGridLoader size={11} />}
-          <span>{connect.isPending ? "Saving…" : "Connect"}</span>
-        </button>
-      </div>
-      {trimmed && !looksValid && (
-        <p className="text-[12px] text-muted-foreground-2">
-          A setup token starts with <code className="font-mono">sk-ant-</code>.
-        </p>
+      ) : (
+        <>
+          <p className="text-[13px] text-muted-foreground-2">
+            Use your Pro or Max plan in every thread, on any device.
+          </p>
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className={cn(PRIMARY_BUTTON, "w-fit")}
+          >
+            Paste token
+          </button>
+        </>
       )}
-      <WebConnectionList provider="claude" />
     </div>
   );
 }
