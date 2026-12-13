@@ -1,0 +1,26 @@
+---
+title: Subagents
+description: Subagent calls appear as cards with their own token counts and duration, and open in a side panel.
+---
+
+<Screenshot src="subagents.webp" alt="Completed Explore subagent cards with token counts and durations, followed by the combined summary" />
+
+When an agent delegates work to a **subagent** (Claude Code's `Task` / `Agent` tool, or the equivalent collaboration tools on Codex and OpenCode), ton618 shows it as its own card in the transcript instead of one opaque tool call.
+
+## In the transcript
+
+Consecutive subagents are grouped. Each card shows the subagent type (for example *Explore*), its prompt, its status, how long it has run and how many tokens it used. Nested subagents appear under their parent.
+
+Click a card to open the **subagent panel**: the full prompt, every message to and from the subagent, its tool calls and its final report. The panel can be docked beside the transcript, overlaid, or full screen, and has **Stop** while the subagent runs.
+
+## Running in the background
+
+Subagents are [background tasks](/docs/agent/background-tasks). They keep running when you stop the main turn, appear in the activity pill above the composer, and count toward the fleet's active tasks.
+
+## Resume and retry
+
+A Claude Code subagent that was interrupted or failed can be continued from its card: **Resume** (or **Retry** after an error) sends it a follow-up through the parent session. Subagents on other harnesses, and ones without an agent id, are not resumable.
+
+## Token counts
+
+The count on a card is the subagent's own usage (input, output and cache tokens), separate from the parent turn. It updates live while the subagent runs.

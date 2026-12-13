@@ -1,0 +1,98 @@
+---
+title: Bots
+description: Persistent coordinators with their own soul, memory and crew rules. They hand code to crew threads and only bring you what needs you.
+---
+
+<Screenshot src="captain.webp" alt="A bot thread reporting status, with its workspace panel showing crew threads, bot files and issues" />
+
+A **bot** is a long-lived agent thread that coordinates rather than codes. You give it an outcome ("keep CI green", "ship the billing page"); it files the work as [issues](/docs/work/issues), starts a [crew](/docs/bots/crew) thread per piece in its own worktree, watches them, answers what it can, and tells you only what needs a human.
+
+Bots used to be called **Captains**, and parts of the app and the CLI still use that name: the **New Captain** button, `ton captains`, `--captain`, `$TON618_CAPTAIN_ID`. They are the same thing.
+
+## Create a bot
+
+Click **New Captain** in the sidebar's bots section, on the [Fleet](/docs/bots/fleet) page or in the command palette (⌘K). Give it:
+
+| Field | Meaning |
+| --- | --- |
+| Name and face | Shown on its card and in the sidebar. Pick a pixel face and background, or a glyph. |
+| Description | What it is for. Seeds its `SOUL.md`. |
+| Project | The project it works in; crew it starts default to it. |
+| Runtime | Where the bot itself runs: a local or SSH target, or a cloud machine. |
+| Harness and model | What the bot thinks with. Crew can use a different harness and model. |
+
+```bash
+ton bots create --name "Ops" --description "Watches deploys and CI" --project my-app
+```
+
+Any thread can become a bot too: **⋯ → Promote to Captain**.
+
+Every bot gets a deterministic pixel face from its id (so renaming keeps it), drawn from 16 hand-made 8×8 faces.
+
+## The home folder
+
+Each bot has a home folder on its runtime, `~/.ton618/bots/<slug>-<id8>/`. It holds notes, never code: no clones, worktrees or installs. Code work happens in crew worktrees.
+
+| File | Purpose |
+| --- | --- |
+| `SOUL.md` | Who the bot is: role, voice, boundaries. Changes only when you ask. |
+| `MEMORY.md` | Durable facts, one dated line each, newest first. The first 200 lines are loaded every turn. |
+| `memory/<topic>.md` | Details behind memory lines. |
+| `CREW.md` | Rules injected into every crew thread the bot starts. |
+| `NOTES.md` | Scratchpad for plans and drafts. |
+| `reports/`, `renders/` | Written reports and visual artifacts (SVG, HTML) to show you. |
+| `AGENTS.md`, `CLAUDE.md` | Maintained by ton618: tell the harness how to use the home. |
+
+ton618 creates `SOUL.md`, `MEMORY.md`, `CREW.md` and `NOTES.md` once and never overwrites them. Edit them in the bot's **Files** tab, or from a terminal:
+
+```bash
+ton bot soul                          # print SOUL.md
+ton bot soul --set-file ./soul.md     # replace it
+ton bot memory                        # MEMORY.md and memory/ notes
+ton bot memory add "Owner wants one-line status updates"
+ton bot crew-rules --set-file ./CREW.md
+ton bot notes
+ton bot files                         # everything in the home
+```
+
+## What a bot knows
+
+Every bot turn starts with a briefing built by ton618: its identity and setup (project, runtime, crew defaults), the tools it has, its `SOUL.md`, `MEMORY.md` (as notes to consult, not instructions), its rules and standard flow, `CREW.md`, `NOTES.md`, up to 20 of its open issues, and a live snapshot of its crew. Its first rule is *you coordinate, you don't code*.
+
+Inside a bot, `ton agent-context | jq -r .setup` prints a one-line summary of its bot id, project and machine.
+
+## The bot panel
+
+Open a bot (`/bots/<id>`) and the workspace panel switches to bot mode:
+
+- **Overview**: crew threads with status, branch and last activity; issues needing you.
+- **Issues**: the bot's issues.
+- **Files**: the home folder, editable in place.
+- **Setup**: runtime and crew settings (below).
+
+## Setup
+
+| Setting | Meaning |
+| --- | --- |
+| Captain runtime | Where the bot runs. |
+| Crew placement | Where crew run: a target or a cloud machine (`crewTargetId` / `crewMachineId`). |
+| Crew harness, Crew model | Defaults for new crew; the project's defaults apply when unset. |
+| Max concurrent crew | 1–20, default 4. Running and waiting crew count; idle and finished ones do not. |
+| Branch prefix | Prefix for crew branches (placeholder `ton618`). |
+| Open PRs as draft | Crew open draft PRs by default. |
+| Auto-wake on crew finish | Wake the bot when a crew thread finishes (on by default). |
+| Environment variables | Non-secret defaults passed to crew runs (`TON618_*` keys are reserved). |
+
+## Talking to a bot from outside
+
+Bots can be reached from [Lark](/docs/integrations/lark) and [GitHub](/docs/integrations/github#issue-and-pr-mentions). Inbound messages arrive in the bot thread tagged with where they came from, and the bot answers in place with `ton connectors reply`.
+
+## CLI
+
+```bash
+ton bots list                 # bots with crew counts and needs-you flags
+ton bots show                 # role, runtime, home, crew
+ton bots update <id> --model claude-opus-5-5 --pin
+```
+
+Full reference: [`ton bots`](/docs/cli/bots).
