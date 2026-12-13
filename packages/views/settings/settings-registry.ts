@@ -23,7 +23,7 @@ export const SETTINGS_GROUPS: readonly {
 }[] = [
   { id: "personal", label: "Personal" },
   { id: "harnesses", label: "Harnesses & Models" },
-  { id: "machines", label: "Machines" },
+  { id: "machines", label: "Devices" },
   { id: "system", label: "System" },
 ];
 
@@ -143,8 +143,8 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "machines",
     path: "/settings/machines",
     group: "machines",
-    groupLabel: "Machines",
-    title: "Machines",
+    groupLabel: "Devices",
+    title: "Devices",
     description: "Default execution target, connected nodes, and cloud machine lifecycle.",
     rows: [
       { title: "Default execution target", keywords: ["local", "ssh", "docker", "devbox", "cloud", "machine"] },
@@ -155,7 +155,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     slug: "git",
     path: "/settings/git",
     group: "machines",
-    groupLabel: "Machines",
+    groupLabel: "Devices",
     title: "Git & Worktrees",
     description: "Diff rendering and branch isolation defaults.",
     rows: [

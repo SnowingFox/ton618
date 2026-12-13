@@ -7,7 +7,7 @@ export const API_KEY_SCOPE_OPTIONS: readonly {
 }[] = [
   { id: "gateway", label: "Model gateway", description: "Call models through /gateway/official." },
   { id: "threads", label: "Threads", description: "Start threads and send messages." },
-  { id: "machines", label: "Machines", description: "Create, wake and sleep cloud machines." },
+  { id: "machines", label: "Devices", description: "Create, wake and sleep cloud devices." },
   { id: "read", label: "Read only", description: "Read projects, threads and usage." },
   { id: "admin", label: "Admin", description: "Billing, members and audit logs." },
   { id: "*", label: "Full access", description: "Everything this workspace allows." },

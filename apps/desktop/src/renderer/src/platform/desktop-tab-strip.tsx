@@ -34,7 +34,7 @@ function TabIcon({
   if (pathname.startsWith("/threads")) {
     return <MessageSquare className="size-3.5 shrink-0" />;
   }
-  if (pathname.startsWith("/machines") || pathname.startsWith("/devboxes")) {
+  if (pathname.startsWith("/devices") || pathname.startsWith("/devboxes")) {
     return <Server className="size-3.5 shrink-0" />;
   }
   if (pathname.startsWith("/projects")) {
