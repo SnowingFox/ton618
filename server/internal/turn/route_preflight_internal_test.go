@@ -28,7 +28,7 @@ func TestClassifyRouteFailure(t *testing.T) {
 		{"official not configured", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
 			"llm_error", "API Error: 503 upstream_unavailable: the official gateway has no upstream configured", ErrorCodeOfficialUnavailable, "isn't set up"},
 		{"official maker missing", protocol.HarnessOpenCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
-			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Official models are unavailable"},
+			"", "the official gateway has no upstream for qwen models", ErrorCodeOfficialUnavailable, "Pick another model"},
 		{"official unreachable", protocol.HarnessClaudeCode, protocol.RouteKindOfficial, harness.RouteMeta{RouteID: "official"},
 			"", "API Error: 502 the official gateway upstream is unreachable", ErrorCodeOfficialUnavailable, "can't reach"},
 		{"byok key rejected", protocol.HarnessClaudeCode, protocol.RouteKindBYOK, harness.RouteMeta{RouteID: "p1", RouteLabel: "OpenRouter", Provider: "openrouter"},

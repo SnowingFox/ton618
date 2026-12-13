@@ -44,13 +44,15 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
   const body = (head ?? "").trim();
   const detail = rest.join(" ").trim() || undefined;
   const normalized = code.trim().toLowerCase() as RouteErrorCode;
+  // The title already says what failed; drop a leading sentence that only repeats it.
+  const why = body.replace(/^[^.]*\b(not connected|unavailable)\.\s+/i, "") || body;
   switch (normalized) {
     case "subscription_not_connected": {
       const provider = subscriptionProvider(body);
       const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
       return {
         title: name ? `${name} subscription not connected` : "Subscription not connected",
-        body: body || "Connect the subscription to run this model.",
+        body: why || "Connect the subscription to run this model.",
         action: provider
           ? { label: `Connect ${name}`, href: `/settings/models?connect=${provider}` }
           : { label: "Open Settings > Models", href: "/settings/models" },
@@ -59,7 +61,7 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
     case "official_unavailable":
       return {
         title: "Official models unavailable",
-        body: body || "The Official gateway can't serve this model right now.",
+        body: why || "The Official gateway can't serve this model right now.",
         action: { label: "Open Settings > Models", href: "/settings/models" },
       };
     case "missing_api_key":
