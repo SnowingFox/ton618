@@ -1555,24 +1555,11 @@ export class Ton618ApiClient {
     );
   }
 
-  /** Ask a /btw side question without affecting the main conversation. */
+  /** Ask a side-chat question without affecting the main conversation (server `/btw` endpoint). */
   askBtw(threadId: string, input: BtwQuestionInput): Promise<BtwAnswer> {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
       method: "POST",
       body: input,
-    });
-  }
-
-  deleteBtw(threadId: string, btwId: string): Promise<void> {
-    return this.request<void>(
-      `/api/threads/${enc(threadId)}/btw/${enc(btwId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  clearBtw(threadId: string): Promise<void> {
-    return this.request<void>(`/api/threads/${enc(threadId)}/btw`, {
-      method: "DELETE",
     });
   }
 

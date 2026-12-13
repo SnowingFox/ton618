@@ -16,12 +16,8 @@ import {
 } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
-  EMPTY_BTW_ENTRIES,
-  EMPTY_BTW_SEEN,
   EMPTY_STEER_QUEUE,
-  clearBtwInFlight,
   isSteeredTurnResponse,
-  markBtwInFlight,
   useApi,
   useBotPRs,
   useCaptainCrew,
@@ -94,12 +90,6 @@ import {
   type ActivityTab,
 } from "./activity-tray";
 import { ApprovalTray } from "./approval-tray";
-import {
-  BTW_FRESH_ANSWER_MS,
-  getBtwPillState,
-  markBtwJustAsked,
-  type BtwEntry,
-} from "./btw-model";
 import {
   BrowserWorkspaceView,
   browserTabLabel,
@@ -656,54 +646,13 @@ function ThreadPageContent({
     }
   }, [threadId]);
 
-  // Persisted /btw side questions & cross-navigation queued steers
+  // Cross-navigation queued steers
   const steerQueue = useThreadInteractionStore((s) =>
     threadId ? (s.steerQueueByThread[threadId] ?? EMPTY_STEER_QUEUE) : EMPTY_STEER_QUEUE,
   );
-  const btwEntries = useThreadInteractionStore((s) =>
-    threadId ? (s.btwByThread[threadId] ?? EMPTY_BTW_ENTRIES) : EMPTY_BTW_ENTRIES,
-  );
-
-  React.useEffect(() => {
-    if (threadId) {
-      useThreadInteractionStore.getState().reconcileStalePendingBtw(threadId);
-    }
-  }, [threadId]);
-
-  React.useEffect(() => {
-    if (!threadId || !detail?.btwEntries || detail.btwEntries.length === 0) return;
-    useThreadInteractionStore.getState().hydrateBtw(threadId, detail.btwEntries);
-  }, [threadId, detail?.btwEntries]);
-
   const activityVisible =
     activityTab !== null &&
-    (activitySummary.subagents.length > 0 ||
-      activitySummary.shells.length > 0 ||
-      btwEntries.length > 0);
-
-  // The /btw part of the pill: only while pending or a new answer is unseen
-  const btwSeenIds = useThreadInteractionStore((s) =>
-    threadId ? (s.btwSeenByThread[threadId] ?? EMPTY_BTW_SEEN) : EMPTY_BTW_SEEN,
-  );
-  const [btwClock, setBtwClock] = React.useState(() => Date.now());
-  const btwPill = React.useMemo(
-    () => getBtwPillState(btwEntries, new Set(btwSeenIds), btwClock),
-    [btwEntries, btwSeenIds, btwClock],
-  );
-  // Re-check when a fresh answer ages out
-  React.useEffect(() => {
-    if (btwPill.unseen === 0) return;
-    const timer = window.setTimeout(() => setBtwClock(Date.now()), BTW_FRESH_ANSWER_MS);
-    return () => window.clearTimeout(timer);
-  }, [btwPill.unseen, btwEntries]);
-  React.useEffect(() => setBtwClock(Date.now()), [btwEntries]);
-  // Opening the panel on /btw (or All) counts as seeing the answers
-  const btwPanelShowing =
-    activityVisible && (activityTab === "btw" || activityTab === "all");
-  React.useEffect(() => {
-    if (!threadId || !btwPanelShowing) return;
-    useThreadInteractionStore.getState().markBtwSeen(threadId);
-  }, [threadId, btwPanelShowing, btwEntries]);
+    (activitySummary.subagents.length > 0 || activitySummary.shells.length > 0);
 
   const questionRouting = useQuestionComposerRouting(
     threadId,
@@ -1512,31 +1461,8 @@ function ThreadPageContent({
     });
   };
 
-  const runBtw = React.useCallback(
-    (targetThreadId: string, entryId: string, question: string) => {
-      markBtwInFlight(entryId);
-      void api
-        .askBtw(targetThreadId, { question })
-        .then((res) => {
-          clearBtwInFlight(entryId);
-          if (res.id) markBtwJustAsked(res.id);
-          useThreadInteractionStore
-            .getState()
-            .resolveBtw(targetThreadId, entryId, res);
-        })
-        .catch((err: unknown) => {
-          clearBtwInFlight(entryId);
-          const msg =
-            err instanceof Error ? err.message : "Couldn't answer side question";
-          useThreadInteractionStore
-            .getState()
-            .failBtw(targetThreadId, entryId, msg);
-        });
-    },
-    [api],
-  );
-
-  const handleBtw = React.useCallback(
+  // `/side <question>` (or its `/btw` alias): open a side chat tab in the workspace panel.
+  const handleSide = React.useCallback(
     (question: string) => {
       if (!threadId) return;
       const trimmed = question.trim();
@@ -1548,15 +1474,6 @@ function ThreadPageContent({
       void sendSideChatQuestion(api, threadId, sideChat.id, trimmed);
     },
     [api, threadId, panelDefaults, openWorkspacePanel, clearDraft],
-  );
-
-  const handleRetryBtw = React.useCallback(
-    (entry: BtwEntry) => {
-      if (!threadId) return;
-      useThreadInteractionStore.getState().markBtwPending(threadId, entry.id);
-      runBtw(threadId, entry.id, entry.question);
-    },
-    [threadId, runBtw],
   );
 
   const handleOpenDiff = React.useCallback(
@@ -1899,9 +1816,7 @@ function ThreadPageContent({
     !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
   const hasActivityPill =
     !activityVisible &&
-    (activitySummary.runningCount > 0 ||
-      activitySummary.waitingCount > 0 ||
-      btwPill.visible);
+    (activitySummary.runningCount > 0 || activitySummary.waitingCount > 0);
   // Keep the strip (and the pills) mounted through their exit transition within
   // the same thread, but cut exit animations immediately on thread switch so
   // old-thread pills never animate over the newly opened thread.
@@ -2515,7 +2430,6 @@ function ThreadPageContent({
                             <ActivityPills
                               key={threadId ?? "none"}
                               summary={activitySummary}
-                              btw={btwPill}
                               tab={activityVisible ? activityTab : null}
                               onTabChange={handleActivityTabChange}
                             />
@@ -2625,7 +2539,7 @@ function ThreadPageContent({
                     threadLayout.isPhone ? "gap-1.5" : "gap-2",
                   )}
                 >
-                  {/* 0. Unified activity drawer (Running subagents & shells, Waiting, /btw) */}
+                  {/* 0. Unified activity drawer (Running subagents & shells, Waiting) */}
                   {activityVisible && activityTab && threadId && (
                     <ErrorBoundary
                       resetKeys={[threadId, activityTab]}
@@ -2634,39 +2548,8 @@ function ThreadPageContent({
                       <ActivityPanel
                         threadId={threadId}
                         summary={activitySummary}
-                        btwEntries={btwEntries}
                         tab={activityTab}
                         onTabChange={handleActivityTabChange}
-                        onDismissBtw={(id) => {
-                          useThreadInteractionStore
-                            .getState()
-                            .dismissBtw(threadId, id);
-                          void api.deleteBtw(threadId, id).catch(() => {});
-                          const remaining =
-                            useThreadInteractionStore.getState().btwByThread[
-                              threadId
-                            ] ?? [];
-                          if (
-                            remaining.length === 0 &&
-                            activitySummary.subagents.length === 0 &&
-                            activitySummary.shells.length === 0
-                          ) {
-                            closeRightPanel();
-                          }
-                        }}
-                        onClearBtw={() => {
-                          useThreadInteractionStore
-                            .getState()
-                            .clearBtw(threadId);
-                          void api.clearBtw(threadId).catch(() => {});
-                          if (
-                            activitySummary.subagents.length === 0 &&
-                            activitySummary.shells.length === 0
-                          ) {
-                            closeRightPanel();
-                          }
-                        }}
-                        onRetryBtw={handleRetryBtw}
                         fullscreen={threadLayout.isPhone}
                       />
                     </ErrorBoundary>
@@ -2732,7 +2615,7 @@ function ThreadPageContent({
                     draftKey={threadId ?? null}
                     onSubmit={handleSend}
                     onSteer={handleSteer}
-                    onBtw={handleBtw}
+                    onSide={handleSide}
                     onCancel={handleCancel}
                     onCompact={handleCompact}
                     onClear={() => {

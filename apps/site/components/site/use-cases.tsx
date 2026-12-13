@@ -38,7 +38,7 @@ const USE_CASES = [
   {
     icon: Telescope,
     title: "Codebase questions",
-    body: "Ask a side question with /btw while the main turn keeps working, then drop it when you are done.",
+    body: "Open a side chat with /side while the main turn keeps working, then close it when you are done.",
   },
 ] as const
 
