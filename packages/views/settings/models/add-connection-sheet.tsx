@@ -709,6 +709,8 @@ export function AddConnectionSheet({
       <SheetContent
         side="right"
         showCloseButton={false}
+        // Opening on a deep link must not paint a focus ring on the back arrow.
+        initialFocus={step === "picker"}
         className="flex h-full w-full flex-col gap-0 bg-card p-0 sm:max-w-[520px]"
       >
         {/* ── Step 1: Provider Picker ────────────────────────────────────── */}
