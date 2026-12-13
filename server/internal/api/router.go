@@ -41,7 +41,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-var ServerVersion = "0.1.0"
+var ServerVersion = "0.2.0"
 
 // Server groups all HTTP & WebSocket handlers for ton618-server.
 type Server struct {

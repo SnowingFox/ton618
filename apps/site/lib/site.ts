@@ -1,9 +1,24 @@
 export const GITHUB_URL = "https://github.com/SnowingFox/ton618"
 export const RELEASES_URL = `${GITHUB_URL}/releases`
+export const LATEST_RELEASE_URL = `${GITHUB_URL}/releases/latest`
+
+/**
+ * The published desktop release the download buttons link to. Bump it only after that release
+ * is on GitHub with its assets, or the direct links 404 (artifact names follow
+ * apps/desktop/electron-builder.yml: ton618-desktop-<version>-mac-<arch>.dmg).
+ */
+export const DESKTOP_RELEASE = "0.2.0"
+
+export type MacArch = "arm64" | "x64"
+
+/** Direct link to the macOS dmg for one architecture. */
+export function macDownloadUrl(arch: MacArch, version = DESKTOP_RELEASE): string {
+  return `${GITHUB_URL}/releases/download/v${version}/ton618-desktop-${version}-mac-${arch}.dmg`
+}
 export const LICENSE_URL = `${GITHUB_URL}/blob/main/LICENSE`
 export const ISSUES_URL = `${GITHUB_URL}/issues`
 /** Placeholder until the site has its own changelog page. */
-export const CHANGELOG_URL = `${GITHUB_URL}/commits/main`
+export const CHANGELOG_URL = `${GITHUB_URL}/blob/main/CHANGELOG.md`
 
 /**
  * The docs site lives on its own domain (apps/docs, Fumadocs, served under /docs there).
