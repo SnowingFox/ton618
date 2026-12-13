@@ -166,11 +166,6 @@ function RouteGroupBlock({
         />
         <span>{group.routeLabel}</span>
         <span className="text-muted-foreground-3 tabular-nums">{group.models.length}</span>
-        {group.models.every((m) => m.disabled) && group.models[0]?.disabledReason && (
-          <span className="ml-auto truncate font-normal text-muted-foreground-3">
-            {group.models[0].disabledReason}
-          </span>
-        )}
       </div>
       <div className="divide-y-[0.5px] divide-border-1">
         {visible.map((model) => (
@@ -214,19 +209,19 @@ const ModelRow = React.memo(function ModelRow({
   return (
     <div
       className="flex items-center gap-3 px-4 py-2"
-      title={model.disabled ? model.disabledReason : model.priceNote}
+      title={model.priceNote}
     >
       <ProviderLogo
         provider={modelProviderKey(model)}
         size={14}
         mono
-        className={cn("shrink-0", model.disabled && "opacity-45")}
+        className="shrink-0"
       />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <span
           className={cn(
             "truncate text-label",
-            model.older || model.disabled ? "text-muted-foreground-1" : "text-foreground",
+            model.older ? "text-muted-foreground-1" : "text-foreground",
           )}
         >
           {model.name}

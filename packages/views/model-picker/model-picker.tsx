@@ -73,9 +73,6 @@ interface PickerGroup {
   kind: GroupKind;
   logo?: string;
   rows: PickerRow[];
-  /** Every row is disabled for the same reason: the header carries the Connect action. */
-  connect?: ModelConnectTarget;
-  connectReason?: string;
 }
 
 const BRAND_LABELS: Record<string, string> = {
@@ -112,12 +109,7 @@ function kindRank(entry: ModelCatalogEntry): number {
   return idx === -1 ? ROUTE_KIND_ORDER.length : idx;
 }
 
-/** Runnable entries first; disabled ones (not connected yet) after them. */
-function disabledRank(entry: ModelCatalogEntry): number {
-  return entry.disabled ? 1 : 0;
-}
-
-/** Settings → Models deep link for a disabled entry's Connect action. */
+/** Settings → Models deep link that opens a provider's connect sheet. */
 export function connectPath(target: ModelConnectTarget): string {
   return `/settings/models?connect=${encodeURIComponent(target)}`;
 }
@@ -229,7 +221,6 @@ export function ModelPicker({
         .map((m, i) => ({ m, i }))
         .sort(
           (a, b) =>
-            disabledRank(a.m) - disabledRank(b.m) ||
             searchTier(a.m, query) - searchTier(b.m, query) ||
             Number(Boolean(a.m.older)) - Number(Boolean(b.m.older)) ||
             kindRank(a.m) - kindRank(b.m) ||
@@ -255,7 +246,7 @@ export function ModelPicker({
     const favoriteEntries = favorites
       .map((fav) =>
         current.find(
-          (m) => m.key === fav.modelKey && m.routeId === fav.routeId && !m.disabled,
+          (m) => m.key === fav.modelKey && m.routeId === fav.routeId,
         ),
       )
       .filter((m): m is ModelCatalogEntry => Boolean(m));
@@ -272,7 +263,7 @@ export function ModelPicker({
       });
     }
 
-    const featured = current.filter((m) => m.featured && !m.disabled);
+    const featured = current.filter((m) => m.featured);
     if (featured.length > 0) {
       result.push({
         id: "featured",
@@ -334,24 +325,8 @@ export function ModelPicker({
     for (const group of bucketList) {
       group.rows = group.rows
         .map((r, i) => ({ r, i }))
-        .sort(
-          (a, b) =>
-            disabledRank(a.r.entry) - disabledRank(b.r.entry) ||
-            kindRank(a.r.entry) - kindRank(b.r.entry) ||
-            a.i - b.i,
-        )
+        .sort((a, b) => kindRank(a.r.entry) - kindRank(b.r.entry) || a.i - b.i)
         .map(({ r }) => r);
-      const first = group.rows[0]?.entry;
-      if (
-        first?.disabled &&
-        first.connect &&
-        group.rows.every(
-          (r) => r.entry.disabled && r.entry.connect === first.connect,
-        )
-      ) {
-        group.connect = first.connect;
-        group.connectReason = first.disabledReason;
-      }
     }
     bucketList.sort((a, b) => {
       if (modelGrouping === "route") {
@@ -390,11 +365,7 @@ export function ModelPicker({
     if (!cardModel) return [];
     const name = modelNameKey(cardModel.name);
     return harnessModels
-      .filter(
-        (m) =>
-          modelNameKey(m.name) === name &&
-          (!m.disabled || modelEntryKey(m) === modelEntryKey(cardModel)),
-      )
+      .filter((m) => modelNameKey(m.name) === name)
       .map((m, i) => ({ m, i }))
       .sort((a, b) => kindRank(a.m) - kindRank(b.m) || a.i - b.i)
       .map(({ m }) => m)
@@ -602,14 +573,7 @@ export function ModelPicker({
     updatePrefs.mutate({ favorites: useComposerStore.getState().favorites });
   };
 
-  const openConnect = (target: ModelConnectTarget) => {
-    setOpen(false);
-    nav.push(connectPath(target));
-  };
-
   const selectEntry = (entry: ModelCatalogEntry, closeAfter: boolean) => {
-    // A disabled entry can't run yet: it stays listed with its reason and a Connect action.
-    if (entry.disabled) return;
     if (modelEntryKey(entry) !== activeKey) onSelectModel(entry);
     const efforts = entry.efforts ?? [];
     const nextEffort = clampEffort(efforts, effort);
@@ -644,7 +608,7 @@ export function ModelPicker({
     }
     if (event.key === "Enter") {
       const row =
-        highlightedRow ?? (query ? navRows.find((r) => !r.entry.disabled) : undefined);
+        highlightedRow ?? (query ? navRows[0] : undefined);
       if (row) {
         event.preventDefault();
         selectEntry(row.entry, !isMobile);
@@ -678,13 +642,10 @@ export function ModelPicker({
     .filter(Boolean)
     .join(" · ");
 
-  const renderRow = (row: PickerRow, mobileMode: boolean, groupConnect?: ModelConnectTarget) => {
+  const renderRow = (row: PickerRow, mobileMode: boolean) => {
     const { entry } = row;
     const key = modelEntryKey(entry);
     const selected = key === activeKey;
-    const disabledEntry = entry.disabled === true;
-    // The group header already offers Connect when the whole group shares it.
-    const rowConnect = disabledEntry && entry.connect && entry.connect !== groupConnect ? entry.connect : undefined;
     const meta = row.showMeta ? getModelRouteMeta(entry) : "";
     const price =
       entry.pricing?.inputPer1M !== undefined && entry.pricing?.outputPer1M !== undefined
@@ -696,20 +657,12 @@ export function ModelPicker({
         role="option"
         tabIndex={-1}
         aria-selected={selected}
-        aria-disabled={disabledEntry || undefined}
-        title={disabledEntry ? entry.disabledReason : undefined}
         data-nav={row.rowId}
         data-entry-key={key}
-        data-disabled={disabledEntry ? "" : undefined}
         data-selected={mobileMode && selected ? "" : undefined}
         data-highlighted={!mobileMode && highlightedRowId === row.rowId ? "" : undefined}
-        className={cn(mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS, disabledEntry && "cursor-default")}
+        className={mobileMode ? MOBILE_ROW_CLASS : ROW_CLASS}
         onClick={() => {
-          if (disabledEntry) {
-            // Show the reason in the detail card; nothing is selected.
-            setHighlightedRowId(row.rowId);
-            return;
-          }
           if (mobileMode) {
             setHighlightedRowId(row.rowId);
             selectEntry(entry, false);
@@ -722,29 +675,17 @@ export function ModelPicker({
         <ProviderLogo
           provider={resolveModelBrandLogo(entry)}
           size={14}
-          className={cn("shrink-0", disabledEntry && "opacity-45 grayscale")}
+          className="shrink-0"
         />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className={cn("min-w-0 truncate", disabledEntry && "text-muted-foreground-2")}>
-            {entry.name}
-          </span>
+          <span className="min-w-0 truncate">{entry.name}</span>
           {meta && (
             <span className="shrink-0 truncate text-caption text-muted-foreground-2">{meta}</span>
           )}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-1">
           {price && (
-            <span
-              className={cn(
-                "text-caption tabular-nums",
-                disabledEntry ? "text-muted-foreground-3" : "text-muted-foreground-2",
-              )}
-            >
-              {price}
-            </span>
-          )}
-          {rowConnect && (
-            <ConnectButton target={rowConnect} reason={entry.disabledReason} onConnect={openConnect} />
+            <span className="text-caption tabular-nums text-muted-foreground-2">{price}</span>
           )}
           {selected && <Check className="size-(--icon-sm) shrink-0 text-foreground" />}
         </span>
@@ -762,16 +703,6 @@ export function ModelPicker({
         <ProviderLogo provider={group.logo} size={12} className="opacity-80" />
       )}
       <span className="truncate">{group.label}</span>
-      {group.connect && (
-        <span className="ml-auto flex min-w-0 shrink items-center gap-1.5 pl-2">
-          {group.connectReason && (
-            <span className="min-w-0 truncate font-normal text-muted-foreground-3">
-              {group.connectReason}
-            </span>
-          )}
-          <ConnectButton target={group.connect} reason={group.connectReason} onConnect={openConnect} />
-        </span>
-      )}
     </div>
   );
 
@@ -823,7 +754,7 @@ export function ModelPicker({
             {idx > 0 && <div aria-hidden="true" className={SEPARATOR_CLASS} />}
             <div data-anchor={group.id}>
               {renderGroupHeader(group)}
-              {group.rows.map((r) => renderRow(r, mobileMode, group.connect))}
+              {group.rows.map((r) => renderRow(r, mobileMode))}
             </div>
           </React.Fragment>
         ))}
@@ -884,7 +815,6 @@ export function ModelPicker({
           setHighlightedRowId(null);
         }}
         onToggleFavorite={() => handleToggleFavorite(cardModel)}
-        onConnect={openConnect}
       />
     );
   };
@@ -1251,31 +1181,5 @@ export function ModelPicker({
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** Small "Connect" chip on a disabled row or group header: opens Settings → Models. */
-function ConnectButton({
-  target,
-  reason,
-  onConnect,
-}: {
-  target: ModelConnectTarget;
-  reason?: string;
-  onConnect: (target: ModelConnectTarget) => void;
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      title={reason}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={(e) => {
-        e.stopPropagation();
-        onConnect(target);
-      }}
-      className="inline-flex h-5 shrink-0 cursor-pointer items-center rounded-[5px] bg-secondary px-1.5 text-micro font-medium text-foreground transition-colors outline-none hover:bg-secondary-hover focus-visible:ring-1 focus-visible:ring-ring/40"
-    >
-      Connect
-    </button>
   );
 }

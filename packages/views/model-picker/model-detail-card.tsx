@@ -1,9 +1,8 @@
 import * as React from "react";
-import { Gauge, Plug, Plus, Star } from "lucide-react";
+import { Gauge, Plus, Star } from "lucide-react";
 import type {
   EffortLevel,
   ModelCatalogEntry,
-  ModelConnectTarget,
   QuotaStatus,
 } from "@ton618/core";
 import {
@@ -40,8 +39,6 @@ export interface ModelDetailCardProps {
   onFastModeChange: (fastMode: boolean) => void;
   onSelectRoute: (entry: ModelCatalogEntry) => void;
   onToggleFavorite: () => void;
-  /** Opens Settings → Models for a disabled entry (no connection, or Official unavailable). */
-  onConnect?: (target: ModelConnectTarget) => void;
   /** Render flat inside a popover or mobile sheet (no outer floating border/height animation). */
   embedded?: boolean;
   /** Larger touch hit targets for phones. */
@@ -110,7 +107,6 @@ export function ModelDetailCard({
   onFastModeChange,
   onSelectRoute,
   onToggleFavorite,
-  onConnect,
   embedded = false,
   touch = false,
   active = true,
@@ -157,9 +153,7 @@ export function ModelDetailCard({
     model.routeKind === "magpie" && routeMeta !== "Magpie"
       ? `${model.routeLabel} · ${routeMeta}`
       : model.routeLabel;
-  const disabled = model.disabled === true;
-  // A disabled entry can't run: no reasoning / fast controls until it is connected.
-  const hasControls = !disabled && (efforts.length > 1 || model.supportsFast === true);
+  const hasControls = efforts.length > 1 || model.supportsFast === true;
   const maker = model.maker ?? (model.routeKind === "official" ? model.provider : "");
 
   return (
@@ -233,7 +227,7 @@ export function ModelDetailCard({
 
           {hasControls && <Separator />}
 
-          {!disabled && efforts.length > 1 && (
+          {efforts.length > 1 && (
             <>
               <div className={SECTION_LABEL}>
                 <span>Reasoning</span>
@@ -254,7 +248,7 @@ export function ModelDetailCard({
             </>
           )}
 
-          {!disabled && model.supportsFast === true && (
+          {model.supportsFast === true && (
             <div
               role="menuitemcheckbox"
               aria-checked={fastMode}
@@ -333,27 +327,6 @@ export function ModelDetailCard({
           )}
 
           <Separator />
-          {disabled ? (
-            <div className="flex flex-col gap-1.5 px-1 pt-0.5">
-              <p className="px-1 text-caption text-muted-foreground-1">
-                {model.disabledReason ?? "Not available yet"}
-              </p>
-              {model.connect && onConnect && (
-                <button
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onConnect(model.connect!)}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-primary text-caption font-medium text-primary-foreground transition-opacity outline-none hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40",
-                    touch ? "h-9" : "h-7",
-                  )}
-                >
-                  <Plug className="size-3.5" />
-                  <span>Connect</span>
-                </button>
-              )}
-            </div>
-          ) : (
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}
@@ -375,7 +348,6 @@ export function ModelDetailCard({
               </>
             )}
           </button>
-          )}
         </div>
       </div>
     </div>

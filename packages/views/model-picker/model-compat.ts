@@ -24,14 +24,19 @@ export function isModelCompatible(
 }
 
 /**
- * A compatible entry can only be picked when it isn't disabled. Disabled entries (Official
- * without a gateway, a subscription that isn't connected) stay listed with a Connect action.
+ * Every compatible entry can be picked: pickers never gate on connection state. A route that
+ * can't run fails the turn at run time with an actionable error instead.
  */
 export function isModelSelectable(
-  entry: Pick<ModelCatalogEntry, "harnesses" | "disabled">,
+  entry: Pick<ModelCatalogEntry, "harnesses">,
   harness: HarnessId,
 ): boolean {
-  return isModelCompatible(entry, harness) && !entry.disabled;
+  return isModelCompatible(entry, harness);
+}
+
+/** The catalog hints this entry's route can run now (used only to prefer a default). */
+export function isModelRunnable(entry: Pick<ModelCatalogEntry, "unavailable">): boolean {
+  return !entry.unavailable;
 }
 
 export function filterCompatibleModels(
@@ -84,7 +89,8 @@ function preferRoute(
  * route → the same model name on another route → a favorite → a featured model →
  * the first compatible model. Within a tier the current route (then the current
  * route kind, e.g. subscription vs Magpie) wins ties.
- * Disabled entries are never picked. Returns `undefined` when no runnable model supports the harness.
+ * Below the current model, runnable entries win when there are any. Returns `undefined` when
+ * no model supports the harness.
  */
 export function pickCompatibleModel(
   models: readonly ModelCatalogEntry[],
@@ -92,9 +98,12 @@ export function pickCompatibleModel(
   current?: CurrentModelRef | null,
   favorites: readonly FavoriteModelSlot[] = [],
 ): ModelCatalogEntry | undefined {
-  // Never auto-pick an entry that can't run yet.
-  const compatible = models.filter((m) => isModelSelectable(m, harness));
-  if (compatible.length === 0) return undefined;
+  const allCompatible = models.filter((m) => isModelCompatible(m, harness));
+  if (allCompatible.length === 0) return undefined;
+  // Defaults prefer a model that can run if any can; otherwise the catalog order stands and the
+  // turn errors at run time. The current model is kept either way (it was the user's choice).
+  const runnable = allCompatible.filter(isModelRunnable);
+  const compatible = runnable.length > 0 ? runnable : allCompatible;
 
   const currentKey = current?.modelKey ?? undefined;
   const currentRoute = current?.routeId ?? undefined;
@@ -107,7 +116,7 @@ export function pickCompatibleModel(
   };
 
   if (currentKey) {
-    const exact = compatible.find(
+    const exact = allCompatible.find(
       (m) => m.key === currentKey && m.routeId === currentRoute,
     );
     if (exact) return exact;
