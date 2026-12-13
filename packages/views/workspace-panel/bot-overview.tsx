@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageCircle } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -142,8 +142,9 @@ function CrewThreadRow({
       data-slot="bot-crew-row"
       className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <EnvIcon
-        aria-label={isCloud ? "Cloud machine" : "Local"}
+      <MessageCircle
+        aria-hidden="true"
+        strokeWidth={1.75}
         className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -170,6 +171,13 @@ function CrewThreadRow({
               <span className="text-muted-foreground-3">·</span>
             </>
           )}
+          <span
+            className="inline-flex shrink-0 items-center"
+            title={isCloud ? "Cloud machine" : "Local"}
+          >
+            <EnvIcon aria-label={isCloud ? "Cloud machine" : "Local"} className="size-3 text-muted-foreground-2" />
+          </span>
+          <span className="text-muted-foreground-3">·</span>
           {member.code && (
             <>
               <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>

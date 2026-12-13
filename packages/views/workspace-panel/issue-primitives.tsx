@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  MessageCircle,
   Search,
   Tag,
   X,
@@ -35,7 +36,6 @@ import {
   normalizeIssuePriority,
   normalizeIssueStatus,
   priorityBarCount,
-  threadInitials,
 } from "./issue-model";
 
 /* -------------------------------------------------------------------------- */
@@ -372,7 +372,7 @@ export function BotAvatar({
   );
 }
 
-/** Rounded chip with a thread's initials ("TH"). */
+/** A thread's glyph: a soft round chat bubble (titled with the thread's code for hover). */
 export function ThreadChip({
   code,
   title,
@@ -385,16 +385,16 @@ export function ThreadChip({
   className?: string;
 }): React.JSX.Element {
   return (
-    <span
+    <MessageCircle
       aria-hidden="true"
-      className={cn(
-        "inline-grid shrink-0 place-items-center rounded-[4px] bg-secondary font-mono font-semibold text-muted-foreground-1 shadow-[inset_0_0_0_0.5px_var(--border-2)]",
-        className,
-      )}
-      style={{ width: size, height: size, fontSize: Math.max(7, Math.round(size * 0.5)) }}
+      data-slot="thread-chip"
+      data-thread-code={code}
+      strokeWidth={1.75}
+      className={cn("shrink-0 text-muted-foreground-2", className)}
+      style={{ width: size, height: size }}
     >
-      {threadInitials(code, title)}
-    </span>
+      {title || code ? <title>{[code, title].filter(Boolean).join(" ")}</title> : null}
+    </MessageCircle>
   );
 }
 
