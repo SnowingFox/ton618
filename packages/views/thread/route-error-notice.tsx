@@ -2,6 +2,7 @@ import * as React from "react";
 import { AlertCircle, ArrowUpRight } from "lucide-react";
 import { Button } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
+import { openModelPicker } from "../model-picker/model-picker";
 
 /**
  * Route failures the server classifies (turn.RoutePreflight / classifyRouteFailure): the
@@ -22,8 +23,12 @@ export interface RouteErrorCopy {
   body: string;
   /** The provider's first error line, when the server kept one. */
   detail?: string;
-  action: { label: string; href: string };
+  /** A link (href) or, for Official, the composer's model picker (`pickModel`). */
+  action: { label: string; href?: string; pickModel?: boolean };
 }
+
+/** Official is ton618's own gateway: its failures never point at the user's own key. */
+export const OFFICIAL_UNAVAILABLE_BODY = "Official models are temporarily unavailable. Pick another model.";
 
 export function isRouteError(code?: string): code is RouteErrorCode {
   return (ROUTE_ERROR_CODES as readonly string[]).includes(code?.trim().toLowerCase() ?? "");
@@ -59,10 +64,11 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
       };
     }
     case "official_unavailable":
+      // Always our copy, whatever the server sent (older turns persisted "add your own key").
       return {
         title: "Official models unavailable",
-        body: why || "The Official gateway can't serve this model right now.",
-        action: { label: "Open Settings > Models", href: "/settings/models" },
+        body: OFFICIAL_UNAVAILABLE_BODY,
+        action: { label: "Pick another model", pickModel: true },
       };
     case "missing_api_key":
       return {
@@ -115,14 +121,18 @@ export function RouteErrorNotice({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {nav ? (
-            <Button type="button" size="xs" onClick={() => nav.push(copy.action.href)}>
+          {copy.action.pickModel ? (
+            <Button type="button" size="xs" onClick={() => openModelPicker()}>
+              {copy.action.label}
+            </Button>
+          ) : nav && copy.action.href ? (
+            <Button type="button" size="xs" onClick={() => nav.push(copy.action.href!)}>
               {copy.action.label}
               <ArrowUpRight className="size-3" />
             </Button>
           ) : (
             <a
-              href={copy.action.href}
+              href={copy.action.href ?? "/settings/models"}
               className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-micro font-medium text-primary-foreground"
             >
               {copy.action.label}

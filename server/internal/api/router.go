@@ -435,8 +435,17 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	isSubscription := strings.HasPrefix(routeID, "subscription:")
 	if in.Route.RouteKind == protocol.RouteKindOfficial || routeID == provider.OfficialRouteID {
 		if s.modelGateway != nil {
+			m, known := provider.LookupOfficialModel(strings.TrimPrefix(in.ModelKey, provider.OfficialRouteID+"/"))
+			if s.modelGateway.RemoteOfficialConfigured() {
+				// Official runs only on operator supply the caller's tier may use.
+				allowed, ok := s.modelGateway.RemoteModelsFor(ctx, in.WorkspaceID, in.UserID)
+				if !ok || !known || !allowed[m.ID] {
+					return turn.OfficialUnavailable("")
+				}
+				return nil
+			}
 			maker := ""
-			if m, ok := provider.LookupOfficialModel(strings.TrimPrefix(in.ModelKey, provider.OfficialRouteID+"/")); ok {
+			if known {
 				maker = m.Maker
 			}
 			if ok, reason := s.modelGateway.OfficialStatus(maker); !ok {
@@ -986,6 +995,9 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		// No paired computer ran discovery (a fresh hosted server, or the user's device is offline).
 		disc.Models = s.withSubscriptionCatalog(ctx, userID, disc.Models, disabled)
 	}
+	if disc != nil {
+		disc = s.officialForCaller(ctx, disc, workspaceID, userID)
+	}
 
 	s.discoveryMu.Lock()
 	if s.discoveryCache == nil {
@@ -994,6 +1006,33 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	s.discoveryCache[cacheKey] = cachedDiscoveryEntry{disc: disc, at: time.Now()}
 	s.discoveryMu.Unlock()
 	return disc
+}
+
+// officialForCaller keeps only the Official models the caller has operator supply for when
+// ton618-gateway serves Official: makers with no supply for the caller's tier are hidden (not
+// listed disabled). The aggregated discovery is shared across callers, so this copies it.
+func (s *Server) officialForCaller(ctx context.Context, disc *provider.AggregatedDiscovery, workspaceID, userID string) *provider.AggregatedDiscovery {
+	if s.modelGateway == nil || !s.modelGateway.RemoteOfficialConfigured() {
+		return disc
+	}
+	allowed, ok := s.modelGateway.RemoteModelsFor(ctx, workspaceID, userID)
+	out := *disc
+	out.Models = make([]protocol.ModelCatalogEntry, 0, len(disc.Models))
+	for _, m := range disc.Models {
+		if m.RouteKind == protocol.RouteKindOfficial {
+			if !ok {
+				// The gateway can't say right now: keep the entries, disabled, so a picked
+				// thread still shows its model.
+				m.Unavailable, m.UnavailableReason, m.Connect = true, "Official models are temporarily unavailable", ""
+			} else if !allowed[strings.TrimPrefix(m.Key, provider.OfficialRouteID+"/")] {
+				continue
+			} else {
+				m.Unavailable, m.UnavailableReason, m.Connect = false, "", ""
+			}
+		}
+		out.Models = append(out.Models, m)
+	}
+	return &out
 }
 
 func (s *Server) invalidateDiscoveryCache() {

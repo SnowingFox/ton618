@@ -29,6 +29,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
+	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/grants"
@@ -413,6 +414,24 @@ func main() {
 				Headers: info.Meta.Headers, Provider: info.Meta.Provider, WireAPI: info.Meta.WireAPI}, nil
 		},
 	})
+	if og := cfg.OfficialGateway; og.GatewayURL != "" {
+		ownerUser, ownerWS := og.OwnerUserID, og.OwnerWorkspaceID
+		modelGateway.SetRemoteOfficial(&gateway.RemoteOfficial{
+			URL: og.GatewayURL, Token: og.GatewayToken, PrincipalKey: []byte(og.GatewayPrincipalKey),
+			Ledger: billingLedger,
+			Tier: func(ctx context.Context, workspaceID, userID string) gatewayapi.Tier {
+				return gatewayapi.TierFor(ctx, ownerUser, ownerWS, workspaceID, userID, func(ctx context.Context, ws, u string) bool {
+					_, err := store.GetWorkspaceMemberRole(ctx, ws, u)
+					return err == nil
+				})
+			},
+		})
+		if modelGateway.RemoteOfficialConfigured() {
+			logger.Printf("official gateway: served by ton618-gateway at %s (operator supply only)", og.GatewayURL)
+		} else {
+			logger.Printf("official gateway: TON618_OFFICIAL_GATEWAY_URL set but the token or principal key is missing; Official is unavailable")
+		}
+	}
 	go modelGateway.Warm(context.Background())
 	officialSource.SetStatus(modelGateway.OfficialStatus)
 	if !modelGateway.OfficialConfigured() {
