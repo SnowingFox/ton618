@@ -1,0 +1,36 @@
+[Unit]
+Description=magpie (Official supply for ton618-gateway; operator-owned accounts and keys only)
+After=network-online.target ton618-supply-net.service
+Wants=network-online.target
+Requires=ton618-supply-net.service
+
+[Service]
+Type=simple
+User=magpie
+Group=magpie
+WorkingDirectory=/var/lib/magpie
+Environment=HOME=/var/lib/magpie
+Environment=XDG_CONFIG_HOME=/var/lib/magpie/.config
+Environment=XDG_DATA_HOME=/var/lib/magpie/.local/share
+Environment=XDG_CACHE_HOME=/var/lib/magpie/.cache
+# A non-loopback address: on 127.0.0.1 magpie answers any caller without a key. On this
+# address every request needs an enabled gateway key, and nftables (ton618-supply.nft) only
+# lets the ton618-gw and root users reach it.
+Environment=MAGPIE_ADDR=10.86.0.1:3425
+Environment=GOMEMLIMIT=384MiB
+ExecStart=/opt/magpie/magpie serve
+Restart=always
+RestartSec=3
+MemoryMax=768M
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/magpie
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

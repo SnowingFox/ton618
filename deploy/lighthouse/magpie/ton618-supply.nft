@@ -1,0 +1,15 @@
+# Only ton618-gateway (user ton618-gw) and root may reach magpie at 10.86.0.1:3425.
+# The address sits on a dummy link, so nothing off this host can route to it.
+table inet ton618_supply
+delete table inet ton618_supply
+table inet ton618_supply {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    ip daddr 10.86.0.1 tcp dport 3425 meta skuid { "ton618-gw", "root" } accept
+    ip daddr 10.86.0.1 tcp dport 3425 counter reject with tcp reset
+  }
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname != "lo" ip daddr 10.86.0.1 counter drop
+  }
+}

@@ -28,11 +28,14 @@ trap 'rm -rf "$STAGE"' EXIT
 log "release $REV ($REF)"
 git archive --format=tar.gz -o "$STAGE/source.tar.gz" "$REV"
 
-log "building ton618-server (linux/amd64)"
+log "building ton618-server and ton618-gateway (linux/amd64)"
 tmpsrc="$STAGE/src"
 mkdir -p "$tmpsrc" && tar -xzf "$STAGE/source.tar.gz" -C "$tmpsrc" server
-(cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
-  -o "$STAGE/ton618-server" ./cmd/ton618-server)
+for cmd in ton618-server ton618-gateway; do
+  [ -d "$tmpsrc/server/cmd/$cmd" ] || continue
+  (cd "$tmpsrc/server" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" \
+    -o "$STAGE/$cmd" "./cmd/$cmd")
+done
 rm -rf "$tmpsrc"
 
 # The host-side scripts and units come from this checkout (deploy/lighthouse).
@@ -41,7 +44,7 @@ mkdir -p "$STAGE/deploy" && cp -R "$HERE/." "$STAGE/deploy/"
 REMOTE="/tmp/ton618-deploy-$REV"
 log "uploading to $HOST:$REMOTE"
 "${SSH[@]}" "rm -rf '$REMOTE' && mkdir -p '$REMOTE'"
-rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE/ton618-server" "$STAGE/deploy" "$HOST:$REMOTE/"
+rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE"/ton618-* "$STAGE/deploy" "$HOST:$REMOTE/"
 
 log "remote setup"
 "${SSH[@]}" "sudo bash '$REMOTE/deploy/remote.sh' setup"
@@ -50,11 +53,11 @@ log "remote release (bun install + next build, a few minutes)"
 
 log "health"
 for _ in $(seq 1 30); do
-  if "${SSH[@]}" "curl -fsS -o /dev/null http://127.0.0.1:8000/api/health && curl -fsS -o /dev/null http://127.0.0.1:3000/ && curl -fsS -o /dev/null http://127.0.0.1:8001/docs"; then
+  if "${SSH[@]}" "curl -fsS -o /dev/null http://127.0.0.1:8000/api/health && curl -fsS -o /dev/null http://127.0.0.1:3000/ && curl -fsS -o /dev/null http://127.0.0.1:8001/docs && systemctl is-active --quiet ton618-gateway magpie"; then
     log "deployed $REV: https://ton618.ai-skills.sh  https://docs-ton618.ai-skills.sh/docs"
     exit 0
   fi
   sleep 2
 done
-echo "services did not become healthy; check: ssh $HOST 'sudo journalctl -u ton618-server -u ton618-site -u ton618-docs -n 100'" >&2
+echo "services did not become healthy; check: ssh $HOST 'sudo journalctl -u ton618-server -u ton618-gateway -u magpie -u ton618-site -u ton618-docs -n 100'" >&2
 exit 1

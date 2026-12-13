@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly sealed magpie backup (kept on this host, 14 days)
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

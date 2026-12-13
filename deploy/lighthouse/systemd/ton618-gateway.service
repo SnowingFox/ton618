@@ -1,0 +1,33 @@
+[Unit]
+Description=ton618-gateway (Official model gateway: operator supply in magpie, metered per user)
+After=network-online.target magpie.service ton618-supply-net.service
+Wants=network-online.target magpie.service
+
+[Service]
+Type=simple
+User=ton618-gw
+Group=ton618-gw
+# TON618_GATEWAY_TOKEN, TON618_GATEWAY_PRINCIPAL_KEY and the magpie keys (written by
+# magpie-supply sync). Root-only, 0600.
+EnvironmentFile=/etc/ton618/gateway.env
+Environment=TON618_GATEWAY_ADDR=127.0.0.1:8100
+Environment=TON618_GATEWAY_MAGPIE_URL=http://10.86.0.1:3425
+Environment=TON618_GATEWAY_SERVER_URL=http://127.0.0.1:8000
+Environment=TON618_GATEWAY_ROUTES=/opt/ton618/current/deploy/lighthouse/gateway/routes.json
+Environment=TON618_GATEWAY_SUPPLY=/etc/ton618/supply-public.json
+ExecStart=/opt/ton618/bin/ton618-gateway
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+MemoryMax=256M
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
