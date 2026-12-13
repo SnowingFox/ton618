@@ -91,7 +91,7 @@ func OfficialUnavailable(reason string) *RouteError {
 	}
 	return &RouteError{
 		Code:    ErrorCodeOfficialUnavailable,
-		Message: "Official models are unavailable. " + why + " Pick another model or add your own key in Settings > Models.",
+		Message: why + " Pick another model or add your own key in Settings > Models.",
 	}
 }
 

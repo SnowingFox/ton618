@@ -11,6 +11,7 @@ describe("routeErrorCopy", () => {
       "Codex subscription not connected. Connect it in Settings > Models to run this model.",
     );
     expect(codex?.title).toBe("Codex subscription not connected");
+    expect(codex?.body).toBe("Connect it in Settings > Models to run this model.");
     expect(codex?.action).toEqual({ label: "Connect Codex", href: "/settings/models?connect=codex" });
     const claude = routeErrorCopy("subscription_not_connected", "Claude subscription not connected.");
     expect(claude?.action.href).toBe("/settings/models?connect=claude");
