@@ -162,6 +162,8 @@ function CopyButton({
   iconClassName?: string;
 }): React.JSX.Element {
   const [copied, setCopied] = React.useState(false);
+  const resetTimer = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => () => window.clearTimeout(resetTimer.current), []);
   return (
     <button
       type="button"
@@ -169,7 +171,8 @@ function CopyButton({
       onClick={async () => {
         if (await copyText(text)) {
           setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
+          window.clearTimeout(resetTimer.current);
+          resetTimer.current = window.setTimeout(() => setCopied(false), 1500);
         } else {
           toast.error("Couldn't copy");
         }

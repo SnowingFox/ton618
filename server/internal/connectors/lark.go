@@ -587,10 +587,11 @@ func (m *Manager) clearLarkTyping(ctx context.Context, api LarkAPI, conv protoco
 	if err := api.RemoveReaction(ctx, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
 		m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
 	}
-	meta := conv.Meta
-	meta.TypingMessageID, meta.TypingReactionID = "", ""
-	conv.Meta = meta
-	_, _ = m.deps.Store.UpsertExternalConversation(ctx, conv)
+	// Clear only the typing fields, and only if they still name this reaction: conv may be a stale
+	// copy, and upserting it whole would revert a newer message's reply target and typing state.
+	if err := m.deps.Store.ClearConversationTyping(ctx, conv.ID, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
+		m.log.Printf("connector %s: forget typing reaction: %v", conv.ConnectorID, err)
+	}
 }
 
 // LarkFile downloads an image or file of a message in a Lark conversation, for `ton connectors

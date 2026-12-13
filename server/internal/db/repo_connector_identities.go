@@ -171,9 +171,13 @@ func (d *DB) ConsumeConnectorBindToken(ctx context.Context, tokenHash, userID st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	t, err := scanBindToken(tx.QueryRow(ctx, `
-		UPDATE connector_bind_tokens SET consumed_at = NOW(), consumed_by = $2
-		WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()
-		RETURNING connector_id, external_id, external_name, pending, expires_at, consumed_at, consumed_by`,
+		WITH old AS (
+			SELECT token_hash, pending FROM connector_bind_tokens
+			WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > NOW()
+			FOR UPDATE)
+		UPDATE connector_bind_tokens t SET consumed_at = NOW(), consumed_by = $2, pending = '{}'::jsonb
+		FROM old WHERE t.token_hash = old.token_hash AND t.consumed_at IS NULL
+		RETURNING t.connector_id, t.external_id, t.external_name, old.pending, t.expires_at, t.consumed_at, t.consumed_by`,
 		tokenHash, userID))
 	if errors.Is(err, ErrNotFound) {
 		return ConnectorBindToken{}, ErrBindTokenUsed
@@ -195,9 +199,22 @@ func (d *DB) ConsumeConnectorBindToken(ctx context.Context, tokenHash, userID st
 	return t, nil
 }
 
-// PruneConnectorBindTokens drops links that expired more than maxAge ago.
+// DeleteUnusedConnectorBindToken removes a link that was never used (it could not be sent).
+func (d *DB) DeleteUnusedConnectorBindToken(ctx context.Context, connectorID, tokenHash string) error {
+	_, err := d.pool.Exec(ctx, `DELETE FROM connector_bind_tokens
+		WHERE token_hash = $1 AND connector_id = $2 AND consumed_at IS NULL`, tokenHash, connectorID)
+	if err != nil {
+		return fmt.Errorf("delete bind token: %w", err)
+	}
+	return nil
+}
+
+// PruneConnectorBindTokens drops links that expired more than maxAge ago, and links used more than
+// maxAge ago (both hold the sender's message in pending).
 func (d *DB) PruneConnectorBindTokens(ctx context.Context, maxAge time.Duration) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM connector_bind_tokens WHERE expires_at < $1`, time.Now().UTC().Add(-maxAge))
+	cutoff := time.Now().UTC().Add(-maxAge)
+	_, err := d.pool.Exec(ctx, `DELETE FROM connector_bind_tokens
+		WHERE expires_at < $1 OR (consumed_at IS NOT NULL AND consumed_at < $1)`, cutoff)
 	if err != nil {
 		return fmt.Errorf("prune bind tokens: %w", err)
 	}

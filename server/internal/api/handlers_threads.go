@@ -804,7 +804,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
 	}
+	demotedCaptain := false
 	if in.IsCaptain != nil {
+		demotedCaptain = existing.IsCaptain && !*in.IsCaptain
 		existing.IsCaptain = *in.IsCaptain
 		if *in.IsCaptain {
 			existing.CaptainID = ""
@@ -841,6 +843,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			handleDBError(w, err, "bind thread to runtime failed")
 			return
 		}
+	}
+	if demotedCaptain {
+		// Chat apps only talk to captains: pause the connectors of a demoted captain.
+		s.disableBotConnectors(r.Context(), updated.WorkspaceID, updated.ID)
 	}
 	if s.realtimeHub != nil {
 		cp := updated

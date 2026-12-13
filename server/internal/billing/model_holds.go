@@ -106,8 +106,10 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 			return ErrHoldNotFound
 		}
 		if totalMicros <= h.Micros {
+			// Still within the hold: refresh its expiry so a long stream whose cost stays under
+			// the hold never loses it (and gets cut off as "out of credits") after HoldTTL.
 			out = h.Micros
-			return nil
+			return tx.UpdateModelHold(ctx, reqID, h.Micros, now.Add(HoldTTL))
 		}
 		held, err := tx.OpenModelHoldMicros(ctx, now)
 		if err != nil {
@@ -119,10 +121,7 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 			grow = min(grow, max(0, avail))
 		}
 		out = h.Micros + grow
-		if grow > 0 {
-			return tx.UpdateModelHold(ctx, reqID, out, now.Add(HoldTTL))
-		}
-		return nil
+		return tx.UpdateModelHold(ctx, reqID, out, now.Add(HoldTTL))
 	})
 	return out, err
 }

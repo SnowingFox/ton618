@@ -62,4 +62,5 @@ ton connectors file 3f2a… file_v3_00ab -o /tmp/
 - Inbound messages reach a bot as `[via lark|github · conversation <conversationId> · from <sender> · <where>]` followed by the text; answer with `ton connectors reply <conversationId> "..."`.
 - Lark replies go to the source message (markdown is sent as a card, with attached images inside it); GitHub replies are issue/PR comments.
 - Lark messages also carry a `[lark ids: chat_id=… message_id=… sender_open_id=…]` line; in groups, recent messages come first as read-only context.
-- Connectors are configured on a bot (Setup → Messaging) or in Settings → Integrations.
+- Connectors are configured on a bot (Setup → Messaging) or in Settings → Integrations. Only captains (bots) can be connected; inbound messages always reach the bound captain, never its crew.
+- Crew can still answer: the captain passes the conversation id in the crew task, and `ton connectors reply <conversationId> "..."` works from any thread of the same workspace (the reply goes out through the captain's connector and conversation).

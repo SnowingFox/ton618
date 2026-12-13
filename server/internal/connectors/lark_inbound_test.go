@@ -60,6 +60,18 @@ func (s *memIdentities) IssueBindToken(_ context.Context, connectorID, externalI
 	return true, nil
 }
 
+func (s *memIdentities) RevokeBindToken(_ context.Context, connectorID, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.tokens {
+		if t.connectorID == connectorID && t.hash == hash {
+			s.tokens = append(s.tokens[:i], s.tokens[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+
 func (s *memIdentities) MarkFirstMessage(context.Context, string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -331,7 +343,7 @@ func TestLarkImagesAndFilesInboundAndTypingReaction(t *testing.T) {
 	stream.push(t, larkEvent("e2", "om_2", "oc_dm", "p2p", "ou_ada", "file", `{"file_key":"file_v3_x","file_name":"spec.pdf"}`, ""))
 	got = h.sender.wait(t)
 	conv, _ := h.store.convByKey("lark:oc_dm")
-	want := fmt.Sprintf("`ton connectors file %s file_v3_x`", conv.ID)
+	want := fmt.Sprintf("`ton connectors file %s file_v3_x --message om_2`", conv.ID) // the file stays fetchable after later messages
 	if !strings.Contains(got.message, `[file "spec.pdf" key=file_v3_x`) || !strings.Contains(got.message, want) {
 		t.Fatalf("file line missing in %q (want %s)", got.message, want)
 	}

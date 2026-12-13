@@ -462,6 +462,12 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	if s.subscriptions != nil && in.UserID != "" && s.subscriptions.HasConnection(ctx, in.UserID, provKey) {
 		return nil
 	}
+	// Discovery below probes the caller's own computer. A turn on a cloud machine, docker or SSH
+	// target may be logged in there even when that computer is offline or not logged in, so only
+	// gate turns that run on the caller's computer; elsewhere the harness reports a missing login.
+	if !in.TargetIsLocal {
+		return nil
+	}
 	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, "", "", false)
 	if disc == nil {
 		return nil

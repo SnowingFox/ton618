@@ -117,12 +117,15 @@ export function OpenSource() {
 
 function CodeBlock({ lines }: { lines: readonly string[] }) {
   const [copied, setCopied] = React.useState(false)
+  const resetTimer = React.useRef<number | undefined>(undefined)
+  React.useEffect(() => () => window.clearTimeout(resetTimer.current), [])
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(lines.join("\n"))
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
+      window.clearTimeout(resetTimer.current)
+      resetTimer.current = window.setTimeout(() => setCopied(false), 1500)
     } catch {
       // Clipboard can be blocked (insecure origin); nothing to do.
     }

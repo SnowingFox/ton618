@@ -88,6 +88,12 @@ func (s *Server) targetGitContext(w http.ResponseWriter, r *http.Request, cwd st
 		writeTargetResolveError(w, err)
 		return tgtCfg, nil, "", false
 	}
+	// Targets belong to a workspace: never run git (status, diff, branch delete…) on another
+	// workspace's target.
+	if ws := s.callerWorkspaceID(r); ws != "" && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != ws {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return tgtCfg, nil, "", false
+	}
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
 		cwd = strings.TrimSpace(tgtCfg.DefaultCwd)
@@ -244,7 +250,7 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 }
 
 // recordStackParent records base as the stacked-diff parent of branch (git config
-// branch.<branch>.ton-parent) when base names a local or origin branch. Errors are ignored:
+// branch.<branch>.ton-parent) when base names a local or origin branch other than trunk. Errors are ignored:
 // the worktree is usable without the metadata.
 func recordStackParent(ctx context.Context, gt target.GitTarget, cwd, branch, base string) {
 	sg, ok := gt.(interface {
@@ -256,8 +262,8 @@ func recordStackParent(ctx context.Context, gt target.GitTarget, cwd, branch, ba
 		return
 	}
 	parent := target.NormalizeParentBranch(base)
-	if parent == "" || parent == branch {
-		return
+	if parent == "" || parent == branch || target.IsTrunkBranchName(parent) {
+		return // a branch made from trunk is not a stacked layer
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -161,8 +162,17 @@ func defaultConnectorName(c protocol.Connector) string {
 	return string(c.Kind)
 }
 
-// validateBot checks that botID is an existing bot (Captain) thread.
-func (s *Server) validateBot(ctx context.Context, botID string) error {
+// errNotCaptain is returned when a connector would be attached to a thread that is not a
+// captain (bot). Only captains can be connected to Lark or GitHub: plain threads, crew threads
+// and subagents never receive chat-app messages directly.
+type errNotCaptain struct{ threadID string }
+
+func (e errNotCaptain) Error() string {
+	return "only captains can be connected to a chat app: thread " + e.threadID + " is not a captain (bot)"
+}
+
+// validateBot checks that botID is an existing captain (bot) thread in workspaceID.
+func (s *Server) validateBot(ctx context.Context, workspaceID, botID string) error {
 	t, err := s.db.GetThread(ctx, botID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
@@ -170,10 +180,45 @@ func (s *Server) validateBot(ctx context.Context, botID string) error {
 		}
 		return err
 	}
+	if workspaceID != "" && t.WorkspaceID != workspaceID {
+		return errors.New("bot " + botID + " not found")
+	}
 	if !t.IsCaptain {
-		return errors.New("thread " + botID + " is not a bot")
+		return errNotCaptain{threadID: botID}
 	}
 	return nil
+}
+
+// writeBotValidationError maps validateBot errors to 4xx responses.
+func writeBotValidationError(w http.ResponseWriter, err error) {
+	var nc errNotCaptain
+	if errors.As(err, &nc) {
+		writeError(w, http.StatusUnprocessableEntity, "not_a_captain", err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+}
+
+// disableBotConnectors pauses every connector bound to botID, used when a captain is demoted to
+// a plain thread: chat apps only ever talk to captains.
+func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID string) {
+	list, err := s.db.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		log.Printf("disable connectors of %s: %v", botID, err)
+		return
+	}
+	for _, c := range list {
+		if c.BotID != botID || !c.Enabled {
+			continue
+		}
+		c.Enabled = false
+		if _, err := s.db.UpdateConnector(ctx, c); err != nil {
+			log.Printf("disable connector %s: %v", c.ID, err)
+			continue
+		}
+		log.Printf("connector %s paused: thread %s is no longer a captain", c.ID, botID)
+		s.reloadConnector(c.ID)
+	}
 }
 
 func (s *Server) reloadConnector(id string) {
@@ -234,8 +279,8 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 	if c.Lark != nil && c.Lark.CreatedVia == "" {
 		c.Lark.CreatedVia = "manual" // QR setup creates its connectors in handlers_lark_registration.go
 	}
-	if err := s.validateBot(r.Context(), c.BotID); err != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+	if err := s.validateBot(r.Context(), c.WorkspaceID, c.BotID); err != nil {
+		writeBotValidationError(w, err)
 		return
 	}
 	created, err := s.db.CreateConnector(r.Context(), c)
@@ -269,8 +314,8 @@ func (s *Server) handleUpdateConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.BotID != nil {
-		if err := s.validateBot(r.Context(), cur.BotID); err != nil {
-			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		if err := s.validateBot(r.Context(), cur.WorkspaceID, cur.BotID); err != nil {
+			writeBotValidationError(w, err)
 			return
 		}
 	}

@@ -156,10 +156,13 @@ export function layerStatus(l: Layer, t: number): LayerStatus {
   return "open"
 }
 
-/** The base a layer shows: once the layer under it lands, it is restacked onto main. */
-export function layerBase(l: Layer, t: number): string {
-  if (l.n === 1) return l.base
-  return t >= T.land[l.n - 2]! ? "main" : l.base
+/**
+ * The base a layer shows: always its stacked parent (fix/signup-api, fix/signup-web), like a
+ * stack panel that lists each layer against the layer below it. The restack moment is shown by
+ * the "restacked" chip (layerRestacking), not by switching the base to main.
+ */
+export function layerBase(l: Layer, _t: number): string {
+  return l.base
 }
 
 /** True for the short window right after a layer was restacked. */

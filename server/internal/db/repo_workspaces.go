@@ -752,3 +752,17 @@ func (d *DB) DeleteNode(ctx context.Context, id string) error {
 
 // errSentinel keeps errors import used even if refactored.
 var _ = errors.Is
+
+// WorkspaceOwnerUserID returns the workspace's earliest owner ("" with ErrNotFound when none).
+func (d *DB) WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error) {
+	var uid string
+	err := d.pool.QueryRow(ctx, `SELECT user_id FROM workspace_members
+		WHERE workspace_id = $1 AND role = 'owner' ORDER BY created_at ASC, user_id ASC LIMIT 1`, workspaceID).Scan(&uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("workspace owner: %w", err)
+	}
+	return uid, nil
+}
