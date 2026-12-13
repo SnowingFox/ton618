@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { PullRequestInfo } from "@ton618/core";
 import {
   countPullRequests,
+  countPullRequestsByStatus,
   effectivePullRequestState,
   formatStackLayerChip,
+  groupPullRequestsByStatus,
   groupPullRequestsWithStacks,
 } from "./pr-stacks-model";
 
@@ -131,5 +133,44 @@ describe("groupPullRequestsWithStacks", () => {
       expect(entries[0].pr.title).toBe("Enriched title");
       expect(entries[0].pr.checksState).toBe("passing");
     }
+  });
+});
+
+describe("groupPullRequestsByStatus", () => {
+  test("splits into Open / Merged / Closed (drafts count as open), newest first, empty groups dropped", () => {
+    const sections = groupPullRequestsByStatus([
+      makePr({ number: 1, state: "merged", updatedAt: "2026-12-10T10:00:00Z" }),
+      makePr({ number: 2, state: "open", isDraft: true, updatedAt: "2026-12-10T09:00:00Z" }),
+      makePr({ number: 3, state: "merged", updatedAt: "2026-12-11T10:00:00Z" }),
+      makePr({ number: 4, state: "open", updatedAt: "2026-12-12T10:00:00Z" }),
+    ]);
+    expect(sections.map((s) => s.id)).toEqual(["open", "merged"]);
+    expect(sections[0]!.pullRequests.map((p) => p.number)).toEqual([4, 2]);
+    expect(sections[1]!.pullRequests.map((p) => p.number)).toEqual([3, 1]);
+  });
+
+  test("filters by status and searches title, number, branch and issue codes", () => {
+    const prs = [
+      makePr({ number: 21, state: "merged", title: "stack 1/3: layer type", matchedIssueCodes: ["TON-25"] }),
+      makePr({ number: 20, state: "closed", title: "docs: desktop-electron", headBranch: "docs/electron" }),
+      makePr({ number: 19, state: "closed", title: "docs: docs-site" }),
+    ];
+    expect(groupPullRequestsByStatus(prs, { filter: "closed" }).map((s) => s.id)).toEqual(["closed"]);
+    const byIssue = groupPullRequestsByStatus(prs, { query: "ton-25" });
+    expect(byIssue.flatMap((s) => s.pullRequests.map((p) => p.number))).toEqual([21]);
+    const byBranch = groupPullRequestsByStatus(prs, { query: "electron" });
+    expect(byBranch.flatMap((s) => s.pullRequests.map((p) => p.number))).toEqual([20]);
+    const byNumber = groupPullRequestsByStatus(prs, { query: "#19" });
+    expect(byNumber.flatMap((s) => s.pullRequests.map((p) => p.number))).toEqual([19]);
+  });
+
+  test("dedupes the same PR and counts per status", () => {
+    const prs = [
+      makePr({ number: 5, state: "open" }),
+      makePr({ number: 5, state: "open", title: "richer" }),
+      makePr({ number: 6, state: "merged" }),
+    ];
+    expect(groupPullRequestsByStatus(prs)[0]!.pullRequests).toHaveLength(1);
+    expect(countPullRequestsByStatus(prs)).toEqual({ all: 2, open: 1, merged: 1, closed: 0 });
   });
 });

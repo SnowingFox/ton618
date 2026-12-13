@@ -787,8 +787,9 @@ export function WorkspacePanel({
                     if (thread?.projectId) void projectPRsQuery.refetch();
                   }
                 }}
-                collapsible={false}
-                defaultLimit={50}
+                hideHeader
+                showFilters
+                defaultLimit={10}
               />
             </div>
           )}
