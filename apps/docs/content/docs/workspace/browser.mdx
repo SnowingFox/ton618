@@ -1,0 +1,44 @@
+---
+title: Embedded browser
+description: A Chromium browser inside the desktop app that agents on any machine can open, read, click through and screenshot.
+icon: Globe
+---
+
+The desktop app embeds a real Chromium browser. Agents drive it with `ton browser`, and it works no matter where the agent runs: on this computer, an SSH devbox or a cloud machine. You watch the same tabs live in the thread's **Browser** panel.
+
+It is how an agent checks its own work: open the dev server, click through the flow it just built, read the console, and paste a screenshot into its reply.
+
+## How it works
+
+The desktop app connects to the server's `/ws/browser-host`. `ton browser` calls the server's `/api/browser`, which relays to the desktop. Each tab belongs to a thread; tabs live in a persistent session (`persist:ton618-browser`), so cookies and logins survive restarts.
+
+Without a connected desktop app, `ton browser` fails with `browser_host_unavailable`. The server only accepts the browser host from loopback by default (`TON618_BROWSER_HOST_ALLOW_REMOTE=1` to lift that).
+
+## Driving it
+
+```bash
+ton browser open http://localhost:3000        # new tab for this thread; waits for load
+ton browser snapshot                          # accessibility tree; interactive elements get refs e1, e2…
+ton browser fill e3 "ada@example.com"
+ton browser press Enter
+ton browser click e7 && ton browser wait --text "Saved"
+ton browser read                              # title, URL and readable text
+ton browser console --level error             # recent console messages
+ton browser eval "document.title"
+ton browser screenshot /tmp/after.png --full  # then embed it: ![after](/tmp/after.png)
+```
+
+Refs reset on every snapshot and navigation; take a new snapshot after the page changes.
+
+## Commands
+
+| Area | Commands |
+| --- | --- |
+| Tabs | `tabs`, `open`, `close` |
+| Navigation | `goto`, `back`, `forward`, `reload`, `wait` |
+| Reading | `snapshot`, `read`, `console`, `eval`, `screenshot` |
+| Input | `click`, `fill`, `type`, `press`, `scroll` |
+
+`--tab <id>` targets a specific tab; by default commands use the newest tab of the current thread. `ton browser tabs --all` lists every tab with its thread.
+
+Full reference: [`ton browser`](/docs/cli/browser).
