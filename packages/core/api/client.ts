@@ -347,6 +347,13 @@ export interface CreateWorktreeInput {
   newBranch?: boolean;
 }
 
+export interface DeleteBranchInput {
+  cwd: string;
+  name: string;
+  /** `git branch -D`: delete even when the branch has unmerged commits. */
+  force?: boolean;
+}
+
 export interface RemoveWorktreeInput {
   cwd: string;
   path: string;
@@ -1209,6 +1216,13 @@ export class Ton618ApiClient {
       `/api/targets/${enc(targetId)}/worktrees`,
       { method: "POST", body: input },
     );
+  }
+
+  deleteTargetBranch(targetId: string, input: DeleteBranchInput): Promise<void> {
+    return this.request<void>(`/api/targets/${enc(targetId)}/branches`, {
+      method: "DELETE",
+      body: input,
+    });
   }
 
   removeTargetWorktree(

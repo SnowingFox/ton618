@@ -22,6 +22,7 @@ import type {
   ListThreadsParams,
   ProbeProviderInput,
   ProbeProviderResult,
+  DeleteBranchInput,
   RemoveWorktreeInput,
   SendTurnInput,
   SetThreadWorktreeInput,
@@ -1100,6 +1101,17 @@ export function useCreateTargetWorktree() {
     mutationFn: ({ targetId, input }) =>
       api.createTargetWorktree(targetId, input),
     onSuccess: (_wt, { targetId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
+    },
+  });
+}
+
+export function useDeleteTargetBranch() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { targetId: string; input: DeleteBranchInput }>({
+    mutationFn: ({ targetId, input }) => api.deleteTargetBranch(targetId, input),
+    onSuccess: (_v, { targetId }) => {
       void queryClient.invalidateQueries({ queryKey: ["targets", targetId] });
     },
   });

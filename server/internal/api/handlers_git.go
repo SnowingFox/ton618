@@ -153,6 +153,65 @@ func (s *Server) handleCreateTargetBranch(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusCreated, head)
 }
 
+// handleDeleteTargetBranch deletes a local branch (`git branch -d`, `-D` with force) in the
+// repository containing cwd. It refuses a branch that is checked out in the main checkout or in
+// a linked worktree (remove that worktree first) and reports an unmerged branch as
+// branch_not_merged so the client can offer force.
+func (s *Server) handleDeleteTargetBranch(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Cwd   string `json:"cwd"`
+		Name  string `json:"name"`
+		Force bool   `json:"force"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if strings.TrimSpace(in.Cwd) == "" {
+		in.Cwd = r.URL.Query().Get("cwd")
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		in.Name = r.URL.Query().Get("name")
+	}
+	tgtCfg, gt, cwd, ok := s.targetGitContext(w, r, in.Cwd)
+	if !ok {
+		return
+	}
+	name := strings.TrimSpace(in.Name)
+	if err := target.ValidateBranchName(name); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_branch", "invalid branch name")
+		return
+	}
+	base := cwd
+	if wtList, err := gt.ListWorktrees(r.Context(), cwd); err == nil && wtList != nil && wtList.IsRepo {
+		if wtList.MainWorktree != "" {
+			base = wtList.MainWorktree
+		}
+		for _, item := range wtList.Worktrees {
+			if item.Branch != name {
+				continue
+			}
+			if item.IsMain {
+				writeError(w, http.StatusConflict, "branch_checked_out", "the main checkout is on this branch; switch it to another branch first")
+			} else {
+				writeError(w, http.StatusConflict, "branch_checked_out", "a worktree is on this branch ("+item.Path+"); remove the worktree first")
+			}
+			return
+		}
+	}
+	if err := gt.DeleteBranch(r.Context(), base, name, in.Force); err != nil {
+		var ge *target.GitError
+		if errors.As(err, &ge) && strings.Contains(ge.Stderr, "not fully merged") {
+			writeError(w, http.StatusConflict, "branch_not_merged", "the branch has commits that are not merged; delete it with force to discard them")
+			return
+		}
+		writeGitError(w, err)
+		return
+	}
+	s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Cwd       string `json:"cwd"`

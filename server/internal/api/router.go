@@ -532,6 +532,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/targets/{id}/dirs", s.handleListTargetDirs)
 		api.Get("/targets/{id}/branches", s.handleListTargetBranches)
 		api.Post("/targets/{id}/branches", s.handleCreateTargetBranch)
+		api.Delete("/targets/{id}/branches", s.handleDeleteTargetBranch)
 		api.Get("/targets/{id}/git", s.handleGetTargetGit)
 		api.Get("/targets/{id}/head", s.handleGetTargetHead)
 		api.Get("/targets/{id}/worktrees", s.handleListTargetWorktrees)
