@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SkillEntry } from "@ton618/core";
 import {
-  BTW_PREFIX,
   PLAN_PREFIX,
   SIDE_PREFIX,
   extractSkillMentions,
@@ -9,13 +8,11 @@ import {
   filterSlashCommands,
   getActiveSlashToken,
   getSkillNamesFromAttachments,
-  hasLeadingBtwToken,
   hasLeadingPlanToken,
   hasLeadingSideToken,
   prependLeadingPlanToken,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
-  stripLeadingBtwToken,
   stripLeadingPlanToken,
   stripLeadingSideToken,
   tokenizeComposerText,
@@ -55,33 +52,31 @@ const SAMPLE_SKILLS: SkillEntry[] = [
 const SAMPLE_SKILL_NAMES = new Set(SAMPLE_SKILLS.map((s) => s.name));
 
 describe("composer slash commands, skills & inline tokenization", () => {
-  test("includes /side and /btw in slash command menu", () => {
+  test("typing btw shows /side; there is no separate /btw command", () => {
     const btwMatches = filterSlashCommands("btw");
-    expect(btwMatches.map((m) => m.command)).toEqual(["/btw"]);
+    expect(btwMatches.map((m) => m.command)).toEqual(["/side"]);
     expect(btwMatches[0]?.description).toContain("without interrupting");
+    expect(filterSlashCommands("").map((m) => m.command)).not.toContain("/btw");
 
     const sideMatches = filterSlashCommands("side");
     expect(sideMatches.map((m) => m.command)).toContain("/side");
     expect(sideMatches.find((m) => m.command === "/side")?.label).toBe("New side thread");
   });
 
-  test("matches /plan, /side and /btw prefixes", () => {
+  test("matches /plan and /side prefixes, with /btw as an alias of /side", () => {
     expect(PLAN_PREFIX.test("/plan refactor auth")).toBe(true);
     expect(PLAN_PREFIX.test("/plan")).toBe(false);
     expect(hasLeadingPlanToken("/plan")).toBe(true);
     expect(hasLeadingPlanToken("/planning")).toBe(false);
-    expect(BTW_PREFIX.test("/btw what port is postgres on?")).toBe(true);
-    expect(BTW_PREFIX.test("/btw")).toBe(false);
     expect(SIDE_PREFIX.test("/side what is this?")).toBe(true);
+    expect(SIDE_PREFIX.test("/btw what port is postgres on?")).toBe(true);
     expect(SIDE_PREFIX.test("/side")).toBe(false);
-    expect(hasLeadingBtwToken("/btw")).toBe(true);
-    expect(hasLeadingBtwToken("/side what is this?")).toBe(true);
     expect(hasLeadingSideToken("/side what is this?")).toBe(true);
-    expect(hasLeadingSideToken("/btw what is this?")).toBe(false);
-    expect(hasLeadingBtwToken("/btwfoo")).toBe(false);
-    expect(hasLeadingBtwToken("/sidebar")).toBe(false);
-    expect(stripLeadingBtwToken("/side 询问这是什么")).toBe("询问这是什么");
+    expect(hasLeadingSideToken("/btw what is this?")).toBe(true);
+    expect(hasLeadingSideToken("/btwfoo")).toBe(false);
+    expect(hasLeadingSideToken("/sidebar")).toBe(false);
     expect(stripLeadingSideToken("/side 询问这是什么")).toBe("询问这是什么");
+    expect(stripLeadingSideToken("/btw 询问这是什么")).toBe("询问这是什么");
     expect(prependLeadingPlanToken("fix auth")).toBe("/plan fix auth");
     expect(prependLeadingPlanToken("/plan fix auth")).toBe("/plan fix auth");
     expect(stripLeadingPlanToken("/plan fix auth")).toBe("fix auth");
@@ -121,7 +116,7 @@ describe("composer slash commands, skills & inline tokenization", () => {
     ]);
   });
 
-  test("tokenizeComposerText highlights /plan, /btw, and known /<skill> byte-for-byte", () => {
+  test("tokenizeComposerText highlights /plan, /side (and /btw), and known /<skill> byte-for-byte", () => {
     const text = "/plan 请用 /lark-doc 总结 /paper 文档，路径 /Users/paper/a.md";
     const segs = tokenizeComposerText(text, SAMPLE_SKILL_NAMES);
     expect(segs.map((s) => s.text).join("")).toBe(text);
@@ -164,14 +159,14 @@ describe("composer slash commands, skills & inline tokenization", () => {
 });
 
 describe("resolveComposerSubmitAction", () => {
-  test("routes `/btw <question>` and `/side <question>` directly to btw even while streaming", () => {
+  test("routes `/side <question>` and `/btw <question>` to a side chat even while streaming", () => {
     expect(
       resolveComposerSubmitAction({
         value: "/btw why did the build fail?",
         isStreaming: true,
         hasAttachments: false,
       }),
-    ).toEqual({ type: "btw", question: "why did the build fail?" });
+    ).toEqual({ type: "side", question: "why did the build fail?" });
 
     expect(
       resolveComposerSubmitAction({
@@ -179,7 +174,7 @@ describe("resolveComposerSubmitAction", () => {
         isStreaming: true,
         hasAttachments: false,
       }),
-    ).toEqual({ type: "btw", question: "询问这是什么" });
+    ).toEqual({ type: "side", question: "询问这是什么" });
   });
 
   test("does not submit bare `/btw`, bare `/side`, or bare `/plan` without prompt text", () => {

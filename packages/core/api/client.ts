@@ -30,6 +30,7 @@ import type {
   BotFilesResponse,
   BotMemory,
   BotPullRequestsResponse,
+  BotStackResponse,
   BotSoul,
   BtwAnswer,
   BtwQuestionInput,
@@ -352,6 +353,13 @@ export interface CreateWorktreeInput {
   base?: string;
   /** Create `branch` (fails if it exists). Otherwise reuse an existing branch. */
   newBranch?: boolean;
+}
+
+export interface DeleteBranchInput {
+  cwd: string;
+  name: string;
+  /** `git branch -D`: delete even when the branch has unmerged commits. */
+  force?: boolean;
 }
 
 export interface RemoveWorktreeInput {
@@ -1218,6 +1226,13 @@ export class Ton618ApiClient {
     );
   }
 
+  deleteTargetBranch(targetId: string, input: DeleteBranchInput): Promise<void> {
+    return this.request<void>(`/api/targets/${enc(targetId)}/branches`, {
+      method: "DELETE",
+      body: input,
+    });
+  }
+
   removeTargetWorktree(
     targetId: string,
     input: RemoveWorktreeInput,
@@ -1562,24 +1577,11 @@ export class Ton618ApiClient {
     );
   }
 
-  /** Ask a /btw side question without affecting the main conversation. */
+  /** Ask a side-chat question without affecting the main conversation (server `/btw` endpoint). */
   askBtw(threadId: string, input: BtwQuestionInput): Promise<BtwAnswer> {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
       method: "POST",
       body: input,
-    });
-  }
-
-  deleteBtw(threadId: string, btwId: string): Promise<void> {
-    return this.request<void>(
-      `/api/threads/${enc(threadId)}/btw/${enc(btwId)}`,
-      { method: "DELETE" },
-    );
-  }
-
-  clearBtw(threadId: string): Promise<void> {
-    return this.request<void>(`/api/threads/${enc(threadId)}/btw`, {
-      method: "DELETE",
     });
   }
 
@@ -2376,6 +2378,11 @@ export class Ton618ApiClient {
         signal,
       },
     );
+  }
+
+  /** Stacked-diff layers of a bot's live crew (parent, ahead/behind, needs restack). */
+  getBotStack(botId: string, signal?: AbortSignal): Promise<BotStackResponse> {
+    return this.request<BotStackResponse>(`/api/bots/${enc(botId)}/stack`, { signal });
   }
 
   listBotFiles(

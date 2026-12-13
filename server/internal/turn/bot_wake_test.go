@@ -507,3 +507,30 @@ func TestNotifyIssueCommentGuardsAndResetsCrewWakeCap(t *testing.T) {
 		t.Fatalf("expected no delivery attempt after Stop, got %d", st.getTargetCalled)
 	}
 }
+
+func TestCrewWakeMessageCarriesStackSignal(t *testing.T) {
+	parent, behind, kids := stackStateFor("feat/api", []protocol.BranchLayer{
+		{Branch: "feat/api", Parent: "batch/x", Behind: 1},
+		{Branch: "feat/ui", Parent: "feat/api", Behind: 2},
+		{Branch: "feat/cli", Parent: "feat/api", Behind: 0},
+		{Branch: "feat/old", Parent: "feat/api", Behind: 4, LandedInto: "feat/api"},
+	})
+	if parent != "batch/x" || behind != 1 || len(kids) != 1 || kids[0] != "feat/ui (2 behind)" {
+		t.Fatalf("stackStateFor: %q %d %v", parent, behind, kids)
+	}
+	got := formatCrewWakeMessage([]crewWakeEvent{{
+		ThreadID: "t1", Code: "TH-1", Title: "API", Status: "completed", Branch: "feat/api",
+		StackParent: parent, StackBehind: behind, RestackChildren: kids,
+	}})
+	want := "[crew update]\n- TH-1 \"API\" [completed] (branch: feat/api)\n  [stack] this layer is 1 behind its parent batch/x; stacked on it and now behind: feat/ui (2 behind) (restack: `ton prs restack`)"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if note := crewStackNote(crewWakeEvent{Branch: "solo"}); note != "" {
+		t.Fatalf("unstacked crew must add no note, got %q", note)
+	}
+	src := crewWakeSource([]crewWakeEvent{{ThreadID: "t1", StackParent: "batch/x", StackBehind: 1, RestackChildren: kids}})
+	if it := src.Items[0]; it.StackParent != "batch/x" || it.StackBehind != 1 || len(it.RestackChildren) != 1 {
+		t.Fatalf("source item: %+v", it)
+	}
+}

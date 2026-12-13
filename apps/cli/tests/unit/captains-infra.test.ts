@@ -60,6 +60,7 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
 
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       `GET /api/captains/${capId}/crew`,
+      `GET /api/bots/${capId}/stack`,
       `POST /api/captains/${capId}/crew`,
       `DELETE /api/captains/${capId}/crew/${threadId}`,
     ]);
@@ -253,5 +254,38 @@ describe('captains, tasks, jobs, targets, projects, nodes, and telemetry command
     output.stdout = '';
     expect(await runCli(['node', 'ton', 'mcp'], '/repo', runtime)).toBe(0);
     expect(output.stdout).toContain('MCP Servers (0)');
+  });
+});
+
+describe('ton bots crew stack layers', () => {
+  test('shows a LAYER column and a restack hint when crew branches are stacked', async () => {
+    const capId = '22222222-2222-4222-8222-222222222222';
+    const api = '6fabdd86-69ca-4606-944c-39e4482581d4';
+    const ui = '7fabdd86-69ca-4606-944c-39e4482581d5';
+    const thread = (id: string, title: string, branch: string) => ({
+      id, title, branch, status: 'idle', harness: 'claude-code', captainId: capId,
+      worktreePath: `/wt/${branch}`, cwd: '/repo', lastActivityAt: '2026-12-09T23:55:00Z',
+      createdAt: '2026-12-09T23:00:00Z', updatedAt: '2026-12-09T23:55:00Z',
+    });
+    const { runtime, output } = createTestRuntime(({ path }) => {
+      if (path === `/api/captains/${capId}/crew`) return { body: [thread(api, 'API layer', 'feat/api'), thread(ui, 'UI layer', 'feat/ui')] };
+      if (path === `/api/bots/${capId}/stack`) {
+        return {
+          body: {
+            botId: capId,
+            layers: [
+              { branch: 'feat/api', parent: 'batch/x', ahead: 3, behind: 0, threadId: api, children: ['feat/ui'] },
+              { branch: 'feat/ui', parent: 'feat/api', ahead: 1, behind: 2, threadId: ui, needsRestack: true },
+            ],
+          },
+        };
+      }
+      return { status: 404, body: {} };
+    });
+    expect(await runCli(['node', 'ton', 'bots', 'crew', capId], '/repo', runtime)).toBe(0);
+    expect(output.stdout).toMatch(/WHERE\s+LAYER\s+ACTIVE/);
+    expect(output.stdout).toContain('on batch/x +3/-0 1 child');
+    expect(output.stdout).toContain('on feat/api +1/-2 RESTACK');
+    expect(output.stdout).toContain('1 layer behind its parent (feat/ui)');
   });
 });

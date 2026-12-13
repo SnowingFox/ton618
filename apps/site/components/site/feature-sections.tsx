@@ -31,7 +31,7 @@ export const FEATURE_SECTIONS: FeatureSection[] = [
       },
       {
         title: "Slash commands and skills",
-        body: "/plan, /btw for a side question, /compact, /fast, plus every SKILL.md in your repo or home folder.",
+        body: "/plan, /side for a side chat, /compact, /fast, plus every SKILL.md in your repo or home folder.",
       },
       {
         title: "Edit, rewind, resume",

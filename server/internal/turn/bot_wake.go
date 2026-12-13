@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
 const (
@@ -30,6 +31,11 @@ type crewWakeEvent struct {
 	// IssueCode / IssueStatus are the crew thread's assigned issue, when it has one.
 	IssueCode   string
 	IssueStatus string
+	// Stack: the crew branch's layer (parent and how far behind it is) and the branches
+	// stacked on it that are behind it, read from git when the wake is queued.
+	StackParent     string
+	StackBehind     int
+	RestackChildren []string
 }
 
 type botWakeBucket struct {
@@ -171,6 +177,10 @@ func crewWakeSource(evs []crewWakeEvent) *protocol.MessageSource {
 			IssueStatus: strings.TrimSpace(ev.IssueStatus),
 			Branch:      strings.TrimSpace(ev.Branch),
 			Summary:     strings.TrimSpace(ev.Summary),
+
+			StackParent:     strings.TrimSpace(ev.StackParent),
+			StackBehind:     ev.StackBehind,
+			RestackChildren: ev.RestackChildren,
 		})
 	}
 	return src
@@ -332,8 +342,29 @@ func formatCrewWakeMessage(evs []crewWakeEvent) string {
 		if sum := strings.TrimSpace(ev.Summary); sum != "" {
 			sb.WriteString(" — " + sum)
 		}
+		if note := crewStackNote(ev); note != "" {
+			// Indented, not a "- " line: older parsers of this message skip it.
+			sb.WriteString("\n  " + note)
+		}
 	}
 	return sb.String()
+}
+
+// crewStackNote is the parent-moved signal of a crew update: which stacked layers fell behind
+// their parent and need a restack. Empty when the crew branch is not part of a stack or
+// nothing is behind.
+func crewStackNote(ev crewWakeEvent) string {
+	var parts []string
+	if p := strings.TrimSpace(ev.StackParent); p != "" && ev.StackBehind > 0 {
+		parts = append(parts, fmt.Sprintf("this layer is %d behind its parent %s", ev.StackBehind, p))
+	}
+	if len(ev.RestackChildren) > 0 {
+		parts = append(parts, "stacked on it and now behind: "+strings.Join(ev.RestackChildren, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "[stack] " + strings.Join(parts, "; ") + " (restack: `ton prs restack`)"
 }
 
 // SetCrewWakeDebounce overrides the coalescing debounce window for crew-to-bot auto-wakes.
@@ -391,7 +422,64 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 		ev.IssueCode = strings.TrimSpace(iss.Code)
 		ev.IssueStatus = string(iss.Status)
 	}
+	ev.StackParent, ev.StackBehind, ev.RestackChildren = c.crewStackState(ctx, thread)
 	c.crewWaker.Enqueue(bot.ID, ev)
+}
+
+// crewStackState reads the crew branch's stacked-diff layer from git (branch.<b>.ton-parent):
+// its parent and how far behind it is, and the stacked children that are behind the branch.
+// Zero values when the branch isn't stacked or git can't be reached within a few seconds.
+func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread) (string, int, []string) {
+	branch := strings.TrimSpace(thread.Branch)
+	cwd := strings.TrimSpace(thread.WorktreePath)
+	if branch == "" || cwd == "" || c.store == nil {
+		return "", 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
+	if err != nil {
+		return "", 0, nil
+	}
+	rt, ok := c.resolveNode(tgtCfg.NodeID)
+	if !ok {
+		return "", 0, nil
+	}
+	execTarget, err := rt.Target(tgtCfg)
+	if err != nil || execTarget == nil {
+		return "", 0, nil
+	}
+	reader, ok := target.Git(execTarget).(interface {
+		StackLayers(ctx context.Context, cwd string, branches []string) ([]protocol.BranchLayer, error)
+	})
+	if !ok {
+		return "", 0, nil
+	}
+	layers, err := reader.StackLayers(ctx, cwd, nil)
+	if err != nil {
+		return "", 0, nil
+	}
+	return stackStateFor(branch, layers)
+}
+
+// stackStateFor picks branch's own layer and its behind children out of every recorded layer.
+func stackStateFor(branch string, layers []protocol.BranchLayer) (string, int, []string) {
+	var parent string
+	var behind int
+	var children []string
+	for _, l := range layers {
+		if l.LandedInto != "" {
+			continue
+		}
+		if l.Branch == branch {
+			parent, behind = l.Parent, l.Behind
+		}
+		if l.Parent == branch && l.Behind > 0 {
+			children = append(children, fmt.Sprintf("%s (%d behind)", l.Branch, l.Behind))
+		}
+	}
+	sort.Strings(children)
+	return parent, behind, children
 }
 
 // crewAssignedIssue is the issue assigned to a crew thread (assigned_thread_id = its id), read

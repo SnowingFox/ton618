@@ -507,6 +507,11 @@ export interface MessageSourceItem {
   issueStatus?: string;
   branch?: string;
   summary?: string;
+  /** The crew branch is a stacked layer on `stackParent`, `stackBehind` commits behind it. */
+  stackParent?: string;
+  stackBehind?: number;
+  /** Branches stacked on this crew's branch that are behind it (need a restack). */
+  restackChildren?: string[];
 }
 
 /**

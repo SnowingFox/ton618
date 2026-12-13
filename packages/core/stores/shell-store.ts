@@ -107,7 +107,7 @@ export interface WorkspacePanelOpenByKind {
  */
 export type RightPanelState =
   | { kind: "subagent"; threadId: string; taskId: string }
-  | { kind: "tasks"; threadId: string; tab: "all" | "working" | "shell" | "btw" }
+  | { kind: "tasks"; threadId: string; tab: "all" | "working" | "shell" }
   | null;
 
 export interface ShellState {

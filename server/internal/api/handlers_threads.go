@@ -315,6 +315,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		worktreePath = wt.Path
+		if baseBranch != "" {
+			// Record the stacked-diff parent so `ton prs stack|restack|land` know this layer
+			// even before (or without) a pull request. Best effort: a sha base is no branch.
+			recordStackParent(ctx, target.Git(execTarget), wt.Path, branch, baseBranch)
+		}
 	}
 
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
@@ -861,6 +866,14 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
 		_ = s.coordinator.CancelTurn(r.Context(), id)
+	}
+	// A deleted captain's crew would otherwise lose their captain and fall into the owner's
+	// thread list; archive them first, as DELETE /bots/{id} does.
+	if existing.IsCaptain {
+		if err := s.archiveBotCrew(r.Context(), existing.WorkspaceID, existing.ID); err != nil {
+			handleDBError(w, err, "archive crew failed")
+			return
+		}
 	}
 	if err := s.db.DeleteThread(r.Context(), id); err != nil {
 		handleDBError(w, err, "thread not found")
