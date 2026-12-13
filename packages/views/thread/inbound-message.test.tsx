@@ -139,7 +139,7 @@ describe("resolveInboundMessage", () => {
 });
 
 describe("InboundMessageBubble", () => {
-  test("labels the bubble with its sender and clamps to two lines", () => {
+  test("shows only the sender line; the text waits behind a hover card", () => {
     const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {
       kind: "thread",
       threadId: "bot-1",
@@ -147,11 +147,12 @@ describe("InboundMessageBubble", () => {
       title: "ton618",
     })!;
     const html = render(<InboundMessageBubble message={msg} />);
-    expect(html).toContain('data-variant="bubble"');
+    expect(html).toContain('data-variant="line"');
     expect(html).toContain("Message from");
     expect(html).toContain("TH-74");
-    expect(html).toContain("line-clamp-2");
-    expect(html).toContain("ping");
+    expect(html).toContain('data-slot="preview-card-trigger"');
+    // The body is not in the transcript until the card opens.
+    expect(html).not.toContain(">ping<");
     expect(html).not.toContain("[message from");
   });
 

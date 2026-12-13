@@ -1,5 +1,5 @@
 import * as React from "react";
-import { MessagesSquare } from "lucide-react";
+import { Check, Copy, MessagesSquare } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -12,7 +12,15 @@ import {
   type MessageSourceKind,
   type Thread,
 } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import {
+  GitHubLogo,
+  LarkLogo,
+  PreviewCard,
+  PreviewCardContent,
+  PreviewCardTrigger,
+  cn,
+  copyText,
+} from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
@@ -405,6 +413,8 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       }
       break;
     case "crew_update":
+      // The crew chips carry their own thread glyph.
+      if (message.items.length > 0) icon = null;
       from = message.items.length > 0 ? (
         <span className="inline-flex flex-wrap items-center gap-x-1">
           {message.items.map((it, idx) => (
@@ -421,6 +431,8 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       );
       break;
     case "issue_comment":
+      // The issue chip carries its status glyph.
+      if (message.issueCode) icon = null;
       from = (
         <span className="inline-flex items-center gap-1">
           {message.author && <span className="text-muted-foreground-1">{message.author}</span>}
@@ -430,6 +442,8 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       );
       break;
     case "connector":
+      if (message.via === "lark") icon = <LarkLogo size={14} className="text-muted-foreground-1" />;
+      else if (message.via === "github") icon = <GitHubLogo size={14} className="text-muted-foreground-1" />;
       from = (
         <span className="inline-flex items-center gap-1">
           <span className="text-muted-foreground-1">{viaLabel(message.via)}</span>
@@ -450,7 +464,7 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       data-sender={captain ? "captain" : message.kind}
       className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 pr-1 text-[12px] leading-5 text-muted-foreground-2"
     >
-      <span className="inline-flex shrink-0 items-center">{icon}</span>
+      {icon && <span className="inline-flex shrink-0 items-center">{icon}</span>}
       <span className="shrink-0">{lead}</span>
       {from}
     </span>
@@ -458,8 +472,9 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
 }
 
 /**
- * Variant A: the owner's own right-aligned bubble, labelled "Message from TH-78" above it,
- * with the text clamped to two lines. The sender label links to the thread (hover card).
+ * Compact inbound message: only the "Message from …" sender line sits in the transcript; the
+ * text stays out of the way until the owner hovers (or focuses) the line, which opens a card
+ * with the whole message, its attachments and a copy action.
  */
 export function InboundMessageBubble({
   message,
@@ -470,37 +485,75 @@ export function InboundMessageBubble({
   attachments?: React.ReactNode;
   className?: string;
 }): React.JSX.Element {
-  const [expanded, setExpanded] = React.useState(false);
-  const text = inboundPreviewText(message);
+  const [copied, setCopied] = React.useState(false);
+  const fullText =
+    message.kind === "crew_update"
+      ? message.items
+          .map((it) => {
+            const head = [it.threadCode, it.title && `"${it.title}"`, it.status && `[${statusLabel(it.status)}]`]
+              .filter(Boolean)
+              .join(" ");
+            const summary = it.summary?.replace(/^[-*•]\s+/, "").trim();
+            return summary ? `${head}\n${summary}` : head;
+          })
+          .join("\n\n")
+      : message.body;
+  const hasDetail = Boolean(fullText.trim() || attachments);
+  const copy = async () => {
+    if (await copyText(fullText)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }
+  };
+
+  const line = <MessageFromLine message={message} />;
   return (
     <div
       data-slot="inbound-message"
-      data-variant="bubble"
+      data-variant="line"
       data-kind={message.kind}
-      className={cn("flex min-w-0 max-w-full flex-col items-end gap-1", className)}
+      className={cn("flex min-w-0 max-w-full flex-col items-end", className)}
     >
-      <MessageFromLine message={message} />
-      <div className="max-w-full rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground">
-        {attachments}
-        {text && (
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
-            title={expanded ? undefined : "Show the whole message"}
-            className="block w-full cursor-pointer text-left outline-none"
+      {hasDetail ? (
+        <PreviewCard>
+          <PreviewCardTrigger
+            delay={160}
+            closeDelay={140}
+            render={
+              <div
+                tabIndex={0}
+                role="button"
+                aria-label="Show the message"
+                className="max-w-full cursor-default rounded-md outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+              />
+            }
           >
-            <p
-              className={cn(
-                "whitespace-pre-wrap break-words",
-                !expanded && "line-clamp-2",
+            {line}
+          </PreviewCardTrigger>
+          <PreviewCardContent side="bottom" align="end" sideOffset={6} className="w-[min(420px,calc(100vw-32px))] p-0">
+            <div data-slot="inbound-message-detail" className="flex max-h-[min(420px,60vh)] flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3 text-[13px] leading-[1.58] text-foreground">
+                {attachments}
+                {fullText.trim() && <p className="whitespace-pre-wrap break-words">{fullText}</p>}
+              </div>
+              {fullText.trim() && (
+                <div className="flex shrink-0 items-center justify-end border-t-[0.5px] border-border-1 px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => void copy()}
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
+                  >
+                    {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                    {copied ? "Copied" : "Copy"}
+                  </button>
+                </div>
               )}
-            >
-              {expanded && message.kind !== "crew_update" ? message.body : text}
-            </p>
-          </button>
-        )}
-      </div>
+            </div>
+          </PreviewCardContent>
+        </PreviewCard>
+      ) : (
+        line
+      )}
     </div>
   );
 }

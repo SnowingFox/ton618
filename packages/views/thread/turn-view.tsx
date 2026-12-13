@@ -732,10 +732,15 @@ export const TurnView = React.memo(function TurnView({
       data-turn-id={turn.id}
       className="flex flex-col gap-2.5 py-3"
     >
-      {/* Message from an agent or integration: flat left-aligned card, never the owner's bubble */}
+      {/* Message from an agent or integration: one sender line; the text opens on hover */}
       {inboundMessage && (
-        <div className="group/prompt flex justify-end">
-          <div className="flex max-w-[85%] min-w-0 flex-col items-end">
+        <div className="flex justify-end">
+          <div className="flex max-w-[85%] min-w-0 items-center gap-2">
+            {timestampLabel && (
+              <span className="shrink-0 text-[11.5px] text-muted-foreground-3 tabular-nums">
+                {timestampLabel}
+              </span>
+            )}
             <InboundMessageBubble
               message={inboundMessage}
               attachments={
@@ -744,29 +749,6 @@ export const TurnView = React.memo(function TurnView({
                 ) : undefined
               }
             />
-            <div
-              data-slot="inbound-message-actions"
-              className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100"
-            >
-              {timestampLabel && (
-                <span className="mr-1 text-[11.5px] text-muted-foreground-3 tabular-nums">
-                  {timestampLabel}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={handleCopyPrompt}
-                aria-label="Copy message"
-                title="Copy message"
-                className={MESSAGE_ACTION_CLASS}
-              >
-                {copiedUser ? (
-                  <Check className="size-[13px]" />
-                ) : (
-                  <Copy className="size-[13px]" />
-                )}
-              </button>
-            </div>
           </div>
         </div>
       )}
