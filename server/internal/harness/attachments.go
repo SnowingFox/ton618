@@ -40,7 +40,7 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 	uploadCount := 0
 	for i, att := range attachments {
 		kind := strings.ToLower(strings.TrimSpace(att.Kind))
-		if kind != "skill" {
+		if kind != "skill" && !IsEntityMention(kind) {
 			uploadCount++
 			if uploadCount > MaxAttachmentsPerTurn {
 				return fmt.Errorf("too many attachments: maximum %d per message, got %d", MaxAttachmentsPerTurn, uploadCount)
@@ -139,13 +139,80 @@ func ExtractImageAttachments(attachments []protocol.TurnAttachment) ([]*DecodedI
 	return out, nil
 }
 
+// IsEntityMention reports whether an attachment kind is an @-mentioned workspace entity
+// (thread, issue, PR, captain, person, device or subagent) rather than a file or upload.
+func IsEntityMention(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "thread", "issue", "pr", "captain", "person", "device", "subagent":
+		return true
+	}
+	return false
+}
+
+// mentionHint renders one @-mentioned entity as a line that tells the agent what it is and how
+// to look at it with the ton CLI.
+func mentionHint(att protocol.TurnAttachment) string {
+	name := strings.TrimSpace(att.Name)
+	ref := strings.TrimSpace(att.Ref)
+	quoted := func() string {
+		if name == "" || name == ref {
+			return ""
+		}
+		return fmt.Sprintf(" %q", name)
+	}
+	switch strings.ToLower(strings.TrimSpace(att.Kind)) {
+	case "thread":
+		if ref == "" {
+			return "- [thread]" + quoted()
+		}
+		return fmt.Sprintf("- [thread] %s%s — read it with `ton threads show %s --ai`", ref, quoted(), ref)
+	case "captain":
+		if ref == "" {
+			return "- [captain]" + quoted()
+		}
+		return fmt.Sprintf("- [captain] %s%s — hand it work with `ton threads send %s \"...\"`", ref, quoted(), ref)
+	case "issue":
+		if ref == "" {
+			return "- [issue]" + quoted()
+		}
+		return fmt.Sprintf("- [issue] %s%s — read it with `ton issues show %s`", ref, quoted(), ref)
+	case "pr":
+		if ref == "" {
+			return "- [pull request]" + quoted()
+		}
+		return fmt.Sprintf("- [pull request]%s %s", quoted(), ref)
+	case "device":
+		if ref == "" {
+			return "- [device]" + quoted()
+		}
+		return fmt.Sprintf("- [device]%s — `ton machines show %s`", quoted(), ref)
+	case "subagent":
+		return fmt.Sprintf("- [subagent]%s (task %s, launched in this thread)", quoted(), ref)
+	case "person":
+		if ref == "" {
+			return "- [person]" + quoted()
+		}
+		return fmt.Sprintf("- [person]%s <%s>", quoted(), ref)
+	}
+	return ""
+}
+
 // FormatPromptWithFileAttachments appends `@path` file/mention references to text while leaving
-// image and skill attachments to be passed natively by each harness runner.
+// image and skill attachments to be passed natively by each harness runner. @-mentioned
+// workspace entities (threads, issues, PRs, captains, people, devices, subagents) are listed
+// under "Mentioned:" with the CLI command that opens each one.
 func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAttachment) string {
 	var refs []string
+	var mentions []string
 	for _, att := range attachments {
 		kind := strings.ToLower(strings.TrimSpace(att.Kind))
 		if kind == "image" || kind == "skill" {
+			continue
+		}
+		if IsEntityMention(kind) {
+			if line := mentionHint(att); line != "" {
+				mentions = append(mentions, line)
+			}
 			continue
 		}
 		p := strings.TrimSpace(att.Path)
@@ -155,14 +222,26 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 			refs = append(refs, name)
 		}
 	}
-	if len(refs) == 0 {
+	out := strings.TrimSpace(text)
+	if len(refs) > 0 {
+		if out == "" {
+			out = strings.Join(refs, " ")
+		} else {
+			out += "\n\n" + strings.Join(refs, "\n")
+		}
+	}
+	if len(mentions) > 0 {
+		block := "Mentioned:\n" + strings.Join(mentions, "\n")
+		if out == "" {
+			out = block
+		} else {
+			out += "\n\n" + block
+		}
+	}
+	if len(refs) == 0 && len(mentions) == 0 {
 		return text
 	}
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return strings.Join(refs, " ")
-	}
-	return trimmed + "\n\n" + strings.Join(refs, "\n")
+	return out
 }
 
 // BuildClaudeUserContent builds the `message.content` value for Claude stream-json user frames.

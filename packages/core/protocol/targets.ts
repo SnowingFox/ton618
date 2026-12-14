@@ -466,10 +466,22 @@ export interface TurnUsage {
   contextWindow?: number;
 }
 
+/** Workspace entities that can be @-mentioned in the composer. */
+export type MentionAttachmentKind =
+  | "thread"
+  | "issue"
+  | "pr"
+  | "captain"
+  | "person"
+  | "device"
+  | "subagent";
+
 export interface TurnAttachment {
   id: string;
-  kind: "file" | "image" | "mention" | "skill";
+  kind: "file" | "image" | "mention" | "skill" | MentionAttachmentKind;
   name: string;
+  /** Mentioned entity: thread/captain code, issue code, PR URL, device id, task id or email. */
+  ref?: string;
   path?: string;
   mimeType?: string;
   dataUrl?: string;

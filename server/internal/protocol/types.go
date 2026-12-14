@@ -1189,9 +1189,14 @@ type UsageSnapshot struct {
 
 // TurnAttachment matches @ton618/core/protocol TurnAttachment.
 type TurnAttachment struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"` // "file" | "image" | "mention" | "skill"
-	Name     string `json:"name"`
+	ID string `json:"id"`
+	// "file" | "image" | "mention" | "skill", or an @-mentioned entity:
+	// "thread" | "issue" | "pr" | "captain" | "person" | "device" | "subagent".
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Ref identifies a mentioned entity: thread/captain code (TH-12), issue code, PR URL,
+	// device id, subagent task id or a person's email.
+	Ref      string `json:"ref,omitempty"`
 	Path     string `json:"path,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
 	DataURL  string `json:"dataUrl,omitempty"`
