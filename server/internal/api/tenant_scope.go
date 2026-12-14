@@ -135,6 +135,11 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 	if !s.inCallerWorkspace(p, t.WorkspaceID) {
 		return false
 	}
+	if p.Kind == auth.PrincipalTurn && p.ThreadID != "" && t.ID == p.ThreadID {
+		// A turn always reads its own thread, also when it acts for someone other than the
+		// thread's creator (a chat-started turn in a private captain's conversation, TON-134).
+		return true
+	}
 	if t.Visibility == "private" {
 		uid := p.UserID
 		if uid == "" && s.cfg.AuthMode != "jwt" {

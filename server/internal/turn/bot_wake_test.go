@@ -436,7 +436,12 @@ func TestResolveIssueCommentWakeTargets(t *testing.T) {
 type issueWakeGuardStore struct {
 	Store
 	threads         map[string]protocol.Thread
+	turns           map[string][]protocol.TurnRecord
 	getTargetCalled int
+}
+
+func (s *issueWakeGuardStore) ListTurns(_ context.Context, threadID string) ([]protocol.TurnRecord, error) {
+	return s.turns[threadID], nil
 }
 
 func (s *issueWakeGuardStore) GetThread(_ context.Context, id string) (protocol.Thread, error) {

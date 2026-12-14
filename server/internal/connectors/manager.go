@@ -51,15 +51,15 @@ type ThreadGetter interface {
 	GetThread(ctx context.Context, id string) (protocol.Thread, error)
 }
 
-// WorkspaceOwnerResolver finds who speaks for allow-listed senders (no linked account) on a
-// connector: the user who created its captain, else the connector workspace's first owner.
+// WorkspaceOwnerResolver finds who a message runs as when no person is known: the user who
+// created the connector's captain, else the connector workspace's first owner.
 type WorkspaceOwnerResolver interface {
 	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
 }
 
-// connectorOwner is the ton618 user that allow-listed (unlinked) senders run as. It used to be
-// the server's local default user, which is not even a member of other workspaces on a
-// multi-workspace server.
+// connectorOwner is the ton618 user a message runs as when no person is known (GitHub
+// comments; Lark messages always carry their linked sender). It used to be the server's local
+// default user, which is not even a member of other workspaces on a multi-workspace server.
 func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
 	if tg, ok := m.deps.Store.(ThreadGetter); ok {
 		if t, err := tg.GetThread(ctx, c.BotID); err == nil && t.CreatedByUserID != "" {
@@ -100,6 +100,12 @@ func (m *Manager) checkCaptain(ctx context.Context, c protocol.Connector) error 
 // Sender delivers a message into a bot thread (satisfied by *turn.Coordinator).
 type Sender interface {
 	SendOrSteer(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error)
+}
+
+// IdleWaiter waits until a thread has no live turn (optional on a Sender; the coordinator
+// implements it).
+type IdleWaiter interface {
+	WaitThreadIdle(ctx context.Context, threadID string) error
 }
 
 // Broadcaster pushes workspace events to the UI (satisfied by *realtime.Hub).
@@ -584,6 +590,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		userID = m.connectorOwner(ctx, c)
 	}
 	defer m.broadcast(c.ID, "")
+	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	for attempt := 0; ; attempt++ {
 		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
 			Message:     msg,
@@ -601,6 +608,12 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		}
 		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
 			return conv.ID, fmt.Errorf("deliver to bot %s (thread %s): %w", c.BotID, threadID, err)
+		}
+		// The thread's live turn can't take this message now: it is still launching, or it acts
+		// for another person in the same chat (a turn takes input only from the person it acts
+		// for). Wait for it to end, then start this person's own turn.
+		if canWait {
+			_ = waiter.WaitThreadIdle(ctx, threadID)
 		}
 		select {
 		case <-ctx.Done():

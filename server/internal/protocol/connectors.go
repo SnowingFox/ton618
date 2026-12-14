@@ -286,6 +286,9 @@ type BotIntegrations struct {
 	Providers     []IntegrationProviderSummary `json:"providers"`
 	Conversations []IntegrationConversation    `json:"conversations"`
 	ActiveThreads []IntegrationActiveThread    `json:"activeThreads,omitempty"`
+	// CanManage: the caller may mute or pause conversations (workspace owners/admins and the
+	// captain's owner, TON-133).
+	CanManage bool `json:"canManage,omitempty"`
 }
 
 // IntegrationConversationDetail is GET /api/connectors/conversations/{id}/detail.

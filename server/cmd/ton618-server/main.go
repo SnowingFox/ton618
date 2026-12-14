@@ -353,6 +353,19 @@ func main() {
 		} else if np+nm > 0 {
 			logger.Printf("sealed stored secrets at rest: %d provider config(s), %d MCP server(s)", np, nm)
 		}
+		// TON-21: Lark AppSecrets in connectors.config, the same way.
+		if nc, err := store.SealConnectorSecrets(bootCtx); err != nil {
+			logger.Printf("warning: sealing stored connector secrets: %v", err)
+		} else if nc > 0 {
+			logger.Printf("sealed stored secrets at rest: %d Lark connector(s)", nc)
+		}
+	}
+	// TON-133 L6: the legacy "allowed without linking" list is gone; its people link like
+	// everyone else (a one-time link on their next message).
+	if nc, ne, err := store.DropLegacyLarkAllowedUsers(bootCtx); err != nil {
+		logger.Printf("warning: dropping legacy Lark allowed users: %v", err)
+	} else if nc > 0 {
+		logger.Printf("lark: dropped %d legacy allowed-without-linking entr(ies) on %d connector(s); they link their account on their next message", ne, nc)
 	}
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
@@ -727,6 +740,11 @@ func main() {
 		},
 	})
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
+	// A chat-started turn that can't run (a model the sender can't use, an offline machine)
+	// gets a short reply in the chat; the reason goes to the connector notice (TON-133 L10).
+	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
+		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
+	})
 	// W1: daemon → server frames (node.metrics → telemetry + LatestMetrics, node.event →
 	// telemetry, node.credential → grants broker).
 	nodeHub.SetFrameHandler(apiServer.HandleNodeFrame)
@@ -1028,16 +1046,22 @@ func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
 		return 1
 	}
 	store.SetSecretSealer(box)
-	var np, nm int
+	var np, nm, nc int
 	if cmd == "seal-secrets" {
 		np, nm, err = store.SealSecretsAtRest(ctx)
+		if err == nil {
+			nc, err = store.SealConnectorSecrets(ctx)
+		}
 	} else {
 		np, nm, err = store.UnsealSecretsAtRest(ctx)
+		if err == nil {
+			nc, err = store.UnsealConnectorSecrets(ctx)
+		}
 	}
 	if err != nil {
-		logger.Printf("%s: %v (%d provider config(s), %d MCP server(s) done before the error)", cmd, err, np, nm)
+		logger.Printf("%s: %v (%d provider config(s), %d MCP server(s), %d Lark connector(s) done before the error)", cmd, err, np, nm, nc)
 		return 1
 	}
-	logger.Printf("%s: %d provider config(s), %d MCP server(s)", cmd, np, nm)
+	logger.Printf("%s: %d provider config(s), %d MCP server(s), %d Lark connector(s)", cmd, np, nm, nc)
 	return 0
 }

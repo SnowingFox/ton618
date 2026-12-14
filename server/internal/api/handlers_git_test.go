@@ -220,7 +220,7 @@ func TestGitAndThreadWorktreeEndpoints(t *testing.T) {
 	}
 
 	// Fleet summary exposes where each thread works.
-	if fleet, err := srv.BuildFleetSummary(ctx, db.DefaultWorkspaceID); err == nil {
+	if fleet, err := srv.BuildFleetSummary(ctx, db.DefaultWorkspaceID, ""); err == nil {
 		for _, ft := range fleet.Threads {
 			if ft.ThreadID == thr.ID && (ft.Cwd != repo || ft.TargetID != db.DefaultLocalTargetID) {
 				t.Fatalf("fleet entry lacks location: %+v", ft)

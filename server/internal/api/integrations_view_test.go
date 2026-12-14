@@ -78,6 +78,7 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 		Store:      store,
 		Sender:     sender,
 		Logger:     log.New(io.Discard, "", 0),
+		Identities: NewLarkIdentityStore(store),
 		NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return lark },
 		NewLarkStream: func(_ protocol.LarkConnectorConfig, on func(context.Context, *larkim.P2MessageReceiveV1) error, _ connectors.LarkStreamHooks) connectors.LarkStream {
 			s := &pushStream{on: on, ready: make(chan struct{})}
@@ -121,12 +122,18 @@ func TestIntegrationsViewEndToEnd(t *testing.T) {
 
 	conn, err := store.CreateConnector(ctx, protocol.Connector{
 		Kind: protocol.ConnectorKindLark, Name: "Lark", BotID: bot.ID, Enabled: true,
-		Lark: &protocol.LarkConnectorConfig{AppID: "cli_e2e", AppSecret: "s", Domain: "feishu", AllowedUsers: []string{"ou_me", "ou_ann"}},
+		Lark: &protocol.LarkConnectorConfig{AppID: "cli_e2e", AppSecret: "s", Domain: "feishu"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.DeleteConnector(context.Background(), conn.ID) })
+	// Both senders linked their ton618 account (the local owner, a workspace member).
+	for _, open := range []string{"ou_me", "ou_ann"} {
+		if err := store.LinkConnectorIdentity(ctx, conn.ID, open, "", db.DefaultUserID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mgr.Reload(ctx, conn.ID)
 	var stream *pushStream
 	select {
