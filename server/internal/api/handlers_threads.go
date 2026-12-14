@@ -114,7 +114,18 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// Load owning bot for crew inheritance when spawning under a bot/captain.
 	var owningBot *protocol.Thread
 	botLookupID := strings.TrimSpace(in.CaptainID)
-	if p := auth.FromContext(ctx); p.Kind == auth.PrincipalTurn {
+	// An integration thread (TON-75) acts as its captain: crew it starts are the captain's crew,
+	// with the integration thread recorded as their origin so updates go back there.
+	originThreadID := ""
+	if actor := s.integrationActor(r); actor.ID != "" {
+		if botLookupID == "" || botLookupID == actor.ID || botLookupID == actor.IntegrationBotID {
+			if !in.IsCaptain {
+				botLookupID = actor.IntegrationBotID
+				in.CaptainID = actor.IntegrationBotID
+				originThreadID = actor.ID
+			}
+		}
+	} else if p := auth.FromContext(ctx); p.Kind == auth.PrincipalTurn {
 		if botLookupID == "" && !in.IsCaptain {
 			botLookupID = p.ThreadID
 		} else if botLookupID != p.ThreadID {
@@ -378,6 +389,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		CaptainID:          strings.TrimSpace(in.CaptainID),
 		CaptainDescription: strings.TrimSpace(in.CaptainDescription),
 		CaptainAvatar:      in.CaptainAvatar,
+		OriginThreadID:     originThreadID,
 	})
 	if err != nil {
 		handleDBError(w, err, "create thread failed")
@@ -1629,7 +1641,7 @@ func (s *Server) isAgentRequestFor(r *http.Request, bot protocol.Thread) bool {
 			return true
 		}
 		th, err := s.db.GetThread(r.Context(), acting)
-		return err == nil && th.CaptainID == bot.ID
+		return err == nil && (th.CaptainID == bot.ID || th.IntegrationBotID == bot.ID)
 	default:
 		return false
 	}
@@ -1641,6 +1653,13 @@ func (s *Server) isAgentRequestFor(r *http.Request, bot protocol.Thread) bool {
 func (s *Server) turnAllowedTarget(ctx context.Context, own protocol.Thread, targetID string) bool {
 	if targetID == own.TargetID {
 		return true
+	}
+	if own.IntegrationBotID != "" && !own.IsCaptain && s.db != nil {
+		// An integration thread places crew where its captain may.
+		if bot, err := s.db.GetThread(ctx, own.IntegrationBotID); err == nil && bot.IsCaptain && bot.WorkspaceID == own.WorkspaceID {
+			return s.turnAllowedTarget(ctx, bot, targetID)
+		}
+		return false
 	}
 	if !own.IsCaptain || own.BotConfig == nil || s.db == nil {
 		return false
@@ -1691,6 +1710,9 @@ func (s *Server) turnThreadCreate(w http.ResponseWriter, r *http.Request, target
 		return false
 	}
 	switch c := strings.TrimSpace(*captainID); {
+	case own.IntegrationBotID != "" && (c == "" || c == own.IntegrationBotID):
+		// An integration thread starts its captain's crew (handleCreateThread records the origin).
+		*captainID = own.IntegrationBotID
 	case c == "":
 		*captainID = own.ID // recorded as its crew, so the agent may drive it
 	case c == own.ID || (own.CaptainID != "" && c == own.CaptainID):

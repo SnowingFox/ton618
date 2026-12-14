@@ -115,8 +115,99 @@ type ExternalConversation struct {
 	ExternalKey   string                   `json:"externalKey"`
 	ThreadID      string                   `json:"threadId,omitempty"`
 	Meta          ExternalConversationMeta `json:"meta"`
-	CreatedAt     string                   `json:"createdAt"`
-	UpdatedAt     string                   `json:"updatedAt"`
+	// DisplayName is the person (DM) or chat (group) name shown in the Integrations view.
+	DisplayName string `json:"displayName,omitempty"`
+	// Muted: no unread dot and no needs-you notice in the captain's main chat. Paused: messages
+	// are logged but the captain does not answer them.
+	Muted  bool   `json:"muted,omitempty"`
+	Paused bool   `json:"paused,omitempty"`
+	ReadAt string `json:"readAt,omitempty"`
+	// LegacyThreadID is where the conversation's earlier history lives (the captain's main
+	// thread for conversations that predate integration threads).
+	LegacyThreadID string `json:"legacyThreadId,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+// Integration conversation kinds (IntegrationConversation.Kind).
+const (
+	IntegrationKindDM    = "dm"
+	IntegrationKindGroup = "group"
+	IntegrationKindTopic = "topic"
+)
+
+// Integration conversation states (IntegrationConversation.Status).
+const (
+	IntegrationStatusRunning  = "running"
+	IntegrationStatusNeedsYou = "needs_you"
+	IntegrationStatusIdle     = "idle"
+	IntegrationStatusPaused   = "paused"
+)
+
+// ConversationMessage is one line of an external conversation's log (in: from the chat, out: a
+// reply sent to it).
+type ConversationMessage struct {
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	Direction      string `json:"direction"` // "in" | "out"
+	// SenderKind: external (a person in the chat) | bot (the captain) | owner (sent from ton618) |
+	// connector (a notice from the connector itself, e.g. the /issue confirmation).
+	SenderKind string `json:"senderKind"`
+	SenderID   string `json:"senderId,omitempty"`
+	SenderName string `json:"senderName,omitempty"`
+	Text       string `json:"text"`
+	ExternalID string `json:"externalId,omitempty"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+// IntegrationConversation is one row of a captain's Integrations view.
+type IntegrationConversation struct {
+	ExternalConversation
+	Kind   string `json:"kind"`   // dm | group | topic
+	Name   string `json:"name"`   // person or chat name
+	Status string `json:"status"` // running | needs_you | idle | paused
+	Unread bool   `json:"unread"`
+	// The integration thread.
+	ThreadCode   string       `json:"threadCode,omitempty"`
+	ThreadStatus ThreadStatus `json:"threadStatus,omitempty"`
+	// Last line of the conversation (either direction).
+	LastMessage *ConversationMessage `json:"lastMessage,omitempty"`
+	// Crew threads the conversation started, issues it opened.
+	CrewCount       int `json:"crewCount"`
+	ActiveCrewCount int `json:"activeCrewCount"`
+	IssueCount      int `json:"issueCount"`
+	IssuesToday     int `json:"issuesToday"`
+}
+
+// IntegrationProviderSummary counts one integration's conversations (the Overview line).
+type IntegrationProviderSummary struct {
+	Kind        ConnectorKind `json:"kind"`
+	Label       string        `json:"label"` // "Lark" | "Feishu" | "GitHub"
+	ConnectorID string        `json:"connectorId"`
+	Status      string        `json:"status"`
+	DMs         int           `json:"dms"`
+	Groups      int           `json:"groups"`
+	Active      int           `json:"active"`
+	NeedsYou    int           `json:"needsYou"`
+	Unread      int           `json:"unread"`
+	IssuesToday int           `json:"issuesToday"`
+}
+
+// BotIntegrations is GET /api/bots/{id}/integrations.
+type BotIntegrations struct {
+	BotID         string                       `json:"botId"`
+	Providers     []IntegrationProviderSummary `json:"providers"`
+	Conversations []IntegrationConversation    `json:"conversations"`
+}
+
+// IntegrationConversationDetail is GET /api/connectors/conversations/{id}/detail.
+type IntegrationConversationDetail struct {
+	Conversation  IntegrationConversation `json:"conversation"`
+	Messages      []ConversationMessage   `json:"messages"`
+	Thread        *Thread                 `json:"thread,omitempty"`
+	ThreadPreview string                  `json:"threadPreview,omitempty"`
+	Crew          []Thread                `json:"crew"`
+	Issues        []Issue                 `json:"issues"`
 }
 
 // ConnectorTestResult matches @ton618/core/protocol ConnectorTestResult (POST /api/connectors/{id}/test).

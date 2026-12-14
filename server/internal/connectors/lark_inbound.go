@@ -28,8 +28,10 @@ import (
 //     workspace. An unlinked sender gets a one-time link in a direct message; once they sign in
 //     and confirm, the message that triggered the link is delivered. Linked senders who left the
 //     workspace get a polite refusal.
-//  4. A direct chat is one ongoing conversation. A group @-mention starts a conversation keyed by
-//     its thread root; the bot also sees the group's recent messages as read-only context.
+//  4. A direct chat is one conversation, a group chat is one conversation, and a topic inside a
+//     group is a conversation of its own. Each runs in its own integration thread under the
+//     captain (TON-75), never in the captain's main chat. In groups the bot also sees the group's
+//     recent messages as read-only context. A paused conversation is logged but not answered.
 //  5. The bot's turn sees the Lark ids (chat_id, chat_type, message_id, thread_id,
 //     sender_open_id), images as attachments, and files by key (`ton connectors file`).
 //  6. A "Typing" reaction sits on the sender's message until the bot replies.
@@ -434,6 +436,16 @@ func (r *larkRunner) command(ctx context.Context, msg LarkMessage, userID string
 			text += "\n" + link
 		}
 		r.replyNotice(ctx, msg, text)
+		// Show the command and its answer in the conversation, and remember the issue came from it.
+		if convID := r.m.commandConversation(ctx, r.conn, msg, userID); convID != "" {
+			if rec, ok := r.m.deps.Store.(IssueOriginRecorder); ok && iss.ID != "" {
+				if err := rec.SetIssueOriginConversation(ctx, iss.ID, convID); err != nil {
+					r.m.log.Printf("connector %s: record issue origin: %v", r.conn.ID, err)
+				}
+			}
+			r.m.logMessage(ctx, protocol.ConversationMessage{ConversationID: convID, Direction: "out", SenderKind: "connector", Text: text})
+			r.m.broadcast(r.conn.ID, "")
+		}
 		return true, nil
 	}
 	return false, nil
@@ -441,16 +453,18 @@ func (r *larkRunner) command(ctx context.Context, msg LarkMessage, userID string
 
 // --- Delivery ---
 
-// LarkConversationKey and the turn header: a direct chat is one conversation; in a group, each
-// @-mention starts a conversation keyed by its thread root, and replies in that thread join it.
+// larkInbound maps a message to its conversation (see LarkConversationKey) and turn header. A
+// reply goes to the latest message; in a topic it stays in the topic (RootMessageID).
 func larkInbound(msg LarkMessage) inbound {
-	key := "lark:" + msg.ChatID
+	key := LarkConversationKey(msg.ChatID, msg.ChatType, msg.ThreadID)
 	where := "direct message"
 	root := ""
 	if msg.ChatType != "p2p" {
-		root = firstNonEmpty(msg.RootID, msg.MessageID)
-		key += ":" + root
 		where = "group chat " + msg.ChatID
+		if msg.ThreadID != "" {
+			root = firstNonEmpty(msg.RootID, msg.MessageID)
+			where = "topic in group chat " + msg.ChatID
+		}
 	}
 	return inbound{
 		externalID:  "lark:" + msg.MessageID,
@@ -515,6 +529,22 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	body = append(body, text)
 	in.text = strings.TrimSpace(strings.Join(body, "\n\n"))
 	in.preview = msg.Text
+	in.senderName = m.larkSenderName(ctx, c, api, msg.SenderOpen, userID)
+	if msg.ChatType == "p2p" {
+		in.displayName = in.senderName
+	} else {
+		in.displayName = m.larkChatName(ctx, c, api, msg.ChatID)
+	}
+	if in.senderName != "" {
+		in.sender = in.senderName + " (" + firstNonEmpty(msg.SenderOpen, "unknown") + ")"
+	}
+	// Paused by the owner: log the message and say so once in the chat, without the captain.
+	in.onPaused = func() {
+		body, _ := json.Marshal(map[string]string{"text": "This conversation is paused in ton618, so I'm not answering here for now."})
+		if _, err := api.Reply(ctx, msg.MessageID, "text", string(body), msg.ChatType != "p2p" && msg.ThreadID != ""); err != nil {
+			m.log.Printf("connector %s: paused notice: %v", c.ID, err)
+		}
+	}
 
 	// One typing indicator per conversation: drop the one on an earlier, still unanswered message.
 	if prev, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
@@ -531,6 +561,9 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	if _, err := m.deliver(ctx, c, in); err != nil {
 		if reactionID != "" {
 			_ = api.RemoveReaction(context.WithoutCancel(ctx), msg.MessageID, reactionID)
+		}
+		if errors.Is(err, ErrConversationPaused) {
+			return nil
 		}
 		return err
 	}

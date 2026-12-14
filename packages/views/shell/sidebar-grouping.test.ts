@@ -7,6 +7,7 @@ import {
   filterUserThreads,
   groupSidebarThreads,
   groupThreadsByBranch,
+  integrationThreadsByCaptain,
   isBotOwnedThread,
   isLinkedWorktree,
   isSidebarGroupCollapsed,
@@ -488,5 +489,41 @@ describe("isBotOwnedThread / filterUserThreads", () => {
       { id: "c" },
     ];
     expect(filterUserThreads(list).map((t) => t.id)).toEqual(["a", "b", "helper", "c"]);
+  });
+});
+
+describe("integration threads (TON-75)", () => {
+  test("are bot-owned and stay out of the user's thread lists and project groups", () => {
+    expect(isBotOwnedThread({ integrationBotId: "cap-1" })).toBe(true);
+    expect(isBotOwnedThread({ integrationBotId: "  " })).toBe(false);
+    const list = [
+      { id: "a" },
+      { id: "lark-dm", integrationBotId: "cap-1" },
+      { id: "lark-group", integrationBotId: "cap-1" },
+      { id: "b" },
+    ];
+    expect(filterUserThreads(list).map((t) => t.id)).toEqual(["a", "b"]);
+
+    const grouped = groupSidebarThreads(
+      [
+        makeThread({ id: "mine", title: "Mine", lastActivityAt: "2026-12-14T10:00:00Z" }),
+        makeThread({ id: "lark", title: "Lark DM", lastActivityAt: "2026-12-14T11:00:00Z", integrationBotId: "cap-1" }),
+      ],
+      [],
+    );
+    const ids = [...grouped.pinned, ...grouped.groups.flatMap((g) => g.threads)].map((t) => t.id);
+    expect(ids).toEqual(["mine"]);
+  });
+
+  test("are grouped under their captain, archived ones left out", () => {
+    const map = integrationThreadsByCaptain([
+      { id: "x", integrationBotId: "cap-1" },
+      { id: "y", integrationBotId: "cap-2" },
+      { id: "z", integrationBotId: "cap-1", archived: true },
+      { id: "w" },
+    ]);
+    expect(map.get("cap-1")?.map((t) => t.id)).toEqual(["x"]);
+    expect(map.get("cap-2")?.map((t) => t.id)).toEqual(["y"]);
+    expect(map.size).toBe(2);
   });
 });

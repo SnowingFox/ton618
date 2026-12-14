@@ -7,21 +7,21 @@ icon: MessageCircle
 A Lark (or Feishu) bot lets people work with one of your ton618 [bots](/docs/agent/bots) without leaving chat. They message it directly or @-mention it in a group; the ton618 bot does the work and answers in that chat. Each Feishu/Lark bot answers for exactly one ton618 bot; connect another one for each ton618 bot you want in chat.
 
 <Callout title="Only captains can be connected to Lark">
-A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected. Messages from Lark always go to the captain's conversation; the captain may start crew to do the work, but crew never receive Lark messages directly. Crew can still answer in the chat when the captain hands them the conversation id (see [Replying from crew](#replying-from-crew)).
+A Feishu/Lark bot binds to one **captain** (a ton618 bot). Plain threads, crew threads and subagents can't be connected. Lark messages are answered by the captain, but never in its main chat: each Lark conversation runs in an **integration thread** of its own (see [Conversations](#conversations)). The captain may start crew to do the work; crew never receive Lark messages directly, but can answer in the chat when given the conversation id (see [Replying from crew](#replying-from-crew)).
 </Callout>
 
 ton618 talks to Lark over Lark's **long connection** (a WebSocket ton618 opens), so there is no webhook or public callback URL to set up.
 
 ## Connect a bot
 
-Everything about a captain's Lark bot lives in one place: open the captain, click **⋯** in its header, choose **Captain settings**, then the **Lark** pane. (The **Setup** tab's Messaging row opens the same pane.)
+Everything about a captain's Lark bot lives in one place: open the captain, click **⋯** in its header, choose **Captain settings**, then the **Integrations** pane, which has a **Lark / Feishu** section (room for more integrations later). The **Setup** tab's Messaging row opens the same pane.
 
 <Steps>
 <Step>
 
 ### Add Feishu / Lark
 
-In the **Lark** pane, pick the region your team is on, **Feishu 飞书** (feishu.cn) or **Lark** (larksuite.com), then click **Connect Feishu** (or **Connect Lark**).
+In the **Lark / Feishu** section of the **Integrations** pane, pick the region your team is on, **Feishu 飞书** (feishu.cn) or **Lark** (larksuite.com), then click **Connect Feishu** (or **Connect Lark**).
 
 </Step>
 <Step>
@@ -42,15 +42,15 @@ The pane now shows the bot with **Waiting for first message**. Under **Message i
 
 **Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the ton618 bot can run; check the status dot and the bot's runtime for that.
 
-Once connected, the pane shows the bot and how to message it. Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations stay in the captain's thread.
+Once connected, the pane shows the bot and how to message it. Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations and their threads stay.
 
-You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace by the captain it answers as (click a row to open that captain's Lark pane). **Connect a bot** asks which captain the new bot binds to (or lets you create a new one) and the region, then shows the QR code; it never creates a bot without a captain. When it's done, **Done** takes you to the captain's Lark pane. Choose **Use an existing app** if you already have a custom app and want to paste its App ID and App Secret.
+You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace by the captain it answers as (click a row to open that captain's Integrations pane). **Connect a bot** asks which captain the new bot binds to (or lets you create a new one) and the region, then shows the QR code; it never creates a bot without a captain. When it's done, **Done** takes you to the captain's Integrations pane. Choose **Use an existing app** if you already have a custom app and want to paste its App ID and App Secret.
 
 ## Replying from crew
 
-When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `ton connectors reply <id> "…"`: the reply goes out through the captain's connector, into the captain's conversation. The captain can also wait for the crew report and reply itself.
+When a captain hands a Lark request to crew, it puts the conversation id from the `[via lark · conversation <id> · …]` header into the crew task. Any thread in the workspace can then answer in that chat with `ton connectors reply <id> "…"`: the reply goes out through the captain's connector, into that Lark chat. Crew started from a conversation's integration thread report back to that thread (not the captain's main chat), so the captain can also wait for the crew report and reply itself.
 
-If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Captain settings › Lark**.
+If a captain is turned back into a plain thread, its Lark bots are paused. Connect them again from another captain's **Captain settings › Integrations**.
 
 ## Who can talk to the bot
 
@@ -62,7 +62,7 @@ ton618 has to know which workspace member is writing before it runs anything.
 
 Links work once and expire after 30 minutes. Sending the bot another message gets a new one (at most one every 10 minutes; a newer message replaces the one waiting).
 
-Each linked person's messages run as their own ton618 account. To see or remove links, use **Linked accounts** in **Captain settings › Lark**.
+Each linked person's messages run as their own ton618 account. To see or remove links, use **Linked accounts** in **Captain settings › Integrations**.
 
 <Callout>
 Linking only confirms who is writing. It doesn't add anyone to your workspace: invite teammates first (see [Teams](/docs/account/teams)).
@@ -72,8 +72,30 @@ Connectors set up before account linking keep their **Allowed users** list (open
 
 ## Conversations
 
-- **Direct chat**: one ongoing conversation. Every message you send the bot continues it.
-- **Group**: add the bot to the group and @-mention it. The bot ignores messages that don't mention it. Each mention starts a conversation keyed by its topic, and replies in that topic continue it. If the app may read the group's history (see [Group context](#group-context) below), each mention also brings the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
+Lark traffic never fills the captain's main chat. Each conversation runs in its own **integration thread**, owned by the captain:
+
+- **Direct chat**: one conversation per person. Every message they send the bot continues it.
+- **Group**: one conversation per group chat. Add the bot to the group and @-mention it; it ignores messages that don't mention it. If the app may read the group's history (see [Group context](#group-context) below), each mention also brings the group's recent messages (up to a dozen from the last two hours) as read-only context, so "@bot can you fix what Bob described?" works.
+- **Topic**: a mention inside a group topic gets a conversation of its own, and the bot answers inside the topic.
+
+An integration thread *is* the captain: same SOUL.md, MEMORY.md, CREW.md and NOTES.md, the same crew powers, and replies go back to Lark. It just runs in its own session, so its work doesn't interleave with what you discuss with the captain. Each message runs as the sender's linked ton618 account.
+
+The captain's main chat stays clean. When a conversation needs you (an approval, a question, or crew waiting on you), a one-line notice appears above the captain's composer: **Ann needs you · Open**. Nothing from Lark is added to the main transcript.
+
+Conversations from before integration threads (which ran in the captain's main chat) were moved to threads of their own. They keep working; their earlier messages stay in the main chat, and the conversation's **Earlier history** link opens them.
+
+### The Integrations view
+
+Open a captain's workspace panel and choose **Integrations** (from the tabs or the **+** "Jump to view" menu). It lists every conversation: a DM or group icon, the person or chat name, the last message, when, its state (working, needs you, idle, paused) and an unread dot. Filter by **All**, **DMs**, **Groups** or **Needs you**.
+
+Click a conversation to expand it: the messages, the crew threads it started, the issues it opened with `/issue`, their pull requests, and what the thread is doing right now. From there you can:
+
+- **Open thread** to watch or steer the integration thread.
+- **Reply** from ton618; the reply goes to the Lark chat.
+- **Mute** it (no unread dot, no main-chat notice) or **Pause** it (messages are kept but the captain doesn't answer; the chat is told once).
+- Jump to an issue or a crew thread.
+
+The captain's **Overview** has a one-line **Integrations** summary (for example *Feishu · 2 DMs · 1 group · 3 active · 1 issue today*) linking to this view. It's hidden while no integration is connected. In the sidebar, a captain's integration threads sit under one collapsible **Integrations** item instead of its crew list.
 
 What the bot receives looks like this:
 
@@ -99,7 +121,7 @@ The bot answers these itself; they never reach the ton618 bot's thread. In group
 
 | Command | What it does |
 | --- | --- |
-| `/issue <title>` | Creates a ton618 issue in the bot's project, assigned to the bot, and replies with its code and a link. Lines after the first become the description. `/issue` alone replies with the format. |
+| `/issue <title>` | Creates a ton618 issue in the bot's project, assigned to the bot, and replies with its code and a link. Lines after the first become the description. `/issue` alone replies with the format. The issue shows under its conversation in the Integrations view. |
 | `/help` | Lists the commands. |
 
 ```text

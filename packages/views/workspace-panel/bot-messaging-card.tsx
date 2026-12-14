@@ -34,7 +34,7 @@ export function BotMessagingSummary({ botId }: { botId: string }): React.JSX.Ele
       ) : (
         <button
           type="button"
-          onClick={() => openCaptainSettings(botId, "lark")}
+          onClick={() => openCaptainSettings(botId, "integrations")}
           aria-label={first ? `Lark: ${first.lark?.botName || first.name}, ${view?.label}. Manage` : "Lark: not connected. Connect"}
           className="group -mx-1.5 flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
         >

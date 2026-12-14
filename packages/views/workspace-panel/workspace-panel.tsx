@@ -13,6 +13,7 @@ import {
   MessageSquarePlus,
   PanelRightClose,
   Play,
+  Plug,
   Plus,
   Search,
   Settings2,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   WORKSPACE_PANEL_WIDTH_DEFAULT,
+  useBotIntegrations,
   useBotPRs,
   useIssue,
   useIssues,
@@ -64,6 +66,8 @@ import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
+import { integrationAttentionCount } from "./integrations-model";
+import { IntegrationsTab } from "./integrations-tab";
 import { IssueStatusIcon } from "./issue-primitives";
 import { IssuesTab, issueListParamsFor, useBotIdentity } from "./issues-tab";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
@@ -73,6 +77,7 @@ import { SetupTab } from "./setup-tab";
 import { getSideChatStore, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import {
+  isBotOnlyWorkspacePanelTab,
   isIssueTabId,
   isSideTabId,
   parseIssueTabId,
@@ -177,6 +182,7 @@ const TAB_META: Record<
 > = {
   overview: { label: "Overview", Icon: LayoutGrid },
   issues: { label: "Issues", Icon: CircleDot },
+  integrations: { label: "Integrations", Icon: Plug },
   files: { label: "Files", Icon: FolderTree },
   setup: { label: "Setup", Icon: Settings2 },
   changes: { label: "Changes", Icon: FileDiff },
@@ -263,6 +269,13 @@ export function WorkspacePanel({
     onNavigateThread,
   });
 
+  const integrationsQuery = useBotIntegrations(isBot ? threadId : undefined, {
+    enabled: mounted && isBot,
+  });
+  const integrationAttention = integrationAttentionCount(
+    integrationsQuery.data?.conversations ?? [],
+  );
+
   const openIssuesQuery = useIssues(issueParams, { enabled: mounted });
   const openIssueCount = openIssuesQuery.data?.length ?? 0;
 
@@ -343,6 +356,17 @@ export function WorkspacePanel({
         Icon: CircleDot,
         badge: openIssueCount > 0 ? openIssueCount : undefined,
       },
+      ...(isBot
+        ? [
+            {
+              id: "integrations" as const,
+              label: "Integrations",
+              description: "Lark DMs and groups, off the main chat",
+              Icon: Plug,
+              badge: integrationAttention > 0 ? integrationAttention : undefined,
+            },
+          ]
+        : []),
       {
         id: "files",
         label: "Files",
@@ -389,7 +413,7 @@ export function WorkspacePanel({
       },
     );
     return items;
-  }, [isBot, openIssueCount, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
+  }, [isBot, openIssueCount, integrationAttention, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
 
   const filteredMenuItems = React.useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
@@ -403,12 +427,12 @@ export function WorkspacePanel({
 
   if (!mounted) return null;
 
-  // Filter out `setup` tab gracefully if switching from a bot to a non-bot thread.
+  // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
   const visibleTabs = panelState.openTabs.filter((tab) =>
-    tab === "setup" ? isBot : true,
+    isBotOnlyWorkspacePanelTab(tab) ? isBot : true,
   );
   const activeTab: WorkspacePanelTabId =
-    panelState.activeTab === "setup" && !isBot
+    isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
       : panelState.activeTab;
   const activeIssueId = isIssueTabId(activeTab) ? parseIssueTabId(activeTab) : null;
@@ -461,6 +485,7 @@ export function WorkspacePanel({
             const pinned = tab === "overview" || tab === "issues";
             const closeable = tab !== "overview";
             const showIssueCount = tab === "issues" && openIssueCount > 0;
+            const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
             return (
               <div
@@ -491,6 +516,11 @@ export function WorkspacePanel({
                   {showIssueCount && (
                     <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
                       {openIssueCount}
+                    </span>
+                  )}
+                  {showIntegrationCount && (
+                    <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
+                      {integrationAttention}
                     </span>
                   )}
                 </button>
@@ -714,6 +744,17 @@ export function WorkspacePanel({
                 threadId={threadId}
                 thread={thread}
                 isBot={isBot}
+                onOpenIssue={handleOpenIssue}
+                onNavigateThread={onNavigateThread}
+              />
+            </div>
+          )}
+
+          {activeTab === "integrations" && isBot && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <IntegrationsTab
+                botId={threadId}
+                thread={thread}
                 onOpenIssue={handleOpenIssue}
                 onNavigateThread={onNavigateThread}
               />

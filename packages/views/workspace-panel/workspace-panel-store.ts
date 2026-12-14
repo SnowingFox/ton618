@@ -6,6 +6,7 @@ import { createStore } from "zustand/vanilla";
 export type WorkspacePanelTab =
   | "overview"
   | "issues"
+  | "integrations"
   | "files"
   | "setup"
   | "changes"
@@ -23,6 +24,7 @@ export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId;
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
   "issues",
+  "integrations",
   "files",
   "setup",
   "changes",
@@ -288,6 +290,13 @@ export function closeSideTabState(
   const clean = sideId.trim();
   if (!clean) return prev;
   return closeWorkspacePanelTabState(prev, sideTabId(clean));
+}
+
+/** Tabs that only exist on captain (bot) panels. */
+export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations"];
+
+export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
+  return (BOT_ONLY_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
 }
 
 /** Kept for callers: opening an issue now opens its own tab. */

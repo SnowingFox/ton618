@@ -1,5 +1,8 @@
 /** Connectors route external conversations (Lark chats, GitHub issues/PRs) into a bot thread. */
 
+import type { Issue } from "./issues";
+import type { Thread, ThreadStatus } from "./targets";
+
 export type ConnectorKind = "lark" | "github";
 
 /** Runner state: `running` (connected/polling), `starting`, `error`, `disabled`, `stopped`. */
@@ -91,8 +94,88 @@ export interface ExternalConversation {
   externalKey: string;
   threadId?: string;
   meta: ExternalConversationMeta;
+  /** Person (DM) or chat (group) name. */
+  displayName?: string;
+  /** No unread dot and no needs-you notice in the captain's main chat. */
+  muted?: boolean;
+  /** Messages are logged but the captain does not answer them. */
+  paused?: boolean;
+  readAt?: string;
+  /** Where the conversation's earlier history lives (the captain's main thread, before TON-75). */
+  legacyThreadId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type IntegrationConversationKind = "dm" | "group" | "topic";
+export type IntegrationConversationStatus = "running" | "needs_you" | "idle" | "paused";
+
+/** One line of an external conversation's log. */
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  direction: "in" | "out";
+  /** external (a person in the chat) | bot (the captain) | owner (sent from ton618) | connector (a notice). */
+  senderKind: "external" | "bot" | "owner" | "connector" | string;
+  senderId?: string;
+  senderName?: string;
+  text: string;
+  externalId?: string;
+  createdAt: string;
+}
+
+/** One row of a captain's Integrations view. */
+export interface IntegrationConversation extends ExternalConversation {
+  kind: IntegrationConversationKind;
+  name: string;
+  status: IntegrationConversationStatus;
+  unread: boolean;
+  threadCode?: string;
+  threadStatus?: ThreadStatus;
+  lastMessage?: ConversationMessage;
+  crewCount: number;
+  activeCrewCount: number;
+  issueCount: number;
+  issuesToday: number;
+}
+
+/** One integration's counts (the Overview line). */
+export interface IntegrationProviderSummary {
+  kind: ConnectorKind;
+  label: string;
+  connectorId: string;
+  status: ConnectorStatus | string;
+  dms: number;
+  groups: number;
+  active: number;
+  needsYou: number;
+  unread: number;
+  issuesToday: number;
+}
+
+/** `GET /api/bots/{id}/integrations`. */
+export interface BotIntegrations {
+  botId: string;
+  providers: IntegrationProviderSummary[];
+  conversations: IntegrationConversation[];
+}
+
+/** `GET /api/connectors/conversations/{id}/detail`. */
+export interface IntegrationConversationDetail {
+  conversation: IntegrationConversation;
+  messages: ConversationMessage[];
+  thread?: Thread;
+  threadPreview?: string;
+  crew: Thread[];
+  issues: Issue[];
+}
+
+/** `PATCH /api/connectors/conversations/{id}`. */
+export interface UpdateConversationInput {
+  muted?: boolean;
+  paused?: boolean;
+  /** Mark everything up to now as read. */
+  read?: boolean;
 }
 
 export interface ConnectorTestResult {

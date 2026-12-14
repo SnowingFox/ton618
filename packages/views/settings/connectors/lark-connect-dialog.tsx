@@ -106,7 +106,7 @@ export function LarkConnectDialog({
 
   const finish = () => {
     onClose();
-    if (botId) openCaptainSettings(botId, "lark");
+    if (botId) openCaptainSettings(botId, "integrations");
   };
 
   if (step === "manual") {

@@ -7,6 +7,7 @@ import {
   formatStackLayerChip,
   groupPullRequestsByStatus,
   groupPullRequestsWithStacks,
+  recentPullRequests,
 } from "./pr-stacks-model";
 
 function makePr(overrides: Partial<PullRequestInfo> & { number: number }): PullRequestInfo {
@@ -172,5 +173,49 @@ describe("groupPullRequestsByStatus", () => {
     ];
     expect(groupPullRequestsByStatus(prs)[0]!.pullRequests).toHaveLength(1);
     expect(countPullRequestsByStatus(prs)).toEqual({ all: 2, open: 1, merged: 1, closed: 0 });
+  });
+});
+
+describe("recentPullRequests (Overview: last 24 h)", () => {
+  const now = Date.parse("2026-12-14T12:00:00Z");
+  const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
+
+  test("keeps open and draft PRs regardless of age", () => {
+    const out = recentPullRequests(
+      [
+        makePr({ number: 1, state: "open", updatedAt: hoursAgo(500) }),
+        makePr({ number: 2, state: "open", isDraft: true }),
+      ],
+      now,
+    );
+    expect(out.map((p) => p.number)).toEqual([1, 2]);
+  });
+
+  test("keeps merged/closed PRs within 24 h and drops older ones", () => {
+    const out = recentPullRequests(
+      [
+        makePr({ number: 3, state: "merged", mergedAt: hoursAgo(2), updatedAt: hoursAgo(1) }),
+        makePr({ number: 4, state: "merged", mergedAt: hoursAgo(30), updatedAt: hoursAgo(1) }),
+        makePr({ number: 5, state: "closed", closedAt: hoursAgo(23) }),
+        makePr({ number: 6, state: "closed", closedAt: hoursAgo(25) }),
+      ],
+      now,
+    );
+    expect(out.map((p) => p.number)).toEqual([3, 5]);
+  });
+
+  test("falls back to updatedAt when merge/close times are missing", () => {
+    const out = recentPullRequests(
+      [
+        makePr({ number: 7, state: "merged", updatedAt: hoursAgo(5) }),
+        makePr({ number: 8, state: "closed", updatedAt: hoursAgo(48) }),
+      ],
+      now,
+    );
+    expect(out.map((p) => p.number)).toEqual([7]);
+  });
+
+  test("drops merged/closed PRs with no timestamp at all", () => {
+    expect(recentPullRequests([makePr({ number: 9, state: "merged" })], now)).toEqual([]);
   });
 });
