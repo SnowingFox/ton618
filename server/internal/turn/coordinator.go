@@ -2369,7 +2369,14 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-			return p.SteerTurn(ctx, threadID, trimmed, attachments)
+			// The turn lives on a draining older server process (hot reload). It may predate
+			// uploaded attachments and would base64-decode a blob reference, so send it the image
+			// bytes inline (TON-87).
+			peerAtts, err := c.hydrateForThread(ctx, threadID, nil, attachments)
+			if err != nil {
+				return protocol.SteerReceipt{}, err
+			}
+			return p.SteerTurn(ctx, threadID, trimmed, peerAtts)
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
@@ -2384,13 +2391,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			c.mu.RLock()
 			execTgt := m.execTarget
 			c.mu.RUnlock()
-			var thr protocol.Thread
-			if tRec, tErr := c.store.GetThread(ctx, threadID); tErr == nil {
-				thr = tRec
-			} else {
-				thr = protocol.Thread{ID: threadID}
-			}
-			hydrated, hErr := c.hydrateAttachmentsForHarness(ctx, thr, execTgt, attachments)
+			hydrated, hErr := c.hydrateForThread(ctx, threadID, execTgt, attachments)
 			if hErr != nil {
 				return protocol.SteerReceipt{}, hErr
 			}
@@ -2438,7 +2439,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			SteerID:     steerID,
 			Text:        trimmed,
 			SteerText:   trimmed,
-			Attachments: attachments,
+			Attachments: compactBlobAttachmentsForEvent(threadID, attachments),
 			Source:      source,
 			TS:          time.Now().UTC().Format(time.RFC3339Nano),
 		})
@@ -2705,8 +2706,11 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 			}
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-		if ans, err := p.AskBtw(btwCtx, threadID, question, attachments); err == nil && strings.TrimSpace(ans.Answer) != "" {
-			return ans, nil
+		// A draining older server may not resolve uploaded blobs: send it inline image bytes.
+		if peerAtts, hErr := c.hydrateForThread(btwCtx, threadID, nil, attachments); hErr == nil {
+			if ans, err := p.AskBtw(btwCtx, threadID, question, peerAtts); err == nil && strings.TrimSpace(ans.Answer) != "" {
+				return ans, nil
+			}
 		}
 	}
 
@@ -2885,7 +2889,12 @@ func resolveEditAttachments(
 	}
 	resolved := make([]protocol.TurnAttachment, 0, len(incoming))
 	for _, att := range incoming {
-		if strings.TrimSpace(att.DataURL) == "" && strings.TrimSpace(att.ID) != "" {
+		// A kept attachment comes back as a stub (no bytes) or with the compact URL the
+		// transcript showed: take its stored fields. The stored DataURL is inline base64 for
+		// older turns, or the compact URL of an uploaded blob, which carries BlobID and is
+		// hydrated from blobstore before the harness sees it (TON-87).
+		keep := strings.TrimSpace(att.DataURL) == "" || harness.IsAttachmentURL(att.DataURL)
+		if keep && strings.TrimSpace(att.ID) != "" {
 			if prev, ok := priorByID[strings.TrimSpace(att.ID)]; ok {
 				if att.Kind == "" {
 					att.Kind = prev.Kind

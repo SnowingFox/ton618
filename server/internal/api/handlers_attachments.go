@@ -451,6 +451,15 @@ func (s *Server) resolveUploadedAttachments(
 	if len(atts) == 0 {
 		return atts, 0, "", ""
 	}
+	// An image whose dataUrl is a server attachment URL instead of inline bytes (a client that
+	// re-sends a stored message, or one that dropped blobId) is recovered here: the blob id the
+	// URL carries, or the attachment the same thread stored, becomes its blobId. Anything that
+	// can't be resolved is refused with a clear message rather than reaching the base64 decoder
+	// (TON-87).
+	atts, status, code, msg := s.recoverAttachmentReferences(ctx, bindThreadID, atts)
+	if status != 0 {
+		return nil, status, code, msg
+	}
 	hasBlob := false
 	for _, a := range atts {
 		if strings.TrimSpace(a.BlobID) != "" {
@@ -540,6 +549,91 @@ func (s *Server) resolveUploadedAttachments(
 		}
 	}
 
+	return out, 0, "", ""
+}
+
+// attachmentRefIDs extracts the ids a server attachment URL carries: the uploaded blob id of
+// /api/attachments/{id}, or the thread and attachment ids of
+// /api/threads/{threadId}/attachments/{attId} (absolute URLs accepted). ok is false otherwise.
+func attachmentRefIDs(raw string) (blobID, threadID, attID string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "data:") || strings.HasPrefix(strings.ToLower(raw), "blob:") {
+		return "", "", "", false
+	}
+	p := raw
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		p = u.Path
+	}
+	idx := strings.Index(p, "/api/")
+	if idx < 0 {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(p[idx+len("/api/"):], "/"), "/")
+	unesc := func(v string) string {
+		if out, err := url.PathUnescape(v); err == nil {
+			return out
+		}
+		return v
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "attachments" && parts[1] != "" && parts[1] != "upload":
+		return unesc(parts[1]), "", "", true
+	case len(parts) == 4 && parts[0] == "threads" && parts[2] == "attachments" && parts[1] != "" && parts[3] != "":
+		return "", unesc(parts[1]), unesc(parts[3]), true
+	}
+	return "", "", "", false
+}
+
+// recoverAttachmentReferences gives image attachments that arrive as a URL reference (no
+// blobId, dataUrl = /api/... or blob:) a blobId when the server can resolve them, or keeps a
+// stored inline data URL from the same thread. Unresolvable references are refused with a
+// clear error. Resolution is scoped: a /api/threads/{id}/... URL is only honored for the thread
+// the message is sent to, and /api/attachments/{id} goes through the usual ownership checks.
+func (s *Server) recoverAttachmentReferences(
+	ctx context.Context,
+	threadID string,
+	atts []protocol.TurnAttachment,
+) ([]protocol.TurnAttachment, int, string, string) {
+	var out []protocol.TurnAttachment
+	for i, att := range atts {
+		if !strings.EqualFold(strings.TrimSpace(att.Kind), "image") ||
+			strings.TrimSpace(att.BlobID) != "" ||
+			!harness.IsAttachmentURL(att.DataURL) {
+			continue
+		}
+		if out == nil {
+			out = append([]protocol.TurnAttachment(nil), atts...)
+		}
+		label := strings.TrimSpace(att.Name)
+		if label == "" {
+			label = fmt.Sprintf("#%d", i+1)
+		}
+		notLoaded := fmt.Sprintf("invalid image attachment %s: %s", label, harness.ErrImageNotLoaded.Error())
+		blobID, urlThreadID, attID, ok := attachmentRefIDs(att.DataURL)
+		if !ok || s.db == nil {
+			return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+		}
+		if blobID != "" {
+			out[i].BlobID = blobID
+			continue
+		}
+		if threadID == "" || urlThreadID != threadID {
+			return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+		}
+		if row, err := s.db.GetThreadUploadedAttachment(ctx, threadID, attID); err == nil {
+			out[i].BlobID = row.ID
+			continue
+		}
+		if dataURL, _, err := s.db.GetThreadAttachmentDataURL(ctx, threadID, attID); err == nil &&
+			strings.HasPrefix(strings.TrimSpace(dataURL), "data:") {
+			out[i].DataURL = dataURL
+			continue
+		}
+		return nil, http.StatusBadRequest, "invalid_attachment", notLoaded
+	}
+	if out == nil {
+		return atts, 0, "", ""
+	}
 	return out, 0, "", ""
 }
 

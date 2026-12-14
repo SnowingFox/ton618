@@ -632,8 +632,9 @@ export const TurnView = React.memo(function TurnView({
     const trimmed = editDraft.trim();
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
-    // Reuse already-stored images/files by ID without re-uploading their base64 payload;
-    // only newly pasted/picked attachments carry `dataUrl`.
+    // Reuse already-stored images/files by ID (and blobId for uploads) without re-sending their
+    // bytes; only newly pasted/picked attachments carry `dataUrl`. The stored compact URL is a
+    // reference, never re-sent as image data (TON-87).
     const wireAttachments: TurnAttachment[] = editAttachments.map((att) => {
       if (
         originalAttachmentIdsRef.current.has(att.id) &&
@@ -646,6 +647,7 @@ export const TurnView = React.memo(function TurnView({
           mimeType: att.mimeType,
           size: att.size,
           path: att.path,
+          ...(att.blobId ? { blobId: att.blobId } : {}),
         };
       }
       return att;

@@ -60,10 +60,11 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 		if kind != "image" {
 			continue
 		}
-		// Blob-backed images carry a server-resolved blobId without an inline base64 dataUrl;
-		// validate their MIME type and byte size here (bytes are hydrated from blobstore before
-		// harness dispatch).
-		if strings.TrimSpace(att.BlobID) != "" && !strings.HasPrefix(strings.TrimSpace(att.DataURL), "data:") {
+		// Uploaded images are references (a blobId, or a server attachment URL such as
+		// /api/threads/{id}/attachments/{attId}), not inline bytes: validate their MIME type and
+		// size here. The coordinator hydrates their bytes from blobstore before any harness sees
+		// them, so the base64 decoder never runs on a URL.
+		if IsImageReference(att) {
 			mimeType := strings.ToLower(strings.TrimSpace(att.MimeType))
 			if mimeType == "image/jpg" {
 				mimeType = "image/jpeg"
@@ -95,12 +96,46 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 	return nil
 }
 
+// ErrImageNotLoaded is returned when an image attachment has no usable bytes: no inline data
+// URL, a URL that was never hydrated from blobstore, or corrupt data.
+var ErrImageNotLoaded = errors.New("image could not be loaded; remove it and attach it again")
+
+// IsAttachmentURL reports whether s is a URL rather than inline image data: a browser blob: or
+// http(s): URL, or a server attachment path (/api/attachments/{id},
+// /api/threads/{id}/attachments/{attId}). These are references, never base64.
+func IsAttachmentURL(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	return strings.HasPrefix(lower, "blob:") ||
+		strings.HasPrefix(lower, "http://") ||
+		strings.HasPrefix(lower, "https://") ||
+		strings.HasPrefix(s, "/")
+}
+
+// IsImageReference reports whether an image attachment refers to an uploaded blob (blobId, or a
+// server attachment URL) instead of carrying inline data. Such images are hydrated from
+// blobstore before a harness sees them.
+func IsImageReference(att protocol.TurnAttachment) bool {
+	if strings.HasPrefix(strings.TrimSpace(att.DataURL), "data:") {
+		return false
+	}
+	return strings.TrimSpace(att.BlobID) != "" || IsAttachmentURL(att.DataURL)
+}
+
 // DecodeImageAttachment extracts and validates the MIME type and raw bytes of an image TurnAttachment.
 func DecodeImageAttachment(att protocol.TurnAttachment) (*DecodedImage, error) {
 	mimeType := strings.ToLower(strings.TrimSpace(att.MimeType))
 	rawData := strings.TrimSpace(att.DataURL)
 	if rawData == "" {
-		return nil, errors.New("image dataUrl is required")
+		return nil, ErrImageNotLoaded
+	}
+	if IsAttachmentURL(rawData) {
+		// A stored attachment URL or a browser blob: URL reached the decoder without being
+		// hydrated from blobstore first. Never decode it as base64.
+		return nil, ErrImageNotLoaded
 	}
 
 	b64Payload := rawData
@@ -140,7 +175,7 @@ func DecodeImageAttachment(att protocol.TurnAttachment) (*DecodedImage, error) {
 	if err != nil {
 		decoded, err = base64.RawStdEncoding.DecodeString(cleanedB64)
 		if err != nil {
-			return nil, fmt.Errorf("invalid base64 image data: %w", err)
+			return nil, fmt.Errorf("%w: the image data is corrupt", ErrImageNotLoaded)
 		}
 	}
 	if len(decoded) == 0 {

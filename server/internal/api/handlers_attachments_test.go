@@ -682,3 +682,158 @@ func TestCSRFMultipartOnAmbientLocalOwner(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, rec3.Body)
 }
+
+// TON-87: an image that reaches POST /turns, /steer, /btw or /edit as a URL (the compact
+// /api/threads/{id}/attachments/{attId} URL a stored message carries, an /api/attachments/{id}
+// URL, or a browser blob: URL) instead of a blobId is resolved by the server, or refused with a
+// clear "could not be loaded" error. It never reaches the base64 decoder, and a URL naming
+// another thread is never honored.
+func TestImageReferenceRecoveryOnEverySendPath(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	blobs, err := blobstore.NewLocalFS(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalFS: %v", err)
+	}
+	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
+	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, t.TempDir(), t.TempDir()))
+	runner := &captureAttachmentRunner{done: make(chan harness.TurnRequest, 8)}
+	reg := harness.NewRegistry(nil)
+	reg.Register(runner)
+	coord := turn.NewCoordinator(store, hub, reg, nil, nil)
+	coord.SetBlobStore(blobs)
+	router := NewServer(Dependencies{Config: config.Load(), DB: store, BlobStore: blobs, NodeHub: hub, Coordinator: coord}).Router()
+
+	newThread := func(title string) protocol.Thread {
+		thr, err := store.CreateThread(ctx, protocol.Thread{
+			WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: t.TempDir(),
+			Title: title, Harness: protocol.HarnessClaudeCode, ModelKey: "claude-sonnet-5-5",
+		})
+		if err != nil {
+			t.Fatalf("CreateThread: %v", err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), thr.ID) })
+		return thr
+	}
+	thr := newThread("TON-87 image refs")
+	other := newThread("TON-87 other thread")
+
+	pngBytes, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+	upload := func() uploadAttachmentResponse {
+		b, ct := buildMultipartUpload(t, "image.png", "image/png", pngBytes, map[string]string{"kind": "image"})
+		req := httptest.NewRequest(http.MethodPost, "/api/attachments/upload", b)
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
+		}
+		var out uploadAttachmentResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		t.Cleanup(func() { _ = store.DeleteUploadedAttachment(context.Background(), out.BlobID) })
+		return out
+	}
+	post := func(path string, body any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	nextReq := func(what string) harness.TurnRequest {
+		t.Helper()
+		select {
+		case r := <-runner.done:
+			return r
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: harness never started", what)
+		}
+		return harness.TurnRequest{}
+	}
+	assertInlinePNG := func(what string, atts []protocol.TurnAttachment) {
+		t.Helper()
+		if len(atts) != 1 || !strings.HasPrefix(atts[0].DataURL, "data:image/png;base64,") {
+			t.Fatalf("%s: harness got %+v, want one inline PNG", what, atts)
+		}
+		img, err := harness.DecodeImageAttachment(atts[0])
+		if err != nil || !bytes.Equal(img.Bytes, pngBytes) {
+			t.Fatalf("%s: decoded bytes mismatch (%v)", what, err)
+		}
+	}
+
+	// 1. Normal send: blobId + the absolute URL the client used for the preview.
+	up := upload()
+	rec := post("/api/threads/"+thr.ID+"/turns", map[string]any{
+		"message": "describe", "attachments": []map[string]any{{"id": "c-1", "blobId": up.BlobID, "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": "http://127.0.0.1:8618" + up.URL}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("send with blobId: %d %s", rec.Code, rec.Body.String())
+	}
+	assertInlinePNG("send with blobId", nextReq("send with blobId").Attachments)
+	_ = coord.WaitThreadIdle(ctx, thr.ID)
+	compact := fmt.Sprintf("/api/threads/%s/attachments/c-1", thr.ID)
+
+	// 2. Re-sending the stored message: compact URL, no blobId (byte 21 is the "-" after the
+	// thread id's first 8 hex chars in exactly this URL).
+	rec = post("/api/threads/"+thr.ID+"/turns", map[string]any{
+		"message": "again", "attachments": []map[string]any{{"id": "c-1", "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": compact}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("send compact URL: %d %s", rec.Code, rec.Body.String())
+	}
+	assertInlinePNG("send compact URL", nextReq("send compact URL").Attachments)
+	_ = coord.WaitThreadIdle(ctx, thr.ID)
+
+	// 3. /api/attachments/{id} URL without blobId recovers the blob id from the URL.
+	up2 := upload()
+	rec = post("/api/threads/"+thr.ID+"/turns", map[string]any{
+		"message": "url only", "attachments": []map[string]any{{"id": "c-2", "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": up2.URL}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("send /api/attachments URL: %d %s", rec.Code, rec.Body.String())
+	}
+	assertInlinePNG("send /api/attachments URL", nextReq("send /api/attachments URL").Attachments)
+	_ = coord.WaitThreadIdle(ctx, thr.ID)
+
+	// 4. Edit a stored message keeping its image (stub, and compact URL without blobId).
+	turns, _ := store.ListTurns(ctx, thr.ID)
+	first := turns[0]
+	for i, kept := range []map[string]any{
+		{"id": "c-1", "kind": "image", "name": "image.png", "mimeType": "image/png"},
+		{"id": "c-1", "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": compact},
+	} {
+		turns, _ = store.ListTurns(ctx, thr.ID)
+		_ = first
+		rec = post(fmt.Sprintf("/api/threads/%s/turns/%s/edit", thr.ID, turns[0].ID), map[string]any{"message": "edited", "attachments": []map[string]any{kept}})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("edit #%d: %d %s", i, rec.Code, rec.Body.String())
+		}
+		assertInlinePNG(fmt.Sprintf("edit #%d", i), nextReq("edit").Attachments)
+		_ = coord.WaitThreadIdle(ctx, thr.ID)
+	}
+
+	// 5. Unresolvable references are refused clearly, never with a base64 error.
+	for name, dataURL := range map[string]string{
+		"browser blob: URL":           "blob:http://127.0.0.1:5178/3f2a9c1b-1234",
+		"unknown compact attachment":  fmt.Sprintf("/api/threads/%s/attachments/does-not-exist", thr.ID),
+		"another thread's attachment": fmt.Sprintf("/api/threads/%s/attachments/c-1", other.ID),
+	} {
+		for _, path := range []string{"/api/threads/" + thr.ID + "/turns", "/api/threads/" + thr.ID + "/steer", "/api/threads/" + thr.ID + "/btw"} {
+			body := map[string]any{"message": "x", "text": "x", "question": "x", "attachments": []map[string]any{{"id": "z", "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": dataURL}}}
+			rec = post(path, body)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "could not be loaded") || strings.Contains(rec.Body.String(), "base64") {
+				t.Fatalf("%s on %s: %d %s, want 400 'could not be loaded'", name, path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+
+	// 6. Another thread can't borrow this thread's stored image via its compact URL.
+	rec = post("/api/threads/"+other.ID+"/turns", map[string]any{
+		"message": "steal", "attachments": []map[string]any{{"id": "c-1", "kind": "image", "name": "image.png", "mimeType": "image/png", "dataUrl": compact}},
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("cross-thread compact URL: %d %s, want 400", rec.Code, rec.Body.String())
+	}
+}
