@@ -626,9 +626,14 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if actions == nil {
 			return
 		}
-		if err := actions.DecidePlan(ctx, threadID, msg.PlanID, protocol.PlanDecision(msg.Decision), msg.Markdown, msg.Feedback); err != nil {
-			_ = client.sendJSON(protocol.WSServerMessage{Type: "error", Code: "plan_decide_failed", Message: err.Error()})
-		}
+		// A decision may first wait for the live planning turn to stop (TON-92): run it off the
+		// socket's read loop so reads and pongs keep flowing meanwhile.
+		planID, decision, markdown, feedback := msg.PlanID, protocol.PlanDecision(msg.Decision), msg.Markdown, msg.Feedback
+		go func() {
+			if err := actions.DecidePlan(context.WithoutCancel(ctx), threadID, planID, decision, markdown, feedback); err != nil {
+				_ = client.sendJSON(protocol.WSServerMessage{Type: "error", Code: "plan_decide_failed", Message: err.Error()})
+			}
+		}()
 	}
 }
 

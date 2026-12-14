@@ -124,14 +124,17 @@ func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 		}
 	}
 
-	// 2. Preserve Ton618 billing / credit admission errors.
-	if isBillingErrorCode(code) {
+	// 2. Preserve Ton618 billing / credit admission errors, but only where ton618 bills: the
+	//    Official gateway, its platform relay and cloud machines. A user's own subscription or
+	//    key is never out of ton618 credits (TON-92); a credits error there is its provider's own
+	//    and falls through to the user-gateway pass-through below.
+	managedRoute := isManagedGatewayRoute(in.RouteKind, in.RouteMeta)
+	if isBillingErrorCode(code) && (managedRoute || in.IsCloudMachine || in.UsedPlatformRelay) {
 		return turnFailureResult{
 			Code:    code,
 			Message: msg,
 		}
 	}
-	managedRoute := isManagedGatewayRoute(in.RouteKind, in.RouteMeta)
 	if managedRoute && isOfficialBillingErrorText(msg) {
 		outCode := code
 		if outCode == "" || isGenericHarnessErrorCode(outCode) {

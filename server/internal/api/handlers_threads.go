@@ -1501,25 +1501,21 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	isApprove := in.Decision == protocol.PlanDecisionApprove || in.Decision == protocol.PlanDecisionEditAndApprove
-	if isApprove {
-		// Approving a plan leaves plan mode; every execution turn runs with bypassPermissions
-		// (StartTurn enforces the same), whatever permissionMode the client sends.
-		if thr, err := s.db.GetThread(r.Context(), threadID); err == nil &&
-			(thr.PlanMode || thr.PermissionMode != "bypassPermissions") {
-			thr.PlanMode = false
-			thr.PermissionMode = "bypassPermissions"
-			_, _ = s.db.UpdateThread(r.Context(), thr)
-		}
-	}
+	// Approving leaves plan mode and runs with bypassPermissions whatever permissionMode the
+	// client sends; DecidePlan persists both once the planning turn has ended, so a refused
+	// decision changes nothing.
 	if err := s.coordinator.DecidePlan(r.Context(), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrPlanNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrInvalidPlanDecision):
 			writeError(w, http.StatusBadRequest, "invalid_decision", err.Error())
+		case errors.Is(err, turn.ErrPlanAlreadyDecided):
+			writeError(w, http.StatusConflict, "plan_already_decided", "This plan was already decided.")
+		case errors.Is(err, turn.ErrPlanTurnBusy):
+			writeError(w, http.StatusConflict, "plan_turn_busy", "The planning turn is still stopping. Try again in a moment.")
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeError(w, http.StatusConflict, "turn_already_active", "Another turn is running on this thread. Wait for it to finish or stop it, then build the plan.")
 		default:
 			writeError(w, http.StatusInternalServerError, "plan_decide_failed", err.Error())
 		}

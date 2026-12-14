@@ -1836,6 +1836,12 @@ function reduceThreadEventInner(
       const completedAt = event.completedAt ?? ts;
       let blocksById = closed.blocksById;
       const pendingQuestions = { ...prev.pendingQuestions };
+      // A planning turn ended by its plan decision (TON-92): its open approvals can no longer
+      // be answered.
+      const planDecided = event.stopReason === "plan_decided";
+      const pendingApprovals = planDecided
+        ? { ...prev.pendingApprovals }
+        : prev.pendingApprovals;
 
       for (const blockId of prev.blockOrder) {
         const blk = blocksById[blockId];
@@ -1870,6 +1876,12 @@ function reduceThreadEventInner(
               updatedAt: ts,
             },
           };
+        } else if (planDecided && blk.kind === "approval" && blk.status === "pending") {
+          blocksById = {
+            ...blocksById,
+            [blockId]: { ...blk, status: "expired", updatedAt: ts },
+          };
+          delete pendingApprovals[blk.approvalId];
         } else if (blk.kind === "question" && blk.status === "pending") {
           blocksById = {
             ...blocksById,
@@ -1907,13 +1919,14 @@ function reduceThreadEventInner(
         lastAppliedSeq: seq,
         blocksById,
         turnsById,
+        pendingApprovals,
         pendingQuestions,
         activeTextBlockIdByTurn: closed.activeTextBlockIdByTurn,
         activeThinkingBlockIdByTurn: closed.activeThinkingBlockIdByTurn,
         activeTurnId,
         lastUsage: usage ?? prev.lastUsage,
         status: deriveThreadStatus(
-          prev.pendingApprovals,
+          pendingApprovals,
           pendingQuestions,
           prev.pendingPlan,
           activeTurnId,

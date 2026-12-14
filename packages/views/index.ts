@@ -50,11 +50,10 @@ export { WorkspaceSettings } from "./settings/workspace-settings";
 export { LarkIntegrationPage } from "./settings/connectors/lark-integration-page";
 export {
   FundingSheet,
-  LowCreditsBanner,
-  LowCreditsPill,
   useFundingGate,
   type FundingNeed,
 } from "./billing/funding-sheet";
+export { ComposerCreditsNotice, UsageCreditsNotice } from "./billing/credits-notice";
 export { AdminLayout } from "./admin/admin-layout";
 export { UpdatesSettings } from "./settings/updates-settings";
 export { UpdateNotification } from "./updates/update-notification";

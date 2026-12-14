@@ -280,6 +280,9 @@ func (c *Controller) Config(ctx context.Context, workspaceID string) MachinesCon
 // planSizeLock mirrors billing admission's plan checks (plan, size rank, max size, memory cap)
 // without its credit check or its telemetry.
 func planSizeLock(a billing.AccountView, s machines.Size) (bool, string) {
+	if !a.BillingEnforced {
+		return false, "" // self-hosted: no plan locks (TON-92)
+	}
 	rank, memCap, maxSize := planRanks[a.PlanID], a.Plan.MemoryCapGB, a.Plan.MaxSize
 	if a.PlanID == "free" {
 		if a.BalanceMicros <= 0 {

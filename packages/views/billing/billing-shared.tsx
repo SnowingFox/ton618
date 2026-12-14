@@ -66,6 +66,7 @@ import {
 } from "../admin/admin-shared";
 import { UsageCard } from "../settings/usage/usage-sections";
 import { billingCheckoutAvailable } from "./billing-checkout-model";
+import { creditsExhausted } from "./credits-model";
 
 // ---------------------------------------------------------------------------
 // Shared formatting, pricing & checkout helpers
@@ -371,11 +372,7 @@ export function PlanAllowancesCard({
           <Skeleton className="h-4 w-28" />
         ) : account ? (
           <span className="inline-flex items-center gap-2">
-            {account.outOfCredits && (
-              <Pill tone={billingCheckoutAvailable(account) ? "danger" : "neutral"}>
-                Out of credits
-              </Pill>
-            )}
+            {creditsExhausted(account) && <Pill tone="neutral">Credits used up</Pill>}
             <span>Renews {formatDate(account.periodEnd)}</span>
           </span>
         ) : undefined

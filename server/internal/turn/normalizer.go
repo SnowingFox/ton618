@@ -1061,6 +1061,14 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 					blk.UpdatedAt = ts
 					flush = append(flush, cloneChatBlock(blk))
 				}
+			case protocol.BlockKindApproval:
+				// A planning turn ended by its plan decision (TON-92) can leave a subagent's
+				// approval request open; nothing can answer it any more.
+				if ev.StopReason == planDecidedStopReason && blk.Status == string(protocol.ApprovalPending) {
+					blk.Status = string(protocol.ApprovalExpired)
+					blk.UpdatedAt = ts
+					flush = append(flush, cloneChatBlock(blk))
+				}
 			}
 		}
 
