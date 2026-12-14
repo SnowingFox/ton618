@@ -2,8 +2,9 @@
 # Runs on the Lighthouse host as root (deploy.sh uploads and calls it). Idempotent.
 #
 #   remote.sh setup                 swap, Node, Bun, ton618 user, dirs, Postgres, env, units,
-#                                   magpie (Official supply) and ton618-gateway
+#                                   magpie (Official supply), ton618-gateway and SSH hardening
 #   remote.sh supply                magpie + gateway secrets only (part of setup)
+#   remote.sh ssh                   sshd keys-only + public :22 closed (part of setup)
 #   remote.sh release <dir> <rev>   install the uploaded release in <dir>, build site + docs,
 #                                   switch /opt/ton618/current, restart the services
 set -euo pipefail
@@ -73,6 +74,47 @@ setup() {
   setup_supply
   systemctl daemon-reload
   systemctl enable ton618-server ton618-site ton618-docs ton618-gateway >/dev/null 2>&1
+  setup_ssh
+}
+
+# setup_ssh (TON-111): sshd takes keys only (no passwords, no root login, no X11), and public :22
+# is closed. SSH arrives through the Cloudflare tunnel (ssh-ton618.ai-skills.sh ->
+# ssh://localhost:22), so the firewall only goes on once cloudflared has that rule; without it
+# this host would be unreachable. The ubuntu password stays set: it is the console break-glass.
+setup_ssh() {
+  local d=/etc/ssh/sshd_config.d changed="" cfg
+  if ! cmp -s "$HERE/ssh/00-ton618-hardening.conf" "$d/00-ton618-hardening.conf"; then
+    install -m 0644 "$HERE/ssh/00-ton618-hardening.conf" "$d/00-ton618-hardening.conf"
+    changed=1
+  fi
+  # The 00- file already wins (sshd keeps the first value it reads); comment cloud-init's
+  # "PasswordAuthentication yes" out too so the files read the way sshd applies them.
+  if [ -f "$d/50-cloud-init.conf" ] && grep -q '^PasswordAuthentication yes' "$d/50-cloud-init.conf"; then
+    sed -i 's/^PasswordAuthentication yes$/# & (TON-111: see 00-ton618-hardening.conf)/' "$d/50-cloud-init.conf"
+    changed=1
+  fi
+  sshd -t
+  cfg="$(sshd -T)"
+  for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no"; do
+    grep -qx "$want" <<<"$cfg" || { echo "sshd hardening did not take effect: want '$want' (sshd -T)" >&2; exit 1; }
+  done
+  if [ -n "$changed" ]; then
+    log "sshd: keys only, no root login"
+    systemctl try-reload-or-restart ssh
+  fi
+
+  install -m 0644 "$HERE/ssh/ton618-ssh-firewall.service" /etc/systemd/system/ton618-ssh-firewall.service
+  systemctl daemon-reload
+  if ! grep -qE '^[[:space:]]*service:[[:space:]]*ssh://(localhost|127\.0\.0\.1):22[[:space:]]*$' /etc/cloudflared/config.yml 2>/dev/null; then
+    log "WARNING: public :22 stays open: add the ssh://localhost:22 ingress to cloudflared first (README: SSH)"
+    return 0
+  fi
+  if ! cmp -s "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft" || ! systemctl is-active --quiet ton618-ssh-firewall; then
+    log "closing public :22 (SSH only through the tunnel)"
+    install -m 0600 "$HERE/ssh/ton618-ssh.nft" "$ETC/ton618-ssh.nft"
+    systemctl enable ton618-ssh-firewall.service >/dev/null 2>&1
+    systemctl reload-or-restart ton618-ssh-firewall.service
+  fi
 }
 
 # setup_supply: magpie (operator-owned Official supply) and the ton618-gateway secrets.
@@ -181,6 +223,7 @@ release() {
 case "${1:-}" in
 setup) setup ;;
 supply) setup_supply ;;
+ssh) setup_ssh ;;
 release) release "$2" "$3" ;;
-*) echo "usage: $0 setup | supply | release <dir> <rev>" >&2; exit 2 ;;
+*) echo "usage: $0 setup | supply | ssh | release <dir> <rev>" >&2; exit 2 ;;
 esac
