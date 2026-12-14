@@ -309,7 +309,7 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
       {editing && <ConnectorDialog state={{ mode: "edit", connector: c }} onClose={() => setEditing(false)} />}
 
       <Dialog open={confirmRemove} onOpenChange={setConfirmRemove}>
-        <DialogContent className="sm:max-w-[380px] flat-overlay">
+        <DialogContent forceBackdrop className="sm:max-w-[380px] flat-overlay">
           <DialogHeader>
             <DialogTitle>Disconnect {botName}?</DialogTitle>
             <DialogDescription className="text-caption text-muted-foreground-2">

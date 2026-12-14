@@ -868,7 +868,7 @@ export function CaptainForm({
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent align="end">
+                <SelectContent align="end" className="flat-overlay">
                   <SelectItem value={NO_PROJECT}>No project</SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
@@ -900,7 +900,7 @@ export function CaptainForm({
                         {renderRuntimeTriggerLabel(runtimeValue)}
                       </SelectValue>
                     </SelectTrigger>
-                    <SelectContent align="end">
+                    <SelectContent align="end" className="flat-overlay">
                       {standaloneTargets.length > 0 && (
                         <SelectGroup>
                           <SelectLabel>Local &amp; SSH</SelectLabel>
@@ -1001,7 +1001,7 @@ export function CaptainForm({
                     </span>
                   </SelectValue>
                 </SelectTrigger>
-                <SelectContent align="end">
+                <SelectContent align="end" className="flat-overlay">
                   {HARNESS_ORDER.map((h) => {
                     const installed =
                       Boolean(selectedMachineId) || isHarnessInstalled(selectedTarget, h);
@@ -1089,7 +1089,7 @@ export function CaptainForm({
                                 {renderRuntimeTriggerLabel(crewRuntime, "Same as captain")}
                               </SelectValue>
                             </SelectTrigger>
-                            <SelectContent align="end">
+                            <SelectContent align="end" className="flat-overlay">
                               <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
                               {standaloneTargets.length > 0 && (
                                 <SelectGroup>
@@ -1180,7 +1180,7 @@ export function CaptainForm({
                               )}
                             </SelectValue>
                           </SelectTrigger>
-                          <SelectContent align="end">
+                          <SelectContent align="end" className="flat-overlay">
                             <SelectItem value={SAME_AS_CAPTAIN}>Same as captain</SelectItem>
                             {HARNESS_ORDER.map((h) => (
                               <SelectItem key={h} value={h}>

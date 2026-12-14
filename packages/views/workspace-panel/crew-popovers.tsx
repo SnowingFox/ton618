@@ -55,7 +55,7 @@ export function RecruitPopover({
   const candidates = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     return (threadsQuery.data ?? [])
-      .filter((t) => !t.isCaptain && t.id !== captainId && !crewIds.has(t.id) && !t.archived)
+      .filter((t) => !t.isCaptain && !t.integrationBotId && t.id !== captainId && !crewIds.has(t.id) && !t.archived)
       .filter(
         (t) =>
           !q ||

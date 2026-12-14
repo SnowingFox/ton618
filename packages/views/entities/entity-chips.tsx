@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import {
   usePlatform,
+  useProjects,
+  useTargets,
   useThread,
   type BackgroundTask,
   type CaptainAvatar as CaptainAvatarValue,
@@ -1306,7 +1308,9 @@ export function ThreadEntityChip({
 }
 
 /** PreviewCard mounts its contents on demand. Long lists should only subscribe to the hovered thread. */
-function ThreadPreview({ thread, codeLabel, ...props }: ThreadEntityChipProps & {
+export function ThreadPreview({ thread, codeLabel, ...props }: Pick<
+  ThreadEntityChipProps, "thread" | "codeLabel" | "target" | "projectName" | "issues" | "onSelectIssue"
+> & {
   href: string;
   onNavigate: ThreadHoverCardBodyProps["onNavigate"];
 }) {
@@ -1316,12 +1320,16 @@ function ThreadPreview({ thread, codeLabel, ...props }: ThreadEntityChipProps & 
     compactAttachments: true,
   });
   const resolved = detail.data?.thread;
+  const targets = useTargets({ staleTime: 60_000, enabled: !props.target });
+  const projects = useProjects({ staleTime: 60_000, enabled: !props.projectName && Boolean(resolved?.projectId) });
   const code = getThreadCode(resolved ?? thread, codeLabel);
   const subagents = React.useMemo(() => extractSubagentSummaries(detail.data), [detail.data]);
   return (
     <ThreadHoverCardBody
       {...props}
       code={code}
+      target={props.target ?? targets.data?.find((t) => t.id === resolved?.targetId)}
+      projectName={props.projectName ?? projects.data?.find((p) => p.id === resolved?.projectId)?.name}
       title={(resolved?.integrationBotId && resolved.titleSource === "auto" && thread.title) || resolved?.title || thread.title || code}
       status={resolved?.status ?? thread.status ?? "idle"}
       isCaptain={getThreadIsCaptain(thread) || Boolean(resolved?.isCaptain)}

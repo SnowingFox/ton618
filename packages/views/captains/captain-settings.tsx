@@ -286,7 +286,7 @@ function DeleteCaptain({ captain }: { captain: CaptainCard }) {
       <span className="text-caption text-muted-foreground-2">Deleting this captain archives its crew threads.</span>
       <Button variant="destructiveGhost" size="sm" onClick={() => setConfirm(true)}>Delete captain</Button>
       <Dialog open={confirm} onOpenChange={setConfirm}>
-        <DialogContent className="flat-overlay sm:max-w-[380px]">
+        <DialogContent forceBackdrop className="flat-overlay sm:max-w-[380px]">
           <DialogTitle className="truncate pr-6">Delete {captain.title}?</DialogTitle>
           <DialogDescription>The captain and its integration threads will be deleted. Its crew will be archived. This can’t be undone.</DialogDescription>
           <DialogFooter>

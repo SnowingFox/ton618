@@ -111,7 +111,7 @@ export function LarkConnectDialog({
   if (step === "manual") {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="sm:max-w-[480px] flat-overlay">
+        <DialogContent forceBackdrop className="sm:max-w-[480px] flat-overlay">
           <DialogHeader>
             <DialogTitle>Use an existing {larkRegionLabel(region)} app</DialogTitle>
             <DialogDescription>For a custom app you already made in the developer console.</DialogDescription>
@@ -133,7 +133,7 @@ export function LarkConnectDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-slot="lark-connect-dialog" data-step={step} className="gap-5 sm:max-w-[440px] flat-overlay">
+      <DialogContent forceBackdrop data-slot="lark-connect-dialog" data-step={step} className="gap-5 sm:max-w-[440px] flat-overlay">
         {step === "done" ? (
           <ConnectedMoment
             botName={session?.botName || session?.connector?.lark?.botName || session?.connector?.name || "Your bot"}
@@ -554,7 +554,7 @@ function ManualStep({
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="manual-users">Allowed without linking (optional)</Label>
-        <Textarea id="manual-users" rows={2} value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} className="font-mono text-caption" placeholder={"ou_xxxxxxxx\nyou@company.com"} />
+        <Textarea id="manual-users" rows={2} value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} className="font-mono text-caption" placeholder="you@company.com" />
         <p className="text-micro text-muted-foreground-2">One open_id or email per line. They talk to the bot as you.</p>
       </div>
       <DialogFooter className="items-center sm:justify-between">

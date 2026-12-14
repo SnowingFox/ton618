@@ -108,12 +108,20 @@ export function IssueOverviewRow({
           {issue.title}
         </button>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">{issue.code}</span>
+          <button
+            type="button"
+            className="shrink-0 cursor-pointer font-mono text-[11px] tabular-nums hover:underline"
+            onClick={() => ctx.onOpenIssue(issue)}
+          >
+            {issue.code}
+          </button>
           <span aria-hidden="true" className="shrink-0 px-0.5 text-muted-foreground-3">·</span>
           {owner.kind === "crew" ? (
             <ThreadEntityChip
               variant="reference"
               thread={{ id: owner.threadId, code: owner.threadCode, title: owner.threadTitle }}
+              issues={[issue]}
+              onSelectIssue={ctx.onOpenIssue}
             />
           ) : (
             <>
@@ -318,9 +326,14 @@ export function IssueListRow({
 
         <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
           {crewAssigned && issue.assignedThreadId && (
-            <ThreadEntityChip variant="icon" thread={crewMember ?? {
-              id: issue.assignedThreadId, code: crewLink?.threadCode, title: crewLink?.threadTitle,
-            }} />
+            <ThreadEntityChip
+              variant="icon"
+              thread={crewMember ?? {
+                id: issue.assignedThreadId, code: crewLink?.threadCode, title: crewLink?.threadTitle,
+              }}
+              issues={[issue]}
+              onSelectIssue={ctx.onOpenIssue}
+            />
           )}
           {bot && (
             <span className="inline-flex shrink-0 items-center" title={bot.name}>

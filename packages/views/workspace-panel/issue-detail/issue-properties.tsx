@@ -129,6 +129,7 @@ export function IssueProperties({
         {isIssueAssignedToCrew(issue) && assigneeValue && (
           <ThreadEntityChip
             variant="reference"
+            issues={[issue]}
             thread={assignedCrew ?? { id: assigneeValue, code: assignedLink?.threadCode, title: assignedLink?.threadTitle }}
             className="h-full gap-1.5 pr-1 pl-2 hover:bg-transparent hover:underline"
           />
