@@ -209,7 +209,7 @@ export function IssueDetailTab({
                 <span className="truncate">{ownerBot?.name ?? "No captain"}</span>
                 <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuContent align="end" className="w-52 flat-overlay [&_svg]:stroke-[1.75]">
                 <DropdownMenuLabel className="text-micro">Owning captain</DropdownMenuLabel>
                 {bots.length === 0 && ownerBot && (
                   <DropdownMenuItem className="text-caption">
@@ -255,7 +255,7 @@ export function IssueDetailTab({
               >
                 <MoreHorizontal className="size-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuContent align="end" className="w-52 flat-overlay [&_svg]:stroke-[1.75]">
                 <DropdownMenuItem className="text-caption" onClick={() => void copy(issueLink, "link")}>
                   <Link2 className="size-3.5" />
                   Copy link

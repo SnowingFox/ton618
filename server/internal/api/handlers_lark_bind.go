@@ -414,9 +414,22 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 
 // UserDisplayName names a linked sender when the Lark app may not read their profile.
 func (s larkIdentityStore) UserDisplayName(ctx context.Context, userID string) (string, error) {
+	p, err := s.UserProfile(ctx, userID)
+	return p.Name, err
+}
+
+// UserProfile returns a linked ton618 user's display name and avatar URL.
+func (s larkIdentityStore) UserProfile(ctx context.Context, userID string) (connectors.LarkProfile, error) {
 	u, err := s.db.GetUser(ctx, userID)
 	if err != nil {
-		return "", err
+		return connectors.LarkProfile{}, err
 	}
-	return u.Name, nil
+	name := strings.TrimSpace(u.Name)
+	if name == "" && strings.Contains(u.Email, "@") {
+		name, _, _ = strings.Cut(strings.TrimSpace(u.Email), "@")
+	}
+	return connectors.LarkProfile{
+		Name:      name,
+		AvatarURL: strings.TrimSpace(u.AvatarURL),
+	}, nil
 }

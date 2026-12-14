@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, Copy, MessagesSquare } from "lucide-react";
+import { Check, Copy, MessageSquare } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -288,7 +288,7 @@ export function useResolvedThreadRef(
   );
 }
 
-/** Thread link with the app's hover card; plain text until the thread is known. */
+/** Thread link with the app's hover card; an ID is enough for navigation while the title loads. */
 function ThreadRefChip({
   threadId,
   threadCode,
@@ -299,13 +299,9 @@ function ThreadRefChip({
   className?: string;
 }): React.JSX.Element | null {
   const thread = useResolvedThreadRef(threadId, threadCode);
-  if (thread) {
-    return <ThreadEntityChip thread={thread} codeLabel={threadCode} className={className} />;
-  }
-  if (!threadCode && !threadId) return null;
-  return (
-    <span className={cn("font-mono tabular-nums", className)}>{threadCode ?? threadId}</span>
-  );
+  const ref = thread ?? (threadId ? { id: threadId, code: threadCode } : undefined);
+  if (ref) return <ThreadEntityChip thread={ref} codeLabel={threadCode} className={className} />;
+  return threadCode ? <span className={cn("font-mono tabular-nums", className)}>{threadCode}</span> : null;
 }
 
 /** Issue link with the app's hover card; plain code until the issue loads. */
@@ -387,7 +383,7 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
   const senderLink =
     "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-sm text-muted-foreground-1 underline decoration-border-3 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-foreground/50 focus-visible:ring-1 focus-visible:ring-ring/40";
 
-  let icon: React.ReactNode = <MessagesSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+  let icon: React.ReactNode = <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
   let from: React.ReactNode;
   switch (message.kind) {
     case "thread":
@@ -403,10 +399,9 @@ function MessageFromLine({ message }: { message: InboundMessage }): React.JSX.El
       } else {
         const title = message.title || thread?.title;
         const id = message.threadId || (thread ? refId(thread) : undefined);
+        icon = null;
         from = id && title ? (
-          <AppLink to={`/threads/${id}`} className={senderLink} title={message.threadCode}>
-            <span className="truncate">{title}</span>
-          </AppLink>
+          <ThreadEntityChip variant="reference" thread={{ id, title, code: message.threadCode }} className={senderLink} />
         ) : (
           <ThreadRefChip threadId={message.threadId} threadCode={message.threadCode} className={chipClass} />
         );

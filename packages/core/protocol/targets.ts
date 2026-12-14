@@ -506,6 +506,7 @@ export interface Thread {
   branch?: string;
   worktreePath?: string;
   title: string;
+  titleSource?: "default" | "auto" | "user";
   harness: HarnessId;
   modelKey: string;
   routeId: string;

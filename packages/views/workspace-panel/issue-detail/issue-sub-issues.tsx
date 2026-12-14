@@ -1,3 +1,4 @@
+import { ThreadEntityChip } from "../../entities";
 import * as React from "react";
 import { Plus } from "lucide-react";
 import { usePrefetchIssue, type Issue, type Thread } from "@ton618/core";
@@ -10,7 +11,6 @@ import {
   IssueStatusIcon,
   PanelIconButton,
   SectionHeader,
-  ThreadChip,
   type BotIdentity,
 } from "../issue-primitives";
 
@@ -70,33 +70,29 @@ export function IssueSubIssues({
               crewAssigned && sub.assignedThreadId ? crewById.get(sub.assignedThreadId) : undefined;
             const botAssigned = Boolean(bot && sub.assignedThreadId === bot.id);
             return (
-              <button
-                key={sub.id}
-                type="button"
-                onMouseEnter={() => prefetchIssue(sub.id)}
-                onFocus={() => prefetchIssue(sub.id)}
-                onClick={() => onOpenIssue(sub)}
-                className="group/sub flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
-              >
-                <IssueStatusIcon status={sub.status} size={13} />
-                <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
-                  {sub.code}
-                </span>
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate text-label",
-                    isIssueClosed(sub) ? "text-muted-foreground-2" : "text-foreground/90",
-                  )}
+              <div key={sub.id} className="flex items-center gap-2 rounded-md hover:bg-secondary/50">
+                <button
+                  type="button"
+                  onMouseEnter={() => prefetchIssue(sub.id)}
+                  onFocus={() => prefetchIssue(sub.id)}
+                  onClick={() => onOpenIssue(sub)}
+                  className="group/sub flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
                 >
-                  {sub.title}
-                </span>
-                {crewAssigned ? (
-                  <span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground-2">
-                    <ThreadChip code={member?.code} title={member?.title} size={14} />
-                    <span className="max-w-[7rem] truncate">
-                      {member?.code ?? member?.title ?? "Crew"}
-                    </span>
+                  <IssueStatusIcon status={sub.status} size={13} />
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
+                    {sub.code}
                   </span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate text-label",
+                      isIssueClosed(sub) ? "text-muted-foreground-2" : "text-foreground/90",
+                    )}
+                  >
+                    {sub.title}
+                  </span>
+                </button>
+                {crewAssigned && sub.assignedThreadId ? (
+                  <ThreadEntityChip variant="reference" thread={member ?? { id: sub.assignedThreadId }} className="max-w-[40%] text-caption" />
                 ) : botAssigned && bot ? (
                   <span className="flex min-w-0 shrink items-center gap-1 text-caption text-muted-foreground-2">
                     <BotAvatar bot={bot} size={14} />
@@ -107,7 +103,7 @@ export function IssueSubIssues({
                     No assignee
                   </span>
                 )}
-              </button>
+              </div>
             );
           })}
           {subIssues.length === 0 && !adding && (

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
+import { ChevronRight, MessageSquare, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
 import {
   useCaptains,
   type CaptainCard,
@@ -19,6 +19,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
+import { ThreadEntityChip } from "../entities";
 import { AppLink, useNavigation } from "../navigation";
 import { CaptainAvatar } from "./captain-avatar";
 import { plainPreview } from "./fleet-shared";
@@ -224,10 +225,11 @@ export function CaptainRow({
             const meta = getThreadStatusMeta(t.status);
             const isActive = activeThreadPath === `/threads/${t.id}`;
             return (
-              <AppLink
+              <ThreadEntityChip
                 key={t.id}
-                to={`/threads/${t.id}`}
-                onClick={onNavigate}
+                thread={t}
+                variant="reference"
+                linkProps={{ onClick: onNavigate }}
                 className={cn(
                   "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-micro transition-colors",
                   isActive
@@ -235,14 +237,7 @@ export function CaptainRow({
                     : "text-foreground/80 hover:bg-row-hover",
                 )}
               >
-                <span
-                  title={meta.label}
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    meta.dotClass,
-                    meta.pulse && "animate-pulse",
-                  )}
-                />
+                <MessageSquare className="size-3 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
                 {meta.tone === "working" ? (
                   <TextShimmer tone="primary" className="min-w-0 flex-1 truncate">
                     {t.title || "Untitled thread"}
@@ -252,10 +247,18 @@ export function CaptainRow({
                     {t.title || "Untitled thread"}
                   </span>
                 )}
+                <span
+                  title={meta.label}
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    meta.dotClass,
+                    meta.pulse && "animate-pulse",
+                  )}
+                />
                 <span className="shrink-0 text-muted-foreground-3 tabular-nums">
                   {formatRelativeTime(t.lastActivityAt)}
                 </span>
-              </AppLink>
+              </ThreadEntityChip>
             );
           })}
         </div>
@@ -362,7 +365,7 @@ export function SidebarCaptainsSection({
             >
               <MoreHorizontal className="size-3.5" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="w-44 flat-overlay">
               <DropdownMenuItem onClick={openNewCaptainDialog}>
                 <Plus className="size-3.5" />
                 New Captain

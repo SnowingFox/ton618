@@ -278,7 +278,7 @@ export function IssuesTab({
           >
             <SlidersHorizontal />
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-56 gap-2 p-2.5">
+          <PopoverContent align="end" className="w-56 gap-2 p-2.5 flat-overlay">
             <span className="text-caption font-medium text-foreground">Display</span>
             <label className="flex cursor-pointer items-center justify-between gap-2 text-caption text-foreground/90">
               Group by status
@@ -436,7 +436,7 @@ function FilterPopover({
           </span>
         )}
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(28rem,var(--available-height))] w-60 gap-2 overflow-y-auto p-2">
+      <PopoverContent align="end" className="max-h-[min(28rem,var(--available-height))] w-60 gap-2 overflow-y-auto p-2 flat-overlay">
         <div className="flex items-center justify-between px-1">
           <span className="text-caption font-medium text-foreground">Filter</span>
           {count > 0 && (

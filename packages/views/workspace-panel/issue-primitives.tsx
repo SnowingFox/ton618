@@ -520,7 +520,7 @@ export function StatusPicker({
       >
         {children}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="w-40">
+      <DropdownMenuContent align={align} className="w-40 flat-overlay">
         {ISSUE_STATUS_PICKER_ORDER.map((st) => (
           <DropdownMenuItem
             key={st}
@@ -567,7 +567,7 @@ export function PriorityPicker({
       >
         {children}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={align} className="w-36">
+      <DropdownMenuContent align={align} className="w-36 flat-overlay">
         {ISSUE_PRIORITY_ORDER.map((p) => (
           <DropdownMenuItem
             key={p}
@@ -652,7 +652,7 @@ export function AssigneePicker({
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent align={align} className="w-[min(17rem,calc(100vw-1.5rem))] gap-0 p-0">
+      <PopoverContent align={align} className="w-[min(17rem,calc(100vw-1.5rem))] gap-0 p-0 flat-overlay">
         <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
           <input
@@ -743,7 +743,7 @@ export function DuePicker({
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent align={align} className="w-60 gap-2 p-2.5">
+      <PopoverContent align={align} className="w-60 gap-2 p-2.5 flat-overlay">
         <span className="flex items-center gap-1.5 text-caption font-medium text-foreground">
           <CalendarDays className="size-3.5 text-muted-foreground-2" />
           Due date
@@ -836,7 +836,7 @@ export function LabelsEditor({
       >
         {children}
       </PopoverTrigger>
-      <PopoverContent align={align} className="w-64 gap-2 p-2.5">
+      <PopoverContent align={align} className="w-64 gap-2 p-2.5 flat-overlay">
         <span className="flex items-center gap-1.5 text-caption font-medium text-foreground">
           <Tag className="size-3.5 text-muted-foreground-2" />
           Labels

@@ -295,7 +295,7 @@ export function ThreadUsagePopover({
         align="end"
         sideOffset={6}
         data-slot="thread-usage-popover"
-        className="w-[332px] max-w-[calc(100vw-1.5rem)] gap-0 border border-border-1 bg-popover p-3.5 ring-0"
+        className="w-[332px] max-w-[calc(100vw-1.5rem)] gap-0 border border-border-1 bg-popover p-3.5 ring-0 flat-overlay"
       >
         {/* 1. Header row */}
         <div className="flex items-baseline justify-between gap-2">

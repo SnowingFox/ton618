@@ -131,7 +131,7 @@ function resolveActor(actor: ActivityActor, r: ActorResolver) {
   return { name: actor.name || "Ton618", bot: null, threadCode: undefined, thread: null };
 }
 
-/** Actor name: clickable + hoverable blue thread chip when the actor is a thread, medium text otherwise. */
+/** Actor name: neutral thread reference when the actor is a thread, medium text otherwise. */
 function ActorName({
   who,
   className,
@@ -143,7 +143,7 @@ function ActorName({
     return (
       <ThreadEntityChip
         thread={who.thread}
-        label={who.name}
+        variant="reference"
         hideIcon
         className={cn(
           "mx-0 min-w-0 shrink px-0 py-0 font-medium",
@@ -181,7 +181,7 @@ function EventDescription({
               <ThreadEntityChip
                 key={idx}
                 thread={threadTarget}
-                label={part.text}
+                variant="reference"
                 className="mx-0 min-w-0 shrink px-1 py-0 font-normal"
               />
             );
@@ -393,7 +393,7 @@ export function CommentCard({
           {who.thread ? (
             <ThreadEntityChip
               thread={who.thread}
-              label={who.name}
+              variant="reference"
               hideIcon
               className="mx-0 min-w-0 shrink px-0 py-0 font-medium"
             />
@@ -682,7 +682,7 @@ export function IssueActivity({
                   <span className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-caption">
                     <ThreadEntityChip
                       thread={respondingActor.thread}
-                      label={respondingActor.name}
+                      variant="reference"
                       hideIcon
                       className="mx-0 min-w-0 shrink px-0 py-0 font-medium"
                     />

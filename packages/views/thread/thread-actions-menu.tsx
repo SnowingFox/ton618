@@ -2,6 +2,8 @@ import * as React from "react";
 import {
   Archive,
   Copy,
+  ChevronRight,
+  MonitorSmartphone,
   Crown,
   FileDiff,
   FolderGit2,
@@ -94,12 +96,10 @@ export function ThreadTopBarActions({
 
   const handleCopyLink = async () => {
     if (!thread) return;
-    const url =
-      typeof window !== "undefined"
-        ? `${window.location.origin}/threads/${thread.id}`
-        : `/threads/${thread.id}`;
+    const path = `/${thread.isCaptain ? "bots" : "threads"}/${thread.id}`;
+    const url = typeof window !== "undefined" ? `${window.location.origin}${path}` : path;
     if (await copyText(url)) {
-      toast.success("Copied thread link");
+      toast.success(thread.isCaptain ? "Copied captain link" : "Copied thread link");
     }
   };
 
@@ -134,15 +134,19 @@ export function ThreadTopBarActions({
           >
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent side="bottom" align="end" className="w-52">
+          <DropdownMenuContent side="bottom" align="end" className={cn("w-52", thread.isCaptain && "flat-overlay [&_svg]:stroke-[1.75] [&_svg]:text-muted-foreground-1")}>
             {thread.isCaptain && (
-              <DropdownMenuItem
-                data-slot="captain-settings-item"
-                onClick={() => openCaptainSettings(thread.id)}
-              >
-                <Settings2 className="size-3.5" />
-                <span>Captain settings</span>
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuItem onClick={() => openCaptainSettings(thread.id, "environment")}>
+                  <MonitorSmartphone className="size-3.5" />
+                  <span className="flex-1">Move to a device</span>
+                  <ChevronRight className="size-3.5" />
+                </DropdownMenuItem>
+                <DropdownMenuItem data-slot="captain-settings-item" onClick={() => openCaptainSettings(thread.id)}>
+                  <Settings2 className="size-3.5" />
+                  <span>Captain settings</span>
+                </DropdownMenuItem>
+              </>
             )}
 
             <DropdownMenuItem onClick={onPinToggle}>
@@ -159,49 +163,51 @@ export function ThreadTopBarActions({
               )}
             </DropdownMenuItem>
 
-            <DropdownMenuItem onClick={onRename}>
-              <Pencil className="size-3.5" />
-              <span>Rename</span>
-            </DropdownMenuItem>
-
-            <DropdownMenuItem onClick={onOpenChanges}>
-              <FileDiff className="size-3.5" />
-              <span className="flex-1">Review changes</span>
-              {diffStats.fileCount > 0 && (
-                <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
-                  {diffStats.fileCount}
-                </span>
-              )}
-            </DropdownMenuItem>
-
-            {hasWorkspaceFiles && onToggleFileTree && (
-              <DropdownMenuItem onClick={onToggleFileTree}>
-                <FolderTree className="size-3.5" />
-                <span>Browse files</span>
-              </DropdownMenuItem>
-            )}
-
-            <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
-              <Minimize2 className="size-3.5" />
-              <span>Compact context</span>
-            </DropdownMenuItem>
-
-            <DropdownMenuSeparator />
-
-            {project && (
-              <DropdownMenuItem
-                onClick={() => nav.push(`/projects/${project.id}`)}
-              >
-                <FolderGit2 className="size-3.5" />
-                <span className="truncate">Open {project.name}</span>
-              </DropdownMenuItem>
-            )}
-
             {!thread.isCaptain && (
-              <DropdownMenuItem onClick={onPromoteToCaptain}>
-                <Crown className="size-3.5" />
-                <span>Promote to Captain</span>
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuItem onClick={onRename}>
+                  <Pencil className="size-3.5" />
+                  <span>Rename</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem onClick={onOpenChanges}>
+                  <FileDiff className="size-3.5" />
+                  <span className="flex-1">Review changes</span>
+                  {diffStats.fileCount > 0 && (
+                    <span className="font-mono text-[11px] text-muted-foreground-3 tabular-nums">
+                      {diffStats.fileCount}
+                    </span>
+                  )}
+                </DropdownMenuItem>
+
+                {hasWorkspaceFiles && onToggleFileTree && (
+                  <DropdownMenuItem onClick={onToggleFileTree}>
+                    <FolderTree className="size-3.5" />
+                    <span>Browse files</span>
+                  </DropdownMenuItem>
+                )}
+
+                <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
+                  <Minimize2 className="size-3.5" />
+                  <span>Compact context</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                {project && (
+                  <DropdownMenuItem
+                    onClick={() => nav.push(`/projects/${project.id}`)}
+                  >
+                    <FolderGit2 className="size-3.5" />
+                    <span className="truncate">Open {project.name}</span>
+                  </DropdownMenuItem>
+                )}
+
+                <DropdownMenuItem onClick={onPromoteToCaptain}>
+                  <Crown className="size-3.5" />
+                  <span>Promote to Captain</span>
+                </DropdownMenuItem>
+              </>
             )}
 
             <DropdownMenuItem onClick={handleCopyLink}>
@@ -209,10 +215,12 @@ export function ThreadTopBarActions({
               <span>Copy link</span>
             </DropdownMenuItem>
 
-            <DropdownMenuItem onClick={handleCopyId}>
-              <Copy className="size-3.5" />
-              <span>Copy thread ID</span>
-            </DropdownMenuItem>
+            {!thread.isCaptain && (
+              <DropdownMenuItem onClick={handleCopyId}>
+                <Copy className="size-3.5" />
+                <span>Copy thread ID</span>
+              </DropdownMenuItem>
+            )}
 
             <DropdownMenuSeparator />
 
@@ -221,10 +229,12 @@ export function ThreadTopBarActions({
               <span>{thread.archived ? "Unarchive" : "Archive"}</span>
             </DropdownMenuItem>
 
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
-              <Trash2 className="size-3.5" />
-              <span>Delete thread</span>
-            </DropdownMenuItem>
+            {!thread.isCaptain && (
+              <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                <Trash2 className="size-3.5" />
+                <span>Delete thread</span>
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}

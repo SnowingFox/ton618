@@ -157,7 +157,7 @@ export function IssueCommentComposer({
           role="listbox"
           aria-label="Mention captain or thread"
           data-slot="issue-mention-menu"
-          className="ton-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1 shadow-overlay"
+          className="ton-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1"
         >
           {mentionCandidates.map((cand, idx) => (
             <button

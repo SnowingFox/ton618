@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { IntegrationConversation, IntegrationProviderSummary, PullRequestInfo } from "@ton618/core";
 import {
   conversationMetaLine,
-  conversationPreview,
+  integrationProgress,
   conversationPullRequests,
   countIntegrationFilters,
   filterIntegrationConversations,
@@ -48,8 +48,10 @@ describe("integration filters", () => {
     expect(countIntegrationFilters(list)).toEqual({ all: 4, dms: 2, groups: 2, needs_you: 2 });
   });
 
-  test("attention badge skips muted conversations", () => {
-    expect(integrationAttentionCount(list)).toBe(2);
+  test("tab badge counts only conversations that need the owner", () => {
+    // alice is unread and running, eng-topic needs you but is muted: only bob counts.
+    expect(integrationAttentionCount(list)).toBe(1);
+    expect(integrationAttentionCount([conv({ id: "quiet", unread: true }), conv({ id: "busy", status: "running" })])).toBe(0);
   });
 });
 
@@ -58,29 +60,38 @@ describe("summary and row copy", () => {
     kind: "lark", label: "Lark", connectorId: "c1", status: "running",
     dms: 2, groups: 1, active: 3, needsYou: 1, unread: 0, issuesToday: 1,
   };
-  test("Overview line pluralizes and omits zero extras", () => {
-    expect(integrationSummaryLine(p)).toBe("Lark · 2 DMs · 1 group · 3 active · 1 issue today");
-    expect(integrationSummaryLine({ ...p, dms: 1, groups: 0, active: 0, issuesToday: 2 })).toBe(
-      "Lark · 1 DM · 0 groups · 2 issues today",
-    );
+  test("Overview stays one line across providers", () => {
+    expect(integrationSummaryLine([])).toBe("Connect Lark / Feishu");
+    expect(integrationSummaryLine([p])).toBe("Lark · 3 conversations");
+    expect(integrationSummaryLine([p, p])).toBe("2 integrations · 6 conversations");
   });
 
-  test("meta line, authors and previews", () => {
-    expect(conversationMetaLine({ crewCount: 2, issueCount: 1 })).toBe("2 crew · 1 issue");
-    expect(conversationMetaLine({ crewCount: 0, issueCount: 0 })).toBe("");
+  test("progress is scoped to the selected connection, even with two Lark apps", () => {
+    const first = conv({ id: "one", threadId: "th1", issueCodes: ["TON-1"], crewThreadIds: ["crew"] });
+    const second = conv({ id: "two", connectorId: "c2", issueCodes: ["TON-2"] });
+    const active = { title: "Task", conversationName: "Chat", conversationKind: "dm" as const };
+    const work = integrationProgress({ botId: "bot", providers: [], conversations: [first, second], activeThreads: [
+      { ...active, id: "th1", conversationId: "one", status: "running" },
+      { ...active, id: "crew", conversationId: "one", status: "awaiting_question" },
+      { ...active, id: "other", conversationId: "two", status: "running" },
+    ] }, "c1");
+    expect(work.issueCodes).toEqual(["TON-1"]);
+    expect(work.threadIds).toEqual(["th1", "crew"]);
+    expect(work.running.map((t) => t.id)).toEqual(["th1"]);
+    expect(work.attention.map((t) => t.id)).toEqual(["crew"]);
+  });
+
+  test("meta line and authors", () => {
+    expect(conversationMetaLine(conv({ id: "a", workingThreadCount: 2, issueCount: 1 }))).toBe("2 threads working · 1 issue");
+    expect(conversationMetaLine(conv({ id: "b", workingThreadCount: 1 }))).toBe("1 thread working");
+    expect(conversationMetaLine(conv({ id: "c", issueCount: 3 }))).toBe("3 issues");
+    expect(conversationMetaLine(conv({ id: "d" }))).toBe("");
     expect(messageAuthor({ direction: "out", senderKind: "owner" }, "ton618")).toBe("You");
     expect(messageAuthor({ direction: "out", senderKind: "bot" }, "ton618")).toBe("ton618");
     // The connector's own notices (the /issue confirmation) are not the captain's words.
     expect(messageAuthor({ direction: "out", senderKind: "connector" }, "ton618")).toBe("Lark");
+    expect(messageAuthor({ direction: "out", senderKind: "connector" }, "Atlas", "Feishu")).toBe("Feishu");
     expect(messageAuthor({ direction: "in", senderKind: "external", senderName: "Alice" }, "ton618")).toBe("Alice");
-    const last = { id: "m", conversationId: "x", createdAt: "", text: "on  it\n now" };
-    expect(conversationPreview(conv({ id: "x", lastMessage: { ...last, direction: "out", senderKind: "bot" } }), "ton618")).toBe(
-      "ton618: on it now",
-    );
-    expect(conversationPreview(conv({ id: "x", lastMessage: { ...last, direction: "in", senderKind: "external" } }), "ton618")).toBe(
-      "on it now",
-    );
-    expect(conversationPreview(conv({ id: "x", meta: { lastMessageText: "hi" } }), "ton618")).toBe("hi");
   });
 
   test("conversation PRs come from its issues or its crew", () => {

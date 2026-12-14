@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageCircle } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageSquare } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -26,7 +26,7 @@ import {
   ModelLogo,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { AppLink } from "../navigation";
+import { ThreadEntityChip } from "../entities";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
   collectThreadTasks,
@@ -95,7 +95,7 @@ function prStateClass(pr: PullRequestInfo): string {
   }
 }
 
-/** Status dot: blue while running, red when it needs the owner, grey otherwise. */
+/** Running threads use the dot grid. Keep a single status mark per row. */
 function ThreadStatusDot({ status }: { status: Thread["status"] }) {
   const needs = isThreadAwaitingOwner(status) || status === "error";
   return (
@@ -103,11 +103,7 @@ function ThreadStatusDot({ status }: { status: Thread["status"] }) {
       aria-hidden="true"
       className={cn(
         "size-2 shrink-0 rounded-full",
-        status === "running"
-          ? "bg-[oklch(62%_0.17_250)]"
-          : needs
-            ? "bg-destructive"
-            : "bg-muted-foreground-3/70",
+        needs ? "bg-destructive" : "bg-muted-foreground-3/70",
       )}
     />
   );
@@ -132,22 +128,19 @@ function CrewThreadRow({
   const modelSlug = shortModelLabel(member.modelKey);
 
   return (
-    <AppLink
-      to={`/threads/${member.id}`}
-      onMouseEnter={() => onPrefetch?.start(member.id)}
-      onMouseLeave={() => onPrefetch?.cancel(member.id)}
-      onFocus={() => onPrefetch?.start(member.id)}
-      onBlur={() => onPrefetch?.cancel(member.id)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(member.id);
-        }
+    <ThreadEntityChip
+      thread={member}
+      variant="reference"
+      onNavigateThread={onNavigate}
+      linkProps={{
+        onMouseEnter: () => onPrefetch?.start(member.id),
+        onMouseLeave: () => onPrefetch?.cancel(member.id),
+        onFocus: () => onPrefetch?.start(member.id),
+        onBlur: () => onPrefetch?.cancel(member.id),
       }}
-      data-slot="bot-crew-row"
       className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <MessageCircle
+      <MessageSquare
         aria-hidden="true"
         strokeWidth={1.75}
         className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
@@ -202,10 +195,9 @@ function CrewThreadRow({
         </span>
       </span>
       <span className="flex h-[18px] w-7 shrink-0 items-center justify-end gap-1.5">
-        {running && <DotGridLoader size={10} label="Working" className="text-foreground/70" />}
-        <ThreadStatusDot status={member.status} />
+        {running ? <DotGridLoader size={10} label="Working" className="text-foreground/70" /> : <ThreadStatusDot status={member.status} />}
       </span>
-    </AppLink>
+    </ThreadEntityChip>
   );
 }
 
@@ -273,7 +265,7 @@ function StackLayerRow({
       </span>
       {layer.threadCode && (
         <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
-          {layer.threadCode}
+          <MessageSquare aria-hidden="true" strokeWidth={1.75} className="mr-1 inline size-3" />{layer.threadCode}
         </span>
       )}
       <span
@@ -296,22 +288,15 @@ function StackLayerRow({
     );
   }
   return (
-    <AppLink
-      to={`/threads/${threadId}`}
-      title={title}
-      style={style}
-      onMouseEnter={() => onPrefetch?.start(threadId)}
-      onMouseLeave={() => onPrefetch?.cancel(threadId)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(threadId);
-        }
-      }}
-      className={cn(rowClass, "outline-none hover:bg-secondary/50")}
+    <ThreadEntityChip
+      variant="reference"
+      thread={{ id: threadId, code: layer.threadCode, title: layer.threadTitle }}
+      onNavigateThread={onNavigate}
+      linkProps={{ style, onMouseEnter: () => onPrefetch?.start(threadId), onMouseLeave: () => onPrefetch?.cancel(threadId) }}
+      className={rowClass}
     >
       {inner}
-    </AppLink>
+    </ThreadEntityChip>
   );
 }
 
@@ -331,23 +316,19 @@ function NeedsYouThreadRow({
         ? "Plan ready for review"
         : "Waiting for your answer";
   return (
-    <AppLink
-      to={`/threads/${member.id}`}
-      onMouseEnter={() => onPrefetch?.start(member.id)}
-      onMouseLeave={() => onPrefetch?.cancel(member.id)}
-      onFocus={() => onPrefetch?.start(member.id)}
-      onBlur={() => onPrefetch?.cancel(member.id)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(member.id);
-        }
+    <ThreadEntityChip
+      thread={member}
+      variant="reference"
+      onNavigateThread={onNavigate}
+      linkProps={{
+        onMouseEnter: () => onPrefetch?.start(member.id),
+        onMouseLeave: () => onPrefetch?.cancel(member.id),
+        onFocus: () => onPrefetch?.start(member.id),
+        onBlur: () => onPrefetch?.cancel(member.id),
       }}
       className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
     >
-      <span className="mt-px">
-        <IssueStatusIcon status="needs_you" size={14} />
-      </span>
+      <MessageSquare strokeWidth={1.75} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-semibold text-foreground">
           {member.title || "Untitled thread"}
@@ -357,13 +338,14 @@ function NeedsYouThreadRow({
             <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
           )}
           <span className="text-muted-foreground-3">·</span>
+          <IssueStatusIcon status="needs_you" size={12} />
           <span className="truncate">{label}</span>
         </span>
       </span>
       <span className="shrink-0 pt-0.5 text-micro text-muted-foreground-3 tabular-nums">
         {formatRelativeTime(member.lastActivityAt)}
       </span>
-    </AppLink>
+    </ThreadEntityChip>
   );
 }
 
@@ -411,7 +393,7 @@ function OverviewSubagentRow({
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <span className="mt-0.5 shrink-0">
+      <span className="grid h-[1lh] w-3 shrink-0 place-items-center text-label">
         {running ? (
           <DotGridLoader size={11} label="Working" className="text-foreground/75" />
         ) : (
@@ -728,7 +710,7 @@ export function BotOverview({
         </CollapsibleGroup>
       </section>
 
-      {/* Integrations — one summary line per connected chat app; absent when nothing is connected */}
+      {/* A single way into conversations, regardless of the number of connections. */}
       <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
 
       {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}

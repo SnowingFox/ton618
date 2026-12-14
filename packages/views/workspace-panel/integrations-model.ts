@@ -1,7 +1,7 @@
 import type {
   ConversationMessage,
   IntegrationConversation,
-  IntegrationProviderSummary,
+  BotIntegrations,
   PullRequestInfo,
 } from "@ton618/core";
 
@@ -55,60 +55,53 @@ export function countIntegrationFilters(
   return out;
 }
 
-/** The + menu badge: conversations that need you or have unread messages. */
+/** The tab badge: conversations that need you or have unread messages. */
+/** The Integrations tab badge: conversations waiting on the owner. Unread or busy chats don't count. */
 export function integrationAttentionCount(
-  list: readonly Pick<IntegrationConversation, "status" | "unread" | "muted">[],
+  list: readonly Pick<IntegrationConversation, "status" | "muted">[],
 ): number {
-  return list.filter((c) => !c.muted && (c.status === "needs_you" || c.unread)).length;
+  return list.filter((c) => !c.muted && c.status === "needs_you").length;
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/**
- * The Overview summary line of one provider: "Lark · 2 DMs · 1 group · 3 active · 1 issue today".
- * DMs and groups always show; active and issues only when non-zero.
- */
-export function integrationSummaryParts(p: IntegrationProviderSummary): string[] {
-  const parts = [p.label || "Lark", plural(p.dms, "DM"), plural(p.groups, "group")];
-  if (p.active > 0) parts.push(`${p.active} active`);
-  if (p.issuesToday > 0) parts.push(`${plural(p.issuesToday, "issue")} today`);
-  return parts;
+export function integrationSummaryLine(providers: BotIntegrations["providers"]): string {
+  const count = providers.reduce((n, p) => n + p.dms + p.groups, 0);
+  if (!providers.length) return "Connect Lark / Feishu";
+  const label = providers.length === 1 ? providers[0]!.label : plural(providers.length, "integration");
+  return `${label} · ${plural(count, "conversation")}`;
 }
 
-export function integrationSummaryLine(p: IntegrationProviderSummary): string {
-  return integrationSummaryParts(p).join(" · ");
-}
-
-/** "2 crew · 1 issue" under a conversation row ("" when neither). */
-export function conversationMetaLine(
-  c: Pick<IntegrationConversation, "crewCount" | "issueCount">,
-): string {
+/** "2 threads working · 1 issue", leaving out zero counts; "" when the conversation is quiet. */
+export function conversationMetaLine(c: Pick<IntegrationConversation, "workingThreadCount" | "activeCrewCount" | "issueCount">): string {
+  const working = c.workingThreadCount ?? c.activeCrewCount;
   const parts: string[] = [];
-  if (c.crewCount > 0) parts.push(`${c.crewCount} crew`);
+  if (working > 0) parts.push(`${plural(working, "thread")} working`);
   if (c.issueCount > 0) parts.push(plural(c.issueCount, "issue"));
   return parts.join(" · ");
 }
 
-/** Who said a line: "You" for owner replies, the captain for its own, else the sender. */
-export function messageAuthor(m: Pick<ConversationMessage, "direction" | "senderKind" | "senderName">, botName: string): string {
-  if (m.senderKind === "owner") return "You";
-  if (m.senderKind === "connector") return "Lark";
-  if (m.direction === "out" || m.senderKind === "bot") return botName || "Captain";
-  return m.senderName?.trim() || "Someone";
+/** A captain may have several connections to the same provider. Scope all work by conversation. */
+export function integrationProgress(data: BotIntegrations, connectorId: string) {
+  const conversations = data.conversations.filter((c) => c.connectorId === connectorId);
+  const ids = new Set(conversations.map((c) => c.id));
+  const active = (data.activeThreads ?? []).filter((t) => ids.has(t.conversationId));
+  return {
+    running: active.filter((t) => t.status === "running"),
+    attention: active.filter((t) => t.status !== "running"),
+    issueCodes: [...new Set(conversations.flatMap((c) => c.issueCodes ?? []))],
+    threadIds: conversations.flatMap((c) => [...(c.threadId ? [c.threadId] : []), ...(c.crewThreadIds ?? [])]),
+  };
 }
 
-/** Row preview: the last line, prefixed with its author when it went out ("You: …"). */
-export function conversationPreview(
-  c: Pick<IntegrationConversation, "lastMessage" | "meta">,
-  botName: string,
-): string {
-  const m = c.lastMessage;
-  if (!m) return c.meta.lastMessageText?.trim() ?? "";
-  const text = m.text.replace(/\s+/g, " ").trim();
-  if (m.direction === "out") return `${messageAuthor(m, botName)}: ${text}`;
-  return text;
+/** Who said a line: "You" for owner replies, the captain for its own, else the sender. */
+export function messageAuthor(m: Pick<ConversationMessage, "direction" | "senderKind" | "senderName">, botName: string, providerLabel = "Lark"): string {
+  if (m.senderKind === "owner") return "You";
+  if (m.senderKind === "connector") return providerLabel;
+  if (m.direction === "out" || m.senderKind === "bot") return botName || "Captain";
+  return m.senderName?.trim() || "Someone";
 }
 
 /** Last activity time of a conversation (last line, else the row's update time). */
