@@ -83,7 +83,8 @@ type Options struct {
 	// LocalSecret is the local owner secret (LoadOrCreateLocalSecret; "" = none). Presented
 	// as a ton_ls_ bearer token or the ton618_ls cookie it is the local owner in local mode.
 	LocalSecret string
-	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes).
+	// CSRFSecret keys session-bound CSRF HMACs (defaults to SecretKey/random 32 bytes). The
+	// server passes DeriveCSRFSecret(secret key file) so tokens survive restarts.
 	CSRFSecret []byte
 }
 
@@ -166,6 +167,17 @@ func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) 
 		s.csrfSecret = buf
 	}
 	return s
+}
+
+// DeriveCSRFSecret derives the CSRF HMAC key from the server's persistent secret key (the
+// TON618_SECRET_KEY_FILE key), so CSRF tokens survive restarts and deploys. The secret key
+// itself is never used as the HMAC key.
+func DeriveCSRFSecret(secretKey []byte) []byte {
+	if len(secretKey) == 0 {
+		return nil
+	}
+	sum := sha256.Sum256(append([]byte("ton618-csrf-secret-v1:"), secretKey...))
+	return sum[:]
 }
 
 func (s *Service) csrfKey() []byte {

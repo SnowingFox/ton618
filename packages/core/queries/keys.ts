@@ -176,6 +176,7 @@ export const queryKeys = {
     whoami: () => ["auth", "whoami"] as const,
     me: () => ["auth", "me"] as const,
     providers: () => ["auth", "providers"] as const,
+    sessions: () => ["auth", "sessions"] as const,
   },
   apiKeys: {
     all: ["apiKeys"] as const,

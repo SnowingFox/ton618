@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-chi/chi/v5"
 
@@ -340,10 +341,18 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// safeReturn keeps the post-login redirect on this site.
+// safeReturn keeps the post-login redirect on this site: a path that starts with exactly one
+// "/". Any control character or whitespace is refused, not only CR/LF: browsers strip tab and
+// newlines from URLs (WHATWG), so "/\t/evil.example" would become "//evil.example", another
+// site (TON-118, review A4). Backslashes are refused too ("/\\evil.example" is "//evil.example"
+// to a browser).
 func safeReturn(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") || strings.ContainsAny(raw, "\r\n") {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, '\\') ||
+		strings.ContainsFunc(raw, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) {
+		return "/"
+	}
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
 		return "/"
 	}
 	return raw
@@ -729,20 +738,37 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 	return false
 }
 
-// POST /api/auth/logout: end the session (cookie) and clear it.
+// POST /api/auth/logout: end the caller's session and clear the cookie. The session is the
+// cookie (web) or a `Authorization: Bearer ton_ss_…` token (desktop app, `ton logout`); both
+// are revoked (TON-118: bearer logout used to answer 200 and leave the token alive). The JSON
+// says whether a session was actually ended: {"ok":true,"revoked":true}.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// /api/auth/logout is in publicAPIPaths so an expired session can still clear its cookie,
-	// so run the browser CSRF check here for cookie-bearing requests.
-	if auth.BearerToken(r) == "" && (auth.SessionToken(r) != "" || auth.MockSessionToken(r) != "") {
+	// so run the browser CSRF check here for cookie-bearing requests. A bearer token is not an
+	// ambient credential and needs no CSRF check.
+	bearer := auth.BearerToken(r)
+	if bearer == "" && (auth.SessionToken(r) != "" || auth.MockSessionToken(r) != "") {
 		if !s.checkCSRF(w, r, auth.Principal{Kind: auth.PrincipalUser}) {
 			return
 		}
 	}
-	if tok := auth.SessionToken(r); tok != "" && s.authSvc != nil {
-		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+	revoked, failed := false, false
+	revoke := func(tok string) {
+		if tok == "" || s.authSvc == nil {
+			return
+		}
+		if err := s.authSvc.RevokeSessionToken(r.Context(), tok); err != nil {
+			failed = true
+			return
+		}
+		revoked = true
 	}
-	if tok := auth.MockSessionToken(r); tok != "" && s.authSvc != nil {
-		_ = s.authSvc.RevokeSessionToken(r.Context(), tok)
+	if strings.HasPrefix(bearer, auth.SessionPrefix) {
+		revoke(bearer)
+	}
+	revoke(auth.SessionToken(r))
+	if tok := auth.MockSessionToken(r); tok != "" {
+		revoke(tok)
 		clearMockSessionCookie(w)
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
@@ -751,7 +777,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// computer.
 	w.Header().Set("Clear-Site-Data", `"cache"`)
 	w.Header().Set("Cache-Control", cacheNoStore)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	if failed {
+		// The client must not tell the user the session is gone when it is not.
+		writeError(w, http.StatusServiceUnavailable, "logout_failed", "could not end the session; try again")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "revoked": revoked})
 }
 
 // AuthMe is GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations.
@@ -899,6 +930,10 @@ func (s *Server) handleAdminSetUserRole(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
+	}
+	if target.Role != string(role) && s.authSvc != nil {
+		// TON-118: a role change rotates the user's browser sessions on their next request.
+		_ = s.authSvc.MarkSessionsForRotation(ctx, id)
 	}
 	kind, actor := s.requestActor(r)
 	if s.github != nil {

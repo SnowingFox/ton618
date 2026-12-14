@@ -44,6 +44,17 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
+    slug: "account",
+    path: "/settings/account",
+    group: "personal",
+    groupLabel: "Personal",
+    title: "Account",
+    description: "Where you're signed in: browsers, the desktop app and the CLI.",
+    rows: [
+      { title: "Sessions", keywords: ["sessions", "sign out", "log out", "logout", "devices", "browser", "desktop", "cli", "signed in", "everywhere", "revoke", "security"] },
+    ],
+  },
+  {
     slug: "workspace",
     path: "/settings/workspace",
     group: "personal",

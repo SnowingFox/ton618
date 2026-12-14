@@ -97,6 +97,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if !s.checkCSRF(w, r, p) {
 			return
 		}
+		p = s.rotatePendingSession(w, r, p)
 		if allowed, retry := s.rateLimiter.Allow(r.Context(), p); !allowed {
 			auth.WriteRateLimited(w, retry)
 			return
@@ -348,7 +349,9 @@ func RequiredAccess(method, path string) Access {
 	case (p == "/workspaces" || strings.HasPrefix(p, "/workspaces/") || strings.HasPrefix(p, "/invitations/")) && read:
 		return Access{Scope: auth.ScopeRead}
 	case p == "/auth/cli/approve" || p == "/auth/onboarding/complete" || p == "/workspaces" ||
-		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/"):
+		p == "/workspaces/switch" || strings.HasPrefix(p, "/invitations/") ||
+		p == "/auth/sessions" || strings.HasPrefix(p, "/auth/sessions/"):
+		// Sessions (TON-118) are refused to every API key in the handler as well.
 		// The person's own account: mint a `ton login` session, create a workspace, switch,
 		// accept or decline invitations. A key does that only with full access (TON-105).
 		return Access{Scope: auth.ScopeAll}

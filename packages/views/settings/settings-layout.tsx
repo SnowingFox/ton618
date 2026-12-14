@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   BarChart3,
   Blocks,
+  CircleUser,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -24,6 +25,7 @@ import {
 import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
+import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
 import { BillingSettings } from "./billing-settings";
@@ -51,6 +53,7 @@ import { WorkspaceSettings } from "./workspace-settings";
 
 const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   general: SlidersHorizontal,
+  account: CircleUser,
   workspace: Users,
   integrations: Blocks,
   appearance: Palette,
@@ -166,6 +169,7 @@ export function SettingsLayout(): React.JSX.Element {
     <Routes>
       <Route index element={<Navigate to="general" replace />} />
       <Route path="general" element={<GeneralSettings />} />
+      <Route path="account" element={<AccountSettings />} />
       <Route path="workspace" element={<WorkspaceSettings />} />
       <Route path="appearance" element={<AppearanceSettings />} />
       <Route path="shortcuts" element={<ShortcutsSettings />} />

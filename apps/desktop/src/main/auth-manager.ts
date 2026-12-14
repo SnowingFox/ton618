@@ -10,7 +10,7 @@ import {
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { PlatformDesktopConnection } from "@ton618/core";
-import type { DaemonStatus } from "../shared/ipc-types";
+import type { DaemonStatus, DesktopSignOutResult } from "../shared/ipc-types";
 
 export const DEFAULT_REMOTE_URL = "https://ton618.ai-skills.sh";
 const NONCE_TTL_MS = 15 * 60 * 1000;
@@ -719,23 +719,42 @@ export class AuthManager extends EventEmitter {
     await this.enrollRelay();
   }
 
-  async signOut(): Promise<void> {
+  /**
+   * Sign out of the remote server: end the session there (POST /api/auth/logout with the
+   * session token as bearer), then forget the tokens and stop the relay. Local credentials are
+   * cleared even when the server can't be reached; `revoked` is true only when the server
+   * confirmed it ended the session (TON-118), so the UI never claims more than happened.
+   */
+  async signOut(): Promise<DesktopSignOutResult> {
     const remote = normalizeHttpUrl(this.state.remoteUrl);
     const token = this.sessionToken;
+    let revoked = false;
+    let error: string | undefined;
 
     if (remote && token) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
       try {
-        await this.fetchImpl(`${remote}/api/auth/logout`, {
+        const res = await this.fetchImpl(`${remote}/api/auth/logout`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
           },
           signal: controller.signal,
         });
-      } catch {
-        // Best-effort remote session revocation.
+        const body = (await res.json().catch(() => null)) as { revoked?: unknown } | null;
+        revoked = res.ok && body?.revoked === true;
+        if (!revoked) {
+          error = res.ok
+            ? "The server did not confirm the session ended."
+            : `The server answered ${res.status}.`;
+        }
+      } catch (err) {
+        error =
+          err instanceof Error && err.name === "AbortError"
+            ? "The server did not answer in time."
+            : "The server could not be reached.";
       } finally {
         clearTimeout(timer);
       }
@@ -752,5 +771,6 @@ export class AuthManager extends EventEmitter {
 
     await this.daemonManager.stop();
     this.emit("auth-changed");
+    return error ? { revoked, error } : { revoked };
   }
 }
