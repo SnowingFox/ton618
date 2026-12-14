@@ -90,26 +90,32 @@ const ACCESS_HELP = "Personal: only you. Shared: everyone in the workspace.";
 
 /**
  * Pending pairing requests (a daemon started without a setup key); each needs an explicit
- * Approve with a name and scope. `focusCode` (from `/devices?pair=CODE`) opens that request.
+ * Approve with a name and scope. `focusCode` (from `/devices?pair=CODE`) opens that request, or
+ * the type-the-code dialog when it is not listed ("" from `/devices?approve=code`).
  */
 export function PairingRequestsBanner({
   focusCode,
 }: {
   focusCode?: string | null;
 } = {}): React.JSX.Element | null {
+  // TON-121: on a multi-tenant server pending requests are not listed (the code on the device
+  // is the proof of presence); `/devices?pair=CODE` still pre-fills the code dialog.
+  const [codeEntry, setCodeEntry] = React.useState<string | null>(null);
   const pairingsQuery = useDevicePairings();
   const pending = (pairingsQuery.data ?? []).filter((p) => p.status === "pending");
   const [approving, setApproving] = React.useState<DevicePairing | null>(null);
   const focused = React.useRef<string | null>(null);
   React.useEffect(() => {
+    // focusCode "" (`?approve=code`) opens an empty code dialog; null means nothing to open.
+    if (focusCode == null || pairingsQuery.isLoading) return;
     const want = normalizePairCode(focusCode);
-    if (!want || focused.current === want) return;
-    const match = pending.find((p) => normalizePairCode(p.code) === want);
-    if (match) {
-      focused.current = want;
-      setApproving(match);
-    }
-  }, [focusCode, pending]);
+    const key = want || "<empty>";
+    if (focused.current === key) return;
+    focused.current = key;
+    const match = want ? pending.find((p) => normalizePairCode(p.code) === want) : undefined;
+    if (match) setApproving(match);
+    else setCodeEntry(focusCode);
+  }, [focusCode, pending, pairingsQuery.isLoading]);
   const reject = useRejectPairing();
   // Requests are rare: hold space only if the last visit had some.
   const skeletonRows = useSkeletonCount(
@@ -120,10 +126,17 @@ export function PairingRequestsBanner({
     0,
   );
 
+  const codeDialog = (
+    <ApproveCodeDialog
+      open={codeEntry !== null}
+      initialCode={codeEntry ?? ""}
+      onClose={() => setCodeEntry(null)}
+    />
+  );
   if (pairingsQuery.isLoading) {
     return skeletonRows > 0 ? <PairingRequestsSkeleton rows={skeletonRows} /> : null;
   }
-  if (pending.length === 0) return null;
+  if (pending.length === 0) return codeDialog;
 
   return (
     <section data-slot="pairing-requests" className={PAIRING_FRAME}>
@@ -172,7 +185,119 @@ export function PairingRequestsBanner({
         ))}
       </div>
       <ApprovePairingDialog pairing={approving} onClose={() => setApproving(null)} />
+      {codeDialog}
     </section>
+  );
+}
+
+/**
+ * Approve a device by typing the code it shows (TON-121). The code is what proves you are at
+ * the computer being added: anyone who types it adds that computer to their own account, so
+ * the dialog never offers a list of other people's requests to pick from.
+ */
+export function ApproveCodeDialog({
+  open,
+  initialCode = "",
+  onClose,
+}: {
+  open: boolean;
+  initialCode?: string;
+  onClose: () => void;
+}): React.JSX.Element {
+  const approve = useApprovePairing();
+  const canShare = useCanShareDevices();
+  const [code, setCode] = React.useState("");
+  const [name, setName] = React.useState("");
+  const [access, setAccess] = React.useState<Access>("personal");
+
+  React.useEffect(() => {
+    if (open) {
+      setCode(initialCode);
+      setName("");
+      setAccess("personal");
+    }
+  }, [open, initialCode]);
+
+  const normalized = normalizePairCode(code);
+  const valid = normalized.length === 8;
+  const handleApprove = () => {
+    if (!valid) return;
+    const formatted = `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+    approve.mutate(
+      { id: formatted, input: { name: name.trim(), access } },
+      {
+        onSuccess: (res) => {
+          toast.success(`Paired ${res?.device?.name || formatted}`);
+          onClose();
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Approve a device</DialogTitle>
+          <DialogDescription>
+            Type the code shown on the computer you're adding.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleApprove();
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pair-code" className="text-caption text-muted-foreground-1">
+              Code
+            </Label>
+            <Input
+              id="pair-code"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="ABCD-2345"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              className="font-mono uppercase tracking-[0.12em]"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="pair-code-name" className="text-caption text-muted-foreground-1">
+              Device name
+            </Label>
+            <Input
+              id="pair-code-name"
+              placeholder="Its hostname"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-caption text-muted-foreground-1">Scope</span>
+            <AccessToggle
+              value={access}
+              onChange={setAccess}
+              size="md"
+              sharedDisabled={!canShare}
+            />
+            <span className="text-micro text-muted-foreground-2">{SCOPE_HINT[access]}</span>
+          </div>
+        </form>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={!valid || approve.isPending} onClick={handleApprove}>
+            {approve.isPending ? "Approving…" : "Approve"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -704,6 +829,7 @@ export function AddDeviceDialog({
   const [access, setAccess] = React.useState<Access>("personal");
   const [setupKey, setSetupKey] = React.useState<DeviceSetupKey | null>(null);
   const [connected, setConnected] = React.useState<string | null>(null);
+  const [codeOpen, setCodeOpen] = React.useState(false);
   const knownDevices = React.useRef<Set<string> | null>(null);
   const mintRef = React.useRef(mint.mutate);
   mintRef.current = mint.mutate;
@@ -806,6 +932,18 @@ export function AddDeviceDialog({
             </Step>
           </div>
 
+          <div className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+            <span>Started without a key?</span>
+            <button
+              type="button"
+              data-slot="approve-code"
+              className="font-medium text-foreground underline-offset-2 hover:underline"
+              onClick={() => setCodeOpen(true)}
+            >
+              Approve its code
+            </button>
+          </div>
+
           {showPool && (
             <Disclosure label="Host cloud machines">
               <div className="flex flex-col gap-1.5">
@@ -828,6 +966,7 @@ export function AddDeviceDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ApproveCodeDialog open={codeOpen} onClose={() => setCodeOpen(false)} />
     </Dialog>
   );
 }

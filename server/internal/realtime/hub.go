@@ -56,11 +56,12 @@ type Hub struct {
 	// publicURL (string) is TON618_PUBLIC_URL, an allowed browser origin (SetPublicURL).
 	publicURL atomic.Value
 
-	mu             sync.RWMutex
-	threadAuth     ThreadAuthorizer
-	threadClients  map[string]map[*wsClient]struct{}
-	workspaceConns map[string]map[*wsClient]struct{}
-	closed         bool
+	mu               sync.RWMutex
+	threadAuth       ThreadAuthorizer
+	threadDeviceAuth ThreadAuthorizer // TON-120: commands that run on the thread's device
+	threadClients    map[string]map[*wsClient]struct{}
+	workspaceConns   map[string]map[*wsClient]struct{}
+	closed           bool
 }
 
 // NewHub constructs a realtime WebSocket Hub.
@@ -109,6 +110,31 @@ func (h *Hub) SetThreadAuthorizer(fn ThreadAuthorizer) {
 	h.mu.Lock()
 	h.threadAuth = fn
 	h.mu.Unlock()
+}
+
+// SetThreadDeviceAuthorizer configures the extra check for WS commands that run on the
+// thread's device (turn.steer, approvals, questions, plans): a thread on someone's personal
+// device is driven only by its owner (TON-120). Nil allows everything thread-visible.
+func (h *Hub) SetThreadDeviceAuthorizer(fn ThreadAuthorizer) {
+	h.mu.Lock()
+	h.threadDeviceAuth = fn
+	h.mu.Unlock()
+}
+
+func (h *Hub) authorizeThreadDevice(ctx context.Context, client *wsClient, threadID string) bool {
+	h.mu.RLock()
+	fn := h.threadDeviceAuth
+	h.mu.RUnlock()
+	if fn == nil || fn(ctx, client.workspaceID, client.userID, threadID) {
+		return true
+	}
+	_ = client.sendJSON(protocol.WSServerMessage{
+		Type:     "error",
+		ThreadID: threadID,
+		Code:     "personal_device",
+		Message:  "This thread runs on a teammate's personal device. Only its owner can run it.",
+	})
+	return false
 }
 
 func (h *Hub) getThreadAuthorizer() ThreadAuthorizer {
@@ -581,6 +607,9 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if !h.authorizeThread(ctx, client, threadID) {
 			return
 		}
+		if !h.authorizeThreadDevice(ctx, client, threadID) {
+			return
+		}
 		if actions == nil {
 			return
 		}
@@ -593,6 +622,9 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 			return
 		}
 		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if !h.authorizeThreadDevice(ctx, client, threadID) {
 			return
 		}
 		if actions == nil {
@@ -609,6 +641,9 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if !h.authorizeThread(ctx, client, threadID) {
 			return
 		}
+		if !h.authorizeThreadDevice(ctx, client, threadID) {
+			return
+		}
 		if actions == nil {
 			return
 		}
@@ -621,6 +656,9 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 			return
 		}
 		if !h.authorizeThread(ctx, client, threadID) {
+			return
+		}
+		if !h.authorizeThreadDevice(ctx, client, threadID) {
 			return
 		}
 		if actions == nil {

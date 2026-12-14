@@ -306,6 +306,7 @@ type Coordinator struct {
 	turnTracer         TurnTracer
 	userRouteFn        UserRouteResolver
 	routeAvailability  RouteAvailability
+	senderDeviceCheck  SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore        SkillsStore
 	blobs              blobstore.Store
 
@@ -798,6 +799,9 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
 		return protocol.TurnRecord{}, err
 	}
 	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
@@ -1729,6 +1733,16 @@ type SendResult struct {
 // ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
 // stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	// A steer reaches the live harness on the device just like a new turn (TON-120).
+	if strings.TrimSpace(input.UserID) != "" && c.senderDeviceCheckFn() != nil {
+		thread, err := c.store.GetThread(ctx, threadID)
+		if err != nil {
+			return SendResult{}, err
+		}
+		if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+			return SendResult{}, err
+		}
+	}
 	// A live turn that acts as another user takes no input from this sender (TON-107).
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
@@ -3267,6 +3281,42 @@ type NodeStore interface {
 // kind) a connected daemon registered with.
 type nodeIdentityLookup interface {
 	Identity(nodeID string) (node.NodeIdentity, bool)
+}
+
+// ErrSenderNotDeviceOwner: the sender of a turn or steer is not the owner of the personal
+// device the thread runs on (TON-120). Only the device's owner may run agents on it.
+var ErrSenderNotDeviceOwner = errors.New("this thread runs on a teammate's personal device; only its owner can run it")
+
+// SenderDeviceCheck reports whether senderUserID may run work on the device thread runs on.
+// It is called only for turns and steers that name a sender: a person, an agent's owner, an
+// issue comment's author, or a chat connector's linked sender (Lark messages to a bot that runs
+// on its owner's personal device are refused for everyone else, TON-134). Internal wakes
+// without a sender act as the thread's owner.
+type SenderDeviceCheck func(ctx context.Context, thread protocol.Thread, senderUserID string) bool
+
+// SetSenderDeviceCheck installs the TON-120 defense-in-depth check (the API server wires
+// it; the HTTP routes refuse first with a clear error).
+func (c *Coordinator) SetSenderDeviceCheck(fn SenderDeviceCheck) {
+	c.cfgMu.Lock()
+	c.senderDeviceCheck = fn
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) senderDeviceCheckFn() SenderDeviceCheck {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.senderDeviceCheck
+}
+
+func (c *Coordinator) checkSenderDevice(ctx context.Context, thread protocol.Thread, input StartTurnInput) error {
+	sender := strings.TrimSpace(input.UserID)
+	if sender == "" {
+		return nil
+	}
+	if fn := c.senderDeviceCheckFn(); fn != nil && !fn(ctx, thread, sender) {
+		return ErrSenderNotDeviceOwner
+	}
+	return nil
 }
 
 // ErrNodeNotAllowed: the thread's target names a node the thread may not run on (another

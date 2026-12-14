@@ -105,6 +105,18 @@ func (d *DB) GetDevicePairingByCode(ctx context.Context, workspaceID, code strin
 		WHERE workspace_id = $1 AND REPLACE(code, '-', '') = $2`, workspaceID, norm))
 }
 
+// FindDevicePairingByCode returns a pairing by its code in any workspace (codes are unique
+// across the table). Callers decide whether the caller may act on it.
+func (d *DB) FindDevicePairingByCode(ctx context.Context, code string) (DevicePairing, error) {
+	norm := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))
+	if norm == "" {
+		return DevicePairing{}, ErrNotFound
+	}
+	return scanPairing(d.pool.QueryRow(ctx, `
+		SELECT `+pairingColumns+` FROM device_pairings
+		WHERE REPLACE(code, '-', '') = $1`, norm))
+}
+
 // ExpireDevicePairings marks pending pairings past expires_at as expired and returns them.
 func (d *DB) ExpireDevicePairings(ctx context.Context, now time.Time) ([]DevicePairing, error) {
 	rows, err := d.pool.Query(ctx, `
@@ -146,15 +158,18 @@ func collectPairings(rows pgx.Rows) ([]DevicePairing, error) {
 }
 
 // DecideDevicePairing moves a pending, unexpired pairing to approved (with nodeID) or
-// rejected. Anything else returns ErrPairingNotPending (or ErrNotFound).
-func (d *DB) DecideDevicePairing(ctx context.Context, id, status, nodeID, decidedBy string, now time.Time) (DevicePairing, error) {
+// rejected. Anything else returns ErrPairingNotPending (or ErrNotFound). workspaceID, when
+// set, moves the pairing into the workspace the device was approved into (a keyless pairing
+// starts in the server's own workspace), so a token re-minted at claim time is for it.
+func (d *DB) DecideDevicePairing(ctx context.Context, id, status, nodeID, decidedBy, workspaceID string, now time.Time) (DevicePairing, error) {
 	if status != PairingApproved && status != PairingRejected {
 		return DevicePairing{}, fmt.Errorf("invalid pairing decision %q", status)
 	}
 	row := d.pool.QueryRow(ctx, `
-		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW()
+		UPDATE device_pairings SET status = $2, node_id = $3, approved_by = $4, updated_at = NOW(),
+			workspace_id = COALESCE(NULLIF($6, ''), workspace_id)
 		WHERE id = $1 AND status = 'pending' AND expires_at > $5
-		RETURNING `+pairingColumns, id, status, nodeID, decidedBy, now.UTC())
+		RETURNING `+pairingColumns, id, status, nodeID, decidedBy, now.UTC(), strings.TrimSpace(workspaceID))
 	p, err := scanPairing(row)
 	if errors.Is(err, ErrNotFound) {
 		if _, getErr := d.GetDevicePairing(ctx, id); getErr != nil {

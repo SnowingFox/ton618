@@ -130,6 +130,7 @@ func (s *Server) LatestNodeMetrics(nodeID string) (telemetry.MetricSample, bool)
 // nodeHub.SetFrameHandler). node.metrics and node.event go to telemetry; node.credential
 // asks the grants broker for a git credential scoped to the requesting machine.
 func (s *Server) HandleNodeFrame(id node.NodeIdentity, f node.Frame) (any, error) {
+	s.renewConnectedNodeToken(id)
 	switch f.Type {
 	case node.FrameNodeMetrics:
 		var m node.MetricsPayload
@@ -191,6 +192,9 @@ func (s *Server) HandleNodeFrame(id node.NodeIdentity, f node.Frame) (any, error
 		if err := json.Unmarshal(f.Payload, &req); err != nil {
 			return nil, fmt.Errorf("invalid node.credential payload: %w", err)
 		}
+		if err := s.credentialFramesAllowed(id); err != nil {
+			return nil, err
+		}
 		return s.brokerCredential(id, req)
 
 	case node.FrameGitIdentity:
@@ -198,14 +202,88 @@ func (s *Server) HandleNodeFrame(id node.NodeIdentity, f node.Frame) (any, error
 		if err := json.Unmarshal(f.Payload, &req); err != nil {
 			return nil, fmt.Errorf("invalid node.git_identity payload: %w", err)
 		}
+		if err := s.credentialFramesAllowed(id); err != nil {
+			return node.GitIdentityPayload{Reason: err.Error()}, nil
+		}
 		return s.brokerGitIdentity(id, req), nil
 	}
 	return nil, fmt.Errorf("unsupported node frame %q", f.Type)
 }
 
+// nodeTokenRenewEvery is how often a connected device's token expiry is pushed forward.
+const nodeTokenRenewEvery = time.Hour
+
+// renewConnectedNodeToken keeps a connected device or pool host's token alive (TON-123: node
+// tokens expire after NodeTokenIdleTTL without use, and a daemon that stays connected only
+// authenticates once). Throttled per node; best effort, off the frame path.
+func (s *Server) renewConnectedNodeToken(id node.NodeIdentity) {
+	if s.db == nil || (id.Kind != "device" && id.Kind != "pool") || strings.TrimSpace(id.NodeID) == "" {
+		return
+	}
+	now := time.Now()
+	s.nodeRenewMu.Lock()
+	if s.nodeRenewed == nil {
+		s.nodeRenewed = map[string]time.Time{}
+	}
+	if last, ok := s.nodeRenewed[id.NodeID]; ok && now.Sub(last) < nodeTokenRenewEvery {
+		s.nodeRenewMu.Unlock()
+		return
+	}
+	s.nodeRenewed[id.NodeID] = now
+	s.nodeRenewMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.db.RenewNodeTokens(ctx, id.NodeID, now)
+	}()
+}
+
+// errNoNodeCredentials: the node is not a cloud machine, so the server brokers no GitHub
+// credentials for it (TON-123). Paired devices and pool hosts use their owner's own git and
+// gh login; clones on devices get a one-repo read token from the server-side checkout instead.
+var errNoNodeCredentials = errors.New("this node does not receive credentials from the server; only cloud machines do")
+
+// credentialFramesAllowed reports whether a node may ask for credentials at all (TON-123):
+// only cloud machines (node tokens bound to a machine id and generation), whose daemon runs the
+// credential helper. Paired devices, pool hosts and plain daemons are refused, so a device
+// can never name a teammate's thread to borrow their GitHub token, and a removed member's
+// device mints nothing even before its token is revoked.
+func (s *Server) credentialFramesAllowed(id node.NodeIdentity) error {
+	if id.Kind == "machine" && strings.TrimSpace(id.MachineID) != "" {
+		return nil
+	}
+	s.telemetry.Audit(telemetry.AuditEntry{
+		Time: time.Now().UTC(), WorkspaceID: id.WorkspaceID, ActorKind: "node", ActorID: id.NodeID,
+		Action: "node.credential", Resource: "node:" + id.NodeID, Outcome: "denied",
+		Detail: map[string]any{"kind": id.Kind, "reason": "not a cloud machine"},
+	})
+	return errNoNodeCredentials
+}
+
+// credentialThread returns the thread id a machine's credential request may act for: the one
+// the daemon names only when the server knows that thread runs on this very machine (its
+// workspace, and its target is the machine's target). Anything else is dropped, so a
+// credential is never minted for a thread the requesting machine does not run (TON-123).
+func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, workspaceID, threadID string) string {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" || s.db == nil || strings.TrimSpace(id.MachineID) == "" {
+		return ""
+	}
+	th, err := s.db.GetThread(ctx, threadID)
+	if err != nil || th.WorkspaceID != workspaceID {
+		return ""
+	}
+	m, err := s.db.GetMachine(ctx, id.MachineID)
+	if err != nil || m.WorkspaceID != workspaceID || strings.TrimSpace(m.TargetID) == "" || th.TargetID != m.TargetID {
+		return ""
+	}
+	return th.ID
+}
+
 // brokerCredential maps a git credential request from a machine onto the grants broker:
 // connector github, resource repo:<owner>/<name>, action write (git push), principals the
-// requesting thread (when known), the machine and the workspace.
+// requesting thread (only one the server knows runs on this machine), the machine and the
+// workspace.
 func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialRequestPayload) (node.CredentialResultPayload, error) {
 	host := strings.ToLower(strings.TrimSpace(req.Host))
 	if host != "github.com" && host != "www.github.com" {
@@ -219,16 +297,18 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 		return node.CredentialResultPayload{}, fmt.Errorf("git credential request for %s has no repository path (set credential.useHttpPath)", req.Host)
 	}
 
+	workspaceID := id.WorkspaceID
+	if workspaceID == "" {
+		workspaceID = s.workspaceID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	var principals []grants.PrincipalRef
-	if t := strings.TrimSpace(req.ThreadID); t != "" {
+	if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
 		principals = append(principals, grants.PrincipalRef{Type: "thread", ID: t})
 	}
 	if id.MachineID != "" {
 		principals = append(principals, grants.PrincipalRef{Type: "machine", ID: id.MachineID})
-	}
-	workspaceID := id.WorkspaceID
-	if workspaceID == "" {
-		workspaceID = s.workspaceID
 	}
 	principals = append(principals, grants.PrincipalRef{Type: "workspace", ID: workspaceID})
 
@@ -236,8 +316,6 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	if purpose == "" {
 		purpose = grants.PurposeGitCredential
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	breq := grants.Request{
 		WorkspaceID: workspaceID,
 		Connector:   grants.ConnectorGitHub,
@@ -283,8 +361,10 @@ func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityReq
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	var principals []grants.PrincipalRef
-	if t := strings.TrimSpace(req.ThreadID); t != "" {
+	if t := s.credentialThread(ctx, id, workspaceID, req.ThreadID); t != "" {
 		principals = append(principals, grants.PrincipalRef{Type: grants.PrincipalThread, ID: t})
 	}
 	if id.MachineID != "" {
@@ -295,8 +375,6 @@ func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityReq
 	if repo := node.RepoFromCredentialPath(req.Repo); repo != "" {
 		resource = "repo:" + repo
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 	ident, err := s.grants.Identity(ctx, grants.IdentityRequest{WorkspaceID: workspaceID, Principals: principals, Resource: resource})
 	if err != nil {
 		return node.GitIdentityPayload{Reason: err.Error()}

@@ -531,7 +531,7 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 // handleGetThreadPRs returns the PR matching a thread's active branch plus recent repo PRs.
 func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	if _, ok := s.loadRunnableThread(w, r, id); !ok {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
