@@ -655,3 +655,45 @@
     animation: none !important;
   }
 }
+
+/* ── Success check: the disc pops in, then the tick draws itself ─────────── */
+
+@keyframes ton-check-pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes ton-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ton-check-pop {
+  animation: ton-check-pop 380ms var(--motion-ease-quint) both;
+}
+
+.ton-check-draw {
+  stroke-dasharray: 24;
+  animation: ton-check-draw 320ms 180ms var(--motion-ease-cubic) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-check-pop,
+  .ton-check-draw {
+    animation: none;
+  }
+}

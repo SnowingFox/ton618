@@ -1,13 +1,12 @@
 import * as React from "react";
 import { ChevronRight } from "lucide-react";
 import { useConnectors } from "@ton618/core";
-import { Button, DotGridLoader, LarkLogo, Skeleton, TextShimmer, cn } from "@ton618/ui";
+import { DotGridLoader, LarkLogo, Skeleton, cn } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import {
   botLarkConnectors,
   larkConnectionPhase,
   larkConnectionView,
-  larkRegionLabel,
 } from "../settings/connectors/lark-integration-model";
 import { StatusDot } from "../settings/settings-page-header";
 
@@ -22,47 +21,42 @@ export function BotMessagingSummary({ botId }: { botId: string }): React.JSX.Ele
   const first = mine[0];
   const phase = first ? larkConnectionPhase(first) : undefined;
   const view = phase ? larkConnectionView(phase) : undefined;
+  const busy = phase === "waiting" || phase === "connecting";
 
   return (
     <section
       data-slot="setup-messaging-card"
-      className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3"
+      className="flex flex-col gap-1 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3"
     >
-      <span className="text-micro font-medium text-muted-foreground-1">Messaging</span>
+      <span className="pb-1 text-micro font-medium text-muted-foreground-1">Messaging</span>
       {connectorsQuery.isLoading ? (
         <MessagingRowSkeleton />
       ) : (
-        <div className="flex items-center gap-2.5 py-0.5">
-          <span className="grid size-7 shrink-0 place-items-center rounded-md border-[0.5px] border-border-2 bg-background text-foreground">
-            <LarkLogo size={14} />
+        <button
+          type="button"
+          onClick={() => openCaptainSettings(botId, "lark")}
+          aria-label={first ? `Lark: ${first.lark?.botName || first.name}, ${view?.label}. Manage` : "Lark: not connected. Connect"}
+          className="group -mx-1.5 flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-1.5 py-1.5 text-left transition-colors outline-none hover:bg-secondary/50 focus-visible:ring-2 focus-visible:ring-ring/25"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <LarkLogo size={14} className="shrink-0" />
+            <span className="text-caption font-medium text-foreground">Lark</span>
           </span>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-caption font-medium text-foreground">
-              {first ? first.lark?.botName || first.name : "Feishu / Lark"}
-              {mine.length > 1 && <span className="ml-1 text-muted-foreground-3">+{mine.length - 1}</span>}
-            </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
             {first && view && phase ? (
-              <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[10.5px] text-muted-foreground-2">
-                {phase === "waiting" || phase === "connecting" ? <DotGridLoader size={8} label={view.label} /> : <StatusDot tone={view.tone} />}
-                {phase === "waiting" ? (
-                  <TextShimmer tone="tertiary" className="truncate">
-                    {view.label}
-                  </TextShimmer>
-                ) : (
-                  <span className={cn("truncate", phase === "error" && "text-destructive")}>
-                    {view.label} · {larkRegionLabel(first.lark?.domain)}
-                  </span>
-                )}
-              </span>
+              <>
+                {busy ? <DotGridLoader size={8} className="shrink-0" /> : <StatusDot tone={view.tone} />}
+                <span className={cn("max-w-[160px] truncate", phase === "error" && "text-destructive")}>
+                  {phase === "connected" ? first.lark?.botName || first.name : view.label}
+                </span>
+                {mine.length > 1 && <span className="text-muted-foreground-3">+{mine.length - 1}</span>}
+              </>
             ) : (
-              <span className="text-[10.5px] text-muted-foreground-3">Chat with this captain from Feishu or Lark</span>
+              <span className="text-foreground">Connect</span>
             )}
-          </div>
-          <Button type="button" size="xs" variant="outline" onClick={() => openCaptainSettings(botId, "lark")}>
-            <span>{first ? "Manage" : "Connect"}</span>
-            <ChevronRight className="size-3" />
-          </Button>
-        </div>
+            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5" />
+          </span>
+        </button>
       )}
     </section>
   );
@@ -70,13 +64,9 @@ export function BotMessagingSummary({ botId }: { botId: string }): React.JSX.Ele
 
 function MessagingRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-center gap-2.5 py-0.5" aria-hidden="true">
-      <Skeleton className="size-7 rounded-md" />
-      <div className="flex flex-1 flex-col gap-1.5">
-        <Skeleton className="h-3.5 w-32 rounded-[3px]" />
-        <Skeleton className="h-3 w-44 rounded-[3px]" />
-      </div>
-      <Skeleton className="h-6 w-20 rounded-md" />
+    <div className="flex min-h-9 items-center justify-between gap-3 py-1.5" aria-hidden="true">
+      <Skeleton className="h-3.5 w-16 rounded-[3px]" />
+      <Skeleton className="h-3.5 w-28 rounded-[3px]" />
     </div>
   );
 }
@@ -84,8 +74,8 @@ function MessagingRowSkeleton(): React.JSX.Element {
 /** Same footprint as BotMessagingSummary, while it is not yet known whether this is a captain. */
 export function BotMessagingCardSkeleton(): React.JSX.Element {
   return (
-    <section aria-hidden="true" className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3">
-      <Skeleton className="h-3 w-16 rounded-[3px]" />
+    <section aria-hidden="true" className="flex flex-col gap-1 rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3">
+      <Skeleton className="mb-1 h-3 w-16 rounded-[3px]" />
       <MessagingRowSkeleton />
     </section>
   );

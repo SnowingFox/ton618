@@ -56,10 +56,11 @@ describe("lark integration model", () => {
   });
 
   test("error copy per reason", () => {
-    expect(registrationErrorView({ reason: "expired", region: "feishu" }).retryLabel).toBe("Scan again");
+    expect(registrationErrorView({ reason: "expired", region: "feishu" }).title).toBe("The code expired");
+    expect(registrationErrorView({ reason: "expired", region: "feishu" }).retryLabel).toBe("Try again");
     expect(registrationErrorView({ reason: "access_denied", region: "lark" }).title).toBe("Cancelled in Lark");
     expect(registrationErrorView({ reason: "protocol_error", message: "boom", region: "feishu" }).detail).toBe("boom");
-    expect(registrationErrorView(undefined, true).title).toContain("gone");
+    expect(registrationErrorView(undefined, true).title).toContain("no longer valid");
   });
 
   test("aggregate status", () => {
@@ -93,7 +94,7 @@ describe("larkConnectionPhase", () => {
   });
 });
 
-import { larkQrPhase, larkReachCopy } from "./lark-integration-model";
+import { captainLarkSummary, larkQrPhase, larkReachCopy, larkScanStatus } from "./lark-integration-model";
 
 describe("larkQrPhase (TON-72)", () => {
   const pending = { status: "pending" as const, expiresAt: "2026-12-14T12:00:00Z" };
@@ -122,5 +123,20 @@ describe("larkQrPhase (TON-72)", () => {
   test("reach copy names the bot", () => {
     expect(larkReachCopy("ton618 · TON 618")).toBe("DM ton618 · TON 618, or @ton618 · TON 618 in a group");
     expect(larkReachCopy(undefined)).toBe("DM the bot, or @the bot in a group");
+  });
+  test("scan status flips to authorizing once the app exists", () => {
+    expect(larkScanStatus(undefined)).toBe("waiting");
+    expect(larkScanStatus({ status: "pending" })).toBe("waiting");
+    expect(larkScanStatus({ status: "pending", appId: "cli_x" })).toBe("authorizing");
+    expect(larkScanStatus({ status: "success", appId: "cli_x" })).toBe("waiting");
+  });
+  test("captain picker summary", () => {
+    const c = (id: string, botId: string, extra: Partial<Connector> = {}) =>
+      ({ id, kind: "lark", botId, name: id, enabled: true, status: "running", firstMessageAt: "x", createdAt: "", updatedAt: "",
+        lark: { appId: "cli", domain: "feishu", allowedUsers: [], botName: `bot-${id}` }, ...extra }) as Connector;
+    expect(captainLarkSummary([], "b1")).toBe("Not connected");
+    expect(captainLarkSummary([c("a", "b1")], "b1")).toBe("Connected · bot-a");
+    expect(captainLarkSummary([c("a", "b1", { enabled: false })], "b1")).toBe("Disabled · bot-a");
+    expect(captainLarkSummary([c("a", "b1"), c("b", "b1")], "b1")).toBe("2 bots connected");
   });
 });
