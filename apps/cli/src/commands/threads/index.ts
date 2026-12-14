@@ -17,6 +17,7 @@ import {
   runThreadsPlanCommand,
 } from './interact';
 import { runThreadsListCommand } from './list';
+import { runThreadsPeekCommand } from './peek';
 import { runThreadsGitCommand, runThreadsWhoamiCommand } from './self';
 import { runThreadsShowCommand } from './show';
 import type { ThreadsCommandOptions } from './types';
@@ -33,7 +34,7 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
+    .usage('ton threads <list|show|peek|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
@@ -92,6 +93,9 @@ export const runThreadsCommand = async (
     case 'get':
     case 'inspect':
       return runThreadsShowCommand(rest[0], options, runtime);
+    case 'peek':
+    case 'now':
+      return runThreadsPeekCommand(rest[0], options, runtime);
     case 'whoami':
     case 'self':
       return runThreadsWhoamiCommand(rest[0], options, runtime);
@@ -129,7 +133,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch>`
       );
   }
 };

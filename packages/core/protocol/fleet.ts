@@ -1,5 +1,6 @@
 import type { BackgroundTask, HarnessId } from "./blocks";
-import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment } from "./targets";
+import type { IssueStatus } from "./issues";
+import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment, TurnStatus } from "./targets";
 
 // ---------------------------------------------------------------------------
 // Captains (bot mode) & fleet supervision — mirrors server/internal/protocol
@@ -420,4 +421,95 @@ export interface BtwAnswer {
   model?: string;
   durationMs?: number;
   createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Thread activity (GET /api/threads/{id}/activity, `ton threads peek`)
+// ---------------------------------------------------------------------------
+
+export interface ThreadActivityTurn {
+  id: string;
+  index?: number;
+  status: TurnStatus;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  /** How long the turn has run (server clock), or its duration once finished. */
+  elapsedMs?: number;
+  /** The user message that started the turn (collapsed, truncated). */
+  prompt?: string;
+  /** Sender when another thread or an integration sent the prompt (e.g. TH-74). */
+  from?: string;
+  error?: string;
+}
+
+export interface ThreadActivityStep {
+  tool: string;
+  /** "Tool: target", e.g. "Bash: go test ./..." or "Edit: router.go". */
+  summary: string;
+  status?: string;
+}
+
+export interface ThreadActivityTodo {
+  content: string;
+  /** pending | in_progress | completed */
+  status: string;
+}
+
+export interface ThreadActivityPending {
+  kind: "approval" | "question" | "plan" | string;
+  id: string;
+  summary: string;
+}
+
+export interface ThreadActivityTask {
+  kind: string;
+  title: string;
+  status: string;
+  activity?: string;
+}
+
+export interface ThreadActivityIssue {
+  code: string;
+  title: string;
+  status: IssueStatus;
+  assigned: boolean;
+}
+
+export interface ThreadActivityPR {
+  number?: number;
+  url: string;
+  state?: string;
+  title?: string;
+  isDraft?: boolean;
+}
+
+/** Compact summary of what a thread is doing now, built from its latest turn. */
+export interface ThreadActivity {
+  threadId: string;
+  code?: string;
+  title: string;
+  status: ThreadStatus;
+  liveActive: boolean;
+  needsYou?: boolean;
+  /** bot | crew | standalone */
+  role: string;
+  captainId?: string;
+  captainCode?: string;
+  harness?: HarnessId;
+  modelKey?: string;
+  projectId?: string;
+  branch?: string;
+  worktreePath?: string;
+  cwd?: string;
+  turnCount: number;
+  lastActivityAt?: string;
+  turn?: ThreadActivityTurn;
+  lastText?: string;
+  steps?: ThreadActivityStep[];
+  todos?: ThreadActivityTodo[];
+  pending?: ThreadActivityPending[];
+  tasks?: ThreadActivityTask[];
+  issues?: ThreadActivityIssue[];
+  pr?: ThreadActivityPR;
 }

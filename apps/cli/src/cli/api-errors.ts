@@ -23,6 +23,13 @@ const isMissingEndpoint = (error: Ton618ApiError): boolean =>
  * (wake the machine, top up credits, pass a token, upgrade the server). Anything else is
  * returned unchanged so the generic `API error <status>` formatting still applies.
  */
+/**
+ * True when the server has no such route (an older ton618-server), as opposed to a 404 for a
+ * missing resource. Commands use it to fall back to older endpoints.
+ */
+export const isMissingEndpointError = (error: unknown): boolean =>
+  error instanceof Ton618ApiError && isMissingEndpoint(error);
+
 export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown => {
   if (!(error instanceof Ton618ApiError)) return error;
   const what = ctx.noun && ctx.ref ? `${ctx.noun} "${ctx.ref}"` : ctx.noun ?? 'resource';
