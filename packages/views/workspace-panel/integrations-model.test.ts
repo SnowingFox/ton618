@@ -81,7 +81,9 @@ describe("summary and row copy", () => {
 
   test("meta line and authors", () => {
     expect(conversationMetaLine(conv({ id: "a", workingThreadCount: 2, issueCount: 1 }))).toBe("2 threads working · 1 issue");
-    expect(conversationMetaLine(conv({ id: "b" }))).toBe("0 threads working · 0 issues");
+    expect(conversationMetaLine(conv({ id: "b", workingThreadCount: 1 }))).toBe("1 thread working");
+    expect(conversationMetaLine(conv({ id: "c", issueCount: 3 }))).toBe("3 issues");
+    expect(conversationMetaLine(conv({ id: "d" }))).toBe("");
     expect(messageAuthor({ direction: "out", senderKind: "owner" }, "ton618")).toBe("You");
     expect(messageAuthor({ direction: "out", senderKind: "bot" }, "ton618")).toBe("ton618");
     // The connector's own notices (the /issue confirmation) are not the captain's words.

@@ -443,6 +443,7 @@ function ConversationItem({
 }) {
   const update = useUpdateConversation(botId);
   const working = c.workingThreadCount ?? c.activeCrewCount;
+  const meta = conversationMetaLine(c);
 
   const toggle = () => {
     if (!open && c.unread) {
@@ -463,7 +464,8 @@ function ConversationItem({
         aria-expanded={open}
         onClick={toggle}
         className={cn(
-          "flex w-full cursor-pointer items-center gap-3 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50",
+          // A fixed height keeps quiet rows (no meta line) on the same rhythm as busy ones.
+          "flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50",
           open && "bg-secondary/40",
         )}
       >
@@ -482,10 +484,12 @@ function ConversationItem({
               {formatRelativeTime(conversationActivityAt(c))}
             </span>
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
-            {working > 0 && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
-            <span className="truncate">{conversationMetaLine(c)}</span>
-          </span>
+          {meta && (
+            <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
+              {working > 0 && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
+              <span className="truncate">{meta}</span>
+            </span>
+          )}
         </span>
       </button>
       {open && (

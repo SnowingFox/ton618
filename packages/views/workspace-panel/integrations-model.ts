@@ -73,9 +73,13 @@ export function integrationSummaryLine(providers: BotIntegrations["providers"]):
   return `${label} · ${plural(count, "conversation")}`;
 }
 
+/** "2 threads working · 1 issue", leaving out zero counts; "" when the conversation is quiet. */
 export function conversationMetaLine(c: Pick<IntegrationConversation, "workingThreadCount" | "activeCrewCount" | "issueCount">): string {
-  const count = c.workingThreadCount ?? c.activeCrewCount;
-  return `${plural(count, "thread")} working · ${plural(c.issueCount, "issue")}`;
+  const working = c.workingThreadCount ?? c.activeCrewCount;
+  const parts: string[] = [];
+  if (working > 0) parts.push(`${plural(working, "thread")} working`);
+  if (c.issueCount > 0) parts.push(plural(c.issueCount, "issue"));
+  return parts.join(" · ");
 }
 
 /** A captain may have several connections to the same provider. Scope all work by conversation. */
