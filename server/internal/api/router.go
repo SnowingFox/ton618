@@ -262,6 +262,7 @@ func NewServer(deps Dependencies) *Server {
 		}
 		if s.db != nil {
 			s.coordinator.SetOpenIssuesProvider(s.listOpenIssuesForBot)
+			s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
 		}
 	}
 	return s

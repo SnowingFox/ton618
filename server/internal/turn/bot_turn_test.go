@@ -594,3 +594,55 @@ func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {
 		t.Fatal("expected busy bot to receive crew update via steer")
 	}
 }
+
+// Crew turns get a short "Related threads" section from the provider; standalone threads don't.
+func TestCoordinatorCrewTurnGetsRelatedThreads(t *testing.T) {
+	ctx := context.Background()
+	store := newMemStore()
+	store.threads["bot-r"] = protocol.Thread{ID: "bot-r", WorkspaceID: "default", TargetID: "local-target", Cwd: "/tmp", Title: "Lead",
+		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true}
+	store.threads["crew-r"] = protocol.Thread{ID: "crew-r", Code: "TH-21", WorkspaceID: "default", TargetID: "local-target", Title: "Piece",
+		TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, CaptainID: "bot-r"}
+	store.threads["solo-r"] = protocol.Thread{ID: "solo-r", WorkspaceID: "default", TargetID: "local-target", Title: "Solo",
+		TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle}
+	reqs := make(map[string]harness.TurnRequest)
+	var mu sync.Mutex
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		mu.Lock()
+		reqs[req.ThreadID] = req
+		mu.Unlock()
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	defer coord.Shutdown(context.Background())
+	var asked []string
+	coord.SetRelatedThreadsProvider(func(_ context.Context, th protocol.Thread, _ int) ([]protocol.RelatedThread, error) {
+		mu.Lock()
+		asked = append(asked, th.ID)
+		mu.Unlock()
+		return []protocol.RelatedThread{
+			{ThreadID: "peer", Code: "TH-22", Title: "Sibling piece", Status: protocol.ThreadStatusRunning, Relations: []string{"fellow crew"}, Branch: "feat/sibling"},
+		}, nil
+	})
+	for _, id := range []string{"crew-r", "solo-r"} {
+		if _, err := coord.StartTurn(ctx, id, turn.StartTurnInput{Message: "go"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := coord.WaitThreadIdle(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	crew := reqs["crew-r"].SystemInstructions
+	if !strings.Contains(crew, "## Related threads\n- `TH-22` [running] Sibling piece (fellow crew) on `feat/sibling`") {
+		t.Fatalf("crew instructions missing related threads:\n%s", crew)
+	}
+	if strings.Contains(reqs["solo-r"].SystemInstructions, "## Related threads") {
+		t.Fatal("standalone threads get no related section")
+	}
+	if len(asked) != 1 || asked[0] != "crew-r" {
+		t.Fatalf("provider asked for %v, want only crew-r", asked)
+	}
+}
