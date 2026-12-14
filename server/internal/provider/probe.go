@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/netguard"
 )
 
 const (
@@ -27,6 +29,9 @@ type ProbeProviderRequest struct {
 	WireAPI    string            `json:"wireApi"`
 	APIKey     string            `json:"apiKey,omitempty"`
 	Headers    map[string]string `json:"headers,omitempty"`
+	// ClearAPIKey: with ProviderID, check without the provider's saved key (the edit form
+	// is about to clear it).
+	ClearAPIKey bool `json:"clearApiKey,omitempty"`
 }
 
 // ProbeProviderResult reports connectivity, latency, and discovered model IDs.
@@ -40,9 +45,21 @@ type ProbeProviderResult struct {
 	Error      string   `json:"error,omitempty"`
 }
 
+// ProbeOptions tunes ProbeProvider.
+type ProbeOptions struct {
+	// Transport, when set, carries every probe request (netguard.NewTransport on multi-tenant
+	// servers, so a probe can't reach loopback, private or metadata addresses).
+	Transport http.RoundTripper
+}
+
 // ProbeProvider verifies reachability and credentials for an LLM provider endpoint
 // and returns the list of model IDs it serves.
 func ProbeProvider(ctx context.Context, req ProbeProviderRequest) ProbeProviderResult {
+	return ProbeProviderWith(ctx, req, ProbeOptions{})
+}
+
+// ProbeProviderWith is ProbeProvider with options.
+func ProbeProviderWith(ctx context.Context, req ProbeProviderRequest, opts ProbeOptions) ProbeProviderResult {
 	start := time.Now()
 	result := ProbeProviderResult{
 		Models: []string{},
@@ -82,7 +99,8 @@ func ProbeProvider(ctx context.Context, req ProbeProviderRequest) ProbeProviderR
 	}
 
 	client := &http.Client{
-		Timeout: probeTimeout,
+		Transport: opts.Transport,
+		Timeout:   probeTimeout,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) >= maxProbeRedirects {
 				return errors.New("stopped after too many redirects")
@@ -518,6 +536,9 @@ func extractProbeError(status int, body []byte, apiKey string) string {
 }
 
 func formatNetworkError(err error, apiKey string) string {
+	if errors.Is(err, netguard.ErrBlockedAddress) {
+		return "This server can't reach private, loopback or link-local addresses. Use the provider's public URL."
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Connection timed out after 12s"
 	}
