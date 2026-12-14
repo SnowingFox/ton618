@@ -272,6 +272,37 @@ describe("side-chat-store", () => {
       expect(calls).toHaveLength(0);
     });
 
+    test("retry resends an uploaded image by blobId, but not a bare stored URL (TON-87)", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      const uploaded: TurnAttachment = {
+        id: "u1",
+        blobId: "att-blob-1",
+        kind: "image",
+        name: "image.png",
+        mimeType: "image/png",
+        dataUrl: "http://127.0.0.1:8618/api/attachments/att-blob-1",
+      };
+      getSideChatStore().appendMessage("th-img", chat.id, { role: "user", content: "q", attachments: [uploaded], status: "done" });
+      const err = getSideChatStore().appendMessage("th-img", chat.id, { role: "assistant", content: "", status: "error" })!;
+      const ok = recordingApi("A blue circle.");
+      expect(await retrySideChatAnswer(ok.api, "th-img", chat.id, err.id)).toBe(true);
+      expect(ok.calls[0]?.attachments?.[0]?.blobId).toBe("att-blob-1");
+
+      // A stored compact URL with no blobId and no inline bytes is a reference the client can't
+      // vouch for: refuse instead of sending a URL the server would try to decode.
+      const chat2 = getSideChatStore().createSideChat("th-img2");
+      getSideChatStore().appendMessage("th-img2", chat2.id, {
+        role: "user",
+        content: "q",
+        attachments: [{ id: "s1", kind: "image", name: "image.png", dataUrl: "/api/threads/t/attachments/s1" }],
+        status: "done",
+      });
+      const err2 = getSideChatStore().appendMessage("th-img2", chat2.id, { role: "assistant", content: "", status: "error" })!;
+      const none = recordingApi();
+      expect(await retrySideChatAnswer(none.api, "th-img2", chat2.id, err2.id)).toBe(false);
+      expect(none.calls).toHaveLength(0);
+    });
+
     test("persistence keeps the newest image pixels within budget and sanitizes attachments", () => {
       const big = Math.floor(SIDE_CHAT_PERSIST_IMAGE_BUDGET * 0.6);
       const chat = getSideChatStore().createSideChat("th-img");

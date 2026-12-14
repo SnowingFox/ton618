@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,104 @@ import (
 // when launching turns, steers, or side questions.
 type UploadedAttachmentStore interface {
 	GetUploadedAttachment(ctx context.Context, id string) (protocol.UploadedAttachment, error)
+}
+
+// ThreadAttachmentStore is optionally satisfied by *db.DB: it resolves an attachment the thread
+// already stored (by the id a compact /api/threads/{id}/attachments/{attId} URL carries) to its
+// uploaded blob, or to the inline data URL an older turn kept.
+type ThreadAttachmentStore interface {
+	GetThreadUploadedAttachment(ctx context.Context, threadID, attachmentID string) (protocol.UploadedAttachment, error)
+	GetThreadAttachmentDataURL(ctx context.Context, threadID, attachmentID string) (string, string, error)
+}
+
+// attachmentURLIDs extracts the ids a server attachment URL carries: the uploaded blob id of
+// /api/attachments/{id}, or the thread and attachment ids of
+// /api/threads/{threadId}/attachments/{attId}. An absolute URL (the client prefixes its API base)
+// is accepted too. ok is false for anything else (blob:, data:, external URLs).
+func attachmentURLIDs(raw string) (blobID, threadID, attID string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "data:") || strings.HasPrefix(strings.ToLower(raw), "blob:") {
+		return "", "", "", false
+	}
+	path := raw
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		path = u.Path
+	}
+	idx := strings.Index(path, "/api/")
+	if idx < 0 {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(path[idx+len("/api/"):], "/"), "/")
+	unesc := func(v string) string {
+		if out, err := url.PathUnescape(v); err == nil {
+			return out
+		}
+		return v
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "attachments" && parts[1] != "" && parts[1] != "upload":
+		return unesc(parts[1]), "", "", true
+	case len(parts) == 4 && parts[0] == "threads" && parts[2] == "attachments" && parts[1] != "" && parts[3] != "":
+		return "", unesc(parts[1]), unesc(parts[3]), true
+	}
+	return "", "", "", false
+}
+
+// needsHydration reports whether an attachment refers to bytes the server must load: an
+// uploaded blob, or (for images) any non-inline reference such as a compact attachment URL.
+func needsHydration(att protocol.TurnAttachment) bool {
+	if strings.TrimSpace(att.BlobID) != "" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(att.Kind), "image") && harness.IsImageReference(att)
+}
+
+// resolveAttachmentBlob finds the uploaded blob behind att: its BlobID, else the id the compact
+// URL in DataURL carries (resolved within threadID, so another thread's attachments are never
+// reachable). It also returns a stored inline data URL for images an older turn kept inline.
+func (c *Coordinator) resolveAttachmentBlob(
+	ctx context.Context,
+	threadID string,
+	att protocol.TurnAttachment,
+) (row protocol.UploadedAttachment, inlineDataURL string, err error) {
+	attStore, hasUploads := c.store.(UploadedAttachmentStore)
+	if blobID := strings.TrimSpace(att.BlobID); blobID != "" && hasUploads {
+		row, err = attStore.GetUploadedAttachment(ctx, blobID)
+		if err == nil {
+			return row, "", nil
+		}
+	}
+	urlBlobID, urlThreadID, urlAttID, isURL := attachmentURLIDs(att.DataURL)
+	if isURL && urlBlobID != "" && hasUploads {
+		if r, e := attStore.GetUploadedAttachment(ctx, urlBlobID); e == nil {
+			return r, "", nil
+		}
+	}
+	threadStore, hasThread := c.store.(ThreadAttachmentStore)
+	if hasThread && threadID != "" {
+		// A compact URL from this thread: look the attachment up by its id (never trust a
+		// different thread id in the URL). Fall back to the attachment's own id.
+		lookupIDs := []string{}
+		if isURL && urlAttID != "" && (urlThreadID == "" || urlThreadID == threadID) {
+			lookupIDs = append(lookupIDs, urlAttID)
+		}
+		if id := strings.TrimSpace(att.ID); id != "" && (len(lookupIDs) == 0 || lookupIDs[0] != id) {
+			lookupIDs = append(lookupIDs, id)
+		}
+		for _, id := range lookupIDs {
+			if r, e := threadStore.GetThreadUploadedAttachment(ctx, threadID, id); e == nil {
+				return r, "", nil
+			}
+			if dataURL, _, e := threadStore.GetThreadAttachmentDataURL(ctx, threadID, id); e == nil &&
+				strings.HasPrefix(strings.TrimSpace(dataURL), "data:") {
+				return protocol.UploadedAttachment{}, dataURL, nil
+			}
+		}
+	}
+	if err == nil {
+		err = errors.New("attachment not found")
+	}
+	return protocol.UploadedAttachment{}, "", err
 }
 
 // SetBlobStore wires the blob store used to hydrate uploaded composer attachments for harnesses.
@@ -69,56 +168,69 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 	if len(atts) == 0 {
 		return atts, nil
 	}
-	hasBlob := false
+	needs := false
 	for _, att := range atts {
-		if strings.TrimSpace(att.BlobID) != "" {
-			hasBlob = true
+		if needsHydration(att) {
+			needs = true
 			break
 		}
 	}
-	if !hasBlob {
+	if !needs {
 		return atts, nil
 	}
 	blobs := c.blobStore()
-	attStore, ok := c.store.(UploadedAttachmentStore)
-	if blobs == nil || !ok {
-		return atts, nil
-	}
 
 	out := append([]protocol.TurnAttachment(nil), atts...)
 	for i := range out {
-		blobID := strings.TrimSpace(out[i].BlobID)
-		if blobID == "" {
+		if !needsHydration(out[i]) {
 			continue
 		}
-		row, err := attStore.GetUploadedAttachment(ctx, blobID)
+		kind := strings.ToLower(strings.TrimSpace(out[i].Kind))
+		isImage := kind == "image"
+		label := strings.TrimSpace(out[i].Name)
+		if label == "" {
+			label = strings.TrimSpace(out[i].ID)
+		}
+
+		row, inline, err := c.resolveAttachmentBlob(ctx, thread.ID, out[i])
 		if err != nil {
-			if out[i].Kind == "image" {
-				return nil, fmt.Errorf("load uploaded image attachment %s: %w", out[i].Name, err)
+			if isImage {
+				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
+			continue
+		}
+		if inline != "" {
+			// An older turn kept this image inline: reuse its stored bytes.
+			out[i].DataURL = inline
 			continue
 		}
 		// Defense in depth: never read a blob outside the thread's workspace.
 		if thread.WorkspaceID != "" && row.WorkspaceID != "" && row.WorkspaceID != thread.WorkspaceID {
-			if out[i].Kind == "image" {
-				return nil, fmt.Errorf("attachment %s does not belong to thread workspace", out[i].Name)
+			if isImage {
+				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
+			}
+			continue
+		}
+		out[i].BlobID = row.ID
+		if blobs == nil {
+			if isImage {
+				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			continue
 		}
 
-		kind := strings.ToLower(strings.TrimSpace(out[i].Kind))
-		if kind == "image" && !strings.HasPrefix(strings.TrimSpace(out[i].DataURL), "data:") {
+		if isImage {
 			rc, err := blobs.Get(ctx, row.BlobKey)
 			if err != nil {
-				return nil, fmt.Errorf("read uploaded image %s: %w", out[i].Name, err)
+				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			raw, readErr := io.ReadAll(io.LimitReader(rc, harness.MaxImageAttachmentBytes+1))
 			_ = rc.Close()
-			if readErr != nil {
-				return nil, fmt.Errorf("read uploaded image %s: %w", out[i].Name, readErr)
+			if readErr != nil || len(raw) == 0 {
+				return nil, fmt.Errorf("invalid image attachment %s: %w", label, harness.ErrImageNotLoaded)
 			}
 			if int64(len(raw)) > harness.MaxImageAttachmentBytes {
-				return nil, fmt.Errorf("image %s exceeds maximum size of 10 MB", out[i].Name)
+				return nil, fmt.Errorf("image %s exceeds maximum size of 10 MB", label)
 			}
 			mimeType := strings.TrimSpace(row.MimeType)
 			if mimeType == "" {
@@ -144,6 +256,24 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		}
 	}
 	return out, nil
+}
+
+// hydrateForThread loads threadID and hydrates atts for it (see hydrateAttachmentsForHarness).
+// execTarget may be nil: images are still inlined, files are left as references.
+func (c *Coordinator) hydrateForThread(
+	ctx context.Context,
+	threadID string,
+	execTarget target.ExecutionTarget,
+	atts []protocol.TurnAttachment,
+) ([]protocol.TurnAttachment, error) {
+	if len(atts) == 0 {
+		return atts, nil
+	}
+	thr, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		thr = protocol.Thread{ID: threadID}
+	}
+	return c.hydrateAttachmentsForHarness(ctx, thr, execTarget, atts)
 }
 
 func materializeBlobOnTarget(

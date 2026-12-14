@@ -1,5 +1,6 @@
 import {
   createCoreZustandStorage,
+  isInlineAttachmentData,
   type BtwAnswer,
   type BtwQuestionInput,
   type TurnAttachment,
@@ -575,7 +576,11 @@ export async function retrySideChatAnswer(
   if (errorIdx === -1 || userIdx === -1) return false;
   const user = chat.messages[userIdx]!;
   const uploads = sideChatUploadAttachments(user.attachments);
-  if (uploads.some((a) => a.kind === "image" && !a.dataUrl && !a.blobId)) return false;
+  // A retry can only resend images whose bytes the server can still find: inline `data:` URLs,
+  // or uploads it holds by blobId. A bare stored URL is not image data (TON-87).
+  if (uploads.some((a) => a.kind === "image" && !a.blobId && !isInlineAttachmentData(a.dataUrl))) {
+    return false;
+  }
   const input = buildSideChatRequest(chat.messages.slice(0, userIdx), user.content, uploads);
   getSideChatStore().updateMessage(threadId, sideId, errorMsgId, {
     status: "pending",
