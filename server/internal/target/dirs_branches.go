@@ -17,25 +17,30 @@ const (
 	maxDirListLimit     = 100
 )
 
-// shellExprForPath produces a POSIX sh expression that safely expands a leading `~` or `~/`
-// to `$HOME` while single-quoting all remaining characters to prevent shell injection.
-func shellExprForPath(raw string) string {
+// ShellPathExpr turns a target path into one safe POSIX sh word: a leading `~`, `~/`, `$HOME` or
+// `$HOME/` becomes "$HOME" (expanded by the target's shell, never on the server) and everything
+// else is single-quoted, so no other character is ever interpreted. A relative path that would
+// start with "-" gets a "./" prefix so commands never read it as an option.
+func ShellPathExpr(raw string) string {
 	p := strings.TrimSpace(raw)
-	if p == "" {
+	switch {
+	case p == "":
 		return "''"
-	}
-	if p == "~" {
+	case p == "~" || p == "~/" || p == "$HOME" || p == "$HOME/":
 		return `"$HOME"`
+	case strings.HasPrefix(p, "~/"):
+		return `"$HOME/"` + ShellQuote(strings.TrimPrefix(p, "~/"))
+	case strings.HasPrefix(p, "$HOME/"):
+		return `"$HOME/"` + ShellQuote(strings.TrimPrefix(p, "$HOME/"))
+	case strings.HasPrefix(p, "-"):
+		return ShellQuote("./" + p)
+	default:
+		return ShellQuote(p)
 	}
-	if strings.HasPrefix(p, "~/") {
-		rest := strings.TrimPrefix(p, "~/")
-		if rest == "" {
-			return `"$HOME"`
-		}
-		return `"$HOME/"` + ShellQuote(rest)
-	}
-	return ShellQuote(p)
 }
+
+// shellExprForPath is ShellPathExpr (clone and branch scripts).
+func shellExprForPath(raw string) string { return ShellPathExpr(raw) }
 
 const emitDirShellFn = `emit_dir() {
   d="$1"
@@ -521,21 +526,9 @@ func CloneRepoViaExec(
 	execFn func(context.Context, ExecRequest) (*ExecResult, error),
 	repoURL, destDir, branch string,
 ) (string, error) {
-	repoURL = strings.TrimSpace(repoURL)
-	if repoURL == "" {
-		return "", errors.New("repoUrl is required")
-	}
-	if strings.HasPrefix(repoURL, "-") {
-		return "", errors.New("invalid repoUrl")
-	}
-	branch = strings.TrimSpace(branch)
-	if strings.HasPrefix(branch, "-") {
-		return "", errors.New("invalid branch")
-	}
-
-	destDir = strings.TrimSpace(destDir)
-	if destDir == "" {
-		destDir = protocol.WorkbenchPathForRepo(repoURL, "")
+	repoURL, branch, destDir, err := validateCloneArgs(repoURL, branch, destDir)
+	if err != nil {
+		return "", err
 	}
 
 	destExpr := shellExprForPath(destDir)
@@ -546,16 +539,16 @@ func CloneRepoViaExec(
 
 	script := fmt.Sprintf(`dest=%s
 if [ -e "$dest/.git" ]; then
-  cd "$dest" && pwd -P
+  cd -- "$dest" && pwd -P
   exit 0
 fi
 if [ -e "$dest" ]; then
   echo "destination exists and is not a git repository: $dest" >&2
   exit 2
 fi
-mkdir -p "$(dirname "$dest")"
-git clone%s -- %s "$dest" >/dev/null && cd "$dest" && pwd -P
-`, destExpr, branchFlag, ShellQuote(repoURL))
+mkdir -p -- "$(dirname -- "$dest")"
+GIT_ALLOW_PROTOCOL=%s git clone%s -- %s "$dest" >/dev/null && cd -- "$dest" && pwd -P
+`, destExpr, GitAllowProtocol, branchFlag, ShellQuote(repoURL))
 
 	res, err := execFn(ctx, ExecRequest{
 		Command: script,
@@ -608,17 +601,9 @@ func cloneRepoScript(
 	repoURL, destDir, branch string,
 	tokenStdin []byte,
 ) (string, error) {
-	repoURL = strings.TrimSpace(repoURL)
-	if repoURL == "" || strings.HasPrefix(repoURL, "-") {
-		return "", errors.New("invalid repoUrl")
-	}
-	branch = strings.TrimSpace(branch)
-	if strings.HasPrefix(branch, "-") {
-		return "", errors.New("invalid branch")
-	}
-	destDir = strings.TrimSpace(destDir)
-	if destDir == "" {
-		destDir = protocol.WorkbenchPathForRepo(repoURL, "")
+	repoURL, branch, destDir, err := validateCloneArgs(repoURL, branch, destDir)
+	if err != nil {
+		return "", err
 	}
 	branchFlag := ""
 	if branch != "" {
@@ -630,16 +615,16 @@ func cloneRepoScript(
 export TON618_CLONE_TOKEN
 dest=%s
 if [ -e "$dest/.git" ]; then
-  cd "$dest" && pwd -P
+  cd -- "$dest" && pwd -P
   exit 0
 fi
 if [ -e "$dest" ]; then
   echo "destination exists and is not a git repository: $dest" >&2
   exit 2
 fi
-mkdir -p "$(dirname "$dest")"
-GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c credential.helper=%s clone%s -- %s "$dest" >/dev/null && cd "$dest" && pwd -P
-`, shellExprForPath(destDir), ShellQuote(helper), branchFlag, ShellQuote(repoURL))
+mkdir -p -- "$(dirname -- "$dest")"
+GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s git -c credential.helper= -c credential.helper=%s clone%s -- %s "$dest" >/dev/null && cd -- "$dest" && pwd -P
+`, shellExprForPath(destDir), GitAllowProtocol, ShellQuote(helper), branchFlag, ShellQuote(repoURL))
 
 	res, err := execFn(ctx, ExecRequest{Command: script, Shell: true, Stdin: tokenStdin, Timeout: 120 * time.Second})
 	if err != nil {
@@ -660,4 +645,26 @@ GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c credential.helper=%s clone%s 
 		return resolved, nil
 	}
 	return destDir, nil
+}
+
+// validateCloneArgs is the shared last check before any `git clone` script is built: the source
+// (ValidateCloneSource), the branch (ValidateBranchName) and the destination (ValidateTargetPath;
+// the workbench default when empty).
+func validateCloneArgs(repoURL, branch, destDir string) (string, string, string, error) {
+	repoURL = strings.TrimSpace(repoURL)
+	if err := ValidateCloneSource(repoURL); err != nil {
+		return "", "", "", err
+	}
+	branch = strings.TrimSpace(branch)
+	if branch != "" && ValidateBranchName(branch) != nil {
+		return "", "", "", fmt.Errorf("%w: invalid branch %q", ErrInvalidInput, branch)
+	}
+	destDir = strings.TrimSpace(destDir)
+	if destDir == "" {
+		destDir = protocol.WorkbenchPathForRepo(repoURL, "")
+	}
+	if err := ValidateTargetPath(destDir); err != nil {
+		return "", "", "", fmt.Errorf("clone destination: %w", err)
+	}
+	return repoURL, branch, destDir, nil
 }

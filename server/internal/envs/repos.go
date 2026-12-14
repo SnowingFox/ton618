@@ -64,14 +64,20 @@ func (h *HostRepos) ResolveBranch(ctx context.Context, repoURL, branch string) (
 		return "", "", err
 	}
 	url := CloneURL(repoURL)
-	args := []string{"ls-remote", "--symref", url, "HEAD"}
+	if err := target.ValidateCloneSource(url); err != nil {
+		return "", "", err
+	}
+	if branch != "" && target.ValidateBranchName(branch) != nil {
+		return "", "", fmt.Errorf("%w: %q", ErrBranchNotFound, branch)
+	}
+	args := []string{"ls-remote", "--symref", "--", url, "HEAD"}
 	if branch != "" {
-		args = []string{"ls-remote", url, "refs/heads/" + branch}
+		args = []string{"ls-remote", "--", url, "refs/heads/" + branch}
 	}
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
 		Command: "git",
 		Args:    args,
-		Env:     map[string]string{"GIT_TERMINAL_PROMPT": "0"},
+		Env:     map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": target.GitAllowProtocol},
 		Timeout: 25 * time.Second,
 	})
 	if err != nil {

@@ -130,7 +130,7 @@ func BuildShellCommand(req ExecRequest, extraPathPrefix string) string {
 		parts = append(parts, `export PATH="`+extraPathPrefix+`:$PATH"`)
 	}
 	if req.Cwd != "" {
-		parts = append(parts, "cd "+ShellQuote(req.Cwd))
+		parts = append(parts, "cd "+ShellPathExpr(req.Cwd))
 	}
 
 	var envPrefix strings.Builder

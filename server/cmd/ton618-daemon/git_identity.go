@@ -95,7 +95,12 @@ func applyGitIdentity(ctx context.Context, git gitConfigFunc, ident node.GitIden
 		}
 	}
 	for _, kv := range [][2]string{{"user.name", ident.Name}, {"user.email", ident.Email}, {identitySourceKey, "github:" + ident.Login}} {
-		if _, code, err := git(ctx, kv[0], kv[1]); err != nil {
+		// The values come from the server (a GitHub display name); one with a newline would add
+		// a second config line, so it is refused. "--" keeps a value from being read as an option.
+		if strings.ContainsAny(kv[1], "\r\n\x00") {
+			return "", fmt.Errorf("git identity %s contains control characters", kv[0])
+		}
+		if _, code, err := git(ctx, "--", kv[0], kv[1]); err != nil {
 			return "", err
 		} else if code != 0 {
 			return "", fmt.Errorf("git config %s exited %d", kv[0], code)

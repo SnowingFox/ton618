@@ -207,7 +207,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Request) {
 	owner := strings.TrimSpace(chi.URLParam(r, "owner"))
 	repo := strings.TrimSpace(chi.URLParam(r, "repo"))
-	if !ghSlugRe.MatchString(owner) || !ghSlugRe.MatchString(repo) {
+	if !ghSlugRe.MatchString(owner) || !ghSlugRe.MatchString(repo) || strings.Trim(owner, ".") == "" || strings.Trim(repo, ".") == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid repository owner or name")
 		return
 	}

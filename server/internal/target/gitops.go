@@ -381,34 +381,11 @@ func isNotRepoStderr(stderr string) bool {
 
 // --- Branches ---------------------------------------------------------------
 
-// ValidateBranchName rejects names git would refuse or that could be read as flags.
-func ValidateBranchName(name string) error {
-	n := strings.TrimSpace(name)
-	if n == "" || n != name {
-		return ErrInvalidBranch
-	}
-	if strings.HasPrefix(n, "-") || strings.HasPrefix(n, "/") || strings.HasSuffix(n, "/") ||
-		strings.HasSuffix(n, ".lock") || strings.HasSuffix(n, ".") || strings.Contains(n, "..") ||
-		strings.Contains(n, "@{") || strings.Contains(n, "//") || n == "@" || n == "HEAD" {
-		return ErrInvalidBranch
-	}
-	for _, r := range n {
-		if r < 0x20 || r == 0x7f || strings.ContainsRune(" ~^:?*[\\", r) {
-			return ErrInvalidBranch
-		}
-	}
-	return nil
-}
-
-func validateRef(ref string) error {
-	if strings.HasPrefix(strings.TrimSpace(ref), "-") {
-		return fmt.Errorf("invalid ref %q", ref)
-	}
-	return nil
-}
-
 // BranchExists reports whether refs/heads/<name> exists in the repository containing cwd.
 func (g GitOps) BranchExists(ctx context.Context, cwd, name string) (bool, error) {
+	if ValidateBranchName(name) != nil {
+		return false, nil
+	}
 	res, err := g.git(ctx, cwd, 5*time.Second, "show-ref", "--verify", "--quiet", "refs/heads/"+name)
 	if err != nil {
 		return false, err
@@ -452,6 +429,8 @@ func (g GitOps) SwitchBranch(ctx context.Context, cwd, branch, base string, crea
 	if err := validateRef(base); err != nil {
 		return err
 	}
+	// Both values are validated above (never a leading "-"). No "--" here: `git switch` takes no
+	// pathspec, and how it treats "--" has changed between git versions.
 	args := []string{"switch"}
 	if create {
 		args = append(args, "--no-track", "-c", branch)
@@ -470,29 +449,21 @@ func (g GitOps) SwitchBranch(ctx context.Context, cwd, branch, base string, crea
 // WorktreePathFor returns the target-side path expression for a new worktree of repoRoot/branch.
 func (g GitOps) WorktreePathFor(repoRoot, branch string) string {
 	repoBase := path.Base(strings.TrimRight(repoRoot, "/"))
-	if repoBase == "" || repoBase == "." || repoBase == "/" {
+	if repoBase == "" || repoBase == "." || repoBase == ".." || repoBase == "/" || hasUnsafeRune(repoBase) {
 		repoBase = "repo"
 	}
-	root := g.worktreeRoot
-	if root == "" {
-		root = DefaultWorktreeRoot
-	}
-	return strings.TrimRight(root, "/") + "/" + repoBase + "/" + SanitizeBranchName(branch)
+	return strings.TrimRight(g.rootOrDefault(), "/") + "/" + repoBase + "/" + SanitizeBranchName(branch)
 }
 
-// shellPathExpr turns `~/x`, `$HOME/x` or `/abs` into a safe POSIX sh word.
-func shellPathExpr(p string) string {
-	switch {
-	case p == "~" || p == "$HOME":
-		return `"$HOME"`
-	case strings.HasPrefix(p, "~/"):
-		return `"$HOME/"` + ShellQuote(strings.TrimPrefix(p, "~/"))
-	case strings.HasPrefix(p, "$HOME/"):
-		return `"$HOME/"` + ShellQuote(strings.TrimPrefix(p, "$HOME/"))
-	default:
-		return ShellQuote(p)
+func (g GitOps) rootOrDefault() string {
+	if g.worktreeRoot == "" {
+		return DefaultWorktreeRoot
 	}
+	return g.worktreeRoot
 }
+
+// shellPathExpr is ShellPathExpr (kept short for the git scripts in this file).
+func shellPathExpr(p string) string { return ShellPathExpr(p) }
 
 // CreateWorktree adds a worktree for branch in the repository containing cwd and returns it.
 //
@@ -553,8 +524,13 @@ func (g GitOps) CreateWorktree(ctx context.Context, cwd, branch, base string, ne
 	}
 	// Different branches can sanitize to the same slug (feat/x vs feat-x) and removed worktrees
 	// can leave directories behind: pick the first free "<slug>", "<slug>-2", ... on the target.
-	script := "base=" + pathExpr + `; p="$base"; i=2; while [ -e "$p" ]; do p="$base-$i"; i=$((i+1)); done; ` +
-		`mkdir -p "$(dirname "$p")" && ` + add + ` >&2 && cd "$p" && pwd -P`
+	// The new worktree's parent must resolve inside the worktree root, so a symlinked
+	// <root>/<repo> can never send it somewhere else (TON-127).
+	script := "base=" + pathExpr + "; wroot=" + shellPathExpr(g.rootOrDefault()) +
+		`; p="$base"; i=2; while [ -e "$p" ] || [ -L "$p" ]; do p="$base-$i"; i=$((i+1)); done; ` +
+		`mkdir -p -- "$(dirname -- "$p")" && r=$(cd -- "$wroot" && pwd -P) && d=$(cd -- "$(dirname -- "$p")" && pwd -P) && ` +
+		`case "$d/" in "$r"/*) ;; *) echo "worktree path $p resolves outside the worktree root $r" >&2; exit 3 ;; esac && ` +
+		add + ` >&2 && cd -- "$p" && pwd -P`
 	res, err := g.exec(ctx, ExecRequest{
 		Command: script,
 		Cwd:     head.WorktreeRoot,
@@ -623,6 +599,9 @@ func (g GitOps) DeleteBranch(ctx context.Context, cwd, name string, force bool) 
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("branch name is required")
+	}
+	if err := ValidateBranchName(name); err != nil {
+		return err
 	}
 	flag := "-d"
 	if force {

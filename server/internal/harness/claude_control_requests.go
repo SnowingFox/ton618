@@ -361,7 +361,7 @@ func (t *claudeActiveTurn) readPlanFile(planPath string) string {
 	} else {
 		execReq = target.ExecRequest{
 			Command: "cat",
-			Args:    []string{planPath},
+			Args:    []string{"--", planPath},
 			Cwd:     t.req.Cwd,
 			Timeout: 5 * time.Second,
 		}
