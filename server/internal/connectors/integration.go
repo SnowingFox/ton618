@@ -611,3 +611,47 @@ func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector,
 	})
 	return conv.ID
 }
+
+// ConversationByThread finds the conversation an integration thread answers (satisfied by *db.DB).
+type ConversationByThread interface {
+	GetConversationByThread(ctx context.Context, threadID string) (protocol.ExternalConversation, error)
+}
+
+// larkTurnFailedText is what a chat sees when the turn its message started could not run. The
+// reason (a model the person can't use, an offline machine, a checkout error) only goes to the
+// connector notice, which the captain's managers see in ton618 (TON-133 L10).
+const larkTurnFailedText = "Sorry, I couldn't start on that. Whoever manages this bot in ton618 can see why."
+
+// NotifyTurnLaunchFailed tells the chat behind an integration thread that the turn its message
+// started failed before it ran, and records the reason in the connector notice. Wire it to
+// turn.Coordinator.SetOnLaunchFailed. Other threads, and turns no person started, are ignored.
+func (m *Manager) NotifyTurnLaunchFailed(th protocol.Thread, tr protocol.TurnRecord, code string, launchErr error) {
+	if th.IntegrationBotID == "" || th.IsCaptain || tr.Source == nil || tr.Source.Kind != protocol.MessageSourceConnector {
+		return
+	}
+	finder, ok := m.deps.Store.(ConversationByThread)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
+	defer cancel()
+	conv, err := finder.GetConversationByThread(ctx, th.ID)
+	if err != nil {
+		return
+	}
+	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
+	if err != nil || c.Kind != protocol.ConnectorKindLark || !c.Enabled {
+		return
+	}
+	reason := code
+	if launchErr != nil {
+		reason = launchErr.Error()
+	}
+	m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(CleanLarkDisplayName(tr.Source.Author), "a chat")+" could not start a turn: "+reason)
+	if _, err := m.replyLark(ctx, c, conv, ReplyInput{Text: larkTurnFailedText}); err != nil {
+		m.log.Printf("connector %s: tell chat its turn failed: %v", c.ID, err)
+		return
+	}
+	m.logMessage(ctx, protocol.ConversationMessage{ConversationID: conv.ID, Direction: "out", SenderKind: "connector", Text: larkTurnFailedText})
+	m.broadcast(c.ID, "")
+}

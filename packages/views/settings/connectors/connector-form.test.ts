@@ -64,7 +64,6 @@ describe("connector form", () => {
   test("editing lark keeps the stored secret when the field is blank", () => {
     const draft = draftFromConnector(larkConnector);
     expect(draft.larkAppSecret).toBe("");
-    expect(draft.larkAllowedUsers).toBe("ou_me\nme@x.com");
     const patch = draftToUpdateInput(draft);
     expect(patch.lark && "appSecret" in patch.lark).toBe(false);
     const withSecret = draftToUpdateInput({ ...draft, larkAppSecret: "new" });
@@ -75,6 +74,9 @@ describe("connector form", () => {
     expect(connectorStatusView(larkConnector)).toEqual({ tone: "ok", label: "Connected" });
     expect(connectorStatusView({ ...larkConnector, enabled: false }).label).toBe("Disabled");
     expect(connectorStatusView({ ...larkConnector, status: "error" }).tone).toBe("error");
-    expect(connectorSummary(larkConnector)).toBe("Feishu app cli_x · 2 allowed users");
+    expect(connectorSummary(larkConnector)).toBe("Feishu app cli_x · Linked workspace members");
+    expect(
+      connectorSummary({ ...larkConnector, lark: { ...larkConnector.lark!, access: { mode: "allowlist", people: ["u1"], groups: [], groupChats: false } } }),
+    ).toBe("Feishu app cli_x · 1 person · direct messages only");
   });
 });

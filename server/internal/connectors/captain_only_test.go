@@ -112,15 +112,15 @@ func TestClearTypingKeepsNewerMessageMeta(t *testing.T) {
 	}
 }
 
-// Allow-listed senders (no linked account) run as the captain's creator, not the server's
-// local default user (who is not a member of other workspaces).
-func TestAllowListedSenderRunsAsCaptainOwner(t *testing.T) {
+// TON-134: a Lark message runs as the linked person who sent it, never as the captain's
+// creator, also when the creator is someone else.
+func TestLarkMessageRunsAsTheLinkedSender(t *testing.T) {
 	h, _, c := newCaptainHarness(t, protocol.Thread{IsCaptain: true, CreatedByUserID: "user-owner"})
 	stream := h.start(t)
 	stream.push(t, larkEvent("ev-o", "om_o", "oc_dm", "p2p", "ou_me", "text", `{"text":"hi"}`, ""))
 	got := h.sender.wait(t)
-	if got.threadID != c.BotID || got.userID != "user-owner" {
-		t.Fatalf("delivered to %q as %q, want captain as user-owner", got.threadID, got.userID)
+	if got.threadID != c.BotID || got.userID != "user-me" {
+		t.Fatalf("delivered to %q as %q, want captain as the sender user-me", got.threadID, got.userID)
 	}
 }
 

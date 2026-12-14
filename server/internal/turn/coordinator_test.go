@@ -1457,7 +1457,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 		}
 		return ""
 	})
-	coord.SetCaptainConfig("http://127.0.0.1:8618", func(_ context.Context, _ string) (*protocol.FleetSummary, error) {
+	coord.SetCaptainConfig("http://127.0.0.1:8618", func(_ context.Context, _, _ string) (*protocol.FleetSummary, error) {
 		return &protocol.FleetSummary{
 			TotalThreads: 2,
 			WorkingCount: 1,

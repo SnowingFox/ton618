@@ -30,7 +30,6 @@ import {
   SelectValue,
   SelectionIndicator,
   Skeleton,
-  Textarea,
   toast,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../../captains/captain-avatar";
@@ -551,11 +550,6 @@ function ManualStep({
           <Label htmlFor="manual-secret">App Secret</Label>
           <Input id="manual-secret" type="password" value={draft.larkAppSecret} onChange={(e) => set("larkAppSecret", e.target.value)} placeholder="App secret" className="font-mono" autoComplete="new-password" />
         </div>
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="manual-users">Allowed without linking (optional)</Label>
-        <Textarea id="manual-users" rows={2} value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} className="font-mono text-caption" placeholder="you@company.com" />
-        <p className="text-micro text-muted-foreground-2">One open_id or email per line. They talk to the bot as you.</p>
       </div>
       <DialogFooter className="items-center sm:justify-between">
         {onBack ? (

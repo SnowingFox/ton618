@@ -109,8 +109,10 @@ type RouteInfo struct {
 // RouteResolver resolves model route metadata (e.g. Magpie gateway URL or BYOK API baseURL/key).
 type RouteResolver func(ctx context.Context, workspaceID, routeID, modelKey string) RouteInfo
 
-// FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection.
-type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error)
+// FleetSnapshotProvider returns a live FleetSummary snapshot for Captain supervision injection,
+// built for viewerUserID: the person the turn acts for. It never lists other people's private
+// threads, and with an empty viewer no private threads at all (TON-134).
+type FleetSnapshotProvider func(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error)
 
 // OpenIssuesProvider returns open issues relevant to a bot or its project for preamble injection.
 type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error)
@@ -290,6 +292,7 @@ type Coordinator struct {
 	relayResolver      GatewayRelayURLResolver
 	onTurnStarted      func(threadID, turnID string)
 	onTurnFinished     func(threadID string)
+	onLaunchFailed     func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)
 	peers              PeerProxy
 	tonProbe           tonCLIProbe
 	cliBundle          cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
@@ -560,6 +563,14 @@ func (c *Coordinator) SetOnTurnStarted(fn func(threadID, turnID string)) {
 	c.cfgMu.Unlock()
 }
 
+// SetOnLaunchFailed registers a callback for turns that failed before their harness started
+// (route preflight, checkout, machine), e.g. so a chat connector can tell the person who wrote.
+func (c *Coordinator) SetOnLaunchFailed(fn func(thread protocol.Thread, turn protocol.TurnRecord, code string, err error)) {
+	c.cfgMu.Lock()
+	c.onLaunchFailed = fn
+	c.cfgMu.Unlock()
+}
+
 // SetOnTurnFinished registers a callback invoked whenever a turn finishes (used to invalidate context caches).
 func (c *Coordinator) SetOnTurnFinished(fn func(threadID string)) {
 	c.cfgMu.Lock()
@@ -806,6 +817,13 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 
 	if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
 		return protocol.TurnRecord{}, ErrTurnAlreadyActive
+	}
+
+	// An integration thread answers people in a chat, and each turn acts for the person who
+	// wrote (TON-134). A system wake there (a crew update, no sender) continues for the last
+	// person who did, never for the captain's owner.
+	if strings.TrimSpace(input.UserID) == "" && thread.IntegrationBotID != "" && !thread.IsCaptain {
+		input.UserID = c.lastIntegrationSender(ctx, thread.ID)
 	}
 
 	// Reserve the single active-turn slot atomically before touching external processes.
@@ -1075,9 +1093,13 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)
 	c.cfgMu.RLock()
 	onFin := c.onTurnFinished
+	onFail := c.onLaunchFailed
 	c.cfgMu.RUnlock()
 	if onFin != nil {
 		onFin(l.thread.ID)
+	}
+	if onFail != nil && code != "" && !l.m.shutdown.Load() {
+		onFail(l.thread, l.turnRecord, code, launchErr)
 	}
 }
 
@@ -1492,10 +1514,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		l.m.webSignIn = true
 		c.mu.Unlock()
 	}
-	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
+	actsForOther := ownerUserID != "" && actingUserID != ownerUserID
+	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker || actsForOther) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
-		// model route: the turn-token API allowlist, no gateway access.
+		// model route: the turn-token API allowlist, no gateway access. A turn acting for someone
+		// other than the thread's owner (a Lark message, TON-134; another member, TON-107) gets
+		// one on every target, so the CLI reads as that person and never as whoever is signed in
+		// on the machine (the local owner's secret).
 		if tok, err := issueTurnTok("", ""); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 		}
@@ -1511,7 +1537,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if thread.IsCaptain || isIntegration {
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {
-			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
+			if snap, err := fleetFn(ctx, thread.WorkspaceID, actingUserID); err == nil {
 				fleetSnap = snap
 			}
 		}

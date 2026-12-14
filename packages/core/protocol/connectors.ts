@@ -22,8 +22,8 @@ export interface LarkConnectorConfig {
   /** True when a secret is stored. */
   appSecretSet?: boolean;
   domain: LarkDomain;
-  /** open_id (ou_…), union_id, user_id or email of people allowed to talk to the bot. */
-  allowedUsers: string[];
+  /** Legacy "allowed without linking" list; always empty since TON-133 (everyone links). */
+  allowedUsers?: string[];
   /** QR setup: open_id of the person who created the bot. */
   installerOpenId?: string;
   /** QR setup: the bot's name in Feishu/Lark. */
@@ -213,6 +213,8 @@ export interface BotIntegrations {
   providers: IntegrationProviderSummary[];
   conversations: IntegrationConversation[];
   activeThreads?: IntegrationActiveThread[];
+  /** The caller may mute or pause conversations (owners/admins and the captain's owner). */
+  canManage?: boolean;
 }
 
 /** `GET /api/connectors/conversations/{id}/detail`. */
