@@ -244,9 +244,10 @@ func (m *Manager) Start(ctx context.Context) {
 	}
 	_ = m.deps.Store.PruneConnectorMessages(ctx, 30*24*time.Hour)
 	if p, ok := m.deps.Identities.(BindTokenPruner); ok {
-		if err := p.PruneBindTokens(ctx, 7*24*time.Hour); err != nil {
+		if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil {
 			m.log.Printf("prune bind tokens: %v", err)
 		}
+		go m.pruneBindTokensLoop(p, larkBindPruneEvery)
 	}
 	for _, c := range list {
 		m.apply(c)
@@ -261,6 +262,25 @@ func (m *Manager) Start(ctx context.Context) {
 		}
 	}(list)
 	m.broadcast("", "")
+}
+
+// pruneBindTokensLoop clears expired links' held messages and drops old link rows every
+// interval until the manager closes (TON-131: not only at start).
+func (m *Manager) pruneBindTokensLoop(p BindTokenPruner, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-m.baseCtx.Done():
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
+			if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil && m.baseCtx.Err() == nil {
+				m.log.Printf("prune bind tokens: %v", err)
+			}
+			cancel()
+		}
+	}
 }
 
 // Reload restarts (or stops) the runner of connector id after it was created, changed or deleted.
