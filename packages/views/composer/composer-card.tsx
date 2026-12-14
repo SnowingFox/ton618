@@ -21,6 +21,7 @@ import {
   type TurnAttachment,
 } from "@ton618/core";
 import {
+  DotGridLoader,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -34,6 +35,7 @@ import {
   isModelSelectable,
   pickCompatibleModel,
 } from "../model-picker/model-compat";
+import type { ComposerAttachmentItem } from "./attachments";
 import { useAttachmentIntake } from "./attachment-intake";
 import {
   AttachmentDropOverlay,
@@ -211,7 +213,28 @@ export function ComposerCard({
   const [mentionHover, setMentionHover] = React.useState<{ att: TurnAttachment; rect: DOMRect } | null>(null);
   const mentionHoverTimer = React.useRef<number | undefined>(undefined);
   const cardHovered = React.useRef(false);
-  const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
+  const [lightboxId, setLightboxId] = React.useState<string | null>(null);
+  const openLightbox = React.useCallback(
+    (item: ComposerAttachmentItem) => setLightboxId(item.id),
+    [],
+  );
+  const closeLightbox = React.useCallback(() => setLightboxId(null), []);
+  const deferredSendRef = React.useRef<() => void>(() => undefined);
+
+  // ---- File / Image Attachments (shared optimistic parallel pipeline) -----
+  const intake = useAttachmentIntake({
+    attachments,
+    onAdd: onAddAttachment,
+    onRemove: onRemoveAttachment,
+    onDeferredSend: () => deferredSendRef.current(),
+    focusInput: () => textareaRef.current?.focus(),
+    scopeKey: resolvedThreadId ?? draftKey ?? "__default__",
+  });
+  const lightboxItem = React.useMemo(
+    () => (lightboxId ? (intake.items.find((item) => item.id === lightboxId) ?? null) : null),
+    [lightboxId, intake.items],
+  );
+  const canRemoveAttachments = Boolean(onRemoveAttachment || onAddAttachment);
 
   const slashToken = React.useMemo(
     () => (menuDismissed ? null : getActiveSlashToken(value, caretPos)),
@@ -354,8 +377,10 @@ export function ComposerCard({
   const mentionOpen = Boolean(mentionToken);
 
   const hasUploadAttachments = React.useMemo(
-    () => attachments.some((att) => att.kind === "image" || att.kind === "file"),
-    [attachments],
+    () =>
+      attachments.some((att) => att.kind === "image" || att.kind === "file") ||
+      intake.hasProcessing,
+    [attachments, intake.hasProcessing],
   );
 
   // ---- Model selection that always respects harness compatibility ----------
@@ -529,20 +554,6 @@ export function ComposerCard({
     }, 160);
   };
 
-  // ---- File / Image Attachments -------------------------------------------
-  const {
-    isDraggingFiles,
-    fileInputRef,
-    openFilePicker,
-    onPaste: handlePaste,
-    onFileInputChange: handleFileInputChange,
-    dropZoneProps,
-  } = useAttachmentIntake({
-    attachments,
-    onAdd: onAddAttachment,
-    focusInput: () => textareaRef.current?.focus(),
-  });
-
   // ---- Commands, Skills & Input -------------------------------------------
   const syncPlanModeFromText = (nextText: string) => {
     const nextHasPlan = hasLeadingPlanToken(nextText);
@@ -585,6 +596,7 @@ export function ComposerCard({
         textareaRef.current?.focus();
         return;
       case "clear":
+        intake.clear();
         onChange("");
         syncPlanModeFromText("");
         onClear?.();
@@ -695,7 +707,8 @@ export function ComposerCard({
 
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
-    pruneMentions(next);
+    if (intake.isWaitingToSend) intake.cancelQueuedSend();
+    if (mentionTokens.size > 0) pruneMentions(next);
     window.clearTimeout(mentionHoverTimer.current);
     setMentionHover(null);
     const caret = event.target.selectionStart ?? next.length;
@@ -732,7 +745,7 @@ export function ComposerCard({
         !isSubmitting &&
         (!requiresModel || hasValidModel);
 
-  const triggerPrimaryAction = () => {
+  const executePrimaryAction = () => {
     switch (submitAction.type) {
       case "none":
         return;
@@ -764,6 +777,24 @@ export function ComposerCard({
         });
         return;
     }
+  };
+  deferredSendRef.current = executePrimaryAction;
+
+  const triggerPrimaryAction = () => {
+    if (submitAction.type === "none") return;
+    if (submitAction.type === "slash") {
+      executeSlash(submitAction.command);
+      return;
+    }
+    if (submitAction.type === "submit" && !hasValidModel) {
+      toast.error("Select a model before sending.");
+      return;
+    }
+    if (intake.hasProcessing) {
+      intake.queueSend();
+      return;
+    }
+    executePrimaryAction();
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -864,6 +895,12 @@ export function ComposerCard({
       }
     }
 
+    if (event.key === "Escape" && intake.isWaitingToSend) {
+      event.preventDefault();
+      intake.cancelQueuedSend();
+      return;
+    }
+
     const isModEnter =
       event.key === "Enter" && (event.metaKey || event.ctrlKey);
     const isPlainEnter =
@@ -898,20 +935,23 @@ export function ComposerCard({
       data-side-mode={hasSideText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
-      {...dropZoneProps}
+      {...intake.dropZoneProps}
       className={cn(
-        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
-        "max-sm:rounded-2xl max-sm:border max-sm:border-border-2 max-sm:shadow-[0_2px_10px_oklch(0%_0_0/0.06),0_1px_2px_oklch(0%_0_0/0.05)] max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-2),0_2px_10px_oklch(0%_0_0/0.07)]",
+        "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-none transition-[border-color,box-shadow] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1)]",
+        "max-sm:rounded-2xl max-sm:border-[0.5px] max-sm:border-border-2 max-sm:shadow-none max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-1)]",
         className,
       )}
     >
       {/* Hidden file picker for "+" attach button */}
       {onAddAttachment && (
-        <AttachmentFileInput inputRef={fileInputRef} onChange={handleFileInputChange} />
+        <AttachmentFileInput
+          inputRef={intake.fileInputRef}
+          onChange={intake.onFileInputChange}
+        />
       )}
 
       {/* Subtle Drag & Drop Overlay (absolute — zero layout shift) */}
-      {isDraggingFiles && <AttachmentDropOverlay />}
+      {intake.isDraggingFiles && <AttachmentDropOverlay />}
 
       {/* Floating Slash Commands & Skills Popup */}
       {slashOpen && (
@@ -964,9 +1004,10 @@ export function ComposerCard({
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
       <ComposerAttachmentStrip
-        attachments={attachments}
-        onRemove={onRemoveAttachment}
-        onPreview={setLightboxAttachment}
+        items={intake.items}
+        onRemove={canRemoveAttachments ? intake.remove : undefined}
+        onRetry={intake.retry}
+        onPreview={openLightbox}
       />
 
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight */}
@@ -1014,7 +1055,7 @@ export function ComposerCard({
           rows={1}
           value={value}
           onChange={handleInputChange}
-          onPaste={handlePaste}
+          onPaste={intake.onPaste}
           onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
           onMouseMove={handleTextareaMouseMove}
           onMouseLeave={() => {
@@ -1050,7 +1091,7 @@ export function ComposerCard({
                 render={
                   <button
                     type="button"
-                    onClick={openFilePicker}
+                    onClick={intake.openFilePicker}
                     aria-label="Attach images or files"
                     data-slot="composer-attach-button"
                     className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -1133,41 +1174,52 @@ export function ComposerCard({
                 render={
                   <button
                     type="button"
-                    disabled={!canSend}
-                    onClick={triggerPrimaryAction}
+                    disabled={!canSend && !intake.isWaitingToSend}
+                    onClick={
+                      intake.isWaitingToSend ? intake.cancelQueuedSend : triggerPrimaryAction
+                    }
                     aria-label={
-                      hasSideText
-                        ? "Open side chat"
-                        : isStreaming
-                          ? "Send without interrupting"
-                          : "Send message"
+                      intake.isWaitingToSend
+                        ? "Preparing attachments to send"
+                        : hasSideText
+                          ? "Open side chat"
+                          : isStreaming
+                            ? "Send without interrupting"
+                            : "Send message"
                     }
                     data-slot="composer-send-button"
+                    data-preparing={intake.isWaitingToSend || undefined}
                     className={cn(
                       "inline-flex size-7 items-center justify-center rounded-full transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
-                      canSend
+                      canSend || intake.isWaitingToSend
                         ? "cursor-pointer bg-primary text-primary-foreground hover:bg-primary/90"
                         : "cursor-not-allowed bg-secondary text-muted-foreground-3",
                     )}
                   />
                 }
               >
-                <ArrowUp className="size-4" />
+                {intake.isWaitingToSend ? (
+                  <DotGridLoader size={12} label="Preparing attachments" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
               </TooltipTrigger>
               <TooltipContent side="top">
                 <span className="inline-flex items-center gap-1">
                   <span>
-                    {hasSideText
-                      ? "Open side chat (/side)"
-                      : requiresModel && !hasValidModel
-                        ? "Select a model to send"
-                        : isStreaming
-                          ? "Steer without interrupting"
-                          : enterToSend
-                            ? "Send"
-                            : "Send (Cmd+Enter)"}
+                    {intake.isWaitingToSend
+                      ? "Preparing attachments… (click or Esc to cancel)"
+                      : hasSideText
+                        ? "Open side chat (/side)"
+                        : requiresModel && !hasValidModel
+                          ? "Select a model to send"
+                          : isStreaming
+                            ? "Steer without interrupting"
+                            : enterToSend
+                              ? "Send"
+                              : "Send (Cmd+Enter)"}
                   </span>
-                  {!(requiresModel && !hasValidModel) && (
+                  {!intake.isWaitingToSend && !(requiresModel && !hasValidModel) && (
                     <CornerDownLeft className="size-3" />
                   )}
                 </span>
@@ -1178,9 +1230,9 @@ export function ComposerCard({
       </div>
 
       <AttachmentLightbox
-        attachment={lightboxAttachment}
-        onClose={() => setLightboxAttachment(null)}
-        onRemove={onRemoveAttachment}
+        attachment={lightboxItem}
+        onClose={closeLightbox}
+        onRemove={canRemoveAttachments ? intake.remove : undefined}
       />
     </div>
   );

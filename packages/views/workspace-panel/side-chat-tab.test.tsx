@@ -34,6 +34,11 @@ describe("SideChatTab", () => {
     );
     // No thumbnails strip until something is attached.
     expect(html).not.toContain('data-slot="side-chat-attachments"');
+    // Flat hairline composer parity (no heavy drop shadow) + shared send button slot.
+    expect(html).toContain('data-slot="side-chat-composer"');
+    expect(html).toContain("border-[0.5px]");
+    expect(html).toContain("shadow-none");
+    expect(html).toContain('data-slot="side-chat-send-button"');
   });
 
   test("transcript shows images sent with a side question", () => {

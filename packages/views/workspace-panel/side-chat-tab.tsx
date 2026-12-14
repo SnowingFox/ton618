@@ -20,6 +20,7 @@ import {
   toast,
   ModelName,
 } from "@ton618/ui";
+import type { ComposerAttachmentItem } from "../composer/attachments";
 import { useAttachmentIntake } from "../composer/attachment-intake";
 import {
   AttachmentDropOverlay,
@@ -167,17 +168,34 @@ export function SideChatTab({
   const chat = useSideChat(threadId, sideId);
   const [draft, setDraft] = React.useState("");
   const [attachments, setAttachments] = React.useState<TurnAttachment[]>([]);
-  const [lightbox, setLightbox] = React.useState<TurnAttachment | null>(null);
+  const [lightboxId, setLightboxId] = React.useState<string | null>(null);
+  const openLightbox = React.useCallback(
+    (item: ComposerAttachmentItem) => setLightboxId(item.id),
+    [],
+  );
+  const closeLightbox = React.useCallback(() => setLightboxId(null), []);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const sendNowRef = React.useRef<() => void>(() => undefined);
+  const addAttachment = React.useCallback(
+    (att: TurnAttachment) => setAttachments((prev) => [...prev, att]),
+    [],
+  );
   const removeAttachment = React.useCallback(
     (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
     [],
   );
   const intake = useAttachmentIntake({
     attachments,
-    onAdd: (att) => setAttachments((prev) => [...prev, att]),
+    onAdd: addAttachment,
+    onRemove: removeAttachment,
+    onDeferredSend: () => sendNowRef.current(),
     focusInput: () => textareaRef.current?.focus(),
+    scopeKey: `${threadId}:${sideId}`,
   });
+  const lightboxItem = React.useMemo(
+    () => (lightboxId ? (intake.items.find((item) => item.id === lightboxId) ?? null) : null),
+    [lightboxId, intake.items],
+  );
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   const messages = chat?.messages ?? [];
@@ -196,13 +214,25 @@ export function SideChatTab({
     el.scrollTop = el.scrollHeight;
   }, [messages.length, hasPending]);
 
-  const submit = () => {
+  const sendNow = () => {
     const text = draft.trim();
     if ((!text && attachments.length === 0) || hasPending) return;
     const outgoing = attachments;
     setDraft("");
     setAttachments([]);
     void sendSideChatQuestion(api, threadId, sideId, text, outgoing);
+  };
+  sendNowRef.current = sendNow;
+
+  const submit = () => {
+    if (hasPending) return;
+    const text = draft.trim();
+    if (!text && attachments.length === 0 && !intake.hasProcessing) return;
+    if (intake.hasProcessing) {
+      intake.queueSend();
+      return;
+    }
+    sendNow();
   };
 
   const retryMessage = (errorMsgId: string) => {
@@ -212,7 +242,8 @@ export function SideChatTab({
     });
   };
 
-  const canSend = (Boolean(draft.trim()) || attachments.length > 0) && !hasPending;
+  const canSend =
+    (Boolean(draft.trim()) || attachments.length > 0 || intake.hasProcessing) && !hasPending;
 
   return (
     <div
@@ -280,10 +311,14 @@ export function SideChatTab({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (intake.isWaitingToSend) {
+              intake.cancelQueuedSend();
+              return;
+            }
             submit();
           }}
           data-slot="side-chat-composer"
-          className="flex flex-col rounded-lg border-[0.5px] border-border-1 bg-card transition-colors focus-within:border-border-3"
+          className="flex flex-col rounded-lg border-[0.5px] border-border-2 bg-card shadow-none transition-colors focus-within:border-border-3"
         >
           <AttachmentFileInput
             inputRef={intake.fileInputRef}
@@ -291,9 +326,10 @@ export function SideChatTab({
             slot="side-chat-file-input"
           />
           <ComposerAttachmentStrip
-            attachments={attachments}
-            onRemove={removeAttachment}
-            onPreview={setLightbox}
+            items={intake.items}
+            onRemove={intake.remove}
+            onRetry={intake.retry}
+            onPreview={openLightbox}
             slotPrefix="side-chat"
             className="px-2.5 pt-2.5"
           />
@@ -312,13 +348,21 @@ export function SideChatTab({
               ref={textareaRef}
               autoFocus={messages.length === 0}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                if (intake.isWaitingToSend) intake.cancelQueuedSend();
+                setDraft(e.target.value);
+              }}
               onPaste={intake.onPaste}
               rows={1}
               placeholder={messages.length > 0 ? "Ask a follow-up…" : "Ask on the side…"}
               aria-label="Side chat question"
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Escape" && intake.isWaitingToSend) {
+                  e.preventDefault();
+                  intake.cancelQueuedSend();
+                  return;
+                }
                 if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   submit();
@@ -328,26 +372,40 @@ export function SideChatTab({
             />
             <button
               type="submit"
-              disabled={!canSend}
-              aria-label="Send side question"
-              title="Send (Enter)"
+              disabled={!canSend && !intake.isWaitingToSend}
+              aria-label={
+                intake.isWaitingToSend
+                  ? "Preparing attachments to send"
+                  : "Send side question"
+              }
+              title={
+                intake.isWaitingToSend
+                  ? "Preparing attachments… (click or Esc to cancel)"
+                  : "Send (Enter)"
+              }
+              data-slot="side-chat-send-button"
+              data-preparing={intake.isWaitingToSend || undefined}
               className={cn(
                 "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
-                canSend
+                canSend || intake.isWaitingToSend
                   ? "bg-primary text-primary-foreground hover:opacity-90"
                   : "bg-secondary text-muted-foreground-3",
               )}
             >
-              <ArrowUp className="size-3.5" />
+              {intake.isWaitingToSend ? (
+                <DotGridLoader size={10} label="Preparing attachments" />
+              ) : (
+                <ArrowUp className="size-3.5" />
+              )}
             </button>
           </div>
         </form>
       </div>
 
       <AttachmentLightbox
-        attachment={lightbox}
-        onClose={() => setLightbox(null)}
-        onRemove={removeAttachment}
+        attachment={lightboxItem}
+        onClose={closeLightbox}
+        onRemove={intake.remove}
         slot="side-chat-image-lightbox"
       />
     </div>
