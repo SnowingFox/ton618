@@ -238,7 +238,7 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 			rows.Close()
 			return fmt.Errorf("scan flow step: %w", err)
 		}
-		r.step.Override = protocol.FlowStepStatus(override)
+		r.step.Override = protocol.NormalizeFlowStepStatus(override) // folds pre-036 values (blocked, working, …)
 		if startedAt != nil {
 			r.step.StartedAt = formatTS(*startedAt)
 		}
@@ -366,6 +366,9 @@ func (d *DB) hydrateFlows(ctx context.Context, flows []protocol.Flow) error {
 		if i, ok := idx[r.flowID]; ok {
 			flows[i].Steps = append(flows[i].Steps, st)
 		}
+	}
+	if err := d.hydrateFlowProposals(ctx, flows, ids, idx); err != nil {
+		return err
 	}
 	for i := range flows {
 		deriveFlowStatuses(&flows[i])
@@ -564,7 +567,7 @@ func applyFlowStepsTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, flowID
 		if sp.Status != "" {
 			st := protocol.NormalizeFlowStepStatus(sp.Status)
 			if st != "" && !protocol.IsValidFlowStepOverride(st) {
-				return flowInvalid("step %q: invalid status %q (todo, working, review, blocked, needs_you, done, skipped, failed, auto)", sp.Key, sp.Status)
+				return flowInvalid("step %q: invalid status %q (needs_you, todo, in_progress, in_review, done, cancelled, auto)", sp.Key, sp.Status)
 			}
 		}
 		if sp.HasAfter {
@@ -640,7 +643,7 @@ func applyFlowStepsTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, flowID
 				s.threadID = sp.ThreadID
 			}
 			var started *time.Time
-			if s.threadID != "" || override == protocol.FlowStepWorking {
+			if s.threadID != "" || override == protocol.IssueStatusInProgress {
 				started = &now
 			}
 			if _, err := tx.Exec(ctx, `
@@ -767,7 +770,7 @@ func updateStepTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, cur *store
 	if p.Status != nil {
 		st := protocol.NormalizeFlowStepStatus(*p.Status)
 		if st != "" && !protocol.IsValidFlowStepOverride(st) {
-			return flowInvalid("invalid status %q (todo, working, review, blocked, needs_you, done, skipped, failed, auto)", *p.Status)
+			return flowInvalid("invalid status %q (needs_you, todo, in_progress, in_review, done, cancelled, auto)", *p.Status)
 		}
 		if string(st) != cur.override {
 			add("status_override", nullableString(string(st)))
@@ -779,9 +782,9 @@ func updateStepTx(ctx context.Context, tx pgx.Tx, w *flowEventWriter, cur *store
 				return err
 			}
 			switch st {
-			case protocol.FlowStepWorking:
+			case protocol.IssueStatusInProgress:
 				sets = append(sets, "started_at = COALESCE(started_at, NOW())", "finished_at = NULL")
-			case protocol.FlowStepDone, protocol.FlowStepSkipped:
+			case protocol.IssueStatusDone, protocol.IssueStatusCancelled:
 				sets = append(sets, "finished_at = COALESCE(finished_at, NOW())")
 			case "":
 				sets = append(sets, "finished_at = NULL")

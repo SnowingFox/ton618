@@ -73,6 +73,8 @@ import type {
   AddFlowStepInput,
   ApplyFlowSpecInput,
   CreateFlowInput,
+  CreateFlowProposalInput,
+  FlowProposal,
   Flow,
   FlowDetail,
   FlowEvent,
@@ -2826,6 +2828,17 @@ export class Ton618ApiClient {
     return this.request<Flow>(`/api/flows/${enc(idOrCode)}/steps/${enc(key)}`, {
       method: "DELETE",
     });
+  }
+
+  proposeFlowChange(idOrCode: string, input: CreateFlowProposalInput): Promise<FlowProposal> {
+    return this.request<FlowProposal>(`/api/flows/${enc(idOrCode)}/proposals`, { method: "POST", body: input });
+  }
+
+  decideFlowProposal(idOrCode: string, proposalId: string, accept: boolean): Promise<FlowProposal> {
+    return this.request<FlowProposal>(
+      `/api/flows/${enc(idOrCode)}/proposals/${enc(proposalId)}/${accept ? "accept" : "decline"}`,
+      { method: "POST" },
+    );
   }
 
   deleteFlow(idOrCode: string): Promise<void> {

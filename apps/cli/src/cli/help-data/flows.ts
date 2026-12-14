@@ -1,10 +1,10 @@
 import type { HelpCommand } from './types';
 
 const FLOWS_NOTE =
-  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees at the top of your Overview, so they can tell what they asked for and how far along each piece is. Step status follows the linked issue and crew thread; set it by hand only for blocked/needs_you/skipped or to force done.";
+  "A flow is the plan for one request: steps, what waits on what, and who is on each. It is what your owner sees in the captain's Flows tab, so they can tell what they asked for and how far along each piece is. A step's status is an issue status (needs_you, todo, in_progress, in_review, done, cancelled) taken from its linked issue and crew thread. Only the captain and the owner change the plan: crew propose (`ton flows propose`) and note progress on their own step.";
 
 const FLOWS_WORKFLOW =
-  "Workflow: owner asks for something with several parts -> `ton flows create '<title>' --step ...` (quotes their message) -> `ton issues create` + `ton threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -> crew adjust their own step (`ton flows step set`) -> `ton flows note` keeps the one-line summary current -> `ton flows close`.";
+  "Workflow: owner asks for something with several parts -> `ton flows create '<title>' --step ...` (quotes their message) -> `ton issues create` + `ton threads create --crew --issue <code> --flow <FL-n> --step <key>` per step -> crew note progress on their own step and propose plan changes (`ton flows propose`) -> the captain accepts or declines (`ton flows accept|decline`) -> `ton flows note` keeps the one-line summary current -> `ton flows close`.";
 
 export const FLOWS_GROUP_COMMAND: HelpCommand = {
   name: 'flows',
@@ -18,6 +18,9 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     ["flows step add <FL-n> <key>:'<title>' [--after a,b] [--before c]", 'Add a step; --before splices it in front of existing steps'],
     ['flows step set <FL-n> <key> [--status ...] [--note ...] [--issue ...] [--thread ...]', 'Change one step (status override, note, links, title, predecessors)'],
     ['flows step rm <FL-n> <key>', 'Remove a step; what waited on it now waits on its predecessors'],
+    ["flows step note <FL-n> <key> '<one line>'", 'Progress note on a step (crew: on their own step)'],
+    ["flows propose <FL-n> '<what>' [--detail '<why>'] [--step <key>] [--spec <file>]", 'Crew: ask the captain to change the plan (wakes the captain)'],
+    ['flows accept|decline <FL-n> <proposal>', 'Captain: apply (its spec, if any) or reject a proposal'],
     ["flows note <FL-n> '<one line>'", "Replace the flow's summary line (what the owner reads first)"],
     ["flows rename <FL-n> '<title>'", 'Rename a flow'],
     ['flows close <FL-n> [--cancel|--reopen]', 'Close as done, cancel, or reopen'],
@@ -37,7 +40,7 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Changing a step (step set, step add)',
       options: [
-        ['--status <s>', 'auto | todo | working | review | blocked | needs_you | done | skipped | failed (auto = derive from links)'],
+        ['--status <s>', 'auto | needs_you | todo | in_progress | in_review | done | cancelled (issue statuses; auto = derive from links)'],
         ["--note '<text>'", 'One-line progress note shown under the step'],
         ['--issue <code|none>', 'Link the issue whose status the step follows'],
         ['--thread <TH-n|me|none>', 'Link the crew thread doing it'],
@@ -70,7 +73,9 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
     {
       title: 'Crew and captain keep it current',
       examples: [
-        ["ton flows step set FL-3 cookies --status blocked --note 'Waiting on a staging account'", 'Mark a step blocked with the reason.'],
+        ["ton flows step set FL-3 cookies --status needs_you --note 'Waiting on a staging account'", 'Captain: the step needs the owner, with the reason.'],
+        ["ton flows propose FL-3 'Split e2e per browser' --detail 'Firefox needs its own clipboard shim'", 'Crew: ask the captain to change the plan.'],
+        ['ton flows accept FL-3 abcdef12', 'Captain: apply the proposal.'],
         ["ton flows step add FL-3 private:'Private browsing' --after repro --before land", 'Splice a new parallel step into the plan.'],
         ["ton flows note FL-3 'Fix merged; cookies still blocked on staging'", 'Update the summary line the owner reads first.'],
         ['ton flows close FL-3', 'Close it once the work landed.'],
@@ -81,8 +86,8 @@ export const FLOWS_GROUP_COMMAND: HelpCommand = {
   notes: [
     'Draw a flow when a request has several steps or parallel crew; one-step asks need no flow.',
     'Flows accept FL-n, their id, or a bare number. Steps are addressed by key.',
-    'Status follows links: issue done -> done, in_review -> review, needs_you -> needs you; a running crew thread -> working; waiting on the owner -> needs you. A step with no links is ready once everything before it is done.',
-    'Crew threads may edit their own captain\'s flows; nobody else\'s. Agents can close or cancel a flow but not delete it.',
+    'Status is an issue status, taken from links: the linked issue (done, in_review, …), its crew thread (running -> in_progress; waiting on the owner or crashed -> needs_you), else todo. A todo step shows as waiting until everything before it is done.',
+    "Only the captain and the owner change the plan; crew of that captain may propose and note progress on their own step. Agents can close or cancel a flow but not delete it.",
     'Aliases: "flow", "fl" (e.g. `ton fl show 3`).',
   ],
 };
@@ -94,6 +99,8 @@ export const FLOWS_COMMANDS: HelpCommand[] = [
   { name: 'flows apply', description: 'Upsert flow steps from a JSON spec', options: [] },
   { name: 'flows step', description: 'Add, change or remove one step', options: [] },
   { name: 'flows note', description: "Replace a flow's summary line", options: [] },
+  { name: 'flows propose', description: 'Propose a plan change to the captain (crew)', options: [] },
+  { name: 'flows accept', description: 'Accept or decline a proposal (captain)', options: [] },
   { name: 'flows close', description: 'Close, cancel or reopen a flow', options: [] },
   { name: 'flows events', description: "Print a flow's timeline", options: [] },
 ];

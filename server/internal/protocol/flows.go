@@ -31,64 +31,40 @@ func IsValidFlowState(s FlowState) bool {
 	return s == FlowStateActive || s == FlowStateDone || s == FlowStateCancelled
 }
 
-// FlowStepStatus is a step's effective status. Stored overrides use a subset (todo, working,
-// blocked, needs_you, review, done, skipped); the rest are derived: ready (every predecessor
-// is done), waiting (a predecessor is not), failed (the linked thread errored).
-type FlowStepStatus string
+// Step status reuses the issue statuses (needs_you, todo, in_progress, in_review, done,
+// cancelled): the same words and glyphs as the issue tracker. A step with no override takes its
+// linked issue's status, else its crew thread's state, else todo.
 
-const (
-	FlowStepWaiting  FlowStepStatus = "waiting"
-	FlowStepReady    FlowStepStatus = "ready"
-	FlowStepTodo     FlowStepStatus = "todo"
-	FlowStepWorking  FlowStepStatus = "working"
-	FlowStepReview   FlowStepStatus = "review"
-	FlowStepBlocked  FlowStepStatus = "blocked"
-	FlowStepNeedsYou FlowStepStatus = "needs_you"
-	FlowStepFailed   FlowStepStatus = "failed"
-	FlowStepDone     FlowStepStatus = "done"
-	FlowStepSkipped  FlowStepStatus = "skipped"
-)
-
-// NormalizeFlowStepStatus canonicalizes a step status override; "" and "auto" mean no
-// override (derive). Unknown values come back lowercased for IsValidFlowStepOverride.
-func NormalizeFlowStepStatus(raw string) FlowStepStatus {
+// NormalizeFlowStepStatus canonicalizes a step status override to an IssueStatus; "" and "auto"
+// mean no override (derive). Aliases from the CLI and agents fold into the issue vocabulary
+// (working → in_progress, review → in_review, blocked/failed → needs_you, skipped → cancelled).
+// Unknown values come back lowercased for IsValidFlowStepOverride.
+func NormalizeFlowStepStatus(raw string) IssueStatus {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	s = strings.ReplaceAll(s, "-", "_")
 	s = strings.ReplaceAll(s, " ", "_")
 	switch s {
 	case "", "auto", "derive", "derived":
 		return ""
-	case "todo", "pending":
-		return FlowStepTodo
-	case "working", "in_progress", "running", "active", "doing":
-		return FlowStepWorking
-	case "review", "in_review":
-		return FlowStepReview
-	case "blocked", "stuck":
-		return FlowStepBlocked
-	case "needs_you", "needsyou", "needs_user":
-		return FlowStepNeedsYou
-	case "done", "complete", "completed", "finished":
-		return FlowStepDone
-	case "skipped", "skip", "cancelled", "canceled":
-		return FlowStepSkipped
-	case "failed", "error":
-		return FlowStepFailed
+	case "working", "running", "active", "doing":
+		return IssueStatusInProgress
+	case "review":
+		return IssueStatusInReview
+	case "failed", "error", "stuck":
+		return IssueStatusNeedsYou
+	case "skipped", "skip", "dropped":
+		return IssueStatusCancelled
+	case "complete", "completed", "finished":
+		return IssueStatusDone
+	case "pending", "ready", "waiting":
+		return IssueStatusTodo
 	default:
-		return FlowStepStatus(s)
+		return NormalizeIssueStatus(s)
 	}
 }
 
 // IsValidFlowStepOverride reports whether s may be stored as a manual step status.
-func IsValidFlowStepOverride(s FlowStepStatus) bool {
-	switch s {
-	case FlowStepTodo, FlowStepWorking, FlowStepReview, FlowStepBlocked, FlowStepNeedsYou,
-		FlowStepDone, FlowStepSkipped, FlowStepFailed:
-		return true
-	default:
-		return false
-	}
-}
+func IsValidFlowStepOverride(s IssueStatus) bool { return IsValidIssueStatus(s) }
 
 // FlowStepIssueRef is the linked issue, as much as a step row shows.
 type FlowStepIssueRef struct {
@@ -127,10 +103,12 @@ type FlowStep struct {
 	Title string `json:"title"`
 	// Position keeps a stable order among steps the graph does not order.
 	Position int `json:"position"`
-	// Status is the effective status (override, else derived). Override is the stored value.
-	Status   FlowStepStatus `json:"status"`
-	Override FlowStepStatus `json:"override,omitempty"`
-	Note     string         `json:"note,omitempty"`
+	// Status is the effective issue status (override, else derived). Override is the stored value.
+	Status   IssueStatus `json:"status"`
+	Override IssueStatus `json:"override,omitempty"`
+	// Waiting: a todo step whose predecessors are not finished yet (drawn dimmed, like a queued job).
+	Waiting bool   `json:"waiting,omitempty"`
+	Note    string `json:"note,omitempty"`
 	// After lists the keys of the steps this one waits on.
 	After      []string           `json:"after"`
 	Issue      *FlowStepIssueRef  `json:"issue,omitempty"`
@@ -141,16 +119,15 @@ type FlowStep struct {
 	UpdatedAt  string             `json:"updatedAt"`
 }
 
-// FlowProgress is the rollup the Overview card and `ton flows list` show.
+// FlowProgress counts steps by issue status (the Flows tab and `ton flows list` show it).
 type FlowProgress struct {
-	Total    int `json:"total"`
-	Done     int `json:"done"`
-	Skipped  int `json:"skipped,omitempty"`
-	Working  int `json:"working"`
-	Review   int `json:"review,omitempty"`
-	NeedsYou int `json:"needsYou"`
-	Blocked  int `json:"blocked"`
-	Failed   int `json:"failed,omitempty"`
+	Total      int `json:"total"`
+	Done       int `json:"done"`
+	Cancelled  int `json:"cancelled,omitempty"`
+	InProgress int `json:"inProgress"`
+	InReview   int `json:"inReview,omitempty"`
+	NeedsYou   int `json:"needsYou"`
+	Todo       int `json:"todo"`
 }
 
 // FlowRequest is the owner's message a flow answers.
@@ -180,9 +157,11 @@ type Flow struct {
 	State       FlowState   `json:"state"`
 	// Complete is true once every step is done or skipped (the flow may still be active until
 	// the captain closes it).
-	Complete      bool           `json:"complete,omitempty"`
-	Progress      FlowProgress   `json:"progress"`
-	Steps         []FlowStep     `json:"steps"`
+	Complete bool         `json:"complete,omitempty"`
+	Progress FlowProgress `json:"progress"`
+	Steps    []FlowStep   `json:"steps"`
+	// Proposals waiting for the captain (crew and the owner propose; the captain applies).
+	Proposals     []FlowProposal `json:"proposals,omitempty"`
 	CreatedByKind IssueActorKind `json:"createdByKind,omitempty"`
 	CreatedByID   string         `json:"createdById,omitempty"`
 	CreatedByName string         `json:"createdByName,omitempty"`
@@ -208,7 +187,49 @@ const (
 	FlowEventStepNote     FlowEventKind = "step_note"
 	FlowEventStepLinked   FlowEventKind = "step_linked"
 	FlowEventStepDeps     FlowEventKind = "step_deps"
+	FlowEventProposed     FlowEventKind = "proposal_created"
+	FlowEventAccepted     FlowEventKind = "proposal_accepted"
+	FlowEventDeclined     FlowEventKind = "proposal_declined"
 )
+
+// FlowProposalState is a proposal's lifecycle.
+type FlowProposalState string
+
+const (
+	FlowProposalPending  FlowProposalState = "pending"
+	FlowProposalAccepted FlowProposalState = "accepted"
+	FlowProposalDeclined FlowProposalState = "declined"
+)
+
+// FlowProposal is a change to a flow that crew (or the owner) asked for. Only the captain (or
+// the owner) applies it: accepting applies Spec when present, then marks it accepted.
+type FlowProposal struct {
+	ID      string `json:"id"`
+	FlowID  string `json:"flowId"`
+	Kind    string `json:"kind"` // add_step | split_step | reorder | drop_step | other
+	Summary string `json:"summary"`
+	Detail  string `json:"detail,omitempty"`
+	// StepKey is the step the proposal is about, when it is about one.
+	StepKey        string                `json:"stepKey,omitempty"`
+	Spec           *ApplyFlowSpecRequest `json:"spec,omitempty"`
+	State          FlowProposalState     `json:"state"`
+	FromKind       IssueActorKind        `json:"fromKind"`
+	FromID         string                `json:"fromId,omitempty"`
+	FromName       string                `json:"fromName,omitempty"`
+	FromThreadCode string                `json:"fromThreadCode,omitempty"`
+	DecidedByName  string                `json:"decidedByName,omitempty"`
+	CreatedAt      string                `json:"createdAt"`
+	DecidedAt      string                `json:"decidedAt,omitempty"`
+}
+
+// CreateFlowProposalRequest is POST /api/flows/{id}/proposals.
+type CreateFlowProposalRequest struct {
+	Kind    string                `json:"kind,omitempty"`
+	Summary string                `json:"summary"`
+	Detail  string                `json:"detail,omitempty"`
+	StepKey string                `json:"stepKey,omitempty"`
+	Spec    *ApplyFlowSpecRequest `json:"spec,omitempty"`
+}
 
 // FlowEvent is one entry of a flow's timeline.
 type FlowEvent struct {

@@ -442,15 +442,16 @@ describe("workspace-panel-store persistence", () => {
 
     const closed = closeWorkspacePanelTabState(opened, "integrations");
     expect(closed).toBe(opened);
-    expect(visiblePanelTabs(["overview", "files"], true)).toEqual(["overview", "issues", "integrations", "files"]);
+    expect(visiblePanelTabs(["overview", "files"], true)).toEqual(["overview", "flows", "issues", "integrations", "files"]);
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
-      .toEqual(["overview", "issues", "integrations", "issue:TON-3"]);
+      .toEqual(["overview", "flows", "issues", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
   test("an open Subagent tab ranks above Integrations", () => {
     expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true)).toEqual([
       "overview",
+      "flows",
       "issues",
       "subagent",
       "integrations",

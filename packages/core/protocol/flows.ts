@@ -7,20 +7,11 @@ import type { IssueActorKind, IssueStatus } from "./issues";
 export type FlowState = "active" | "done" | "cancelled";
 
 /**
- * Effective step status. Overrides use todo/working/review/blocked/needs_you/done/skipped/failed;
- * ready and waiting are derived from the predecessors.
+ * A step's status is an issue status (same words, same glyphs as the issue tracker): its
+ * linked issue's, else derived from its crew thread, else todo. `waiting` on the step marks a
+ * todo step whose predecessors are not finished yet.
  */
-export type FlowStepStatus =
-  | "waiting"
-  | "ready"
-  | "todo"
-  | "working"
-  | "review"
-  | "blocked"
-  | "needs_you"
-  | "failed"
-  | "done"
-  | "skipped";
+export type FlowStepStatus = IssueStatus;
 
 export interface FlowStepIssueRef {
   id: string;
@@ -56,6 +47,8 @@ export interface FlowStep {
   position: number;
   status: FlowStepStatus;
   override?: FlowStepStatus;
+  /** A todo step whose predecessors are not all finished. */
+  waiting?: boolean;
   note?: string;
   /** Keys of the steps this one waits on. */
   after: string[];
@@ -67,15 +60,15 @@ export interface FlowStep {
   updatedAt: string;
 }
 
+/** Steps per issue status. */
 export interface FlowProgress {
   total: number;
   done: number;
-  skipped?: number;
-  working: number;
-  review?: number;
+  cancelled?: number;
+  inProgress: number;
+  inReview?: number;
   needsYou: number;
-  blocked: number;
-  failed?: number;
+  todo: number;
 }
 
 export interface FlowRequest {
@@ -104,6 +97,8 @@ export interface Flow {
   complete?: boolean;
   progress: FlowProgress;
   steps: FlowStep[];
+  /** Changes crew (or the owner) asked for, waiting for the captain. */
+  proposals?: FlowProposal[];
   createdByKind?: IssueActorKind;
   createdById?: string;
   createdByName?: string;
@@ -111,6 +106,34 @@ export interface Flow {
   updatedAt: string;
   closedAt?: string;
   lastActivityAt: string;
+}
+
+export type FlowProposalState = "pending" | "accepted" | "declined";
+
+export interface FlowProposal {
+  id: string;
+  flowId: string;
+  kind: "add_step" | "split_step" | "reorder" | "drop_step" | "other" | string;
+  summary: string;
+  detail?: string;
+  stepKey?: string;
+  spec?: ApplyFlowSpecInput;
+  state: FlowProposalState;
+  fromKind: IssueActorKind | string;
+  fromId?: string;
+  fromName?: string;
+  fromThreadCode?: string;
+  decidedByName?: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+export interface CreateFlowProposalInput {
+  kind?: string;
+  summary: string;
+  detail?: string;
+  stepKey?: string;
+  spec?: ApplyFlowSpecInput;
 }
 
 export type FlowEventKind =
@@ -124,7 +147,10 @@ export type FlowEventKind =
   | "step_status"
   | "step_note"
   | "step_linked"
-  | "step_deps";
+  | "step_deps"
+  | "proposal_created"
+  | "proposal_accepted"
+  | "proposal_declined";
 
 export interface FlowEvent {
   id: string;

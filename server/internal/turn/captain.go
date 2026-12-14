@@ -195,7 +195,7 @@ func CrewFlowBrief(refs []db.FlowStepRef) string {
 		}
 		sb.WriteString(line)
 	}
-	sb.WriteString("\nYour step's status follows your issue and this thread. If the plan changes (a new piece of work, a step that is no longer needed, a blocker), update the flow yourself: `ton flows step add|set|rm " + refs[0].FlowCode + " ...` (`--note '...'` for a one-line progress note).")
+	sb.WriteString("\nYour step's status follows your issue and this thread. Only your captain changes the plan: if it should change (a new piece of work, a split, a step no longer needed), propose it with `ton flows propose " + refs[0].FlowCode + " '<what>' --detail '<why>'`. Note progress on your own step with `ton flows step note " + refs[0].FlowCode + " " + refs[0].StepKey + " '...'`.")
 	return sb.String()
 }
 

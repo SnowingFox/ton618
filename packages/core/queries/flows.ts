@@ -8,6 +8,7 @@ import {
 import { useApi } from "../platform/context";
 import type {
   AddFlowStepInput,
+  CreateFlowProposalInput,
   Flow,
   FlowDetail,
   ListFlowsParams,
@@ -106,5 +107,23 @@ export function useDeleteFlow() {
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
     },
+  });
+}
+
+export function useProposeFlowChange() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<unknown, Error, { id: string; input: CreateFlowProposalInput }>({
+    mutationFn: ({ id, input }) => api.proposeFlowChange(id, input),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all }),
+  });
+}
+
+export function useDecideFlowProposal() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<unknown, Error, { id: string; proposalId: string; accept: boolean }>({
+    mutationFn: ({ id, proposalId, accept }) => api.decideFlowProposal(id, proposalId, accept),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all }),
   });
 }

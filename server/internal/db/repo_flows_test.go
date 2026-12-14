@@ -67,8 +67,8 @@ func TestFlowsRepository(t *testing.T) {
 		return m
 	}
 	steps := byKey(f)
-	if steps["repro"].Status != protocol.FlowStepReady || steps["fix"].Status != protocol.FlowStepWorking ||
-		steps["land"].Status != protocol.FlowStepWaiting {
+	if steps["repro"].Status != protocol.IssueStatusTodo || steps["repro"].Waiting || steps["fix"].Status != protocol.IssueStatusInProgress ||
+		steps["land"].Status != protocol.IssueStatusTodo || !steps["land"].Waiting {
 		t.Fatalf("derived statuses: repro=%s fix=%s land=%s", steps["repro"].Status, steps["fix"].Status, steps["land"].Status)
 	}
 	if steps["fix"].Issue == nil || steps["fix"].Issue.Code != iss.Code || steps["fix"].Thread == nil || steps["fix"].Thread.ID != crew.ID {
@@ -107,7 +107,7 @@ func TestFlowsRepository(t *testing.T) {
 	}
 	f, _ = store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
 	steps = byKey(f)
-	if steps["private"].Status != protocol.FlowStepReady || steps["cookies"].Status != protocol.FlowStepBlocked ||
+	if steps["private"].Status != protocol.IssueStatusTodo || steps["private"].Waiting || steps["cookies"].Status != protocol.IssueStatusNeedsYou ||
 		steps["cookies"].Note != note {
 		t.Fatalf("after edits: private=%s cookies=%s/%q", steps["private"].Status, steps["cookies"].Status, steps["cookies"].Note)
 	}
@@ -145,7 +145,7 @@ func TestFlowsRepository(t *testing.T) {
 		t.Fatalf("UpdateIssue: %v", err)
 	}
 	f, _ = store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
-	if byKey(f)["fix"].Status != protocol.FlowStepDone || byKey(f)["land"].Status != protocol.FlowStepReady {
+	if byKey(f)["fix"].Status != protocol.IssueStatusDone || byKey(f)["land"].Status != protocol.IssueStatusTodo || byKey(f)["land"].Waiting {
 		t.Fatalf("issue done: fix=%s land=%s", byKey(f)["fix"].Status, byKey(f)["land"].Status)
 	}
 
@@ -153,6 +153,33 @@ func TestFlowsRepository(t *testing.T) {
 	refs, err := store.ListFlowStepsForThread(ctx, crew.ID)
 	if err != nil || len(refs) != 1 || refs[0].StepKey != "fix" || len(refs[0].Next) != 1 || refs[0].Next[0] != "land" {
 		t.Fatalf("ListFlowStepsForThread = %+v, %v", refs, err)
+	}
+
+	// Crew propose, the captain decides: accepting applies the proposal's spec.
+	crewCtx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorThread, ID: crew.ID, Name: crew.Title})
+	prop, err := store.CreateFlowProposal(crewCtx, f.ID, protocol.CreateFlowProposalRequest{
+		Kind: "add", Summary: "Add a dark mode pass before land",
+		Spec: &protocol.ApplyFlowSpecRequest{Steps: []protocol.FlowStepSpec{
+			{Key: "dark", Title: "Dark mode pass", After: []string{"fix"}},
+			{Key: "land", After: []string{"dark"}},
+		}},
+	})
+	if err != nil || prop.State != protocol.FlowProposalPending || prop.Kind != "add_step" || prop.FromThreadCode != crew.Code {
+		t.Fatalf("CreateFlowProposal = %+v, %v", prop, err)
+	}
+	f, _ = store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if len(f.Proposals) != 1 || len(f.Steps) != 3 {
+		t.Fatalf("pending proposal not listed or applied early: %d proposals, %d steps", len(f.Proposals), len(f.Steps))
+	}
+	if _, err := store.DecideFlowProposal(botCtx, f.ID, prop.ID, true); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	f, _ = store.GetFlow(ctx, db.DefaultWorkspaceID, f.ID)
+	if len(f.Proposals) != 0 || len(f.Steps) != 4 || byKey(f)["land"].After[0] != "dark" {
+		t.Fatalf("after accept: %d proposals, steps %v", len(f.Proposals), byKey(f)["land"].After)
+	}
+	if _, err := store.DecideFlowProposal(botCtx, f.ID, prop.ID, false); !db.IsFlowValidationError(err) {
+		t.Fatalf("deciding twice should fail: %v", err)
 	}
 
 	// Close; events recorded with the bot as actor.

@@ -273,10 +273,10 @@ const BotIssuesTool = "- Issues (ton618's native tracker, NOT GitHub Issues; nev
 	"`ton issues comment <code> '...'`, `ton issues status|assign|children|events|link|unlink|import-github` (`ton help issues` for flags)."
 
 // BotFlowsTool is the Tools entry for flows: the plan graph the owner sees on your Overview.
-const BotFlowsTool = "- Flows (the plan your owner sees at the top of your Overview): " +
-	"`ton flows create '<title>' --step <key>:'<title>' [--after <keys>] ...` (one call draws the graph; quotes the owner's latest message), " +
-	"`ton flows step add|set|rm <FL-n> <key> [--issue <code>] [--thread <id>] [--status blocked|needs_you|done|skipped|auto] [--note '...'] [--after|--before <keys>]`, " +
-	"`ton flows note <FL-n> '...'`, `ton flows show|list|close` (`ton help flows`)."
+const BotFlowsTool = "- Flows (the plan your owner sees in the Flows tab; only you and the owner change it, crew propose): " +
+	"`ton flows create '<title>' --step <key>:'<title>' [--step '<key><pred:Title'] ...` (one call draws the graph; quotes the owner's latest message), " +
+	"`ton flows step add|set|rm <FL-n> <key> [--issue <code>] [--thread <id>] [--status needs_you|todo|in_progress|in_review|done|cancelled|auto] [--note '...'] [--after|--before <keys>]`, " +
+	"`ton flows accept|decline <FL-n> <proposal>` on `[flow proposal]` wakes, `ton flows note|show|list|close` (`ton help flows`)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.

@@ -1,0 +1,832 @@
+import * as React from "react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { ArrowUpRight, ChevronDown, CornerDownRight, GitPullRequest, MessageSquare, Quote, X } from "lucide-react";
+import {
+  useDecideFlowProposal,
+  useFlows,
+  useProposeFlowChange,
+  useSendTurn,
+  type Flow,
+  type FlowProposal,
+  type FlowStep,
+} from "@ton618/core";
+import { DotGridLoader, DurationRoll, Skeleton, cn, toast } from "@ton618/ui";
+import { formatRelativeTime } from "../common/format";
+import { useNow } from "../machines/use-live-ui";
+import {
+  flowCountParts,
+  flowDoneLabel,
+  flowElapsedMs,
+  flowRunStatus,
+  isStepFinished,
+  isStepLive,
+  layoutStages,
+  orderFlows,
+  stepElapsedMs,
+  stepStateLabel,
+  type StageJob,
+} from "./flow-model";
+import { IssueStatusIcon } from "./issue-primitives";
+
+/* -------------------------------------------------------------------------- */
+/* Shared bits                                                                */
+/* -------------------------------------------------------------------------- */
+
+const META = "whitespace-nowrap font-mono text-[11px] leading-4 tabular-nums text-muted-foreground-2";
+
+/**
+ * Width below which the run list collapses into a strip above the graph, so the graph gets the
+ * whole panel (the docked panel is at most 760px wide).
+ */
+const NARROW = 900;
+
+/** Width of an element that may mount later (callback ref, so loading states don't break it). */
+function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
+  const [el, setEl] = React.useState<T | null>(null);
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [setEl, width];
+}
+
+/** The issue glyph, plus the pixel loader beside it while the crew thread is running. */
+function StepGlyph({ step, size = 14 }: { step: FlowStep; size?: number }) {
+  return (
+    <span className={cn("inline-flex shrink-0 items-center", step.waiting && "opacity-45")}>
+      <IssueStatusIcon status={step.status} size={size} />
+    </span>
+  );
+}
+
+function RunProgress({ flow, wide = false }: { flow: Flow; wide?: boolean }) {
+  const p = flow.progress;
+  const done = p.done + (p.cancelled ?? 0);
+  return (
+    <span className="inline-flex items-center gap-2" aria-label={`${done} of ${p.total} steps finished`}>
+      <span className={cn("h-[3px] overflow-hidden rounded-full bg-foreground/10", wide ? "w-24" : "w-14")}>
+        <span
+          className="block h-full rounded-full bg-muted-foreground-1 transition-[width] duration-300"
+          style={{ width: `${p.total ? (done / p.total) * 100 : 0}%` }}
+        />
+      </span>
+      <span className={META}>{flowDoneLabel(flow)}</span>
+    </span>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Run list                                                                   */
+/* -------------------------------------------------------------------------- */
+
+function RunRow({ flow, selected, onSelect }: { flow: Flow; selected: boolean; onSelect: () => void }) {
+  const status = flowRunStatus(flow);
+  const live = flow.steps.some(isStepLive);
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected || undefined}
+      data-run={flow.code}
+      className={cn(
+        "group/run relative flex w-full items-start gap-2.5 rounded-md py-2.5 pr-2 pl-3 text-left outline-none transition-colors",
+        selected ? "bg-secondary/70" : "hover:bg-secondary/40 focus-visible:bg-secondary/40",
+      )}
+    >
+      <span className="mt-[3px] flex w-3.5 shrink-0 justify-center">
+        {live && status === "in_progress" ? (
+          <DotGridLoader size={12} label="Running" className="text-foreground/75" />
+        ) : (
+          <IssueStatusIcon status={status} size={14} />
+        )}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={cn("truncate text-label", selected ? "font-medium text-foreground" : "text-foreground/85")}>
+          {flow.title}
+        </span>
+        {flow.request.text && (
+          <span className="truncate text-caption text-muted-foreground-2" title={flow.request.text}>
+            {flow.request.text}
+          </span>
+        )}
+        <span className="mt-1 flex items-center gap-2">
+          <span className={META}>{flow.code}</span>
+          <RunProgress flow={flow} />
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function RunList({
+  flows,
+  selected,
+  onSelect,
+}: {
+  flows: { active: Flow[]; finished: Flow[] };
+  selected?: string;
+  onSelect: (code: string) => void;
+}) {
+  const [showFinished, setShowFinished] = React.useState(false);
+  return (
+    <nav aria-label="Flows" className="flex flex-col gap-0.5">
+      {flows.active.map((f) => (
+        <RunRow key={f.id} flow={f} selected={f.code === selected} onSelect={() => onSelect(f.code)} />
+      ))}
+      {flows.finished.length > 0 && (
+        <>
+          <button
+            type="button"
+            onClick={() => setShowFinished((v) => !v)}
+            className="mt-2 flex w-fit items-center gap-1 rounded-md px-3 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:text-foreground"
+          >
+            <ChevronDown className={cn("size-3 transition-transform", !showFinished && "-rotate-90")} />
+            Finished <span className="tabular-nums">{flows.finished.length}</span>
+          </button>
+          {showFinished &&
+            flows.finished.map((f) => (
+              <RunRow key={f.id} flow={f} selected={f.code === selected} onSelect={() => onSelect(f.code)} />
+            ))}
+        </>
+      )}
+    </nav>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Job graph                                                                  */
+/* -------------------------------------------------------------------------- */
+
+interface GraphGeometry {
+  jobW: number;
+  jobH: number;
+  /** Finished jobs collapse to a short pill so live work stands out. */
+  doneH: number;
+  gapX: number;
+  gapY: number;
+}
+
+function geometryFor(width: number, stages: number): GraphGeometry {
+  const gapX = width < 800 ? 24 : 36;
+  const fit = Math.floor((width - gapX * (stages - 1)) / Math.max(1, stages));
+  // Titles wrap to two lines, so jobs stay readable down to 116px; below that the graph
+  // scrolls sideways instead of squashing.
+  return { jobW: Math.max(140, Math.min(224, fit)), jobH: 60, doneH: 36, gapX, gapY: 10 };
+}
+
+function JobNode({
+  job,
+  flow,
+  selected,
+  proposed,
+  onSelect,
+  now,
+  draggable,
+}: {
+  job: StageJob;
+  flow: Flow;
+  selected: boolean;
+  proposed: boolean;
+  onSelect: () => void;
+  now: number;
+  draggable: boolean;
+}) {
+  const { step } = job;
+  const finished = isStepFinished(step);
+  const live = isStepLive(step);
+  const drag = useDraggable({ id: `${flow.id}:${step.key}`, disabled: !draggable, data: { flow, step } });
+  const drop = useDroppable({ id: `${flow.id}:${step.key}`, disabled: !draggable, data: { flow, step } });
+  const meta = step.thread?.code ?? step.issue?.code ?? (step.prs?.[0]?.number ? `#${step.prs[0].number}` : "");
+  const ms = stepElapsedMs(step, now);
+  return (
+    <button
+      ref={(el) => {
+        drag.setNodeRef(el);
+        drop.setNodeRef(el);
+      }}
+      {...drag.attributes}
+      {...drag.listeners}
+      type="button"
+      onClick={onSelect}
+      data-step={step.key}
+      data-status={step.status}
+      aria-pressed={selected}
+      title={`${step.title} · ${stepStateLabel(step)}${step.note ? `\n${step.note}` : ""}`}
+      className={cn(
+        "group/job relative flex size-full items-center gap-2 rounded-lg border-[0.5px] px-2.5 text-left outline-none transition-[background-color,border-color,opacity] duration-150",
+        "border-border-2 bg-background hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/20",
+        finished && "border-transparent bg-secondary/40 hover:bg-secondary/60",
+        step.waiting && "border-dashed bg-transparent",
+        selected && "border-foreground/35 bg-secondary/50",
+        step.status === "needs_you" && !selected && "border-destructive/35",
+        drag.isDragging && "opacity-30",
+        (drop.isOver || proposed) && !drag.isDragging && "outline-dashed outline-1 outline-offset-2 outline-muted-foreground-2",
+        draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+      )}
+    >
+      <StepGlyph step={step} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={cn(
+            finished ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:normal] [word-break:keep-all]",
+            finished || step.waiting ? "text-muted-foreground-1" : "font-medium text-foreground",
+          )}
+        >
+          {step.title}
+        </span>
+        {(meta || live) && !finished && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            {live && <DotGridLoader size={8} label="Running" className="shrink-0 text-foreground/55" />}
+            {live && ms > 0 ? (
+              <DurationRoll ms={ms} className="text-[10.5px] text-muted-foreground-2" />
+            ) : (
+              meta && <span className={cn(META, "min-w-0 truncate")}>{meta}</span>
+            )}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function JobGraph({
+  flow,
+  selected,
+  onSelect,
+  proposedKeys,
+  draggable,
+}: {
+  flow: Flow;
+  selected?: string;
+  onSelect: (key: string) => void;
+  proposedKeys: ReadonlySet<string>;
+  draggable: boolean;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const scroller = React.useRef<HTMLDivElement | null>(null);
+  const layout = React.useMemo(() => layoutStages(flow.steps), [flow.steps]);
+  const live = flow.steps.some(isStepLive);
+  const now = useNow(1000, live);
+  // clientWidth includes the 4px side padding of the scroller.
+  const inner = Math.max(0, (width || 800) - 8);
+  // Stages whose jobs are all finished get a compact column, so live work keeps the room.
+  const finishedStage = layout.stages.map((jobs) => jobs.every((j) => isStepFinished(j.step)));
+  const open = finishedStage.filter((f) => !f).length;
+  const compactW = inner < 640 ? 92 : 112;
+  const gapX = inner < 640 ? 16 : inner < 800 ? 24 : 36;
+  const roomForOpen = inner - (layout.stages.length - 1) * gapX - (layout.stages.length - open) * compactW;
+  const fitOpen = open > 0 ? Math.floor(roomForOpen / open) : 224;
+  const g = { ...geometryFor(inner, layout.stages.length), gapX, jobW: Math.max(112, Math.min(224, fitOpen)) };
+  const stageW = (i: number) => (finishedStage[i] ? Math.min(compactW, g.jobW) : g.jobW);
+  const stageX = layout.stages.map((_, i) => layout.stages.slice(0, i).reduce((x, __, k) => x + stageW(k) + g.gapX, 0));
+  const stageH = (n: number) => n * g.jobH + (n - 1) * g.gapY;
+  const totalH = stageH(layout.rows);
+  const totalW = stageX[stageX.length - 1]! + stageW(layout.stages.length - 1);
+  const pos = (job: StageJob) => {
+    const n = layout.stages[job.stage]!.length;
+    const top = (totalH - stageH(n)) / 2 + job.row * (g.jobH + g.gapY);
+    return { left: stageX[job.stage]!, top, width: stageW(job.stage) };
+  };
+  // When the graph is wider than the panel, scroll the job that matters into view once.
+  const focusKey =
+    flow.steps.find((s) => s.status === "needs_you")?.key ?? flow.steps.find((s) => isStepLive(s))?.key;
+  React.useEffect(() => {
+    const el = scroller.current;
+    if (!el || !width || totalW <= inner + 1 || !focusKey) return;
+    const job = layout.jobs.find((j) => j.step.key === focusKey);
+    if (!job) return;
+    const left = stageX[job.stage]!;
+    // Only when it is cut off: keep the start of the run in view whenever possible.
+    if (left + g.jobW <= inner) return;
+    el.scrollLeft = Math.max(0, left + g.jobW - inner + 24);
+    // Only on first layout for this flow and width bucket.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flow.id, focusKey, width > 0]);
+  // Orthogonal connectors with rounded corners, like Actions' `needs:` lines.
+  const path = (from: StageJob, to: StageJob) => {
+    const a = pos(from);
+    const b = pos(to);
+    const x1 = a.left + a.width;
+    const y1 = a.top + g.jobH / 2;
+    const x2 = b.left;
+    const y2 = b.top + g.jobH / 2;
+    const mid = x2 - g.gapX / 2;
+    if (Math.abs(y2 - y1) < 1) return `M ${x1} ${y1} H ${x2}`;
+    const r = Math.min(6, Math.abs(y2 - y1) / 2);
+    const dir = y2 > y1 ? 1 : -1;
+    return `M ${x1} ${y1} H ${mid - r} Q ${mid} ${y1} ${mid} ${y1 + dir * r} V ${y2 - dir * r} Q ${mid} ${y2} ${mid + r} ${y2} H ${x2}`;
+  };
+  return (
+    <div
+      ref={(el) => {
+        ref(el);
+        scroller.current = el;
+      }}
+      className={cn("no-scrollbar -mx-1 overflow-x-auto px-1 py-1", totalW > inner + 1 && "[mask-image:linear-gradient(to_right,black_88%,transparent)]")}
+      data-slot="flow-job-graph"
+    >
+      <div className="relative mx-auto" style={{ width: totalW, height: totalH }}>
+        <svg width={totalW} height={totalH} className="pointer-events-none absolute inset-0 overflow-visible" aria-hidden="true">
+          {layout.edges.map(([from, to]) => {
+            const liveEdge = isStepLive(to.step);
+            return (
+              <path
+                key={`${from.step.key}-${to.step.key}`}
+                d={path(from, to)}
+                fill="none"
+                strokeWidth={1}
+                className={cn(
+                  isStepFinished(to.step) || to.step.status === "in_review" ? "stroke-foreground/25" : "stroke-foreground/15",
+                  liveEdge && "ton-flow-rail-live stroke-foreground/35",
+                )}
+              />
+            );
+          })}
+        </svg>
+        {layout.jobs.map((job) => {
+          const p = pos(job);
+          return (
+            <div
+              key={job.step.key}
+              className="absolute"
+              style={{
+                left: p.left,
+                top: p.top + (isStepFinished(job.step) ? (g.jobH - g.doneH) / 2 : 0),
+                width: p.width,
+                height: isStepFinished(job.step) ? g.doneH : g.jobH,
+              }}
+            >
+              <JobNode
+                job={job}
+                flow={flow}
+                selected={selected === job.step.key}
+                proposed={proposedKeys.has(job.step.key)}
+                onSelect={() => onSelect(job.step.key)}
+                now={now}
+                draggable={draggable && !isStepFinished(job.step)}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Step drawer                                                                */
+/* -------------------------------------------------------------------------- */
+
+function StepDrawer({
+  flow,
+  step,
+  onClose,
+  onOpenThread,
+  onOpenIssue,
+}: {
+  flow: Flow;
+  step: FlowStep;
+  onClose: () => void;
+  onOpenThread?: (threadId: string) => void;
+  onOpenIssue?: (ref: { id: string; code: string }) => void;
+}) {
+  const sendTurn = useSendTurn();
+  const [text, setText] = React.useState("");
+  const live = isStepLive(step);
+  const now = useNow(1000, live);
+  const ms = stepElapsedMs(step, now);
+  const send = () => {
+    const body = text.trim();
+    if (!body || !step.thread) return;
+    sendTurn.mutate(
+      { threadId: step.thread.id, input: { message: body } },
+      {
+        onSuccess: () => {
+          setText("");
+          toast.success(`Sent to ${step.thread?.code ?? "crew"}`);
+        },
+        onError: (err) => toast.error(err.message || "Send failed"),
+      },
+    );
+  };
+  return (
+    <section
+      data-slot="flow-step-drawer"
+      className={cn(
+        "ton-row-enter flex flex-col gap-3 rounded-xl px-4 py-3.5",
+        step.status === "needs_you" ? "bg-destructive/[0.045] shadow-[inset_2px_0_0_var(--destructive)]" : "bg-secondary/45",
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5">
+          <StepGlyph step={step} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="text-label font-medium text-foreground">{step.title}</span>
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-muted-foreground-2">
+            <span>{stepStateLabel(step)}</span>
+            {ms > 0 && (
+              <span className="inline-flex items-center gap-1">
+                {live && <DotGridLoader size={9} label="Running" className="text-foreground/60" />}
+                <DurationRoll ms={ms} className="text-caption" />
+              </span>
+            )}
+            {step.waiting && step.after.length > 0 && <span>after {step.after.join(", ")}</span>}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close step"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {step.note && <p className="pl-[26px] text-caption text-foreground/85">{step.note}</p>}
+      {(step.thread || step.issue || step.prs?.length) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-[26px]">
+          {step.thread && (
+            <button
+              type="button"
+              onClick={() => onOpenThread?.(step.thread!.id)}
+              className="inline-flex min-w-0 items-center gap-1.5 text-caption text-foreground/85 hover:text-foreground"
+            >
+              <MessageSquare className="size-3 shrink-0 text-muted-foreground-2" strokeWidth={1.75} />
+              <span className={META}>{step.thread.code}</span>
+              <span className="truncate">{step.thread.title}</span>
+              <ArrowUpRight className="size-3 shrink-0 text-muted-foreground-3" />
+            </button>
+          )}
+          {step.issue && (
+            <button
+              type="button"
+              onClick={() => onOpenIssue?.({ id: step.issue!.id, code: step.issue!.code })}
+              className="inline-flex items-center gap-1.5 text-caption text-foreground/85 hover:text-foreground"
+            >
+              <IssueStatusIcon status={step.issue.needsYou ? "needs_you" : step.issue.status} size={12} />
+              <span className={META}>{step.issue.code}</span>
+              {(step.issue.subIssueCount ?? 0) > 0 && (
+                <span className={META}>
+                  {step.issue.subIssueDoneCount ?? 0}/{step.issue.subIssueCount}
+                </span>
+              )}
+            </button>
+          )}
+          {step.prs?.map((pr) => (
+            <a
+              key={pr.url}
+              href={pr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-caption text-foreground/85 hover:text-foreground"
+            >
+              <GitPullRequest className="size-3 text-success" />
+              <span className={META}>#{pr.number}</span>
+            </a>
+          ))}
+        </div>
+      )}
+      {step.thread && !isStepFinished(step) && (
+        <div className="ml-[26px] flex items-end gap-2 rounded-lg border-[0.5px] border-border-2 bg-background px-2.5 py-1.5">
+          <CornerDownRight className="mb-1 size-3 shrink-0 text-muted-foreground-3" />
+          <textarea
+            rows={1}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder={
+              step.status === "needs_you"
+                ? `Answer ${step.thread.code ?? "the crew"}…`
+                : `Message ${step.thread.code ?? "crew"} without interrupting…`
+            }
+            className="min-h-6 min-w-0 flex-1 resize-none bg-transparent py-0.5 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Proposals                                                                  */
+/* -------------------------------------------------------------------------- */
+
+function ProposalQueue({ flow }: { flow: Flow }) {
+  const decide = useDecideFlowProposal();
+  const proposals = flow.proposals ?? [];
+  if (proposals.length === 0) return null;
+  const act = (p: FlowProposal, accept: boolean) =>
+    decide.mutate(
+      { id: flow.id, proposalId: p.id, accept },
+      { onError: (err) => toast.error(err.message || "Could not update the proposal") },
+    );
+  return (
+    <section data-slot="flow-proposals" className="flex flex-col gap-1">
+      <span className="flex items-center gap-2 text-caption font-medium text-foreground">
+        Plan changes
+        <span className="font-normal text-muted-foreground-2 tabular-nums">{proposals.length}</span>
+        <span className="font-normal text-muted-foreground-3">· crew propose, the captain applies</span>
+      </span>
+      {proposals.map((p) => (
+        <div key={p.id} className="group/prop flex items-start gap-3 rounded-lg py-2 pr-1 transition-colors">
+          <span className="mt-[3px] size-1.5 shrink-0 rounded-full bg-muted-foreground-2" aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="text-label text-foreground">{p.summary}</span>
+            {p.detail && <span className="text-caption text-muted-foreground-2">{p.detail}</span>}
+            <span className={META}>
+              {p.fromThreadCode || p.fromName || p.fromKind} · {formatRelativeTime(p.createdAt)}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1 opacity-70 transition-opacity group-hover/prop:opacity-100">
+            <button
+              type="button"
+              onClick={() => act(p, false)}
+              className="h-7 rounded-md px-2.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              onClick={() => act(p, true)}
+              className="h-7 rounded-md border-[0.5px] border-border-2 bg-button px-2.5 text-caption font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
+            >
+              Accept
+            </button>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Run view                                                                   */
+/* -------------------------------------------------------------------------- */
+
+function RunHeader({ flow, onJumpToRequest }: { flow: Flow; onJumpToRequest?: (flow: Flow) => void }) {
+  const status = flowRunStatus(flow);
+  const live = flow.steps.some(isStepLive);
+  const now = useNow(1000, flow.state === "active");
+  const counts = flowCountParts(flow);
+  const by = flow.request.integration && flow.request.threadTitle ? flow.request.threadTitle : "You";
+  return (
+    <header className="flex flex-col gap-2.5">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-[3px]">
+          <IssueStatusIcon status={status} size={15} />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 className="text-[15px] leading-5 font-semibold text-foreground">{flow.title}</h2>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-muted-foreground-2">
+            <span className={META}>{flow.code}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{flowDoneLabel(flow)} steps</span>
+            {counts.map((c) => (
+              <React.Fragment key={c}>
+                <span aria-hidden="true">·</span>
+                <span className={cn(c.includes("needs you") && "font-medium text-destructive")}>{c}</span>
+              </React.Fragment>
+            ))}
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1">
+              {live && <DotGridLoader size={9} label="Running" className="text-foreground/60" />}
+              {flow.state === "active" ? "open" : flow.state} <DurationRoll ms={flowElapsedMs(flow, now)} className="text-caption" />
+            </span>
+          </span>
+        </div>
+      </div>
+      {flow.request.text && (
+        <button
+          type="button"
+          disabled={!onJumpToRequest || !flow.request.threadId}
+          onClick={() => onJumpToRequest?.(flow)}
+          title={flow.request.threadId ? "Go to the message" : undefined}
+          className="ml-[26px] flex min-w-0 items-start gap-2 rounded-md text-left text-caption text-muted-foreground-1 outline-none transition-colors hover:text-foreground disabled:hover:text-muted-foreground-1"
+        >
+          <Quote className="mt-0.5 size-3 shrink-0 -scale-x-100 text-muted-foreground-3" aria-hidden="true" />
+          <span className="min-w-0 line-clamp-2">
+            {flow.request.text}
+            <span className="text-muted-foreground-3">
+              {" "}— {by}
+              {flow.request.at ? `, ${formatRelativeTime(flow.request.at)}` : ""}
+            </span>
+          </span>
+        </button>
+      )}
+      {flow.summary && <p className="ml-[26px] text-caption text-foreground/80">{flow.summary}</p>}
+    </header>
+  );
+}
+
+export interface FlowsTabProps {
+  captainId: string;
+  /** Open a crew thread. */
+  onOpenThread?: (threadId: string) => void;
+  /** Open an issue tab. */
+  onOpenIssue?: (ref: { id: string; code: string }) => void;
+  /** Scroll to the owner's message a flow answers. */
+  onJumpToRequest?: (flow: Flow) => void;
+  /** Initially selected flow (a deep link or "open as tab"). */
+  initialFlow?: string;
+}
+
+/**
+ * The captain's Flows tab: a GitHub-Actions-style view of every request — run list, run
+ * header with the owner's quote, the job graph with `needs:` connectors and issue-status
+ * glyphs, a step drawer, and the plan changes crew proposed. Dragging a job onto another
+ * proposes "do it after that one" to the captain; the plan only changes when they accept.
+ */
+export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest, initialFlow }: FlowsTabProps): React.JSX.Element {
+  const query = useFlows({ captainId, state: "all", limit: 60 });
+  const ordered = React.useMemo(() => orderFlows(query.data ?? []), [query.data]);
+  const all = React.useMemo(() => [...ordered.active, ...ordered.finished], [ordered]);
+  const [selectedCode, setSelectedCode] = React.useState<string | undefined>(initialFlow);
+  const flow = all.find((f) => f.code === selectedCode || f.id === selectedCode) ?? all[0];
+  const [selectedStep, setSelectedStep] = React.useState<string | undefined>();
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const narrow = width > 0 && width < NARROW;
+  const propose = useProposeFlowChange();
+  const [dragging, setDragging] = React.useState<FlowStep | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  // Open on the step that needs the owner, if any.
+  React.useEffect(() => {
+    if (!flow) return;
+    setSelectedStep((cur) => {
+      if (cur && flow.steps.some((s) => s.key === cur)) return cur;
+      return flow.steps.find((s) => s.status === "needs_you")?.key;
+    });
+  }, [flow]);
+
+  const proposedKeys = React.useMemo(
+    () => new Set((flow?.proposals ?? []).map((p) => p.stepKey).filter((k): k is string => Boolean(k))),
+    [flow],
+  );
+
+  const onDragStart = (e: DragStartEvent) => setDragging((e.active.data.current as { step: FlowStep } | undefined)?.step ?? null);
+  const onDragEnd = (e: DragEndEvent) => {
+    setDragging(null);
+    const from = e.active.data.current as { flow: Flow; step: FlowStep } | undefined;
+    const to = e.over?.data.current as { flow: Flow; step: FlowStep } | undefined;
+    if (!from || !to || from.step.key === to.step.key || from.flow.id !== to.flow.id) return;
+    const after = Array.from(new Set([...from.step.after.filter((k) => k !== to.step.key), to.step.key]));
+    propose.mutate(
+      {
+        id: from.flow.id,
+        input: {
+          kind: "reorder",
+          summary: `Do “${from.step.title}” after “${to.step.title}”`,
+          stepKey: from.step.key,
+          spec: { steps: [{ key: from.step.key, after }] },
+        },
+      },
+      {
+        onSuccess: () => toast.success("Proposed to the captain"),
+        onError: (err) => toast.error(err.message || "Could not propose the change"),
+      },
+    );
+  };
+
+  if (query.isLoading) {
+    return (
+      <div className="flex min-h-0 flex-1 gap-6 px-5 py-5" aria-hidden="true">
+        <div className="hidden w-60 flex-col gap-3 md:flex">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-14 w-full rounded-md" />
+          ))}
+        </div>
+        <div className="flex flex-1 flex-col gap-4">
+          <Skeleton className="h-5 w-1/3 rounded-[3px]" />
+          <Skeleton className="h-3 w-1/2 rounded-[3px]" />
+          <Skeleton className="mt-6 h-40 w-full rounded-lg" />
+        </div>
+      </div>
+    );
+  }
+  if (!flow) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
+        <span className="text-label font-medium text-foreground">No flows yet</span>
+        <span className="max-w-sm text-caption text-muted-foreground-2">
+          When a request splits into several steps or parallel crew, the captain draws it here with{" "}
+          <span className="font-mono text-[11px]">ton flows create</span>.
+        </span>
+      </div>
+    );
+  }
+
+  const step = flow.steps.find((s) => s.key === selectedStep);
+  const select = (code: string) => {
+    setSelectedCode(code);
+    setSelectedStep(undefined);
+    setMenuOpen(false);
+  };
+
+  return (
+    <div ref={ref} data-slot="flows-tab" className="flex min-h-0 flex-1 overflow-hidden">
+      {!narrow && (
+        <aside className="no-scrollbar w-64 shrink-0 overflow-y-auto border-r-[0.5px] border-border-1 px-2 py-4">
+          <RunList flows={ordered} selected={flow.code} onSelect={select} />
+        </aside>
+      )}
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        <div className={cn("mx-auto flex max-w-[1080px] flex-col gap-7", narrow ? "px-4 py-4" : "px-8 py-6")}>
+          {narrow && (
+            <div className="-mx-4 flex flex-col gap-1">
+              <div role="tablist" aria-label="Flows" className="no-scrollbar flex gap-1 overflow-x-auto px-4">
+                {ordered.active.map((f) => {
+                  const status = flowRunStatus(f);
+                  const on = f.code === flow.code;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => select(f.code)}
+                      title={f.title}
+                      className={cn(
+                        "flex h-8 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md px-2.5 text-caption transition-colors",
+                        on ? "bg-secondary text-foreground" : "text-muted-foreground-1 hover:bg-secondary/50 hover:text-foreground",
+                      )}
+                    >
+                      <IssueStatusIcon status={status} size={12} />
+                      <span className="truncate">{f.title}</span>
+                    </button>
+                  );
+                })}
+                {ordered.finished.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen((v) => !v)}
+                    aria-expanded={menuOpen}
+                    className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-caption text-muted-foreground-2 hover:text-foreground"
+                  >
+                    Finished <span className="tabular-nums">{ordered.finished.length}</span>
+                  </button>
+                )}
+              </div>
+              {menuOpen && (
+                <div className="mx-2 rounded-lg bg-secondary/30 p-1">
+                  <RunList flows={{ active: [], finished: ordered.finished }} selected={flow.code} onSelect={select} />
+                </div>
+              )}
+            </div>
+          )}
+          <RunHeader flow={flow} onJumpToRequest={onJumpToRequest} />
+          <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
+            <JobGraph
+              flow={flow}
+              selected={selectedStep}
+              onSelect={(key) => setSelectedStep((cur) => (cur === key ? undefined : key))}
+              proposedKeys={proposedKeys}
+              draggable={flow.state === "active"}
+            />
+            <DragOverlay dropAnimation={null}>
+              {dragging && (
+                <div className="flex h-9 w-max items-center gap-2 rounded-lg border-[0.5px] border-dashed border-muted-foreground-2 bg-background px-3 text-label font-medium text-foreground">
+                  <StepGlyph step={dragging} size={13} />
+                  {dragging.title}
+                  <span className="text-caption font-normal text-muted-foreground-2">· drop on a step to do it after</span>
+                </div>
+              )}
+            </DragOverlay>
+          </DndContext>
+          {step && (
+            <StepDrawer
+              flow={flow}
+              step={step}
+              onClose={() => setSelectedStep(undefined)}
+              onOpenThread={onOpenThread}
+              onOpenIssue={onOpenIssue}
+            />
+          )}
+          <ProposalQueue flow={flow} />
+        </div>
+      </main>
+    </div>
+  );
+}
