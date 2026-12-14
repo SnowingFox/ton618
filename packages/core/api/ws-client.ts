@@ -36,6 +36,8 @@ const workspaceEventEnvelopeSchema = z.object({
     "thread.created",
     "thread.updated",
     "thread.deleted",
+    // Clone / prepare progress of a thread's project checkout (TON-77).
+    "thread.checkout",
     "target.status",
     "node.status",
     "quota.updated",

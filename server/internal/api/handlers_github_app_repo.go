@@ -17,6 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // Cloud-first GitHub (TON-74): repositories, pull requests and issues go through the platform
@@ -378,4 +379,25 @@ func (s *Server) cloneWithAppToken(ctx context.Context, execTarget target.Execut
 	plain := "https://github.com/" + slug + ".git"
 	path, err := target.CloneRepoWithToken(ctx, execTarget, plain, dest, branch, tok.Value)
 	return path, true, err
+}
+
+// cloneAuthFor is the coordinator's CloneTokenSource: a read token for the repository when the
+// App covers it, else why not ("not_connected" / "no_access"), so a failed clone offers the
+// right fix. Non-GitHub remotes get nothing (the device's own credentials apply).
+func (s *Server) cloneAuthFor(ctx context.Context, workspaceID, repoURL string) turn.CloneAuth {
+	slug := githubapp.RepoSlugFromURL(repoURL)
+	if slug == "" || s.github == nil || s.db == nil || !s.github.Configured(ctx) {
+		return turn.CloneAuth{}
+	}
+	if !s.github.HasLiveInstallations(ctx, workspaceID) {
+		return turn.CloneAuth{State: "not_connected"}
+	}
+	if !s.appRepoReady(ctx, workspaceID, slug) {
+		return turn.CloneAuth{State: "no_access"}
+	}
+	tok, _, err := s.github.RepoToken(ctx, workspaceID, slug, false)
+	if err != nil || strings.TrimSpace(tok.Value) == "" {
+		return turn.CloneAuth{State: "no_access"}
+	}
+	return turn.CloneAuth{State: "ok", Token: tok.Value}
 }

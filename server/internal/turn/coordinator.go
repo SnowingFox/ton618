@@ -174,6 +174,11 @@ type managedTurn struct {
 	// when it consumes the steer carries the same source as the request.
 	steerMu      sync.Mutex
 	steerSources map[string]*protocol.MessageSource
+	// Messages sent while the turn prepares its project checkout (cloning, fetching, creating
+	// the worktree): queued here and folded into the prompt once the repository is ready.
+	pendMu   sync.Mutex
+	pendOpen bool
+	pending  []pendingSend
 }
 
 func (m *managedTurn) rememberSteerSource(steerID string, src *protocol.MessageSource) {
@@ -256,6 +261,7 @@ type Coordinator struct {
 	cliBundle          cliBundleSource  // `ton` CLI synced to cloud machines (SetCLIBundlePath)
 	cliSync            cliSyncer        // per machine: which CLI bundle is installed
 	checkouts          projectCheckouts // per foreign target: where a project's repo is checked out
+	cloneTokens        CloneTokenSource // GitHub App tokens for device/machine clones (optional)
 	botFiles           botFileTracker
 	crewWaker          *crewWakeCoalescer
 	crewWakeForward    func(botID, message string, source *protocol.MessageSource)
@@ -958,6 +964,8 @@ func (c *Coordinator) releaseSlot(m *managedTurn) {
 func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	ctx := context.Background()
 	l.m.cancelCtx()
+	// Messages queued during setup were never run: the composer takes them back.
+	_ = l.m.drainPending()
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {
@@ -1020,6 +1028,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.res = res
 	l.m.isCloudMachine = tgtCfg.MachineID != ""
 	c.mu.Unlock()
+	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
+	// queued on the turn and folded into its prompt, instead of waiting on the launch.
+	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
 	var machineCLI machineCLIPath
 
@@ -1107,20 +1118,47 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			// pointing at it is verified too: a recreated machine has a fresh volume).
 			needRepo := effectiveCwd == "" || (thread.Branch != "" && thread.WorktreePath == "") ||
 				(tgtCfg.MachineID != "" && effectiveCwd == ProjectCheckoutPath(proj, true))
+			// The thread shows cloning / preparing while this runs, then ready or one-line error.
+			rep := c.newCheckoutReporter(thread, proj, tgtCfg)
 			if !sameTarget && needRepo && strings.TrimSpace(proj.RepoURL) != "" {
 				coStart := time.Now()
-				path, coErr := c.ensureProjectCheckoutOnTarget(ctx, execTarget, tgtCfg, proj)
+				path, coErr := c.ensureProjectCheckoutWithProgress(ctx, execTarget, tgtCfg, proj, thread.WorkspaceID, rep.progress)
 				res.addSpan("project.checkout", coStart, coErr, map[string]any{"projectId": proj.ID, "path": path})
-				if coErr == nil {
-					repoCwd = path
+				if coErr != nil {
+					if ctx.Err() != nil {
+						rep.cancelled()
+						c.failLaunch(l, "", nil)
+						return
+					}
+					auth := c.cloneAuth(ctx, thread.WorkspaceID, proj.RepoURL)
+					line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, auth, tgtCfg.MachineID != "")
+					rep.fail(line, fix)
+					c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
+					return
 				}
+				repoCwd = path
 			}
 			if effectiveCwd == "" {
 				effectiveCwd = repoCwd
 			}
 			// If a branch is pinned on the thread without a worktree yet, ensure it cleanly.
 			if thread.Branch != "" && thread.WorktreePath == "" && repoCwd != "" {
-				if wt, wtErr := execTarget.EnsureWorktree(ctx, repoCwd, thread.Branch); wtErr == nil && wt != "" {
+				// PrepareThreadCheckout may be creating the same worktree: take its lock, then
+				// reuse what it recorded.
+				unlockWT := c.checkouts.locks.lock("wt\x00" + thread.ID)
+				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.WorktreePath) != "" {
+					thread.WorktreePath = latest.WorktreePath
+				}
+				if thread.WorktreePath != "" {
+					effectiveCwd = thread.WorktreePath
+				} else {
+					rep.progress(protocol.CheckoutPhasePreparing, "Creating worktree", nil)
+				}
+				if thread.WorktreePath != "" {
+					// already prepared
+				} else if wt, wtErr := execTarget.EnsureWorktree(ctx, repoCwd, thread.Branch); wtErr != nil {
+					log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
+				} else if wt != "" {
 					thread.WorktreePath = wt
 					effectiveCwd = wt
 					if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && latest.WorktreePath == "" {
@@ -1131,6 +1169,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 						c.broadcastThreadSnapshot(ctx, thread.ID)
 					}
 				}
+				unlockWT()
+			}
+			if ctx.Err() == nil {
+				rep.ready(effectiveCwd)
 			}
 		}
 	}
@@ -1227,6 +1269,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		mode = "plan"
 	}
 
+	// Messages sent while the repository was being prepared run with this turn.
+	if pending := l.m.drainPending(); len(pending) > 0 {
+		foldPending(context.Background(), l.norm, l.turnRecord.ID, &input, pending)
+	}
 	prompt := input.Message
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
@@ -1551,6 +1597,9 @@ type SendResult struct {
 // ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
 // stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+	if receipt, ok := c.queueWhilePreparing(threadID, input.Message, input.Attachments, input.Source); ok {
+		return SendResult{Steer: &receipt}, nil
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.canSteer(ctx, threadID) {
 			receipt, err := c.SteerTurnFrom(ctx, threadID, input.Message, input.Attachments, input.Source)
@@ -2278,6 +2327,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := harness.ValidateAttachments(attachments); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
+	if receipt, ok := c.queueWhilePreparing(threadID, trimmed, attachments, source); ok {
+		return receipt, nil
+	}
 	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -2351,6 +2403,12 @@ func (c *Coordinator) CancelSteer(ctx context.Context, threadID, steerID string)
 	steerID = strings.TrimSpace(steerID)
 	if steerID == "" {
 		return harness.ErrSteerNotFound
+	}
+	c.mu.RLock()
+	launching := c.active[threadID]
+	c.mu.RUnlock()
+	if launching.cancelPending(steerID) {
+		return nil
 	}
 	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {

@@ -101,6 +101,8 @@ export interface TranscriptListProps {
   totalTurns?: number;
   /** Callback to fetch and prepend the next page of earlier turns. */
   onLoadEarlier?: () => void | Promise<unknown>;
+  /** The repository is still being cloned / prepared: the active turn waits for it. */
+  waitingForRepo?: string;
   className?: string;
 }
 
@@ -122,6 +124,7 @@ export function TranscriptList({
   loadingEarlier = false,
   totalTurns,
   onLoadEarlier,
+  waitingForRepo,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -755,6 +758,7 @@ export function TranscriptList({
                         onOpenFile={onOpenFile}
                         isLatestTurn={isLatest}
                         waitingHint={isLatest ? waitingHint : null}
+                        waitingForRepo={isLatest ? waitingForRepo : undefined}
                       />
                     </div>
                   );

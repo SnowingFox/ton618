@@ -697,3 +697,26 @@
     animation: none;
   }
 }
+
+/* Thin indeterminate progress (checkout status line): a short segment sliding across. */
+@keyframes ton-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.ton-progress-indeterminate {
+  animation: ton-progress-slide 1.4s var(--motion-ease-quint, ease-in-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-progress-indeterminate {
+    animation: none;
+    transform: none;
+    width: 100% !important;
+    opacity: 0.45;
+  }
+}

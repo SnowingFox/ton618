@@ -1,0 +1,234 @@
+package target
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// CloneProgress is one progress report of a running `git clone --progress`.
+type CloneProgress struct {
+	// Step is git's own phase ("Receiving objects", "Resolving deltas", ...).
+	Step string
+	// Percent is the overall clone progress (0-100) derived from the step, nil while git
+	// reports no percentage yet (the remote is still counting or compressing).
+	Percent *int
+}
+
+// CloneRequest describes one clone onto a target.
+type CloneRequest struct {
+	RepoURL string
+	// Dest is a path on the target; a leading "~/" is expanded there, never on the server.
+	Dest   string
+	Branch string
+	// Token, when set, authenticates this one clone (GitHub App installation token). It reaches
+	// git on stdin through a one-shot credential helper, like CloneRepoWithToken.
+	Token   string
+	Timeout time.Duration
+}
+
+var gitProgressRe = regexp.MustCompile(`^(?:remote:\s*)?([A-Za-z][A-Za-z ]*?):\s+(\d{1,3})%`)
+
+// ParseGitProgress reads one line of `git clone --progress` stderr. ok is false for lines that
+// carry no progress (warnings, "Cloning into ...").
+func ParseGitProgress(line string) (CloneProgress, bool) {
+	line = strings.TrimSpace(line)
+	m := gitProgressRe.FindStringSubmatch(line)
+	if m == nil {
+		return CloneProgress{}, false
+	}
+	step := strings.TrimSpace(m[1])
+	pct, err := strconv.Atoi(m[2])
+	if err != nil || pct < 0 || pct > 100 {
+		return CloneProgress{}, false
+	}
+	var overall int
+	switch strings.ToLower(step) {
+	case "receiving objects":
+		overall = pct * 80 / 100
+	case "resolving deltas":
+		overall = 80 + pct*15/100
+	case "updating files", "checking out files":
+		overall = 95 + pct*5/100
+	default:
+		// Remote-side counting/compressing/enumerating: no download yet.
+		return CloneProgress{Step: step}, true
+	}
+	return CloneProgress{Step: step, Percent: &overall}, true
+}
+
+// splitCRLF is a bufio.SplitFunc that ends tokens at '\r' or '\n' (git redraws progress with \r).
+func splitCRLF(data []byte, atEOF bool) (int, []byte, error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	if i := bytes.IndexAny(data, "\r\n"); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
+// cloneScript builds the clone script shared by the streaming and buffered paths. With a token
+// the first stdin line is read into a variable only the one-shot credential helper sees.
+func cloneScript(req CloneRequest, progress bool) (string, error) {
+	repoURL := strings.TrimSpace(req.RepoURL)
+	if repoURL == "" || strings.HasPrefix(repoURL, "-") {
+		return "", errors.New("invalid repoUrl")
+	}
+	branch := strings.TrimSpace(req.Branch)
+	if strings.HasPrefix(branch, "-") {
+		return "", errors.New("invalid branch")
+	}
+	dest := strings.TrimSpace(req.Dest)
+	if dest == "" {
+		return "", errors.New("clone destination is required")
+	}
+	flags := ""
+	if progress {
+		flags += " --progress"
+	}
+	if branch != "" {
+		flags += " --branch " + ShellQuote(branch)
+	}
+	auth := ""
+	read := ""
+	if strings.TrimSpace(req.Token) != "" {
+		helper := `!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$TON618_CLONE_TOKEN"; }; f`
+		read = "IFS= read -r TON618_CLONE_TOKEN || exit 3\nexport TON618_CLONE_TOKEN\n"
+		auth = " -c credential.helper= -c credential.helper=" + ShellQuote(helper)
+	}
+	return fmt.Sprintf(`%sdest=%s
+if [ -e "$dest/.git" ]; then
+  cd "$dest" && pwd -P
+  exit 0
+fi
+if [ -e "$dest" ]; then
+  echo "destination exists and is not a git repository: $dest" >&2
+  exit 2
+fi
+mkdir -p "$(dirname "$dest")" || exit 1
+GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$dest" >/dev/null || exit $?
+cd "$dest" && pwd -P
+`, read, shellExprForPath(dest), auth, flags, ShellQuote(repoURL)), nil
+}
+
+// CloneRepoWithProgress clones req.RepoURL into req.Dest on t, streaming `git clone --progress`
+// to onProgress. A target that can't stream runs the same clone buffered (no progress). An
+// existing clone at Dest is reused. Returns the resolved path on the target.
+func CloneRepoWithProgress(ctx context.Context, t ExecutionTarget, req CloneRequest, onProgress func(CloneProgress)) (string, error) {
+	if t == nil {
+		return "", errors.New("execution target is required")
+	}
+	token := strings.TrimSpace(req.Token)
+	if strings.ContainsAny(token, "\n\r") {
+		return "", errors.New("invalid clone token")
+	}
+	req.Token = token
+	if req.Timeout <= 0 {
+		req.Timeout = 30 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, req.Timeout)
+	defer cancel()
+
+	script, err := cloneScript(req, true)
+	if err != nil {
+		return "", err
+	}
+	var stdin []byte
+	if token != "" {
+		stdin = []byte(token + "\n")
+	}
+	proc, err := t.ExecStream(cctx, ExecRequest{Command: script, Shell: true, Timeout: req.Timeout})
+	if err != nil || proc == nil {
+		// No streaming on this target: one buffered exec, no progress.
+		res, err := t.ExecOnce(cctx, ExecRequest{Command: script, Shell: true, Stdin: stdin, Timeout: req.Timeout})
+		return cloneResult(res, err, "", req.Dest)
+	}
+	if proc.Stdin != nil {
+		if len(stdin) > 0 {
+			_, _ = proc.Stdin.Write(stdin)
+		}
+		_ = proc.Stdin.Close()
+	}
+
+	var wg sync.WaitGroup
+	var stdout bytes.Buffer
+	var tail []string
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if proc.Stdout != nil {
+			_, _ = io.Copy(&stdout, proc.Stdout)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if proc.Stderr == nil {
+			return
+		}
+		sc := bufio.NewScanner(proc.Stderr)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		sc.Split(splitCRLF)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
+			}
+			if p, ok := ParseGitProgress(line); ok {
+				if onProgress != nil {
+					onProgress(p)
+				}
+				continue
+			}
+			tail = append(tail, line)
+			if len(tail) > 20 {
+				tail = tail[len(tail)-20:]
+			}
+		}
+	}()
+	wg.Wait()
+	waitErr := proc.Wait()
+	if cctx.Err() != nil && ctx.Err() == nil {
+		return "", fmt.Errorf("git clone timed out after %s", req.Timeout)
+	}
+	if waitErr != nil {
+		msg := strings.TrimSpace(strings.Join(tail, "\n"))
+		if msg == "" {
+			msg = waitErr.Error()
+		}
+		return "", errors.New(msg)
+	}
+	return cloneResult(&ExecResult{Stdout: stdout.String()}, nil, "", req.Dest)
+}
+
+func cloneResult(res *ExecResult, err error, _ string, dest string) (string, error) {
+	if err != nil {
+		return "", fmt.Errorf("git clone: %w", err)
+	}
+	if res == nil {
+		return "", errors.New("git clone returned empty result")
+	}
+	if res.ExitCode != 0 {
+		msg := strings.TrimSpace(res.Stderr)
+		if msg == "" {
+			msg = fmt.Sprintf("git clone failed with exit code %d", res.ExitCode)
+		}
+		return "", errors.New(msg)
+	}
+	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	if resolved := strings.TrimSpace(lines[len(lines)-1]); resolved != "" {
+		return resolved, nil
+	}
+	return dest, nil
+}

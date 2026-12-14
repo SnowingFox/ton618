@@ -60,6 +60,18 @@ go run ./cmd/ton618-daemon run
 
 `pair` flags: `--server` (required), `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
 
+## Files on a device
+
+ton618 keeps everything it creates on a device under `~/.ton618` (the device's own home directory):
+
+| Path | What |
+| --- | --- |
+| `~/.ton618/daemon.json` | The daemon's node token (mode `0600`) |
+| `~/.ton618/workbench/<owner>/<repo>` | Repositories ton618 cloned for projects ([details](/docs/workspace/projects#where-repositories-are-cloned)) |
+| `~/.ton618/worktrees/` | One git worktree per thread branch |
+
+Folders you chose for a project stay where they are, and a project already checked out at its old location (`~/<name>`) keeps using it.
+
 ## Personal and shared
 
 - **Personal** devices are usable only by the person who paired them.
