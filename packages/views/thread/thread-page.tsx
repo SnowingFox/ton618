@@ -138,6 +138,7 @@ import {
   getSubagentDisplayName,
   getTaskTokens,
 } from "./transcript-model";
+import { useStaleTurn } from "./use-stale-turn";
 import { useThreadLayout } from "./use-thread-layout";
 import {
   DEFAULT_THREAD_WORKSPACE,
@@ -551,18 +552,12 @@ function ThreadPageContent({
   const serverSaysIdle =
     !serverConfirmsLive &&
     (thread?.status === "idle" || thread?.status === "error");
-  const [staleTurnId, setStaleTurnId] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!rawActiveTurnId || !serverSaysIdle) {
-      setStaleTurnId(null);
-      return;
-    }
-    setStaleTurnId(null);
-    const timer = window.setTimeout(() => setStaleTurnId(rawActiveTurnId), 20_000);
-    return () => window.clearTimeout(timer);
-  }, [rawActiveTurnId, serverSaysIdle, lastSeq]);
-  const turnIsStale =
-    rawActiveTurnId !== null && staleTurnId === rawActiveTurnId && serverSaysIdle;
+  // Never sets state per event: see useStaleTurn (TON-95).
+  const turnIsStale = useStaleTurn({
+    activeTurnId: rawActiveTurnId,
+    serverSaysIdle,
+    lastSeq,
+  });
   const activeTurnId = turnIsStale ? null : rawActiveTurnId;
 
   const effectiveStatus = turnIsStale

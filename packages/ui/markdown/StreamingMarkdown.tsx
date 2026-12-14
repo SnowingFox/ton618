@@ -81,31 +81,36 @@ function prefersReducedMotion(): boolean {
  * Smoothly paces incoming bursty text deltas at 60fps without adding noticeable
  * lag (~60–110ms catch-up). Existing text mounted mid-stream appears immediately;
  * finishing the stream snaps to 100% on the same render.
+ *
+ * Every case that shows the whole text (not streaming, reduced motion, text replaced by a
+ * shorter one) is derived during render, never set from the effect: the effect re-runs on
+ * every delta, and a synchronous setState there chains one nested update per streamed
+ * event until React throws "Maximum update depth exceeded" (TON-95). Only the paced rAF
+ * steps set state, and those run outside React's commit.
  */
-function useSmoothedStreamingText(content: string, isStreaming: boolean): string {
+export function useSmoothedStreamingText(content: string, isStreaming: boolean): string {
   const [displayedLen, setDisplayedLen] = React.useState(() => content.length)
   const targetRef = React.useRef(content.length)
   targetRef.current = content.length
-  const displayedRef = React.useRef(displayedLen)
-  displayedRef.current = displayedLen
+  const paced = isStreaming && !prefersReducedMotion()
+  // Text shown in full while pacing was off stays shown when pacing resumes.
+  const unpacedLenRef = React.useRef(content.length)
+  if (!paced) unpacedLenRef.current = content.length
+  // Where pacing starts from: never past the text (it can be replaced by a shorter one), and
+  // the whole text whenever pacing is off, so it resumes from what is on screen.
+  const shownLen = paced
+    ? Math.min(Math.max(displayedLen, unpacedLenRef.current), content.length)
+    : content.length
+  const shownRef = React.useRef(shownLen)
+  shownRef.current = shownLen
 
   React.useEffect(() => {
-    if (!isStreaming || prefersReducedMotion()) {
-      displayedRef.current = content.length
-      setDisplayedLen(content.length)
-      return
-    }
-    if (content.length < displayedRef.current) {
-      displayedRef.current = content.length
-      setDisplayedLen(content.length)
-      return
-    }
-    if (content.length === displayedRef.current) return
+    if (!paced || content.length === shownRef.current) return
 
     let rafId = 0
     const step = () => {
       const target = targetRef.current
-      const cur = displayedRef.current
+      const cur = shownRef.current
       const remaining = target - cur
       if (remaining <= 0) return
 
@@ -120,7 +125,7 @@ function useSmoothedStreamingText(content: string, isStreaming: boolean): string
       }
 
       const next = Math.min(target, cur + advance)
-      displayedRef.current = next
+      shownRef.current = next
       setDisplayedLen(next)
 
       if (next < target) {
@@ -130,10 +135,10 @@ function useSmoothedStreamingText(content: string, isStreaming: boolean): string
 
     rafId = window.requestAnimationFrame(step)
     return () => window.cancelAnimationFrame(rafId)
-  }, [content.length, isStreaming])
+  }, [content.length, paced])
 
-  if (!isStreaming || displayedLen >= content.length) return content
-  return content.slice(0, displayedLen)
+  if (!paced || shownLen >= content.length) return content
+  return content.slice(0, shownLen)
 }
 
 const MemoizedBlock = React.memo(
