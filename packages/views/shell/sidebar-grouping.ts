@@ -189,21 +189,6 @@ export function isBotOwnedThread(thread: BotOwnershipFields): boolean {
   );
 }
 
-/** Integration threads of each captain (by `integrationBotId`), archived ones left out. */
-export function integrationThreadsByCaptain<T extends Pick<Thread, "integrationBotId" | "archived">>(
-  threads: readonly T[],
-): Map<string, T[]> {
-  const map = new Map<string, T[]>();
-  for (const t of threads) {
-    const botId = t.integrationBotId?.trim();
-    if (!botId || t.archived) continue;
-    const list = map.get(botId) ?? [];
-    list.push(t);
-    map.set(botId, list);
-  }
-  return map;
-}
-
 /** The user's own threads: drops captains and their crew (see `isBotOwnedThread`). */
 export function filterUserThreads<T extends BotOwnershipFields>(threads: readonly T[]): T[] {
   return threads.filter((thread) => !isBotOwnedThread(thread));
