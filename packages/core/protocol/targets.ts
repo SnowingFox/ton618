@@ -318,6 +318,10 @@ export interface PullRequestInfo {
   additions?: number;
   deletions?: number;
   updatedAt?: string;
+  /** RFC 3339: when a merged PR was merged. */
+  mergedAt?: string;
+  /** RFC 3339: when a closed (or merged) PR was closed. */
+  closedAt?: string;
   stackId?: string;
   stackPosition?: number;
   stackSize?: number;
@@ -523,6 +527,13 @@ export interface Thread {
   crewOfCaptain?: boolean;
   captainDescription?: string;
   captainAvatar?: CaptainAvatar;
+  /**
+   * Set on an integration thread: one external conversation (a Lark DM, group chat or topic)
+   * that this captain answers off its main thread. Runs as the captain, in its own session.
+   */
+  integrationBotId?: string;
+  /** The thread that started this one (e.g. the integration thread that spawned this crew). */
+  originThreadId?: string;
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
   botHome?: string;
   botConfig?: BotConfig;
