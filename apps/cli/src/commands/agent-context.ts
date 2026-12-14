@@ -1,12 +1,41 @@
+import type { RelatedThreads } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import { buildAgentContext } from '../cli/agent-context';
 import { writeJson } from '../cli/ai-output';
-import type { TonCommandRuntime } from '../runtime';
+import {
+  resolveCurrentThreadId,
+  type GlobalCliOptions,
+  type TonCommandRuntime,
+} from '../runtime';
+
+/** How long `ton agent-context` waits for the related-threads lookup before leaving it out. */
+const RELATED_TIMEOUT_MS = 3000;
+const RELATED_LIMIT = 8;
+
+type AgentContextOptions = GlobalCliOptions & { offline?: boolean };
+
+/** The calling thread's related threads, or undefined outside a thread, offline, or on any error. */
+const loadRelated = async (
+  options: AgentContextOptions,
+  runtime: TonCommandRuntime
+): Promise<RelatedThreads | undefined> => {
+  const threadId = resolveCurrentThreadId(runtime);
+  if (!threadId || options.offline === true) return undefined;
+  try {
+    return await runtime
+      .createClient(options)
+      .getRelatedThreads(threadId, { limit: RELATED_LIMIT }, AbortSignal.timeout(RELATED_TIMEOUT_MS));
+  } catch {
+    return undefined;
+  }
+};
 
 /**
  * Register `ton agent-context`: the full command schema as JSON. It reads the cac
  * registry at run time, so commands registered after this one are included. Inside a bot
- * it adds a one-line `setup` summary from $TON618_BOT_ID / $TON618_PROJECT_ID. Offline.
+ * it adds a one-line `setup` summary from $TON618_BOT_ID / $TON618_PROJECT_ID. Inside a
+ * thread ($TON618_THREAD_ID) it adds the related threads (one API call, skipped on error or
+ * with --offline); otherwise it is offline.
  */
 export const registerAgentContextCommand = (
   cli: CAC,
@@ -15,10 +44,12 @@ export const registerAgentContextCommand = (
   cli
     .command(
       'agent-context',
-      'Print every command, alias, flag, subcommand and description as JSON (for agents)'
+      'Print every command, alias, flag, subcommand and description as JSON (for agents); inside a thread, also its related threads'
     )
-    .action(() => {
-      writeJson(runtime, buildAgentContext(cli, runtime.env));
+    .option('--offline', 'Skip the related-threads lookup inside a thread')
+    .action(async (options: AgentContextOptions) => {
+      const related = await loadRelated(options, runtime);
+      writeJson(runtime, buildAgentContext(cli, runtime.env, related));
       return 0;
     });
 };

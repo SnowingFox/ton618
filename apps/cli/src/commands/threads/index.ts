@@ -18,6 +18,7 @@ import {
 } from './interact';
 import { runThreadsListCommand } from './list';
 import { runThreadsPeekCommand } from './peek';
+import { runThreadsRelatedCommand } from './related';
 import { runThreadsGitCommand, runThreadsWhoamiCommand } from './self';
 import { runThreadsShowCommand } from './show';
 import type { ThreadsCommandOptions } from './types';
@@ -34,15 +35,15 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|peek|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
+    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
     .option('--captains-only', 'Show only bot threads (list)')
     .option('--archived', 'Include archived threads (list)')
     .option('-q, --query <text>', 'Search query (list)')
-    .option('--limit <n>', 'Max threads to return (list)')
-    .option('--thread <id>', 'Thread to inspect instead of $TON618_THREAD_ID (whoami, git)')
+    .option('--limit <n>', 'Max threads to return (list, related)')
+    .option('--thread <id>', 'Thread to inspect instead of $TON618_THREAD_ID (whoami, git, related)')
     .option('--tail <n>', 'Show last N blocks (show)')
     .option('--full', 'Disable truncation in show output (show)')
     .option('--blocks', 'Include tool calls and thinking blocks (show)')
@@ -96,6 +97,9 @@ export const runThreadsCommand = async (
     case 'peek':
     case 'now':
       return runThreadsPeekCommand(rest[0], options, runtime);
+    case 'related':
+    case 'peers':
+      return runThreadsRelatedCommand(rest[0], options, runtime);
     case 'whoami':
     case 'self':
       return runThreadsWhoamiCommand(rest[0], options, runtime);
@@ -133,7 +137,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|cancel|compact|update|delete|approve|answer|plan|watch>`
       );
   }
 };

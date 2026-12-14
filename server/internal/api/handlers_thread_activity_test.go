@@ -216,3 +216,182 @@ func TestThreadActivityEndpoint(t *testing.T) {
 		t.Fatalf("empty thread: %d %+v", rec.Code, botAct)
 	}
 }
+
+func TestRelatedThreadsEndpoint(t *testing.T) {
+	store := openAPITestDB(t)
+	ctx := context.Background()
+	suffix := strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:4])
+	proj, err := store.CreateProject(ctx, protocol.Project{
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID,
+		Name: "Related Test " + suffix, Cwd: t.TempDir(), IssuePrefix: "R" + suffix,
+	})
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteProject(context.Background(), proj.ID) })
+
+	branch := "feat/related-" + strings.ToLower(suffix)
+	mk := func(title string, mod func(*protocol.Thread)) protocol.Thread {
+		t.Helper()
+		th := protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, TargetID: db.DefaultLocalTargetID,
+			Title: title, Harness: protocol.HarnessClaudeCode}
+		if mod != nil {
+			mod(&th)
+		}
+		created, err := store.CreateThread(ctx, th)
+		if err != nil {
+			t.Fatalf("CreateThread %s: %v", title, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), created.ID) })
+		return created
+	}
+	bot := mk("Lead bot", func(th *protocol.Thread) { th.IsCaptain = true })
+	self := mk("Self crew", func(th *protocol.Thread) { th.CaptainID = bot.ID; th.Branch = branch })
+	fellow := mk("Fellow crew", func(th *protocol.Thread) { th.CaptainID = bot.ID; th.Branch = "feat/other-" + suffix })
+	archived := mk("Archived crew", func(th *protocol.Thread) { th.CaptainID = bot.ID; th.Archived = true })
+	sameIssue := mk("Reviewer", nil)
+	parentOwner := mk("Parent owner", nil)
+	childOwner := mk("Child owner", nil)
+	sameBranch := mk("Branch twin", func(th *protocol.Thread) { th.Branch = branch })
+	unrelated := mk("Unrelated", func(th *protocol.Thread) { th.Branch = "main" })
+	_ = unrelated
+	if archived.Archived != true {
+		archived.Archived = true
+		if _, err := store.UpdateThread(ctx, archived); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.UpdateThreadStatus(ctx, fellow.ID, protocol.ThreadStatusRunning); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateThreadStatus(ctx, childOwner.ID, protocol.ThreadStatusAwaitingQuestion); err != nil {
+		t.Fatal(err)
+	}
+
+	issue := func(title, assigned, parent string) protocol.Issue {
+		t.Helper()
+		iss, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, CaptainID: bot.ID,
+			Title: title, AssignedThreadID: assigned, ParentIssueID: parent})
+		if err != nil {
+			t.Fatalf("CreateIssue %s: %v", title, err)
+		}
+		t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, iss.ID) })
+		return iss
+	}
+	parentIss := issue("Epic", parentOwner.ID, "")
+	mine := issue("My piece", self.ID, parentIss.ID)
+	child := issue("Sub piece", childOwner.ID, mine.ID)
+	if _, err := store.AddIssueLink(ctx, protocol.IssueLink{IssueID: mine.ID, Kind: protocol.IssueLinkThread, ThreadID: sameIssue.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	turn, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: fellow.ID, UserMessage: "go", Status: protocol.TurnStatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, b := range []protocol.ChatBlock{
+		{Kind: protocol.BlockKindText, Content: "Running the suite."},
+		{Kind: protocol.BlockKindToolCall, ToolName: "Bash", Status: "running", Input: map[string]any{"command": "go test ./..."}},
+	} {
+		b.ID, b.ThreadID, b.TurnID, b.Seq = uuid.NewString(), fellow.ID, turn.ID, int64(10+i)
+		if _, err := store.UpsertBlock(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	router := NewServer(Dependencies{Config: config.Load(), DB: store}).Router()
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := get("/api/threads/" + self.Code + "/related")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET related: %d %s", rec.Code, rec.Body)
+	}
+	var out protocol.RelatedThreads
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]protocol.RelatedThread{}
+	var order []string
+	for _, it := range out.Items {
+		got[it.ThreadID] = it
+		order = append(order, it.Title)
+	}
+	wantOrder := []string{"Fellow crew", "Child owner", "Lead bot", "Reviewer", "Parent owner", "Branch twin"}
+	if strings.Join(order, "|") != strings.Join(wantOrder, "|") {
+		t.Fatalf("order = %v, want %v", order, wantOrder)
+	}
+	if r := got[fellow.ID]; r.NowDoing != "Bash: go test ./..." || r.Relations[0] != "fellow crew" || r.Role != "crew" {
+		t.Fatalf("fellow: %+v", r)
+	}
+	if r := got[bot.ID]; r.Relations[0] != "captain" || r.Role != "bot" {
+		t.Fatalf("captain: %+v", r)
+	}
+	if r := got[sameIssue.ID]; r.Relations[0] != "same issue "+mine.Code {
+		t.Fatalf("same issue: %+v", r)
+	}
+	if r := got[parentOwner.ID]; r.Relations[0] != "parent issue "+parentIss.Code || r.IssueCode != parentIss.Code {
+		t.Fatalf("parent: %+v", r)
+	}
+	if r := got[childOwner.ID]; r.Relations[0] != "sub-issue "+child.Code || !r.NeedsYou {
+		t.Fatalf("child: %+v", r)
+	}
+	if r := got[sameBranch.ID]; r.Relations[0] != "same branch" {
+		t.Fatalf("branch: %+v", r)
+	}
+	if _, ok := got[archived.ID]; ok {
+		t.Fatal("archived crew must be left out")
+	}
+	if _, ok := got[self.ID]; ok {
+		t.Fatal("the thread itself must be left out")
+	}
+
+	// Limit keeps running threads and flags truncation.
+	rec = get("/api/threads/" + self.ID + "/related?limit=2")
+	out = protocol.RelatedThreads{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if len(out.Items) != 2 || !out.Truncated || out.Items[0].ThreadID != fellow.ID {
+		t.Fatalf("limit: %+v", out)
+	}
+
+	// A bot sees its crew.
+	rec = get("/api/threads/" + bot.ID + "/related")
+	out = protocol.RelatedThreads{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	crewSeen := 0
+	for _, it := range out.Items {
+		if len(it.Relations) > 0 && it.Relations[0] == "crew" {
+			crewSeen++
+		}
+	}
+	if crewSeen != 2 {
+		t.Fatalf("bot related crew = %d: %+v", crewSeen, out.Items)
+	}
+
+	// The coordinator view needs no HTTP.
+	srv := NewServer(Dependencies{Config: config.Load(), DB: store})
+	items, err := srv.RelatedThreadsForTurn(ctx, self, 3)
+	if err != nil || len(items) != 3 || items[0].NowDoing != "" {
+		t.Fatalf("RelatedThreadsForTurn: %v %+v", err, items)
+	}
+}
+
+func TestNowDoingLine(t *testing.T) {
+	nd := db.ThreadNowDoing{Text: "Tests pass.", TextSeq: 5, ToolName: "Bash", Input: map[string]any{"command": "go test"}, ToolSeq: 9}
+	if got := nowDoingLine(nd, true); got != "Bash: go test" {
+		t.Fatalf("running newer tool: %q", got)
+	}
+	if got := nowDoingLine(nd, false); got != "Tests pass." {
+		t.Fatalf("idle prefers text: %q", got)
+	}
+	nd.ToolSeq = 2
+	if got := nowDoingLine(nd, true); got != "Tests pass." {
+		t.Fatalf("older tool: %q", got)
+	}
+	if got := nowDoingLine(db.ThreadNowDoing{ToolName: "Read", Input: map[string]any{"file_path": "/a/b.go"}}, false); got != "Read: b.go" {
+		t.Fatalf("tool only: %q", got)
+	}
+}

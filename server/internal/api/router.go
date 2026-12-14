@@ -710,6 +710,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}/attachments/{attachmentId}", s.handleGetThreadAttachment)
 		api.Get("/threads/{id}/context", s.handleGetThreadContext)
 		api.Get("/threads/{id}/activity", s.handleGetThreadActivity)
+		api.Get("/threads/{id}/related", s.handleGetRelatedThreads)
 		api.Get("/threads/{id}/image", s.handleGetThreadImage)
 		api.Get("/threads/{id}/git", s.handleGetThreadGit)
 		api.Get("/threads/{id}/prs", s.handleGetThreadPRs)

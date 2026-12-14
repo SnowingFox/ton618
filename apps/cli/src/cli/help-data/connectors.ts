@@ -50,9 +50,10 @@ export const CONNECTORS_COMMANDS: HelpCommand[] = [
 
 export const AGENT_CONTEXT_HELP_COMMAND: HelpCommand = {
   name: 'agent-context',
-  description: 'Print every command, alias, flag, subcommand and description as JSON (for agents)',
-  usageText: 'ton agent-context',
-  options: [],
+  description:
+    'Print every command, alias, flag, subcommand and description as JSON (for agents); inside a thread, also its related threads',
+  usageText: 'ton agent-context [--offline]',
+  options: [['--offline', 'Skip the related-threads lookup inside a thread']],
   exampleGroups: [
     {
       title: 'Discovering the CLI',
@@ -60,11 +61,12 @@ export const AGENT_CONTEXT_HELP_COMMAND: HelpCommand = {
         ['ton agent-context', 'Print the full machine-readable command schema.'],
         ["ton agent-context | jq '.commands[].command'", 'List every command name.'],
         ["ton agent-context | jq -r '.setup'", 'Inside a bot: one line naming the bot, its project and machine.'],
+        ["ton agent-context | jq '.related.threads'", 'Inside a thread: its captain, fellow crew and threads on the same issues or branch.'],
       ],
     },
   ],
   notes: [
-    'Runs offline: it never contacts the ton618 server.',
+    'Offline outside a thread. Inside one ($TON618_THREAD_ID) it makes one API call for `related` (same data as `ton threads related`), left out on error, after 3s, or with --offline.',
     'Inside a bot ($TON618_BOT_ID set) the JSON has a `setup` line: bot id, project ($TON618_PROJECT_ID) and cloud machine ($TON618_MACHINE_ID).',
   ],
 };

@@ -7,6 +7,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['threads list [options]', 'List threads with status/project/target/bot filters'],
     ['threads show <id> [options]', 'Inspect thread summary, turns, blocks, pending gates, and tasks'],
+    ['threads related [id|TH-n]', 'Threads that matter to this one ($TON618_THREAD_ID): its captain, fellow crew, threads on the same/parent/child issues and the same branch, running first, with what each is doing'],
     ['threads peek <id|TH-n|me>', 'What a thread is doing now, in a few lines: status, turn time, last prompt and reply, last tool steps, todos, issue, branch, PR'],
     ['threads whoami [--thread <id>]', 'Who am I: id, title, status, target, project, cwd, branch, worktree, bot'],
     ['threads git <id|me>', 'Branch, effective cwd, worktree, and dirty/ahead/behind of a thread'],
@@ -34,8 +35,8 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--captains-only', 'List only bot threads (list)'],
         ['--archived', 'Include archived threads (list)'],
         ['-q, --query <text>', 'Search threads by title (list)'],
-        ['--limit <n>', 'Max threads to list (default 50)'],
-        ['--thread <id>', 'Thread for whoami/git (default: $TON618_THREAD_ID)'],
+        ['--limit <n>', 'Max threads to list (default 50; related default 20, max 50)'],
+        ['--thread <id>', 'Thread for whoami/git/related (default: $TON618_THREAD_ID)'],
         ['--tail <n>', 'Show last N blocks in `show` (default 12)'],
         ['--full', 'Show full block contents without truncation (show)'],
         ['--blocks', 'Include tool/thinking blocks in `show`'],
@@ -80,6 +81,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       title: 'Inspecting threads',
       examples: [
         ['ton threads list --status running', 'Show all currently running threads.'],
+        ['ton threads related', 'Inside a thread: who else is on your issue, branch or crew, and what they are doing.'],
         ['ton threads peek TH-12', 'Cheap look at what TH-12 is doing right now before you touch the same files.'],
         ['ton threads show abe88bb5', 'Inspect a thread by short UUID prefix.'],
         ['ton threads show 2e12067d --blocks --tail 20', 'See recent tool calls and pending questions.'],
@@ -112,6 +114,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   notes: [
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
     'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID); `peek` also takes codes like TH-12.',
+    'Before starting work or touching shared files, check peers: `ton threads related`, then `ton threads peek TH-n` for any that overlap.',
     '`peek` reads only the latest turn (no tool outputs), so it is cheap to run often; use `show` for the full transcript.',
     'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',
     '`tell` only works inside a ton618 thread ($TON618_THREAD_ID); the recipient sees the message as from your thread. Use `send` to act as the owner.',
@@ -122,6 +125,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
 export const THREADS_COMMANDS: HelpCommand[] = [
   { name: 'threads list', description: 'List threads with optional filters', options: [] },
   { name: 'threads show', description: 'Inspect thread turns, blocks, pending gates, and tasks', options: [] },
+  { name: 'threads related', description: 'Threads related to this one (captain, crew, issues, branch), running first', options: [] },
   { name: 'threads peek', description: 'What a thread is doing now: status, last prompt, reply, steps, todos', options: [] },
   { name: 'threads whoami', description: 'Show the calling thread identity and location', options: [] },
   { name: 'threads git', description: 'Show a thread branch, worktree, and dirty state', options: [] },

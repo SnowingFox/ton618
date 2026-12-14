@@ -513,3 +513,31 @@ export interface ThreadActivity {
   issues?: ThreadActivityIssue[];
   pr?: ThreadActivityPR;
 }
+
+/** A thread that matters to another one (GET /api/threads/{id}/related, `ton threads related`). */
+export interface RelatedThread {
+  threadId: string;
+  code?: string;
+  title: string;
+  status: ThreadStatus;
+  liveActive: boolean;
+  needsYou?: boolean;
+  /** bot | crew | standalone */
+  role: string;
+  /** Why it is related: captain, crew, fellow crew, same issue TON-7, parent issue TON-6, sub-issue TON-8, same branch. */
+  relations: string[];
+  branch?: string;
+  /** The open issue assigned to the related thread. */
+  issueCode?: string;
+  /** One line: the running tool step, or the latest assistant text. */
+  nowDoing?: string;
+  lastActivityAt?: string;
+}
+
+export interface RelatedThreads {
+  threadId: string;
+  code?: string;
+  /** Running first, then waiting on the owner, then idle. */
+  items: RelatedThread[];
+  truncated?: boolean;
+}
