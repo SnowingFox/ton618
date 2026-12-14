@@ -328,8 +328,8 @@ func (b *booter) setupRepo(ctx context.Context, r machines.EnvironmentRepo) Repo
 		if r.Branch != "" {
 			branch = "--branch " + q(r.Branch) + " "
 		}
-		clone := b.run(ctx, WorkspaceRoot, fmt.Sprintf("export GIT_TERMINAL_PROMPT=0\nmkdir -p %s && git clone %s%s %s",
-			q(path.Dir(p)), branch, q(CloneURL(r.URL)), q(p)), cloneTimeout)
+		clone := b.run(ctx, WorkspaceRoot, fmt.Sprintf("export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s\nmkdir -p -- %s && git clone %s-- %s %s",
+			target.GitAllowProtocol, q(path.Dir(p)), branch, q(CloneURL(r.URL)), q(p)), cloneTimeout)
 		if st, d := clone.status(cloneTimeout); st != "ok" {
 			return done(st, "clone: "+d)
 		}

@@ -82,17 +82,12 @@ func splitCRLF(data []byte, atEOF bool) (int, []byte, error) {
 // cloneScript builds the clone script shared by the streaming and buffered paths. With a token
 // the first stdin line is read into a variable only the one-shot credential helper sees.
 func cloneScript(req CloneRequest, progress bool) (string, error) {
-	repoURL := strings.TrimSpace(req.RepoURL)
-	if repoURL == "" || strings.HasPrefix(repoURL, "-") {
-		return "", errors.New("invalid repoUrl")
-	}
-	branch := strings.TrimSpace(req.Branch)
-	if strings.HasPrefix(branch, "-") {
-		return "", errors.New("invalid branch")
-	}
-	dest := strings.TrimSpace(req.Dest)
-	if dest == "" {
+	if strings.TrimSpace(req.Dest) == "" {
 		return "", errors.New("clone destination is required")
+	}
+	repoURL, branch, dest, err := validateCloneArgs(req.RepoURL, req.Branch, req.Dest)
+	if err != nil {
+		return "", err
 	}
 	flags := ""
 	if progress {
@@ -110,17 +105,17 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 	}
 	return fmt.Sprintf(`%sdest=%s
 if [ -e "$dest/.git" ]; then
-  cd "$dest" && pwd -P
+  cd -- "$dest" && pwd -P
   exit 0
 fi
 if [ -e "$dest" ]; then
   echo "destination exists and is not a git repository: $dest" >&2
   exit 2
 fi
-mkdir -p "$(dirname "$dest")" || exit 1
-GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$dest" >/dev/null || exit $?
-cd "$dest" && pwd -P
-`, read, shellExprForPath(dest), auth, flags, ShellQuote(repoURL)), nil
+mkdir -p -- "$(dirname -- "$dest")" || exit 1
+GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=%s GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git%s clone%s -- %s "$dest" >/dev/null || exit $?
+cd -- "$dest" && pwd -P
+`, read, shellExprForPath(dest), GitAllowProtocol, auth, flags, ShellQuote(repoURL)), nil
 }
 
 // CloneRepoWithProgress clones req.RepoURL into req.Dest on t, streaming `git clone --progress`

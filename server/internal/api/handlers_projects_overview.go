@@ -432,6 +432,9 @@ func (s *Server) serveTargetFileContent(
 	cwd string,
 	relPath string,
 ) {
+	// rel is already clean and relative (sanitizeProjectRelPath); the resolved file must also stay
+	// inside the resolved directory, so a symlink in the tree (link -> /etc/passwd, ../..) never
+	// reads outside it (TON-127).
 	script := fmt.Sprintf(`
 set -e
 dir=%s
@@ -440,6 +443,16 @@ full="$dir/$rel"
 if [ ! -f "$full" ]; then
   echo "__TON_NOT_FOUND__"
   exit 0
+fi
+root=$(cd -- "$dir" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
+parent=$(cd -- "$(dirname -- "$full")" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
+case "$parent/" in "$root"/*) ;; *) echo "__TON_NOT_FOUND__"; exit 0 ;; esac
+if [ -L "$full" ]; then
+  target=$(readlink -- "$full")
+  case "$target" in /*) ;; *) target="$parent/$target" ;; esac
+  tdir=$(cd -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
+  case "$tdir/" in "$root"/*) ;; *) echo "__TON_NOT_FOUND__"; exit 0 ;; esac
+  [ -L "$tdir/$(basename -- "$target")" ] && { echo "__TON_NOT_FOUND__"; exit 0; }
 fi
 size=$(wc -c < "$full" | tr -d ' ')
 printf '__TON_SIZE__=%%s\n' "$size"

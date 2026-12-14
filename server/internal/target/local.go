@@ -102,13 +102,36 @@ var serverPrivateEnvVars = map[string]bool{
 	"TON618_LOGIN_BASE_URL":         true,
 	"TON618_NODE_TOKEN":             true,
 	"TON618_CF_TOKEN":               true,
+	"TON618_SETUP_KEY":              true,
+	"STRIPE_SECRET_KEY":             true,
+	"STRIPE_WEBHOOK_SECRET":         true,
+}
+
+// isServerPrivateEnv reports a variable a target command must never inherit from the server or
+// daemon process: the fixed list above and every TON618_* secret (keys, tokens, passwords,
+// private keys), e.g. TON618_SECRET_KEY, TON618_GITHUB_APP_PRIVATE_KEY, TON618_SMTP_PASS. A turn
+// still gets its own TON618_TOKEN through the request's explicit Env.
+func isServerPrivateEnv(k string) bool {
+	if serverPrivateEnvVars[k] {
+		return true
+	}
+	u := strings.ToUpper(k)
+	if !strings.HasPrefix(u, "TON618_") {
+		return false
+	}
+	for _, marker := range []string{"SECRET", "TOKEN", "PASS", "PRIVATE", "_KEY", "DATABASE_URL"} {
+		if strings.Contains(u, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *LocalTarget) buildEnv(overrides map[string]string) []string {
 	envMap := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
-			if serverPrivateEnvVars[k] {
+			if isServerPrivateEnv(k) {
 				continue
 			}
 			envMap[k] = v

@@ -69,6 +69,11 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 	if in.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
+	// TON-127: SSH/Docker fields, paths and env names reach ssh/docker argv and the target shell.
+	if err := target.ValidateTargetInput(in.Kind, in.DefaultCwd, in.SSH, in.Docker, in.Env); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
 
 	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
 		WorkspaceID: s.callerWorkspaceID(r),
@@ -204,6 +209,14 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.IsDefault != nil && *in.IsDefault != before.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
 		return
+	}
+	// TON-127: validate the merged row only when this request changes what reaches argv, so an
+	// unrelated rename of a legacy target keeps working.
+	if in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil {
+		if err := target.ValidateTargetInput(existing.Kind, existing.DefaultCwd, existing.SSH, existing.Docker, existing.Env); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+			return
+		}
 	}
 
 	updated, err := s.db.UpdateTarget(r.Context(), existing)

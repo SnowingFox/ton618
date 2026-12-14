@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -71,6 +73,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	repoURL := strings.TrimSpace(in.RepoURL)
 	defaultBranch := strings.TrimSpace(in.DefaultBranch)
 	targetID := strings.TrimSpace(in.TargetID)
+	// TON-127: these reach `git clone`, `git worktree add` and the target shell later.
+	if err := validateProjectGitInput(repoURL, defaultBranch, cwd); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
 	// Cloud-first (TON-74): a GitHub repository with no device ("cloud", or no target at all
@@ -212,19 +219,25 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, created)
 }
 
-func shellExpandHomeExpr(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "~" {
-		return `"$HOME"`
-	}
-	if strings.HasPrefix(p, "~/") {
-		rest := strings.TrimPrefix(p, "~/")
-		if rest == "" {
-			return `"$HOME"`
+// shellExpandHomeExpr is target.ShellPathExpr: one safe sh word, "~/" expanded on the target.
+func shellExpandHomeExpr(p string) string { return target.ShellPathExpr(p) }
+
+// validateProjectGitInput checks a project's repository URL (https://, ssh:// or git@host:path
+// only), default branch (git ref rules) and directory (absolute or ~/) before anything is stored
+// or cloned.
+func validateProjectGitInput(repoURL, defaultBranch, cwd string) error {
+	if repoURL != "" {
+		if err := target.ValidateRepoURL(repoURL); err != nil {
+			return err
 		}
-		return `"$HOME/"` + target.ShellQuote(rest)
 	}
-	return target.ShellQuote(p)
+	if defaultBranch != "" && target.ValidateBranchName(defaultBranch) != nil {
+		return errors.New("defaultBranch is not a valid branch name")
+	}
+	if err := target.ValidateTargetPath(cwd); err != nil {
+		return fmt.Errorf("cwd: %w", err)
+	}
+	return nil
 }
 
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
@@ -275,9 +288,17 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Cwd != nil {
 		existing.Cwd = strings.TrimSpace(*in.Cwd)
+		if err := target.ValidateTargetPath(existing.Cwd); err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "cwd: "+err.Error())
+			return
+		}
 	}
 	if in.DefaultBranch != nil {
 		existing.DefaultBranch = strings.TrimSpace(*in.DefaultBranch)
+		if existing.DefaultBranch != "" && target.ValidateBranchName(existing.DefaultBranch) != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "defaultBranch is not a valid branch name")
+			return
+		}
 	}
 	if in.DefaultHarness != nil {
 		existing.DefaultHarness = *in.DefaultHarness

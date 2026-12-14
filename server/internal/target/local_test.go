@@ -362,3 +362,120 @@ func TestLocalTargetListDirsListBranchesAndCloneRepo(t *testing.T) {
 		t.Fatalf("expected CloneRepo reuse to return %s, got %s", clonedPath1, clonedPath2)
 	}
 }
+
+// TON-127: every TON618_* secret of the server/daemon process stays out of target commands, not
+// only the fixed list; a turn's own TON618_TOKEN still arrives through the request's Env.
+func TestLocalTargetStripsTon618Secrets(t *testing.T) {
+	for _, k := range []string{"TON618_SECRET_KEY", "TON618_GITHUB_APP_PRIVATE_KEY", "TON618_SMTP_PASS", "TON618_SETUP_KEY", "TON618_R2_SECRET_ACCESS_KEY", "STRIPE_SECRET_KEY", "TON618_TOKEN"} {
+		t.Setenv(k, "leak-"+k)
+	}
+	t.Setenv("TON618_API_URL", "http://keep")
+	lt := target.NewLocalTarget(t.TempDir(), filepath.Join(t.TempDir(), "wt"), nil)
+	res, err := lt.ExecOnce(context.Background(), target.ExecRequest{
+		Command: `env | grep -E '^(TON618_|STRIPE_)' | sort | tr '\n' ' '`,
+		Shell:   true,
+		Env:     map[string]string{"TON618_TOKEN": "turn-token"},
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Stdout, "leak-") {
+		t.Fatalf("server secrets reached the target command: %s", res.Stdout)
+	}
+	if !strings.Contains(res.Stdout, "TON618_API_URL=http://keep") || !strings.Contains(res.Stdout, "TON618_TOKEN=turn-token") {
+		t.Fatalf("non-secret / explicit env lost: %s", res.Stdout)
+	}
+}
+
+// TON-127: a new worktree can never land outside the worktree root through a symlinked
+// <root>/<repo> directory (e.g. pointing at another member's checkout).
+func TestCreateWorktreeRefusesSymlinkedRepoDirOutsideRoot(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not installed")
+	}
+	base := t.TempDir()
+	repo := filepath.Join(base, "app")
+	run := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@e")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(repo, "init", "-q", "-b", "main")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "init")
+
+	root := filepath.Join(base, "wt")
+	elsewhere := filepath.Join(base, "someone-else")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	lt := target.NewLocalTarget(repo, root, nil)
+	_, _, err := lt.CreateWorktree(context.Background(), repo, "feat/x", "", true)
+	if err == nil || !strings.Contains(err.Error(), "outside the worktree root") {
+		t.Fatalf("CreateWorktree through a symlinked repo dir: err = %v", err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("worktree was created outside the root: %v", entries)
+	}
+
+	// Without the symlink the same call works and stays under the root.
+	if err := os.Remove(filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	wt, created, err := lt.CreateWorktree(context.Background(), repo, "feat/x", "", true)
+	if err != nil || !created {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	realRoot, _ := filepath.EvalSymlinks(root)
+	if !strings.HasPrefix(wt.Path, realRoot+string(os.PathSeparator)) {
+		t.Fatalf("worktree %q is not under %q", wt.Path, realRoot)
+	}
+}
+
+// TON-127: branch names that are options or not refs never reach git.
+func TestGitOpsRefusesHostileBranchesAndRefs(t *testing.T) {
+	ran := 0
+	g := target.NewGitOps(func(context.Context, target.ExecRequest) (*target.ExecResult, error) {
+		ran++
+		return &target.ExecResult{}, nil
+	}, "/tmp/wt")
+	ctx := context.Background()
+	for _, b := range []string{"--orphan", "-D", "a..b", "a b", "x\nid", "@", "a‮b"} {
+		if err := g.CreateBranch(ctx, "/repo", b, ""); err == nil {
+			t.Errorf("CreateBranch(%q) accepted", b)
+		}
+		if err := g.SwitchBranch(ctx, "/repo", b, "", false); err == nil {
+			t.Errorf("SwitchBranch(%q) accepted", b)
+		}
+		if _, _, err := g.CreateWorktree(ctx, "/repo", b, "", true); err == nil {
+			t.Errorf("CreateWorktree(%q) accepted", b)
+		}
+		if err := g.DeleteBranch(ctx, "/repo", b, true); err == nil {
+			t.Errorf("DeleteBranch(%q) accepted", b)
+		}
+		if ok, _ := g.BranchExists(ctx, "/repo", b); ok {
+			t.Errorf("BranchExists(%q) = true", b)
+		}
+	}
+	for _, base := range []string{"--orphan", "-x", "main\nid", "a b"} {
+		if err := g.SwitchBranch(ctx, "/repo", "ok", base, true); err == nil {
+			t.Errorf("SwitchBranch base %q accepted", base)
+		}
+	}
+	if ran != 0 {
+		t.Fatalf("%d git commands ran for hostile input", ran)
+	}
+}
