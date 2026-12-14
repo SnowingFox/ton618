@@ -77,7 +77,7 @@ export function RecruitPopover({
         <UserPlus className="size-3" />
         {!iconOnly && <span>Recruit</span>}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(18rem,calc(100vw-1.5rem))] gap-0 p-0">
+      <PopoverContent align="end" className="w-[min(18rem,calc(100vw-1.5rem))] gap-0 p-0 flat-overlay">
         <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 text-muted-foreground-2" />
           <input
@@ -230,7 +230,7 @@ export function SpawnCrewPopover({
         <Plus className="size-3" />
         {!iconOnly && <span>Spawn crew</span>}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-3">
+      <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-3 flat-overlay">
         <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption font-medium text-foreground">Spawn crew thread</span>
@@ -271,7 +271,7 @@ export function SpawnCrewPopover({
                       })()}
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="flat-overlay">
                 <SelectItem value={NO_ISSUE}>No issue</SelectItem>
                 {openIssues.slice(0, 30).map((iss) => (
                   <SelectItem key={iss.id} value={iss.id}>

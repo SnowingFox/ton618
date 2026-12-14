@@ -163,7 +163,7 @@ export function AvatarEditor({
           <ImagePlus className="size-3" aria-hidden="true" />
         </span>
       </PopoverTrigger>
-      <PopoverContent align="center" className="w-80 gap-2 p-2">
+      <PopoverContent align="center" className="w-80 gap-2 p-2 flat-overlay">
         <div className="flex h-6 items-center justify-between gap-2 pl-1">
           <span className="text-micro text-muted-foreground-2">Face</span>
           <Button type="button" variant="ghost" size="xs" onClick={shuffle}>
@@ -315,7 +315,7 @@ export function CaptainDialogHost(): React.JSX.Element {
     >
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 sm:max-w-[440px]")}
+        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:max-w-[440px]")}
       >
         {state.open && (
           <CaptainForm

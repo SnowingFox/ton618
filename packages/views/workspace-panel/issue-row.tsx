@@ -1,3 +1,4 @@
+import { ThreadEntityChip } from "../entities";
 import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
@@ -20,7 +21,6 @@ import {
   IssueStatusIcon,
   PriorityBars,
   StatusPicker,
-  ThreadChip,
   type BotIdentity,
 } from "./issue-primitives";
 
@@ -95,33 +95,26 @@ export function IssueOverviewRow({
       <span className="mt-px">
         <StatusButton issue={issue} />
       </span>
-      <button
-        type="button"
-        onFocus={warmCache}
-        onClick={() => ctx.onOpenIssue(issue)}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
-      >
-        <span
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <button
+          type="button"
+          onFocus={warmCache}
+          onClick={() => ctx.onOpenIssue(issue)}
           className={cn(
-            "truncate text-label text-foreground/90 group-hover/iss:text-foreground",
+            "cursor-pointer truncate text-left text-label text-foreground/90 group-hover/iss:text-foreground",
             issueNeedsYou(issue) && "font-semibold text-foreground",
           )}
         >
           {issue.title}
-        </span>
+        </button>
         <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
           <span className="shrink-0 font-mono text-[11px] tabular-nums">{issue.code}</span>
-          <span className="shrink-0 px-0.5 text-muted-foreground-3">with</span>
+          <span aria-hidden="true" className="shrink-0 px-0.5 text-muted-foreground-3">·</span>
           {owner.kind === "crew" ? (
-            <>
-              <ThreadChip code={owner.threadCode} title={owner.threadTitle} size={14} />
-              {owner.threadCode && (
-                <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                  {owner.threadCode}
-                </span>
-              )}
-              <span className="min-w-0 truncate">{owner.threadTitle}</span>
-            </>
+            <ThreadEntityChip
+              variant="reference"
+              thread={{ id: owner.threadId, code: owner.threadCode, title: owner.threadTitle }}
+            />
           ) : (
             <>
               {bot && <BotAvatar bot={bot} size={14} />}
@@ -129,7 +122,7 @@ export function IssueOverviewRow({
             </>
           )}
         </span>
-      </button>
+      </div>
       <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
         <PriorityBars priority={issue.priority} />
         <AgeLabel iso={issue.updatedAt || issue.createdAt} />
@@ -324,17 +317,10 @@ export function IssueListRow({
         <PriorityBars priority={issue.priority} className="mx-0.5" />
 
         <span className="flex w-[36px] shrink-0 items-center justify-end gap-1">
-          {crewAssigned && (
-            <span
-              className="inline-flex shrink-0 items-center"
-              title={crewMember?.title || crewLink?.threadTitle || "Crew thread"}
-            >
-              <ThreadChip
-                code={crewMember?.code ?? crewLink?.threadCode}
-                title={crewMember?.title ?? crewLink?.threadTitle}
-                size={16}
-              />
-            </span>
+          {crewAssigned && issue.assignedThreadId && (
+            <ThreadEntityChip variant="icon" thread={crewMember ?? {
+              id: issue.assignedThreadId, code: crewLink?.threadCode, title: crewLink?.threadTitle,
+            }} />
           )}
           {bot && (
             <span className="inline-flex shrink-0 items-center" title={bot.name}>

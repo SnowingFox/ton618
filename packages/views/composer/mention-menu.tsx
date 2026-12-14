@@ -7,7 +7,7 @@ import {
   GitPullRequest,
   ListTree,
   Laptop,
-  MessageCircle,
+  MessageSquare,
   Sparkles,
   Users,
 } from "lucide-react";
@@ -25,7 +25,7 @@ import {
 const CATEGORY_ICONS: Record<MentionCategoryId, React.ComponentType<{ className?: string; strokeWidth?: number }>> = {
   people: Users,
   captains: Crown,
-  threads: MessageCircle,
+  threads: MessageSquare,
   prs: GitPullRequest,
   skills: Sparkles,
   subagents: ListTree,

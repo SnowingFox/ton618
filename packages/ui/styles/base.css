@@ -16,6 +16,12 @@
   color: var(--shiki-dark) !important;
 }
 
+/* Match the thread preview without changing unrelated menus, dialogs or their motion. */
+.flat-overlay {
+  border: 0.5px solid var(--border-2);
+  box-shadow: none;
+}
+
 /* Skeleton: 200ms hold to prevent flicker on fast cache hits, then pulse */
 @keyframes skeleton-hold {
   from,

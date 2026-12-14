@@ -105,7 +105,7 @@ export function ConnectorDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg flat-overlay">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>
@@ -137,7 +137,7 @@ export function ConnectorDialog({
                     <SelectTrigger id="conn-bot" className="w-full">
                       <SelectValue>{selectedBot?.title ?? (bots.length === 0 ? "No bots yet" : "Pick a bot")}</SelectValue>
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="flat-overlay">
                       {bots.map((b) => (
                         <SelectItem key={b.id} value={b.id}>
                           {b.title}
@@ -162,7 +162,7 @@ export function ConnectorDialog({
                           <SelectTrigger id="conn-domain" className="w-full">
                             <SelectValue>{draft.larkDomain === "lark" ? "Lark (larksuite.com)" : "Feishu (feishu.cn)"}</SelectValue>
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className="flat-overlay">
                             <SelectItem value="feishu">Feishu (feishu.cn)</SelectItem>
                             <SelectItem value="lark">Lark (larksuite.com)</SelectItem>
                           </SelectContent>

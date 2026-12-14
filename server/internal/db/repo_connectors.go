@@ -257,7 +257,7 @@ func (d *DB) DeleteConnector(ctx context.Context, id string) error {
 
 const externalConversationColumns = `e.id, e.connector_id, c.kind, c.name, c.bot_id, e.external_key,
 	e.thread_id, e.meta, e.created_at, e.updated_at,
-	e.display_name, e.muted, e.paused, e.read_at, e.legacy_thread_id`
+	e.display_name, e.avatar_url, e.muted, e.paused, e.read_at, e.legacy_thread_id`
 
 func scanExternalConversation(row interface{ Scan(dest ...any) error }) (protocol.ExternalConversation, error) {
 	var e protocol.ExternalConversation
@@ -269,7 +269,7 @@ func scanExternalConversation(row interface{ Scan(dest ...any) error }) (protoco
 	if err := row.Scan(
 		&e.ID, &e.ConnectorID, &kind, &e.ConnectorName, &e.BotID, &e.ExternalKey,
 		&threadID, &rawMeta, &createdAt, &updatedAt,
-		&e.DisplayName, &e.Muted, &e.Paused, &readAt, &legacyThreadID,
+		&e.DisplayName, &e.AvatarURL, &e.Muted, &e.Paused, &readAt, &legacyThreadID,
 	); err != nil {
 		return protocol.ExternalConversation{}, err
 	}
@@ -301,17 +301,36 @@ func (d *DB) UpsertExternalConversation(ctx context.Context, e protocol.External
 	now := time.Now().UTC()
 	var id string
 	if err := d.pool.QueryRow(ctx, `
-		INSERT INTO external_conversations (id, connector_id, external_key, thread_id, meta, created_at, updated_at, display_name)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
+		INSERT INTO external_conversations (id, connector_id, external_key, thread_id, meta, created_at, updated_at, display_name, avatar_url)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8)
 		ON CONFLICT (connector_id, external_key) DO UPDATE
 		SET thread_id = COALESCE(EXCLUDED.thread_id, external_conversations.thread_id),
 			meta = EXCLUDED.meta, updated_at = EXCLUDED.updated_at,
-			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE external_conversations.display_name END
+			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE external_conversations.display_name END,
+			avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE external_conversations.avatar_url END
 		RETURNING id
-	`, e.ID, e.ConnectorID, e.ExternalKey, nullableString(e.ThreadID), meta, now, strings.TrimSpace(e.DisplayName)).Scan(&id); err != nil {
+	`, e.ID, e.ConnectorID, e.ExternalKey, nullableString(e.ThreadID), meta, now, strings.TrimSpace(e.DisplayName), strings.TrimSpace(e.AvatarURL)).Scan(&id); err != nil {
 		return protocol.ExternalConversation{}, fmt.Errorf("upsert external conversation: %w", err)
 	}
 	return d.GetExternalConversation(ctx, id)
+}
+
+// UpdateConversationProfile caches a resolved display name and/or avatar URL without bumping updated_at.
+func (d *DB) UpdateConversationProfile(ctx context.Context, previous protocol.ExternalConversation, displayName, avatarURL string) error {
+	name := strings.TrimSpace(displayName)
+	avatar := strings.TrimSpace(avatarURL)
+	if name == "" && avatar == "" {
+		return nil
+	}
+	_, err := d.pool.Exec(ctx, `
+		UPDATE external_conversations
+		SET display_name = CASE WHEN $2 <> '' THEN $2 ELSE display_name END,
+			avatar_url = CASE WHEN $3 <> '' THEN $3 ELSE avatar_url END
+		WHERE id = $1 AND display_name = $4 AND avatar_url = $5`, previous.ID, name, avatar, previous.DisplayName, previous.AvatarURL)
+	if err != nil {
+		return fmt.Errorf("update conversation profile: %w", err)
+	}
+	return nil
 }
 
 // ClearConversationTyping removes typingMessageId/typingReactionId from a conversation's meta when
@@ -544,14 +563,14 @@ func (d *DB) SetIssueOriginConversation(ctx context.Context, issueID, conversati
 }
 
 // ConversationIssueIDs lists, per conversation, the issues opened from it (newest first) with
-// their creation time.
+// their code, status, and creation time.
 func (d *DB) ConversationIssueIDs(ctx context.Context, conversationIDs []string) (map[string][]IssueRef, error) {
 	out := make(map[string][]IssueRef, len(conversationIDs))
 	if len(conversationIDs) == 0 {
 		return out, nil
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT origin_conversation_id, id, created_at FROM issues
+		SELECT origin_conversation_id, id, code, status, created_at FROM issues
 		WHERE origin_conversation_id = ANY($1)
 		ORDER BY created_at DESC`, conversationIDs)
 	if err != nil {
@@ -559,19 +578,21 @@ func (d *DB) ConversationIssueIDs(ctx context.Context, conversationIDs []string)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var conv, id string
+		var conv, id, code, status string
 		var at time.Time
-		if err := rows.Scan(&conv, &id, &at); err != nil {
+		if err := rows.Scan(&conv, &id, &code, &status, &at); err != nil {
 			return nil, err
 		}
-		out[conv] = append(out[conv], IssueRef{ID: id, CreatedAt: at})
+		out[conv] = append(out[conv], IssueRef{ID: id, Code: code, Status: status, CreatedAt: at})
 	}
 	return out, rows.Err()
 }
 
-// IssueRef is an issue id with its creation time.
+// IssueRef is an issue summary for conversation counts and PR matching.
 type IssueRef struct {
 	ID        string
+	Code      string
+	Status    string
 	CreatedAt time.Time
 }
 
@@ -604,4 +625,25 @@ func (d *DB) PruneConnectorMessages(ctx context.Context, maxAge time.Duration) e
 		return fmt.Errorf("prune connector messages: %w", err)
 	}
 	return nil
+}
+
+// CompletedConversationTurns distinguishes successful crew runs from empty or cancelled idle threads.
+func (d *DB) CompletedConversationTurns(ctx context.Context, ids []string) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT id FROM turns WHERE id = ANY($1) AND status = 'completed'`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	completed := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		completed[id] = true
+	}
+	return completed, rows.Err()
 }

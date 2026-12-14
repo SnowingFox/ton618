@@ -10,6 +10,7 @@ import {
   getThreadWorkspacePanelState,
   getWorkspacePanelStore,
   isBotOnlyWorkspacePanelTab,
+  visiblePanelTabs,
   isIssueTabId,
   isSideTabId,
   issueTabId,
@@ -436,7 +437,10 @@ describe("workspace-panel-store persistence", () => {
     expect(restored["bot-1"]?.activeTab).toBe("integrations");
 
     const closed = closeWorkspacePanelTabState(opened, "integrations");
-    expect(closed.openTabs).toEqual(["overview", "issues"]);
-    expect(closed.activeTab).toBe("issues");
+    expect(closed).toBe(opened);
+    expect(visiblePanelTabs(["overview", "files"], true)).toEqual(["overview", "issues", "integrations", "files"]);
+    expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
+      .toEqual(["overview", "issues", "integrations", "issue:TON-3"]);
+    expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 });

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Unplug, Users, Zap } from "lucide-react";
+import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, Unplug, Users, Zap } from "lucide-react";
 import {
   useConnectorIdentities,
   useConnectors,
@@ -55,6 +55,7 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
   const mine = botLarkConnectors(connectorsQuery.data ?? [], captainId);
   const setup = useLarkQrSetup();
   const [region, setRegion] = React.useState<LarkDomain>("feishu");
+  const [adding, setAdding] = React.useState(false);
   const [manualOpen, setManualOpen] = React.useState(false);
   // A just-finished scan shows its connector at once, before the list refetch lands.
   const [fresh, setFresh] = React.useState<Connector>();
@@ -67,6 +68,9 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
   const start = () => setup.start({ region, botId: captainId });
 
   let body: React.ReactNode;
+  if (connectorsQuery.error && !connectorsQuery.data) {
+    return <p role="alert" className="text-caption text-muted-foreground-2">Couldn’t load connections. <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void connectorsQuery.refetch()}>Retry</button></p>;
+  }
   if (connectorsQuery.isLoading) {
     body = <BotCardSkeleton />;
   } else if (success) {
@@ -97,7 +101,7 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
         <EmptyState
           data-slot="lark-pane-empty"
           illustration="chat"
-          title="Not connected"
+          title="Lark / Feishu"
           description={`Message ${captainName} from Feishu or Lark.`}
           className="py-12"
           action={
@@ -125,6 +129,14 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
         {list.map((c) => (
           <LarkBotCard key={c.id} connector={c} />
         ))}
+        <Button size="sm" variant="ghost" className="self-start text-muted-foreground-1" onClick={() => setAdding(true)}>
+          <Plus className="size-3.5" /> Add integration
+        </Button>
+        <section className="mt-2 space-y-2.5 border-t-[0.5px] border-border-1 pt-4 text-caption text-muted-foreground-2">
+          <h3 className="font-medium text-foreground">Chat commands</h3>
+          <p><code className="mr-2 inline-block w-28 text-foreground">/issue &lt;title&gt;</code>Open an issue. Add details on the next line.</p>
+          <p><code className="mr-2 inline-block w-28 text-foreground">/help</code>See available commands in chat.</p>
+        </section>
       </div>
     );
   }
@@ -132,6 +144,7 @@ export function CaptainLarkPane({ captainId, captainName }: { captainId: string;
   return (
     <div data-slot="captain-lark-pane" className="flex flex-col gap-4">
       {body}
+      {adding && <LarkConnectDialog botId={captainId} onClose={() => setAdding(false)} />}
       {manualOpen && <LarkConnectDialog botId={captainId} startManual onClose={() => setManualOpen(false)} />}
     </div>
   );
@@ -156,7 +169,7 @@ function PaneCard({ children, className }: { children: React.ReactNode; classNam
   return (
     <section
       className={cn(
-        "flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card",
+        "flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card",
         className,
       )}
     >
@@ -247,7 +260,7 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
           >
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
+          <DropdownMenuContent align="end" className="w-52 flat-overlay [&_svg]:stroke-[1.75]">
             <DropdownMenuItem disabled={test.isPending} onClick={runTest}>
               <Zap className="size-3.5 text-muted-foreground-1" />
               Test connection
@@ -281,8 +294,8 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
 
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="text-label font-medium text-foreground">Message it from {cloud}</span>
-          <span className="truncate text-caption text-muted-foreground-2">DM {botName}, or @mention it in a group</span>
+          <span className="truncate text-label font-medium text-foreground">Message {botName}</span>
+          <span className="text-caption text-muted-foreground-2">Send a direct message or @mention the bot in a group.</span>
         </div>
         <CopyButton text={botName} label="Copy" className="shrink-0" />
       </div>
@@ -296,7 +309,7 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
       {editing && <ConnectorDialog state={{ mode: "edit", connector: c }} onClose={() => setEditing(false)} />}
 
       <Dialog open={confirmRemove} onOpenChange={setConfirmRemove}>
-        <DialogContent className="sm:max-w-[380px]">
+        <DialogContent className="sm:max-w-[380px] flat-overlay">
           <DialogHeader>
             <DialogTitle>Disconnect {botName}?</DialogTitle>
             <DialogDescription className="text-caption text-muted-foreground-2">
@@ -340,6 +353,8 @@ function LinkedAccounts({ connectorId }: { connectorId: string }): React.JSX.Ele
       <span className="text-micro font-medium text-muted-foreground-2">Linked accounts</span>
       {q.isLoading ? (
         <Skeleton className="h-4 w-40 rounded-[3px]" />
+      ) : q.error ? (
+        <button className="text-left text-caption" onClick={() => void q.refetch()}>Couldn’t load accounts. Retry</button>
       ) : list.length === 0 ? (
         <span className="text-caption text-muted-foreground-3">Nobody yet. People link on their first message.</span>
       ) : (
@@ -347,8 +362,7 @@ function LinkedAccounts({ connectorId }: { connectorId: string }): React.JSX.Ele
           {list.map((ci) => (
             <li key={ci.id} className="flex items-center gap-2 text-caption">
               <span className="min-w-0 flex-1 truncate text-foreground">
-                {ci.userName || ci.userEmail || ci.userId}
-                <span className="ml-1.5 font-mono text-micro text-muted-foreground-3">{ci.externalId}</span>
+                {ci.userName || ci.userEmail || "Linked account"}
               </span>
               <Button
                 type="button"

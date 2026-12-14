@@ -3,6 +3,7 @@ import { BookText, Lock, Plug, Server, Settings2, X } from "lucide-react";
 import {
   useAuthMe,
   useCaptains,
+  useDeleteThread,
   useUpdateCaptain,
   useUpdateThread,
   type CaptainAvatar as CaptainAvatarValue,
@@ -13,9 +14,9 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
-  GitHubLogo,
+  DialogDescription,
+  DialogFooter,
   Input,
-  LarkLogo,
   SegmentedControl,
   SegmentedControlItem,
   Skeleton,
@@ -23,6 +24,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { PHONE_SHEET } from "../settings/responsive";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
@@ -81,7 +83,7 @@ export function CaptainSettingsHost(): React.JSX.Element {
     <Dialog open={state.open} onOpenChange={(open) => !open && closeCaptainSettings()}>
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 sm:h-[min(640px,calc(100dvh-4rem))] sm:max-w-[820px]")}
+        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 flat-overlay sm:h-[min(640px,calc(100dvh-4rem))] sm:max-w-[820px]")}
       >
         {state.open && <CaptainSettings key={state.captainId} captainId={state.captainId} pane={state.pane} />}
       </DialogContent>
@@ -114,7 +116,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
               className={cn(
                 "flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-caption transition-colors",
                 active
-                  ? "bg-secondary font-medium text-foreground shadow-plate"
+                  ? "bg-secondary font-medium text-foreground"
                   : "text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
               )}
             >
@@ -130,7 +132,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
           <div className="flex min-w-0 flex-col gap-0.5">
             <DialogTitle className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">{meta.title}</DialogTitle>
             {captain ? (
-              <p className="text-caption text-muted-foreground-2">{meta.description(name)}</p>
+              <p className="truncate text-caption text-muted-foreground-2">{meta.description(name)}</p>
             ) : (
               <Skeleton className="h-3.5 w-64 rounded-[3px]" />
             )}
@@ -163,27 +165,10 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
   );
 }
 
-/**
- * Captain settings › Integrations: one section per chat app. Lark / Feishu keeps its TON-73
- * pane as is; more integrations get their own sections later.
- */
-function IntegrationsPane({ captainId, captainName }: { captainId: string; captainName: string }): React.JSX.Element {
+function IntegrationsPane({ captainId, captainName }: { captainId: string; captainName: string }) {
   return (
-    <div data-slot="captain-integrations-pane" className="flex flex-col gap-5">
-      <section data-integration="lark" className="flex flex-col gap-2">
-        <h3 className="flex items-center gap-1.5 text-label font-medium text-foreground">
-          <LarkLogo size={14} className="shrink-0" />
-          Lark / Feishu
-        </h3>
-        <CaptainLarkPane captainId={captainId} captainName={captainName} />
-      </section>
-      <section data-integration="more" className="flex flex-col gap-2">
-        <h3 className="text-label font-medium text-muted-foreground-2">More integrations</h3>
-        <div className="flex items-center gap-2.5 rounded-lg border-[0.5px] border-dashed border-border-2 px-4 py-3 text-caption text-muted-foreground-3">
-          <GitHubLogo size={14} mono className="shrink-0 opacity-70" aria-hidden="true" />
-          <span>GitHub and other chat apps are coming here. Conversations from each one run off the main chat.</span>
-        </div>
-      </section>
+    <div data-slot="captain-integrations-pane">
+      <CaptainLarkPane captainId={captainId} captainName={captainName} />
     </div>
   );
 }
@@ -201,7 +186,7 @@ function PaneCard({ children, className }: { children: React.ReactNode; classNam
   return (
     <section
       className={cn(
-        "flex flex-col divide-y-[0.5px] divide-border-1 rounded-lg border-[0.5px] border-card-hairline bg-card shadow-card",
+        "flex flex-col divide-y-[0.5px] divide-border-1 rounded-lg border-[0.5px] border-card-hairline bg-card",
         className,
       )}
     >
@@ -279,6 +264,37 @@ function GeneralPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
           {update.isPending ? "Saving…" : "Save"}
         </Button>
       </div>
+      <DeleteCaptain captain={captain} />
+    </div>
+  );
+}
+
+function DeleteCaptain({ captain }: { captain: CaptainCard }) {
+  const [confirm, setConfirm] = React.useState(false);
+  const remove = useDeleteThread();
+  const nav = useNavigation();
+  const deleteCaptain = () => remove.mutate(captain.id, {
+    onSuccess: () => {
+      closeCaptainSettings();
+      if ([`/bots/${captain.id}`, `/threads/${captain.id}`].includes(nav.pathname)) nav.push("/new");
+      toast.success("Captain deleted");
+    },
+    onError: (err) => toast.error(err.message || "Couldn’t delete captain"),
+  });
+  return (
+    <div className="flex items-center justify-between gap-4 border-t-[0.5px] border-border-1 pt-4">
+      <span className="text-caption text-muted-foreground-2">Deleting this captain archives its crew threads.</span>
+      <Button variant="destructiveGhost" size="sm" onClick={() => setConfirm(true)}>Delete captain</Button>
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent className="flat-overlay sm:max-w-[380px]">
+          <DialogTitle className="truncate pr-6">Delete {captain.title}?</DialogTitle>
+          <DialogDescription>The captain and its integration threads will be deleted. Its crew will be archived. This can’t be undone.</DialogDescription>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={deleteCaptain}>Delete captain</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

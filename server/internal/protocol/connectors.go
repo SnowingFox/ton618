@@ -117,6 +117,8 @@ type ExternalConversation struct {
 	Meta          ExternalConversationMeta `json:"meta"`
 	// DisplayName is the person (DM) or chat (group) name shown in the Integrations view.
 	DisplayName string `json:"displayName,omitempty"`
+	// AvatarURL is the cached person (DM) or group chat avatar URL.
+	AvatarURL string `json:"avatarUrl,omitempty"`
 	// Muted: no unread dot and no needs-you notice in the captain's main chat. Paused: messages
 	// are logged but the captain does not answer them.
 	Muted  bool   `json:"muted,omitempty"`
@@ -173,24 +175,50 @@ type IntegrationConversation struct {
 	// Last line of the conversation (either direction).
 	LastMessage *ConversationMessage `json:"lastMessage,omitempty"`
 	// Crew threads the conversation started, issues it opened.
-	CrewCount       int `json:"crewCount"`
-	ActiveCrewCount int `json:"activeCrewCount"`
-	IssueCount      int `json:"issueCount"`
-	IssuesToday     int `json:"issuesToday"`
+	CrewCount          int      `json:"crewCount"`
+	ActiveCrewCount    int      `json:"activeCrewCount"`
+	WorkingThreadCount int      `json:"workingThreadCount"`
+	CompletedCrewCount int      `json:"completedCrewCount"`
+	IssueCount         int      `json:"issueCount"`
+	OpenIssueCount     int      `json:"openIssueCount"`
+	DoneIssueCount     int      `json:"doneIssueCount"`
+	IssuesToday        int      `json:"issuesToday"`
+	CrewThreadIDs      []string `json:"crewThreadIds,omitempty"`
+	IssueCodes         []string `json:"issueCodes,omitempty"`
 }
 
 // IntegrationProviderSummary counts one integration's conversations (the Overview line).
 type IntegrationProviderSummary struct {
-	Kind        ConnectorKind `json:"kind"`
-	Label       string        `json:"label"` // "Lark" | "Feishu" | "GitHub"
-	ConnectorID string        `json:"connectorId"`
-	Status      string        `json:"status"`
-	DMs         int           `json:"dms"`
-	Groups      int           `json:"groups"`
-	Active      int           `json:"active"`
-	NeedsYou    int           `json:"needsYou"`
-	Unread      int           `json:"unread"`
-	IssuesToday int           `json:"issuesToday"`
+	Kind             ConnectorKind `json:"kind"`
+	Label            string        `json:"label"` // "Lark" | "Feishu" | "GitHub"
+	BotName          string        `json:"botName,omitempty"`
+	ConnectorID      string        `json:"connectorId"`
+	Status           string        `json:"status"`
+	DMs              int           `json:"dms"`
+	Groups           int           `json:"groups"`
+	Active           int           `json:"active"`
+	WorkingThreads   int           `json:"workingThreads"`
+	CompletedThreads int           `json:"completedThreads"`
+	NeedsYou         int           `json:"needsYou"`
+	Unread           int           `json:"unread"`
+	OpenIssues       int           `json:"openIssues"`
+	DoneIssues       int           `json:"doneIssues"`
+	IssuesToday      int           `json:"issuesToday"`
+}
+
+// IntegrationActiveThread is a running or needs-you thread tied to an integration conversation.
+type IntegrationActiveThread struct {
+	ID                    string       `json:"id"`
+	Code                  string       `json:"code,omitempty"`
+	Title                 string       `json:"title"`
+	Status                ThreadStatus `json:"status"`
+	ModelKey              string       `json:"modelKey,omitempty"`
+	LastActivityAt        string       `json:"lastActivityAt,omitempty"`
+	ConversationID        string       `json:"conversationId"`
+	ConversationName      string       `json:"conversationName"`
+	ConversationAvatarURL string       `json:"conversationAvatarUrl,omitempty"`
+	ConversationKind      string       `json:"conversationKind"`
+	IsIntegrationThread   bool         `json:"isIntegrationThread,omitempty"`
 }
 
 // BotIntegrations is GET /api/bots/{id}/integrations.
@@ -198,6 +226,7 @@ type BotIntegrations struct {
 	BotID         string                       `json:"botId"`
 	Providers     []IntegrationProviderSummary `json:"providers"`
 	Conversations []IntegrationConversation    `json:"conversations"`
+	ActiveThreads []IntegrationActiveThread    `json:"activeThreads,omitempty"`
 }
 
 // IntegrationConversationDetail is GET /api/connectors/conversations/{id}/detail.

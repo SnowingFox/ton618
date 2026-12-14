@@ -32,7 +32,6 @@ import {
   useTargets,
   useThreadPRs,
   useWakeMachine,
-  type Issue,
   type PullRequestInfo,
   type QuestionBlock,
   type Thread,
@@ -78,11 +77,13 @@ import { getSideChatStore, useSideChat } from "./side-chat-store";
 import { SideChatTab } from "./side-chat-tab";
 import {
   isBotOnlyWorkspacePanelTab,
+  visiblePanelTabs,
   isIssueTabId,
   isSideTabId,
   parseIssueTabId,
   parseSideTabId,
   useThreadWorkspacePanelState,
+  type IssueTabRef,
   useWorkspacePanelStore,
   type WorkspacePanelTab,
   type WorkspacePanelTabId,
@@ -255,7 +256,7 @@ export function WorkspacePanel({
 
   const bot = useBotIdentity(threadId, thread, isBot);
   const handleOpenIssue = React.useCallback(
-    (issue: Issue) => openIssueTab(threadId, { id: issue.id, code: issue.code }, defaults),
+    (issue: IssueTabRef) => openIssueTab(threadId, issue, defaults),
     [openIssueTab, threadId, defaults],
   );
   const handleIssueTabResolved = React.useCallback(
@@ -356,17 +357,6 @@ export function WorkspacePanel({
         Icon: CircleDot,
         badge: openIssueCount > 0 ? openIssueCount : undefined,
       },
-      ...(isBot
-        ? [
-            {
-              id: "integrations" as const,
-              label: "Integrations",
-              description: "Lark DMs and groups, off the main chat",
-              Icon: Plug,
-              badge: integrationAttention > 0 ? integrationAttention : undefined,
-            },
-          ]
-        : []),
       {
         id: "files",
         label: "Files",
@@ -413,7 +403,7 @@ export function WorkspacePanel({
       },
     );
     return items;
-  }, [isBot, openIssueCount, integrationAttention, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
+  }, [isBot, openIssueCount, changedCount, browserAvailable, onOpenBrowser, openPRCount]);
 
   const filteredMenuItems = React.useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
@@ -428,9 +418,7 @@ export function WorkspacePanel({
   if (!mounted) return null;
 
   // Bot-only tabs (Setup, Integrations) drop out when switching from a bot to a non-bot thread.
-  const visibleTabs = panelState.openTabs.filter((tab) =>
-    isBotOnlyWorkspacePanelTab(tab) ? isBot : true,
-  );
+  const visibleTabs = visiblePanelTabs(panelState.openTabs, isBot);
   const activeTab: WorkspacePanelTabId =
     isBotOnlyWorkspacePanelTab(panelState.activeTab) && !isBot
       ? "overview"
@@ -482,8 +470,7 @@ export function WorkspacePanel({
             if (!issueRef && !sideRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? (sideRef ? "Side chat" : "Tab");
             const selected = activeTab === tab;
-            const pinned = tab === "overview" || tab === "issues";
-            const closeable = tab !== "overview";
+            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations";
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -495,7 +482,7 @@ export function WorkspacePanel({
                 data-tab={tab}
                 className={cn(
                   "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
-                  closeable && !pinned ? "pl-2 pr-1" : "px-2",
+                  closeable ? "pl-2 pr-1" : "px-2",
                   selected
                     ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
@@ -524,7 +511,7 @@ export function WorkspacePanel({
                     </span>
                   )}
                 </button>
-                {closeable && !pinned && (
+                {closeable && (
                   <button
                     type="button"
                     aria-label={`Close ${label} tab`}
@@ -569,7 +556,7 @@ export function WorkspacePanel({
             >
               <Plus className="size-3.5" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="bottom" align="start" className="w-64 p-1">
+            <DropdownMenuContent side="bottom" align="start" className="w-64 p-1 flat-overlay">
               <div
                 className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2 pb-1.5 mb-1"
                 onClick={(e) => e.stopPropagation()}

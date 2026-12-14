@@ -1165,6 +1165,7 @@ export function useDeleteThread() {
       discardThreadSnapshot(id);
       useThreadStreamStore.getState().clearThread(id);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
   });

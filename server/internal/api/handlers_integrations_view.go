@@ -36,15 +36,22 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) (protocol.BotIntegrations, error) {
-	out := protocol.BotIntegrations{BotID: bot.ID, Providers: []protocol.IntegrationProviderSummary{}, Conversations: []protocol.IntegrationConversation{}}
+	out := protocol.BotIntegrations{
+		BotID:         bot.ID,
+		Providers:     []protocol.IntegrationProviderSummary{},
+		Conversations: []protocol.IntegrationConversation{},
+		ActiveThreads: []protocol.IntegrationActiveThread{},
+	}
 	conns, err := s.db.ListConnectors(ctx, bot.WorkspaceID)
 	if err != nil {
 		return out, err
 	}
 	var mine []protocol.Connector
+	connByID := make(map[string]protocol.Connector)
 	for _, c := range conns {
 		if c.BotID == bot.ID && c.Kind == protocol.ConnectorKindLark {
 			mine = append(mine, c)
+			connByID[c.ID] = c
 		}
 	}
 	if len(mine) == 0 {
@@ -54,14 +61,25 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 	if err != nil {
 		return out, err
 	}
-	rows, err := s.integrationRows(ctx, bot, convs)
+	convs = s.backfillConversationProfiles(ctx, connByID, convs)
+	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs)
 	if err != nil {
 		return out, err
 	}
 	out.Conversations = rows
-	today := startOfDay(time.Now())
+	out.ActiveThreads = activeThreads
 	for _, c := range mine {
-		p := protocol.IntegrationProviderSummary{Kind: c.Kind, Label: larkCloudLabel(c), ConnectorID: c.ID, Status: c.Status}
+		botName := strings.TrimSpace(c.Name)
+		if c.Lark != nil && strings.TrimSpace(c.Lark.BotName) != "" {
+			botName = strings.TrimSpace(c.Lark.BotName)
+		}
+		p := protocol.IntegrationProviderSummary{
+			Kind:        c.Kind,
+			Label:       larkCloudLabel(c),
+			BotName:     connectors.CleanLarkDisplayName(botName),
+			ConnectorID: c.ID,
+			Status:      c.Status,
+		}
 		for _, row := range rows {
 			if row.ConnectorID != c.ID {
 				continue
@@ -74,18 +92,56 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 			if row.Status == protocol.IntegrationStatusRunning || row.ActiveCrewCount > 0 {
 				p.Active++
 			}
+			p.WorkingThreads += row.WorkingThreadCount
+			p.CompletedThreads += row.CompletedCrewCount
 			if row.Status == protocol.IntegrationStatusNeedsYou && !row.Muted {
 				p.NeedsYou++
 			}
 			if row.Unread {
 				p.Unread++
 			}
+			p.OpenIssues += row.OpenIssueCount
+			p.DoneIssues += row.DoneIssueCount
 			p.IssuesToday += row.IssuesToday
 		}
-		_ = today
 		out.Providers = append(out.Providers, p)
 	}
 	return out, nil
+}
+
+// Backfill legacy chats as the panel polls. A missing scope or unavailable profile must
+// never prevent reading the conversation. The manager caches misses as well as hits.
+func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[string]protocol.Connector, convs []protocol.ExternalConversation) []protocol.ExternalConversation {
+	if s.connectors == nil {
+		return convs
+	}
+	lookup, cancel := context.WithTimeout(ctx, 800*time.Millisecond)
+	defer cancel()
+	for i := range convs {
+		conv := &convs[i]
+		c, ok := conns[conv.ConnectorID]
+		if !ok || lookup.Err() != nil {
+			continue
+		}
+		name := connectors.CleanLarkDisplayName(conv.DisplayName)
+		if name != "" && conv.AvatarURL != "" {
+			continue
+		}
+		profile := s.connectors.ResolveLarkConversationProfile(lookup, c, *conv)
+		if name != "" {
+			profile.Name = name
+		}
+		if conv.AvatarURL != "" {
+			profile.AvatarURL = conv.AvatarURL
+		}
+		if profile.Name == name && profile.AvatarURL == conv.AvatarURL {
+			continue
+		}
+		// Only update the profile cache. A GET must not rewrite thread state or user titles.
+		_ = s.db.UpdateConversationProfile(ctx, *conv, profile.Name, profile.AvatarURL)
+		conv.DisplayName, conv.AvatarURL = profile.Name, profile.AvatarURL
+	}
+	return convs
 }
 
 func larkCloudLabel(c protocol.Connector) string {
@@ -101,23 +157,28 @@ func startOfDay(t time.Time) time.Time {
 }
 
 // integrationRows turns conversations into Integrations view rows (thread state, last message,
-// crew and issue counts), most recently active first.
-func (s *Server) integrationRows(ctx context.Context, bot protocol.Thread, convs []protocol.ExternalConversation) ([]protocol.IntegrationConversation, error) {
+// crew and issue counts), most recently active first, and collects active threads for Overview.
+func (s *Server) integrationRows(
+	ctx context.Context,
+	bot protocol.Thread,
+	connByID map[string]protocol.Connector,
+	convs []protocol.ExternalConversation,
+) ([]protocol.IntegrationConversation, []protocol.IntegrationActiveThread, error) {
 	ids := make([]string, 0, len(convs))
 	for _, c := range convs {
 		ids = append(ids, c.ID)
 	}
 	last, err := s.db.LastConversationMessages(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	issues, err := s.db.ConversationIssueIDs(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, Limit: 500})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := make(map[string]protocol.Thread, len(threads))
 	for _, t := range threads {
@@ -125,21 +186,34 @@ func (s *Server) integrationRows(ctx context.Context, bot protocol.Thread, convs
 	}
 	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, Limit: 500})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	crewByOrigin := map[string][]protocol.Thread{}
+	var turns []string
 	for _, t := range crew {
 		if t.OriginThreadID != "" {
 			crewByOrigin[t.OriginThreadID] = append(crewByOrigin[t.OriginThreadID], t)
+			if t.Status == protocol.ThreadStatusIdle && t.LastTurnID != "" {
+				turns = append(turns, t.LastTurnID)
+			}
 		}
+	}
+	completed, err := s.db.CompletedConversationTurns(ctx, turns)
+	if err != nil {
+		return nil, nil, err
 	}
 	today := startOfDay(time.Now())
 	out := make([]protocol.IntegrationConversation, 0, len(convs))
+	activeThreads := make([]protocol.IntegrationActiveThread, 0)
 	for _, c := range convs {
+		cloud := "Feishu"
+		if conn, ok := connByID[c.ConnectorID]; ok {
+			cloud = larkCloudLabel(conn)
+		}
 		row := protocol.IntegrationConversation{ExternalConversation: c, Kind: connectors.LarkConversationKind(c.Meta, c.ExternalKey)}
-		row.Name = integrationName(c, row.Kind)
+		row.Name = integrationName(c, row.Kind, cloud)
 		if m, ok := last[c.ID]; ok {
-			mm := m
+			mm := sanitizeConversationMessage(m, row.Name, row.Kind, cloud)
 			row.LastMessage = &mm
 		}
 		th, hasThread := byID[c.ThreadID]
@@ -149,23 +223,71 @@ func (s *Server) integrationRows(ctx context.Context, bot protocol.Thread, convs
 			if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) && th.Status == protocol.ThreadStatusIdle {
 				row.ThreadStatus = protocol.ThreadStatusRunning
 			}
-		}
-		for _, t := range crewByOrigin[c.ThreadID] {
-			row.CrewCount++
-			if t.Status == protocol.ThreadStatusRunning || threadNeedsAttention(t.Status) {
-				row.ActiveCrewCount++
+			if row.ThreadStatus == protocol.ThreadStatusRunning {
+				row.WorkingThreadCount++
 			}
-		}
-		for _, iss := range issues[c.ID] {
-			row.IssueCount++
-			if !iss.CreatedAt.Before(today) {
-				row.IssuesToday++
+			if row.ThreadStatus == protocol.ThreadStatusRunning || threadNeedsAttention(row.ThreadStatus) {
+				activeThreads = append(activeThreads, protocol.IntegrationActiveThread{
+					ID:                    th.ID,
+					Code:                  th.Code,
+					Title:                 row.Name,
+					Status:                row.ThreadStatus,
+					ModelKey:              th.ModelKey,
+					LastActivityAt:        th.LastActivityAt,
+					ConversationID:        c.ID,
+					ConversationName:      row.Name,
+					ConversationAvatarURL: c.AvatarURL,
+					ConversationKind:      row.Kind,
+					IsIntegrationThread:   true,
+				})
 			}
 		}
 		crewNeeds := false
 		for _, t := range crewByOrigin[c.ThreadID] {
-			if threadNeedsAttention(t.Status) {
+			st := t.Status
+			if s.coordinator != nil && s.coordinator.IsTurnActive(t.ID) && st == protocol.ThreadStatusIdle {
+				st = protocol.ThreadStatusRunning
+			}
+			row.CrewCount++
+			row.CrewThreadIDs = append(row.CrewThreadIDs, t.ID)
+			if st == protocol.ThreadStatusRunning {
+				row.WorkingThreadCount++
+				row.ActiveCrewCount++
+			} else if threadNeedsAttention(st) {
+				row.ActiveCrewCount++
 				crewNeeds = true
+			} else if st == protocol.ThreadStatusIdle && completed[t.LastTurnID] {
+				row.CompletedCrewCount++
+			}
+			if st == protocol.ThreadStatusRunning || threadNeedsAttention(st) {
+				activeThreads = append(activeThreads, protocol.IntegrationActiveThread{
+					ID:                    t.ID,
+					Code:                  t.Code,
+					Title:                 firstNonBlank(t.Title, t.Code, "Crew thread"),
+					Status:                st,
+					ModelKey:              t.ModelKey,
+					LastActivityAt:        t.LastActivityAt,
+					ConversationID:        c.ID,
+					ConversationName:      row.Name,
+					ConversationAvatarURL: c.AvatarURL,
+					ConversationKind:      row.Kind,
+				})
+			}
+		}
+		for _, iss := range issues[c.ID] {
+			row.IssueCount++
+			if iss.Code != "" {
+				row.IssueCodes = append(row.IssueCodes, iss.Code)
+			}
+			switch iss.Status {
+			case "done":
+				row.DoneIssueCount++
+			case "cancelled", "canceled":
+			default:
+				row.OpenIssueCount++
+			}
+			if !iss.CreatedAt.Before(today) {
+				row.IssuesToday++
 			}
 		}
 		row.Status = integrationStatus(c, row.ThreadStatus, crewNeeds)
@@ -173,7 +295,15 @@ func (s *Server) integrationRows(ctx context.Context, bot protocol.Thread, convs
 		out = append(out, row)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return lastActivity(out[i]).After(lastActivity(out[j])) })
-	return out, nil
+	sort.SliceStable(activeThreads, func(i, j int) bool {
+		ni := threadNeedsAttention(activeThreads[i].Status)
+		nj := threadNeedsAttention(activeThreads[j].Status)
+		if ni != nj {
+			return ni
+		}
+		return activeThreads[i].LastActivityAt > activeThreads[j].LastActivityAt
+	})
+	return out, activeThreads, nil
 }
 
 // integrationStatus: paused wins, then needs you (the thread or its crew wait on the owner), then
@@ -216,9 +346,9 @@ func lastActivity(r protocol.IntegrationConversation) time.Time {
 	return t
 }
 
-// integrationName is the person (DM) or chat (group) name, falling back to what is known.
-func integrationName(c protocol.ExternalConversation, kind string) string {
-	if n := strings.TrimSpace(c.DisplayName); n != "" {
+// integrationName is the person (DM) or chat (group) name, never exposing a raw Lark open_id.
+func integrationName(c protocol.ExternalConversation, kind, cloud string) string {
+	if n := connectors.CleanLarkDisplayName(c.DisplayName); n != "" {
 		if kind == protocol.IntegrationKindTopic {
 			return n + " · topic"
 		}
@@ -226,15 +356,33 @@ func integrationName(c protocol.ExternalConversation, kind string) string {
 	}
 	switch kind {
 	case protocol.IntegrationKindDM:
-		if c.Meta.Sender != "" {
-			return c.Meta.Sender
+		if n := connectors.CleanLarkDisplayName(c.Meta.Sender); n != "" {
+			return n
 		}
-		return "Direct message"
+		if cloud == "" {
+			cloud = "Lark"
+		}
+		return cloud + " user"
 	case protocol.IntegrationKindTopic:
 		return "Group topic"
 	default:
 		return "Group chat"
 	}
+}
+
+func sanitizeConversationMessage(m protocol.ConversationMessage, convName, kind, cloud string) protocol.ConversationMessage {
+	if m.Direction == "in" {
+		clean := connectors.CleanLarkDisplayName(m.SenderName)
+		if clean == "" {
+			if kind == protocol.IntegrationKindDM && convName != "" {
+				clean = convName
+			} else if cloud != "" {
+				clean = cloud + " user"
+			}
+		}
+		m.SenderName = clean
+	}
+	return m
 }
 
 // GET /api/connectors/conversations/{id}/detail
@@ -244,20 +392,36 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	rows, err := s.integrationRows(ctx, bot, []protocol.ExternalConversation{conv})
+	connByID := map[string]protocol.Connector{}
+	cloud := "Feishu"
+	if c, err := s.db.GetConnector(ctx, conv.ConnectorID); err == nil {
+		connByID[c.ID] = c
+		cloud = larkCloudLabel(c)
+	}
+	backfilled := s.backfillConversationProfiles(ctx, connByID, []protocol.ExternalConversation{conv})
+	rows, _, err := s.integrationRows(ctx, bot, connByID, backfilled)
 	if err != nil || len(rows) == 0 {
 		handleDBError(w, err, "load conversation failed")
 		return
 	}
-	detail := protocol.IntegrationConversationDetail{Conversation: rows[0], Crew: []protocol.Thread{}, Issues: []protocol.Issue{}}
-	if detail.Messages, err = s.db.ListConversationMessages(ctx, conv.ID, 100); err != nil {
+	convRow := rows[0]
+	detail := protocol.IntegrationConversationDetail{Conversation: convRow, Crew: []protocol.Thread{}, Issues: []protocol.Issue{}}
+	msgs, err := s.db.ListConversationMessages(ctx, conv.ID, 100)
+	if err != nil {
 		handleDBError(w, err, "load messages failed")
 		return
 	}
+	for i := range msgs {
+		msgs[i] = sanitizeConversationMessage(msgs[i], convRow.Name, convRow.Kind, cloud)
+	}
+	detail.Messages = msgs
 	if conv.ThreadID != "" {
 		if th, err := s.db.GetThread(ctx, conv.ThreadID); err == nil {
 			if s.coordinator != nil && s.coordinator.IsTurnActive(th.ID) && th.Status == protocol.ThreadStatusIdle {
 				th.Status = protocol.ThreadStatusRunning
+			}
+			if th.TitleSource == "auto" {
+				th.Title = convRow.Name
 			}
 			detail.Thread = &th
 			if previews, err := s.db.ListLatestThreadPreviews(ctx, th.WorkspaceID); err == nil {

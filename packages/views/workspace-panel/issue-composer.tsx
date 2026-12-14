@@ -236,7 +236,7 @@ export function GitHubImportPopover({
         <Download className="size-3" />
         {!triggerClassName && <span className="hidden sm:inline">GitHub</span>}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(21rem,calc(100vw-1.5rem))] gap-0 p-0">
+      <PopoverContent align="end" className="flat-overlay w-[min(21rem,calc(100vw-1.5rem))] gap-0 p-0">
         <div className="flex items-center justify-between border-b-[0.5px] border-border-1 px-3 py-2">
           <span className="text-caption font-medium text-foreground">Import GitHub issues</span>
           <span className="text-micro text-muted-foreground-3 tabular-nums">

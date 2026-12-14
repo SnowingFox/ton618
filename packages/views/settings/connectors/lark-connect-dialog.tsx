@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, MessageCircle, Plus } from "lucide-react";
+import { ArrowLeft, MessageSquare, Plus } from "lucide-react";
 import {
   useCaptains,
   useConnectors,
@@ -68,7 +68,7 @@ export function LarkConnectDialog({
   startManual = false,
 }: {
   onClose: () => void;
-  /** Opened for one captain: it answers, so the picker shows only that captain. */
+  /** A captain-specific setup keeps that captain in both connection flows. */
   botId?: string;
   /** Open straight on the manual (existing app) form. */
   startManual?: boolean;
@@ -102,7 +102,6 @@ export function LarkConnectDialog({
   const selectedBot = bots.find((b) => b.id === botId);
   const captainName = selectedBot?.title ?? "your captain";
   const cloud = larkRegionLabel(session?.region ?? region);
-  const pickable = fixedBotId ? bots.filter((b) => b.id === fixedBotId) : bots;
 
   const finish = () => {
     onClose();
@@ -112,7 +111,7 @@ export function LarkConnectDialog({
   if (step === "manual") {
     return (
       <Dialog open onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="sm:max-w-[480px]">
+        <DialogContent className="sm:max-w-[480px] flat-overlay">
           <DialogHeader>
             <DialogTitle>Use an existing {larkRegionLabel(region)} app</DialogTitle>
             <DialogDescription>For a custom app you already made in the developer console.</DialogDescription>
@@ -121,7 +120,7 @@ export function LarkConnectDialog({
             region={region}
             onRegion={setRegion}
             botId={botId}
-            onBot={setBotId}
+            onBot={fixedBotId ? undefined : setBotId}
             bots={bots}
             loadingBots={captainsQuery.isLoading}
             onDone={onClose}
@@ -134,7 +133,7 @@ export function LarkConnectDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-slot="lark-connect-dialog" data-step={step} className="gap-5 sm:max-w-[440px]">
+      <DialogContent data-slot="lark-connect-dialog" data-step={step} className="gap-5 sm:max-w-[440px] flat-overlay">
         {step === "done" ? (
           <ConnectedMoment
             botName={session?.botName || session?.connector?.lark?.botName || session?.connector?.name || "Your bot"}
@@ -144,9 +143,9 @@ export function LarkConnectDialog({
           <DialogHeader className="gap-2.5">
             <StepIndicator current={step === "pick" ? 1 : 2} total={2} />
             <div className="flex flex-col gap-1">
-              <DialogTitle>{step === "pick" ? "Connect a bot" : `Scan with ${cloud}`}</DialogTitle>
+              <DialogTitle>{step === "pick" ? (fixedBotId ? "Connect Lark / Feishu" : "Connect a bot") : `Scan with ${cloud}`}</DialogTitle>
               <DialogDescription className="text-caption text-muted-foreground-2">
-                {step === "pick" ? "Choose the captain that answers." : `It creates a bot for ${captainName}.`}
+                {step === "pick" ? (fixedBotId ? `Choose the region for ${captainName}.` : "Choose the captain that answers.") : `It creates a bot for ${captainName}.`}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -154,21 +153,19 @@ export function LarkConnectDialog({
 
         {step === "pick" && (
           <div className="flex flex-col gap-4">
-            <CaptainPicker
-              bots={pickable}
-              loading={captainsQuery.isLoading}
-              value={botId}
-              onChange={setBotId}
-              connectors={connectors}
-              onCreate={
-                fixedBotId
-                  ? undefined
-                  : () => {
-                      onClose();
-                      openNewCaptainDialog();
-                    }
-              }
-            />
+            {!fixedBotId && (
+              <CaptainPicker
+                bots={bots}
+                loading={captainsQuery.isLoading}
+                value={botId}
+                onChange={setBotId}
+                connectors={connectors}
+                onCreate={() => {
+                  onClose();
+                  openNewCaptainDialog();
+                }}
+              />
+            )}
             <div className="flex items-center justify-between gap-3">
               <span id="lark-region-label" className="text-caption text-muted-foreground-1">
                 Region
@@ -293,7 +290,7 @@ export function ChatLink({
       onClick={onOpen}
       className={buttonVariants({ variant: "default", size })}
     >
-      <MessageCircle className="size-3.5" />
+      <MessageSquare className="size-3.5" />
       Open chat in {larkRegionLabel(region)}
     </a>
   );
@@ -434,7 +431,7 @@ function BotSelect({
       <SelectTrigger id={id} className="w-full">
         <SelectValue>{selectedTitle ?? (bots.length === 0 ? "No captains yet" : "Pick a captain")}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className="flat-overlay">
         {bots.map((b) => (
           <SelectItem key={b.id} value={b.id}>
             {b.title}
@@ -471,7 +468,7 @@ function ManualStep({
   region: LarkDomain;
   onRegion: (r: LarkDomain) => void;
   botId: string;
-  onBot: (id: string) => void;
+  onBot?: (id: string) => void;
   bots: readonly { id: string; title: string }[];
   loadingBots: boolean;
   onDone: () => void;
@@ -504,7 +501,7 @@ function ManualStep({
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      <ol className="flex flex-col gap-2 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5 text-caption text-muted-foreground-1 shadow-card">
+      <ol className="flex flex-col gap-2 rounded-lg border-[0.5px] border-card-hairline bg-card px-3 py-2.5 text-caption text-muted-foreground-1">
         <ChecklistItem n={1}>
           Create a custom app at{" "}
           <a href={larkConsoleAppsUrl(region)} target="_blank" rel="noreferrer" className="text-foreground underline-offset-4 hover:underline">
@@ -530,7 +527,7 @@ function ManualStep({
             <SelectTrigger className="w-full">
               <SelectValue>{region === "lark" ? "Lark" : "Feishu 飞书"}</SelectValue>
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="flat-overlay">
               <SelectItem value="feishu">Feishu 飞书</SelectItem>
               <SelectItem value="lark">Lark</SelectItem>
             </SelectContent>
@@ -538,7 +535,11 @@ function ManualStep({
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="manual-bot">Captain</Label>
-          <BotSelect id="manual-bot" botId={botId} onBot={onBot} bots={bots} loading={loadingBots} selectedTitle={selectedBot?.title} />
+          {onBot ? (
+            <BotSelect id="manual-bot" botId={botId} onBot={onBot} bots={bots} loading={loadingBots} selectedTitle={selectedBot?.title} />
+          ) : (
+            <Input id="manual-bot" readOnly value={selectedBot?.title ?? "Your captain"} />
+          )}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3">

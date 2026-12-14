@@ -160,7 +160,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview") return prev;
+  if (tab === "overview" || tab === "integrations") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -294,6 +294,13 @@ export function closeSideTabState(
 
 /** Tabs that only exist on captain (bot) panels. */
 export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations"];
+
+/** Resident tabs are always first, even for saved layouts predating Integrations. */
+export function visiblePanelTabs(tabs: readonly WorkspacePanelTabId[], isBot: boolean): WorkspacePanelTabId[] {
+  if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
+  const resident: WorkspacePanelTabId[] = ["overview", "issues", "integrations"];
+  return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
+}
 
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
   return (BOT_ONLY_WORKSPACE_PANEL_TABS as readonly string[]).includes(tab);
