@@ -45,6 +45,10 @@ type Config struct {
 	SecretKeyFile          string // TON618_SECRET_KEY_FILE: generated key used when SecretKey is empty (default ~/.ton618/secret.key, 0600)
 	GitHubAllowed          string // TON618_GITHUB_ALLOWED: GitHub logins and org:<name> allowed to sign in (empty: only the first user, who becomes the owner)
 	BillingDefaultPlan     string // TON618_BILLING_DEFAULT_PLAN: plan a never-changed free workspace starts on (default "lite" in local auth mode, none otherwise; "free" disables)
+	// BillingInstantTopUp (TON618_BILLING_INSTANT_TOPUP=1) lets self-serve checkout grant credits
+	// and plans without Stripe, for local development. Ignored unless BillingInstantTopUpError
+	// is nil (a loopback, non-production server); without Stripe or this flag, checkout is 503.
+	BillingInstantTopUp bool
 	// AuthTrustedNetworks (TON618_AUTH_TRUSTED_NETWORKS): comma-separated CIDRs whose tokenless
 	// callers count as the local owner in local auth mode, like loopback (docker-compose: the
 	// bridge network the host's browser arrives from). Empty = loopback only.
@@ -400,6 +404,7 @@ func Load() Config {
 		defaultPlan = "lite"
 	}
 	cfg.BillingDefaultPlan = strings.ToLower(envOr("TON618_BILLING_DEFAULT_PLAN", defaultPlan))
+	cfg.BillingInstantTopUp = envBool("TON618_BILLING_INSTANT_TOPUP", false)
 	cfg.AuthTrustedNetworks = strings.TrimSpace(os.Getenv("TON618_AUTH_TRUSTED_NETWORKS"))
 	cfg.MachineAddr = ResolveMachineAddr(os.Getenv("TON618_MACHINE_ADDR"), cfg.Addr)
 	cfg.MachineAddrFile = ExpandHome(envOr("TON618_MACHINE_ADDR_FILE", "~/.ton618/machine-addr.json"))

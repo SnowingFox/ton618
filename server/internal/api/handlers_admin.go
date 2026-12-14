@@ -29,6 +29,10 @@ func (s *Server) mountAdminRoutes(api chi.Router) {
 		r.Get("/stability", s.handleAdminStability)
 		r.Get("/gateway", s.handleAdminGateway)
 		r.Get("/audit", s.handleAdminAudit)
+		// Operator-only manual grants (handlers check requireBillingOperator on top of
+		// requireAdmin: a workspace admin is not the operator).
+		r.Post("/billing/topup", s.handleBillingTopUp)
+		r.Post("/billing/plan", s.handleChangeBillingPlan)
 	})
 }
 

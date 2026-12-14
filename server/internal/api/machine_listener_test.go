@@ -200,7 +200,8 @@ func TestMachineListenerRequiresTokens(t *testing.T) {
 		{"tokenless whoami, local host header", "GET", "/api/auth/whoami", "127.0.0.1:8671", "", 401},
 		{"tokenless api keys", "GET", "/api/api-keys", mhost, "", 401},
 		{"tokenless key mint", "POST", "/api/api-keys", "localhost:8671", "", 401},
-		{"tokenless top-up", "POST", "/api/billing/topup", mhost, "", 401},
+		{"tokenless top-up", "POST", "/api/admin/billing/topup", mhost, "", 401},
+		{"tokenless checkout", "POST", "/api/billing/checkout/credits", mhost, "", 401},
 		{"tokenless threads", "GET", "/api/threads", "127.0.0.1:8671", "", 401},
 		// Tokens work with their usual scopes.
 		{"api key whoami", "GET", "/api/auth/whoami", mhost, "READ", 200},

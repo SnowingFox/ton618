@@ -755,8 +755,8 @@ func (s *Server) Router() http.Handler {
 		api.Get("/billing/account", s.handleGetBillingAccount)
 		api.Get("/billing/ledger", s.handleListBillingLedger)
 		api.Get("/billing/usage", s.handleGetBillingUsage)
-		api.Post("/billing/topup", s.handleBillingTopUp)
-		api.Post("/billing/plan", s.handleChangeBillingPlan)
+		// Manual credit/plan grants (no payment) are operator-only: /api/admin/billing/* in
+		// mountAdminRoutes. Workspace admins fund through /api/billing/checkout/* (Stripe).
 
 		// Permission connectors & grants (W5)
 		api.Get("/permissions/connectors", s.handleListPermissionConnectors)

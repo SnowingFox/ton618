@@ -308,8 +308,8 @@ type Access struct {
 }
 
 // RequiredAccess maps an /api route to the scope an API key needs:
-//   - admin: /admin/*, billing top-up/plan, grant writes, connector discovery (and the
-//     admin flag);
+//   - admin: /admin/* (including the operator's billing grants), billing checkout/policy/portal,
+//     grant writes, connector discovery (and the admin flag);
 //   - whoami and api-keys: every key (a key manages its own keys, minting only its scopes);
 //   - threads/captains/fleet writes and turn control: threads;
 //   - machines, devices, environments, prebuilds writes: machines;
@@ -321,7 +321,7 @@ func RequiredAccess(method, path string) Access {
 	switch {
 	case p == "/admin" || strings.HasPrefix(p, "/admin/") || p == "/server/reload":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
-	case p == "/billing/topup" || p == "/billing/plan" || p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
+	case p == "/billing/policy" || strings.HasPrefix(p, "/billing/checkout/") || p == "/billing/portal":
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
 	case strings.HasPrefix(p, "/grants") && p != "/grants/check" && !read:
 		return Access{Scope: auth.ScopeAdmin, Admin: true}
