@@ -19,6 +19,8 @@ import {
   useMcpServers,
   usePlatform,
   useUpdateWorkspaceSkill,
+  ADMIN_ONLY_HINT,
+  useCanChangeWorkspaceConfig,
   useWorkspaceSkills,
   type LocalDiscoveryResult,
   type LocalMCPCandidate,
@@ -51,7 +53,16 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { AdminOnlyNote } from "../common/admin-only-note";
+
+/** Tooltip on a control a member can see but not use (same copy as the note). */
+const ADMIN_ONLY_TITLE = ADMIN_ONLY_HINT;
 import { SettingsPageHeader } from "./settings-page-header";
+
+/** Personal MCP rows run only in their owner's turns; everything else is shared config. */
+function isPersonalScope(scope: string | undefined): boolean {
+  return scope === "personal" || scope === "user";
+}
 
 function sourceLabel(source?: string): string {
   switch (source) {
@@ -91,12 +102,14 @@ export function McpSettings(): React.JSX.Element {
   const updateSkill = useUpdateWorkspaceSkill();
   const deleteSkill = useDeleteWorkspaceSkill();
   const importMcps = useImportMCPServers();
+  // TON-126: shared skills and MCP servers run in every member's turns; members add personal ones.
+  const { canChange: canShare } = useCanChangeWorkspaceConfig();
 
   // Add MCP dialog state
   const [addOpen, setAddOpen] = React.useState(false);
   const [name, setName] = React.useState("");
   const [transport, setTransport] = React.useState<MCPTransport>("stdio");
-  const [scope, setScope] = React.useState<MCPServerScope>("workspace");
+  const [scope, setScope] = React.useState<MCPServerScope>("personal");
   const [command, setCommand] = React.useState("");
   const [argsText, setArgsText] = React.useState("");
   const [url, setUrl] = React.useState("");
@@ -105,8 +118,13 @@ export function McpSettings(): React.JSX.Element {
   const [importOpen, setImportOpen] = React.useState(false);
   const [discovery, setDiscovery] = React.useState<LocalDiscoveryResult | null>(null);
   const [importScope, setImportScope] = React.useState<"workspace" | "personal">(
-    "workspace",
+    "personal",
   );
+  // Admins default to sharing, as before; members can only add to their personal library.
+  React.useEffect(() => {
+    setScope(canShare ? "workspace" : "personal");
+    setImportScope(canShare ? "workspace" : "personal");
+  }, [canShare]);
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
   const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
 
@@ -336,7 +354,9 @@ export function McpSettings(): React.JSX.Element {
               </Button>
             </div>
           ) : (
-            skills.map((skill) => (
+            skills.map((skill) => {
+              const locked = skill.scope === "workspace" && !canShare;
+              return (
               <SettingsRow
                 key={skill.id}
                 icon={<Sparkles className="size-4" />}
@@ -368,7 +388,8 @@ export function McpSettings(): React.JSX.Element {
                       size="sm"
                       checked={skill.enabled}
                       aria-label={`Toggle ${skill.name}`}
-                      disabled={updateSkill.isPending}
+                      title={locked ? ADMIN_ONLY_TITLE : undefined}
+                      disabled={locked || updateSkill.isPending}
                       onCheckedChange={(checked) => {
                         const next = Boolean(checked);
                         updateSkill.mutate(
@@ -383,26 +404,32 @@ export function McpSettings(): React.JSX.Element {
                         );
                       }}
                     />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Delete ${skill.name}`}
-                      disabled={deleteSkill.isPending}
-                      onClick={() =>
-                        deleteSkill.mutate(skill.id, {
-                          onSuccess: () =>
-                            toast.success(`Removed skill "${skill.name}"`),
-                          onError: (err) => toast.error(err.message),
-                        })
-                      }
-                    >
-                      <Trash2 className="size-3.5 text-destructive" />
-                    </Button>
+                    {!locked && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Delete ${skill.name}`}
+                        disabled={deleteSkill.isPending}
+                        onClick={() =>
+                          deleteSkill.mutate(skill.id, {
+                            onSuccess: () =>
+                              toast.success(`Removed skill "${skill.name}"`),
+                            onError: (err) => toast.error(err.message),
+                          })
+                        }
+                      >
+                        <Trash2 className="size-3.5 text-destructive" />
+                      </Button>
+                    )}
                   </div>
                 }
               />
-            ))
+              );
+            })
+          )}
+          {!canShare && skills.some((sk) => sk.scope === "workspace") && (
+            <AdminOnlyNote className="px-4 py-2.5" />
           )}
         </SettingsCard>
       </SettingsSection>
@@ -418,7 +445,9 @@ export function McpSettings(): React.JSX.Element {
               endpoint, or import from local configs.
             </div>
           ) : (
-            servers.map((srv) => (
+            servers.map((srv) => {
+              const locked = !isPersonalScope(srv.scope) && !canShare;
+              return (
               <SettingsRow
                 key={srv.id}
                 icon={<Plug className="size-4" />}
@@ -439,23 +468,29 @@ export function McpSettings(): React.JSX.Element {
                   </span>
                 }
                 control={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`Remove ${srv.name}`}
-                    onClick={() =>
-                      deleteMcp.mutate(srv.id, {
-                        onSuccess: () => toast.success(`Removed "${srv.name}"`),
-                        onError: (err) => toast.error(err.message),
-                      })
-                    }
-                  >
-                    <Trash2 className="size-3.5 text-destructive" />
-                  </Button>
+                  locked ? undefined : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Remove ${srv.name}`}
+                      onClick={() =>
+                        deleteMcp.mutate(srv.id, {
+                          onSuccess: () => toast.success(`Removed "${srv.name}"`),
+                          onError: (err) => toast.error(err.message),
+                        })
+                      }
+                    >
+                      <Trash2 className="size-3.5 text-destructive" />
+                    </Button>
+                  )
                 }
               />
-            ))
+              );
+            })
+          )}
+          {!canShare && servers.some((srv) => !isPersonalScope(srv.scope)) && (
+            <AdminOnlyNote className="px-4 py-2.5" />
           )}
         </SettingsCard>
       </SettingsSection>
@@ -541,21 +576,26 @@ export function McpSettings(): React.JSX.Element {
                         { id: "workspace" as const, label: "Workspace (shared)" },
                         { id: "personal" as const, label: "Personal" },
                       ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setImportScope(opt.id)}
-                        className={cn(
-                          "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-micro font-medium transition-colors",
-                          importScope === opt.id
-                            ? "bg-card text-foreground shadow-plate"
-                            : "text-muted-foreground-1 hover:text-foreground",
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                    ).map((opt) => {
+                      const off = opt.id === "workspace" && !canShare;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={off}
+                          title={off ? ADMIN_ONLY_TITLE : undefined}
+                          onClick={() => setImportScope(opt.id)}
+                          className={cn(
+                            "h-7 cursor-pointer rounded-[calc(var(--radius-button)-2px)] px-2.5 text-micro font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                            importScope === opt.id
+                              ? "bg-card text-foreground shadow-plate"
+                              : "text-muted-foreground-1 hover:text-foreground",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
 
                   <div className="flex items-center gap-2 text-micro">
@@ -787,12 +827,13 @@ export function McpSettings(): React.JSX.Element {
                       <SelectValue>{scope}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="workspace">workspace</SelectItem>
+                      <SelectItem value="workspace" disabled={!canShare}>workspace</SelectItem>
                       <SelectItem value="personal">personal</SelectItem>
                       <SelectItem value="user">user</SelectItem>
-                      <SelectItem value="project">project</SelectItem>
+                      <SelectItem value="project" disabled={!canShare}>project</SelectItem>
                     </SelectContent>
                   </Select>
+                  {!canShare && <AdminOnlyNote className="text-micro" />}
                 </div>
               </div>
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -44,6 +45,11 @@ func (s *Server) resolveProjectTarget(ctx context.Context, projectID string) (pr
 	if err != nil {
 		return proj, nil, fmt.Errorf("target not found: %w", err)
 	}
+	// TON-126: a project bound to a teammate's personal device (or another tenant's node) never
+	// reads files from it for anyone but that device's owner; the GitHub App fallback still works.
+	if !s.canAccessTarget(ctx, auth.FromContext(ctx), tgtCfg) {
+		return proj, nil, errTeammateDevice
+	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
 		return proj, nil, errDeviceOffline
@@ -72,7 +78,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 	}
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
-	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		// No device to read from: the repository's default branch through the GitHub App.
 		if ov, ok := s.appProjectOverview(r.Context(), proj, commitLimit, summaryOnly); ok {
 			writeJSON(w, http.StatusOK, ov)
@@ -83,7 +89,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 				RemoteURL: proj.RepoURL, Error: "Connect GitHub to preview this repository; threads check it out on a cloud machine."})
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		writeNoProjectDevice(w, err)
 		return
 	}
 	if err != nil {
@@ -360,7 +366,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
-	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		if s.serveAppProjectFile(w, r, proj, relPath) {
 			return
 		}
@@ -368,7 +374,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to read this repository's files.")
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		writeNoProjectDevice(w, err)
 		return
 	}
 	if err != nil {
@@ -524,7 +530,19 @@ var (
 	errCloudProject = errors.New("cloud project")
 	// errDeviceOffline is the actionable copy for a device target whose node is not connected.
 	errDeviceOffline = errors.New("Your device is offline. Use a cloud machine instead, or reconnect the device.")
+	// errTeammateDevice: the project runs on a personal device that isn't the caller's.
+	errTeammateDevice = errors.New("This project runs on a teammate's personal device. Its files are only readable by them.")
 )
+
+// writeNoProjectDevice reports why a project's device couldn't be read (after any GitHub App
+// fallback failed): someone else's personal device (403) or an offline device (503).
+func writeNoProjectDevice(w http.ResponseWriter, err error) {
+	if errors.Is(err, errTeammateDevice) {
+		writeError(w, http.StatusForbidden, "teammate_device", errTeammateDevice.Error())
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+}
 
 // appProjectOverview builds the overview of a project's GitHub repository (default branch)
 // through the App: README, latest commits. ok=false when the App doesn't cover it.
@@ -610,7 +628,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
-	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		slug := projectRepoSlug(proj)
 		if slug != "" && s.appRepoReady(r.Context(), proj.WorkspaceID, slug) {
 			entries, terr := s.github.RepoTree(r.Context(), proj.WorkspaceID, slug, proj.DefaultBranch, query, limit)
@@ -630,7 +648,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to browse this repository's files.")
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		writeNoProjectDevice(w, err)
 		return
 	}
 	if err != nil {

@@ -226,6 +226,17 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		updated.RouteKind = *in.RouteKind
 	}
 	if in.Scope != nil && (*in.Scope == "personal" || *in.Scope == "workspace") {
+		// TON-126: sharing a personal connection puts it in every member's model routes, so only
+		// admins move one to the workspace (canModifyProvider already gates workspace rows).
+		if *in.Scope != existing.Scope && *in.Scope == "workspace" && !s.requireWorkspaceConfigAdmin(w, r) {
+			return
+		}
+		// A shared connection has no owner: turning it personal would leave a personal row every
+		// member could edit (canModifyProvider) yet nobody owns. Remove it instead.
+		if *in.Scope == "personal" && existing.Scope != "personal" {
+			writeError(w, http.StatusBadRequest, "validation_error", "a shared connection can't become personal; remove it or add your own")
+			return
+		}
 		updated.Scope = *in.Scope
 	}
 	if in.BaseURL != nil {

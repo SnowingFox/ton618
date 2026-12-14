@@ -29,6 +29,8 @@ import {
   useTargets,
   useThreads,
   useUpdateProject,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type HarnessId,
   type Project,
   type ProjectCommit,
@@ -74,6 +76,7 @@ import {
   getThreadStatusMeta,
 } from "../common/format";
 import { DeviceOfflineNotice, isDeviceOfflineError } from "../common/device-offline-notice";
+import { AdminOnlyNote } from "../common/admin-only-note";
 import { AppLink, useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { useDebouncedValue } from "./combobox";
@@ -435,6 +438,8 @@ function ProjectSettingsTab({
 }): React.JSX.Element {
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
+  // TON-126: harness, instructions, setup script and delete affect every member's agents here.
+  const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
 
   const [name, setName] = React.useState(project.name);
   const [description, setDescription] = React.useState(project.description ?? "");
@@ -474,10 +479,8 @@ function ProjectSettingsTab({
           name: name.trim(),
           description: description.trim(),
           defaultBranch: defaultBranch.trim(),
-          defaultHarness,
-          setupScript,
-          instructions,
           color,
+          ...(isAdmin ? { defaultHarness, setupScript, instructions } : {}),
         },
       },
       {
@@ -551,7 +554,11 @@ function ProjectSettingsTab({
             />
             <SettingsRow
               title="Default harness"
-              description="Pre-selected coding agent for new threads in this project."
+              description={
+                isAdmin
+                  ? "Pre-selected coding agent for new threads in this project."
+                  : <>Pre-selected coding agent for new threads in this project. <span className="text-muted-foreground-3">{ADMIN_ONLY_HINT}.</span></>
+              }
               className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
               control={
                 <div className="inline-flex w-fit rounded-md bg-secondary p-0.5">
@@ -562,9 +569,11 @@ function ProjectSettingsTab({
                         key={h}
                         type="button"
                         aria-pressed={active}
+                        disabled={!isAdmin}
                         onClick={() => setDefaultHarness(h)}
                         className={cn(
-                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-button)-2px)] px-2.5 text-caption font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-default",
+                          !isAdmin && !active && "opacity-50",
                           active
                             ? "bg-card text-foreground shadow-plate"
                             : "text-muted-foreground-1 hover:text-foreground",
@@ -623,6 +632,8 @@ function ProjectSettingsTab({
                   id="proj-instructions"
                   aria-label="System instructions"
                   rows={4}
+                  readOnly={!isAdmin}
+                  disabled={!isAdmin}
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
                   placeholder="Optional conventions injected into every thread in this project..."
@@ -638,6 +649,8 @@ function ProjectSettingsTab({
                   id="proj-setup"
                   aria-label="Setup script"
                   rows={2}
+                  readOnly={!isAdmin}
+                  disabled={!isAdmin}
                   value={setupScript}
                   onChange={(e) => setSetupScript(e.target.value)}
                   placeholder="Optional shell command run when initializing a new worktree..."
@@ -645,7 +658,8 @@ function ProjectSettingsTab({
                 />
               }
             />
-            <div className="flex items-center justify-end px-4 py-3">
+            <div className="flex items-center justify-between gap-3 px-4 py-3">
+              {isAdmin ? <span /> : <AdminOnlyNote />}
               <Button type="submit" size="sm" disabled={updateProject.isPending}>
                 {updateProject.isPending ? "Saving..." : "Save changes"}
               </Button>
@@ -654,6 +668,7 @@ function ProjectSettingsTab({
         </SettingsSection>
       </form>
 
+      {isAdmin && (
       <SettingsSection title="Danger zone">
         <SettingsCard>
           <SettingsRow
@@ -673,6 +688,7 @@ function ProjectSettingsTab({
           />
         </SettingsCard>
       </SettingsSection>
+      )}
 
       <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
         <DialogContent>

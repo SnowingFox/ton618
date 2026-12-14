@@ -20,6 +20,8 @@ import {
   useProviders,
   useQuotas,
   useUpdateProvider,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type ProviderConfig,
   type QuotaWindow,
 } from "@ton618/core";
@@ -929,6 +931,9 @@ function ProviderConnectionRow({
     [provider.headers],
   );
   const models = provider.models ?? [];
+  // TON-126: a shared (workspace) connection is changed by admins only; members use it.
+  const { canChange } = useCanChangeWorkspaceConfig();
+  const locked = provider.scope === "workspace" && !canChange;
 
   return (
     <div>
@@ -974,7 +979,8 @@ function ProviderConnectionRow({
           <Switch
             size="sm"
             checked={provider.enabled}
-            disabled={toggling}
+            disabled={toggling || locked}
+            title={locked ? ADMIN_ONLY_HINT : undefined}
             aria-label={`${provider.enabled ? "Disable" : "Enable"} ${provider.name}`}
             onCheckedChange={(checked) => onToggleEnabled(Boolean(checked))}
           />
@@ -1006,19 +1012,28 @@ function ProviderConnectionRow({
                 <Activity className="size-3.5 text-muted-foreground-2" />
                 <span>{probing ? "Checking…" : "Check connection"}</span>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onEdit}>
-                <Pencil className="size-3.5 text-muted-foreground-2" />
-                <span>Edit</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={deleting}
-                onClick={onDelete}
-              >
-                <Trash2 className="size-3.5" />
-                <span>Remove</span>
-              </DropdownMenuItem>
+              {locked ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <div className="px-2 py-1.5 text-caption text-muted-foreground-3">{ADMIN_ONLY_HINT}</div>
+                </>
+              ) : (
+                <>
+                  <DropdownMenuItem onClick={onEdit}>
+                    <Pencil className="size-3.5 text-muted-foreground-2" />
+                    <span>Edit</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={deleting}
+                    onClick={onDelete}
+                  >
+                    <Trash2 className="size-3.5" />
+                    <span>Remove</span>
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
