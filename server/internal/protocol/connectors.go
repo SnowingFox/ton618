@@ -35,6 +35,53 @@ type LarkConnectorConfig struct {
 	InstallerOpenID string `json:"installerOpenId,omitempty"`
 	BotName         string `json:"botName,omitempty"`
 	CreatedVia      string `json:"createdVia,omitempty"`
+	// Access is who may use the bot (TON-90). Nil means the default: linked workspace members,
+	// in direct messages and group chats.
+	Access *LarkAccessPolicy `json:"access,omitempty"`
+}
+
+// Who may use a Lark bot (LarkAccessPolicy.Mode).
+const (
+	// LarkAccessMembers: any sender linked to a ton618 account that is a member of the bot's
+	// workspace (the default).
+	LarkAccessMembers = "members"
+	// LarkAccessAllowlist: only linked workspace members who are also listed in People, plus
+	// anyone writing from one of the listed Groups.
+	LarkAccessAllowlist = "allowlist"
+)
+
+// LarkAccessPolicy matches @ton618/core/protocol LarkAccessPolicy. Every message is checked
+// against it on the server, after the sender's account link and workspace membership.
+type LarkAccessPolicy struct {
+	Mode string `json:"mode"` // "members" (default) | "allowlist"
+	// People are ton618 user ids (workspace members) who may use the bot in allowlist mode.
+	People []string `json:"people"`
+	// Groups are Lark chat ids (oc_…) whose members may use the bot in allowlist mode.
+	Groups []string `json:"groups"`
+	// GroupChats: whether the bot answers @-mentions in group chats at all. Nil means yes.
+	GroupChats *bool `json:"groupChats,omitempty"`
+}
+
+// EffectiveLarkAccess returns the connector's policy with defaults filled in.
+func (c LarkConnectorConfig) EffectiveLarkAccess() LarkAccessPolicy {
+	p := LarkAccessPolicy{Mode: LarkAccessMembers, People: []string{}, Groups: []string{}}
+	if c.Access != nil {
+		if c.Access.Mode == LarkAccessAllowlist {
+			p.Mode = LarkAccessAllowlist
+		}
+		if c.Access.People != nil {
+			p.People = c.Access.People
+		}
+		if c.Access.Groups != nil {
+			p.Groups = c.Access.Groups
+		}
+		p.GroupChats = c.Access.GroupChats
+	}
+	if p.GroupChats == nil {
+		yes := true
+		p.GroupChats = &yes
+	}
+	return p
 }
 
 // GitHubConnectorConfig matches @ton618/core/protocol GitHubConnectorConfig.
@@ -59,12 +106,15 @@ type Connector struct {
 	Notice      string        `json:"notice,omitempty"`
 	// FirstMessageAt is when a person's message first reached this connector (RFC 3339); empty
 	// while the connector is still waiting for its first message.
-	FirstMessageAt string                 `json:"firstMessageAt,omitempty"`
-	Lark           *LarkConnectorConfig   `json:"lark,omitempty"`
-	GitHub         *GitHubConnectorConfig `json:"github,omitempty"`
-	State          json.RawMessage        `json:"-"`
-	CreatedAt      string                 `json:"createdAt"`
-	UpdatedAt      string                 `json:"updatedAt"`
+	FirstMessageAt string `json:"firstMessageAt,omitempty"`
+	// CanManage tells the caller whether they may change, pause or disconnect this connector:
+	// workspace owners and admins, and the owner of its captain (set per request; never stored).
+	CanManage bool                   `json:"canManage"`
+	Lark      *LarkConnectorConfig   `json:"lark,omitempty"`
+	GitHub    *GitHubConnectorConfig `json:"github,omitempty"`
+	State     json.RawMessage        `json:"-"`
+	CreatedAt string                 `json:"createdAt"`
+	UpdatedAt string                 `json:"updatedAt"`
 }
 
 // Masked returns a copy safe to send to clients: the Lark app secret is dropped.
@@ -185,6 +235,11 @@ type IntegrationConversation struct {
 	IssuesToday        int      `json:"issuesToday"`
 	CrewThreadIDs      []string `json:"crewThreadIds,omitempty"`
 	IssueCodes         []string `json:"issueCodes,omitempty"`
+	// LinkedUserName is the ton618 account a DM's sender is linked to: a secondary hint next to
+	// their Lark name, never the conversation's name (TON-90).
+	LinkedUserName string `json:"linkedUserName,omitempty"`
+	// OpenURL opens the chat in the Feishu/Lark client (AppLink).
+	OpenURL string `json:"openUrl,omitempty"`
 }
 
 // IntegrationProviderSummary counts one integration's conversations (the Overview line).
@@ -204,6 +259,10 @@ type IntegrationProviderSummary struct {
 	OpenIssues       int           `json:"openIssues"`
 	DoneIssues       int           `json:"doneIssues"`
 	IssuesToday      int           `json:"issuesToday"`
+	// MissingScopes lists the name/avatar scopes the bot's app was last seen lacking; empty when
+	// names resolve. ScopesURL opens the developer console with them pre-selected (TON-90).
+	MissingScopes []string `json:"missingScopes,omitempty"`
+	ScopesURL     string   `json:"scopesUrl,omitempty"`
 }
 
 // IntegrationActiveThread is a running or needs-you thread tied to an integration conversation.

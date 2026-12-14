@@ -332,6 +332,9 @@ func (s *Server) handleDeleteConnectorIdentity(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "not_found", "connector not found")
 		return
 	}
+	if !s.requireConnectorManager(w, r, c.BotID) {
+		return
+	}
 	if err := s.db.UnlinkConnectorIdentity(r.Context(), c.ID, chi.URLParam(r, "identityId")); err != nil {
 		handleDBError(w, err, "linked account not found")
 		return

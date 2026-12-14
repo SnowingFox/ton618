@@ -10,6 +10,9 @@ import {
   integrationNeedsYouNotice,
   integrationSummaryLine,
   messageAuthor,
+  conversationSubtitle,
+  DEFAULT_INTEGRATION_VIEW,
+  INTEGRATION_VIEWS,
 } from "./integrations-model";
 
 function conv(overrides: Partial<IntegrationConversation> & { id: string }): IntegrationConversation {
@@ -92,6 +95,18 @@ describe("summary and row copy", () => {
     expect(messageAuthor({ direction: "out", senderKind: "connector" }, "ton618")).toBe("Lark");
     expect(messageAuthor({ direction: "out", senderKind: "connector" }, "Atlas", "Feishu")).toBe("Feishu");
     expect(messageAuthor({ direction: "in", senderKind: "external", senderName: "Alice" }, "ton618")).toBe("Alice");
+  });
+
+  test("Progress comes first and is the default view", () => {
+    expect(INTEGRATION_VIEWS).toEqual(["Progress", "Conversations"]);
+    expect(DEFAULT_INTEGRATION_VIEW).toBe("Progress");
+  });
+
+  test("row subtitle: work first, else the linked account as a hint on DMs", () => {
+    expect(conversationSubtitle(conv({ id: "a", kind: "dm", workingThreadCount: 1, linkedUserName: "Local Owner" }))).toBe("1 thread working");
+    expect(conversationSubtitle(conv({ id: "b", kind: "dm", linkedUserName: "Local Owner" }))).toBe("Linked to Local Owner");
+    expect(conversationSubtitle(conv({ id: "c", kind: "group", linkedUserName: "Local Owner" }))).toBe("");
+    expect(conversationSubtitle(conv({ id: "d", kind: "dm" }))).toBe("");
   });
 
   test("conversation PRs come from its issues or its crew", () => {

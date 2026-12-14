@@ -72,6 +72,9 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		writeBotValidationError(w, errNotCaptain{threadID: botID})
 		return
 	}
+	if !s.requireConnectorManager(w, r, botID) {
+		return
+	}
 	name := strings.TrimSpace(in.Name)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -193,12 +196,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 	enabled := true
 	connName := firstNonBlank(name, res.BotName)
 	in := connectorInput{Kind: protocol.ConnectorKindLark, Name: &connName, BotID: &botID, Enabled: &enabled}
-	in.Lark = &struct {
-		AppID        *string   `json:"appId"`
-		AppSecret    *string   `json:"appSecret"`
-		Domain       *string   `json:"domain"`
-		AllowedUsers *[]string `json:"allowedUsers"`
-	}{AppID: &res.AppID, AppSecret: &res.AppSecret, Domain: &res.Region, AllowedUsers: &allowed}
+	in.Lark = &larkConnectorInput{AppID: &res.AppID, AppSecret: &res.AppSecret, Domain: &res.Region, AllowedUsers: &allowed}
 	c := protocol.Connector{Kind: protocol.ConnectorKindLark, WorkspaceID: workspaceID, Enabled: true}
 	if err := applyConnectorInput(&c, in); err != nil {
 		return "", err

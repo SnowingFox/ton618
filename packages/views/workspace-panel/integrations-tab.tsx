@@ -1,10 +1,11 @@
 import * as React from "react";
 import {
-  ArrowUp,
   Check,
   ChevronDown,
+  ExternalLink,
   ListFilter,
   MessageSquare,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -18,14 +19,10 @@ import {
   INTEGRATIONS_POLL_MS,
   useBotIntegrations,
   useBotPRs,
-  useConversationDetail,
   useIssues,
-  useReplyExternalConversation,
   useUpdateConversation,
   type BotIntegrations,
-  type ConversationMessage,
   type IntegrationConversation,
-  type IntegrationConversationDetail,
   type IntegrationProviderSummary,
   type Issue,
   type Thread,
@@ -36,10 +33,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   LarkLogo,
   Skeleton,
-  TextShimmer,
   cn,
   toast,
 } from "@ton618/ui";
@@ -48,15 +45,17 @@ import { formatRelativeTime } from "../common/format";
 import { ThreadEntityChip } from "../entities";
 import { LarkConnectDialog } from "../settings/connectors/lark-connect-dialog";
 import {
+  DEFAULT_INTEGRATION_VIEW,
   INTEGRATION_FILTERS,
+  INTEGRATION_VIEWS,
   conversationActivityAt,
-  conversationMetaLine,
   conversationPullRequests,
+  conversationSubtitle,
   countIntegrationFilters,
   filterIntegrationConversations,
   integrationProgress,
-  messageAuthor,
   type IntegrationFilter,
+  type IntegrationView,
 } from "./integrations-model";
 import { CollapsibleGroup, IssueStatusIcon, SectionHeader } from "./issue-primitives";
 import type { IssueTabRef } from "./workspace-panel-store";
@@ -151,6 +150,7 @@ export function IntegrationsTab(props: IntegrationsTabProps): React.JSX.Element 
               <Plus className="size-4" />
             </Button>
           </div>
+          <ScopeHint provider={provider} />
           <Connection key={provider.connectorId} {...props} data={query.data} provider={provider} />
         </>
       ) : (
@@ -185,10 +185,9 @@ export function IntegrationsTab(props: IntegrationsTabProps): React.JSX.Element 
 type ConnectionProps = IntegrationsTabProps & { provider: IntegrationProviderSummary; data: BotIntegrations };
 
 function Connection(props: ConnectionProps) {
-  const { provider, data, botId, thread, onOpenIssue, onNavigateThread } = props;
-  const [view, setView] = React.useState<"Conversations" | "Progress">("Conversations");
+  const { provider, data, botId, onNavigateThread } = props;
+  const [view, setView] = React.useState<IntegrationView>(DEFAULT_INTEGRATION_VIEW);
   const [filter, setFilter] = React.useState<IntegrationFilter>("all");
-  const [openId, setOpenId] = React.useState<string>();
   const conversations = data.conversations.filter((c) => c.connectorId === provider.connectorId);
   const counts = countIntegrationFilters(conversations);
   const visible = filterIntegrationConversations(conversations, filter);
@@ -204,7 +203,7 @@ function Connection(props: ConnectionProps) {
   return (
     <>
       <div className="flex items-center gap-1">
-        {(["Conversations", "Progress"] as const).map((v) => (
+        {INTEGRATION_VIEWS.map((v) => (
           <button
             key={v}
             type="button"
@@ -247,19 +246,17 @@ function Connection(props: ConnectionProps) {
           </button>
         </p>
       ) : (
-        visible.map((c) => (
-          <ConversationItem
-            key={c.id}
-            conversation={c}
-            providerLabel={provider.label}
-            botId={botId}
-            botName={thread?.title || "Captain"}
-            open={openId === c.id}
-            onToggle={() => setOpenId(openId === c.id ? undefined : c.id)}
-            onOpenIssue={onOpenIssue}
-            onNavigateThread={onNavigateThread}
-          />
-        ))
+        <div data-slot="integration-conversations" className="flex flex-col">
+          {visible.map((c) => (
+            <ConversationRow
+              key={c.id}
+              conversation={c}
+              providerLabel={provider.label}
+              botId={botId}
+              onNavigateThread={onNavigateThread}
+            />
+          ))}
+        </div>
       )}
     </>
   );
@@ -422,151 +419,133 @@ function ConversationAvatar({ conversation: c }: { conversation: IntegrationConv
   );
 }
 
-function ConversationItem({
+/**
+ * One conversation: who or where, what is running, issues. Not a chat client (TON-90): people
+ * reply in Feishu, the captain replies with its own tools. The row opens the conversation's
+ * thread; its menu opens the chat in Feishu and mutes or pauses it.
+ */
+function ConversationRow({
   conversation: c,
   providerLabel,
   botId,
-  botName,
-  open,
-  onToggle,
-  onOpenIssue,
   onNavigateThread,
 }: {
   conversation: IntegrationConversation;
   providerLabel: string;
   botId: string;
-  botName: string;
-  open: boolean;
-  onToggle: () => void;
-  onOpenIssue: (issue: Issue) => void;
   onNavigateThread?: (threadId: string) => void;
 }) {
   const update = useUpdateConversation(botId);
   const working = c.workingThreadCount ?? c.activeCrewCount;
-  const meta = conversationMetaLine(c);
-
-  const toggle = () => {
-    if (!open && c.unread) {
-      update.mutate({ conversationId: c.id, patch: { read: true } });
-    }
-    onToggle();
+  const subtitle = conversationSubtitle(c);
+  const markRead = () => {
+    if (c.unread) update.mutate({ conversationId: c.id, patch: { read: true } });
   };
-
+  const body = (
+    <>
+      <ConversationAvatar conversation={c} />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn("min-w-0 truncate text-label text-foreground", c.unread ? "font-semibold" : "font-medium")}
+          >
+            {c.name}
+          </span>
+          {c.status === "needs_you" && <IssueStatusIcon status="needs_you" size={13} />}
+          {c.paused && <Pause aria-label="Paused" className="size-3 shrink-0 text-muted-foreground-2" />}
+          {c.muted && <VolumeX aria-label="Muted" className="size-3 shrink-0 text-muted-foreground-2" />}
+        </span>
+        {subtitle && (
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
+            {working > 0 && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
+            <span className="truncate">{subtitle}</span>
+          </span>
+        )}
+      </span>
+      <span className="w-9 shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums">
+        {formatRelativeTime(conversationActivityAt(c))}
+      </span>
+    </>
+  );
+  // A fixed height keeps quiet rows (no second line) on the same rhythm as busy ones.
+  const rowClass =
+    "flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-md py-1.5 pr-1 pl-1.5 text-left outline-none";
   return (
     <div
       data-slot="integration-conversation"
       data-kind={c.kind}
-      data-open={open || undefined}
-      className="flex flex-col"
+      className="group/conv flex items-center gap-0.5 rounded-md transition-colors hover:bg-secondary/50 has-[:focus-visible]:bg-secondary/50"
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={toggle}
-        className={cn(
-          // A fixed height keeps quiet rows (no meta line) on the same rhythm as busy ones.
-          "flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50",
-          open && "bg-secondary/40",
-        )}
-      >
-        <ConversationAvatar conversation={c} />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              className={cn("min-w-0 truncate text-label text-foreground", c.unread ? "font-semibold" : "font-medium")}
-            >
-              {c.name}
-            </span>
-            {c.status === "needs_you" && <IssueStatusIcon status="needs_you" size={13} />}
-            {c.paused && <Pause aria-label="Paused" className="size-3 text-muted-foreground-2" />}
-            {c.muted && <VolumeX aria-label="Muted" className="size-3 text-muted-foreground-2" />}
-            <span className="ml-auto w-9 shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums">
-              {formatRelativeTime(conversationActivityAt(c))}
-            </span>
-          </span>
-          {meta && (
-            <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2 tabular-nums">
-              {working > 0 && <DotGridLoader size={9} label="Working" className="text-foreground/70" />}
-              <span className="truncate">{meta}</span>
-            </span>
-          )}
-        </span>
-      </button>
-      {open && (
-        <ConversationPanel
-          conversation={c}
-          providerLabel={providerLabel}
-          botId={botId}
-          botName={botName}
-          onOpenIssue={onOpenIssue}
+      {c.threadId ? (
+        <ThreadEntityChip
+          variant="reference"
+          thread={{ id: c.threadId, code: c.threadCode, title: c.name, status: c.threadStatus }}
           onNavigateThread={onNavigateThread}
-        />
+          linkProps={{ onClick: markRead }}
+          className={cn(rowClass, "cursor-pointer hover:bg-transparent focus-visible:bg-transparent")}
+        >
+          {body}
+        </ThreadEntityChip>
+      ) : (
+        <div className={rowClass}>{body}</div>
       )}
+      <ConversationMenu conversation={c} providerLabel={providerLabel} botId={botId} onNavigateThread={onNavigateThread} />
     </div>
   );
 }
 
-function ConversationPanel({
+function ConversationMenu({
   conversation: c,
   providerLabel,
   botId,
-  botName,
-  onOpenIssue,
   onNavigateThread,
 }: {
   conversation: IntegrationConversation;
   providerLabel: string;
   botId: string;
-  botName: string;
-  onOpenIssue: (issue: Issue) => void;
   onNavigateThread?: (threadId: string) => void;
 }) {
-  const detailQuery = useConversationDetail(c.id, { refetchInterval: INTEGRATIONS_POLL_MS });
-  const prsQuery = useBotPRs(botId);
   const update = useUpdateConversation(botId);
-  const detail = detailQuery.data;
-  const threadId = detail?.thread?.id || c.threadId;
-
-  const prs = React.useMemo(
-    () =>
-      conversationPullRequests(
-        prsQuery.data?.pullRequests ?? [],
-        (detail?.issues ?? []).map((i) => i.code),
-        (detail?.crew ?? []).map((t) => t.id),
-      ),
-    [prsQuery.data, detail],
-  );
-
   return (
-    <div
-      data-slot="integration-conversation-panel"
-      className="mt-1.5 mb-1.5 ml-[22px] flex min-w-0 flex-col gap-2.5 border-l-[0.5px] border-border-2 py-1 pl-3"
-    >
-      <div className="flex flex-wrap items-center gap-0.5">
-        {threadId && (
-          <ThreadEntityChip
-            variant="reference"
-            onNavigateThread={onNavigateThread}
-            className="max-w-full px-1.5 py-1 text-caption"
-            thread={{ id: threadId, code: c.threadCode, title: c.name, status: c.threadStatus }}
-          />
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`${c.name} actions`}
+        className="mr-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 opacity-0 outline-none transition-opacity group-hover/conv:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-border-3 data-[popup-open]:opacity-100"
+      >
+        <MoreHorizontal className="size-3.5" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48 flat-overlay [&_svg]:stroke-[1.75]">
+        {c.threadId && (
+          <DropdownMenuItem onClick={() => onNavigateThread?.(c.threadId!)} disabled={!onNavigateThread}>
+            <MessageSquare className="size-3.5 text-muted-foreground-1" />
+            Open thread
+          </DropdownMenuItem>
         )}
-        <button
-          type="button"
-          className={ACTION}
+        {c.openUrl && (
+          <DropdownMenuItem onClick={() => window.open(c.openUrl, "_blank", "noreferrer")}>
+            <ExternalLink className="size-3.5 text-muted-foreground-1" />
+            Open in {providerLabel}
+          </DropdownMenuItem>
+        )}
+        {c.legacyThreadId && (
+          <DropdownMenuItem onClick={() => onNavigateThread?.(c.legacyThreadId!)} disabled={!onNavigateThread}>
+            <MessageSquare className="size-3.5 text-muted-foreground-1" />
+            Earlier history
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
           disabled={update.isPending}
           onClick={() => update.mutate({ conversationId: c.id, patch: { muted: !c.muted } })}
         >
           {c.muted ? (
-            <Volume2 className="size-3" aria-hidden="true" />
+            <Volume2 className="size-3.5 text-muted-foreground-1" />
           ) : (
-            <VolumeX className="size-3" aria-hidden="true" />
+            <VolumeX className="size-3.5 text-muted-foreground-1" />
           )}
           {c.muted ? "Unmute" : "Mute"}
-        </button>
-        <button
-          type="button"
-          className={ACTION}
+        </DropdownMenuItem>
+        <DropdownMenuItem
           disabled={update.isPending}
           onClick={() =>
             update.mutate(
@@ -582,242 +561,34 @@ function ConversationPanel({
             )
           }
         >
-          {c.paused ? <Play className="size-3" aria-hidden="true" /> : <Pause className="size-3" aria-hidden="true" />}
+          {c.paused ? (
+            <Play className="size-3.5 text-muted-foreground-1" />
+          ) : (
+            <Pause className="size-3.5 text-muted-foreground-1" />
+          )}
           {c.paused ? "Resume" : "Pause"}
-        </button>
-        {c.legacyThreadId && (
-          <ThreadEntityChip
-            variant="reference"
-            thread={{ id: c.legacyThreadId, title: "Earlier history" }}
-            onNavigateThread={onNavigateThread}
-            className="px-1.5 text-caption"
-          />
-        )}
-      </div>
-
-      {detailQuery.isLoading ? (
-        <ConversationPanelSkeleton />
-      ) : !detail ? (
-        <Retry what="this conversation" retry={() => void detailQuery.refetch()} />
-      ) : (
-        <>
-          <ProgressLine detail={detail} />
-          <MessageList providerLabel={providerLabel} messages={detail.messages} botName={botName} />
-          {detail.crew.length > 0 && (
-            <PanelGroup label="Crew threads" count={detail.crew.length}>
-              {detail.crew.map((t) => (
-                <CrewLine key={t.id} thread={t} onNavigateThread={onNavigateThread} />
-              ))}
-            </PanelGroup>
-          )}
-          {detail.issues.length > 0 && (
-            <PanelGroup label="Issues" count={detail.issues.length}>
-              {detail.issues.map((iss) => (
-                <IssueLine key={iss.id} issue={iss} onOpenIssue={onOpenIssue} />
-              ))}
-            </PanelGroup>
-          )}
-          {prs.length > 0 && (
-            <PanelGroup label="Pull requests" count={prs.length}>
-              <PRStacksSection hideHeader collapsible={false} pullRequests={prs} defaultLimit={4} />
-            </PanelGroup>
-          )}
-        </>
-      )}
-
-      <ReplyBox conversation={c} providerLabel={providerLabel} />
-    </div>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-function PanelGroup({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
+/** One quiet line when the bot can't read names yet: open the console with the scopes pre-selected. */
+function ScopeHint({ provider }: { provider: IntegrationProviderSummary }) {
+  if (!provider.missingScopes?.length || !provider.scopesUrl) return null;
   return (
-    <div className="flex flex-col gap-0.5">
-      <span className="flex items-center gap-1.5 px-1.5 text-micro font-medium text-muted-foreground-2">
-        {label}
-        <span className="text-muted-foreground-3 tabular-nums">{count}</span>
-      </span>
-      {children}
-    </div>
-  );
-}
-
-function ProgressLine({ detail }: { detail: IntegrationConversationDetail }) {
-  const st = detail.thread?.status;
-  if (!detail.thread) return null;
-  const running = st === "running";
-  const needs = st === "awaiting_approval" || st === "awaiting_question" || st === "awaiting_plan";
-  const preview = detail.threadPreview?.replace(/\s+/g, " ").trim();
-  if (!running && !needs && !preview) return null;
-  return (
-    <div className="flex items-start gap-1.5 px-1.5 text-caption">
-      <span className="mt-[3px] flex w-3 shrink-0 justify-center">
-        {running ? (
-          <DotGridLoader size={9} label="Working" className="text-foreground/70" />
-        ) : needs ? (
-          <IssueStatusIcon status="needs_you" size={12} />
-        ) : (
-          <MessageSquare className="size-3 text-muted-foreground-3" aria-hidden="true" />
-        )}
-      </span>
-      <span className="min-w-0 flex-1 text-muted-foreground-2">
-        {needs ? (
-          <span className="font-medium text-foreground">
-            {st === "awaiting_approval"
-              ? "Needs your approval"
-              : st === "awaiting_plan"
-                ? "Plan ready for review"
-                : "Waiting for your answer"}
-          </span>
-        ) : running ? (
-          <TextShimmer tone="tertiary">{preview || "Working…"}</TextShimmer>
-        ) : (
-          <span className="line-clamp-2">{preview}</span>
-        )}
-      </span>
-    </div>
-  );
-}
-
-function MessageList({
-  messages,
-  botName,
-  providerLabel,
-}: {
-  messages: readonly ConversationMessage[];
-  botName: string;
-  providerLabel: string;
-}) {
-  const [expanded, setExpanded] = React.useState(false);
-  const tail = expanded ? messages : messages.slice(-3);
-  if (tail.length === 0) {
-    return <p className="px-1.5 text-caption text-muted-foreground-3">No messages yet.</p>;
-  }
-  return (
-    <ol data-slot="integration-messages" className="flex flex-col gap-1.5">
-      {messages.length > tail.length && (
-        <li className="px-1.5 text-micro text-muted-foreground-3 tabular-nums">
-          <button
-            type="button"
-            className="cursor-pointer text-caption text-muted-foreground-2 hover:underline"
-            onClick={() => setExpanded(true)}
-          >
-            Show {messages.length - tail.length} earlier {messages.length - tail.length === 1 ? "message" : "messages"}
-          </button>
-        </li>
-      )}
-      {tail.map((m) => {
-        const out = m.direction === "out";
-        return (
-          <li
-            key={m.id}
-            data-direction={m.direction}
-            className={cn("flex flex-col gap-0.5", out ? "items-end" : "items-start")}
-          >
-            <span className="flex max-w-full items-center gap-1.5 px-1 text-micro text-muted-foreground-3">
-              <span className="truncate font-medium text-muted-foreground-2">
-                {messageAuthor(m, botName, providerLabel)}
-              </span>
-              <span className="tabular-nums">{formatRelativeTime(m.createdAt)}</span>
-            </span>
-            <span
-              className={cn(
-                "max-w-[92%] whitespace-pre-wrap break-words rounded-lg px-2.5 py-1.5 text-caption leading-[1.45]",
-                out
-                  ? "bg-secondary/70 text-foreground/80"
-                  : "border-[0.5px] border-card-hairline bg-card text-foreground",
-                m.id.startsWith("optimistic-") && "opacity-70",
-              )}
-            >
-              {m.text}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function CrewLine({ thread: t, onNavigateThread }: { thread: Thread; onNavigateThread?: (id: string) => void }) {
-  const running = t.status === "running";
-  const needs = t.status === "awaiting_approval" || t.status === "awaiting_question" || t.status === "awaiting_plan";
-  return (
-    <ThreadEntityChip
-      thread={t}
-      variant="reference"
-      onNavigateThread={onNavigateThread}
-      className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left"
-    >
-      <MessageSquare strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      <span
-        className={cn(
-          "min-w-0 flex-1 truncate text-caption text-foreground/90",
-          needs && "font-semibold text-foreground",
-        )}
+    <p data-slot="integration-scope-hint" className="px-1.5 text-caption text-muted-foreground-2">
+      Names need contact access.{" "}
+      <a
+        href={provider.scopesUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="text-foreground underline-offset-4 hover:underline"
       >
-        {t.title || "Untitled thread"}
-      </span>
-      {t.code && <span className="shrink-0 font-mono text-[11px] text-muted-foreground-3 tabular-nums">{t.code}</span>}
-      <span className="flex w-4 shrink-0 justify-end">
-        {running ? (
-          <DotGridLoader size={9} label="Working" className="text-foreground/70" />
-        ) : needs ? (
-          <IssueStatusIcon status="needs_you" size={12} />
-        ) : null}
-      </span>
-    </ThreadEntityChip>
-  );
-}
-
-function ReplyBox({
-  conversation: c,
-  providerLabel,
-}: {
-  conversation: IntegrationConversation;
-  providerLabel: string;
-}) {
-  const reply = useReplyExternalConversation();
-  const [text, setText] = React.useState("");
-  const send = () => {
-    const body = text.trim();
-    if (!body) return;
-    setText("");
-    reply.mutate(
-      { conversationId: c.id, text: body },
-      {
-        onError: (err) => {
-          setText((cur) => cur || body);
-          toast.error(err.message || `Couldn’t send to ${providerLabel}`);
-        },
-      },
-    );
-  };
-  return (
-    <div className="flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-2 bg-card px-2 py-1.5 focus-within:border-border-3">
-      <textarea
-        value={text}
-        rows={1}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            send();
-          }
-        }}
-        placeholder={`Reply in ${providerLabel}…`}
-        aria-label={`Reply to ${c.name} in ${providerLabel}`}
-        className="max-h-28 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-0.5 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 [field-sizing:content]"
-      />
-      <button
-        type="button"
-        onClick={send}
-        disabled={!text.trim()}
-        aria-label="Send reply"
-        className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-opacity disabled:cursor-default disabled:opacity-30"
-      >
-        <ArrowUp className="size-3.5" />
-      </button>
-    </div>
+        Add it in {provider.label}
+      </a>
+      , then publish a version.
+    </p>
   );
 }
 
@@ -834,15 +605,6 @@ function ConversationRowSkeleton() {
   );
 }
 
-function ConversationPanelSkeleton() {
-  return (
-    <div className="flex flex-col gap-1.5" aria-hidden="true">
-      <Skeleton className="h-8 w-3/4 rounded-lg" />
-      <Skeleton className="ml-auto h-8 w-2/3 rounded-lg" />
-    </div>
-  );
-}
-
 function IntegrationsTabSkeleton() {
   return (
     <div data-slot="integrations-tab" data-loading="true" className="flex flex-col gap-2 px-3 py-3" aria-hidden="true">
@@ -851,8 +613,8 @@ function IntegrationsTabSkeleton() {
         <Skeleton className="h-3 w-28" />
       </div>
       <div className="flex gap-1">
-        <Skeleton className="h-7 w-24 rounded-md" />
         <Skeleton className="h-7 w-16 rounded-md" />
+        <Skeleton className="h-7 w-24 rounded-md" />
       </div>
       {Array.from({ length: 3 }, (_, i) => (
         <ConversationRowSkeleton key={i} />
