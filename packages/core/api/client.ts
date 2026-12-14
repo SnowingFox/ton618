@@ -593,6 +593,15 @@ export interface UpdateDeviceInput {
   access?: PairedDevice["access"];
 }
 
+/** `POST /api/devices/setup-keys`: a single-use key for `ton618-daemon pair --key`. */
+export interface DeviceSetupKey {
+  key: string;
+  access: PairedDevice["access"];
+  expiresAt: string;
+  /** URL devices reach the server at (its public URL, else the request origin). */
+  serverUrl: string;
+}
+
 /** POST /api/environments/{id}/prebuilds (`test` builds don't become current). */
 export interface StartPrebuildInput {
   test?: boolean;
@@ -2182,6 +2191,14 @@ export class Ton618ApiClient {
   async listDevices(signal?: AbortSignal): Promise<PairedDevice[]> {
     const data = await this.request<unknown>("/api/devices", { signal });
     return asArray<PairedDevice>(data);
+  }
+
+  /** Mint a single-use setup key: `pair --key` then connects with this scope, no approval step. */
+  createDeviceSetupKey(access: PairedDevice["access"]): Promise<DeviceSetupKey> {
+    return this.request<DeviceSetupKey>("/api/devices/setup-keys", {
+      method: "POST",
+      body: { access },
+    });
   }
 
   async listDevicePairings(signal?: AbortSignal): Promise<DevicePairing[]> {

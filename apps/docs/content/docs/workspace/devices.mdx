@@ -1,64 +1,54 @@
 ---
 title: Devices & pairing
-description: Connect another computer or a Docker host to the server with an approval code, and choose who can use it.
+description: Add your own computer in one step, choose who can use it, and install the daemon with one line.
 icon: Laptop
 ---
 
-A **device** is a computer connected to the ton618 server through the edge daemon, `ton618-daemon`. Once paired, its folders, `~/.ssh/config`, agent CLIs and Magpie relay are available to the workspace as if it were the server's own computer. Devices are always on: no sleep, no lifecycle, no billing.
+A **device** is your own computer connected to ton618. Threads on it use its folders, `~/.ssh/config`, agent CLIs and Magpie relay. Devices are always on: no sleep, no lifecycle, no billing. Each one shows up under **Other devices** in the new-thread machine picker.
 
-There are two kinds:
+## Add a device
 
-| Kind | Use it for | Access |
-| --- | --- | --- |
-| **Device** | A laptop or workstation whose repositories agents should work in | Personal (default) or shared |
-| **Pool node** (`--pool`) | A Docker host that runs [cloud machines](/docs/workspace/machines#providers) | Always shared |
+Open **Devices → Add a device** (or **Add a device** in the new-thread machine picker). It's one flow for every computer:
 
-The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only pair *other* computers.
-
-## Pair a device
-
-<Steps>
-<Step>
-
-### Start pairing on the device
+1. **Scope.** **Personal** (only you can use it) or **Shared** (everyone in the workspace). Only admins can share. You can change it later on the device.
+2. **This Mac.** In the desktop app, **Add this Mac** adds the computer you're on in one click. In Local mode it already is the server's own **Local Machine**.
+3. **Another computer.** Install the daemon, then run the connect command the dialog shows:
 
 ```bash
-cd server && go run ./cmd/ton618-daemon pair --server http://<host>:8618
-# a Docker host for cloud machines:
-go run ./cmd/ton618-daemon pair --server http://<host>:8618 --pool
+curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
+ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_…
 ```
 
-It prints a pairing code such as `K7QX-2M9P` and waits. Codes expire after 10 minutes.
+The `--key` is a single-use setup key from the dialog (valid for 15 minutes) that carries your account and the scope, so the computer connects at once with no approval code. Keep the command running; later, `ton618-daemon run` reconnects with the saved pairing.
 
-</Step>
-<Step>
+The install script downloads `ton618-daemon` for macOS or Linux (arm64 or x64) from the latest [GitHub release](https://github.com/SnowingFox/ton618/releases/latest), checks its sha256 and puts it on your `PATH` (no sudo). The same script is on the release itself:
 
-### Approve it
+```bash
+curl -fsSL https://github.com/SnowingFox/ton618/releases/latest/download/install.sh | sh
+```
 
-In **Machines → Your devices**, find the pending request and click **Approve**. Choose a name and the access, and confirm that *this code is on a machine I am setting up right now*. Or from a terminal:
+Set `TON618_VERSION=v0.2.1` to pin a release or `TON618_INSTALL_DIR` to choose the directory. From a checkout, `cd server && go build ./cmd/ton618-daemon` builds it instead.
+
+### Without a setup key: approve a code
+
+`ton618-daemon pair --server <url>` without `--key` prints a code such as `K7QX-2M9P` and a link (`/devices?pair=K7QX-2M9P`) and waits. Open the link or **Devices**, click **Approve**, choose a name and the scope, and confirm you see the code on the computer you're setting up. Codes expire after 10 minutes. From a terminal:
 
 ```bash
 ton devices pairings                                    # pending requests
 ton devices approve K7QX-2M9P --name gpu-box --shared
 ```
 
-Only admins can approve shared devices and pool nodes.
+`pair` flags: `--server` (required), `--key`, `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
 
-</Step>
-<Step>
+## Host cloud machines
 
-### It connects
-
-The daemon saves its node token (`ton_nt_…`) to `~/.ton618/daemon.json` (mode `0600`) and connects over `/ws/nodes`. On later runs:
+A **pool node** is a Docker server that runs the workspace's [cloud machines](/docs/workspace/machines#providers). It's always shared and doesn't run threads itself. Admins find its command under **Host cloud machines** in Add a device (shown when cloud machines are on); it's the same command with `--pool`:
 
 ```bash
-go run ./cmd/ton618-daemon run
+ton618-daemon pair --server https://ton618.ai-skills.sh --key ton_dk_… --pool
 ```
 
-</Step>
-</Steps>
-
-`pair` flags: `--server` (required), `--name` (default: hostname), `--pool`, `--config` (default `~/.ton618/daemon.json`), and `--no-run` to pair without starting.
+The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.
 
 ## Files on a device
 
@@ -74,10 +64,10 @@ Folders you chose for a project stay where they are, and a project already check
 
 ## Personal and shared
 
-- **Personal** devices are usable only by the person who paired them.
-- **Shared** devices are usable by everyone in the workspace.
+- **Personal** devices are usable only by the person who added them: nobody else sees them in the machine picker or can start threads on them.
+- **Shared** devices are usable by everyone in the workspace. Only admins can share a device.
 
-The desktop app pairs its own computer automatically when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)).
+The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it.
 
 ## Revoke
 
