@@ -177,9 +177,10 @@ function SetupErrorLineForView({
 }
 
 /**
- * One line in the error tone: the headline, the muted reason and at most one inline action
- * ("Couldn't clone acme/web  permission denied · Connect GitHub"). Also used, without an
- * action, for earlier turns that failed on their checkout.
+ * A turn status line with a hint of the error tone: a small muted error dot (the one failed
+ * command rows use), the headline in the normal foreground, the reason muted and at most one
+ * quiet inline fix ("• Couldn't clone acme/web  permission denied · Connect GitHub"). Also
+ * used, without the fix, for earlier turns that failed on their checkout.
  */
 export function SetupErrorLine({
   title,
@@ -212,7 +213,12 @@ export function SetupErrorLine({
         className,
       )}
     >
-      <span className="shrink-0 font-medium text-destructive/90">{split.title}</span>
+      <span
+        aria-hidden="true"
+        data-slot="setup-error-dot"
+        className="size-1.5 shrink-0 rounded-full bg-destructive/60"
+      />
+      <span className="shrink-0 font-medium text-foreground/85">{split.title}</span>
       {split.reason && (
         <span className="min-w-0 truncate text-muted-foreground-2">{split.reason}</span>
       )}
@@ -324,7 +330,7 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
   );
 }
 
-/** The inline fix: flat foreground text, like the links in our other status lines. */
+/** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
 function SetupFixAction({
   label,
   onClick,
@@ -340,7 +346,7 @@ function SetupFixAction({
       data-slot="setup-fix-action"
       onClick={onClick}
       disabled={pending}
-      className="shrink-0 cursor-pointer rounded-sm font-medium text-foreground underline-offset-4 outline-none transition-opacity hover:underline focus-visible:underline focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-50"
+      className="shrink-0 cursor-pointer rounded-sm text-muted-foreground-1 underline decoration-muted-foreground-3/60 underline-offset-[3px] outline-none transition-colors hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-50"
     >
       {label}
     </button>
