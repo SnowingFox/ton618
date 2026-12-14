@@ -3,6 +3,7 @@ import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, Unplug, Users,
 import {
   useBotIntegrations,
   useConnectorIdentities,
+  useWhoAmI,
   useConnectors,
   useDeleteConnector,
   useTestConnector,
@@ -384,6 +385,8 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
 
 function LinkedAccounts({ connectorId, canManage }: { connectorId: string; canManage: boolean }): React.JSX.Element {
   const q = useConnectorIdentities(connectorId);
+  // Everyone may unlink their own account (TON-131); managers anyone's.
+  const myUserId = useWhoAmI().data?.userId;
   const unlink = useUnlinkConnectorIdentity(connectorId);
   const list = q.data ?? [];
   return (
@@ -402,12 +405,12 @@ function LinkedAccounts({ connectorId, canManage }: { connectorId: string; canMa
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {ci.userName || ci.userEmail || "Linked account"}
               </span>
-              {canManage && (
+              {(canManage || ci.userId === myUserId) && (
                 <Button
                   type="button"
                   variant="ghost"
                   size="xs"
-                  className="text-muted-foreground-2 hover:text-destructive"
+                  className="text-muted-foreground-2 hover:text-foreground"
                   disabled={unlink.isPending}
                   onClick={() => unlink.mutate(ci.id, { onError: (err) => toast.error(err.message) })}
                 >

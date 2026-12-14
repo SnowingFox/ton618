@@ -3,7 +3,8 @@ import { useApi } from "../platform/context";
 import type {
   ConnectorIdentity,
   LarkBindInfo,
-  LarkBindResult,
+  LarkBindVerify,
+  ConnectorLinkedAccount,
   LarkRegistrationInput,
   LarkRegistrationSession,
 } from "../protocol/connectors";
@@ -92,6 +93,8 @@ export function useCancelLarkRegistration() {
 export const connectorIdentityKeys = {
   list: (connectorId: string) => ["connectors", "identities", connectorId] as const,
   bind: (token: string) => ["connectors", "lark-bind", token] as const,
+  /** Under "connectors" so connectors.updated refreshes it too. */
+  mine: ["connectors", "linked-accounts"] as const,
 };
 
 /** Lark users linked to ton618 accounts on a connector. */
@@ -127,13 +130,75 @@ export function useLarkBind(token: string | undefined) {
   });
 }
 
-export function useConfirmLarkBind(token: string) {
+/** Start (or resume) the Feishu/Lark check of a binding link. */
+export function useStartLarkBindVerify(token: string) {
+  const api = useApi();
+  return useMutation<LarkBindVerify, Error, void>({
+    mutationFn: () => api.startLarkBindVerify(token),
+  });
+}
+
+/**
+ * Polls an open check every `intervalMs` until it leaves "pending", then stops for good (the
+ * server forgets a finished check, so polling it again would read "expired"). The server asks
+ * Feishu at most once per interval. Keyed outside "connectors" so connectors.updated (sent when
+ * the link lands) doesn't refetch it.
+ */
+export function useLarkBindVerifyPoll(token: string, check: LarkBindVerify | undefined) {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<LarkBindResult, Error, void>({
-    mutationFn: () => api.confirmLarkBind(token),
+  const id = check?.status === "pending" ? check.id : undefined;
+  // "approved" waits for the member's confirm (useConfirmLarkBindVerify): no polling.
+  return useQuery<LarkBindVerify>({
+    queryKey: ["lark-bind-verify", token, id ?? ""],
+    queryFn: async () => {
+      const prev = queryClient.getQueryData<LarkBindVerify>(["lark-bind-verify", token, id ?? ""]);
+      if (prev && prev.status !== "pending") return prev;
+      const next = await api.pollLarkBindVerify(token, id ?? "");
+      if (next.status === "linked") {
+        void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.mine });
+      }
+      return next;
+    },
+    enabled: Boolean(token && id),
+    refetchInterval: (q) =>
+      q.state.data && q.state.data.status !== "pending" ? false : Math.max(check?.intervalMs ?? 5000, 1000),
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
+    retry: 2,
+  });
+}
+
+/** Link the Lark account a check approved to the signed-in user. */
+export function useConfirmLarkBindVerify(token: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<LarkBindVerify, Error, string>({
+    mutationFn: (id) => api.confirmLarkBindVerify(token, id),
+    onSuccess: (v) => {
+      if (v.status === "linked") void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.mine });
+    },
+  });
+}
+
+/** Chat accounts linked to the signed-in user (Settings › Integrations › Lark / Feishu). */
+export function useMyLinkedAccounts() {
+  const api = useApi();
+  return useQuery<ConnectorLinkedAccount[]>({
+    queryKey: connectorIdentityKeys.mine,
+    queryFn: ({ signal }) => api.listMyLinkedAccounts(signal),
+  });
+}
+
+export function useUnlinkMyLinkedAccount() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.unlinkMyLinkedAccount(id),
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.bind(token) });
+      void queryClient.invalidateQueries({ queryKey: connectorIdentityKeys.mine });
+      void queryClient.invalidateQueries({ queryKey: ["connectors", "identities"] });
     },
   });
 }

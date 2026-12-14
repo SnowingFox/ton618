@@ -4,10 +4,13 @@ import {
   useCaptains,
   useConnectors,
   useDeleteConnector,
+  useMyLinkedAccounts,
   useTestConnector,
+  useUnlinkMyLinkedAccount,
   useUpdateConnector,
   type CaptainCard,
   type Connector,
+  type ConnectorLinkedAccount,
 } from "@ton618/core";
 import {
   Button,
@@ -24,6 +27,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../../captains/captain-avatar";
+import { formatRelativeTimeAgo } from "../../common/format";
 import { openCaptainSettings } from "../../captains/captain-settings-store";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
@@ -106,6 +110,8 @@ export function LarkIntegrationPage(): React.JSX.Element {
           )}
         </SettingsCard>
       </SettingsSection>
+
+      <YourLinkedAccounts />
 
       <SettingsSection
         title="GitHub issue & PR triggers"
@@ -318,5 +324,88 @@ function GitHubTriggerRow({ connector: c, onEdit }: { connector: Connector; onEd
       }
       control={<RowControls c={c} onEdit={onEdit} />}
     />
+  );
+}
+
+/**
+ * The Feishu/Lark accounts that talk to captains as you (TON-131). Each can be unlinked here;
+ * the person can also send /unlink to the bot.
+ */
+function YourLinkedAccounts(): React.JSX.Element {
+  const q = useMyLinkedAccounts();
+  const list = q.data ?? [];
+  return (
+    <SettingsSection
+      title="Your linked accounts"
+      count={q.isLoading || list.length === 0 ? undefined : list.length}
+      description="Chat accounts that talk to captains as you."
+    >
+      <SettingsCard>
+        {q.isLoading ? (
+          <LinkedAccountRowSkeleton />
+        ) : q.error ? (
+          <div className="px-4 py-3 text-caption text-muted-foreground-2">
+            Couldn’t load linked accounts.{" "}
+            <button type="button" className="cursor-pointer text-foreground hover:underline" onClick={() => void q.refetch()}>
+              Retry
+            </button>
+          </div>
+        ) : list.length === 0 ? (
+          <div className="px-4 py-3 text-caption text-muted-foreground-2">None. Message a captain’s bot in Feishu to link yours.</div>
+        ) : (
+          list.map((a) => <LinkedAccountRow key={a.id} account={a} />)
+        )}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+function LinkedAccountRow({ account: a }: { account: ConnectorLinkedAccount }): React.JSX.Element {
+  const unlink = useUnlinkMyLinkedAccount();
+  const who = a.externalName?.trim() || `${a.cloud} account`;
+  return (
+    <SettingsRow
+      data-slot="linked-account-row"
+      icon={<LarkLogo size={16} />}
+      title={<span className="truncate">{who}</span>}
+      description={
+        <span className="tabular-nums">
+          {a.connectorName || "Bot"}
+          {a.botName ? ` · ${a.botName}` : ""} · linked {formatRelativeTimeAgo(a.createdAt)}
+        </span>
+      }
+      control={
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={unlink.isPending}
+          onClick={() =>
+            unlink.mutate(a.id, {
+              onSuccess: () => toast.success(`Unlinked ${who}`),
+              onError: (err) => toast.error(err.message),
+            })
+          }
+        >
+          {/* Fixed width so "Unlink" → "Unlinking…" never shifts the row. */}
+          <span className="inline-block min-w-[8ch] text-center">{unlink.isPending ? "Unlinking…" : "Unlink"}</span>
+        </Button>
+      }
+    />
+  );
+}
+
+function LinkedAccountRowSkeleton(): React.JSX.Element {
+  return (
+    <div aria-hidden="true" className="flex items-center justify-between gap-4 px-4 py-3">
+      <div className="flex min-w-0 items-start gap-2.5">
+        <Skeleton className="mt-0.5 size-4 rounded-[3px]" />
+        <div className="flex flex-col gap-1.5">
+          <Skeleton className="h-3.5 w-28" />
+          <Skeleton className="h-3 w-48" />
+        </div>
+      </div>
+      <Skeleton className="h-6 w-[72px]" />
+    </div>
   );
 }
