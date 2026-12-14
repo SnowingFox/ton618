@@ -10,9 +10,12 @@ import {
   getSkillNamesFromAttachments,
   hasLeadingPlanToken,
   hasLeadingSideToken,
+  mentionTokensFromAttachments,
   prependLeadingPlanToken,
+  pruneMentionAttachments,
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
+  splitMentionSegments,
   stripLeadingPlanToken,
   stripLeadingSideToken,
   tokenizeComposerText,
@@ -321,5 +324,31 @@ describe("resolveComposerPrimaryControl", () => {
         hasAttachments: false,
       }),
     ).toBe("send");
+  });
+});
+
+describe("@mention segments", () => {
+  const atts = [
+    { id: "t", kind: "thread" as const, name: "Docs site", ref: "TH-12" },
+    { id: "f", kind: "mention" as const, name: "main.go", path: "server/main.go" },
+    { id: "p", kind: "pr" as const, name: "ton618#37", ref: "https://github.com/acme/ton618/pull/37" },
+  ];
+  test("splits known @tokens out of text and keeps the rest", () => {
+    const segs = splitMentionSegments(
+      tokenizeComposerText("look at @TH-12 and @server/main.go now, not @nobody", new Set()),
+      mentionTokensFromAttachments(atts),
+    );
+    expect(segs.map((s) => [s.kind, s.text])).toEqual([
+      ["text", "look at "],
+      ["mention", "@TH-12"],
+      ["text", " and "],
+      ["mention", "@server/main.go"],
+      ["text", " now, not @nobody"],
+    ]);
+    expect(segs.map((s) => s.start)).toEqual([0, 8, 14, 19, 34]);
+  });
+  test("prunes mention attachments whose token was deleted", () => {
+    const kept = pruneMentionAttachments("only @ton618#37 left", atts);
+    expect(kept.map((a) => a.id)).toEqual(["p"]);
   });
 });

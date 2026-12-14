@@ -31,6 +31,14 @@ export type ComposerTextSegment =
       skillName: string;
       start: number;
       end: number;
+    }
+  /** An `@token` that matches a mention attachment (thread, issue, PR, file, person...). */
+  | {
+      kind: "mention";
+      text: string;
+      mentionKind: string;
+      start: number;
+      end: number;
     };
 
 export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
@@ -272,6 +280,83 @@ export function tokenizeComposerText(
   }
 
   return segments;
+}
+
+/**
+ * Splits plain-text segments on `@token`s that are known mentions (`tokens` maps the token,
+ * without `@`, to its attachment kind). Plan/side/skill segments are kept as they are.
+ */
+export function splitMentionSegments(
+  segments: readonly ComposerTextSegment[],
+  tokens: ReadonlyMap<string, string>,
+): ComposerTextSegment[] {
+  if (tokens.size === 0) return [...segments];
+  const out: ComposerTextSegment[] = [];
+  const re = /(^|\s)@([^\s@]+)/g;
+  for (const seg of segments) {
+    if (seg.kind !== "text") {
+      out.push(seg);
+      continue;
+    }
+    let last = 0;
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(seg.text)) !== null) {
+      const token = m[2] ?? "";
+      const kind = tokens.get(token);
+      if (!kind) continue;
+      const at = m.index + (m[1] ?? "").length;
+      const end = at + 1 + token.length;
+      if (at > last) {
+        out.push({ kind: "text", text: seg.text.slice(last, at), start: seg.start + last, end: seg.start + at });
+      }
+      out.push({ kind: "mention", text: seg.text.slice(at, end), mentionKind: kind, start: seg.start + at, end: seg.start + end });
+      last = end;
+    }
+    if (last === 0) {
+      out.push(seg);
+    } else if (last < seg.text.length) {
+      out.push({ kind: "text", text: seg.text.slice(last), start: seg.start + last, end: seg.end });
+    }
+  }
+  return out;
+}
+
+/** Map of `@token` (without `@`) to attachment kind for the mention attachments in a draft. */
+export function mentionTokensFromAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const att of attachments ?? []) {
+    if (att.kind === "image" || att.kind === "skill" || att.kind === "file") continue;
+    const token = mentionTokenOf(att);
+    if (token) map.set(token, att.kind);
+  }
+  return map;
+}
+
+/** The `@token` text a mention attachment was inserted as (file path, code, or dashed name). */
+export function mentionTokenOf(att: TurnAttachment): string {
+  if (att.kind === "mention") return (att.path || att.name || "").trim();
+  if (att.kind === "pr") return (att.name || "").replace(/\s+/g, "");
+  if (att.kind === "thread" || att.kind === "captain" || att.kind === "issue") {
+    const ref = (att.ref || "").trim();
+    if (/^[A-Z][A-Z0-9]*-\d+$/i.test(ref)) return ref;
+  }
+  return (att.name || "").trim().replace(/\s+/g, "-");
+}
+
+/** Drops mention attachments whose `@token` is no longer in `text` (the user deleted it). */
+export function pruneMentionAttachments(
+  text: string,
+  attachments: readonly TurnAttachment[],
+): TurnAttachment[] {
+  return attachments.filter((att) => {
+    if (att.kind === "image" || att.kind === "skill" || att.kind === "file") return true;
+    const token = mentionTokenOf(att);
+    if (!token) return true;
+    return new RegExp(`(^|\\s)@${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`).test(text);
+  });
 }
 
 /**
