@@ -337,6 +337,9 @@ func main() {
 	} else if secretBox, err = grants.NewSecretBox(key); err != nil {
 		logger.Printf("warning: connector secret storage disabled: %v", err)
 	}
+	if secretBox != nil {
+		store.SetSecretSealer(secretBox)
+	}
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
 	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
