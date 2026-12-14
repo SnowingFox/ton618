@@ -4,6 +4,7 @@ import { Hero } from "@/components/site/hero"
 import { HowItWorks } from "@/components/site/how-it-works"
 import { Integrations } from "@/components/site/integrations"
 import { Models } from "@/components/site/models"
+import { OffscreenPause } from "@/components/site/offscreen-pause"
 import { OpenSource } from "@/components/site/open-source"
 import { Plans } from "@/components/site/plans"
 import { Products } from "@/components/site/products"
@@ -26,6 +27,7 @@ export default function Page() {
         <Cta />
       </main>
       <SiteFooter />
+      <OffscreenPause />
     </>
   )
 }
