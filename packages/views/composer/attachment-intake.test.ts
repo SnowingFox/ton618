@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TurnAttachment } from "@ton618/core";
+import { Ton618ApiClient, type TurnAttachment } from "@ton618/core";
 import {
   createAttachmentIntake,
   mergeComposerAttachmentItems,
@@ -491,5 +491,132 @@ describe("createAttachmentIntake", () => {
     expect(added.at(-1)?.name).toBe("after-reset.png");
     intake.reset();
     expect(revoked.at(-1)).toBe("blob:life-4");
+  });
+
+  test("streams large files via XHR uploadAttachment with real progress and aborts XHR immediately on remove", async () => {
+    class MockXHR {
+      method = "";
+      url = "";
+      withCredentials = false;
+      headers: Record<string, string> = {};
+      status = 0;
+      responseText = "";
+      aborted = false;
+      sentBody: unknown = null;
+      upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+
+      open(method: string, url: string) {
+        this.method = method;
+        this.url = url;
+      }
+      setRequestHeader(k: string, v: string) {
+        this.headers[k] = v;
+      }
+      send(body: unknown) {
+        this.sentBody = body;
+      }
+      abort() {
+        this.aborted = true;
+        this.onabort?.();
+      }
+      emitProgress(loaded: number, total: number) {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded,
+          total,
+        } as ProgressEvent);
+      }
+      emitSuccess(body: object, status = 201) {
+        this.status = status;
+        this.responseText = JSON.stringify(body);
+        this.onload?.();
+      }
+    }
+
+    const xhrs: MockXHR[] = [];
+    const client = new Ton618ApiClient({
+      baseUrl: "http://127.0.0.1:8618",
+      getAuthToken: () => "tok-secret",
+    });
+
+    const added: TurnAttachment[] = [];
+    const errors: string[] = [];
+    const snapshots: Array<{ stage: string; progress: number }> = [];
+    let deferredSends = 0;
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: (msg) => errors.push(msg),
+      onDeferredSend: () => {
+        deferredSends += 1;
+      },
+      onStateChange: (pending) => {
+        const first = pending[0];
+        if (first) snapshots.push({ stage: first.stage, progress: first.progress });
+      },
+      uploadBlob: (blob, meta) =>
+        client.uploadAttachment(blob, {
+          ...meta,
+          createXHR: () => {
+            const x = new MockXHR();
+            xhrs.push(x);
+            return x as unknown as XMLHttpRequest;
+          },
+        }),
+    });
+
+    // 1. Add a large file — immediately starts uploading at 0% with XHR headers set.
+    const dmg = new File([new Uint8Array(64)], "Aside-2.0.14-universal-arm64.dmg", {
+      type: "application/x-apple-diskimage",
+    });
+    const p1 = intake.addFiles([dmg]);
+    expect(intake.getPending()[0]?.stage).toBe("uploading");
+    expect(intake.getPending()[0]?.progress).toBe(0);
+    expect(xhrs).toHaveLength(1);
+    expect(xhrs[0]!.method).toBe("POST");
+    expect(xhrs[0]!.url).toBe("http://127.0.0.1:8618/api/attachments/upload");
+    expect(xhrs[0]!.withCredentials).toBe(true);
+    expect(xhrs[0]!.headers["X-Requested-With"]).toBe("XMLHttpRequest");
+    expect(xhrs[0]!.headers.Authorization).toBe("Bearer tok-secret");
+
+    // Emit real upload progress and queue send while uploading.
+    xhrs[0]!.emitProgress(48, 100);
+    expect(intake.getPending()[0]?.progress).toBeCloseTo(0.48, 2);
+    expect(intake.queueSend()).toBe("queued");
+    expect(deferredSends).toBe(0);
+
+    // Complete upload — auto-sends with blobId reference and ZERO inline Base64.
+    xhrs[0]!.emitSuccess({
+      id: "att-srv-dmg",
+      blobId: "att-srv-dmg",
+      kind: "file",
+      name: "Aside-2.0.14-universal-arm64.dmg",
+      mimeType: "application/x-apple-diskimage",
+      size: 64,
+      url: "/api/attachments/att-srv-dmg",
+    });
+    await p1;
+    expect(errors).toEqual([]);
+    expect(deferredSends).toBe(1);
+    expect(added).toHaveLength(1);
+    expect(added[0]?.blobId).toBe("att-srv-dmg");
+    expect(added[0]?.dataUrl).toBeUndefined();
+    expect(snapshots[0]).toEqual({ stage: "uploading", progress: 0 });
+    expect(snapshots.some((s) => s.stage === "uploading" && Math.round(s.progress * 100) === 48)).toBe(true);
+
+    // 2. Clicking × during an in-flight upload immediately aborts the XHR with zero error toasts.
+    const p2 = intake.addFiles([textFile("cancel-upload.bin", "payload")]);
+    expect(xhrs).toHaveLength(2);
+    const pendingId = intake.getPending()[0]!.id;
+    intake.removePending(pendingId);
+    expect(xhrs[1]!.aborted).toBe(true);
+    await p2;
+    expect(errors).toEqual([]);
+    expect(added).toHaveLength(1);
+    expect(intake.getPending()).toHaveLength(0);
   });
 });

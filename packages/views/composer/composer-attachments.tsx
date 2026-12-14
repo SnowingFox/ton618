@@ -3,7 +3,13 @@ import {
   AlertCircle,
   Cloud,
   Crown,
+  File,
+  FileArchive,
+  FileAudio,
   FileCode2,
+  FileSpreadsheet,
+  FileText,
+  FileVideo,
   GitPullRequest,
   ImagePlus,
   ListTree,
@@ -15,8 +21,13 @@ import {
   X,
 } from "lucide-react";
 import type { TurnAttachment } from "@ton618/core";
-import { Dialog, DialogContent, DialogTitle, DotGridLoader, cn } from "@ton618/ui";
-import { formatFileSize, type ComposerAttachmentItem } from "./attachments";
+import { Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
+import {
+  formatFileSize,
+  formatMiddleEllipsisFilename,
+  getFileTypeLabel,
+  type ComposerAttachmentItem,
+} from "./attachments";
 import { isMentionAttachmentKind } from "./mention-model";
 
 /** Hidden `<input type=file>` behind a composer's "+" attach button. */
@@ -68,6 +79,100 @@ export function AttachmentDropOverlay({
   );
 }
 
+export interface CircularProgressRingProps {
+  /** Normalized progress in `[0, 1]`. */
+  progress: number;
+  /** Render a smooth rotating minimal arc (used at 0% or indeterminate preparing states). */
+  indeterminate?: boolean;
+  /** Diameter in pixels (default 18px). */
+  size?: number;
+  /** Stroke thickness in pixels (default 1.6px). */
+  strokeWidth?: number;
+  label: string;
+  slot?: string;
+  className?: string;
+}
+
+/**
+ * Minimal thin SVG circular progress ring (Capy-style): subtle track ring + crisp foreground
+ * stroke sweeping 0→100% clockwise from 12 o'clock (or smooth subtle rotation at 0%).
+ */
+export function CircularProgressRing({
+  progress,
+  indeterminate = false,
+  size = 18,
+  strokeWidth = 1.45,
+  label,
+  slot,
+  className,
+}: CircularProgressRingProps): React.JSX.Element {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const pct = Math.round(clamped * 100);
+  const center = size / 2;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const isSpinning = indeterminate || pct <= 0;
+  const dashOffset = circumference * (1 - clamped);
+
+  return (
+    <span
+      data-slot={slot}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={pct}
+      className={cn("inline-flex shrink-0 items-center justify-center", className)}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        aria-hidden="true"
+        className="overflow-visible"
+      >
+        <circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={strokeWidth}
+          className="text-foreground/15"
+        />
+        {isSpinning ? (
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={`${(circumference * 0.22).toFixed(2)} ${(circumference * 0.78).toFixed(2)}`}
+            style={{ transformOrigin: `${center}px ${center}px` }}
+            className="animate-[spin_1.15s_linear_infinite] text-foreground/65"
+          />
+        ) : (
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference.toFixed(2)}
+            strokeDashoffset={dashOffset.toFixed(2)}
+            transform={`rotate(-90 ${center} ${center})`}
+            className="text-foreground/80 transition-[stroke-dashoffset] duration-150 ease-out"
+          />
+        )}
+      </svg>
+    </span>
+  );
+}
+
 function isImageTileItem(item: ComposerAttachmentItem): boolean {
   return (
     item.kind === "image" &&
@@ -76,6 +181,24 @@ function isImageTileItem(item: ComposerAttachmentItem): boolean {
       item.status === "processing" ||
       item.status === "error")
   );
+}
+
+function formatConciseAttachmentError(error?: string): string {
+  const trimmed = (error ?? "").trim();
+  if (!trimmed) return "Upload failed";
+  if (/100\s*mb|too large|payload/i.test(trimmed)) return "Exceeds 100 MB";
+  if (/10\s*mb/i.test(trimmed)) return "Exceeds 10 MB";
+  if (/connection|network|offline/i.test(trimmed)) return "Network error";
+  if (/unauth|401|sign in/i.test(trimmed)) return "Sign in required";
+  if (trimmed.length <= 22) return trimmed;
+  return "Upload failed";
+}
+
+function formatReadyFileCaption(item: ComposerAttachmentItem): string {
+  const sizeText = formatFileSize(item.size);
+  const typeLabel = item.kind === "file" ? getFileTypeLabel(item.name, item.mimeType) : undefined;
+  if (sizeText && typeLabel) return `${sizeText} · ${typeLabel}`;
+  return sizeText || typeLabel || "Ready";
 }
 
 export interface ComposerAttachmentStripProps {
@@ -88,9 +211,14 @@ export interface ComposerAttachmentStripProps {
 }
 
 /**
- * Pending attachments in a composer: 48px image thumbnails (click to preview,
- * corner button to remove, restrained progress bar while preparing, retry on error)
- * and file chips. Memoized so typing never re-renders thumbnails.
+ * Pending attachments in a composer (shared by main ComposerCard and SideChatTab):
+ * - Flat monochrome Capy-style file cards with left soft-tinted square tile (thin SVG circular
+ *   progress ring while uploading, crisp file icon when ready), two tight middle lines
+ *   (middle-truncated filename + `Uploading NN%` / size / concise error + Retry), and a quiet
+ *   inline `×` remove button.
+ * - Matching restrained image tiles with instant `blob:` preview, subtle centered circular ring
+ *   while uploading (no opaque dark scrim or pill bars), and an inset corner `×` button.
+ * Memoized so typing never re-renders cards or thumbnails.
  */
 export const ComposerAttachmentStrip = React.memo(function ComposerAttachmentStrip({
   items,
@@ -100,216 +228,268 @@ export const ComposerAttachmentStrip = React.memo(function ComposerAttachmentStr
   slotPrefix = "composer",
   className = "px-3.5 pt-3",
 }: ComposerAttachmentStripProps): React.JSX.Element | null {
-  const imageItems = items.filter(isImageTileItem);
-  const nonImageItems = items.filter(
+  const visibleItems = items.filter(
     (item) =>
-      !isImageTileItem(item) &&
       item.kind !== "skill" &&
-      // @mentions live inline in the text (blue tokens), not as chips.
+      // @mentions live inline in the text (blue tokens), not as attachment cards.
       !isMentionAttachmentKind(item.kind),
   );
-  if (imageItems.length === 0 && nonImageItems.length === 0) return null;
+  if (visibleItems.length === 0) return null;
 
   return (
-    <div data-slot={`${slotPrefix}-attachments`} className={cn("flex flex-col gap-2", className)}>
-      {imageItems.length > 0 && (
-        <div
-          data-slot={`${slotPrefix}-image-thumbnails`}
-          className="flex flex-wrap items-center gap-2"
-        >
-          {imageItems.map((item) => {
-            const imgSrc = item.previewUrl || item.dataUrl;
-            const isProcessing = item.status === "processing";
-            const isError = item.status === "error";
-            const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
-
-            return (
-              <div
-                key={item.id}
-                data-slot={`${slotPrefix}-image-thumb`}
-                data-status={item.status}
-                title={isError ? item.error : item.name}
-                className="group/thumb relative size-12 shrink-0"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (imgSrc) onPreview(item);
-                  }}
-                  aria-label={`Preview ${item.name}`}
-                  className={cn(
-                    "relative block size-12 cursor-pointer overflow-hidden rounded-lg border bg-secondary outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40",
-                    isError ? "border-destructive/60 bg-destructive-soft" : "border-border-2",
-                  )}
-                >
-                  {imgSrc ? (
-                    <img
-                      src={imgSrc}
-                      alt={item.name}
-                      decoding="async"
-                      className={cn(
-                        "size-full object-cover transition-opacity duration-150",
-                        isProcessing && "opacity-75",
-                        isError && "opacity-35",
-                      )}
-                    />
-                  ) : (
-                    <span className="flex size-full items-center justify-center text-muted-foreground-2">
-                      {isProcessing ? (
-                        <DotGridLoader size={12} label={`Preparing ${item.name}`} />
-                      ) : isError ? (
-                        <AlertCircle className="size-4 text-destructive" />
-                      ) : (
-                        <ImagePlus className="size-4" />
-                      )}
-                    </span>
-                  )}
-
-                  {isProcessing && (
-                    <span
-                      data-slot={`${slotPrefix}-attachment-progress`}
-                      role="progressbar"
-                      aria-label={`Preparing ${item.name}`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progressPct}
-                      className="pointer-events-none absolute inset-x-0 bottom-0 flex h-4 items-end bg-gradient-to-t from-black/50 via-black/20 to-transparent px-1.5 pb-1.5"
-                    >
-                      <span className="block h-[3px] w-full overflow-hidden rounded-full bg-white/30">
-                        <span
-                          className="block h-full rounded-full bg-white transition-[width] duration-150 ease-out"
-                          style={{ width: `${Math.max(10, progressPct)}%` }}
-                        />
-                      </span>
-                    </span>
-                  )}
-                </button>
-
-                {isError && onRetry && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRetry(item.id);
-                    }}
-                    aria-label={`Retry ${item.name}`}
-                    title={item.error ? `${item.error} Click to retry.` : "Retry"}
-                    data-slot={`${slotPrefix}-attachment-retry`}
-                    className="absolute inset-0 m-auto inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-destructive/35 bg-card/95 text-destructive transition-colors hover:bg-card focus-visible:ring-1 focus-visible:ring-ring/40"
-                  >
-                    <RotateCcw className="size-3" />
-                  </button>
-                )}
-
-                {onRemove && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRemove(item.id);
-                    }}
-                    aria-label={`Remove ${item.name}`}
-                    className="absolute -top-1.5 -right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-full border border-card bg-foreground text-background transition-opacity hover:opacity-85 focus-visible:ring-1 focus-visible:ring-ring/40"
-                  >
-                    <X className="size-2.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {nonImageItems.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {nonImageItems.map((item) => {
-            const isProcessing = item.status === "processing";
-            const isError = item.status === "error";
-            const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
-
-            return (
-              <span
-                key={item.id}
-                data-slot={`${slotPrefix}-file-chip`}
-                data-status={item.status}
-                title={isError ? item.error : item.name}
-                className={cn(
-                  "relative inline-flex h-6 max-w-[220px] items-center gap-1.5 overflow-hidden rounded-full border px-2 font-mono text-micro",
-                  isError
-                    ? "border-destructive/40 bg-destructive-soft text-destructive"
-                    : "border-border-1 bg-secondary text-foreground",
-                )}
-              >
-                {isProcessing ? (
-                  <DotGridLoader
-                    size={10}
-                    label={`Preparing ${item.name}`}
-                    className="shrink-0 text-muted-foreground-1"
-                  />
-                ) : isError ? (
-                  <AlertCircle className="size-3 shrink-0 text-destructive" />
-                ) : (
-                  <AttachmentKindIcon kind={item.kind} />
-                )}
-                <span className="truncate">{item.name}</span>
-                {!isError && item.size !== undefined && item.kind === "file" && (
-                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground-2">
-                    {formatFileSize(item.size)}
-                  </span>
-                )}
-                {isError && (
-                  <span className="shrink-0 text-[10px] text-destructive/85">Failed</span>
-                )}
-                {isError && onRetry && (
-                  <button
-                    type="button"
-                    onClick={() => onRetry(item.id)}
-                    aria-label={`Retry ${item.name}`}
-                    data-slot={`${slotPrefix}-attachment-retry`}
-                    className="cursor-pointer rounded-full p-0.5 text-destructive/80 transition-colors hover:text-destructive"
-                  >
-                    <RotateCcw className="size-2.5" />
-                  </button>
-                )}
-                {onRemove && (
-                  <button
-                    type="button"
-                    onClick={() => onRemove(item.id)}
-                    aria-label={`Remove ${item.name}`}
-                    className={cn(
-                      "ml-0.5 cursor-pointer rounded-full p-0.5",
-                      isError
-                        ? "text-destructive/75 hover:text-destructive"
-                        : "text-muted-foreground-2 hover:text-foreground",
-                    )}
-                  >
-                    <X className="size-2.5" />
-                  </button>
-                )}
-                {isProcessing && (
-                  <span
-                    data-slot={`${slotPrefix}-attachment-progress`}
-                    role="progressbar"
-                    aria-label={`Preparing ${item.name}`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={progressPct}
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-border-1"
-                  >
-                    <span
-                      className="block h-full bg-foreground/65 transition-[width] duration-150 ease-out"
-                      style={{ width: `${Math.max(10, progressPct)}%` }}
-                    />
-                  </span>
-                )}
-              </span>
-            );
-          })}
-        </div>
-      )}
+    <div
+      data-slot={`${slotPrefix}-attachments`}
+      className={cn("flex flex-wrap items-center gap-2", className)}
+    >
+      {visibleItems.map((item) => {
+        if (isImageTileItem(item)) {
+          return (
+            <ImageAttachmentTile
+              key={item.id}
+              item={item}
+              slotPrefix={slotPrefix}
+              onPreview={onPreview}
+              onRemove={onRemove}
+              onRetry={onRetry}
+            />
+          );
+        }
+        return (
+          <FileAttachmentCard
+            key={item.id}
+            item={item}
+            slotPrefix={slotPrefix}
+            onRemove={onRemove}
+            onRetry={onRetry}
+          />
+        );
+      })}
     </div>
   );
 });
+
+function ImageAttachmentTile({
+  item,
+  slotPrefix,
+  onPreview,
+  onRemove,
+  onRetry,
+}: {
+  item: ComposerAttachmentItem;
+  slotPrefix: string;
+  onPreview: (item: ComposerAttachmentItem) => void;
+  onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+}): React.JSX.Element {
+  const imgSrc = item.previewUrl || item.dataUrl;
+  const isProcessing = item.status === "processing";
+  const isError = item.status === "error";
+  const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
+  const progressLabel =
+    item.stage === "uploading"
+      ? `Uploading ${item.name} ${progressPct}%`
+      : `Preparing ${item.name}`;
+
+  return (
+    <div
+      data-slot={`${slotPrefix}-image-thumb`}
+      data-status={item.status}
+      title={isError ? item.error || item.name : item.name}
+      className={cn(
+        "group/thumb relative size-[56px] shrink-0 overflow-hidden rounded-lg border-[0.5px] bg-card shadow-none transition-colors",
+        isError ? "border-destructive/50" : "border-border-2",
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          if (imgSrc) onPreview(item);
+        }}
+        aria-label={`Preview ${item.name}`}
+        className="relative block size-full cursor-pointer overflow-hidden bg-muted/50 outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+      >
+        {imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={item.name}
+            decoding="async"
+            className={cn(
+              "size-full object-cover transition-opacity duration-150",
+              isProcessing && "opacity-50",
+              isError && "opacity-30",
+            )}
+          />
+        ) : (
+          <span className="flex size-full items-center justify-center text-muted-foreground-2">
+            {isError ? (
+              <AlertCircle className="size-4 text-destructive/85" strokeWidth={1.75} />
+            ) : !isProcessing ? (
+              <ImagePlus className="size-4" strokeWidth={1.6} />
+            ) : null}
+          </span>
+        )}
+
+        {isProcessing && (
+          <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="inline-flex size-6 items-center justify-center rounded-full bg-card/85 backdrop-blur-[2px]">
+              <CircularProgressRing
+                progress={item.progress}
+                indeterminate={item.stage !== "uploading" || progressPct === 0}
+                size={15}
+                strokeWidth={1.45}
+                label={progressLabel}
+                slot={`${slotPrefix}-attachment-progress`}
+              />
+            </span>
+          </span>
+        )}
+      </button>
+
+      {isError && onRetry && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRetry(item.id);
+          }}
+          aria-label={`Retry ${item.name}`}
+          title={item.error ? `${item.error} Click to retry.` : "Retry"}
+          data-slot={`${slotPrefix}-attachment-retry`}
+          className="absolute inset-0 m-auto inline-flex size-[22px] cursor-pointer items-center justify-center rounded-full border-[0.5px] border-destructive/40 bg-card/90 text-destructive transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+        >
+          <RotateCcw className="size-2.5" strokeWidth={1.9} />
+        </button>
+      )}
+
+      {onRemove && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove(item.id);
+          }}
+          aria-label={`Remove ${item.name}`}
+          data-slot={`${slotPrefix}-attachment-remove`}
+          className={cn(
+            "absolute top-1 right-1 inline-flex size-3.5 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-border-2 bg-card/90 text-muted-foreground-1 backdrop-blur-[2px] transition-all hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40",
+            isProcessing || isError ? "opacity-95" : "opacity-80 group-hover/thumb:opacity-100",
+          )}
+        >
+          <X className="size-2" strokeWidth={2.2} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FileAttachmentCard({
+  item,
+  slotPrefix,
+  onRemove,
+  onRetry,
+}: {
+  item: ComposerAttachmentItem;
+  slotPrefix: string;
+  onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+}): React.JSX.Element {
+  const isProcessing = item.status === "processing";
+  const isError = item.status === "error";
+  const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
+  const isUploading = isProcessing && item.stage === "uploading";
+  const progressLabel = isUploading
+    ? `Uploading ${item.name} ${progressPct}%`
+    : `Preparing ${item.name}`;
+  const displayName = formatMiddleEllipsisFilename(item.name, 21);
+
+  return (
+    <div
+      data-slot={`${slotPrefix}-file-card`}
+      data-status={item.status}
+      title={isError ? item.error || item.name : item.name}
+      className={cn(
+        "inline-flex h-[56px] min-w-[208px] max-w-[272px] shrink-0 items-center gap-2.5 rounded-lg border-[0.5px] bg-card px-2.5 py-2 shadow-none transition-colors",
+        isError ? "border-destructive/45" : "border-border-2",
+      )}
+    >
+      {/* Left soft-tinted square tile: thin circular progress ring, file icon, or muted alert */}
+      <span
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-md",
+          isError ? "bg-destructive-soft/65" : "bg-muted/65",
+        )}
+      >
+        {isProcessing ? (
+          <CircularProgressRing
+            progress={item.progress}
+            indeterminate={!isUploading || progressPct === 0}
+            size={18}
+            strokeWidth={1.45}
+            label={progressLabel}
+            slot={`${slotPrefix}-attachment-progress`}
+          />
+        ) : isError ? (
+          <AlertCircle className="size-4 text-destructive/85" strokeWidth={1.75} />
+        ) : (
+          <FileAttachmentIcon name={item.name} mimeType={item.mimeType} kind={item.kind} />
+        )}
+      </span>
+
+      {/* Middle two tight lines: middle-truncated filename + status/size/error */}
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+        <span
+          data-slot={`${slotPrefix}-file-name`}
+          title={item.name}
+          className="block truncate text-[13px] font-medium leading-[17px] text-foreground"
+        >
+          {displayName}
+        </span>
+        <div
+          data-slot={`${slotPrefix}-file-status`}
+          className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[15px] tabular-nums text-muted-foreground"
+        >
+          {isProcessing ? (
+            <span className="truncate">
+              {isUploading ? `Uploading ${progressPct}%` : "Preparing…"}
+            </span>
+          ) : isError ? (
+            <>
+              <span className="min-w-0 truncate text-destructive/90" title={item.error}>
+                {formatConciseAttachmentError(item.error)}
+              </span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={() => onRetry(item.id)}
+                  aria-label={`Retry ${item.name}`}
+                  data-slot={`${slotPrefix}-attachment-retry`}
+                  className="shrink-0 cursor-pointer font-medium text-foreground/85 underline decoration-border-3 underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+                >
+                  Retry
+                </button>
+              )}
+            </>
+          ) : (
+            <span className="truncate">{formatReadyFileCaption(item)}</span>
+          )}
+        </div>
+      </div>
+
+      {/* Right quiet inline remove button */}
+      {onRemove && (
+        <button
+          type="button"
+          onClick={() => onRemove(item.id)}
+          aria-label={`Remove ${item.name}`}
+          data-slot={`${slotPrefix}-attachment-remove`}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** Full-size preview of a pending image attachment, with size and a Remove action. */
 export const AttachmentLightbox = React.memo(function AttachmentLightbox({
@@ -328,6 +508,10 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
     (("previewUrl" in attachment ? attachment.previewUrl : undefined) || attachment.dataUrl);
   const isProcessing =
     attachment !== null && "status" in attachment && attachment.status === "processing";
+  const progress =
+    attachment !== null && "progress" in attachment ? attachment.progress : 0;
+  const stage = attachment !== null && "stage" in attachment ? attachment.stage : undefined;
+  const progressPct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
 
   return (
     <Dialog
@@ -357,9 +541,15 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
               </span>
               <div className="flex shrink-0 items-center gap-2">
                 {isProcessing && (
-                  <span className="inline-flex items-center gap-1 text-micro text-muted-foreground-2">
-                    <DotGridLoader size={9} label="Preparing" />
-                    <span>Preparing…</span>
+                  <span className="inline-flex items-center gap-1.5 text-micro tabular-nums text-muted-foreground-2">
+                    <CircularProgressRing
+                      progress={progress}
+                      indeterminate={stage !== "uploading" || progressPct === 0}
+                      size={12}
+                      strokeWidth={1.5}
+                      label={stage === "uploading" ? `Uploading ${progressPct}%` : "Preparing"}
+                    />
+                    <span>{stage === "uploading" ? `Uploading ${progressPct}%` : "Preparing…"}</span>
                   </span>
                 )}
                 {attachment.size !== undefined && (
@@ -390,27 +580,120 @@ export const AttachmentLightbox = React.memo(function AttachmentLightbox({
   );
 });
 
-/** Leading icon of a composer attachment chip, by attachment kind. */
-function AttachmentKindIcon({ kind }: { kind: TurnAttachment["kind"] }): React.JSX.Element {
-  const cls = "size-3 shrink-0 text-muted-foreground-2";
-  switch (kind) {
-    case "mention":
-      return <FileCode2 className={cls} />;
-    case "thread":
-      return <MessageCircle className={cls} />;
-    case "captain":
-      return <Crown className={cls} />;
-    case "issue":
-      return <ListTree className={cls} />;
-    case "pr":
-      return <GitPullRequest className={cls} />;
-    case "person":
-      return <UserRound className={cls} />;
-    case "device":
-      return <Cloud className={cls} />;
-    case "subagent":
-      return <ListTree className={cls} />;
-    default:
-      return <Paperclip className={cls} />;
+const CODE_EXTENSIONS = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "go",
+  "py",
+  "rs",
+  "rb",
+  "java",
+  "kt",
+  "swift",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "cs",
+  "php",
+  "sh",
+  "zsh",
+  "bash",
+  "sql",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "xml",
+  "html",
+  "css",
+  "scss",
+]);
+
+const ARCHIVE_EXTENSIONS = new Set([
+  "dmg",
+  "zip",
+  "tar",
+  "gz",
+  "tgz",
+  "bz2",
+  "xz",
+  "7z",
+  "rar",
+  "pkg",
+  "iso",
+  "deb",
+  "rpm",
+  "apk",
+  "ipa",
+]);
+
+const TEXT_EXTENSIONS = new Set(["pdf", "txt", "md", "markdown", "doc", "docx", "rtf", "log"]);
+const SPREADSHEET_EXTENSIONS = new Set(["csv", "tsv", "xls", "xlsx", "ods"]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "webm", "mkv", "avi", "m4v"]);
+const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "flac", "ogg", "aac"]);
+
+/** Crisp file-type icon inside the file attachment card's left square tile. */
+function FileAttachmentIcon({
+  name,
+  mimeType,
+  kind,
+}: {
+  name: string;
+  mimeType?: string;
+  kind: TurnAttachment["kind"];
+}): React.JSX.Element {
+  const cls = "size-4 shrink-0 text-muted-foreground-1";
+  const sw = 1.65;
+
+  if (kind !== "file") {
+    switch (kind) {
+      case "mention":
+        return <FileCode2 className={cls} strokeWidth={sw} />;
+      case "thread":
+        return <MessageCircle className={cls} strokeWidth={sw} />;
+      case "captain":
+        return <Crown className={cls} strokeWidth={sw} />;
+      case "issue":
+        return <ListTree className={cls} strokeWidth={sw} />;
+      case "pr":
+        return <GitPullRequest className={cls} strokeWidth={sw} />;
+      case "person":
+        return <UserRound className={cls} strokeWidth={sw} />;
+      case "device":
+        return <Cloud className={cls} strokeWidth={sw} />;
+      case "subagent":
+        return <ListTree className={cls} strokeWidth={sw} />;
+      default:
+        return <Paperclip className={cls} strokeWidth={sw} />;
+    }
   }
+
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const mime = (mimeType ?? "").toLowerCase();
+
+  if (ARCHIVE_EXTENSIONS.has(ext) || mime.includes("zip") || mime.includes("diskimage") || mime.includes("tar")) {
+    return <FileArchive className={cls} strokeWidth={sw} />;
+  }
+  if (VIDEO_EXTENSIONS.has(ext) || mime.startsWith("video/")) {
+    return <FileVideo className={cls} strokeWidth={sw} />;
+  }
+  if (AUDIO_EXTENSIONS.has(ext) || mime.startsWith("audio/")) {
+    return <FileAudio className={cls} strokeWidth={sw} />;
+  }
+  if (SPREADSHEET_EXTENSIONS.has(ext) || mime.includes("spreadsheet") || mime === "text/csv") {
+    return <FileSpreadsheet className={cls} strokeWidth={sw} />;
+  }
+  if (CODE_EXTENSIONS.has(ext) || mime === "application/json" || mime.includes("javascript")) {
+    return <FileCode2 className={cls} strokeWidth={sw} />;
+  }
+  if (TEXT_EXTENSIONS.has(ext) || mime === "application/pdf" || mime.startsWith("text/")) {
+    return <FileText className={cls} strokeWidth={sw} />;
+  }
+  return <File className={cls} strokeWidth={sw} />;
 }

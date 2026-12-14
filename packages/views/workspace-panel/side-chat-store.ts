@@ -128,7 +128,14 @@ function budgetAttachmentPixels(
       const msgs = chats[c]!.messages;
       for (let m = msgs.length - 1; m >= 0; m -= 1) {
         for (const att of msgs[m]!.attachments ?? []) {
-          const cost = att.dataUrl?.length ?? 0;
+          // Only count inline base64 data URLs against the persisted pixel budget;
+          // compact server URLs (`/api/attachments/...`) cost almost nothing.
+          if (!att.dataUrl) continue;
+          if (!att.dataUrl.startsWith("data:")) {
+            keep.add(att);
+            continue;
+          }
+          const cost = att.dataUrl.length;
           if (cost > 0 && cost <= remaining) {
             remaining -= cost;
             keep.add(att);
@@ -177,6 +184,15 @@ export function partializeSideChatState(
   return { byThread: budgetAttachmentPixels(out, SIDE_CHAT_PERSIST_IMAGE_BUDGET) };
 }
 
+function isAllowedPersistedAttachmentUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  return (
+    value.startsWith("data:") ||
+    value.startsWith("/api/") ||
+    /^https?:\/\/[^/]+\/api\//i.test(value)
+  );
+}
+
 function sanitizeAttachments(raw: unknown): TurnAttachment[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const out: TurnAttachment[] = [];
@@ -190,8 +206,8 @@ function sanitizeAttachments(raw: unknown): TurnAttachment[] | undefined {
       kind: a.kind,
       name: a.name,
       mimeType: typeof a.mimeType === "string" ? a.mimeType : undefined,
-      dataUrl:
-        typeof a.dataUrl === "string" && a.dataUrl.startsWith("data:") ? a.dataUrl : undefined,
+      dataUrl: isAllowedPersistedAttachmentUrl(a.dataUrl) ? a.dataUrl : undefined,
+      blobId: typeof a.blobId === "string" && a.blobId ? a.blobId : undefined,
       size: typeof a.size === "number" ? a.size : undefined,
     });
   }
@@ -559,7 +575,7 @@ export async function retrySideChatAnswer(
   if (errorIdx === -1 || userIdx === -1) return false;
   const user = chat.messages[userIdx]!;
   const uploads = sideChatUploadAttachments(user.attachments);
-  if (uploads.some((a) => a.kind === "image" && !a.dataUrl)) return false;
+  if (uploads.some((a) => a.kind === "image" && !a.dataUrl && !a.blobId)) return false;
   const input = buildSideChatRequest(chat.messages.slice(0, userIdx), user.content, uploads);
   getSideChatStore().updateMessage(threadId, sideId, errorMsgId, {
     status: "pending",

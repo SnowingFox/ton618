@@ -489,6 +489,8 @@ export interface TurnAttachment {
   path?: string;
   mimeType?: string;
   dataUrl?: string;
+  /** Server-side uploaded blob identifier (`POST /api/attachments/upload`). */
+  blobId?: string;
   size?: number;
 }
 

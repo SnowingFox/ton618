@@ -542,6 +542,7 @@ func main() {
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
 	coordinatorRef.Store(coordinator)
+	coordinator.SetBlobStore(blobStore)
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
@@ -646,6 +647,7 @@ func main() {
 	apiServer = api.NewServer(api.Dependencies{
 		Config:      cfg,
 		DB:          store,
+		BlobStore:   blobStore,
 		NodeHub:     nodeHub,
 		Aggregator:  aggregator,
 		RealtimeHub: realtimeHub,
@@ -719,6 +721,7 @@ func main() {
 	})
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
+	apiServer.StartAttachmentCleanup(watchCtx)
 	gitWatcher.Start(watchCtx)
 	if machineController != nil {
 		machineController.Start(watchCtx) // W2: reconciler + metering loops

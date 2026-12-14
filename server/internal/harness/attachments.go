@@ -16,6 +16,9 @@ const (
 	MaxAttachmentsPerTurn = 10
 	// MaxImageAttachmentBytes is the maximum decoded byte size per image attachment (10 MiB).
 	MaxImageAttachmentBytes = 10 * 1024 * 1024
+	// MaxFileAttachmentBytes is the maximum byte size per uploaded file attachment (100 MiB),
+	// matching Cloudflare's 100 MB single-request upload limit on free plans.
+	MaxFileAttachmentBytes = 100 * 1024 * 1024
 )
 
 // DecodedImage holds a validated image attachment ready to send to any harness.
@@ -35,7 +38,8 @@ var AllowedImageMimeTypes = map[string]string{
 	"image/webp": ".webp",
 }
 
-// ValidateAttachments checks upload attachment count, image MIME types (png/jpeg/gif/webp), and decoded image sizes (<= 10 MiB).
+// ValidateAttachments checks upload attachment count, image MIME types (png/jpeg/gif/webp),
+// decoded image sizes (<= 10 MiB), and blob-backed file sizes (<= 100 MiB).
 func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 	uploadCount := 0
 	for i, att := range attachments {
@@ -46,7 +50,38 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 				return fmt.Errorf("too many attachments: maximum %d per message, got %d", MaxAttachmentsPerTurn, uploadCount)
 			}
 		}
+		if kind == "file" && att.Size != nil && *att.Size > MaxFileAttachmentBytes {
+			label := strings.TrimSpace(att.Name)
+			if label == "" {
+				label = fmt.Sprintf("#%d", i+1)
+			}
+			return fmt.Errorf("file attachment %s exceeds maximum size of 100 MB", label)
+		}
 		if kind != "image" {
+			continue
+		}
+		// Blob-backed images carry a server-resolved blobId without an inline base64 dataUrl;
+		// validate their MIME type and byte size here (bytes are hydrated from blobstore before
+		// harness dispatch).
+		if strings.TrimSpace(att.BlobID) != "" && !strings.HasPrefix(strings.TrimSpace(att.DataURL), "data:") {
+			mimeType := strings.ToLower(strings.TrimSpace(att.MimeType))
+			if mimeType == "image/jpg" {
+				mimeType = "image/jpeg"
+			}
+			if _, ok := AllowedImageMimeTypes[mimeType]; !ok {
+				label := strings.TrimSpace(att.Name)
+				if label == "" {
+					label = fmt.Sprintf("#%d", i+1)
+				}
+				return fmt.Errorf("invalid image attachment %s: unsupported image mimeType %q (allowed: image/png, image/jpeg, image/gif, image/webp)", label, mimeType)
+			}
+			if att.Size != nil && *att.Size > MaxImageAttachmentBytes {
+				label := strings.TrimSpace(att.Name)
+				if label == "" {
+					label = fmt.Sprintf("#%d", i+1)
+				}
+				return fmt.Errorf("invalid image attachment %s: image size %d bytes exceeds maximum 10 MB (%d bytes)", label, *att.Size, MaxImageAttachmentBytes)
+			}
 			continue
 		}
 		if _, err := DecodeImageAttachment(att); err != nil {

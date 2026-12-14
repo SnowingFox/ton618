@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FILE_ATTACHMENT_BYTES,
   computeDownscaledDimensions,
   estimateDataUrlByteSize,
   formatFileSize,
+  formatMiddleEllipsisFilename,
+  getFileTypeLabel,
   isAbortError,
   processAttachmentFiles,
   processSingleAttachmentFile,
@@ -51,13 +54,34 @@ describe("validateAttachmentFile", () => {
     expect(res.ok).toBe(false);
   });
 
-  test("accepts regular non-image files within size limit", () => {
-    const res = validateAttachmentFile({
+  test("accepts regular non-image files up to 100MB and rejects larger files", () => {
+    const okSmall = validateAttachmentFile({
       name: "notes.txt",
       type: "text/plain",
       size: 2048,
     });
-    expect(res).toEqual({ ok: true, kind: "file", mimeType: "text/plain" });
+    expect(okSmall).toEqual({ ok: true, kind: "file", mimeType: "text/plain" });
+
+    const okLarge = validateAttachmentFile({
+      name: "Aside-2.0.14-universal-arm64.dmg",
+      type: "application/x-apple-diskimage",
+      size: MAX_FILE_ATTACHMENT_BYTES,
+    });
+    expect(okLarge).toEqual({
+      ok: true,
+      kind: "file",
+      mimeType: "application/x-apple-diskimage",
+    });
+
+    const tooLarge = validateAttachmentFile({
+      name: "huge-installer.dmg",
+      type: "application/x-apple-diskimage",
+      size: MAX_FILE_ATTACHMENT_BYTES + 1,
+    });
+    expect(tooLarge.ok).toBe(false);
+    if (!tooLarge.ok) {
+      expect(tooLarge.reason).toContain("100 MB");
+    }
   });
 });
 
@@ -278,14 +302,89 @@ describe("processSingleAttachmentFile non-blocking downscale pipeline", () => {
 });
 
 describe("formatFileSize & estimateDataUrlByteSize", () => {
-  test("formats human-readable byte sizes", () => {
+  test("formats human-readable byte sizes including large MB and GB", () => {
     expect(formatFileSize(512)).toBe("512 B");
     expect(formatFileSize(2048)).toBe("2.0 KB");
     expect(formatFileSize(2 * 1024 * 1024)).toBe("2.0 MB");
+    expect(formatFileSize(153 * 1024 * 1024)).toBe("153 MB");
+    expect(formatFileSize(1.5 * 1024 * 1024 * 1024)).toBe("1.5 GB");
   });
 
   test("estimates base64 dataUrl byte size", () => {
     // "hello" in base64 is "aGVsbG8=" (5 bytes)
     expect(estimateDataUrlByteSize("data:text/plain;base64,aGVsbG8=")).toBe(5);
+  });
+});
+
+describe("formatMiddleEllipsisFilename & getFileTypeLabel", () => {
+  test("keeps short filenames untouched", () => {
+    expect(formatMiddleEllipsisFilename("report.pdf")).toBe("report.pdf");
+    expect(formatMiddleEllipsisFilename("notes.txt", 21)).toBe("notes.txt");
+  });
+
+  test("truncates long filenames in the middle while preserving trailing stem and extension", () => {
+    expect(formatMiddleEllipsisFilename("Aside-2.0.14-universal-arm64.dmg", 21)).toBe(
+      "Aside-2.0.…-arm64.dmg",
+    );
+    const compound = formatMiddleEllipsisFilename(
+      "production-database-snapshot-2026-12-14.tar.gz",
+      24,
+    );
+    expect(compound.length).toBeLessThanOrEqual(24);
+    expect(compound).toContain("…");
+    expect(compound.endsWith(".tar.gz")).toBe(true);
+
+    const noExt = formatMiddleEllipsisFilename("verylongfilenamewithoutanyextension123456", 18);
+    expect(noExt.length).toBeLessThanOrEqual(18);
+    expect(noExt).toContain("…");
+    expect(noExt.startsWith("verylong")).toBe(true);
+    expect(noExt.endsWith("123456")).toBe(true);
+  });
+
+  test("extracts clean uppercase file type labels", () => {
+    expect(getFileTypeLabel("report.pdf")).toBe("PDF");
+    expect(getFileTypeLabel("Aside-2.0.14-arm64.dmg")).toBe("DMG");
+    expect(getFileTypeLabel("README")).toBeUndefined();
+    expect(getFileTypeLabel("unnamed", "application/pdf")).toBe("PDF");
+  });
+});
+
+describe("processSingleAttachmentFile with uploadBlob (zero Base64)", () => {
+  test("streams generic files straight to uploadBlob with real progress and no Base64 dataUrl", async () => {
+    const file = new File([new Uint8Array([1, 2, 3, 4, 5])], "Aside-2.0.14-universal-arm64.dmg", {
+      type: "application/x-apple-diskimage",
+    });
+    const { accepted } = validateAttachmentBatch([file], 0);
+    const events: Array<[number, AttachmentProcessingStage]> = [];
+    const uploadedBlobs: Blob[] = [];
+
+    const att = await processSingleAttachmentFile(accepted[0]!, {
+      onProgress: (p, stage) => events.push([p, stage]),
+      uploadBlob: async (blob, meta) => {
+        uploadedBlobs.push(blob);
+        meta.onProgress?.(0.25);
+        meta.onProgress?.(0.64);
+        meta.onProgress?.(1);
+        return {
+          id: "att-server-1",
+          blobId: "att-server-1",
+          kind: "file",
+          name: meta.name,
+          mimeType: meta.mimeType,
+          size: blob.size,
+          url: "/api/attachments/att-server-1",
+        };
+      },
+    });
+
+    expect(uploadedBlobs).toEqual([file]);
+    expect(att.id).toBe(accepted[0]!.id);
+    expect(att.blobId).toBe("att-server-1");
+    expect(att.dataUrl).toBeUndefined();
+    expect(att.kind).toBe("file");
+    expect(att.size).toBe(5);
+    expect(events[0]).toEqual([0, "uploading"]);
+    expect(events).toContainEqual([0.64, "uploading"]);
+    expect(events.at(-1)).toEqual([1, "ready"]);
   });
 });
