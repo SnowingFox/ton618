@@ -454,3 +454,96 @@ func TestLarkConsoleURLAndNamePreset(t *testing.T) {
 		t.Fatal("name preset")
 	}
 }
+
+// OnDone fires exactly once per finished session, after the final status is readable, so the
+// API can push connectors.updated and the QR dialog flips without waiting for a poll (TON-72).
+func TestLarkRegistrationOnDoneFiresOnceWithFinalStatus(t *testing.T) {
+	success := fakeReply{status: http.StatusOK, body: map[string]any{
+		"client_id": "cli_new", "client_secret": "sec_new", "user_info": map[string]any{"open_id": "ou_installer"},
+	}}
+	denied := fakeReply{status: http.StatusBadRequest, body: map[string]any{"error": "access_denied"}}
+	expired := fakeReply{status: http.StatusBadRequest, body: map[string]any{"error": "expired_token"}}
+	cases := []struct {
+		name       string
+		reply      fakeReply
+		status     string
+		reason     string
+		wantConnID string
+		apiErr     error
+	}{
+		{"success", success, LarkRegStatusSuccess, "", "conn_1", nil},
+		{"denied", denied, LarkRegStatusError, LarkRegReasonAccessDenied, "", nil},
+		{"expired", expired, LarkRegStatusError, LarkRegReasonExpired, "", nil},
+		{"bot info failed", success, LarkRegStatusError, LarkRegReasonBotInfoFailed, "", errors.New("rejected")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			feishu := newFakeAccounts(t)
+			feishu.script(beginReply(1, 3600), pending(), tc.reply)
+			r := newTestRegistrar(feishu, nil, &regLarkAPI{err: tc.apiErr})
+			var mu sync.Mutex
+			var got []LarkRegistrationView
+			var readable []LarkRegistrationView
+			var id string
+			req := LarkRegistrationRequest{WorkspaceID: "ws1", UserID: "u1", BotID: "b", Finish: (&finishRecorder{}).finish}
+			req.OnDone = func(v LarkRegistrationView) {
+				mu.Lock()
+				defer mu.Unlock()
+				got = append(got, v)
+				if cur, ok := r.Get(id, "ws1", "u1"); ok {
+					readable = append(readable, cur)
+				}
+			}
+			v, err := r.Begin(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			id = v.ID
+			mu.Unlock()
+			waitTerminal(t, r, v.ID)
+			deadline := time.Now().Add(2 * time.Second)
+			for {
+				mu.Lock()
+				n := len(got)
+				mu.Unlock()
+				if n > 0 || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(20 * time.Millisecond)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(got) != 1 {
+				t.Fatalf("OnDone fired %d times", len(got))
+			}
+			if got[0].Status != tc.status || got[0].Reason != tc.reason || got[0].ConnectorID != tc.wantConnID {
+				t.Fatalf("OnDone view %+v", got[0])
+			}
+			if len(readable) != 1 || readable[0].Status != tc.status {
+				t.Fatalf("the final status must be readable when OnDone runs: %+v", readable)
+			}
+		})
+	}
+
+	t.Run("cancel does not fire", func(t *testing.T) {
+		feishu := newFakeAccounts(t)
+		feishu.script(beginReply(1, 3600))
+		r := newTestRegistrar(feishu, nil, &regLarkAPI{})
+		fired := make(chan struct{}, 1)
+		v, err := r.Begin(context.Background(), LarkRegistrationRequest{
+			WorkspaceID: "ws1", UserID: "u1", BotID: "b", Finish: (&finishRecorder{}).finish,
+			OnDone: func(LarkRegistrationView) { fired <- struct{}{} },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Cancel(v.ID, "ws1", "u1")
+		select {
+		case <-fired:
+			t.Fatal("OnDone fired for a cancelled session")
+		case <-time.After(50 * time.Millisecond):
+		}
+	})
+}
