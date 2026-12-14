@@ -198,11 +198,14 @@ function JobNode({
   onSelect,
   now,
   draggable,
+  iconOnly = false,
 }: {
   job: StageJob;
   flow: Flow;
   selected: boolean;
   proposed: boolean;
+  /** A collapsed finished stage: just the glyph (title in the tooltip). */
+  iconOnly?: boolean;
   onSelect: () => void;
   now: number;
   draggable: boolean;
@@ -230,6 +233,7 @@ function JobNode({
       title={`${step.title} · ${stepStateLabel(step)}${step.note ? `\n${step.note}` : ""}`}
       className={cn(
         "group/job relative flex size-full items-center gap-2 rounded-lg border-[0.5px] px-2.5 text-left outline-none transition-[background-color,border-color,opacity] duration-150",
+        iconOnly && "justify-center rounded-full px-0",
         "border-border-2 bg-background hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/20",
         finished && "border-transparent bg-secondary/40 hover:bg-secondary/60",
         step.waiting && "border-dashed bg-transparent",
@@ -241,7 +245,7 @@ function JobNode({
       )}
     >
       <StepGlyph step={step} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", iconOnly && "sr-only")}>
         <span
           className={cn(
             finished ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:normal] [word-break:keep-all]",
@@ -288,10 +292,12 @@ function JobGraph({
   // Stages whose jobs are all finished get a compact column, so live work keeps the room.
   const finishedStage = layout.stages.map((jobs) => jobs.every((j) => isStepFinished(j.step)));
   const open = finishedStage.filter((f) => !f).length;
-  const compactW = inner < 640 ? 92 : 112;
   const gapX = inner < 640 ? 16 : inner < 800 ? 24 : 36;
-  const roomForOpen = inner - (layout.stages.length - 1) * gapX - (layout.stages.length - open) * compactW;
-  const fitOpen = open > 0 ? Math.floor(roomForOpen / open) : 224;
+  const roomFor = (cw: number) => inner - (layout.stages.length - 1) * gapX - (layout.stages.length - open) * cw;
+  // Finished stages shrink to a compact pill, then (when even that does not fit) to a dot.
+  let compactW = inner < 640 ? 92 : 112;
+  if (open > 0 && roomFor(compactW) / open < 140) compactW = 36;
+  const fitOpen = open > 0 ? Math.floor(roomFor(compactW) / open) : 224;
   const g = { ...geometryFor(inner, layout.stages.length), gapX, jobW: Math.max(112, Math.min(224, fitOpen)) };
   const stageW = (i: number) => (finishedStage[i] ? Math.min(compactW, g.jobW) : g.jobW);
   const stageX = layout.stages.map((_, i) => layout.stages.slice(0, i).reduce((x, __, k) => x + stageW(k) + g.gapX, 0));
@@ -341,7 +347,7 @@ function JobGraph({
       className={cn("no-scrollbar -mx-1 overflow-x-auto px-1 py-1", totalW > inner + 1 && "[mask-image:linear-gradient(to_right,black_88%,transparent)]")}
       data-slot="flow-job-graph"
     >
-      <div className="relative mx-auto" style={{ width: totalW, height: totalH }}>
+      <div className="relative mx-auto select-none" style={{ width: totalW, height: totalH }}>
         <svg width={totalW} height={totalH} className="pointer-events-none absolute inset-0 overflow-visible" aria-hidden="true">
           {layout.edges.map(([from, to]) => {
             const liveEdge = isStepLive(to.step);
@@ -380,6 +386,7 @@ function JobGraph({
                 onSelect={() => onSelect(job.step.key)}
                 now={now}
                 draggable={draggable && !isStepFinished(job.step)}
+                iconOnly={p.width < 60}
               />
             </div>
           );
@@ -396,12 +403,14 @@ function JobGraph({
 function StepDrawer({
   flow,
   step,
+  captainId,
   onClose,
   onOpenThread,
   onOpenIssue,
 }: {
   flow: Flow;
   step: FlowStep;
+  captainId: string;
   onClose: () => void;
   onOpenThread?: (threadId: string) => void;
   onOpenIssue?: (ref: { id: string; code: string }) => void;
@@ -411,15 +420,18 @@ function StepDrawer({
   const live = isStepLive(step);
   const now = useNow(1000, live);
   const ms = stepElapsedMs(step, now);
+  const toCrew = step.thread && !step.thread.archived ? step.thread : null;
   const send = () => {
     const body = text.trim();
-    if (!body || !step.thread) return;
+    if (!body) return;
+    const threadId = toCrew?.id ?? captainId;
+    const message = toCrew ? body : `About ${flow.code} · ${step.key} (${step.title}): ${body}`;
     sendTurn.mutate(
-      { threadId: step.thread.id, input: { message: body } },
+      { threadId, input: { message } },
       {
         onSuccess: () => {
           setText("");
-          toast.success(`Sent to ${step.thread?.code ?? "crew"}`);
+          toast.success(toCrew ? `Sent to ${toCrew.code ?? "crew"}` : "Sent to the captain");
         },
         onError: (err) => toast.error(err.message || "Send failed"),
       },
@@ -503,7 +515,7 @@ function StepDrawer({
           ))}
         </div>
       )}
-      {step.thread && !isStepFinished(step) && (
+      {!isStepFinished(step) && (
         <div className="ml-[26px] flex items-end gap-2 rounded-lg border-[0.5px] border-border-2 bg-background px-2.5 py-1.5">
           <CornerDownRight className="mb-1 size-3 shrink-0 text-muted-foreground-3" />
           <textarea
@@ -517,9 +529,11 @@ function StepDrawer({
               }
             }}
             placeholder={
-              step.status === "needs_you"
-                ? `Answer ${step.thread.code ?? "the crew"}…`
-                : `Message ${step.thread.code ?? "crew"} without interrupting…`
+              toCrew
+                ? step.status === "needs_you"
+                  ? `Answer ${toCrew.code ?? "the crew"}…`
+                  : `Message ${toCrew.code ?? "crew"} without interrupting…`
+                : "Tell the captain about this step…"
             }
             className="min-h-6 min-w-0 flex-1 resize-none bg-transparent py-0.5 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
           />
@@ -819,6 +833,7 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
             <StepDrawer
               flow={flow}
               step={step}
+              captainId={captainId}
               onClose={() => setSelectedStep(undefined)}
               onOpenThread={onOpenThread}
               onOpenIssue={onOpenIssue}
