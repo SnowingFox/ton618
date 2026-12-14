@@ -39,6 +39,15 @@ func ProjectCheckoutPath(project protocol.Project, onMachine bool) string {
 	return MachineWorkspaceRoot + "/" + projectCheckoutName(project)
 }
 
+// projectOnTarget reports whether project.Cwd is a path on targetID: the project's own target,
+// or a legacy project without a target. A cloud project (no target, no path) never is.
+func projectOnTarget(project protocol.Project, targetID string) bool {
+	if strings.TrimSpace(project.TargetID) == "" {
+		return strings.TrimSpace(project.Cwd) != ""
+	}
+	return project.TargetID == targetID
+}
+
 func projectCheckoutName(project protocol.Project) string {
 	return protocol.MachineCheckoutName(project)
 }

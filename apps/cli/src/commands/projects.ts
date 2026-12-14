@@ -39,10 +39,10 @@ export const formatProjectListText = (
   const rows = projects.map((proj) => [
     shortId(proj.id),
     proj.name,
-    proj.targetId,
+    proj.targetId || 'cloud',
     proj.defaultBranch || '-',
     proj.defaultHarness || '-',
-    truncate(proj.cwd, 44),
+    truncate(proj.cwd || proj.repoUrl || '', 44),
   ]);
 
   return [
@@ -86,9 +86,15 @@ export const runProjectsCommand = async (
           'Usage: ton projects create --name <name> --cwd <path> [--target <id>]'
         );
       }
-      const targetId = options.target
-        ? await resolveTargetId(client, options.target)
-        : 'local-target';
+      // Cloud-first: a GitHub repo without --target (or --target cloud) is a cloud project,
+      // checked out on cloud machines through the ton618 GitHub App; nothing is cloned now.
+      const cloud =
+        options.target?.trim().toLowerCase() === 'cloud' || (!options.target && Boolean(options.repoUrl) && !cwd);
+      const targetId = cloud
+        ? 'cloud'
+        : options.target
+          ? await resolveTargetId(client, options.target)
+          : 'local-target';
 
       const created = await client.createProject({
         name: name || '',
@@ -109,7 +115,9 @@ export const runProjectsCommand = async (
       }
       writeLine(
         runtime,
-        `Created project ${created.id} (${shortId(created.id)})  name=${created.name}  cwd=${created.cwd}`
+        created.targetId
+          ? `Created project ${created.id} (${shortId(created.id)})  name=${created.name}  cwd=${created.cwd}`
+          : `Created cloud project ${created.id} (${shortId(created.id)})  name=${created.name}  repo=${created.repoUrl ?? ''}  (checked out on a cloud machine per thread)`
       );
       return 0;
     }
@@ -186,7 +194,7 @@ export const registerProjectsCommand = (
     .alias('proj')
     .usage('ton projects <list|create|update|delete> [...args]')
     .option('--name <name>', 'Project name')
-    .option('--target <id>', 'Execution target ID or name')
+    .option('--target <id>', 'Execution target ID or name, or "cloud" (default for --repo-url without --cwd)')
     .option('--cwd <path>', 'Project directory on target')
     .option('--repo-url <url>', 'Git remote URL')
     .option('--clone', 'Clone repository if missing')

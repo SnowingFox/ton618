@@ -472,4 +472,69 @@ describe('ton prs CLI commands', () => {
     expect(output.stderr).toContain('git rebase --continue');
     expect(output.stderr).toContain('git rebase --abort');
   });
+
+  test('`ton prs create` opens the PR server-side through the GitHub App (no gh) when origin is on GitHub', async () => {
+    const ghCalls: string[][] = [];
+    const runGit: RunGit = async (args) => {
+      if (args[0] === 'rev-parse') return { stdout: 'origin/feat/app\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return { stdout: 'feat/app\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'remote') return { stdout: 'https://github.com/acme/ton618.git\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    };
+    const runGh: RunGh = async (args) => {
+      ghCalls.push(args);
+      return { stdout: '', stderr: 'gh: not logged in', exitCode: 1 };
+    };
+    const { runtime, output, requests } = createTestRuntime(
+      ({ method, path, body }) => {
+        if (method === 'POST' && path === '/api/github/pulls') {
+          const b = body as Record<string, unknown>;
+          return {
+            status: 201,
+            body: {
+              repo: 'acme/ton618',
+              via: 'user',
+              pullRequest: { number: 7, title: b.title, htmlUrl: 'https://github.com/acme/ton618/pull/7', state: 'open', draft: false, merged: false, headRef: b.head, baseRef: b.base },
+            },
+          };
+        }
+        return notFound;
+      },
+      { env: { TON618_THREAD_ID: THREAD_ID }, runGit, runGh }
+    );
+    expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'App PR', '--json'], '/repo', runtime)).toBe(0);
+    expect(ghCalls).toEqual([]);
+    const req = requests.find((r) => r.method === 'POST' && r.path === '/api/github/pulls');
+    expect(req?.body).toMatchObject({ repo: 'acme/ton618', threadId: THREAD_ID, head: 'feat/app', base: 'main', title: 'App PR', draft: false });
+    const out = JSON.parse(output.stdout);
+    expect(out.url).toBe('https://github.com/acme/ton618/pull/7');
+    expect(out.via).toBe('user');
+  });
+
+  test('`ton prs create` falls back to gh when the GitHub App does not cover the repository', async () => {
+    const ghCalls: string[][] = [];
+    const runGit: RunGit = async (args) => {
+      if (args[0] === 'rev-parse') return { stdout: 'origin/feat/x\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'rev-list') return { stdout: '0\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'symbolic-ref' && args.includes('HEAD')) return { stdout: 'feat/x\n', stderr: '', exitCode: 0 };
+      if (args[0] === 'remote') return { stdout: 'git@github.com:acme/private.git\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 1 };
+    };
+    const runGh: RunGh = async (args) => {
+      ghCalls.push(args);
+      return { stdout: 'https://github.com/acme/private/pull/3\n', stderr: '', exitCode: 0 };
+    };
+    const { runtime, output } = createTestRuntime(
+      ({ method, path }) =>
+        method === 'POST' && path === '/api/github/pulls'
+          ? { status: 409, body: { code: 'github_app_missing', error: 'not covered' } }
+          : notFound,
+      { runGit, runGh }
+    );
+    expect(await runCli(['node', 'ton', 'prs', 'create', '--title', 'Fallback', '--json'], '/repo', runtime)).toBe(0);
+    expect(ghCalls[0]?.slice(0, 2)).toEqual(['pr', 'create']);
+    expect(JSON.parse(output.stdout).via).toBe('gh');
+  });
 });

@@ -45,6 +45,7 @@ import {
 } from "./devbox-utils";
 import { LineStrut } from "../machines/machine-status";
 import { JobProgressRow } from "./job-progress";
+import { DEVICE_OFFLINE_MESSAGE, isDeviceOfflineError } from "../common/device-offline-notice";
 
 function StatusDot({ status }: { status: ExecutionTarget["status"] }) {
   return (
@@ -125,7 +126,9 @@ export function DevboxRow({ target }: { target: ExecutionTarget }): React.JSX.El
               {target.isDefault ? " · Default" : ""}
               {" · "}
             </span>
-            {target.error ? (
+            {target.error && isDeviceOfflineError(target.error) ? (
+              <span className="font-sans text-muted-foreground-2">{DEVICE_OFFLINE_MESSAGE}</span>
+            ) : target.error ? (
               <span className="text-destructive">{target.error}</span>
             ) : (
               getDevboxSubtitle(target)

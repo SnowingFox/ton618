@@ -1200,6 +1200,7 @@ export const TurnView = React.memo(function TurnView({
                     targetId={targetId}
                     cwd={cwd}
                     message={block.message}
+                    isCloud={isCloud}
                   />
                 ) : isRouteError(block.code) ? (
                   <RouteErrorNotice
@@ -1343,6 +1344,7 @@ export const TurnView = React.memo(function TurnView({
               targetId={targetId}
               cwd={cwd}
               message={turn.errorMessage}
+              isCloud={isCloud}
             />
           ) : isRouteError(turn.errorCode) ? (
             <RouteErrorNotice

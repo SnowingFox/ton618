@@ -15,7 +15,7 @@ ton prs create --title "Add rate limiting" --body "…"
 ton prs create --title "Part 2: API handlers" --stack-on 42 --draft
 ```
 
-`ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed and runs `gh pr create` in the thread's working directory. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
+`ton prs create` pushes `HEAD` (`git push -u origin HEAD`) when needed, then the server opens the PR through the [ton618 GitHub App](/docs/integrations/github#pull-requests-and-issues-without-gh): authored by the thread's creator when they connected GitHub, otherwise by the app. No `gh` login is needed; `gh pr create` is only the fallback for a repository the app doesn't cover. `--stack-on <pr|branch>` sets the base to another PR's branch. If the thread has `$TON618_ISSUE_CODE` (or you pass `--issue`), the new PR is linked to that issue and the issue moves to `in_review`.
 
 Bots can default their crew to draft PRs (*Open PRs as draft* in the bot's [setup](/docs/agent/bots#bot-settings)).
 
@@ -76,7 +76,7 @@ Branch stack on batch/auth (2 layers):
 
 <Screenshot src="prs.webp" alt="A bot's Pull requests panel: a stack of three PRs with checks, and a merged PR" />
 
-PR data comes from `gh pr list` on the project's target and is cached for a minute; `--refresh` bypasses the cache.
+PR data comes from GitHub through the app on the server (with check status), falling back to `gh pr list` on the project's device for repositories the app doesn't cover. It is cached for a minute; `--refresh` bypasses the cache.
 
 ## When a parent moves
 

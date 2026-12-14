@@ -788,6 +788,19 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 }
 
 func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
+	// The GitHub App first (no gh, no online device); gh on the target is the fallback.
+	if slug := projectRepoSlug(proj); slug != "" {
+		issues, err := s.appRepoIssues(ctx, proj.WorkspaceID, slug, state)
+		if err == nil {
+			return issues, nil
+		}
+		if !errors.Is(err, errNoAppRepo) {
+			return nil, errors.New(githubErrorMessage(err))
+		}
+		if isCloudProject(proj) {
+			return nil, errors.New("Connect GitHub (Settings → Integrations → GitHub) and add " + slug + " to the installation to import its issues.")
+		}
+	}
 	cwd := strings.TrimSpace(proj.Cwd)
 	if cwd == "" {
 		return []protocol.GitHubIssueSummary{}, nil

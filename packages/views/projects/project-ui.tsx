@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useComposerStore, type Project } from "@ton618/core";
 import { cn } from "@ton618/ui";
+import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { useNavigation } from "../navigation";
 
 const PINNED_PROJECTS_STORAGE_KEY = "ton618.projects.pinned";
@@ -64,7 +65,11 @@ export function usePinnedProjects() {
   };
 }
 
-/** Hook that pre-binds composer state to a project and opens `/new`. */
+/**
+ * Hook that pre-binds composer state to a project and opens `/new`. `{ cloud: true }` (or a
+ * cloud project, whose targetId is empty) starts it on a new cloud machine instead of the
+ * project's device.
+ */
 export function useLaunchProjectThread(onAfterNavigate?: () => void) {
   const nav = useNavigation();
   const setSelectedProjectId = useComposerStore((s) => s.setSelectedProjectId);
@@ -74,9 +79,11 @@ export function useLaunchProjectThread(onAfterNavigate?: () => void) {
   const setModel = useComposerStore((s) => s.setModel);
 
   return React.useCallback(
-    (project: Project) => {
+    (project: Project, opts?: { cloud?: boolean }) => {
       setSelectedProjectId(project.id);
-      setSelectedTargetId(project.targetId);
+      setSelectedTargetId(
+        opts?.cloud || !project.targetId ? CLOUD_AUTO_TARGET_ID : project.targetId,
+      );
       setSelectedBranch(project.defaultBranch ?? null);
       if (project.defaultHarness) {
         setHarness(project.defaultHarness);

@@ -25,6 +25,7 @@ import {
   PriorityPicker,
   StatusPicker,
 } from "./issue-primitives";
+import { DeviceOfflineNotice, isDeviceOfflineError } from "../common/device-offline-notice";
 
 /* -------------------------------------------------------------------------- */
 /* Inline issue / sub-issue composer                                          */
@@ -249,6 +250,10 @@ export function GitHubImportPopover({
               <Skeleton className="h-7 w-full rounded-md" />
               <Skeleton className="h-7 w-full rounded-md" />
               <Skeleton className="h-7 w-4/5 rounded-md" />
+            </div>
+          ) : ghQuery.error && isDeviceOfflineError(ghQuery.error) ? (
+            <div className="px-2.5 py-3">
+              <DeviceOfflineNotice message="Your device is offline, so its issues can't be read." />
             </div>
           ) : ghQuery.error ? (
             <p className="px-2.5 py-3 text-micro text-muted-foreground-2">

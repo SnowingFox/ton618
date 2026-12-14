@@ -9,7 +9,6 @@ import {
   FolderGit2,
   GitPullRequest,
   KeyRound,
-  Laptop,
   Monitor,
   Moon,
   Plug,
@@ -76,6 +75,8 @@ import {
   toast,
 } from "@ton618/ui";
 import { BillingIntervalToggle } from "../billing/billing-shared";
+import { Disclosure, OtherWayRow } from "../common/disclosure";
+import { ClaudeWebSignIn, CodexWebSignIn } from "../settings/models/web-sign-in";
 import {
   BARE_PANEL_CLASS,
   BareRouteBackdrop,
@@ -1070,9 +1071,13 @@ export function OnboardingPage(): React.JSX.Element {
                           <Skeleton className="h-5 w-20 rounded-full" />
                         </div>
                       ))
-                    : subscriptionRows.map((row) => (
+                    : subscriptionRows
+                        // On the web the local Magpie relay needs the desktop app: it moves
+                        // under "Other ways"; Codex and Claude sign in right here.
+                        .filter((row) => platform.isDesktop || row.id !== "magpie")
+                        .map((row) => (
+                        <div key={row.id} className="flex flex-col">
                         <div
-                          key={row.id}
                           className="flex items-center justify-between gap-3 px-4 py-3"
                         >
                           <div className="flex min-w-0 items-center gap-3">
@@ -1096,12 +1101,7 @@ export function OnboardingPage(): React.JSX.Element {
                           </div>
 
                           <div className="shrink-0">
-                            {!platform.isDesktop ? (
-                              <Pill tone="outline">
-                                <Laptop />
-                                <span>Desktop only</span>
-                              </Pill>
-                            ) : row.id === "magpie" && row.detected ? (
+                            {!platform.isDesktop ? null : row.id === "magpie" && row.detected ? (
                               probeState.relayOnline ? (
                                 <Pill tone="success">
                                   <Check />
@@ -1131,31 +1131,45 @@ export function OnboardingPage(): React.JSX.Element {
                             )}
                           </div>
                         </div>
+                        {!platform.isDesktop && row.id !== "magpie" && (
+                          <div className="px-4 pb-3.5 pl-[60px]">
+                            {row.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
+                          </div>
+                        )}
+                        </div>
                       ))}
                 </div>
 
                 {!platform.isDesktop && (
-                  <div className="flex flex-col gap-3 rounded-[var(--radius-card)] bg-section px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <Laptop className="mt-px size-4 shrink-0 text-muted-foreground-2" />
-                      <p className="text-caption text-muted-foreground-1">
-                        Connect TON 618 Desktop to relay your local Magpie and subscriptions.
-                        They stay on your machine and are never shared.
-                      </p>
+                  <Disclosure label="Other ways">
+                    <div className="flex flex-col divide-y divide-border-1">
+                      <OtherWayRow
+                        title="Use CLI logins from your computer"
+                        detail={
+                          <>
+                            Sign in with <code className="font-mono">claude login</code> or{" "}
+                            <code className="font-mono">codex login</code>, then connect TON 618
+                            Desktop to relay them. They stay on your machine.
+                          </>
+                        }
+                        action={
+                          <a
+                            href={DESKTOP_DOWNLOAD_URL}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={buttonVariants({ variant: "outline", size: "xs" })}
+                          >
+                            <Download className="size-3" />
+                            <span>Get Desktop</span>
+                          </a>
+                        }
+                      />
+                      <OtherWayRow
+                        title="Local Magpie relay"
+                        detail="Relay a Magpie gateway on 127.0.0.1:3425 through TON 618 Desktop."
+                      />
                     </div>
-                    <a
-                      href={DESKTOP_DOWNLOAD_URL}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={cn(
-                        buttonVariants({ variant: "outline", size: "xs" }),
-                        "self-start sm:self-auto",
-                      )}
-                    >
-                      <Download className="size-3" />
-                      <span>Get Desktop</span>
-                    </a>
-                  </div>
+                  </Disclosure>
                 )}
 
                 {/* Inline quick-expand BYOK */}
@@ -1326,13 +1340,9 @@ export function OnboardingPage(): React.JSX.Element {
                           <Sparkles />
                         </IconTile>
                         <span className="text-label font-medium text-foreground">
-                          Local skill &amp; MCP scanning
+                          Optional: import local skills from the desktop app
                         </span>
                       </div>
-                      <Pill tone="outline">
-                        <Laptop />
-                        <span>Desktop only</span>
-                      </Pill>
                     </div>
                     <p className="text-caption leading-relaxed text-muted-foreground-2">
                       Import your{" "}
@@ -1659,34 +1669,42 @@ export function OnboardingPage(): React.JSX.Element {
                     </div>
                   )}
 
-                  {/* Desktop app status */}
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-label font-medium text-foreground">Desktop app</span>
-                      <span className="truncate text-caption text-muted-foreground-2">
-                        {platform.isDesktop
-                          ? "Local execution and model relay ready on this device"
-                          : "Run threads locally and relay your Magpie"}
-                      </span>
-                    </div>
-                    {platform.isDesktop ? (
+                  {/* Desktop app status (on the web it is optional: under Other ways below) */}
+                  {platform.isDesktop && (
+                    <div className="flex items-center justify-between gap-4 px-4 py-3">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-label font-medium text-foreground">Desktop app</span>
+                        <span className="truncate text-caption text-muted-foreground-2">
+                          Local execution and model relay ready on this device
+                        </span>
+                      </div>
                       <Pill tone="neutral">
                         <Check />
                         <span>Relay ready</span>
                       </Pill>
-                    ) : (
-                      <a
-                        href={DESKTOP_DOWNLOAD_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={buttonVariants({ variant: "outline", size: "xs" })}
-                      >
-                        <Download className="size-3" />
-                        <span>Download</span>
-                      </a>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
+
+                {!platform.isDesktop && (
+                  <Disclosure label="Other ways">
+                    <OtherWayRow
+                      title="Desktop app"
+                      detail="Optional: run threads on your own computer and relay your Magpie."
+                      action={
+                        <a
+                          href={DESKTOP_DOWNLOAD_URL}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={buttonVariants({ variant: "outline", size: "xs" })}
+                        >
+                          <Download className="size-3" />
+                          <span>Download</span>
+                        </a>
+                      }
+                    />
+                  </Disclosure>
+                )}
               </div>
             )}
 
@@ -1772,8 +1790,8 @@ export function OnboardingPage(): React.JSX.Element {
                 </div>
 
                 <p className="text-center text-caption text-muted-foreground-2">
-                  The Free plan runs locally with your subscriptions and keys. Cloud machines
-                  need a plan or a credit balance.
+                  Cloud machines run on a plan or a credit balance. The Free plan keeps your
+                  subscriptions and keys on devices you connect.
                 </p>
               </div>
             )}

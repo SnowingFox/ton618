@@ -18,7 +18,7 @@ import (
 
 var issuePrefixRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)
 
-const projectSelectCols = `id, workspace_id, target_id, name, slug, description, cwd,
+const projectSelectCols = `id, workspace_id, COALESCE(target_id, '') AS target_id, name, slug, description, cwd,
 	default_branch, default_harness, default_model_key, default_route_id,
 	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url`
 
@@ -179,9 +179,7 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 	if p.WorkspaceID == "" {
 		p.WorkspaceID = DefaultWorkspaceID
 	}
-	if p.TargetID == "" {
-		p.TargetID = DefaultLocalTargetID
-	}
+	// An empty TargetID is a cloud project (no device): stored as NULL.
 
 	autoPrefix := strings.TrimSpace(p.IssuePrefix) == ""
 	var explicitPrefix string
@@ -229,7 +227,7 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 					ELSE COALESCE((SELECT MAX(sort_order) FROM projects WHERE workspace_id = $2), 0) + 1 END,
 				$17, $17, $19)
 			RETURNING `+projectSelectCols+`
-		`, p.ID, p.WorkspaceID, p.TargetID, p.Name, p.Slug, p.Description, p.Cwd,
+		`, p.ID, p.WorkspaceID, nullableString(p.TargetID), p.Name, p.Slug, p.Description, p.Cwd,
 			p.DefaultBranch, string(p.DefaultHarness), p.DefaultModelKey, p.DefaultRouteID,
 			p.SetupScript, p.Instructions, p.Color, prefix, p.Archived, now, p.SortOrder, strings.TrimSpace(p.RepoURL)))
 		if err != nil {
@@ -310,7 +308,7 @@ func (d *DB) UpdateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 			archived = $15, updated_at = $16, sort_order = $17
 		WHERE id = $1
 		RETURNING `+projectSelectCols+`
-	`, p.ID, p.TargetID, p.Name, p.Slug, p.Description, p.Cwd,
+	`, p.ID, nullableString(p.TargetID), p.Name, p.Slug, p.Description, p.Cwd,
 		p.DefaultBranch, string(p.DefaultHarness), p.DefaultModelKey, p.DefaultRouteID,
 		p.SetupScript, p.Instructions, p.Color, issuePrefix, p.Archived, now, p.SortOrder))
 	if err != nil {

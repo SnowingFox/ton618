@@ -1,8 +1,9 @@
 import * as React from "react";
-import { Check, ChevronDown, FolderOpen } from "lucide-react";
+import { Check, ChevronDown, Cloud, FolderOpen } from "lucide-react";
 import {
   useCreateProject,
   useGitHubBranches,
+  useMachinesConfig,
   useTargetBranches,
   useTargets,
   useUpdateProject,
@@ -40,6 +41,7 @@ import {
   DEVBOX_KIND_LABEL,
   getDevboxKind,
   getDevboxSubtitle,
+  isMachineTarget,
 } from "../devboxes/devbox-utils";
 import {
   PHONE_SHEET,
@@ -62,6 +64,9 @@ export interface AddProjectDialogProps {
 }
 
 type Source = "folder" | "github";
+
+/** Where a GitHub project runs: "cloud" (any cloud machine; nothing to clone now) or a device. */
+export const CLOUD_PROJECT_TARGET = "cloud";
 
 export function basenameOf(path: string): string {
   return path.replace(/\/+$/, "").split("/").filter(Boolean).pop() ?? "";
@@ -119,21 +124,29 @@ function AddProjectForm({
   const createProject = useCreateProject();
   const updateProject = useUpdateProject();
 
-  const targets = targetsQuery.data ?? [];
+  const machinesConfig = useMachinesConfig({ retry: false });
+  // Devices and devboxes (cloud machines' own targets are not places to keep a project).
+  const targets = React.useMemo(
+    () => (targetsQuery.data ?? []).filter((t) => !isMachineTarget(t)),
+    [targetsQuery.data],
+  );
   const fallbackTargetId =
-    defaultTargetId ||
+    (defaultTargetId && targets.some((t) => t.id === defaultTargetId) ? defaultTargetId : "") ||
     targets.find((t) => t.isDefault)?.id ||
     targets[0]?.id ||
     "";
 
+  // Cloud-first: GitHub is the default source and runs on cloud machines; Folder is for a
+  // device or devbox that already has the code.
+  const [source, setSource] = React.useState<Source>("github");
   const [targetId, setTargetId] = React.useState(fallbackTargetId);
   React.useEffect(() => {
     if (!targetId && fallbackTargetId) setTargetId(fallbackTargetId);
   }, [fallbackTargetId, targetId]);
-
-  const target = targets.find((t) => t.id === targetId);
-
-  const [source, setSource] = React.useState<Source>("folder");
+  const [githubTarget, setGithubTarget] = React.useState<string>(CLOUD_PROJECT_TARGET);
+  const onCloud = source === "github" && githubTarget === CLOUD_PROJECT_TARGET;
+  const effectiveTargetId = source === "github" ? githubTarget : targetId;
+  const target = onCloud ? undefined : targets.find((t) => t.id === effectiveTargetId);
 
   const [cwd, setCwd] = React.useState("");
   const [repo, setRepo] = React.useState<GitHubRepo | null>(null);
@@ -152,7 +165,7 @@ function AddProjectForm({
   // ---- branch detection ----
   const debouncedCwd = useDebouncedValue(cwd.trim(), 350);
   const folderBranches = useTargetBranches(
-    targetId || undefined,
+    (source === "folder" && targetId) || undefined,
     debouncedCwd.length > 1 ? debouncedCwd : undefined,
     { enabled: source === "folder", staleTime: 15_000, retry: false },
   );
@@ -202,6 +215,10 @@ function AddProjectForm({
     setTargetId(nextId);
     setCwd("");
     setBranchTouched(false);
+  };
+
+  const handleGithubTargetChange = (nextId: string) => {
+    setGithubTarget(nextId);
     const nextTarget = targets.find((t) => t.id === nextId);
     if (repo) setCloneDir(defaultCloneDir(nextTarget, repo.name));
   };
@@ -211,9 +228,10 @@ function AddProjectForm({
     !buildBranchOptions(branchList, "").some((o) => o.name === branch.trim());
 
   const canSubmit =
-    Boolean(targetId) &&
     Boolean(name.trim()) &&
-    (source === "folder" ? Boolean(cwd.trim()) : Boolean(repo && cloneDir.trim()));
+    (source === "folder"
+      ? Boolean(targetId) && Boolean(cwd.trim())
+      : Boolean(repo) && (onCloud || Boolean(target && cloneDir.trim())));
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -242,11 +260,12 @@ function AddProjectForm({
 
     // Clone with an existing branch; a brand-new branch is set after the clone succeeds
     // because `git clone --branch` only accepts branches that already exist on the remote.
+    // On the cloud nothing is cloned now: each cloud machine checks the repo out on first run.
     createProject.mutate(
       {
         name: name.trim(),
-        cwd: cloneDir.trim(),
-        targetId,
+        cwd: onCloud ? "" : cloneDir.trim(),
+        targetId: onCloud ? CLOUD_PROJECT_TARGET : githubTarget,
         repoUrl: repo!.cloneUrl,
         clone: true,
         defaultBranch: isNewBranch ? undefined : trimmedBranch || undefined,
@@ -278,32 +297,24 @@ function AddProjectForm({
       <DialogHeader className={cn("pb-4", PHONE_SHEET_HEADER)}>
         <DialogTitle>Add project</DialogTitle>
         <DialogDescription className="text-caption">
-          Pick the devbox that has the code, then a folder on it — or a GitHub
-          repository to clone.
+          {source === "github"
+            ? "Pick a GitHub repository. Threads run it on a cloud machine unless you choose a device."
+            : "Pick the device or devbox that has the code, then a folder on it."}
         </DialogDescription>
       </DialogHeader>
 
       <div className={cn("flex min-w-0 flex-col gap-4", PHONE_SHEET_BODY)}>
-        {/* 1. Devbox */}
-        <FieldBlock label="Devbox" htmlFor="project-devbox">
-          <DevboxPicker
-            targets={targets}
-            target={target}
-            onChange={handleTargetChange}
-          />
-        </FieldBlock>
-
-        {/* 2. Source */}
+        {/* 1. Source */}
         <div className="flex min-w-0 flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
             <Label className="text-caption text-muted-foreground-1">
-              {source === "folder" ? "Folder" : "Repository"}
+              {source === "folder" ? "Device" : "Repository"}
             </Label>
             <div className="inline-flex rounded-md bg-secondary p-0.5">
               {(
                 [
-                  { id: "folder", label: "Folder", icon: <FolderOpen className="size-3" /> },
                   { id: "github", label: "GitHub", icon: <GitHubLogo size={11} /> },
+                  { id: "folder", label: "Folder", icon: <FolderOpen className="size-3" /> },
                 ] as const
               ).map((opt) => (
                 <button
@@ -328,32 +339,20 @@ function AddProjectForm({
           </div>
 
           {source === "folder" ? (
-            <PathCombobox
-              id="project-path"
-              target={target}
-              value={cwd}
-              onValueChange={(next) => {
-                setCwd(next);
-                setBranchTouched(false);
-              }}
-            />
-          ) : (
             <>
-              <GitHubRepoPicker selected={repo} onSelect={handleSelectRepo} />
-              {repo && (
-                <div className="flex items-center gap-2">
-                  <Label htmlFor="project-clone-dir" className="shrink-0 text-caption text-muted-foreground-2">
-                    Clone into
-                  </Label>
-                  <Input
-                    id="project-clone-dir"
-                    value={cloneDir}
-                    onChange={(e) => setCloneDir(e.target.value)}
-                    className="h-7 font-mono text-caption max-sm:h-9 max-sm:text-[16px]"
-                  />
-                </div>
-              )}
+              <DevboxPicker targets={targets} target={target} onChange={handleTargetChange} />
+              <PathCombobox
+                id="project-path"
+                target={target}
+                value={cwd}
+                onValueChange={(next) => {
+                  setCwd(next);
+                  setBranchTouched(false);
+                }}
+              />
             </>
+          ) : (
+            <GitHubRepoPicker selected={repo} onSelect={handleSelectRepo} />
           )}
         </div>
 
@@ -396,6 +395,34 @@ function AddProjectForm({
           </FieldBlock>
         </div>
 
+        {source === "github" && (
+          <FieldBlock
+            label="Runs on"
+            htmlFor="project-runs-on"
+            hint={onCloud ? undefined : "Optional"}
+          >
+            <RunsOnPicker
+              targets={targets}
+              value={githubTarget}
+              onChange={handleGithubTargetChange}
+              cloudEnabled={machinesConfig.data?.enabled ?? true}
+            />
+            {!onCloud && repo && (
+              <div className="flex items-center gap-2 pt-1">
+                <Label htmlFor="project-clone-dir" className="shrink-0 text-caption text-muted-foreground-2">
+                  Clone into
+                </Label>
+                <Input
+                  id="project-clone-dir"
+                  value={cloneDir}
+                  onChange={(e) => setCloneDir(e.target.value)}
+                  className="h-7 font-mono text-caption max-sm:h-9 max-sm:text-[16px]"
+                />
+              </div>
+            )}
+          </FieldBlock>
+        )}
+
         <FieldBlock label="Default harness" htmlFor="project-harness">
           <div id="project-harness" className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
             {HARNESS_ORDER.map((h) => {
@@ -418,9 +445,9 @@ function AddProjectForm({
                       : "border-border-1 text-muted-foreground-1 hover:border-border-2 hover:text-foreground",
                   )}
                 >
-                  <HarnessLogo harness={h} size={13} mono={!installed} />
+                  <HarnessLogo harness={h} size={13} mono={!onCloud && !installed} />
                   <span className="truncate font-medium">{HARNESS_META[h].label}</span>
-                  {target && !installed && (
+                  {target && !onCloud && !installed && (
                     <span className="ml-auto shrink-0 text-micro text-muted-foreground-3">
                       not installed
                     </span>
@@ -435,7 +462,9 @@ function AddProjectForm({
       <DialogFooter className={cn("mt-5 items-center sm:justify-between", PHONE_SHEET_FOOTER)}>
         <span className="min-w-0 truncate text-micro text-muted-foreground-2 max-sm:hidden">
           {source === "github" && repo
-            ? `Clones ${repo.fullName} onto ${target?.name ?? "the devbox"}`
+            ? onCloud
+              ? `${repo.fullName} · checked out on a cloud machine when a thread starts`
+              : `Clones ${repo.fullName} onto ${target?.name ?? "the device"}`
             : target
               ? `${DEVBOX_KIND_LABEL[getDevboxKind(target)]} · ${target.name}`
               : ""}
@@ -448,10 +477,10 @@ function AddProjectForm({
             {pending && <SpinningLoader size={12} />}
             <span>
               {pending
-                ? source === "github"
+                ? source === "github" && !onCloud
                   ? "Cloning…"
                   : "Adding…"
-                : source === "github"
+                : source === "github" && !onCloud
                   ? "Clone & add"
                   : "Add project"}
             </span>
@@ -515,7 +544,7 @@ function DevboxPicker({
           )}
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground-2" />
         </button>
-        <PhoneSheet open={sheetOpen} onOpenChange={setSheetOpen} title="Which devbox has the code?">
+        <PhoneSheet open={sheetOpen} onOpenChange={setSheetOpen} title="Which device has the code?">
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
             {targets.map((t) => (
               <button
@@ -551,13 +580,13 @@ function DevboxPicker({
       }}
     >
       <SelectTrigger id="project-devbox" className="w-full">
-        <SelectValue placeholder="Choose a devbox">
-          {target ? <DevboxOption target={target} compact /> : "Choose a devbox"}
+        <SelectValue placeholder="Choose a device">
+          {target ? <DevboxOption target={target} compact /> : "Choose a device"}
         </SelectValue>
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false} className="min-w-[var(--anchor-width)]">
         <SelectGroup>
-          <SelectLabel>Which devbox has the code?</SelectLabel>
+          <SelectLabel>Which device has the code?</SelectLabel>
           {targets.map((t) => (
             <SelectItem key={t.id} value={t.id}>
               <DevboxOption target={t} />
@@ -596,5 +625,53 @@ function DevboxOption({
         {DEVBOX_KIND_LABEL[kind]}
       </span>
     </span>
+  );
+}
+
+/** Cloud (default, any cloud machine) or one of the user's devices / devboxes. */
+function RunsOnPicker({
+  targets,
+  value,
+  onChange,
+  cloudEnabled,
+}: {
+  targets: readonly ExecutionTarget[];
+  value: string;
+  onChange: (id: string) => void;
+  cloudEnabled: boolean;
+}): React.JSX.Element {
+  const selected = targets.find((t) => t.id === value);
+  const cloudRow = (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
+      <span className="truncate font-medium text-foreground">Cloud machine</span>
+      <span className="min-w-0 truncate text-micro text-muted-foreground-3">
+        {cloudEnabled ? "Recommended · checked out per thread" : "Threads run once cloud machines are on"}
+      </span>
+    </span>
+  );
+  return (
+    <Select value={value} onValueChange={(val) => val && onChange(String(val))}>
+      <SelectTrigger id="project-runs-on" className="w-full">
+        <SelectValue>
+          {value === CLOUD_PROJECT_TARGET || !selected ? cloudRow : <DevboxOption target={selected} compact />}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false} className="min-w-[var(--anchor-width)]">
+        <SelectGroup>
+          <SelectItem value={CLOUD_PROJECT_TARGET}>{cloudRow}</SelectItem>
+        </SelectGroup>
+        {targets.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>Clone onto a device</SelectLabel>
+            {targets.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                <DevboxOption target={t} />
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+      </SelectContent>
+    </Select>
   );
 }

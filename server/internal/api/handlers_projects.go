@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -61,7 +62,15 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	repoURL := strings.TrimSpace(in.RepoURL)
 	defaultBranch := strings.TrimSpace(in.DefaultBranch)
 	targetID := strings.TrimSpace(in.TargetID)
-	if targetID == "" {
+	ctx := r.Context()
+	wsID := s.callerWorkspaceID(r)
+	// Cloud-first (TON-74): a GitHub repository with no device ("cloud", or no target at all
+	// when cloning from GitHub) is a cloud project. Nothing is cloned now: each cloud machine a
+	// thread runs on checks it out under /workspace with the App's short-lived tokens.
+	cloud := strings.EqualFold(targetID, "cloud") || (targetID == "" && repoURL != "" && in.Clone)
+	if cloud {
+		targetID = ""
+	} else if targetID == "" {
 		targetID = db.DefaultLocalTargetID
 	}
 
@@ -72,17 +81,47 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
 		return
 	}
-	if cwd == "" && repoURL != "" {
-		cwd = "~/dev/" + target.RepoNameFromURL(repoURL)
-	}
-	if cwd == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
-		return
+
+	if cloud {
+		if repoURL == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a GitHub repository")
+			return
+		}
+		slug := githubapp.RepoSlugFromURL(repoURL)
+		if slug == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "a cloud project needs a github.com repository")
+			return
+		}
+		if s.appRepoReady(ctx, wsID, slug) {
+			if info, err := s.github.RepoInfo(ctx, wsID, slug); err == nil {
+				repoURL = "https://github.com/" + info.FullName + ".git"
+				if defaultBranch == "" {
+					defaultBranch = info.DefaultBranch
+				}
+			}
+		} else if s.github != nil && s.github.Configured(ctx) {
+			writeError(w, http.StatusConflict, "github_app_missing",
+				"The ton618 GitHub App doesn't cover "+slug+" yet. Connect GitHub, or add the repository to the installation.")
+			return
+		}
+		cwd = ""
+	} else {
+		if cwd == "" && repoURL != "" {
+			cwd = "~/dev/" + target.RepoNameFromURL(repoURL)
+		}
+		if cwd == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
+			return
+		}
 	}
 
-	ctx := r.Context()
 	var execTarget target.ExecutionTarget
-	if tgtCfg, err := s.db.GetTarget(ctx, targetID); err == nil {
+	if !cloud {
+		tgtCfg, err := s.db.GetTarget(ctx, targetID)
+		if err != nil || (targetID != db.DefaultLocalTargetID && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != wsID) {
+			writeError(w, http.StatusNotFound, "not_found", "target not found")
+			return
+		}
 		if rt, ok := s.resolveTargetNode(tgtCfg); ok {
 			if built, buildErr := rt.Target(tgtCfg); buildErr == nil {
 				execTarget = built
@@ -90,7 +129,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if repoURL != "" {
+	if !cloud && repoURL != "" {
 		shouldClone := in.Clone
 		if !shouldClone && execTarget != nil {
 			checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -106,10 +145,15 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		if shouldClone {
 			if execTarget == nil {
-				writeError(w, http.StatusServiceUnavailable, "target_unavailable", "execution target is unavailable for cloning")
+				writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline. Add the project on a cloud machine instead, or reconnect the device.")
 				return
 			}
-			clonedPath, err := target.CloneRepo(ctx, execTarget, repoURL, cwd, defaultBranch)
+			// The App's one-shot token first (private repos without any login on the device);
+			// a repository the App doesn't cover clones with the device's own credentials.
+			clonedPath, viaApp, err := s.cloneWithAppToken(ctx, execTarget, wsID, repoURL, cwd, defaultBranch)
+			if !viaApp {
+				clonedPath, err = target.CloneRepo(ctx, execTarget, repoURL, cwd, defaultBranch)
+			}
 			if err != nil {
 				writeError(w, http.StatusBadGateway, "clone_failed", err.Error())
 				return
@@ -131,7 +175,6 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cancel()
 	}
 
-	wsID := s.callerWorkspaceID(r)
 	created, err := s.db.CreateProject(ctx, protocol.Project{
 		WorkspaceID:     wsID,
 		TargetID:        targetID,
@@ -209,7 +252,15 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		existing.Description = strings.TrimSpace(*in.Description)
 	}
 	if in.TargetID != nil {
-		existing.TargetID = strings.TrimSpace(*in.TargetID)
+		next := strings.TrimSpace(*in.TargetID)
+		if strings.EqualFold(next, "cloud") || next == "" {
+			if strings.TrimSpace(existing.RepoURL) == "" {
+				writeError(w, http.StatusBadRequest, "validation_error", "only a project with a repository can move to the cloud")
+				return
+			}
+			next = ""
+		}
+		existing.TargetID = next
 	}
 	if in.Cwd != nil {
 		existing.Cwd = strings.TrimSpace(*in.Cwd)

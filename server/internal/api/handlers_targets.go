@@ -301,7 +301,7 @@ func (s *Server) probeAndPersistTarget(ctx context.Context, id string) (protocol
 
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
-		updated, err := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusOffline, "host node is offline", tgtCfg.Harnesses)
+		updated, err := s.db.UpdateTargetProbe(ctx, id, protocol.TargetStatusOffline, "Your device is offline", tgtCfg.Harnesses)
 		if err == nil && s.realtimeHub != nil {
 			cp := updated
 			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
@@ -433,7 +433,7 @@ func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
 		return
 	}
 
@@ -484,7 +484,7 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -542,7 +542,7 @@ func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -576,7 +576,7 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -617,7 +617,7 @@ func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)

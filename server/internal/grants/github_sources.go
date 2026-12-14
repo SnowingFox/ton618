@@ -62,6 +62,25 @@ func PlanGitHubSources(action Action, principals []PrincipalRef) GitHubSourcePla
 	return plan
 }
 
+// PurposeGitCredential is a git credential helper request from a machine (clone, fetch, push).
+const PurposeGitCredential = "git-credential"
+
+// PlanGitHubSourcesFor is PlanGitHubSources for a whole request: a machine's git credential
+// (clone, fetch, push) prefers the installation token scoped to the one repository even for a
+// push (TON-74: least privilege; the commits still carry the creator's identity through the
+// git identity, and pull requests are opened server-side with the creator's own sign-in).
+// The user's token, which reaches every repository they can, is the fallback.
+func PlanGitHubSourcesFor(req Request) GitHubSourcePlan {
+	plan := PlanGitHubSources(req.Action, req.Principals)
+	if req.Purpose != PurposeGitCredential {
+		return plan
+	}
+	if plan.UserID != "" {
+		plan.Sources = []string{SourceGitHubApp, SourceGitHubUser, SourceGHCLI}
+	}
+	return plan
+}
+
 // creatorUser is the most specific user principal (a thread's creator comes before a
 // machine owner after ExpandPrincipals).
 func creatorUser(principals []PrincipalRef) string {

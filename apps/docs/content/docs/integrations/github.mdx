@@ -8,8 +8,8 @@ GitHub shows up in three places in ton618:
 
 | Piece | What it does | Set up in |
 | --- | --- | --- |
-| **GitHub App** | Sign-in with GitHub, and repository access for agents on cloud machines | **Settings → Integrations → GitHub**, `ton github-app` |
-| **`gh` on a target** | Lists and opens pull requests, imports issues | Your `gh auth login` on that target |
+| **GitHub App** | Sign-in, the repository list in **Add project**, clone, push, pull requests (list, open, merge, retarget) and issue import, all server-side | **Settings → Integrations → GitHub**, `ton github-app` |
+| **`gh` on a device** (optional) | Fallback for repositories the app doesn't cover | Your `gh auth login` on that device |
 | **Issue & PR triggers** | Routes `@ton618` mentions on issues and PRs into a bot | **Settings → Integrations → Lark / Feishu → GitHub issue & PR triggers** |
 
 ## The GitHub App
@@ -50,9 +50,19 @@ ton auth login                  # sign in with GitHub from the CLI
 
 With GitHub sign-in on, `TON618_GITHUB_ALLOWED` lists who may join: logins and `org:<name>` entries. Empty lets only the first user in, as owner.
 
+### Pull requests and issues without `gh`
+
+ton618 is cloud-first: nobody needs the GitHub CLI.
+
+- **Lists**: project, thread and bot pull requests (with check status) and GitHub issues for import are read on the server with a read-only installation token for the one repository. They work while a machine sleeps and with no device online.
+- **Open, merge, retarget**: `ton prs create` (and the API `POST /api/github/pulls`, `POST /api/github/pulls/{n}/merge`, `PATCH /api/github/pulls/{n}`) open the PR on the server. It is authored by your own GitHub account when you connected it, otherwise by the app. An agent can only open PRs for its own thread's repository.
+- **Fallback**: for a repository no installation covers, `ton prs create` uses `gh pr create` on the machine it runs on, and lists fall back to `gh` on the project's device.
+
+Tokens are minted per request, scoped to one repository, never logged and never stored on a machine. Official model routes never use your GitHub credentials.
+
 ## Issue and PR mentions
 
-A **GitHub trigger** polls repositories through a target's `gh` login and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a bot. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
+A **GitHub trigger** polls repositories through a device's `gh` login (optional; moving it onto the app is planned) and routes issues, pull requests and comments that contain the trigger word (default `@ton618`) to a bot. Each issue or PR becomes one conversation, so follow-up comments land in the same place.
 
 | Setting | Meaning |
 | --- | --- |
@@ -73,7 +83,9 @@ Replies carry a hidden marker so a bot never answers itself.
 
 ## Credentials for git on machines
 
-On cloud machines, `git` and `gh` use a credential helper that asks the server for a token. The server checks [grants](/docs/account/security#credential-broker-and-grants) and returns a short-lived, repository-scoped token; nothing long-lived is stored on the machine.
+On cloud machines, `git` and `gh` use a credential helper that asks the server for a token on every operation. The server checks [grants](/docs/account/security#credential-broker-and-grants) and returns a short-lived token: for `git` clone, fetch and push, the app's installation token scoped to that one repository (your own sign-in only when no installation covers it); for `gh`, your own sign-in first so what it creates is yours. Commits carry your GitHub identity either way. Nothing long-lived is stored on the machine.
+
+When you add a GitHub project onto a device instead, the server clones it once with a one-shot installation token handed to `git` on stdin through a throwaway credential helper. It never lands in the remote URL, the device's keychain or `.git/config`.
 
 ```bash
 ton grants discover github        # connect the GitHub account from `gh auth`

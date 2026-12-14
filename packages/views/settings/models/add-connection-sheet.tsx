@@ -58,7 +58,7 @@ import {
 } from "./provider-presets";
 import { Disclosure, OtherWayRow } from "./disclosure";
 import { useProviderActions } from "./use-provider-actions";
-import { ClaudeWebSignIn, CodexWebSignIn } from "./web-sign-in";
+import { ClaudeWebSignIn, CodexWebSignIn, PRIMARY_BUTTON } from "./web-sign-in";
 
 /** Subscriptions with a web sign-in (stored server-side, user-level). */
 function hasWebSignIn(presetId: string): boolean {
@@ -984,15 +984,30 @@ export function AddConnectionSheet({
                 ) : selectedPreset.id === "claude" ? (
                   <ClaudeWebSignIn hasOtherConnection={activeSubConnected} />
                 ) : (
-                  /* CLI-only subscriptions (OpenCode): the paired-device check is the primary. */
+                  /* CLI-only subscriptions (OpenCode): on desktop the local CLI check is the
+                     primary; on the web an API key works everywhere, the paired-device check
+                     moves under "Other ways". */
                   <>
                     {!activeSubConnected && !activeSubDisconnected && (
                       <p className="text-[13px] text-muted-foreground-2">
-                        Sign in with the {selectedPreset.name} CLI on a paired device.
+                        {isDesktop
+                          ? `Sign in with the ${selectedPreset.name} CLI on this computer or a devbox.`
+                          : `${selectedPreset.name} signs in through its CLI on a paired device. Without one, use an API key.`}
                       </p>
                     )}
-                    {!activeSubDisconnected && renderCliCheckButton(!activeSubConnected)}
-                    {renderCliCheckResult()}
+                    {!activeSubDisconnected &&
+                      (isDesktop || activeSubConnected ? (
+                        renderCliCheckButton(!activeSubConnected)
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={switchSubscriptionToApiKey}
+                          className={cn(PRIMARY_BUTTON, "w-fit")}
+                        >
+                          Use API key
+                        </button>
+                      ))}
+                    {(isDesktop || activeSubConnected) && renderCliCheckResult()}
                   </>
                 )}
               </div>
@@ -1000,7 +1015,7 @@ export function AddConnectionSheet({
               {!signInPending && (
                 <Disclosure label="Other ways to connect">
                   <div className="flex flex-col divide-y divide-border-1">
-                    {hasWebSignIn(selectedPreset.id) && (
+                    {(hasWebSignIn(selectedPreset.id) || (!isDesktop && !activeSubConnected)) && (
                       <OtherWayRow
                         title="CLI on a paired device"
                         detail={

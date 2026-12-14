@@ -39,6 +39,26 @@ func TestPlanGitHubSources(t *testing.T) {
 	}
 }
 
+// A machine's git push takes the installation token scoped to the one repository first; the
+// creator's broad sign-in is the fallback. gh (gh-api) keeps the creator first for attribution.
+func TestPlanGitHubSourcesForGitCredential(t *testing.T) {
+	user := grants.PrincipalRef{Type: grants.PrincipalUser, ID: "u1"}
+	thread := grants.PrincipalRef{Type: grants.PrincipalThread, ID: "t1"}
+	push := grants.Request{Action: grants.ActionWrite, Principals: []grants.PrincipalRef{thread, user}, Purpose: grants.PurposeGitCredential}
+	if got := strings.Join(grants.PlanGitHubSourcesFor(push).Sources, ","); got != "github_app,github_user,gh_cli" {
+		t.Fatalf("git push sources = %s", got)
+	}
+	gh := push
+	gh.Purpose = "gh-api"
+	if got := strings.Join(grants.PlanGitHubSourcesFor(gh).Sources, ","); got != "github_user,github_app,gh_cli" {
+		t.Fatalf("gh sources = %s", got)
+	}
+	noUser := grants.Request{Action: grants.ActionWrite, Principals: []grants.PrincipalRef{thread}, Purpose: grants.PurposeGitCredential}
+	if got := strings.Join(grants.PlanGitHubSourcesFor(noUser).Sources, ","); got != "github_app,gh_cli" {
+		t.Fatalf("no-creator sources = %s", got)
+	}
+}
+
 // fakeApp is the platform GitHub App seen by the connector.
 type fakeApp struct {
 	mu         sync.Mutex
@@ -116,7 +136,7 @@ func TestBrokerGitHubSourceSelection(t *testing.T) {
 		wantSource string
 	}{
 		{"clone of an installed repo: app token, read-only, one repo", "acme/api", grants.ActionRead, true, false, "ghs_acme_api_ro", "github_app:7"},
-		{"push by the signed-in creator: their own token", "acme/api", grants.ActionWrite, true, false, "ghu_octo", "github_user:octo"},
+		{"git push by the signed-in creator: the repo-scoped app token first (TON-74)", "acme/api", grants.ActionWrite, true, false, "ghs_acme_api_rw", "github_app:7"},
 		{"push with no creator: app token with write", "acme/api", grants.ActionWrite, false, false, "ghs_acme_api_rw", "github_app:7"},
 		{"push when the creator signed out: app token", "acme/api", grants.ActionWrite, true, true, "ghs_acme_api_rw", "github_app:7"},
 		{"clone of a repo without installation: creator token", "SnowingFox/ton618", grants.ActionRead, true, false, "ghu_octo", "github_user:octo"},
@@ -146,6 +166,17 @@ func TestBrokerGitHubSourceSelection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// gh on a machine (gh-api) keeps the creator's own token first, so PRs opened there are theirs.
+func TestBrokerGitHubGhAPIPrefersCreator(t *testing.T) {
+	h, _, thread, _ := newAppHarness(t)
+	req := h.req("acme/api", grants.ActionWrite, thread)
+	req.Purpose = "gh-api"
+	cred, err := h.broker.Credential(context.Background(), req)
+	if err != nil || cred.Secret != "ghu_octo" || cred.Source != "github_user:octo" {
+		t.Fatalf("gh-api credential: %+v %v", cred, err)
 	}
 }
 
