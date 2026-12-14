@@ -27,8 +27,12 @@ type ThreadFilter struct {
 	IncludeArchived bool
 	IsCaptain       *bool
 	CaptainID       string
-	Limit           int
-	Offset          int
+	// IntegrationBotID lists that captain's integration threads; OriginThreadID lists the threads
+	// a thread started (its crew, for an integration thread).
+	IntegrationBotID string
+	OriginThreadID   string
+	Limit            int
+	Offset           int
 }
 
 const threadSelectCols = `id, code, workspace_id, project_id, target_id, created_by_user_id, visibility,
@@ -37,11 +41,12 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
-	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain`
+	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
+	integration_bot_id, origin_thread_id`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
-	var projectID, createdBy, captainID *string
+	var projectID, createdBy, captainID, integrationBotID, originThreadID *string
 	var harness, effort, status string
 	var rawLastUsage, rawAvatar, rawBotConfig []byte
 	var lastActivityAt, createdAt, updatedAt time.Time
@@ -53,10 +58,13 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
+		&integrationBotID, &originThreadID,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
 	}
+	t.IntegrationBotID = derefString(integrationBotID)
+	t.OriginThreadID = derefString(originThreadID)
 	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, rawBotConfig, lastActivityAt, createdAt, updatedAt), nil
 }
 
@@ -147,7 +155,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
-			last_activity_at, created_at, updated_at
+			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -155,7 +163,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$15, $16, $17, $18, $19, $20, $21, '',
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
-			$30, $30, $30
+			$30, $30, $30, $32, $33
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -163,7 +171,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
-		now, t.Visibility))
+		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -231,9 +239,12 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 			AND ($6 OR archived = FALSE)
 			AND ($7::boolean IS NULL OR is_captain = $7)
 			AND ($8 = '' OR captain_id = $8)
+			AND ($12 = '' OR integration_bot_id = $12)
+			AND ($13 = '' OR origin_thread_id = $13)
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
-	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID)
+	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
+		f.IntegrationBotID, f.OriginThreadID)
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}

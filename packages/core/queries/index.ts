@@ -45,6 +45,9 @@ import type {
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
+  BotIntegrations,
+  IntegrationConversationDetail,
+  UpdateConversationInput,
   UpdateConnectorInput,
 } from "../protocol/connectors";
 import type { WSClientMessage, WSServerMessage } from "../protocol/events";
@@ -1953,11 +1956,124 @@ export function useReplyExternalConversation() {
   return useMutation<
     ConnectorReplyResult,
     Error,
-    { conversationId: string; text: string }
+    { conversationId: string; text: string },
+    { prev?: IntegrationConversationDetail }
   >({
     mutationFn: ({ conversationId, text }) =>
       api.replyExternalConversation(conversationId, text),
-    onSuccess: () => invalidateConnectorQueries(queryClient),
+    // Optimistic: the reply shows in an open conversation the moment it is sent.
+    onMutate: async ({ conversationId, text }) => {
+      const key = queryKeys.connectors.conversationDetail(conversationId);
+      await queryClient.cancelQueries({ queryKey: key });
+      const prev = queryClient.getQueryData<IntegrationConversationDetail>(key);
+      if (prev) {
+        queryClient.setQueryData<IntegrationConversationDetail>(key, {
+          ...prev,
+          messages: [
+            ...prev.messages,
+            {
+              id: `optimistic-${Date.now()}`,
+              conversationId,
+              direction: "out",
+              senderKind: "owner",
+              text: text.trim(),
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, { conversationId }, ctx) => {
+      if (ctx?.prev) {
+        queryClient.setQueryData(queryKeys.connectors.conversationDetail(conversationId), ctx.prev);
+      }
+    },
+    onSettled: () => invalidateConnectorQueries(queryClient),
+  });
+}
+
+// ==================== Integrations (TON-75) ====================
+
+/** How often an open Integrations view re-reads conversation states (live progress). */
+export const INTEGRATIONS_POLL_MS = 10_000;
+
+/** A captain's integration conversations with per-provider counts. */
+export function useBotIntegrations(
+  botId: string | undefined,
+  options?: QueryOptionOverrides<
+    BotIntegrations,
+    ReturnType<typeof queryKeys.connectors.integrations>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 5_000,
+    enabled: Boolean(botId),
+    ...options,
+    queryKey: queryKeys.connectors.integrations(botId ?? ""),
+    queryFn: ({ signal }) => api.getBotIntegrations(botId ?? "", signal),
+  });
+}
+
+/** One integration conversation: message log, thread, crew and issues. */
+export function useConversationDetail(
+  conversationId: string | undefined,
+  options?: QueryOptionOverrides<
+    IntegrationConversationDetail,
+    ReturnType<typeof queryKeys.connectors.conversationDetail>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    staleTime: 3_000,
+    enabled: Boolean(conversationId),
+    ...options,
+    queryKey: queryKeys.connectors.conversationDetail(conversationId ?? ""),
+    queryFn: ({ signal }) => api.getConversationDetail(conversationId ?? "", signal),
+  });
+}
+
+/** Mute / pause / mark read. Optimistic on the captain's list. */
+export function useUpdateConversation(botId?: string) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<
+    ExternalConversation,
+    Error,
+    { conversationId: string; patch: UpdateConversationInput },
+    { prev?: BotIntegrations }
+  >({
+    mutationFn: ({ conversationId, patch }) => api.updateConversation(conversationId, patch),
+    onMutate: ({ conversationId, patch }) => {
+      if (!botId) return {};
+      const key = queryKeys.connectors.integrations(botId);
+      const prev = queryClient.getQueryData<BotIntegrations>(key);
+      if (prev) {
+        queryClient.setQueryData<BotIntegrations>(key, {
+          ...prev,
+          conversations: prev.conversations.map((c) =>
+            c.id !== conversationId
+              ? c
+              : {
+                  ...c,
+                  ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+                  ...(patch.paused !== undefined
+                    ? { paused: patch.paused, status: patch.paused ? "paused" : c.status === "paused" ? "idle" : c.status }
+                    : {}),
+                  ...(patch.read ? { unread: false } : {}),
+                },
+          ),
+        });
+      }
+      return { prev };
+    },
+    onError: (_err, _vars, ctx) => {
+      if (botId && ctx?.prev) {
+        queryClient.setQueryData(queryKeys.connectors.integrations(botId), ctx.prev);
+      }
+    },
+    onSettled: () => invalidateConnectorQueries(queryClient),
   });
 }
 
