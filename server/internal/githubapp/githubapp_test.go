@@ -375,8 +375,10 @@ func TestInstallationTokensScopedAndCached(t *testing.T) {
 	f.gh.mu.Lock()
 	last = f.gh.tokenBody[len(f.gh.tokenBody)-1]
 	f.gh.mu.Unlock()
-	if _, has := last["permissions"]; has {
-		t.Fatalf("write token must carry the app's permissions: %v", last)
+	// TON-123: a write token is least privilege: contents (and PRs/issues when the app has
+	// them), never workflows, which could exfiltrate Actions secrets.
+	if fmt.Sprint(last["permissions"]) != "map[contents:write metadata:read]" {
+		t.Fatalf("write token permissions = %v, want contents:write metadata:read (no workflows)", last["permissions"])
 	}
 	// "all" installation covers any repo of the account; an unselected repo of acme isn't.
 	if _, inst, err := f.p.RepoToken(ctx, f.ws, "octo/anything", false); err != nil || inst != 8 {

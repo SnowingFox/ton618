@@ -61,7 +61,8 @@ export function MachinesPage(): React.JSX.Element {
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   // `/devices?pair=CODE` (the link `ton618-daemon pair` prints) opens that approval.
   const [searchParams] = useSearchParams();
-  const pairCode = searchParams.get("pair");
+  // `/devices?approve=code` (what a multi-tenant server prints, TON-121) opens the code dialog.
+  const pairCode = searchParams.get("pair") ?? (searchParams.get("approve") === "code" ? "" : null);
 
   const machines = machinesQuery.data ?? [];
   const machineSkeletons = useSkeletonCount("machines", machinesQuery.data?.length);

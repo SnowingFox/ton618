@@ -140,6 +140,16 @@ describe('ton devices', () => {
     expect(requests.some((r) => r.method === 'POST')).toBe(false);
   });
 
+  test('approve an unlisted code sends the code itself (multi-tenant servers list no keyless pairings)', async () => {
+    const { runtime, requests } = createTestRuntime(handler);
+    expect(await runCli(ton('devices', 'approve', 'wxyz2345', '--name', 'laptop'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: '/api/devices/pairings/WXYZ-2345/approve',
+      body: { name: 'laptop', access: 'personal' },
+    });
+  });
+
   test('reject hits the reject route', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('devices', 'reject', 'ZZ11-AA22'), '/repo', runtime)).toBe(0);
