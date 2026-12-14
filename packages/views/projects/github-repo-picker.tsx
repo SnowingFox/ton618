@@ -16,6 +16,9 @@ import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useListCursor } from "./combobox";
 
+/** Same footprint in every state (search 36 + list 208 + footer 32 + borders), no layout shift. */
+const PICKER_HEIGHT = "h-[279px]";
+
 /** Parse `owner/repo`, an https clone URL, or an ssh clone URL into a repo stub. */
 export function parseRepoInput(raw: string): GitHubRepo | null {
   const text = raw.trim();
@@ -217,7 +220,7 @@ export function GitHubRepoPicker({
 
   if (state.kind === "loading") {
     return (
-      <div className={cn("flex h-[245px] flex-col gap-2 rounded-lg border border-border-1 bg-card p-3", className)}>
+      <div className={cn("flex flex-col gap-2 rounded-lg border border-border-1 bg-card p-3", PICKER_HEIGHT, className)}>
         <Skeleton className="h-4 w-40" />
         <Skeleton className="h-4 w-64" />
         <Skeleton className="h-4 w-52" />
@@ -255,9 +258,9 @@ export function GitHubRepoPicker({
   return (
     <div
       data-slot="github-repo-picker"
-      className={cn("flex min-w-0 flex-col overflow-hidden rounded-lg border border-border-1 bg-card", className)}
+      className={cn("flex min-w-0 flex-col overflow-hidden rounded-lg border border-border-1 bg-card", PICKER_HEIGHT, className)}
     >
-      <div className="flex items-center gap-2 border-b border-border-1 px-2.5">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border-1 px-2.5">
         <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
         <input
           value={search}
@@ -275,7 +278,7 @@ export function GitHubRepoPicker({
         </span>
       </div>
 
-      <div ref={listRef} role="listbox" aria-label="Repositories" className="no-scrollbar h-[208px] overflow-y-auto p-1">
+      <div ref={listRef} role="listbox" aria-label="Repositories" className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-1">
         {reposQuery.isLoading ? (
           <div className="flex flex-col gap-1 p-1">
             {Array.from({ length: 5 }, (_, i) => (
@@ -337,7 +340,7 @@ export function GitHubRepoPicker({
         )}
       </div>
 
-      <div className="flex h-8 items-center justify-between gap-2 border-t border-border-1 px-2.5 text-micro text-muted-foreground-2">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-border-1 px-2.5 text-micro text-muted-foreground-2">
         <span className="truncate">Repository missing?</span>
         <button
           type="button"
@@ -457,7 +460,7 @@ function GitHubConnectNotice({
   return (
     <div
       data-slot="github-connect"
-      className={cn("flex h-[245px] flex-col justify-center gap-3 rounded-lg border border-border-1 bg-card p-4", className)}
+      className={cn("flex flex-col justify-center gap-3 rounded-lg border border-border-1 bg-card p-4", PICKER_HEIGHT, className)}
     >
       <div className="flex items-start gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-1 bg-section">
