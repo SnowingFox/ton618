@@ -49,6 +49,8 @@ type NodeHub struct {
 	authn        NodeAuthenticator
 	frameHandler NodeFrameHandler
 	identities   map[string]NodeIdentity
+	// noDefault: DefaultNode resolves nothing (multi-tenant / jwt mode, SetNoDefaultNode).
+	noDefault bool
 }
 
 // SetAuthenticator installs daemon registration auth (nil = accept as before).
@@ -134,6 +136,18 @@ func (h *NodeHub) RegisterEmbedded(rt NodeRuntime) {
 	}
 }
 
+// RegisterRuntime attaches a connected (non-embedded) runtime under its Info().ID, as a
+// daemon's socket would (tests and in-process attachers).
+func (h *NodeHub) RegisterRuntime(rt NodeRuntime) {
+	if rt == nil {
+		return
+	}
+	info := rt.Info()
+	h.mu.Lock()
+	h.nodes[info.ID] = rt
+	h.mu.Unlock()
+}
+
 // GetNode looks up an online NodeRuntime by ID.
 func (h *NodeHub) GetNode(id string) (NodeRuntime, bool) {
 	h.mu.RLock()
@@ -142,10 +156,26 @@ func (h *NodeHub) GetNode(id string) (NodeRuntime, bool) {
 	return rt, ok
 }
 
-// DefaultNode returns the embedded local node if registered, or the first connected daemon node.
+// SetNoDefaultNode turns off DefaultNode: an unaddressed request ("" node id) then resolves
+// to no node at all instead of the embedded node or the first connected daemon. Multi-tenant
+// (jwt) servers set it: every daemon belongs to some workspace (often to one person's
+// device) and the embedded node is the operator's host, so a request that names no node must
+// not land on either (TON-114 / TON-119: another tenant's gh login and token, ssh hosts,
+// docker containers). Targets and requests that name their node keep working (GetNode).
+func (h *NodeHub) SetNoDefaultNode(on bool) {
+	h.mu.Lock()
+	h.noDefault = on
+	h.mu.Unlock()
+}
+
+// DefaultNode returns the embedded local node if registered, else the first connected daemon
+// node; nothing at all after SetNoDefaultNode(true).
 func (h *NodeHub) DefaultNode() (NodeRuntime, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	if h.noDefault {
+		return nil, false
+	}
 	if h.embeddedID != "" {
 		if rt, ok := h.nodes[h.embeddedID]; ok {
 			return rt, true
@@ -200,7 +230,7 @@ func (h *NodeHub) HandleNodeWS(w http.ResponseWriter, r *http.Request) {
 
 	nodeID := strings.TrimSpace(reg.NodeID)
 	if nodeID == "" {
-		nodeID = "daemon-" + uuid.NewString()[:8]
+		nodeID = "daemon-" + uuid.NewString()
 	}
 	wsID := strings.TrimSpace(reg.WorkspaceID)
 	if wsID == "" {

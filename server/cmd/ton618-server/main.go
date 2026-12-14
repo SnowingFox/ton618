@@ -47,7 +47,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
-	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -214,6 +213,11 @@ func main() {
 	})
 
 	nodeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/nodes
+	// TON-114 / TON-119: multi-tenant servers never pick a node for a request that names none.
+	// Without this, "the default node" is the first connected daemon of ANY workspace (someone's
+	// paired device): the grants gh_cli source, the GitHub bot connector, environment repo
+	// inspection and /api/github/* would run `gh` (and hand out its token) on that device.
+	nodeHub.SetNoDefaultNode(cfg.AuthMode == "jwt")
 
 	if cfg.EmbeddedLocalNode {
 		embedded := node.NewEmbeddedLocalNode(
@@ -346,7 +350,11 @@ func main() {
 		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
 		App: envGitHubApp,
 	})
-	githubConnector := grants.NewGitHubConnector(grants.HostNodeResolver(nodeHub, ""))
+	hostGH := grants.HostNodeResolver(nodeHub, "")
+	if cfg.AuthMode == "jwt" {
+		hostGH = grants.NoHostGitHubResolver // TON-119: never another tenant's gh login/token
+	}
+	githubConnector := grants.NewGitHubConnector(hostGH)
 	githubConnector.SetGitHubApp(githubapp.BrokerSource{P: githubPlatform})
 	credentialBroker.RegisterConnector(githubConnector)
 
@@ -558,6 +566,9 @@ func main() {
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
 	coordinatorRef.Store(coordinator)
 	coordinator.SetBlobStore(blobStore)
+	// TON-114: a thread only ever runs on a node of its own workspace (and a personal device
+	// only for its owner's threads), whatever target row it points at.
+	coordinator.SetStrictNodeTenancy(cfg.AuthMode == "jwt")
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
@@ -638,13 +649,8 @@ func main() {
 		Store:       store,
 		Sender:      coordinator,
 		Broadcaster: realtimeHub,
-		GH: &connectors.TargetGH{Resolve: func() (target.ExecutionTarget, error) {
-			rt, err := node.ResolveNode(nodeHub, "")
-			if err != nil {
-				return nil, err
-			}
-			return rt.Target(protocol.ExecutionTarget{ID: rt.Info().ID, Kind: protocol.TargetKindLocal})
-		}},
+		// TON-114 / TON-119: no host gh in jwt mode (it would be some tenant's device).
+		GH:          connectors.HostGH(nodeHub, cfg.AuthMode == "jwt"),
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.

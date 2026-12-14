@@ -307,6 +307,14 @@ func nodeLabel(nodeID string) string {
 
 // HostNodeResolver resolves `gh` to the server's host node: nodeID when set, else the
 // default node (the embedded local node first), as a local execution target.
+// NoHostGitHubResolver is the resolver of a multi-tenant (jwt) server: there is no "host" gh
+// login to broker. The server's nodes are tenants' devices and the operator's machine, so a
+// gh_cli account found on one of them would hand that person's GitHub token to every
+// workspace (TON-119). GitHub access comes from the GitHub App and GitHub sign-in instead.
+func NoHostGitHubResolver(context.Context) (target.ExecutionTarget, string, error) {
+	return nil, "", fmt.Errorf("%w: the gh CLI source is off on a multi-user server; connect the GitHub App instead", ErrNoAccount)
+}
+
 func HostNodeResolver(lookup node.NodeLookup, nodeID string) GitHubTargetResolver {
 	return func(context.Context) (target.ExecutionTarget, string, error) {
 		rt, err := node.ResolveNode(lookup, nodeID)
