@@ -148,6 +148,9 @@ export const formatPairingListText = (
 /** Normalise a pairing code the way a user might type it (`ab12-cd34` vs `AB12CD34`). */
 const normalizeCode = (code: string): string => code.replace(/[\s-]/g, '').toUpperCase();
 
+/** `ABCD-2345`: the server's pairing code alphabet (no I/L/O, no 0/1; dash and case optional). */
+const PAIR_CODE = /^[A-HJKMNP-Z]{4}[2-9]{4}$/;
+
 /** Resolve a pairing by its short code (as shown on the device) or by id / id prefix. */
 const resolvePairing = async (
   client: ReturnType<TonCommandRuntime['createClient']>,
@@ -157,6 +160,23 @@ const resolvePairing = async (
   const wanted = normalizeCode(input);
   const byCode = pairings.filter((p) => normalizeCode(p.code) === wanted);
   if (byCode.length === 1) return byCode[0]!;
+  // A multi-tenant server never lists pairings started without a setup key (TON-121): the
+  // code on the device is the proof. Send the code itself; the server resolves it.
+  if (PAIR_CODE.test(wanted)) {
+    const code = `${wanted.slice(0, 4)}-${wanted.slice(4)}`;
+    return {
+      id: code,
+      code,
+      hostname: '',
+      os: '',
+      arch: '',
+      requestedName: '',
+      kind: 'device',
+      status: 'pending',
+      expiresAt: '',
+      createdAt: '',
+    };
+  }
   const id = matchByPrefix(
     pairings.map((p) => ({ id: p.id, label: `${p.code} ${p.hostname}` })),
     input,
@@ -340,7 +360,7 @@ export const runDevicesCommand = async (
             );
           }
           const pairing = await resolvePairing(client, ref);
-          const name = optString(options.name) ?? (pairing.requestedName || pairing.hostname);
+          const name = optString(options.name) ?? (pairing.requestedName || pairing.hostname || '');
           const approved = await client.approvePairing(pairing.id, {
             name,
             access: options.shared === true ? 'shared' : 'personal',
@@ -350,9 +370,11 @@ export const runDevicesCommand = async (
             return 0;
           }
           const nodeId = approved?.device?.nodeId;
+          const host = pairing.hostname || approved?.device?.hostname || 'the device';
+          const shownName = name || approved?.device?.name || host;
           writeLine(
             runtime,
-            `Approved ${pairing.hostname} (code ${pairing.code}) as "${name}"${nodeId ? ` node ${nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
+            `Approved ${host} (code ${pairing.code}) as "${shownName}"${nodeId ? ` node ${nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
           );
           return 0;
         }

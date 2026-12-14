@@ -834,6 +834,12 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if in.Cwd != nil || in.Branch != nil || in.WorktreePath != nil {
+		// Validating a re-point runs git on the thread's device (TON-120). Switching the
+		// runtime to one's own device in the same request is fine: existing.TargetID is new.
+		if !s.threadDeviceUsableBy(r.Context(), auth.FromContext(r.Context()), existing) {
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+			return
+		}
 		repointed, status, code, msg := s.validateThreadRepoint(r.Context(), existing, in.Cwd, in.Branch, in.WorktreePath)
 		if status != 0 {
 			writeError(w, status, code, msg)
@@ -988,7 +994,7 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	thread, ok := s.loadRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1059,6 +1065,8 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1121,7 +1129,7 @@ func threadMessageHeader(sender protocol.Thread) string {
 // steer records the sender so the UI does not draw it as the owner's own message.
 func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	target, ok := s.loadAccessibleThread(w, r, threadID)
+	target, ok := s.loadRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1191,6 +1199,8 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1212,7 +1222,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	thread, ok := s.loadRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}
@@ -1270,6 +1280,8 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1298,7 +1310,7 @@ func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	var in struct {
@@ -1342,7 +1354,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 // handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).
 func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	if s.coordinator.IsTurnActive(threadID) {
@@ -1353,6 +1365,10 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, turn.ErrNothingToRetry) {
 			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
+			return
+		}
+		if errors.Is(err, turn.ErrSenderNotDeviceOwner) {
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "retry_failed", err.Error())
@@ -1394,7 +1410,7 @@ func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
@@ -1410,6 +1426,8 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1422,7 +1440,7 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	var in struct {
@@ -1491,13 +1509,15 @@ func (s *Server) handleClearBtw(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:
@@ -1510,7 +1530,7 @@ func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	planID := strings.TrimSpace(chi.URLParam(r, "planId"))
@@ -1537,6 +1557,8 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "plan_already_decided", "This plan was already decided.")
 		case errors.Is(err, turn.ErrPlanTurnBusy):
 			writeError(w, http.StatusConflict, "plan_turn_busy", "The planning turn is still stopping. Try again in a moment.")
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeError(w, http.StatusConflict, "turn_already_active", "Another turn is running on this thread. Wait for it to finish or stop it, then build the plan.")
 		default:
@@ -1549,7 +1571,7 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	approvalID := strings.TrimSpace(chi.URLParam(r, "approvalId"))
@@ -1573,7 +1595,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	questionID := strings.TrimSpace(chi.URLParam(r, "questionId"))
@@ -1605,7 +1627,7 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 // when one accepts input, else a new turn was started.
 func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	if _, ok := s.loadRunnableThread(w, r, threadID); !ok {
 		return
 	}
 	taskID := strings.TrimSpace(chi.URLParam(r, "taskId"))
@@ -1623,6 +1645,8 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrTaskNotResumable):
 			writeError(w, http.StatusConflict, "task_not_resumable", err.Error())
+		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
+			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
 			writeTurnBusy(w, err)
 		default:

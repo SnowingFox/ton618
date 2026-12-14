@@ -83,7 +83,7 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	thread, ok := s.loadRunnableThread(w, r, threadID)
 	if !ok {
 		return
 	}

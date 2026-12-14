@@ -684,21 +684,46 @@ func ReadPermissions(app map[string]string) map[string]string {
 	return out
 }
 
+// WritePermissions narrows the app's permissions for a write token to what pushing code and
+// opening pull requests need (TON-123: least privilege): contents and pull_requests at the
+// app's level (write when granted), issues for PR comments and labels, metadata read.
+// workflows (which can read Actions secrets through a pushed workflow), administration,
+// members and everything else are left out; read-only permissions the app has are kept read.
+func WritePermissions(app map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range app {
+		if v == "" {
+			continue
+		}
+		switch k {
+		case "contents", "pull_requests", "issues":
+			out[k] = v
+		case "metadata", "checks", "statuses":
+			out[k] = "read"
+		}
+	}
+	if len(out) == 0 {
+		out["contents"] = "read"
+	}
+	return out
+}
+
 // RepoToken mints an installation token limited to one repository ("owner/name"): read-only
-// permissions unless write. db.ErrNotFound when no installation covers the repository.
+// permissions unless write, and a write token only with WritePermissions. db.ErrNotFound when
+// no installation covers the repository.
 func (p *Platform) RepoToken(ctx context.Context, workspaceID, ownerRepo string, write bool) (Token, int64, error) {
 	in, err := p.InstallationForRepo(ctx, workspaceID, ownerRepo)
 	if err != nil {
 		return Token{}, 0, err
 	}
 	_, name, _ := strings.Cut(ownerRepo, "/")
-	var perms map[string]string
-	if !write {
-		a, err := p.loadApp(ctx)
-		if err != nil {
-			return Token{}, 0, err
-		}
-		perms = ReadPermissions(p.appPermissions(ctx, a))
+	a, err := p.loadApp(ctx)
+	if err != nil {
+		return Token{}, 0, err
+	}
+	perms := ReadPermissions(p.appPermissions(ctx, a))
+	if write {
+		perms = WritePermissions(p.appPermissions(ctx, a))
 	}
 	t, err := p.InstallationToken(ctx, in.InstallationID, []string{name}, perms)
 	return t, in.InstallationID, err

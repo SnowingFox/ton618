@@ -549,9 +549,16 @@ func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTok
 	if row.ExpiresAt != nil && !now.Before(*row.ExpiresAt) {
 		return db.NodeTokenRow{}, ErrExpired
 	}
+	// Device and pool tokens slide (TON-123): each use pushes expires_at to now + NodeTokenIdleTTL
+	// (the store does it with the last-used touch), so a computer that keeps connecting stays
+	// paired and a token that sits unused (lost laptop, leaked daemon.json) dies on its own.
 	s.touch("n:"+row.ID, now, func(ctx context.Context) error { return s.store.TouchNodeToken(ctx, row.ID, now) })
 	return row, nil
 }
+
+// NodeTokenIdleTTL is how long a device or pool node token stays valid without being used
+// (TON-123). Every daemon (re)registration renews it; db.TouchNodeToken applies it.
+const NodeTokenIdleTTL = db.NodeTokenIdleTTL
 
 // touch records last_used_at in the background, at most once a minute per token.
 func (s *Service) touch(key string, now time.Time, fn func(ctx context.Context) error) {
@@ -570,7 +577,8 @@ func (s *Service) touch(key string, now time.Time, fn func(ctx context.Context) 
 }
 
 // IssueNodeToken mints a token that may only register as nodeID (machine tokens are also
-// fenced to one instance generation). ttl <= 0 means no expiry.
+// fenced to one instance generation). ttl <= 0 means no fixed expiry: machine tokens then never
+// expire, device and pool tokens start with NodeTokenIdleTTL, renewed on every use (TON-123).
 func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration) (string, error) {
 	if s.store == nil {
 		return "", errors.New("auth: no token store")
@@ -598,6 +606,9 @@ func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind,
 		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), NodeID: nodeID, Kind: kind,
 		MachineID: strings.TrimSpace(machineID), Generation: generation, SecretHash: HashSecret(secret),
 		Label: DisplayPrefix(secret), CreatedAt: now,
+	}
+	if ttl <= 0 && kind != "machine" {
+		ttl = NodeTokenIdleTTL
 	}
 	if ttl > 0 {
 		exp := now.Add(ttl)

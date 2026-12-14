@@ -109,6 +109,10 @@ type pairPollResponse struct {
 	Status string `json:"status"`
 	NodeID string `json:"nodeId,omitempty"`
 	Token  string `json:"token,omitempty"`
+	// Who approved the code and into which workspace (TON-121: shown so the person at this
+	// computer notices if it was not them).
+	ApprovedBy    string `json:"approvedBy,omitempty"`
+	WorkspaceName string `json:"workspaceName,omitempty"`
 }
 
 type pairer struct {
@@ -158,8 +162,9 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 		fmt.Fprintln(p.out, "\nApproved by your setup key. Connecting…")
 	} else {
 		fmt.Fprintf(p.out, "\nPairing code: %s\n", started.Code)
+		fmt.Fprintln(p.out, "Only type this code yourself. Anyone who enters it adds this computer to their account.")
 		if started.ApproveURL != "" {
-			fmt.Fprintf(p.out, "Approve it at %s\n", started.ApproveURL)
+			fmt.Fprintf(p.out, "Open %s and type the code,\n", started.ApproveURL)
 		}
 		fmt.Fprintf(p.out, "or run `ton devices approve %s` on a computer signed in to the server.\n", started.Code)
 		if started.ExpiresAt != "" {
@@ -187,6 +192,13 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 		case "approved", "claimed":
 			if polled.Token == "" || polled.NodeID == "" {
 				return pairPollResponse{}, errors.New("pairing was approved but its token was already handed out; pair again")
+			}
+			if polled.ApprovedBy != "" {
+				where := ""
+				if polled.WorkspaceName != "" {
+					where = " to " + polled.WorkspaceName
+				}
+				fmt.Fprintf(p.out, "Approved by %s%s. If that is not you, stop this command and remove the device.\n", polled.ApprovedBy, where)
 			}
 			return polled, nil
 		case "rejected":
