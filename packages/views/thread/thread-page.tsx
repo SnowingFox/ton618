@@ -1768,20 +1768,72 @@ function ThreadPageContent({
     );
   };
 
-  const handleArchiveToggle = () => {
+  const handleArchiveToggle = React.useCallback(() => {
     if (!thread) return;
     const nextArchived = !thread.archived;
+    const id = thread.id;
+    const wasCaptain = Boolean(thread.isCaptain);
     updateThread.mutate(
-      { id: thread.id, patch: { archived: nextArchived } },
+      { id, patch: { archived: nextArchived } },
       {
         onSuccess: () => {
-          toast.success(nextArchived ? "Thread archived" : "Thread unarchived");
-          if (nextArchived) nav.push("/new");
+          toast.success(
+            nextArchived
+              ? wasCaptain
+                ? "Captain archived"
+                : "Thread archived"
+              : wasCaptain
+                ? "Captain unarchived"
+                : "Thread unarchived",
+            nextArchived
+              ? {
+                  action: {
+                    label: "Undo",
+                    onClick: () => {
+                      updateThread.mutate({ id, patch: { archived: false } });
+                      nav.push(wasCaptain ? `/bots/${id}` : `/threads/${id}`);
+                    },
+                  },
+                }
+              : undefined,
+          );
+          if (nextArchived) nav.push(wasCaptain ? "/fleet" : "/new");
         },
         onError: (err) => toast.error(err.message),
       },
     );
-  };
+  }, [thread, updateThread, nav]);
+
+  // Single-key Archive shortcut (`A`), active only when focus isn't inside an input/modal/menu.
+  React.useEffect(() => {
+    if (!thread) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== "a") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          Boolean(target.closest("[contenteditable='true']")))
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      handleArchiveToggle();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [thread, handleArchiveToggle]);
 
   const handleDeleteThread = () => {
     if (!thread) return;

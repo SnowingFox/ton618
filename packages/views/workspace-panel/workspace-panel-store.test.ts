@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  DEFAULT_WORKSPACE_PANEL_BOT,
   DEFAULT_WORKSPACE_PANEL_MINIMAL,
   DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
   WORKSPACE_PANEL_PERSIST_MAX_ENTRIES,
@@ -31,14 +32,19 @@ import {
 } from "./workspace-panel-store";
 
 describe("workspace-panel-store pure state transitions", () => {
-  test("selects default tabs for bots/project-bound threads vs standalone threads", () => {
+  test("selects default tabs for bots vs project-bound threads vs standalone threads", () => {
     expect(defaultWorkspacePanelState({ isBot: true })).toBe(
-      DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
+      DEFAULT_WORKSPACE_PANEL_BOT,
     );
     expect(defaultWorkspacePanelState({ hasProject: true })).toBe(
       DEFAULT_WORKSPACE_PANEL_WITH_ISSUES,
     );
     expect(defaultWorkspacePanelState({})).toBe(DEFAULT_WORKSPACE_PANEL_MINIMAL);
+    expect(DEFAULT_WORKSPACE_PANEL_BOT.openTabs).toEqual([
+      "overview",
+      "issues",
+      "integrations",
+    ]);
     expect(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES.openTabs).toEqual([
       "overview",
       "issues",
@@ -141,7 +147,7 @@ describe("workspace-panel-store external store", () => {
 
     expect(botState.activeTab).toBe("files");
     expect(botState.focusedBotFilePath).toBe("SOUL.md");
-    expect(botState.openTabs).toEqual(["overview", "issues", "issue:TON-7", "files"]);
+    expect(botState.openTabs).toEqual(["overview", "issues", "integrations", "issue:TON-7", "files"]);
     expect(botState.isBot).toBe(true);
 
     expect(threadState.activeTab).toBe("subagent");
@@ -284,7 +290,7 @@ describe("workspace-panel-store issue tabs", () => {
     store.replaceIssueTab("bot-9", "TON-3", "uuid-3", { isBot: true });
     store.openIssueTab("bot-9", { id: "uuid-3", code: "TON-3" }, { isBot: true });
     const state = getWorkspacePanelStore().byThread["bot-9"]!;
-    expect(state.openTabs).toEqual(["overview", "issues", "issue:uuid-3"]);
+    expect(state.openTabs).toEqual(["overview", "issues", "integrations", "issue:uuid-3"]);
     expect(state.activeTab).toBe("issue:uuid-3");
     getWorkspacePanelStore().resetAll();
   });
@@ -299,10 +305,10 @@ describe("workspace-panel-store issue tabs", () => {
       { isBot: true },
     );
     expect(state.activeTab).toBe("issue:TON-3");
-    expect(state.openTabs).toEqual(["overview", "issues", "issue:TON-3"]);
+    expect(state.openTabs).toEqual(["overview", "issues", "integrations", "issue:TON-3"]);
 
     getWorkspacePanelStore().closeIssueTab("bot-7", "TON-3", { isBot: true });
-    expect(getWorkspacePanelStore().byThread["bot-7"]?.activeTab).toBe("issues");
+    expect(getWorkspacePanelStore().byThread["bot-7"]?.activeTab).toBe("integrations");
     getWorkspacePanelStore().resetAll();
   });
 });
@@ -371,11 +377,12 @@ describe("workspace-panel-store persistence", () => {
       },
     });
     expect(Object.keys(out)).toEqual(["good", "badActive"]);
-    expect(out.good?.openTabs).toEqual(["overview", "issues", "issue:TON-2"]);
+    expect(out.good?.openTabs).toEqual(["overview", "issues", "integrations", "issue:TON-2"]);
     expect(out.good?.activeTab).toBe("issue:TON-2");
     expect(out.good?.focusedBotFilePath).toBe("NOTES.md");
     expect(out.good?.isBot).toBe(true);
     expect(out.badActive?.activeTab).toBe("overview");
+    expect(out.badActive?.openTabs).toEqual(["overview", "integrations", "files"]);
 
     expect(sanitizePersistedWorkspacePanel(null)).toEqual({});
     expect(sanitizePersistedWorkspacePanel({ byThread: [] })).toEqual({});
@@ -410,7 +417,7 @@ describe("workspace-panel-store persistence", () => {
         },
       },
     });
-    expect(sanitized.bot1?.openTabs).toEqual(["overview", "side:side_1"]);
+    expect(sanitized.bot1?.openTabs).toEqual(["overview", "integrations", "side:side_1"]);
     expect(sanitized.bot1?.activeTab).toBe("side:side_1");
 
     const store = getWorkspacePanelStore();
@@ -422,8 +429,8 @@ describe("workspace-panel-store persistence", () => {
     store.resetAll();
   });
 
-  test("integrations tab opens, is bot-only, and survives persistence sanitization", () => {
-    const opened = openWorkspacePanelTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, "integrations");
+  test("integrations tab is resident, bot-only, non-closable, and survives persistence sanitization", () => {
+    const opened = openWorkspacePanelTabState(DEFAULT_WORKSPACE_PANEL_BOT, "integrations");
     expect(opened.activeTab).toBe("integrations");
     expect(opened.openTabs).toEqual(["overview", "issues", "integrations"]);
     expect(isBotOnlyWorkspacePanelTab("integrations")).toBe(true);
@@ -435,8 +442,9 @@ describe("workspace-panel-store persistence", () => {
     expect(restored["bot-1"]?.openTabs).toEqual(["overview", "issues", "integrations"]);
     expect(restored["bot-1"]?.activeTab).toBe("integrations");
 
+    // Resident tab cannot be closed
     const closed = closeWorkspacePanelTabState(opened, "integrations");
-    expect(closed.openTabs).toEqual(["overview", "issues"]);
-    expect(closed.activeTab).toBe("issues");
+    expect(closed).toBe(opened);
+    expect(closed.openTabs).toEqual(["overview", "issues", "integrations"]);
   });
 });

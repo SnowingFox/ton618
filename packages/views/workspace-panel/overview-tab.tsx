@@ -146,7 +146,7 @@ function ThreadSubagentRow({
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="group/sub flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <span className="mt-0.5 shrink-0">
+      <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
         {running ? (
           <DotGridLoader size={11} label="Working" className="text-foreground/75" />
         ) : (

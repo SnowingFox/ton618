@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import type { IntegrationConversation, IntegrationProviderSummary, PullRequestInfo } from "@ton618/core";
 import {
+  cleanLarkDisplayName,
+  conversationInitials,
   conversationMetaLine,
   conversationPreview,
   conversationPullRequests,
+  conversationWorkStats,
   countIntegrationFilters,
   filterIntegrationConversations,
   integrationAttentionCount,
   integrationNeedsYouNotice,
   integrationSummaryLine,
+  looksLikeLarkRawId,
   messageAuthor,
+  providerOverviewTotals,
+  safeConversationName,
 } from "./integrations-model";
 
 function conv(overrides: Partial<IntegrationConversation> & { id: string }): IntegrationConversation {
@@ -106,5 +112,83 @@ describe("main-chat needs-you notice", () => {
       conv({ id: "b", status: "needs_you" }),
     ]);
     expect(many).toEqual({ text: "Lark · 2 conversations need you", count: 2, label: "Lark" });
+  });
+});
+
+describe("Lark display name sanitization & overview stats", () => {
+  test("never exposes raw Lark open_ids as display names or message authors", () => {
+    expect(looksLikeLarkRawId("ou_54f46a45bb8d2fecc7af1c5a0f7c1000")).toBe(true);
+    expect(looksLikeLarkRawId("Alice Chen")).toBe(false);
+    expect(cleanLarkDisplayName("ou_54f46a45bb8d2fecc7af1c5a0f7c1000")).toBe("");
+    expect(cleanLarkDisplayName("Alice Chen (ou_54f46a45bb8d2fecc7af1c5a0f7c1000)")).toBe("Alice Chen");
+
+    expect(
+      safeConversationName(
+        conv({
+          id: "raw",
+          name: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000",
+          meta: { sender: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000" },
+        }),
+        "Feishu",
+      ),
+    ).toBe("Feishu user");
+
+    expect(
+      messageAuthor(
+        { direction: "in", senderKind: "external", senderName: "ou_54f46a45bb8d2fecc7af1c5a0f7c1000" },
+        "ton618",
+      ),
+    ).toBe("Someone");
+
+    expect(conversationInitials("Alice Chen")).toBe("AC");
+    expect(conversationInitials("林伟")).toBe("林");
+    expect(conversationInitials("Core Infra · topic")).toBe("CI");
+  });
+
+  test("computes per-conversation and provider overview work totals", () => {
+    const c1 = conv({
+      id: "c1",
+      status: "running",
+      workingThreadCount: 2,
+      completedCrewCount: 3,
+      issueCount: 4,
+      openIssueCount: 1,
+      doneIssueCount: 3,
+    });
+    expect(conversationWorkStats(c1)).toEqual({
+      workingThreads: 2,
+      completedThreads: 3,
+      openIssues: 1,
+      doneIssues: 3,
+      totalIssues: 4,
+    });
+
+    const totals = providerOverviewTotals(
+      {
+        kind: "lark",
+        label: "Feishu",
+        connectorId: "c1",
+        status: "running",
+        dms: 1,
+        groups: 0,
+        active: 1,
+        workingThreads: 2,
+        completedThreads: 3,
+        needsYou: 1,
+        unread: 0,
+        openIssues: 1,
+        doneIssues: 3,
+        issuesToday: 1,
+      },
+      [c1],
+    );
+    expect(totals).toEqual({
+      workingThreads: 2,
+      completedTasks: 6,
+      needsYou: 1,
+      openIssues: 1,
+      doneIssues: 3,
+      conversations: 1,
+    });
   });
 });

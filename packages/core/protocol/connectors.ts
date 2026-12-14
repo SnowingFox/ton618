@@ -96,6 +96,8 @@ export interface ExternalConversation {
   meta: ExternalConversationMeta;
   /** Person (DM) or chat (group) name. */
   displayName?: string;
+  /** Cached person (DM) or group chat avatar URL. */
+  avatarUrl?: string;
   /** No unread dot and no needs-you notice in the captain's main chat. */
   muted?: boolean;
   /** Messages are logged but the captain does not answer them. */
@@ -135,22 +137,48 @@ export interface IntegrationConversation extends ExternalConversation {
   lastMessage?: ConversationMessage;
   crewCount: number;
   activeCrewCount: number;
+  workingThreadCount?: number;
+  completedCrewCount?: number;
   issueCount: number;
+  openIssueCount?: number;
+  doneIssueCount?: number;
   issuesToday: number;
+  crewThreadIds?: string[];
+  issueCodes?: string[];
 }
 
 /** One integration's counts (the Overview line). */
 export interface IntegrationProviderSummary {
   kind: ConnectorKind;
   label: string;
+  botName?: string;
   connectorId: string;
   status: ConnectorStatus | string;
   dms: number;
   groups: number;
   active: number;
+  workingThreads?: number;
+  completedThreads?: number;
   needsYou: number;
   unread: number;
+  openIssues?: number;
+  doneIssues?: number;
   issuesToday: number;
+}
+
+/** A running or needs-you thread tied to an integration conversation. */
+export interface IntegrationActiveThread {
+  id: string;
+  code?: string;
+  title: string;
+  status: ThreadStatus;
+  modelKey?: string;
+  lastActivityAt?: string;
+  conversationId: string;
+  conversationName: string;
+  conversationAvatarUrl?: string;
+  conversationKind: IntegrationConversationKind;
+  isIntegrationThread?: boolean;
 }
 
 /** `GET /api/bots/{id}/integrations`. */
@@ -158,6 +186,7 @@ export interface BotIntegrations {
   botId: string;
   providers: IntegrationProviderSummary[];
   conversations: IntegrationConversation[];
+  activeThreads?: IntegrationActiveThread[];
 }
 
 /** `GET /api/connectors/conversations/{id}/detail`. */

@@ -482,8 +482,11 @@ export function WorkspacePanel({
             if (!issueRef && !sideRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? (sideRef ? "Side chat" : "Tab");
             const selected = activeTab === tab;
-            const pinned = tab === "overview" || tab === "issues";
-            const closeable = tab !== "overview";
+            const pinned =
+              tab === "overview" ||
+              tab === "issues" ||
+              (tab === "integrations" && isBot);
+            const closeable = !pinned;
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -494,17 +497,17 @@ export function WorkspacePanel({
                 aria-selected={selected}
                 data-tab={tab}
                 className={cn(
-                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-md text-[12px] font-medium transition-colors",
-                  closeable && !pinned ? "pl-2 pr-1" : "px-2",
+                  "group/wtab relative flex h-7 shrink-0 items-center gap-1 rounded-[7px] text-[12px] font-medium transition-colors",
+                  closeable ? "pl-2.5 pr-1" : "px-2.5",
                   selected
-                    ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+                    ? "bg-secondary text-foreground"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
                 <button
                   type="button"
                   onClick={() => setActiveTab(threadId, tab, defaults)}
-                  className="flex cursor-pointer items-center gap-1.5 outline-none"
+                  className="flex cursor-pointer items-center gap-1.5 outline-none focus-visible:outline-none"
                 >
                   {issueRef ? (
                     <IssueTabLabel issueIdOrCode={issueRef} onResolved={handleIssueTabResolved} />
@@ -514,17 +517,17 @@ export function WorkspacePanel({
                     <span className="whitespace-nowrap">{label}</span>
                   )}
                   {showIssueCount && (
-                    <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
+                    <span className="text-[11px] leading-none font-normal text-muted-foreground-2 tabular-nums">
                       {openIssueCount}
                     </span>
                   )}
                   {showIntegrationCount && (
-                    <span className="rounded-sm bg-card/80 px-1 py-px text-[10px] leading-none text-muted-foreground-2 tabular-nums">
+                    <span className="text-[11px] leading-none font-normal text-muted-foreground-2 tabular-nums">
                       {integrationAttention}
                     </span>
                   )}
                 </button>
-                {closeable && !pinned && (
+                {closeable && (
                   <button
                     type="button"
                     aria-label={`Close ${label} tab`}
@@ -767,6 +770,7 @@ export function WorkspacePanel({
               issueIdOrCode={activeIssueId}
               bot={bot}
               onOpenIssue={handleOpenIssue}
+              onNavigateThread={onNavigateThread}
               onClose={() => closeIssueTab(threadId, activeIssueId, defaults)}
               onSpawnCrew={spawnCrewForIssue}
               spawningIssueId={spawningIssueId}

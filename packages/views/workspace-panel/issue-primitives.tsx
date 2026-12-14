@@ -103,6 +103,16 @@ export function SectionHeader({
   );
 }
 
+/** Crisp flat hairline rounded-rect filter button shared by Issues and Integrations tabs. */
+export function panelFilterChipClass(active: boolean): string {
+  return cn(
+    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 text-caption font-medium transition-colors outline-none focus-visible:outline-none focus-visible:border-border-3",
+    active
+      ? "border-border-2 bg-secondary text-foreground"
+      : "border-border-1 bg-card text-muted-foreground-1 hover:border-border-2 hover:text-foreground",
+  );
+}
+
 /** Small square icon button used in section headers and toolbars. */
 export const PanelIconButton = React.forwardRef<
   HTMLButtonElement,
@@ -114,8 +124,8 @@ export const PanelIconButton = React.forwardRef<
       type="button"
       {...props}
       className={cn(
-        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-card-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5",
-        active && "bg-card text-foreground shadow-plate",
+        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-card-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-3 disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:size-3.5",
+        active && "border-[0.5px] border-border-2 bg-card text-foreground",
         className,
       )}
     />

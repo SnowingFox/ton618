@@ -43,6 +43,7 @@ import {
   PanelIconButton,
   PriorityBars,
   SectionHeader,
+  panelFilterChipClass,
   type BotIdentity,
 } from "./issue-primitives";
 import { IssueListRow, IssueListRowSkeleton, type IssueRowContext } from "./issue-row";
@@ -110,14 +111,12 @@ export function useBotIdentity(
   }, [isBot, threadId, thread?.title, thread?.captainAvatar]);
 }
 
-const CHIP =
-  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-caption font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/25";
-
 export function IssuesTab({
   threadId,
   thread,
   isBot,
   onOpenIssue,
+  onNavigateThread,
   className,
 }: IssuesTabProps): React.JSX.Element {
   const [scope, setScope] = React.useState<Scope>("all");
@@ -199,8 +198,8 @@ export function IssuesTab({
   const groups = React.useMemo(() => groupIssues(visible), [visible]);
 
   const rowCtx: IssueRowContext = React.useMemo(
-    () => ({ bot, botsById, crew: crewLookup, onOpenIssue }),
-    [bot, botsById, crewLookup, onOpenIssue],
+    () => ({ bot, botsById, crew: crewLookup, onOpenIssue, onNavigateThread }),
+    [bot, botsById, crewLookup, onOpenIssue, onNavigateThread],
   );
 
   const loading =
@@ -240,12 +239,7 @@ export function IssuesTab({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setScope(pill.id)}
-                className={cn(
-                  CHIP,
-                  active
-                    ? "bg-secondary text-foreground shadow-[inset_0_0_0_0.5px_var(--border-2)]"
-                    : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
-                )}
+                className={panelFilterChipClass(active)}
               >
                 <span>{pill.label}</span>
                 {pill.id === "assigned" && (

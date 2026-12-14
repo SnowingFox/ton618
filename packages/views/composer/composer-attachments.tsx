@@ -7,7 +7,7 @@ import {
   GitPullRequest,
   ImagePlus,
   ListTree,
-  MessageCircle,
+  MessageSquare,
   Paperclip,
   RotateCcw,
   Trash2,
@@ -397,7 +397,7 @@ function AttachmentKindIcon({ kind }: { kind: TurnAttachment["kind"] }): React.J
     case "mention":
       return <FileCode2 className={cls} />;
     case "thread":
-      return <MessageCircle className={cls} />;
+      return <MessageSquare strokeWidth={1.75} className={cls} />;
     case "captain":
       return <Crown className={cls} />;
     case "issue":

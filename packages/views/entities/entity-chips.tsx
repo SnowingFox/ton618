@@ -1229,8 +1229,20 @@ export interface ThreadEntityChipProps {
   codeLabel?: string;
   /** Optional custom inline text (e.g. truncated title or `TH-12 Title`); defaults to thread code. */
   label?: string;
+  /** Optional explicit title shown after the code when `showTitle` is true. */
+  titleLabel?: string;
+  /** Render `[icon] TH-xxx <truncated title>` inline inside the blue hoverable chip. */
+  showTitle?: boolean;
+  /**
+   * When true (default), running/waiting threads swap the canonical square icon for the live
+   * status glyph. Set false when a row already renders its own live status indicator beside it
+   * so the canonical square `MessageSquare` thread icon always stays visible.
+   */
+  showLiveStatus?: boolean;
   /** Omit the leading icon when the surrounding row already renders the thread glyph. */
   hideIcon?: boolean;
+  /** Icon size in pixels (default 12). */
+  iconSize?: number;
   issues?: readonly Issue[];
   projectName?: string;
   target?: ExecutionTarget;
@@ -1243,7 +1255,11 @@ export function ThreadEntityChip({
   thread,
   codeLabel,
   label,
+  titleLabel,
+  showTitle = false,
+  showLiveStatus = true,
   hideIcon = false,
+  iconSize = 12,
   issues,
   projectName,
   target,
@@ -1268,7 +1284,9 @@ export function ThreadEntityChip({
   const effectiveStatus = resolvedThread?.status ?? thread.status;
   const code = getThreadCode(thread, codeLabel);
   const inlineLabel = label?.trim() || getThreadInlineLabel(thread, codeLabel);
-  const title = resolvedThread?.title || thread.title || code;
+  const title = titleLabel?.trim() || resolvedThread?.title || thread.title || code;
+  const displayTitle =
+    !label?.trim() && showTitle && title && title !== inlineLabel ? title : undefined;
   const harness = resolvedThread?.harness ?? thread.harness;
   const rawModelKey = resolvedThread?.modelKey ?? thread.modelKey;
   const fallbackTargetName =
@@ -1295,11 +1313,12 @@ export function ThreadEntityChip({
   };
 
   const showLiveTriggerGlyph =
-    effectiveStatus === "running" ||
-    effectiveStatus === "awaiting_approval" ||
-    effectiveStatus === "awaiting_plan" ||
-    effectiveStatus === "awaiting_question" ||
-    effectiveStatus === "error";
+    showLiveStatus &&
+    (effectiveStatus === "running" ||
+      effectiveStatus === "awaiting_approval" ||
+      effectiveStatus === "awaiting_plan" ||
+      effectiveStatus === "awaiting_question" ||
+      effectiveStatus === "error");
 
   return (
     <PreviewCard open={open} onOpenChange={setOpen}>
@@ -1313,25 +1332,43 @@ export function ThreadEntityChip({
             data-thread-id={threadId}
             data-thread-status={effectiveStatus}
             onClick={handleNavigate}
-            className={cn(INLINE_ENTITY_CHIP_CLASS, className)}
+            className={cn(
+              INLINE_ENTITY_CHIP_CLASS,
+              (showTitle || label) && "min-w-0 shrink overflow-hidden",
+              className,
+            )}
           />
         }
       >
         {!hideIcon &&
           (showLiveTriggerGlyph ? (
-            <FleetStatusGlyph status={effectiveStatus} size={10} />
+            <FleetStatusGlyph status={effectiveStatus} size={Math.max(10, iconSize - 2)} />
           ) : (
             <MessageSquare
               aria-hidden="true"
-              className="size-3 shrink-0 text-muted-foreground-2"
+              strokeWidth={1.75}
+              className="shrink-0 text-[var(--text-link)]/80"
+              style={{ width: iconSize, height: iconSize }}
             />
           ))}
         <span
           data-chip-label
-          className={cn("self-baseline tabular-nums", label && "min-w-0 truncate")}
+          className={cn(
+            "self-baseline tabular-nums",
+            label ? "min-w-0 truncate" : "shrink-0",
+            displayTitle && "font-mono text-[0.92em]",
+          )}
         >
           {inlineLabel}
         </span>
+        {displayTitle && (
+          <span
+            data-chip-title
+            className="min-w-0 truncate self-baseline font-sans font-normal"
+          >
+            {displayTitle}
+          </span>
+        )}
       </PreviewCardTrigger>
       <PreviewCardContent
         side="top"
@@ -1365,6 +1402,63 @@ export function ThreadEntityChip({
         />
       </PreviewCardContent>
     </PreviewCard>
+  );
+}
+
+export interface ThreadLinkChipProps
+  extends Omit<ThreadEntityChipProps, "thread"> {
+  /** Full thread when already loaded. */
+  thread?: Thread | FleetThreadStatus;
+  /** Thread id (used to synthesize a minimal stub when `thread` isn't in memory; hover fetches detail). */
+  threadId?: string;
+}
+
+/**
+ * Unified blue clickable + hoverable thread chip that accepts either a loaded `Thread` or a
+ * lightweight `(threadId, codeLabel, titleLabel)` tuple. Hovering opens the flat thread hover card.
+ */
+export function ThreadLinkChip({
+  thread,
+  threadId,
+  codeLabel,
+  titleLabel,
+  ...rest
+}: ThreadLinkChipProps): React.JSX.Element | null {
+  const effectiveThread = React.useMemo<Thread | FleetThreadStatus | null>(() => {
+    if (thread) return thread;
+    const id = threadId?.trim();
+    if (!id) return null;
+    return {
+      threadId: id,
+      code: codeLabel?.trim() || undefined,
+      title: titleLabel?.trim() || codeLabel?.trim() || "Thread",
+      status: "idle",
+      harness: "claude-code",
+      activeTasksCount: 0,
+      needsAttention: false,
+      lastActivityAt: "",
+      totalCostUsd: 0,
+    };
+  }, [thread, threadId, codeLabel, titleLabel]);
+
+  if (!effectiveThread) {
+    const fallback = [codeLabel, titleLabel].filter(Boolean).join(" ").trim();
+    if (!fallback) return null;
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1 truncate text-muted-foreground-2">
+        <MessageSquare aria-hidden="true" strokeWidth={1.75} className="size-3 shrink-0" />
+        <span className="truncate">{fallback}</span>
+      </span>
+    );
+  }
+
+  return (
+    <ThreadEntityChip
+      thread={effectiveThread}
+      codeLabel={codeLabel}
+      titleLabel={titleLabel}
+      {...rest}
+    />
   );
 }
 

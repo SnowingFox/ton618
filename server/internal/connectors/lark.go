@@ -173,50 +173,84 @@ func (a *sdkLarkAPI) ResolveEmails(ctx context.Context, emails []string) (map[st
 	return out, nil
 }
 
-// ChatName returns a chat's name (GET /open-apis/im/v1/chats/{chat_id}).
-func (a *sdkLarkAPI) ChatName(ctx context.Context, chatID string) (string, error) {
+// LarkProfile is a resolved display name and avatar URL for a Lark person or chat.
+type LarkProfile struct {
+	Name      string
+	AvatarURL string
+}
+
+// ChatProfile returns a chat's name and avatar URL (GET /open-apis/im/v1/chats/{chat_id}).
+func (a *sdkLarkAPI) ChatProfile(ctx context.Context, chatID string) (LarkProfile, error) {
 	resp, err := a.client.Get(ctx, "/open-apis/im/v1/chats/"+url.PathEscape(chatID), nil, larkcore.AccessTokenTypeTenant)
 	if err != nil {
-		return "", err
+		return LarkProfile{}, err
 	}
 	var body struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 		Data struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Avatar string `json:"avatar"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
-		return "", err
+		return LarkProfile{}, err
 	}
 	if body.Code != 0 {
-		return "", fmt.Errorf("chat info: %s (code %d)", body.Msg, body.Code)
+		return LarkProfile{}, fmt.Errorf("chat info: %s (code %d)", body.Msg, body.Code)
 	}
-	return body.Data.Name, nil
+	return LarkProfile{
+		Name:      strings.TrimSpace(body.Data.Name),
+		AvatarURL: strings.TrimSpace(body.Data.Avatar),
+	}, nil
 }
 
-// UserName returns a user's name (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
-func (a *sdkLarkAPI) UserName(ctx context.Context, openID string) (string, error) {
+// ChatName returns a chat's name (GET /open-apis/im/v1/chats/{chat_id}).
+func (a *sdkLarkAPI) ChatName(ctx context.Context, chatID string) (string, error) {
+	p, err := a.ChatProfile(ctx, chatID)
+	return p.Name, err
+}
+
+// UserProfile returns a user's display name and avatar URL
+// (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
+func (a *sdkLarkAPI) UserProfile(ctx context.Context, openID string) (LarkProfile, error) {
 	resp, err := a.client.Get(ctx, "/open-apis/contact/v3/users/"+url.PathEscape(openID)+"?user_id_type=open_id", nil, larkcore.AccessTokenTypeTenant)
 	if err != nil {
-		return "", err
+		return LarkProfile{}, err
 	}
 	var body struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
 		Data struct {
 			User struct {
-				Name string `json:"name"`
+				Name   string `json:"name"`
+				EnName string `json:"en_name"`
+				Avatar struct {
+					Avatar72     string `json:"avatar_72"`
+					Avatar240    string `json:"avatar_240"`
+					Avatar640    string `json:"avatar_640"`
+					AvatarOrigin string `json:"avatar_origin"`
+				} `json:"avatar"`
 			} `json:"user"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
-		return "", err
+		return LarkProfile{}, err
 	}
 	if body.Code != 0 {
-		return "", fmt.Errorf("user info: %s (code %d)", body.Msg, body.Code)
+		return LarkProfile{}, fmt.Errorf("user info: %s (code %d)", body.Msg, body.Code)
 	}
-	return body.Data.User.Name, nil
+	u := body.Data.User
+	return LarkProfile{
+		Name:      strings.TrimSpace(firstNonEmpty(u.Name, u.EnName)),
+		AvatarURL: strings.TrimSpace(firstNonEmpty(u.Avatar.Avatar240, u.Avatar.Avatar72, u.Avatar.Avatar640, u.Avatar.AvatarOrigin)),
+	}, nil
+}
+
+// UserName returns a user's name (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
+func (a *sdkLarkAPI) UserName(ctx context.Context, openID string) (string, error) {
+	p, err := a.UserProfile(ctx, openID)
+	return p.Name, err
 }
 
 // newLarkEventDispatcher routes the events a QR-created app is subscribed to. Reactions arrive

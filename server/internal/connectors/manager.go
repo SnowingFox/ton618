@@ -159,8 +159,8 @@ type Manager struct {
 	closed     bool
 	// convLocks serializes integration-thread creation per conversation.
 	convLocks conversationLocks
-	// names caches Lark display names (people and chats) for conversation titles.
-	names larkNameCache
+	// profiles caches Lark display names and avatars (people and chats) for conversation titles.
+	profiles larkProfileCache
 }
 
 type runnerHandle struct {
@@ -497,6 +497,8 @@ type inbound struct {
 	preview string
 	// displayName is the person (DM) or chat (group) name shown for the conversation.
 	displayName string
+	// avatarURL is the resolved person (DM) or group chat avatar URL.
+	avatarURL string
 	// senderName is the sender's display name for the conversation log.
 	senderName string
 	// onPaused runs instead of delivery when the conversation is paused.
@@ -531,7 +533,8 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		ExternalKey: in.externalKey,
 		ThreadID:    threadID,
 		Meta:        meta,
-		DisplayName: in.displayName,
+		DisplayName: CleanLarkDisplayName(in.displayName),
+		AvatarURL:   strings.TrimSpace(in.avatarURL),
 	})
 	if err != nil {
 		return "", err
@@ -541,7 +544,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		Direction:      "in",
 		SenderKind:     "external",
 		SenderID:       meta.SenderOpenID,
-		SenderName:     firstNonEmpty(in.senderName, in.sender),
+		SenderName:     CleanLarkDisplayName(firstNonEmpty(in.senderName, in.sender)),
 		Text:           firstNonEmpty(in.preview, in.text),
 		ExternalID:     in.externalID,
 	})
