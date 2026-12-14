@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -397,20 +401,36 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
 		return
 	}
+	key := chi.URLParam(r, "key")
+	// A Lark image_key / file_key names one uploaded file and never changes (TON-93), so the
+	// browser keeps the download for a year, and a revalidation gets a 304 before we ask Lark.
+	sum := sha256.Sum256([]byte("lark-file\x00" + key))
+	etag := strongETag(hex.EncodeToString(sum[:]))
+	setCacheHeaders(w, cacheImmutablePrivate, etag, time.Time{})
+	if requestNotModified(r, etag, time.Time{}) {
+		writeNotModified(w)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	res, err := s.connectors.LarkFile(ctx, convID, chi.URLParam(r, "key"), strings.TrimSpace(r.URL.Query().Get("messageId")))
+	res, err := s.connectors.LarkFile(ctx, convID, key, strings.TrimSpace(r.URL.Query().Get("messageId")))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "download_failed", err.Error())
 		return
 	}
 	name := filepath.Base(strings.TrimSpace(res.FileName))
 	if name == "." || name == "/" || name == "" {
-		name = chi.URLParam(r, "key")
+		name = key
 	}
 	w.Header().Set("Content-Type", res.MimeType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if mt, _, err := mime.ParseMediaType(res.MimeType); err != nil || !allowedAttachmentImageMIME[strings.ToLower(mt)] {
+		// Whatever a Lark user sent (HTML, SVG, ...) never runs on our origin (TON-85).
+		w.Header().Set("Content-Security-Policy", "sandbox")
+	}
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
 	w.Header().Set("X-File-Name", url.PathEscape(name))
+	w.Header().Set("Content-Length", strconv.Itoa(len(res.Data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(res.Data)
 }

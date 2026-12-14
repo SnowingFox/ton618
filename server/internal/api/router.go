@@ -837,6 +837,14 @@ func spaHandler(distDir string) http.Handler {
 		if cleanPath != "" {
 			fullPath := filepath.Join(absDist, filepath.FromSlash(cleanPath))
 			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+				// Vite writes content-hashed bundles under assets/: a new build means new
+				// names, so the browser keeps them for a year. Everything else (favicon,
+				// index.html) keeps its name across builds and is revalidated.
+				if strings.HasPrefix(cleanPath, "assets/") {
+					w.Header().Set("Cache-Control", cacheImmutablePublic)
+				} else {
+					w.Header().Set("Cache-Control", cacheRevalidate)
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
@@ -846,6 +854,8 @@ func spaHandler(distDir string) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		// The app shell names the current hashed bundles; it must never outlive a deploy.
+		w.Header().Set("Cache-Control", cacheRevalidate)
 		http.ServeFile(w, r, indexPath)
 	})
 }
@@ -853,7 +863,15 @@ func spaHandler(distDir string) http.Handler {
 // --- JSON response & decoding helpers ---
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	h := w.Header()
+	// An error body (4xx/5xx, including auth failures) is never stored, and a handler that
+	// failed after setting cache validators (attachments, images) must not leave them behind.
+	if status >= http.StatusBadRequest {
+		forbidCaching(h)
+		h.Del("Content-Disposition")
+		h.Del("Content-Length")
+	}
+	h.Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
