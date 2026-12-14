@@ -35,6 +35,21 @@ func (s *Server) requireEnvs(w http.ResponseWriter) bool {
 	return true
 }
 
+// requireAccessibleEnvironment 404s unless environment {envID} belongs to the caller's
+// workspace (TON-104: environment routes looked rows up by id alone).
+func (s *Server) requireAccessibleEnvironment(w http.ResponseWriter, r *http.Request, envID string) bool {
+	env, err := s.envs.Get(r.Context(), strings.TrimSpace(envID))
+	if err != nil {
+		writeEnvError(w, err, "environment not found")
+		return false
+	}
+	if !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) {
+		writeError(w, http.StatusNotFound, "not_found", "environment not found")
+		return false
+	}
+	return true
+}
+
 // envAuthor attributes a version to the caller.
 func envAuthor(r *http.Request, fallback string) string {
 	p := auth.FromContext(r.Context())
@@ -73,6 +88,9 @@ func (s *Server) handleGetProjectEnvironment(w http.ResponseWriter, r *http.Requ
 	if !s.requireEnvs(w) {
 		return
 	}
+	if _, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id")); !ok {
+		return
+	}
 	env, err := s.envs.GetForProject(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "project not found")
@@ -97,6 +115,9 @@ func (s *Server) handleUpdateProjectEnvironment(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid_environment", "spec is required")
 		return
 	}
+	if _, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id")); !ok {
+		return
+	}
 	cur, err := s.envs.GetForProject(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "project not found")
@@ -114,6 +135,9 @@ func (s *Server) handleListEnvironmentVersions(w http.ResponseWriter, r *http.Re
 	if !s.requireEnvs(w) {
 		return
 	}
+	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
+		return
+	}
 	vs, err := s.envs.Versions(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "environment not found")
@@ -124,6 +148,9 @@ func (s *Server) handleListEnvironmentVersions(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleRollbackEnvironment(w http.ResponseWriter, r *http.Request) {
 	if !s.requireEnvs(w) {
+		return
+	}
+	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
 		return
 	}
 	var in struct {
@@ -149,6 +176,9 @@ func (s *Server) handleSyncEnvironmentRepo(w http.ResponseWriter, r *http.Reques
 	if !s.requireEnvs(w) {
 		return
 	}
+	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
+		return
+	}
 	// Returns the (possibly new) Environment like the other environment writes (the TS client
 	// types it as Environment); whether a version was saved is in X-Ton618-Sync-Changed.
 	res, err := s.envs.SyncRepo(r.Context(), chi.URLParam(r, "id"))
@@ -164,6 +194,9 @@ func (s *Server) handleListPrebuilds(w http.ResponseWriter, r *http.Request) {
 	if !s.requireEnvs(w) {
 		return
 	}
+	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
+		return
+	}
 	list, err := s.envs.ListPrebuilds(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "environment not found")
@@ -174,6 +207,9 @@ func (s *Server) handleListPrebuilds(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStartPrebuild(w http.ResponseWriter, r *http.Request) {
 	if !s.requireEnvs(w) {
+		return
+	}
+	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
 		return
 	}
 	var in struct {
@@ -198,6 +234,10 @@ func (s *Server) handleGetPrebuild(w http.ResponseWriter, r *http.Request) {
 	p, err := s.envs.GetPrebuild(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "prebuild not found")
+		return
+	}
+	if env, eErr := s.envs.Get(r.Context(), p.EnvironmentID); eErr != nil || !s.inCallerWorkspace(auth.FromContext(r.Context()), env.WorkspaceID) {
+		writeError(w, http.StatusNotFound, "not_found", "prebuild not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, p)

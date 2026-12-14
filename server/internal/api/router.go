@@ -918,6 +918,20 @@ func (s *Server) resolveNodeRuntime(nodeID string) (node.NodeRuntime, bool) {
 	return rt, err == nil
 }
 
+// nodeVisibleTo reports whether node nodeID is one the caller (workspaceID, userID) may probe:
+// canAccessNode on its persisted row. Without a database (unit tests) every node passes; in
+// local mode an unpersisted node (the embedded one) passes too.
+func (s *Server) nodeVisibleTo(ctx context.Context, workspaceID, userID, nodeID string) bool {
+	if s.db == nil {
+		return true
+	}
+	n, err := s.db.GetNode(ctx, nodeID)
+	if err != nil {
+		return s.cfg.AuthMode != "jwt"
+	}
+	return s.canAccessNode(auth.Principal{WorkspaceID: workspaceID, UserID: userID}, n)
+}
+
 // resolveTargetNode returns the node hosting a persisted target. See node.ResolveTargetNode.
 func (s *Server) resolveTargetNode(tgt protocol.ExecutionTarget) (node.NodeRuntime, bool) {
 	rt, err := node.ResolveTargetNode(s.nodeLookup(), tgt)
@@ -966,7 +980,11 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	var rt node.NodeRuntime
 	var ok bool
 	if nodeID != "" {
-		rt, ok = s.resolveNodeRuntime(nodeID)
+		// TON-104: only probe a node the caller may see (its workspace; personal devices only
+		// their owner's). Unknown or foreign nodes fall back to the server-side catalog.
+		if s.nodeVisibleTo(ctx, workspaceID, userID, nodeID) {
+			rt, ok = s.resolveNodeRuntime(nodeID)
+		}
 	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
 		if dbNodes, err := s.db.ListNodes(ctx, workspaceID); err == nil {
 			for _, n := range dbNodes {

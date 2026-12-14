@@ -156,6 +156,21 @@ func (s *Server) handleCreateMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws, user := s.machineWorkspace(r)
+	// TON-104: a machine boots its project's environment (repos, setup scripts, prebuild
+	// snapshot); never another workspace's.
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return
+	}
+	if envID := strings.TrimSpace(in.EnvironmentID); envID != "" {
+		if s.envs == nil {
+			writeError(w, http.StatusNotFound, "not_found", "environment not found")
+			return
+		}
+		if !s.requireAccessibleEnvironment(w, r, envID) {
+			return
+		}
+	}
 	start := in.Start == nil || *in.Start
 	d, err := s.machines.Create(r.Context(), lifecycle.CreateInput{
 		WorkspaceID: ws, OwnerUserID: user, Name: strings.TrimSpace(in.Name), ProjectID: strings.TrimSpace(in.ProjectID),

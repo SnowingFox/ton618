@@ -443,7 +443,16 @@ func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, er
 func (s *Server) findPairing(ctx context.Context, workspaceID, idOrCode string) (db.DevicePairing, error) {
 	idOrCode = strings.TrimSpace(idOrCode)
 	if _, err := uuid.Parse(idOrCode); err == nil {
-		return s.db.GetDevicePairing(ctx, idOrCode)
+		p, err := s.db.GetDevicePairing(ctx, idOrCode)
+		if err != nil {
+			return p, err
+		}
+		// TON-104: a pairing is decided from its own workspace, or from any workspace while it
+		// waits in the unauthenticated pair/start bucket (the server's default workspace).
+		if workspaceID != "" && p.WorkspaceID != workspaceID && p.WorkspaceID != s.workspaceID {
+			return db.DevicePairing{}, db.ErrNotFound
+		}
+		return p, nil
 	}
 	return s.db.GetDevicePairingByCode(ctx, workspaceID, idOrCode)
 }
