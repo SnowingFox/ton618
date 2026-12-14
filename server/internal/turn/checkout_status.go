@@ -114,11 +114,8 @@ func (r *checkoutReporter) cancelled() {
 			ThreadID:    r.thread.ID,
 			Checkout:    nil,
 		}
-		if r.thread.Visibility == "private" {
-			ev.OnlyUserID = r.thread.CreatedByUserID
-			if ev.OnlyUserID == "" {
-				return
-			}
+		if !ev.ScopeToThread(r.thread) {
+			return
 		}
 		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}
@@ -324,11 +321,8 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 			ThreadID:    r.thread.ID,
 			Checkout:    &snap,
 		}
-		if r.thread.Visibility == "private" {
-			ev.OnlyUserID = r.thread.CreatedByUserID
-			if ev.OnlyUserID == "" {
-				return
-			}
+		if !ev.ScopeToThread(r.thread) {
+			return
 		}
 		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
 	}

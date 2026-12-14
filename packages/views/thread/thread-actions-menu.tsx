@@ -19,7 +19,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import type { Project, PullRequestInfo, Thread } from "@ton618/core";
+import { useThreadAccess, type Project, type PullRequestInfo, type Thread } from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,6 +36,7 @@ import {
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { useNavigation } from "../navigation";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
+import { ThreadSharePopover } from "./thread-share-popover";
 import {
   ThreadUsagePopover,
   type SubagentUsageItem,
@@ -65,6 +66,8 @@ export interface ThreadTopBarActionsProps {
   onOpenChanges: () => void;
   onArchiveToggle: () => void;
   onDelete: () => void;
+  /** Open the Share popover on mount (screenshots, deep links). */
+  shareOpen?: boolean;
 }
 
 /**
@@ -91,8 +94,11 @@ export function ThreadTopBarActions({
   onOpenChanges,
   onArchiveToggle,
   onDelete,
+  shareOpen,
 }: ThreadTopBarActionsProps): React.JSX.Element {
   const nav = useNavigation();
+  // TON-116: read-only viewers keep copy/open actions; everything that changes the thread hides.
+  const access = useThreadAccess(thread);
 
   const handleCopyLink = async () => {
     if (!thread) return;
@@ -119,6 +125,9 @@ export function ThreadTopBarActions({
         subagents={subagentUsage}
       />
 
+      {/* Sharing: general access, editors, copy link */}
+      {thread && <ThreadSharePopover key={thread.id} thread={thread} defaultOpen={shareOpen} />}
+
       {/* Overflow thread operations menu (`...`) */}
       {thread && (
         <DropdownMenu>
@@ -135,7 +144,7 @@ export function ThreadTopBarActions({
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="bottom" align="end" className={cn("w-52", thread.isCaptain && "flat-overlay [&_svg]:stroke-[1.75] [&_svg]:text-muted-foreground-1")}>
-            {thread.isCaptain && (
+            {thread.isCaptain && access.canEdit && (
               <>
                 <DropdownMenuItem onClick={() => openCaptainSettings(thread.id, "environment")}>
                   <MonitorSmartphone className="size-3.5" />
@@ -149,6 +158,7 @@ export function ThreadTopBarActions({
               </>
             )}
 
+            {access.canEdit && (
             <DropdownMenuItem onClick={onPinToggle}>
               {thread.pinned ? (
                 <>
@@ -162,13 +172,16 @@ export function ThreadTopBarActions({
                 </>
               )}
             </DropdownMenuItem>
+            )}
 
             {!thread.isCaptain && (
               <>
-                <DropdownMenuItem onClick={onRename}>
-                  <Pencil className="size-3.5" />
-                  <span>Rename</span>
-                </DropdownMenuItem>
+                {access.canEdit && (
+                  <DropdownMenuItem onClick={onRename}>
+                    <Pencil className="size-3.5" />
+                    <span>Rename</span>
+                  </DropdownMenuItem>
+                )}
 
                 <DropdownMenuItem onClick={onOpenChanges}>
                   <FileDiff className="size-3.5" />
@@ -187,10 +200,12 @@ export function ThreadTopBarActions({
                   </DropdownMenuItem>
                 )}
 
-                <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
-                  <Minimize2 className="size-3.5" />
-                  <span>Compact context</span>
-                </DropdownMenuItem>
+                {access.canEdit && (
+                  <DropdownMenuItem onClick={onCompact} disabled={isStreaming}>
+                    <Minimize2 className="size-3.5" />
+                    <span>Compact context</span>
+                  </DropdownMenuItem>
+                )}
 
                 <DropdownMenuSeparator />
 
@@ -203,10 +218,12 @@ export function ThreadTopBarActions({
                   </DropdownMenuItem>
                 )}
 
-                <DropdownMenuItem onClick={onPromoteToCaptain}>
-                  <Crown className="size-3.5" />
-                  <span>Promote to Captain</span>
-                </DropdownMenuItem>
+                {access.canEdit && (
+                  <DropdownMenuItem onClick={onPromoteToCaptain}>
+                    <Crown className="size-3.5" />
+                    <span>Promote to Captain</span>
+                  </DropdownMenuItem>
+                )}
               </>
             )}
 
@@ -222,14 +239,16 @@ export function ThreadTopBarActions({
               </DropdownMenuItem>
             )}
 
-            <DropdownMenuSeparator />
+            {(access.canArchive || (access.canDelete && !thread.isCaptain)) && <DropdownMenuSeparator />}
 
-            <DropdownMenuItem onClick={onArchiveToggle}>
-              <Archive className="size-3.5" />
-              <span>{thread.archived ? "Unarchive" : "Archive"}</span>
-            </DropdownMenuItem>
+            {access.canArchive && (
+              <DropdownMenuItem onClick={onArchiveToggle}>
+                <Archive className="size-3.5" />
+                <span>{thread.archived ? "Unarchive" : "Archive"}</span>
+              </DropdownMenuItem>
+            )}
 
-            {!thread.isCaptain && (
+            {!thread.isCaptain && access.canDelete && (
               <DropdownMenuItem variant="destructive" onClick={onDelete}>
                 <Trash2 className="size-3.5" />
                 <span>Delete thread</span>

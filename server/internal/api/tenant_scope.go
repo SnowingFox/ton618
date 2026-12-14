@@ -148,10 +148,12 @@ func (s *Server) memberRole(ctx context.Context, workspaceID, userID string) (st
 	return u.Role, nil
 }
 
-// canAccessThread enforces strict workspace AND private-thread isolation:
-//   - thread must belong to caller's active workspace
-//   - if thread.Visibility == "private", ONLY the creator (thread.CreatedByUserID == p.UserID)
-//     may read, stream, or mutate it — even workspace owners/admins cannot view private threads.
+// canAccessThread is the VIEW rule for a thread (TON-116):
+//   - the thread must belong to the caller's active workspace;
+//   - a "workspace" thread is visible to every member of that workspace (read-only unless
+//     canWriteThread);
+//   - a "private" thread is visible only to its creator and its editors — workspace
+//     owners/admins cannot see other people's private threads.
 func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 	if !s.inCallerWorkspace(p, t.WorkspaceID) {
 		return false
@@ -162,15 +164,162 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 		return true
 	}
 	if t.Visibility == "private" {
-		uid := p.UserID
-		if uid == "" && s.cfg.AuthMode != "jwt" {
-			uid = s.userID
+		if t.CreatedByUserID == "" {
+			return true // legacy ownerless thread: nobody to hide it from
 		}
-		if t.CreatedByUserID != "" && uid != t.CreatedByUserID {
-			return false
-		}
+		uid := s.principalUserID(p)
+		return uid == t.CreatedByUserID || isThreadEditor(t, uid)
 	}
 	return true
+}
+
+// canWriteThread is the EDIT rule for a thread (TON-116): sending, steering, cancelling,
+// deciding plans/approvals/questions, editing or rewinding turns, side chat, compaction, task
+// control, worktree moves and settings changes. Only the thread's creator and its editors may
+// write; every other caller who can see it (canAccessThread) is read-only. Workspace
+// owners/admins get no implicit write on content (see canManageThreadSharing and
+// canDeleteThread for what they may do). Agents (turn tokens) write the threads their scope
+// gives them — their own thread, its crew, and (messages only) their captain and fellow crew —
+// which TurnTokenMayCall already enforces route by route; a thread recruited into a crew
+// needed write access on it (handleRecruitCaptainCrew), so that scope never widens a human's
+// rights. A thread without a creator (legacy rows, service keys) stays writable by everyone who
+// can see it: there is no owner to grant access.
+func (s *Server) canWriteThread(ctx context.Context, p auth.Principal, t protocol.Thread) bool {
+	if !s.canAccessThread(p, t) {
+		return false
+	}
+	if p.Kind == auth.PrincipalTurn {
+		return s.agentMayWrite(ctx, p, t.ID)
+	}
+	if t.CreatedByUserID == "" {
+		return true
+	}
+	uid := s.principalUserID(p)
+	if uid != "" && (uid == t.CreatedByUserID || isThreadEditor(t, uid)) {
+		return true
+	}
+	// The local `ton` CLI of an agent on the server's own computer calls as the local owner
+	// and names its thread in ActingThreadHeader (see writerPrincipal): it writes what that
+	// thread's agent scope allows, like a turn token.
+	return p.Kind == auth.PrincipalLocalOwner && p.ThreadID != "" && s.agentMayWrite(ctx, p, t.ID)
+}
+
+// agentMayWrite: an agent thread (p.ThreadID) writes its own thread and its crew, and messages
+// its captain and fellow crew (TurnScope; TurnTokenMayCall decides which routes).
+func (s *Server) agentMayWrite(ctx context.Context, p auth.Principal, threadID string) bool {
+	sc := s.turnScope(ctx, auth.Principal{Kind: auth.PrincipalTurn, ThreadID: p.ThreadID, WorkspaceID: p.WorkspaceID})
+	return sc.controls(threadID) || sc.mayMessage(threadID)
+}
+
+// writerPrincipal is the request's principal for write checks: a local-owner caller's
+// ActingThreadHeader names the agent thread it acts for (p.ThreadID).
+func writerPrincipal(r *http.Request) auth.Principal {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalLocalOwner {
+		p.ThreadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
+	}
+	return p
+}
+
+// canManageThreadSharing: who may change a thread's general access and its editors — its
+// creator, and workspace owners/admins (moderation). Editors cannot re-share. Agents never.
+func (s *Server) canManageThreadSharing(p auth.Principal, t protocol.Thread) bool {
+	if !s.canAccessThread(p, t) || p.Kind == auth.PrincipalTurn {
+		return false
+	}
+	if isWorkspaceAdmin(p) {
+		return true
+	}
+	uid := s.principalUserID(p)
+	return t.CreatedByUserID == "" || (uid != "" && uid == t.CreatedByUserID)
+}
+
+// canDeleteThread: deleting a thread is for its creator and workspace owners/admins; editors
+// cannot delete (TON-116). Archiving is a write (canWriteThread) that owners/admins may also do.
+func (s *Server) canDeleteThread(p auth.Principal, t protocol.Thread) bool {
+	return s.canManageThreadSharing(p, t)
+}
+
+func isThreadEditor(t protocol.Thread, uid string) bool {
+	if uid == "" {
+		return false
+	}
+	for _, id := range t.EditorUserIDs {
+		if id == uid {
+			return true
+		}
+	}
+	return false
+}
+
+// principalUserID is the user p acts as: its own, else (local mode only) the server's owner.
+func (s *Server) principalUserID(p auth.Principal) string {
+	if uid := strings.TrimSpace(p.UserID); uid != "" {
+		return uid
+	}
+	if s.cfg.AuthMode == "jwt" {
+		return ""
+	}
+	return s.userID
+}
+
+// readOnlyMessage is the 403 body of a write by someone who can only view the thread.
+const readOnlyMessage = "you can view this thread but not change it; ask its owner for edit access"
+
+// writeReadOnly writes 403 read_only (the caller can see the thread but not change it).
+func writeReadOnly(w http.ResponseWriter) {
+	writeError(w, http.StatusForbidden, "read_only", readOnlyMessage)
+}
+
+// loadDeletableThread is loadAccessibleThread for DELETE: 404 when the caller cannot see the
+// thread, 403 when they can but are neither its creator nor a workspace owner/admin.
+func (s *Server) loadDeletableThread(w http.ResponseWriter, r *http.Request, threadID string) (protocol.Thread, bool) {
+	th, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	p := writerPrincipal(r)
+	if s.canDeleteThread(p, th) {
+		return th, true
+	}
+	s.auditDenied(r, auth.FromContext(r.Context()), "delete of another user's thread "+th.ID)
+	if s.canWriteThread(r.Context(), p, th) {
+		writeError(w, http.StatusForbidden, "owner_only", "only the thread's owner can delete it")
+	} else {
+		writeReadOnly(w)
+	}
+	return protocol.Thread{}, false
+}
+
+// loadWritableThread is loadAccessibleThread for a mutating route: 404 when the caller cannot
+// see the thread, 403 read_only when they can see but not change it (canWriteThread).
+func (s *Server) loadWritableThread(w http.ResponseWriter, r *http.Request, threadID string) (protocol.Thread, bool) {
+	th, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	if !s.canWriteThread(r.Context(), writerPrincipal(r), th) {
+		s.auditDenied(r, auth.FromContext(r.Context()), "read-only thread "+th.ID)
+		writeReadOnly(w)
+		return protocol.Thread{}, false
+	}
+	return th, true
+}
+
+// loadWritableRunnableThread is for routes that change a thread AND run on its device (send,
+// steer, decide, task control, worktree moves): write access first (TON-116, 403 read_only),
+// then the thread's personal device must be the caller's (TON-120, 403 personal_device).
+func (s *Server) loadWritableRunnableThread(w http.ResponseWriter, r *http.Request, threadID string) (protocol.Thread, bool) {
+	th, ok := s.loadWritableThread(w, r, threadID)
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	if !s.threadDeviceUsableBy(r.Context(), auth.FromContext(r.Context()), th) {
+		s.auditDenied(r, auth.FromContext(r.Context()), "thread "+th.ID+" runs on another user's personal device")
+		writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
+		return protocol.Thread{}, false
+	}
+	return th, true
 }
 
 // principalWorkspace is the workspace p acts in: its own, else (local mode only) the server's.
@@ -298,17 +447,21 @@ func (s *Server) loadAccessibleThread(w http.ResponseWriter, r *http.Request, th
 // authorizeThreadWS is wired into realtime.Hub.SetThreadAuthorizer to guard both WS upgrades
 // and in-band `subscribe` commands against cross-workspace or private-thread access.
 func (s *Server) authorizeThreadWS(ctx context.Context, workspaceID, userID, threadID string) bool {
-	if strings.TrimSpace(threadID) == "" {
-		return false
-	}
-	if s.db == nil {
-		// DB-less unit tests (e.g. origin/auth listener tests) have no persisted threads.
-		return true
-	}
-	th, err := s.db.GetThread(ctx, threadID)
-	if err != nil {
-		return false
-	}
+	th, p, ok := s.wsThreadCaller(ctx, workspaceID, userID, threadID)
+	return ok && s.canAccessThread(p, th)
+}
+
+// authorizeThreadWriteWS is wired into realtime.Hub.SetThreadWriteAuthorizer: the in-band
+// thread commands (cancel, steer, approvals, answers, plan decisions) need canWriteThread
+// (TON-116); viewers of a thread only watch it.
+func (s *Server) authorizeThreadWriteWS(ctx context.Context, workspaceID, userID, threadID string) bool {
+	th, p, ok := s.wsThreadCaller(ctx, workspaceID, userID, threadID)
+	return ok && s.canWriteThread(ctx, p, th)
+}
+
+// wsThreadCaller loads threadID and the socket's caller (the context principal, completed with
+// the socket's workspace and user). Without a database (DB-less unit tests) every thread passes.
+func (s *Server) wsThreadCaller(ctx context.Context, workspaceID, userID, threadID string) (protocol.Thread, auth.Principal, bool) {
 	p := auth.FromContext(ctx)
 	if p.WorkspaceID == "" {
 		p.WorkspaceID = workspaceID
@@ -316,7 +469,17 @@ func (s *Server) authorizeThreadWS(ctx context.Context, workspaceID, userID, thr
 	if p.UserID == "" {
 		p.UserID = userID
 	}
-	return s.canAccessThread(p, th)
+	if strings.TrimSpace(threadID) == "" {
+		return protocol.Thread{}, p, false
+	}
+	if s.db == nil {
+		return protocol.Thread{ID: threadID, WorkspaceID: s.principalWorkspace(p)}, auth.Principal{Kind: auth.PrincipalLocalOwner}, true
+	}
+	th, err := s.db.GetThread(ctx, threadID)
+	if err != nil {
+		return protocol.Thread{}, p, false
+	}
+	return th, p, true
 }
 
 // canAccessProvider checks whether caller may read or use a provider_configs row.

@@ -77,6 +77,11 @@ type ClientActions interface {
 // in-band `subscribe` messages, and thread-targeted commands.
 type ThreadAuthorizer func(ctx context.Context, workspaceID, userID, threadID string) bool
 
+// ThreadWriteAuthorizer is a ThreadAuthorizer for the thread commands a client sends on a
+// thread socket (cancel, steer, approvals, answers, plan decisions): the caller must be allowed
+// to change the thread, not only to watch it (TON-116).
+type ThreadWriteAuthorizer = ThreadAuthorizer
+
 // Hub manages per-thread WebSocket subscribers (`/ws/threads/{id}`) and workspace-wide broadcasts (`/ws/events`).
 type Hub struct {
 	store    EventStore
@@ -88,6 +93,7 @@ type Hub struct {
 	mu               sync.RWMutex
 	threadAuth       ThreadAuthorizer
 	threadDeviceAuth ThreadAuthorizer // TON-120: commands that run on the thread's device
+	threadWrite      ThreadWriteAuthorizer // TON-116: thread commands need write access
 	eventScoper      EventScoper
 	recheckEvery     time.Duration
 	threadClients    map[string]map[*wsClient]struct{}
@@ -169,6 +175,36 @@ func (h *Hub) authorizeThreadDevice(ctx context.Context, client *wsClient, threa
 		ThreadID: threadID,
 		Code:     "personal_device",
 		Message:  "This thread runs on a teammate's personal device. Only its owner can run it.",
+	})
+	return false
+}
+
+// SetThreadWriteAuthorizer configures the callback checked before handling a thread command
+// (turn.cancel, turn.steer, approval.decide, question.answer, plan.decide). Without one, any
+// caller that may watch the thread may also send commands.
+func (h *Hub) SetThreadWriteAuthorizer(fn ThreadWriteAuthorizer) {
+	h.mu.Lock()
+	h.threadWrite = fn
+	h.mu.Unlock()
+}
+
+// authorizeThreadCommand checks a thread command: the caller must see the thread (else
+// "forbidden", as for subscribe) and be allowed to change it (else "read_only").
+func (h *Hub) authorizeThreadCommand(ctx context.Context, client *wsClient, threadID string) bool {
+	if !h.authorizeThread(ctx, client, threadID) {
+		return false
+	}
+	h.mu.RLock()
+	fn := h.threadWrite
+	h.mu.RUnlock()
+	if fn == nil || fn(ctx, client.workspaceID, client.userID, threadID) {
+		return true
+	}
+	_ = client.sendJSON(protocol.WSServerMessage{
+		Type:     "error",
+		ThreadID: threadID,
+		Code:     "read_only",
+		Message:  "you can view this thread but not change it; ask its owner for edit access",
 	})
 	return false
 }
@@ -331,7 +367,7 @@ func (h *Hub) BroadcastThreadEvent(rec protocol.ThreadEventRecord) {
 }
 
 // BroadcastWorkspaceEvent fans out a WorkspaceEvent to `/ws/events` clients in the event's
-// target workspace (and, when OnlyUserID is set or implied by a private thread, only to that user).
+// target workspace (and, when OnlyUserID(s) is set or implied by a private thread, only to those users).
 func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 	h.mu.RLock()
 	scoper, listeners := h.eventScoper, len(h.workspaceConns)
@@ -356,10 +392,24 @@ func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 		workspaceID = strings.TrimSpace(ev.Quota.WorkspaceID)
 	}
 
-	onlyUserID := strings.TrimSpace(ev.OnlyUserID)
-	if onlyUserID == "" && ev.Thread != nil && ev.Thread.Visibility == "private" {
-		onlyUserID = strings.TrimSpace(ev.Thread.CreatedByUserID)
-		if onlyUserID == "" {
+	// Delivery is restricted to OnlyUserID / OnlyUserIDs when set, else (a private thread) to the
+	// thread's creator and editors (TON-116).
+	var only map[string]bool
+	addOnly := func(ids ...string) {
+		for _, id := range ids {
+			if id = strings.TrimSpace(id); id != "" {
+				if only == nil {
+					only = make(map[string]bool, len(ids))
+				}
+				only[id] = true
+			}
+		}
+	}
+	addOnly(ev.OnlyUserID)
+	addOnly(ev.OnlyUserIDs...)
+	if only == nil && ev.Thread != nil && ev.Thread.Visibility == "private" {
+		addOnly(protocol.ThreadAudience(*ev.Thread)...)
+		if only == nil {
 			// Private thread with no identifiable owner: fail closed rather than broadcasting workspace-wide.
 			return
 		}
@@ -381,7 +431,7 @@ func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 	var targets []*wsClient
 	collect := func(bucket map[*wsClient]struct{}) {
 		for c := range bucket {
-			if onlyUserID != "" && c.userID != onlyUserID {
+			if only != nil && !only[c.userID] {
 				continue
 			}
 			targets = append(targets, c)
@@ -774,6 +824,24 @@ func (h *Hub) registerThreadClient(threadID string, client *wsClient) {
 	subs[client] = struct{}{}
 }
 
+// ReauthorizeThread re-checks, right away, every socket watching threadID (recheckThread, the
+// TON-124 per-socket check) — after the thread's sharing changed (TON-116), so people who lost
+// access stop receiving its events at once instead of at the next periodic re-check.
+func (h *Hub) ReauthorizeThread(threadID string) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	h.mu.RLock()
+	subs := make([]*wsClient, 0, len(h.threadClients[threadID]))
+	for c := range h.threadClients[threadID] {
+		subs = append(subs, c)
+	}
+	h.mu.RUnlock()
+	for _, c := range subs {
+		h.recheckThread(c)
+	}
+}
+
 func (h *Hub) unsubscribeThread(client *wsClient) {
 	tid := client.getThreadID()
 	if tid == "" {
@@ -885,7 +953,7 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if threadID == "" {
 			return
 		}
-		if !h.authorizeThread(ctx, client, threadID) {
+		if !h.authorizeThreadCommand(ctx, client, threadID) {
 			return
 		}
 		if actions == nil {
@@ -899,7 +967,7 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if threadID == "" || strings.TrimSpace(msg.Text) == "" {
 			return
 		}
-		if !h.authorizeThread(ctx, client, threadID) {
+		if !h.authorizeThreadCommand(ctx, client, threadID) {
 			return
 		}
 		if !h.authorizeThreadDevice(ctx, client, threadID) {
@@ -916,7 +984,7 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if threadID == "" || msg.ApprovalID == "" {
 			return
 		}
-		if !h.authorizeThread(ctx, client, threadID) {
+		if !h.authorizeThreadCommand(ctx, client, threadID) {
 			return
 		}
 		if !h.authorizeThreadDevice(ctx, client, threadID) {
@@ -933,7 +1001,7 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if threadID == "" || msg.QuestionID == "" {
 			return
 		}
-		if !h.authorizeThread(ctx, client, threadID) {
+		if !h.authorizeThreadCommand(ctx, client, threadID) {
 			return
 		}
 		if !h.authorizeThreadDevice(ctx, client, threadID) {
@@ -950,7 +1018,7 @@ func (h *Hub) handleThreadClientMessage(ctx context.Context, client *wsClient, m
 		if threadID == "" || msg.PlanID == "" {
 			return
 		}
-		if !h.authorizeThread(ctx, client, threadID) {
+		if !h.authorizeThreadCommand(ctx, client, threadID) {
 			return
 		}
 		if !h.authorizeThreadDevice(ctx, client, threadID) {

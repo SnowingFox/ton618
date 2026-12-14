@@ -38,6 +38,7 @@ import {
   useSideChat,
   type SideChatMessage,
 } from "./side-chat-store";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 
 export interface SideChatTabProps {
   threadId: string;
@@ -166,6 +167,8 @@ export function SideChatTab({
 }: SideChatTabProps): React.JSX.Element {
   const api = useApi();
   const chat = useSideChat(threadId, sideId);
+  // TON-116: side chat turns are thread writes; viewers read the existing answers only.
+  const readOnly = useThreadReadOnly();
   const [draft, setDraft] = React.useState("");
   const [attachments, setAttachments] = React.useState<TurnAttachment[]>([]);
   const [lightboxId, setLightboxId] = React.useState<string | null>(null);
@@ -307,6 +310,14 @@ export function SideChatTab({
       </div>
 
       {/* Sticky flat follow-up composer */}
+      {readOnly ? (
+        <div
+          data-slot="side-chat-read-only"
+          className="shrink-0 border-t-[0.5px] border-border-1 bg-panel px-3 py-2.5 text-caption text-muted-foreground-3"
+        >
+          View only
+        </div>
+      ) : (
       <div className="shrink-0 border-t-[0.5px] border-border-1 bg-panel px-3 pt-2 pb-3">
         <form
           onSubmit={(e) => {
@@ -401,6 +412,7 @@ export function SideChatTab({
           </div>
         </form>
       </div>
+      )}
 
       <AttachmentLightbox
         attachment={lightboxItem}
