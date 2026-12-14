@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +47,7 @@ func (m *memStore) GetAPIKeyBySecretHash(_ context.Context, h string) (db.APIKey
 	defer m.mu.Unlock()
 	for _, k := range m.keys {
 		if k.SecretHash == h {
-			k.UserRole, k.PlanRPM = m.roles[k.UserID], m.rpm
+			k.MemberRole, k.PlanRPM = m.roles[k.UserID], m.rpm
 			return k, nil
 		}
 	}
@@ -708,5 +709,93 @@ func TestNodeAuthenticatorUntrusted(t *testing.T) {
 	}
 	if id, err := authn(upgrade("host.docker.internal:8628", tok, true), node.RegisterPayload{NodeID: "machine-m9", Kind: "machine", MachineID: "m9", Generation: 2}); err != nil || id.NodeID != "machine-m9" || id.Kind != "machine" {
 		t.Fatalf("machine token on the machine listener: %+v %v", id, err)
+	}
+}
+
+// TestAPIKeyRoleFollowsMembership (TON-105): a user key acts with its creator's membership role
+// in the key's workspace (memStore.roles stands in for workspace_members) and is refused once
+// the creator is not a member; service keys keep the member/admin-by-scope rule; in local mode
+// the local owner's keys stay owner.
+func TestAPIKeyRoleFollowsMembership(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{"jwt", "local"} {
+		svc, store, _, _ := newService(t, mode)
+		mint := func(creator auth.Principal, in auth.CreateAPIKeyInput) string {
+			t.Helper()
+			in.Name = "k"
+			c, err := svc.CreateAPIKey(ctx, creator, in)
+			if err != nil {
+				t.Fatalf("%s: mint %+v: %v", mode, in, err)
+			}
+			return c.Secret
+		}
+		human := func(uid string, role auth.Role) auth.Principal {
+			return auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: "ws-team", UserID: uid, Role: role, Scopes: []auth.Scope{auth.ScopeAll}}
+		}
+		memberKey := mint(human("u-member", auth.RoleMember), auth.CreateAPIKeyInput{Scopes: []auth.Scope{auth.ScopeRead}})
+		adminKey := mint(human("u-admin", auth.RoleAdmin), auth.CreateAPIKeyInput{Scopes: []auth.Scope{auth.ScopeAll}})
+		serviceKey := mint(human("u-admin", auth.RoleAdmin), auth.CreateAPIKeyInput{Kind: "service", Scopes: []auth.Scope{auth.ScopeRead}})
+
+		if p, err := svc.ResolveToken(ctx, memberKey); err != nil || p.Role != auth.RoleMember {
+			t.Fatalf("%s: member key = %+v (%v)", mode, p, err)
+		}
+		if p, err := svc.ResolveToken(ctx, adminKey); err != nil || p.Role != auth.RoleAdmin || !p.IsAdmin() {
+			t.Fatalf("%s: admin key = %+v (%v)", mode, p, err)
+		}
+		// Demotion and removal take effect on the next use.
+		store.mu.Lock()
+		store.roles["u-admin"] = "member"
+		delete(store.roles, "u-member")
+		store.mu.Unlock()
+		if p, err := svc.ResolveToken(ctx, adminKey); err != nil || p.Role != auth.RoleMember || p.IsAdmin() {
+			t.Fatalf("%s: demoted admin key = %+v (%v)", mode, p, err)
+		}
+		if _, err := svc.ResolveToken(ctx, memberKey); !errors.Is(err, auth.ErrNotMember) || !errors.Is(err, auth.ErrUnauthorized) {
+			t.Fatalf("%s: removed member key err = %v, want ErrNotMember", mode, err)
+		}
+		// A service key is the workspace's: member rights unless scoped admin, whoever left.
+		if p, err := svc.ResolveToken(ctx, serviceKey); err != nil || p.Role != auth.RoleMember {
+			t.Fatalf("%s: service key = %+v (%v)", mode, p, err)
+		}
+	}
+
+	// Local mode: the local owner's key is owner even where it has no membership row.
+	svc, _, _, _ := newService(t, "local")
+	k, err := svc.CreateAPIKey(ctx, svc.LocalOwner(), auth.CreateAPIKeyInput{Name: "local", Scopes: []auth.Scope{auth.ScopeAll}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := svc.ResolveToken(ctx, k.Secret); err != nil || p.Role != auth.RoleOwner {
+		t.Fatalf("local owner key = %+v (%v)", p, err)
+	}
+	// jwt mode never makes that exception.
+	jsvc, _, _, _ := newService(t, "jwt")
+	jk, err := jsvc.CreateAPIKey(ctx, jsvc.LocalOwner(), auth.CreateAPIKeyInput{Name: "x", Scopes: []auth.Scope{auth.ScopeAll}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jsvc.ResolveToken(ctx, jk.Secret); !errors.Is(err, auth.ErrNotMember) {
+		t.Fatalf("jwt non-member key err = %v", err)
+	}
+}
+
+// TestRevokeUserTurnTokens (TON-105): a removed member's live turn tokens in that workspace
+// stop resolving; other users' and other workspaces' tokens are untouched.
+func TestRevokeUserTurnTokens(t *testing.T) {
+	svc, _, _, _ := newService(t, "jwt")
+	ctx := context.Background()
+	mine, _ := svc.IssueTurnTokenForUser(ctx, "ws-team", "u-gone", "th1", "tu1", "", "", time.Hour)
+	elsewhere, _ := svc.IssueTurnTokenForUser(ctx, "ws-other", "u-gone", "th2", "tu2", "", "", time.Hour)
+	theirs, _ := svc.IssueTurnTokenForUser(ctx, "ws-team", "u-stays", "th3", "tu3", "", "", time.Hour)
+	if n := svc.RevokeUserTurnTokens(ctx, "ws-team", "u-gone"); n != 1 {
+		t.Fatalf("revoked %d tokens, want 1", n)
+	}
+	if _, err := svc.ResolveToken(ctx, mine); err == nil {
+		t.Fatal("the removed member's turn token must stop resolving")
+	}
+	for _, tok := range []string{elsewhere, theirs} {
+		if _, err := svc.ResolveToken(ctx, tok); err != nil {
+			t.Fatalf("unrelated turn token: %v", err)
+		}
 	}
 }

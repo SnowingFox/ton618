@@ -299,15 +299,65 @@ func (d *DB) SetWorkspaceMemberRole(ctx context.Context, workspaceID, userID, ro
 	return nil
 }
 
+// RemoveWorkspaceMember removes userID from workspaceID and, in the same transaction, takes
+// back the credentials they hold there (TON-105):
+//   - their API keys in the workspace are revoked (a removed member's key must stop working at
+//     once, not only fail the membership check on its next use);
+//   - the devices they added to it (kind device: their own computers, personal or shared) are
+//     revoked with their node tokens, so the workspace no longer runs agents on a former
+//     member's computer. Pool hosts are workspace infrastructure and stay.
+//
+// The caller disconnects the revoked devices' live daemons (node hub) and the member's sockets.
 func (d *DB) RemoveWorkspaceMember(ctx context.Context, workspaceID, userID string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return fmt.Errorf("remove workspace member: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ct, err := tx.Exec(ctx, `DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, workspaceID, userID)
 	if err != nil {
 		return fmt.Errorf("remove workspace member: %w", err)
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(ctx, `
+		UPDATE api_keys SET revoked_at = NOW()
+		WHERE workspace_id = $1 AND user_id = $2 AND user_id <> '' AND revoked_at IS NULL`, workspaceID, userID); err != nil {
+		return fmt.Errorf("revoke removed member's api keys: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		WITH revoked AS (
+			UPDATE nodes SET revoked_at = COALESCE(revoked_at, NOW()), status = 'offline', updated_at = NOW()
+			WHERE workspace_id = $1 AND owner_user_id = $2 AND owner_user_id <> '' AND kind = 'device' AND revoked_at IS NULL
+			RETURNING id
+		)
+		UPDATE node_tokens SET revoked_at = NOW()
+		WHERE node_id IN (SELECT id FROM revoked) AND revoked_at IS NULL`, workspaceID, userID); err != nil {
+		return fmt.Errorf("revoke removed member's devices: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// ListMemberDeviceIDs returns the ids of the devices (kind device) userID added to workspaceID,
+// revoked ones included.
+func (d *DB) ListMemberDeviceIDs(ctx context.Context, workspaceID, userID string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT id FROM nodes WHERE workspace_id = $1 AND owner_user_id = $2 AND owner_user_id <> '' AND kind = 'device'
+		ORDER BY id`, workspaceID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list member devices: %w", err)
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 func (d *DB) CountWorkspaceOwners(ctx context.Context, workspaceID string) (int, error) {

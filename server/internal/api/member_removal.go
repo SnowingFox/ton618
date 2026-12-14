@@ -1,0 +1,43 @@
+package api
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
+)
+
+// afterMemberRemoved cuts what a removed member still holds in memory for the workspace
+// (TON-105). db.RemoveWorkspaceMember already revoked their API keys and their devices' node
+// tokens; this closes their open sockets, disconnects those devices' live daemons and drops
+// the turn tokens minted on their behalf, so nothing authenticated before the removal keeps
+// working after it.
+func (s *Server) afterMemberRemoved(ctx context.Context, workspaceID, userID string) {
+	workspaceID, userID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID)
+	if workspaceID == "" || userID == "" {
+		return
+	}
+	sockets, devices, turns := 0, 0, 0
+	if s.realtimeHub != nil {
+		sockets = s.realtimeHub.DisconnectUser(workspaceID, userID)
+	}
+	if s.db != nil && s.nodeHub != nil {
+		if ids, err := s.db.ListMemberDeviceIDs(ctx, workspaceID, userID); err == nil {
+			for _, id := range ids {
+				s.nodeHub.Disconnect(id)
+			}
+			devices = len(ids)
+		}
+	}
+	if s.authSvc != nil {
+		turns = s.authSvc.RevokeUserTurnTokens(ctx, workspaceID, userID)
+	}
+	if s.telemetry != nil {
+		s.telemetry.Audit(telemetry.AuditEntry{
+			Time: time.Now().UTC(), WorkspaceID: workspaceID, ActorKind: "system", ActorID: userID,
+			Action: "member.credentials_revoked", Resource: "user:" + userID, Outcome: "allowed",
+			Detail: map[string]any{"sockets": sockets, "devices": devices, "turnTokens": turns},
+		})
+	}
+}

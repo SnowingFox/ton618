@@ -291,6 +291,7 @@ func (s *Server) handleRemoveWorkspaceMember(w http.ResponseWriter, r *http.Requ
 		handleDBError(w, err, "member not found")
 		return
 	}
+	s.afterMemberRemoved(r.Context(), wsID, targetUserID)
 	w.WriteHeader(http.StatusNoContent)
 }
 

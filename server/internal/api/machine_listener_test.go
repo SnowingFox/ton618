@@ -45,7 +45,7 @@ func (m *memAuthStore) GetAPIKeyBySecretHash(_ context.Context, h string) (db.AP
 	defer m.mu.Unlock()
 	for _, k := range m.keys {
 		if k.SecretHash == h {
-			k.UserRole = "owner"
+			k.MemberRole = "owner"
 			return k, nil
 		}
 	}
