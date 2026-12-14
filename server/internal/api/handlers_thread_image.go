@@ -69,6 +69,12 @@ func threadImagePathExpr(cwd, p string) string {
 
 // handleGetThreadImage streams an image file from the thread's execution target so the chat can
 // render `![alt](/path/to/image.png)` written by an agent, including on remote Devbox/Docker targets.
+//
+// Caching (TON-93): the file behind a path can change (an agent rewrites screenshot.png), and only
+// its current bytes exist, so the URL cannot be versioned. The browser keeps its copy but asks
+// every time (private, no-cache); the ETag is the file's sha256 and Last-Modified its mtime. The
+// device hashes the file and compares it with If-None-Match itself, so a revalidation moves no
+// image bytes from the device to the server or the browser.
 func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	imgPath, ok := sanitizeThreadImagePath(r.URL.Query().Get("path"))
@@ -77,9 +83,8 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	thread, err := s.db.GetThread(r.Context(), threadID)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
+	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	tgtCfg, err := s.db.GetTarget(r.Context(), thread.TargetID)
@@ -115,53 +120,87 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, status, code, msg := readTargetImage(r.Context(), execTarget, threadImagePathExpr(cwd, imgPath))
+	img, status, code, msg := readTargetImage(r.Context(), execTarget, threadImagePathExpr(cwd, imgPath), imageConditionsFrom(r))
 	if status != http.StatusOK {
 		writeError(w, status, code, msg)
 		return
 	}
 
-	sum := sha256.Sum256(data)
-	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-
 	ct, _ := threadImageContentType(imgPath)
 	w.Header().Set("Content-Type", ct)
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, max-age=30, stale-while-revalidate=300")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// SVGs can carry script; never let one run when opened directly.
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-	if matchesIfNoneMatch(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
+	etag := strongETag(img.digest)
+	setCacheHeaders(w, cacheRevalidatePrivate, etag, img.modtime)
+	// The device answered "not modified", or (a device without a hash tool) the bytes it sent
+	// hash to what the browser already has.
+	if img.notModified || requestNotModified(r, etag, img.modtime) {
+		writeNotModified(w)
 		return
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(img.data)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(data)
+		_, _ = w.Write(img.data)
 	}
 }
 
-// matchesIfNoneMatch implements RFC 9110 weak ETag comparison for comma-separated lists and "*".
-func matchesIfNoneMatch(header, etag string) bool {
-	if strings.TrimSpace(header) == "" || etag == "" {
-		return false
-	}
-	target := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
-	for _, raw := range strings.Split(header, ",") {
-		tok := strings.TrimSpace(raw)
-		if tok == "*" {
-			return true
-		}
-		if strings.TrimPrefix(tok, "W/") == target {
-			return true
-		}
-	}
-	return false
+// imageConditions is what the browser already holds, evaluated on the device by readTargetImage.
+type imageConditions struct {
+	// digests are the sha256 hex digests named in If-None-Match.
+	digests []string
+	// any is If-None-Match: * (any current representation).
+	any bool
+	// since is If-Modified-Since, used only without If-None-Match (RFC 9110 13.1.3).
+	since time.Time
 }
 
-// readTargetImage reads a whole image file through the target shell, base64-encoded.
-func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, fullExpr string) ([]byte, int, string, string) {
+// imageConditionsFrom reads If-None-Match and If-Modified-Since. Only well-formed sha256 tags
+// pass, so the values are safe to hand to the device shell.
+func imageConditionsFrom(r *http.Request) imageConditions {
+	var c imageConditions
+	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" {
+		for _, raw := range strings.Split(inm, ",") {
+			tok := strings.TrimSpace(raw)
+			if tok == "*" {
+				c.any = true
+				continue
+			}
+			tok = strings.Trim(strings.TrimPrefix(tok, "W/"), `"`)
+			if isSHA256Hex(tok) {
+				c.digests = append(c.digests, tok)
+			}
+		}
+		return c
+	}
+	if t, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil {
+		c.since = t
+	}
+	return c
+}
+
+// targetImage is an image read from a device, or the device's answer that the browser's copy is
+// current (notModified, with no data).
+type targetImage struct {
+	data        []byte
+	digest      string
+	modtime     time.Time
+	notModified bool
+}
+
+// readTargetImage reads an image file through the target shell. The device reports the file's
+// sha256 and mtime first and checks them against cond, so when the browser's copy is current it
+// answers "not modified" without sending the bytes; otherwise it sends them base64-encoded.
+func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, fullExpr string, cond imageConditions) (targetImage, int, string, string) {
+	anyMatch := "0"
+	if cond.any {
+		anyMatch = "1"
+	}
+	since := ""
+	if !cond.since.IsZero() && cond.since.Unix() > 0 {
+		since = strconv.FormatInt(cond.since.Unix(), 10)
+	}
 	script := fmt.Sprintf(`
 full=%s
 if [ ! -f "$full" ]; then
@@ -173,11 +212,25 @@ if [ "$size" -gt %d ]; then
   printf '__TON_TOO_LARGE__=%%s\n' "$size"
   exit 0
 fi
+mtime=$(stat -c %%Y "$full" 2>/dev/null || stat -f %%m "$full" 2>/dev/null)
+sum=$({ sha256sum "$full" || shasum -a 256 "$full" || openssl dgst -sha256 -r "$full"; } 2>/dev/null | awk 'NR==1{print $1}')
+printf '__TON_META__ %%s %%s\n' "$sum" "$mtime"
+want=%s
+any=%s
+since=%s
+if [ -n "$sum" ]; then
+  if [ "$any" = 1 ]; then echo "__TON_NOT_MODIFIED__"; exit 0; fi
+  case " $want " in *" $sum "*) echo "__TON_NOT_MODIFIED__"; exit 0;; esac
+  if [ -z "$want" ] && [ -n "$since" ] && [ "$mtime" -le "$since" ] 2>/dev/null; then
+    echo "__TON_NOT_MODIFIED__"
+    exit 0
+  fi
+fi
 echo "__TON_B64_BEGIN__"
 base64 < "$full" | tr -d '\n'
 echo ""
 echo "__TON_B64_END__"
-`, fullExpr, maxThreadImageBytes)
+`, fullExpr, maxThreadImageBytes, target.ShellQuote(strings.Join(cond.digests, " ")), anyMatch, target.ShellQuote(since))
 
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -187,23 +240,49 @@ echo "__TON_B64_END__"
 		Timeout: 20 * time.Second,
 	})
 	if err != nil {
-		return nil, http.StatusInternalServerError, "read_image_failed", err.Error()
+		return targetImage{}, http.StatusInternalServerError, "read_image_failed", err.Error()
 	}
 	if res == nil || strings.Contains(res.Stdout, "__TON_NOT_FOUND__") {
-		return nil, http.StatusNotFound, "not_found", "image not found"
+		return targetImage{}, http.StatusNotFound, "not_found", "image not found"
 	}
 	if strings.Contains(res.Stdout, "__TON_TOO_LARGE__") {
-		return nil, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("image is larger than %d MB", maxThreadImageBytes/(1024*1024))
+		return targetImage{}, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("image is larger than %d MB", maxThreadImageBytes/(1024*1024))
+	}
+
+	var img targetImage
+	if _, meta, ok := strings.Cut(res.Stdout, "__TON_META__"); ok {
+		line, _, _ := strings.Cut(meta, "\n")
+		fields := strings.Fields(line)
+		if len(fields) > 0 && isSHA256Hex(strings.ToLower(fields[0])) {
+			img.digest = strings.ToLower(fields[0])
+		}
+		if len(fields) > 1 {
+			if secs, err := strconv.ParseInt(fields[len(fields)-1], 10, 64); err == nil && secs > 0 {
+				img.modtime = time.Unix(secs, 0).UTC()
+			}
+		}
+	}
+	if strings.Contains(res.Stdout, "__TON_NOT_MODIFIED__") {
+		if img.digest == "" {
+			return targetImage{}, http.StatusInternalServerError, "read_image_failed", "device answered not modified without a digest"
+		}
+		img.notModified = true
+		return img, http.StatusOK, "", ""
 	}
 
 	_, rest, ok := strings.Cut(res.Stdout, "__TON_B64_BEGIN__")
 	if !ok {
-		return nil, http.StatusInternalServerError, "read_image_failed", strings.TrimSpace(res.Stderr)
+		return targetImage{}, http.StatusInternalServerError, "read_image_failed", strings.TrimSpace(res.Stderr)
 	}
 	b64, _, _ := strings.Cut(rest, "__TON_B64_END__")
 	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(b64), ""))
 	if err != nil {
-		return nil, http.StatusInternalServerError, "decode_failed", err.Error()
+		return targetImage{}, http.StatusInternalServerError, "decode_failed", err.Error()
 	}
-	return data, http.StatusOK, "", ""
+	// The ETag always describes the bytes actually sent (the file may change between the
+	// device's hash and its read, and a device may have no hash tool).
+	sum := sha256.Sum256(data)
+	img.data = data
+	img.digest = hex.EncodeToString(sum[:])
+	return img, http.StatusOK, "", ""
 }
