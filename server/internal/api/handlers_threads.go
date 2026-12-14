@@ -295,6 +295,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
 	}
+	// An explicitly picked route must be the caller's or shared; one inherited from a bot or
+	// project default is checked when a turn runs (a calm "pick your own model" there).
+	if !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+		return
+	}
 	if targetID != "" && machineID == "" {
 		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && ((tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt)) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
@@ -861,7 +866,11 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		existing.ModelKey = strings.TrimSpace(*in.ModelKey)
 	}
 	if in.RouteID != nil {
-		existing.RouteID = strings.TrimSpace(*in.RouteID)
+		next := strings.TrimSpace(*in.RouteID)
+		if next != existing.RouteID && !s.refuseForeignPersonalRoute(w, r, existing.WorkspaceID, next) {
+			return
+		}
+		existing.RouteID = next
 	}
 	if in.Effort != nil {
 		existing.Effort = *in.Effort
@@ -979,7 +988,8 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -1027,7 +1037,12 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_, callerUserID := s.machineWorkspace(r)
+	// A per-send route switch must be the caller's own or shared. The thread's current route is
+	// left to the turn, which fails calmly when it is another member's personal one.
+	wsID, callerUserID := s.machineWorkspace(r)
+	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+		return
+	}
 	res, err := s.coordinator.SendOrSteer(r.Context(), threadID, turn.StartTurnInput{
 		Message:        in.Message,
 		Attachments:    in.Attachments,
@@ -1045,7 +1060,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
 		}
@@ -1177,7 +1192,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
 		}
@@ -1197,7 +1212,8 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	turnID := strings.TrimSpace(chi.URLParam(r, "turnId"))
@@ -1234,7 +1250,10 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	_, callerUserID := s.machineWorkspace(r)
+	wsID, callerUserID := s.machineWorkspace(r)
+	if in.RouteID != thread.RouteID && !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+		return
+	}
 	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
 		Attachments:         attachments,
 		AttachmentsProvided: attachmentsProvided,
@@ -1252,7 +1271,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "edit_turn_failed", err.Error())
 		}
@@ -1306,6 +1325,10 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	receipt, err := s.coordinator.SteerTurnWithAttachments(r.Context(), threadID, in.Text, in.Attachments)
 	if err != nil {
+		if errors.Is(err, turn.ErrTurnOwnerOnly) {
+			writeTurnBusy(w, err)
+			return
+		}
 		if errors.Is(err, turn.ErrNoActiveTurn) {
 			writeError(w, http.StatusConflict, "no_active_turn", err.Error())
 			return
@@ -1388,7 +1411,7 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTurnNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "rewind_failed", err.Error())
 		}
@@ -1476,7 +1499,7 @@ func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "compact_failed", err.Error())
 		}
@@ -1563,6 +1586,10 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.coordinator.AnswerQuestion(r.Context(), threadID, questionID, in.Answers, in.Skipped); err != nil {
+		if errors.Is(err, turn.ErrTurnOwnerOnly) {
+			writeError(w, http.StatusForbidden, "turn_owner_only", "Only the member whose turn this is can answer its questions.")
+			return
+		}
 		if errors.Is(err, turn.ErrPendingNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 			return
@@ -1597,7 +1624,7 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, turn.ErrTaskNotResumable):
 			writeError(w, http.StatusConflict, "task_not_resumable", err.Error())
 		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeError(w, http.StatusConflict, "turn_already_active", err.Error())
+			writeTurnBusy(w, err)
 		default:
 			writeError(w, http.StatusInternalServerError, "resume_task_failed", err.Error())
 		}

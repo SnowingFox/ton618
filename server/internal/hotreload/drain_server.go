@@ -132,6 +132,16 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 	}
 
 	r := chi.NewRouter()
+	// The live server forwards who is sending (TON-107): a draining turn refuses input from
+	// anyone but its own user, as it would on the live server.
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if sender, ok := req.Header[PeerSenderHeader]; ok && len(sender) > 0 {
+				req = req.WithContext(turn.WithSender(req.Context(), sender[0]))
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
 	r.Get("/status", d.handleStatus)
 	r.Get("/events", d.handleEvents)
 	r.Post("/threads/{id}/steer", d.handleSteer)
@@ -436,8 +446,13 @@ func writePeerErr(w http.ResponseWriter, status int, code, msg string) {
 	})
 }
 
+// PeerSenderHeader carries the sending user's id (turn.SenderFrom) to a draining peer.
+const PeerSenderHeader = "X-Ton618-Peer-Sender"
+
 func writePeerTurnErr(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, turn.ErrTurnOwnerOnly):
+		writePeerErr(w, http.StatusConflict, "turn_owner_only", err.Error())
 	case errors.Is(err, turn.ErrNoActiveTurn):
 		writePeerErr(w, http.StatusNotFound, "no_active_turn", err.Error())
 	case errors.Is(err, harness.ErrSteerNotFound):
