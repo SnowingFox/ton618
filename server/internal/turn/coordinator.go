@@ -256,6 +256,7 @@ type Coordinator struct {
 	interactions  *InteractionBroker
 
 	cfgMu              sync.RWMutex
+	strictNodeTenancy  bool // SetStrictNodeTenancy (jwt mode)
 	serverAPIURL       string
 	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
 	fleetProvider      FleetSnapshotProvider
@@ -822,8 +823,11 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	}
 	var execTarget target.ExecutionTarget
 	if tgtCfg.MachineID == "" {
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, nerr := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+		if errors.Is(nerr, ErrNodeNotAllowed) {
+			return protocol.TurnRecord{}, nerr
+		}
+		if nerr != nil {
 			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
 		}
 		execTarget, err = rt.Target(tgtCfg)
@@ -1081,8 +1085,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		if fresh, err := c.store.GetTarget(ctx, tgtCfg.ID); err == nil {
 			tgtCfg = fresh
 		}
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, nerr := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+		if errors.Is(nerr, ErrNodeNotAllowed) {
+			c.failLaunch(l, "node_not_allowed", nerr)
+			return
+		}
+		if nerr != nil {
 			c.failLaunch(l, "machine_unavailable", fmt.Errorf("machine node %s is not connected", tgtCfg.NodeID))
 			return
 		}
@@ -1303,7 +1311,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// the owning bot's CREW.md rules, and any assigned/linked issues.
 	var crewExtras []string
 	if !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
-		if bot, bErr := c.store.GetThread(ctx, thread.CaptainID); bErr == nil {
+		// Only a bot of the thread's own workspace hands down env vars and CREW.md (TON-114).
+		if bot, bErr := c.store.GetThread(ctx, thread.CaptainID); bErr == nil && bot.WorkspaceID == thread.WorkspaceID {
 			if bot.BotConfig != nil && len(bot.BotConfig.EnvVars) > 0 {
 				for k, v := range bot.BotConfig.EnvVars {
 					k = strings.TrimSpace(k)
@@ -1592,8 +1601,8 @@ func (c *Coordinator) loadCrewRulesFromBot(
 		if err != nil {
 			return ""
 		}
-		rt, ok := c.resolveNode(tgtCfg.NodeID)
-		if !ok {
+		rt, err := c.resolveThreadNode(ctx, bot, tgtCfg.NodeID)
+		if err != nil {
 			return ""
 		}
 		built, err := rt.Target(tgtCfg)
@@ -2770,8 +2779,8 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return nil, "", harness.TurnRequest{}
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -3065,7 +3074,9 @@ func (c *Coordinator) broadcastThreadSnapshot(ctx context.Context, threadID stri
 }
 
 // resolveNode returns the node for nodeID. A non-empty id that is not connected is offline:
-// the turn must never silently run on another machine. An empty id means the default node.
+// the turn must never silently run on another machine. An empty id means the default node
+// (none under strict node tenancy). No access check: anything that runs for a thread uses
+// resolveThreadNode.
 func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if c.nodes == nil {
 		return nil, false
@@ -3073,7 +3084,110 @@ func (c *Coordinator) resolveNode(nodeID string) (node.NodeRuntime, bool) {
 	if strings.TrimSpace(nodeID) != "" {
 		return c.nodes.GetNode(nodeID)
 	}
+	if c.strictNodeTenancyEnabled() {
+		return nil, false
+	}
 	return c.nodes.DefaultNode()
+}
+
+// NodeStore is an optional Store extension (implemented by *db.DB): the persisted row
+// (workspace, kind, owner, access) of a node.
+type NodeStore interface {
+	GetNode(ctx context.Context, id string) (protocol.NodeInfo, error)
+}
+
+// nodeIdentityLookup is implemented by *node.NodeHub: the authenticated identity (workspace,
+// kind) a connected daemon registered with.
+type nodeIdentityLookup interface {
+	Identity(nodeID string) (node.NodeIdentity, bool)
+}
+
+// ErrNodeNotAllowed: the thread's target names a node the thread may not run on (another
+// workspace's node, or someone else's personal device). Reported like an offline node.
+var ErrNodeNotAllowed = errors.New("node is not available to this thread")
+
+// SetStrictNodeTenancy turns on multi-tenant (jwt) node checks: a thread runs only on a node
+// of its own workspace (no embedded-node exception, no default node) and a node whose
+// workspace cannot be established is refused.
+func (c *Coordinator) SetStrictNodeTenancy(on bool) {
+	c.cfgMu.Lock()
+	c.strictNodeTenancy = on
+	c.cfgMu.Unlock()
+}
+
+func (c *Coordinator) strictNodeTenancyEnabled() bool {
+	c.cfgMu.RLock()
+	defer c.cfgMu.RUnlock()
+	return c.strictNodeTenancy
+}
+
+// resolveThreadNode is resolveNode for work done on behalf of thread (TON-114, defense in
+// depth behind the API's target checks): the node must belong to the thread's workspace, and
+// a personal device may only run threads its owner created.
+func (c *Coordinator) resolveThreadNode(ctx context.Context, thread protocol.Thread, nodeID string) (node.NodeRuntime, error) {
+	rt, ok := c.resolveNode(nodeID)
+	if !ok {
+		return nil, fmt.Errorf("%w: node %s is not connected", node.ErrNodeUnavailable, nodeID)
+	}
+	if err := c.nodeAllowedFor(ctx, thread, strings.TrimSpace(nodeID), rt); err != nil {
+		return nil, err
+	}
+	return rt, nil
+}
+
+func (c *Coordinator) nodeAllowedFor(ctx context.Context, thread protocol.Thread, nodeID string, rt node.NodeRuntime) error {
+	strict := c.strictNodeTenancyEnabled()
+	if nodeID == "" && rt != nil {
+		nodeID = rt.Info().ID
+	}
+	var row protocol.NodeInfo
+	haveRow := false
+	if ns, ok := c.store.(NodeStore); ok && nodeID != "" {
+		if n, err := ns.GetNode(ctx, nodeID); err == nil {
+			row, haveRow = n, true
+		}
+	}
+	nodeWS, kind := "", ""
+	if haveRow {
+		nodeWS, kind = strings.TrimSpace(row.WorkspaceID), strings.TrimSpace(row.Kind)
+	}
+	// The workspace a daemon authenticated as wins over a row it may have registered earlier.
+	if il, ok := c.nodes.(nodeIdentityLookup); ok {
+		if id, found := il.Identity(nodeID); found {
+			if ws := strings.TrimSpace(id.WorkspaceID); ws != "" {
+				nodeWS = ws
+			}
+			if kind == "" {
+				kind = strings.TrimSpace(id.Kind)
+			}
+		}
+	}
+	embedded := rt != nil && rt.Info().Embedded
+	threadWS := strings.TrimSpace(thread.WorkspaceID)
+	switch {
+	case strict && (nodeWS == "" || threadWS == ""):
+		return fmt.Errorf("%w: node %s has no workspace", ErrNodeNotAllowed, nodeID)
+	case nodeWS != "" && threadWS != "" && nodeWS != threadWS && (strict || !embedded):
+		// Local mode keeps the built-in Local Machine usable from every workspace of its owner.
+		return fmt.Errorf("%w: node %s belongs to another workspace", ErrNodeNotAllowed, nodeID)
+	}
+	if kind == "device" && !haveRow {
+		// A personal device's owner lives in its row; without it ownership can't be checked.
+		if strict {
+			return fmt.Errorf("%w: device %s is not registered", ErrNodeNotAllowed, nodeID)
+		}
+		return nil
+	}
+	if haveRow && row.Kind == "device" && row.Access != "shared" && strings.TrimSpace(row.OwnerUserID) != "" {
+		actor := strings.TrimSpace(thread.CreatedByUserID)
+		if actor == "" && !strict {
+			return nil // local-mode threads from before creators were recorded
+		}
+		if actor != strings.TrimSpace(row.OwnerUserID) {
+			return fmt.Errorf("%w: %s is someone else's personal device", ErrNodeNotAllowed, nodeID)
+		}
+	}
+	return nil
 }
 
 func (c *Coordinator) serverAPIURLSnapshot() string {

@@ -622,8 +622,8 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	if !needRepo {
 		return
 	}
-	rt, ok := c.resolveNode(tgtCfg.NodeID)
-	if !ok {
+	rt, err := c.resolveThreadNode(ctx, thread, tgtCfg.NodeID)
+	if err != nil {
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)

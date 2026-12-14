@@ -30,7 +30,7 @@ import (
 //  1. The daemon calls POST /devices/pair/start (unauthenticated, rate-limited per IP) and
 //     shows the code; it keeps the pollSecret (only its sha256 is stored).
 //  2. A signed-in user approves the code (POST /devices/pairings/{id|code}/approve). The
-//     server picks node id `device-<8hex>` / `pool-<8hex>`, registers the node row and mints a
+//     server picks node id `device-<32hex>` / `pool-<32hex>`, registers the node row and mints a
 //     node token through auth.Authenticator.
 //  3. The daemon's next POST /devices/pair/poll claims the pairing (exactly once, CAS in the
 //     DB) and receives the token. Later polls see status "claimed" and no token.
@@ -153,9 +153,11 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newDeviceNodeID returns `device-<8hex>` or `pool-<8hex>`.
+// newDeviceNodeID returns `device-<32hex>` or `pool-<32hex>`: 128 random bits (TON-114), so
+// a node id that leaks (target ids, pairing events) cannot be guessed for another device.
+// Devices paired before keep their old `device-<8hex>` ids.
 func newDeviceNodeID(kind string) (string, error) {
-	buf := make([]byte, 4)
+	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}

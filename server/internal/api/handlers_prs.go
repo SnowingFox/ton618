@@ -409,7 +409,7 @@ func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh
 	stdout := runGHPRList(queryCtx, execTarget, cwd, "")
 	if strings.TrimSpace(stdout) == "" && fullRepo != "" {
 		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
-		if hostTarget, herr := s.resolveHostLocalTarget(""); herr == nil {
+		if hostTarget, herr := s.serverHostLocalTarget(); herr == nil {
 			stdout = runGHPRList(queryCtx, hostTarget, "", fullRepo)
 		}
 	}

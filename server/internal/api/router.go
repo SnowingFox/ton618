@@ -913,9 +913,34 @@ func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
 
 // resolveNodeRuntime returns the node for an explicit nodeID (query params such as
 // ?nodeId=): empty means the default node, an unknown id is unavailable (never a fallback).
+// It does no access check: request handlers use resolveCallerNode.
 func (s *Server) resolveNodeRuntime(nodeID string) (node.NodeRuntime, bool) {
 	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
 	return rt, err == nil
+}
+
+// callerMayUseNode reports whether the request's caller may point a target at (or otherwise
+// run on) node nodeID. Local mode: the embedded node and any unpersisted node pass, as before.
+func (s *Server) callerMayUseNode(r *http.Request, nodeID string) bool {
+	return s.nodeUsableBy(r.Context(), auth.FromContext(r.Context()), nodeID)
+}
+
+// resolveCallerNode is resolveNodeRuntime for a user request (TON-114): the node must be one
+// the caller may use (nodeVisibleTo: its workspace, and a personal device only its owner's).
+// An empty id is the server's default node in local mode only; in jwt mode it is no node
+// (the hub's default would be the first connected daemon of any tenant).
+func (s *Server) resolveCallerNode(r *http.Request, nodeID string) (node.NodeRuntime, bool) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		if s.cfg.AuthMode == "jwt" {
+			return nil, false
+		}
+		return s.resolveNodeRuntime("")
+	}
+	if !s.callerMayUseNode(r, nodeID) {
+		return nil, false
+	}
+	return s.resolveNodeRuntime(nodeID)
 }
 
 // nodeVisibleTo reports whether node nodeID is one the caller (workspaceID, userID) may probe:
