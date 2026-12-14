@@ -55,6 +55,9 @@ func main() {
 	logger := log.New(os.Stderr, "[ton618-server] ", log.LstdFlags)
 	execPath := hotreload.ResolveExecutable()
 	cfg := config.Load()
+	if len(os.Args) > 1 && (os.Args[1] == "seal-secrets" || os.Args[1] == "unseal-secrets") {
+		os.Exit(runSecretsCommand(os.Args[1], cfg, logger))
+	}
 	// Developer mock sign-in (TON618_DEV_AUTH=1, `make dev-mock`): refuse to start rather than
 	// run it anywhere but a loopback jwt server on a throwaway database.
 	if cfg.DevAuth {
@@ -336,6 +339,16 @@ func main() {
 		logger.Printf("warning: connector secret storage disabled: %v", err)
 	} else if secretBox, err = grants.NewSecretBox(key); err != nil {
 		logger.Printf("warning: connector secret storage disabled: %v", err)
+	}
+	if secretBox != nil {
+		store.SetSecretSealer(secretBox)
+		// TON-108: move provider keys/headers and MCP env/headers written as plaintext (older
+		// rows, or rows an older binary wrote after a rollback) into sealed storage.
+		if np, nm, err := store.SealSecretsAtRest(bootCtx); err != nil {
+			logger.Printf("warning: sealing stored provider/MCP secrets: %v", err)
+		} else if np+nm > 0 {
+			logger.Printf("sealed stored secrets at rest: %d provider config(s), %d MCP server(s)", np, nm)
+		}
 	}
 	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: w5Telemetry})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: w5Telemetry})
@@ -980,4 +993,47 @@ func dockerProviderScope(cfg config.Config) string {
 	}
 	sum := sha256.Sum256([]byte(key))
 	return "srv-" + hex.EncodeToString(sum[:6])
+}
+
+// runSecretsCommand runs `ton618-server seal-secrets` or `unseal-secrets` (TON-108) against
+// DATABASE_URL with the server's secret key, without starting the server. seal-secrets applies
+// pending migrations and seals plaintext provider/MCP secrets (what a normal start does);
+// unseal-secrets writes sealed values back as plaintext before a rollback to a binary that
+// predates sealing. Both are idempotent.
+func runSecretsCommand(cmd string, cfg config.Config, logger *log.Logger) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile)
+	if err != nil {
+		logger.Printf("%s: secret key: %v", cmd, err)
+		return 1
+	}
+	box, err := grants.NewSecretBox(key)
+	if err != nil {
+		logger.Printf("%s: %v", cmd, err)
+		return 1
+	}
+	store, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Printf("%s: %v", cmd, err)
+		return 1
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		logger.Printf("%s: migrate: %v", cmd, err)
+		return 1
+	}
+	store.SetSecretSealer(box)
+	var np, nm int
+	if cmd == "seal-secrets" {
+		np, nm, err = store.SealSecretsAtRest(ctx)
+	} else {
+		np, nm, err = store.UnsealSecretsAtRest(ctx)
+	}
+	if err != nil {
+		logger.Printf("%s: %v (%d provider config(s), %d MCP server(s) done before the error)", cmd, err, np, nm)
+		return 1
+	}
+	logger.Printf("%s: %d provider config(s), %d MCP server(s)", cmd, np, nm)
+	return 0
 }

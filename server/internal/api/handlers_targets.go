@@ -47,6 +47,10 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
 		return
 	}
+	if protocol.HasMaskedSecret(in.Env) {
+		writeError(w, http.StatusBadRequest, "validation_error", "environment values are hidden once saved; type each value again")
+		return
+	}
 	if in.Kind == "" {
 		in.Kind = protocol.TargetKindLocal
 	}
@@ -174,7 +178,13 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.Env != nil {
-		existing.Env = in.Env
+		// Clients only see masked env values; a masked value keeps the stored one.
+		merged, mErr := protocol.MergeSecretMap(existing.Env, in.Env)
+		if mErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", mErr.Error())
+			return
+		}
+		existing.Env = merged
 	}
 	if in.IsDefault != nil {
 		existing.IsDefault = *in.IsDefault

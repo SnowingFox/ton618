@@ -80,6 +80,7 @@ export interface ExecutionTarget {
   ssh?: SSHTargetConfig;
   docker?: DockerTargetConfig;
   harnesses: HarnessProbeInfo[];
+  /** Write-only values: responses carry masked values (SECRET_MASK_PREFIX). */
   env?: Record<string, string>;
   lastProbedAt?: string;
   error?: string;

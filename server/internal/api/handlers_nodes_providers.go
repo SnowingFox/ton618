@@ -113,6 +113,10 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.Kind) == "" {
 		in.Kind = "custom"
 	}
+	if protocol.HasMaskedSecret(in.Headers) {
+		writeError(w, http.StatusBadRequest, "validation_error", "header values are hidden once saved; type each value again")
+		return
+	}
 	enabled := true
 	if in.Enabled != nil {
 		enabled = *in.Enabled
@@ -234,7 +238,23 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		updated.APIKey = strings.TrimSpace(*in.APIKey)
 	}
 	if in.Headers != nil {
-		updated.Headers = *in.Headers
+		// Clients only see masked header values; a masked value keeps the stored one.
+		merged, mErr := protocol.MergeSecretMap(existing.Headers, *in.Headers)
+		if mErr != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", mErr.Error())
+			return
+		}
+		updated.Headers = merged
+	}
+	// TON-20: saved credentials only go to the origin they were saved for. Moving a provider
+	// to another host needs its key and secret headers typed again.
+	if existing.BaseURL != "" && !protocol.SameOrigin(existing.BaseURL, updated.BaseURL) {
+		keptKey := existing.HasAPIKey && updated.APIKey == "" && !in.ClearAPIKey
+		if keptKey || keptStoredHeader(existing.Headers, updated.Headers) {
+			writeError(w, http.StatusBadRequest, "credentials_required",
+				"the endpoint moved to a different host; enter the API key and secret header values again (or clear them)")
+			return
+		}
 	}
 	if in.Models != nil {
 		updated.Models = *in.Models
@@ -276,29 +296,77 @@ func (s *Server) handleProbeProvider(w http.ResponseWriter, r *http.Request) {
 
 	if pid := strings.TrimSpace(in.ProviderID); pid != "" && s.db != nil {
 		existing, err := s.db.GetProviderConfig(r.Context(), pid)
-		if err != nil || !s.canAccessProvider(auth.FromContext(r.Context()), existing) {
+		p := auth.FromContext(r.Context())
+		if err != nil || !s.canAccessProvider(p, existing) {
 			writeError(w, http.StatusNotFound, "not_found", "provider not found")
 			return
 		}
-		if strings.TrimSpace(in.APIKey) == "" {
-			in.APIKey = existing.APIKey
+		// TON-20: stored credentials only ever go to the origin they were saved for. A member
+		// may check a shared provider as saved (the row's "Check connection"); changing any
+		// of its details in the check needs edit rights.
+		asSaved := strings.TrimSpace(in.BaseURL) == "" && in.Headers == nil && strings.TrimSpace(in.APIKey) == "" &&
+			!in.ClearAPIKey && strings.TrimSpace(in.WireAPI) == "" && strings.TrimSpace(in.Kind) == ""
+		if !asSaved && !s.canModifyProvider(p, existing) {
+			writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can change a shared provider's details")
+			return
 		}
 		if strings.TrimSpace(in.BaseURL) == "" {
 			in.BaseURL = existing.BaseURL
 		}
+		sameOrigin := protocol.SameOrigin(existing.BaseURL, in.BaseURL)
+		headers, mErr := protocol.MergeSecretMap(existing.Headers, in.Headers)
+		if mErr != nil {
+			writeJSON(w, http.StatusOK, provider.ProbeProviderResult{Models: []string{}, Error: mErr.Error()})
+			return
+		}
+		if in.Headers == nil {
+			headers = existing.Headers
+		}
+		usesStoredKey := strings.TrimSpace(in.APIKey) == "" && existing.HasAPIKey && !in.ClearAPIKey
+		if !sameOrigin && (usesStoredKey || keptStoredHeader(existing.Headers, headers)) {
+			writeJSON(w, http.StatusOK, provider.ProbeProviderResult{
+				Models: []string{},
+				Error:  "This URL is on a different host than the saved one. Enter the API key and secret header values again to check it.",
+			})
+			return
+		}
+		if usesStoredKey {
+			in.APIKey = existing.APIKey
+		}
+		in.Headers = headers
 		if strings.TrimSpace(in.WireAPI) == "" {
 			in.WireAPI = existing.WireAPI
 		}
 		if strings.TrimSpace(in.Kind) == "" {
 			in.Kind = existing.Kind
 		}
-		if in.Headers == nil && len(existing.Headers) > 0 {
-			in.Headers = existing.Headers
-		}
+	} else if protocol.HasMaskedSecret(in.Headers) {
+		writeJSON(w, http.StatusOK, provider.ProbeProviderResult{Models: []string{}, Error: "Header values are hidden once saved; type them again to check."})
+		return
 	}
 
-	res := provider.ProbeProvider(r.Context(), in)
+	res := s.probeProvider(r.Context(), in)
 	writeJSON(w, http.StatusOK, res)
+}
+
+// probeProvider runs a provider check. Multi-tenant (jwt) servers only reach public
+// addresses: a member must not be able to aim it at the server's own network (TON-20).
+func (s *Server) probeProvider(ctx context.Context, req provider.ProbeProviderRequest) provider.ProbeProviderResult {
+	opts := provider.ProbeOptions{}
+	if s.cfg.AuthMode == "jwt" {
+		opts.Transport = s.publicTransport()
+	}
+	return provider.ProbeProviderWith(ctx, req, opts)
+}
+
+// keptStoredHeader reports whether next carries any stored header value unchanged.
+func keptStoredHeader(stored, next map[string]string) bool {
+	for k, v := range next {
+		if prev, ok := stored[k]; ok && prev != "" && prev == v {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
@@ -409,7 +477,7 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusForbidden, "forbidden", "only workspace admins can refresh shared providers")
 				return
 			}
-			res := provider.ProbeProvider(ctx, provider.ProbeProviderRequest{
+			res := s.probeProvider(ctx, provider.ProbeProviderRequest{
 				Kind:    existing.Kind,
 				BaseURL: existing.BaseURL,
 				WireAPI: existing.WireAPI,
@@ -508,7 +576,7 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 				if !s.canModifyProvider(principal, cfg) || strings.TrimSpace(cfg.BaseURL) == "" {
 					continue
 				}
-				res := provider.ProbeProvider(ctx, provider.ProbeProviderRequest{
+				res := s.probeProvider(ctx, provider.ProbeProviderRequest{
 					Kind:    cfg.Kind,
 					BaseURL: cfg.BaseURL,
 					WireAPI: cfg.WireAPI,

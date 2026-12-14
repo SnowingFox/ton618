@@ -260,6 +260,9 @@ export interface ProbeProviderInput {
   baseUrl?: string;
   wireApi?: ProviderWireApi;
   apiKey?: string;
+  /** With providerId: check without the provider's saved key. */
+  clearApiKey?: boolean;
+  /** Saved values come back masked; send them unchanged to keep them. */
   headers?: Record<string, string>;
 }
 

@@ -123,6 +123,8 @@ func newE2E(t *testing.T) *e2e {
 	}
 	mg := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		Auth: authz, Billing: e.ledger, LocalMode: false,
+		// The fake BYOK upstream is on loopback, which remote mode refuses by default.
+		BYOKClient: &http.Client{},
 		Routes: func(context.Context, string, string, string) (gateway.RouteTarget, error) {
 			return gateway.RouteTarget{Kind: protocol.RouteKindBYOK, BaseURL: byok.URL, APIKey: "user-own-key"}, nil
 		},

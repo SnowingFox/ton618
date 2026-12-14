@@ -307,6 +307,8 @@ func TestPersonalBYOKRouteIsolation(t *testing.T) {
 	gw := gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		Auth:    tokens,
 		Limiter: auth.NewRateLimiter(kv.NewMemory()),
+		// The fake BYOK upstreams are on loopback, which remote mode refuses by default.
+		BYOKClient: &http.Client{},
 		RouteResolverForUser: func(_ context.Context, workspaceID, userID, routeID, _ string) (gateway.RouteTarget, error) {
 			switch routeID {
 			case "byok-personal-b":

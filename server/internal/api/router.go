@@ -905,10 +905,11 @@ func handleDBError(w http.ResponseWriter, err error, notFoundMsg string) {
 		return
 	}
 	if errors.Is(err, db.ErrConflict) {
-		writeError(w, http.StatusConflict, "conflict", err.Error())
+		writeError(w, http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+	logInternalError(nil, "internal_error", err)
+	writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again")
 }
 
 // resolveNodeRuntime returns the node for an explicit nodeID (query params such as

@@ -297,6 +297,8 @@ func newFixture(t *testing.T) *fixture {
 	f.gw = gateway.NewModelGateway(gateway.ModelGatewayConfig{
 		UpstreamURL: f.up.srv.URL, UpstreamKey: "magpie-upstream", Auth: f.tokens, Limiter: auth.NewRateLimiter(kv.NewMemory()),
 		Billing: f.billing, Telemetry: f.sink,
+		// The fake BYOK upstreams are on loopback, which remote mode refuses by default.
+		BYOKClient: &http.Client{},
 		Routes: func(_ context.Context, ws, routeID, _ string) (gateway.RouteTarget, error) {
 			switch routeID {
 			case "byok-anthropic":
