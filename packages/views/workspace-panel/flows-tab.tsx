@@ -199,6 +199,7 @@ function JobNode({
   now,
   draggable,
   iconOnly = false,
+  compact = false,
 }: {
   job: StageJob;
   flow: Flow;
@@ -206,6 +207,8 @@ function JobNode({
   proposed: boolean;
   /** A collapsed finished stage: just the glyph (title in the tooltip). */
   iconOnly?: boolean;
+  /** One line: glyph, title, live duration. */
+  compact?: boolean;
   onSelect: () => void;
   now: number;
   draggable: boolean;
@@ -245,16 +248,17 @@ function JobNode({
       )}
     >
       <StepGlyph step={step} />
-      <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", iconOnly && "sr-only")}>
+      <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", iconOnly && "sr-only", compact && "flex-row items-center gap-2")}>
         <span
           className={cn(
-            finished ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:normal] [word-break:keep-all]",
+            finished || compact ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:normal] [word-break:keep-all]",
             finished || step.waiting ? "text-muted-foreground-1" : "font-medium text-foreground",
           )}
         >
           {step.title}
         </span>
-        {(meta || live) && !finished && (
+        {compact && live && <DotGridLoader size={8} label="Running" className="ml-auto shrink-0 text-foreground/55" />}
+        {(meta || live) && !finished && !compact && (
           <span className="flex min-w-0 items-center gap-1.5">
             {live && <DotGridLoader size={8} label="Running" className="shrink-0 text-foreground/55" />}
             {live && ms > 0 ? (
@@ -275,12 +279,15 @@ function JobGraph({
   onSelect,
   proposedKeys,
   draggable,
+  compact = false,
 }: {
   flow: Flow;
   selected?: string;
   onSelect: (key: string) => void;
   proposedKeys: ReadonlySet<string>;
   draggable: boolean;
+  /** One-line jobs and short rows (the "All" view stacks every run). */
+  compact?: boolean;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const scroller = React.useRef<HTMLDivElement | null>(null);
@@ -298,7 +305,15 @@ function JobGraph({
   let compactW = inner < 640 ? 92 : 112;
   if (open > 0 && roomFor(compactW) / open < 140) compactW = 36;
   const fitOpen = open > 0 ? Math.floor(roomFor(compactW) / open) : 224;
-  const g = { ...geometryFor(inner, layout.stages.length), gapX, jobW: Math.max(112, Math.min(224, fitOpen)) };
+  const base = geometryFor(inner, layout.stages.length);
+  const g = {
+    ...base,
+    gapX,
+    jobW: Math.max(112, Math.min(compact ? 200 : 224, fitOpen)),
+    jobH: compact ? 32 : base.jobH,
+    doneH: compact ? 28 : base.doneH,
+    gapY: compact ? 6 : base.gapY,
+  };
   const stageW = (i: number) => (finishedStage[i] ? Math.min(compactW, g.jobW) : g.jobW);
   const stageX = layout.stages.map((_, i) => layout.stages.slice(0, i).reduce((x, __, k) => x + stageW(k) + g.gapX, 0));
   const stageH = (n: number) => n * g.jobH + (n - 1) * g.gapY;
@@ -387,6 +402,7 @@ function JobGraph({
                 now={now}
                 draggable={draggable && !isStepFinished(job.step)}
                 iconOnly={p.width < 60}
+                compact={compact}
               />
             </div>
           );
@@ -699,6 +715,83 @@ function RunHeader({ flow, onJumpToRequest }: { flow: Flow; onJumpToRequest?: (f
   );
 }
 
+/** Every active run as one compact Actions-style row: title, quote, the job graph. */
+function AllRuns({
+  flows,
+  sensors,
+  onDragStart,
+  onDragEnd,
+  onDragCancel,
+  dragging,
+  onOpen,
+}: {
+  flows: Flow[];
+  sensors: ReturnType<typeof useSensors>;
+  onDragStart: (e: DragStartEvent) => void;
+  onDragEnd: (e: DragEndEvent) => void;
+  onDragCancel: () => void;
+  dragging: FlowStep | null;
+  onOpen: (code: string, stepKey?: string) => void;
+}) {
+  return (
+    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={onDragCancel}>
+      <div data-slot="flows-all" className="flex flex-col divide-y-[0.5px] divide-border-1">
+        {flows.map((f) => {
+          const status = flowRunStatus(f);
+          const proposals = f.proposals?.length ?? 0;
+          return (
+            <section key={f.id} data-run-row={f.code} className="flex flex-col gap-3 py-5 first:pt-1">
+              <button type="button" onClick={() => onOpen(f.code)} className="group/row flex min-w-0 items-start gap-2.5 text-left">
+                <span className="mt-[2px]">
+                  <IssueStatusIcon status={status} size={14} />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-label font-medium text-foreground group-hover/row:underline">{f.title}</span>
+                    {f.progress.needsYou > 0 && (
+                      <span className="shrink-0 text-caption font-medium text-destructive tabular-nums">{f.progress.needsYou} need you</span>
+                    )}
+                    {proposals > 0 && (
+                      <span className="shrink-0 text-caption text-muted-foreground-2 tabular-nums">
+                        · {proposals} proposal{proposals === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    <span className="ml-auto shrink-0">
+                      <RunProgress flow={f} />
+                    </span>
+                  </span>
+                  {f.request.text && (
+                    <span className="truncate text-caption text-muted-foreground-2" title={f.request.text}>
+                      “{f.request.text}”
+                    </span>
+                  )}
+                </span>
+              </button>
+              <div className="pl-[24px]">
+                <JobGraph
+                  flow={f}
+                  onSelect={(key) => onOpen(f.code, key)}
+                  proposedKeys={new Set((f.proposals ?? []).map((p) => p.stepKey).filter((k): k is string => Boolean(k)))}
+                  draggable
+                  compact
+                />
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      <DragOverlay dropAnimation={null}>
+        {dragging && (
+          <div className="flex h-8 w-max items-center gap-2 rounded-lg border-[0.5px] border-dashed border-muted-foreground-2 bg-background px-3 text-label font-medium text-foreground">
+            <StepGlyph step={dragging} size={13} />
+            {dragging.title}
+          </div>
+        )}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
 export interface FlowsTabProps {
   captainId: string;
   /** Open a crew thread. */
@@ -725,6 +818,8 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
   const flow = all.find((f) => f.code === selectedCode || f.id === selectedCode) ?? all[0];
   const [selectedStep, setSelectedStep] = React.useState<string | undefined>();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  /** "run": one flow in focus; "all": every active flow as a compact pipeline row. */
+  const [view, setView] = React.useState<"run" | "all">("run");
   const [ref, width] = useWidth<HTMLDivElement>();
   const narrow = width > 0 && width < NARROW;
   const propose = useProposeFlowChange();
@@ -802,6 +897,7 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
     setSelectedCode(code);
     setSelectedStep(undefined);
     setMenuOpen(false);
+    setView("run");
   };
 
   return (
@@ -813,16 +909,50 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
       )}
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className={cn("mx-auto flex max-w-[1080px] flex-col gap-7", narrow ? "px-4 py-4" : "px-8 py-6")}>
-          <SituationLine
-            flows={all}
-            onJumpToNeedsYou={() => {
-              const target = ordered.active.find((f) => f.progress.needsYou > 0);
-              if (!target) return;
-              setSelectedCode(target.code);
-              setSelectedStep(target.steps.find((s) => s.status === "needs_you")?.key);
-            }}
-          />
-          {narrow && (
+          <div className="flex items-center gap-3">
+            <SituationLine
+              flows={all}
+              onJumpToNeedsYou={() => {
+                const target = ordered.active.find((f) => f.progress.needsYou > 0);
+                if (!target) return;
+                setSelectedCode(target.code);
+                setSelectedStep(target.steps.find((s) => s.status === "needs_you")?.key);
+                setView("run");
+              }}
+            />
+            <div role="tablist" aria-label="View" className="ml-auto flex shrink-0 items-center gap-0.5 rounded-md bg-secondary/50 p-0.5">
+              {(["run", "all"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === v}
+                  onClick={() => setView(v)}
+                  className={cn(
+                    "h-6 rounded-[5px] px-2 text-micro font-medium transition-colors",
+                    view === v ? "bg-background text-foreground shadow-plate" : "text-muted-foreground-2 hover:text-foreground",
+                  )}
+                >
+                  {v === "run" ? "Focus" : "All"}
+                </button>
+              ))}
+            </div>
+          </div>
+          {view === "all" && (
+            <AllRuns
+              flows={ordered.active}
+              sensors={sensors}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              onDragCancel={() => setDragging(null)}
+              dragging={dragging}
+              onOpen={(code, key) => {
+                select(code);
+                setSelectedStep(key);
+              }}
+            />
+          )}
+          {view === "run" && narrow && (
             <div className="-mx-4 flex flex-col gap-1">
               <div role="tablist" aria-label="Flows" className="no-scrollbar flex gap-1 overflow-x-auto px-4">
                 {ordered.active.map((f) => {
@@ -864,7 +994,8 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
               )}
             </div>
           )}
-          <RunHeader flow={flow} onJumpToRequest={onJumpToRequest} />
+          {view === "run" && <RunHeader flow={flow} onJumpToRequest={onJumpToRequest} />}
+          {view === "run" && (
           <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setDragging(null)}>
             <JobGraph
               flow={flow}
@@ -883,7 +1014,8 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
               )}
             </DragOverlay>
           </DndContext>
-          {step && (
+          )}
+          {view === "run" && step && (
             <StepDrawer
               flow={flow}
               step={step}
@@ -893,7 +1025,7 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
               onOpenIssue={onOpenIssue}
             />
           )}
-          <ProposalQueue flow={flow} />
+          {view === "run" && <ProposalQueue flow={flow} />}
         </div>
       </main>
     </div>
