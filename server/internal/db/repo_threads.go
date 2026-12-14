@@ -18,8 +18,13 @@ import (
 
 // ThreadFilter configures ListThreads filtering.
 type ThreadFilter struct {
-	WorkspaceID     string
-	ViewerUserID    string // when set, private threads are returned only if created_by_user_id == ViewerUserID
+	WorkspaceID string
+	// ViewerUserID is who the list is for: private threads are returned only when they created
+	// them. Empty means nobody in particular, so no private threads (TON-134, tenancy T12).
+	ViewerUserID string
+	// AllVisibility returns private threads of every user too. Only for server bookkeeping that
+	// never shows the result to a person or an agent (git watching, archiving a bot's crew).
+	AllVisibility   bool
 	ProjectID       string
 	TargetID        string
 	Status          protocol.ThreadStatus
@@ -237,7 +242,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
-			AND ($11 = '' OR visibility = 'workspace' OR created_by_user_id = $11)
+			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND created_by_user_id = $11))
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
@@ -250,7 +255,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		ORDER BY pinned DESC, last_activity_at DESC
 		LIMIT $9 OFFSET $10
 	`, f.WorkspaceID, f.ProjectID, f.TargetID, string(f.Status), f.Query, f.IncludeArchived, f.IsCaptain, f.CaptainID, limit, offset, f.ViewerUserID,
-		f.IntegrationBotID, f.OriginThreadID)
+		f.IntegrationBotID, f.OriginThreadID, f.AllVisibility)
 	if err != nil {
 		return nil, fmt.Errorf("list threads: %w", err)
 	}
@@ -476,12 +481,16 @@ type ActiveTaskBlockRow struct {
 
 // ListActiveTaskBlocksForWorkspace returns running/waiting task blocks and their updated_at timestamps.
 func (d *DB) ListActiveTaskBlocksForWorkspace(ctx context.Context, workspaceID string) ([]ActiveTaskBlockRow, error) {
-	return d.ListActiveTaskBlocksForViewer(ctx, workspaceID, "")
+	return d.listActiveTaskBlocks(ctx, workspaceID, "", true)
 }
 
-// ListActiveTaskBlocksForViewer returns running/waiting task blocks visible to viewerUserID
-// (hiding tasks inside other users' private threads when viewerUserID != "").
+// ListActiveTaskBlocksForViewer returns running/waiting task blocks visible to viewerUserID:
+// never tasks inside other users' private threads, and with no viewer none in private threads.
 func (d *DB) ListActiveTaskBlocksForViewer(ctx context.Context, workspaceID, viewerUserID string) ([]ActiveTaskBlockRow, error) {
+	return d.listActiveTaskBlocks(ctx, workspaceID, viewerUserID, false)
+}
+
+func (d *DB) listActiveTaskBlocks(ctx context.Context, workspaceID, viewerUserID string, all bool) ([]ActiveTaskBlockRow, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
@@ -490,13 +499,13 @@ func (d *DB) ListActiveTaskBlocksForViewer(ctx context.Context, workspaceID, vie
 		FROM thread_blocks tb
 		INNER JOIN threads t ON t.id = tb.thread_id
 		WHERE t.workspace_id = $1
-			AND ($2 = '' OR t.visibility = 'workspace' OR t.created_by_user_id = $2)
+			AND ($3 OR t.visibility = 'workspace' OR ($2 <> '' AND t.created_by_user_id = $2))
 			AND t.archived = FALSE
 			AND tb.kind = 'task'
 			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
 		ORDER BY tb.updated_at DESC
 		LIMIT 200
-	`, workspaceID, viewerUserID)
+	`, workspaceID, viewerUserID, all)
 	if err != nil {
 		return nil, fmt.Errorf("list active task blocks for workspace: %w", err)
 	}

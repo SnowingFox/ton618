@@ -182,13 +182,6 @@ export function ConnectorDialog({
                     </Field>
                   </>
                 )}
-                <Field
-                  label="Who can talk to the bot"
-                  htmlFor="conn-users"
-                  hint="One per line: open_id (ou_…) or email. Everyone else is ignored; the bot runs commands on this machine."
-                >
-                  <Textarea id="conn-users" value={draft.larkAllowedUsers} onChange={(e) => set("larkAllowedUsers", e.target.value)} placeholder="you@company.com" className="font-mono text-caption" rows={3} />
-                </Field>
               </>
             ) : (
               <>

@@ -49,6 +49,9 @@ const (
 	larkTypingEmoji = "Typing"
 	// larkMaxInboundImages caps the images attached to one turn.
 	larkMaxInboundImages = 4
+	// larkHandleTimeout bounds one message's delivery, including waiting for a turn another
+	// person started in the same chat to finish.
+	larkHandleTimeout = 30 * time.Minute
 )
 
 // LarkIdentityStore links Lark senders to ton618 users (satisfied by *db.DB).
@@ -114,10 +117,9 @@ type larkRunner struct {
 	conn protocol.Connector
 	cfg  protocol.LarkConnectorConfig
 
-	bot     LarkBot
-	allowed map[string]bool // legacy allow-list: open_id / union_id / user_id
-	rep     *reporter
-	notice  string
+	bot    LarkBot
+	rep    *reporter
+	notice string
 
 	noticeMu sync.Mutex
 }
@@ -135,12 +137,6 @@ func (r *larkRunner) run(ctx context.Context, rep *reporter) error {
 		return fmt.Errorf("lark credentials check failed: %w", err)
 	}
 	r.bot = bot
-
-	allowed, unresolved := r.resolveAllowed(ctx, api)
-	r.allowed = allowed
-	if len(unresolved) > 0 {
-		r.notice = "Could not resolve " + strings.Join(unresolved, ", ") + " to open_ids (grant contact:user.id:readonly or use open_ids)."
-	}
 
 	stream := r.m.deps.NewLarkStream(r.cfg, r.onMessage, LarkStreamHooks{
 		OnReady:        func() { rep.running(r.currentNotice()) },
@@ -174,49 +170,6 @@ func (r *larkRunner) setNotice(n string) {
 	r.rep.running(n)
 }
 
-// resolveAllowed turns the configured allowed users (open_id, union_id, user_id or email) into a set
-// of ids, resolving emails through the contact API. Allowed users skip account linking and talk to
-// the bot as the connector's workspace owner (the behavior before linking existed).
-func (r *larkRunner) resolveAllowed(ctx context.Context, api LarkAPI) (map[string]bool, []string) {
-	allowed := make(map[string]bool)
-	var emails []string
-	for _, u := range normalizeList(r.cfg.AllowedUsers) {
-		if strings.Contains(u, "@") {
-			emails = append(emails, strings.ToLower(u))
-			continue
-		}
-		allowed[u] = true
-	}
-	if len(emails) == 0 {
-		return allowed, nil
-	}
-	callCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	resolved, err := api.ResolveEmails(callCtx, emails)
-	if err != nil {
-		r.m.log.Printf("connector %s: resolve allowed emails: %v", r.conn.ID, err)
-		return allowed, emails
-	}
-	var unresolved []string
-	for _, e := range emails {
-		if id := resolved[e]; id != "" {
-			allowed[id] = true
-		} else {
-			unresolved = append(unresolved, e)
-		}
-	}
-	return allowed, unresolved
-}
-
-func (r *larkRunner) isAllowListed(m LarkMessage) bool {
-	for _, id := range m.SenderIDs {
-		if r.allowed[id] {
-			return true
-		}
-	}
-	return false
-}
-
 // onMessage handles one im.message.receive_v1 event: filter and dedupe here, then do the slow
 // work (identity, commands, delivery) asynchronously so the long connection acknowledges the
 // event promptly.
@@ -239,12 +192,12 @@ func (r *larkRunner) onMessage(ctx context.Context, ev *larkim.P2MessageReceiveV
 		return nil
 	}
 	go func() {
-		hctx, cancel := context.WithTimeout(r.m.baseCtx, 3*time.Minute)
+		hctx, cancel := context.WithTimeout(r.m.baseCtx, larkHandleTimeout)
 		defer cancel()
 		if err := r.handle(hctx, msg); err != nil {
 			r.m.log.Printf("connector %s: lark message %s: %v", r.conn.ID, msg.MessageID, err)
 			r.m.unclaim(r.conn.ID, externalID)
-			r.rep.running("Last message could not reach the bot: " + err.Error())
+			r.setNotice("Last message could not reach the bot: " + err.Error())
 		}
 	}()
 	return nil
@@ -270,7 +223,9 @@ func (r *larkRunner) handle(ctx context.Context, msg LarkMessage) error {
 // identify returns the ton618 user behind a message. ok=false means the message stops here (a
 // link was sent or the sender was refused). Every message runs the whole check again: the
 // group-chat switch, the account link, workspace membership, and the connector's access policy
-// (TON-90), so a change to any of them applies to the very next message.
+// (TON-90), so a change to any of them applies to the very next message. There is no way
+// around the link: the legacy "allowed without linking" list is gone (TON-133 L6), and the
+// turn runs as the person found here (TON-134).
 func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, bool, error) {
 	ids := r.m.deps.Identities
 	policy := r.m.currentLarkAccess(ctx, r.conn.ID, r.cfg)
@@ -278,11 +233,8 @@ func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, boo
 		r.replyNotice(ctx, msg, "I only answer direct messages here. Message me directly instead.")
 		return "", false, nil
 	}
-	if r.isAllowListed(msg) {
-		return "", true, nil // legacy allow-list: the workspace owner speaks for them
-	}
 	if ids == nil {
-		r.setNotice(fmt.Sprintf("Ignored a message from %s (not in allowed users).", firstNonEmpty(msg.SenderOpen, "an unknown sender")))
+		r.setNotice(fmt.Sprintf("Ignored a message from %s: account linking isn't available on this server.", firstNonEmpty(msg.SenderOpen, "an unknown sender")))
 		return "", false, nil
 	}
 	userID, err := ids.LinkedUser(ctx, r.conn.ID, msg.SenderOpen)
@@ -346,7 +298,7 @@ func LarkAccessAllows(p protocol.LarkAccessPolicy, userID string, msg LarkMessag
 func (r *larkRunner) sendBindLink(ctx context.Context, msg LarkMessage) error {
 	base := strings.TrimRight(strings.TrimSpace(r.m.deps.PublicURL), "/")
 	if base == "" {
-		r.setNotice(fmt.Sprintf("%s wrote to the bot but is not linked, and this server has no public URL (TON618_PUBLIC_URL) for the link. Add their open_id under Allowed users instead.", firstNonEmpty(msg.SenderOpen, "Someone")))
+		r.setNotice(fmt.Sprintf("%s wrote to the bot but is not linked, and this server has no public URL (TON618_PUBLIC_URL) to send them a link.", firstNonEmpty(msg.SenderOpen, "Someone")))
 		return nil
 	}
 	token, hash, err := newBindToken()
@@ -443,6 +395,10 @@ func ParseLarkCommand(text string) (name, args string, ok bool) {
 	return name, args, true
 }
 
+// larkGenericIssueError is what the chat sees when /issue fails; the error itself goes to the
+// connector notice, never into the chat.
+const larkGenericIssueError = "Couldn't create the issue. Try again, or ask whoever manages this bot in ton618."
+
 const larkHelpText = "Talk to me in plain language and I'll get to work. In groups, @-mention me.\n\n" +
 	"Commands:\n" +
 	"/issue <title>  Create a ton618 issue. Lines after the first become its description.\n" +
@@ -473,7 +429,10 @@ func (r *larkRunner) command(ctx context.Context, msg LarkMessage, userID string
 		}
 		iss, link, err := creator.CreateIssueFromChat(ctx, r.conn, userID, title, desc)
 		if err != nil {
-			r.replyNotice(ctx, msg, "Couldn't create the issue: "+err.Error())
+			// The chat gets a plain message; the details only go to the connector notice (L10).
+			r.m.log.Printf("connector %s: /issue: %v", r.conn.ID, err)
+			r.setNotice("A /issue from chat failed: " + err.Error())
+			r.replyNotice(ctx, msg, larkGenericIssueError)
 			return true, nil
 		}
 		text := fmt.Sprintf("Created %s: %s", iss.Code, iss.Title)

@@ -51,14 +51,14 @@ func truncatePreview(s string, maxLen int) string {
 	return strings.TrimSpace(string(runes[:maxLen])) + "..."
 }
 
-// BuildFleetSummary computes a live FleetSummary across all non-archived workspace threads,
-// active background tasks, and Captain cards.
-func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID string) (*protocol.FleetSummary, error) {
-	return s.BuildFleetSummaryForViewer(ctx, workspaceID, "")
+// BuildFleetSummary is the coordinator's fleet snapshot for a captain or integration turn
+// (turn.FleetSnapshotProvider), built for the person the turn acts for (TON-134).
+func (s *Server) BuildFleetSummary(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error) {
+	return s.BuildFleetSummaryForViewer(ctx, workspaceID, viewerUserID)
 }
 
-// BuildFleetSummaryForViewer computes a live FleetSummary filtered so private threads owned
-// by other users are excluded for viewerUserID.
+// BuildFleetSummaryForViewer computes a live FleetSummary for viewerUserID: other users'
+// private threads are left out, and with an empty viewer every private thread is.
 func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, viewerUserID string) (*protocol.FleetSummary, error) {
 	if s.db == nil {
 		return &protocol.FleetSummary{
@@ -261,8 +261,8 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 	return summary, nil
 }
 
-func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread) protocol.CaptainCard {
-	summary, err := s.BuildFleetSummary(ctx, captain.WorkspaceID)
+func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, viewerUserID string) protocol.CaptainCard {
+	summary, err := s.BuildFleetSummaryForViewer(ctx, captain.WorkspaceID, viewerUserID)
 	if err == nil && summary != nil {
 		for _, c := range summary.Captains {
 			if c.ID == captain.ID {
@@ -475,7 +475,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, s.buildCaptainCard(ctx, created))
+	writeJSON(w, http.StatusCreated, s.buildCaptainCard(ctx, created, s.callerUserID(r)))
 }
 
 func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
@@ -656,7 +656,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			Thread:   &cp,
 		})
 	}
-	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated))
+	writeJSON(w, http.StatusOK, s.buildCaptainCard(ctx, updated, s.callerUserID(r)))
 }
 
 func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {

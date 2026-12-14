@@ -309,7 +309,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
 	}
-	if !s.threadRefAccessible(r, in.CaptainID) {
+	// A turn token's captain was pinned by turnThreadCreate (its own thread, its captain, or the
+	// captain an integration thread answers for); a chat-started turn may act for someone who
+	// can't open that captain in the app, and still starts its crew (TON-134).
+	if auth.FromContext(ctx).Kind != auth.PrincipalTurn && !s.threadRefAccessible(r, in.CaptainID) {
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}

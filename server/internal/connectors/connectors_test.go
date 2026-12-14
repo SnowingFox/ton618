@@ -413,6 +413,24 @@ func newLarkHarnessWith(t *testing.T, cfg protocol.LarkConnectorConfig, extra fu
 	if extra != nil {
 		extra(&deps)
 	}
+	// Test shorthand: senders listed in cfg.AllowedUsers are linked workspace members. The
+	// product has no "allowed without linking" list any more (TON-133 L6): everyone links.
+	if len(cfg.AllowedUsers) > 0 {
+		ids, ok := deps.Identities.(*memIdentities)
+		if !ok || ids == nil {
+			ids = newMemIdentities()
+			deps.Identities = ids
+		}
+		for _, u := range cfg.AllowedUsers {
+			open := u
+			if resolved, ok := h.api.emails[strings.ToLower(u)]; ok {
+				open = resolved
+			}
+			uid := "user-" + strings.TrimPrefix(open, "ou_")
+			ids.links[c.ID+"|"+open] = uid
+			ids.members[c.WorkspaceID+"|"+uid] = true
+		}
+	}
 	h.m = NewManager(deps)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -82,9 +82,9 @@ func applyConnectorInput(c *protocol.Connector, in connectorInput) error {
 			if l.Domain != nil {
 				c.Lark.Domain = strings.ToLower(strings.TrimSpace(*l.Domain))
 			}
-			if l.AllowedUsers != nil {
-				c.Lark.AllowedUsers = trimList(*l.AllowedUsers)
-			}
+			// allowedUsers ("allowed without linking") is gone (TON-133 L6): everyone links
+			// their account and faces the access policy. The field is accepted and ignored.
+			c.Lark.AllowedUsers = []string{}
 			if l.Access != nil {
 				access, err := normalizeLarkAccess(*l.Access)
 				if err != nil {
@@ -451,6 +451,11 @@ func (s *Server) handleTestConnector(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+// GET /api/connectors/conversations: the chat conversations the caller may see (TON-133). A
+// person sees those of the captains they can see (canAccessThread on the captain, so never a
+// private captain of someone else). A turn token sees only the conversations its own thread
+// answers: its integration thread's, or, for a captain's main thread or its crew, that
+// captain's.
 func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
@@ -464,7 +469,58 @@ func (s *Server) handleListExternalConversations(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	p := auth.FromContext(r.Context())
+	bots := map[string]bool{}
+	out := make([]protocol.ExternalConversation, 0, len(list))
+	for _, conv := range list {
+		if p.Kind == auth.PrincipalTurn {
+			if s.turnMaySpeakIn(r.Context(), p, conv) {
+				out = append(out, conv)
+			}
+			continue
+		}
+		allowed, seen := bots[conv.BotID]
+		if !seen {
+			allowed = false
+			if bot, err := s.db.GetThread(r.Context(), conv.BotID); err == nil {
+				allowed = s.canAccessThread(p, bot)
+			}
+			bots[conv.BotID] = allowed
+		}
+		if allowed {
+			out = append(out, conv)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// turnMaySpeakIn reports whether turn token p may read or reply to conv: only when conv is
+// answered by the token's own thread, by an integration thread it was started from (its
+// crew), or, for the captain's main thread and the crew it started, when conv belongs to that
+// captain. Any other thread's token, even in the same workspace, never speaks for a captain.
+func (s *Server) turnMaySpeakIn(ctx context.Context, p auth.Principal, conv protocol.ExternalConversation) bool {
+	own := strings.TrimSpace(p.ThreadID)
+	if own == "" || s.db == nil {
+		return false
+	}
+	if conv.ThreadID != "" && conv.ThreadID == own {
+		return true
+	}
+	th, err := s.db.GetThread(ctx, own)
+	if err != nil || (p.WorkspaceID != "" && th.WorkspaceID != p.WorkspaceID) {
+		return false
+	}
+	switch {
+	case th.IntegrationBotID != "" && !th.IsCaptain:
+		return false // an integration thread answers only its own conversation
+	case th.IsCaptain:
+		return conv.BotID == th.ID
+	case th.OriginThreadID != "" && conv.ThreadID != "" && th.OriginThreadID == conv.ThreadID:
+		return true // crew started from the conversation's integration thread
+	case th.CaptainID != "" && th.OriginThreadID == "":
+		return conv.BotID == th.CaptainID // crew of the captain's main thread
+	}
+	return false
 }
 
 func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.Request) {
@@ -480,11 +536,15 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if conv, err := s.db.GetExternalConversation(r.Context(), chi.URLParam(r, "id")); err == nil {
-		if c, err := s.db.GetConnector(r.Context(), conv.ConnectorID); err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-			return
-		}
+	// TON-133: the caller must see the captain (404 otherwise). A turn token speaks only in
+	// conversations of its own thread or captain; a person must also manage the captain's chat
+	// connections (owners/admins and the captain's owner), since a human reply goes out as the bot.
+	_, bot, ok := s.loadConversationForCaller(w, r)
+	if !ok {
+		return
+	}
+	if auth.FromContext(r.Context()).Kind != auth.PrincipalTurn && !s.requireConnectorManager(w, r, bot.ID) {
+		return
 	}
 	files, err := decodeReplyFiles(in.Files)
 	if err != nil {

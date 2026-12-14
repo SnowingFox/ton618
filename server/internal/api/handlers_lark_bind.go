@@ -390,15 +390,27 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "connectors_unavailable", "connectors are not running on this server")
 		return
 	}
-	convID := chi.URLParam(r, "id")
-	conv, err := s.db.GetExternalConversation(r.Context(), convID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+	// The caller must see the captain (a turn token: answer this conversation), and the message
+	// must be one logged for this conversation: a file key plus another chat's message id never
+	// downloads through it (TON-133 L8).
+	conv, _, ok := s.loadConversationForCaller(w, r)
+	if !ok {
 		return
 	}
-	c, err := s.db.GetConnector(r.Context(), conv.ConnectorID)
-	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+	convID := conv.ID
+	messageID := strings.TrimSpace(r.URL.Query().Get("messageId"))
+	if messageID == "" {
+		messageID = strings.TrimSpace(conv.Meta.ReplyToMessageID)
+	}
+	if messageID == "" {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if logged, err := s.db.ConversationHasMessage(r.Context(), convID, "lark:"+messageID); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to check the message")
+		return
+	} else if !logged {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
 		return
 	}
 	key := chi.URLParam(r, "key")
@@ -413,7 +425,7 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	res, err := s.connectors.LarkFile(ctx, convID, key, strings.TrimSpace(r.URL.Query().Get("messageId")))
+	res, err := s.connectors.LarkFile(ctx, convID, key, messageID)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "download_failed", err.Error())
 		return

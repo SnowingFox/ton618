@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -28,7 +29,8 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found", "captain not found")
 		return
 	}
-	out, err := s.buildBotIntegrations(r.Context(), bot)
+	out, err := s.buildBotIntegrations(r.Context(), bot, s.callerUserID(r))
+	out.CanManage = s.canManageConnector(r.Context(), auth.FromContext(r.Context()), bot.ID)
 	if err != nil {
 		handleDBError(w, err, "list integrations failed")
 		return
@@ -36,7 +38,7 @@ func (s *Server) handleGetBotIntegrations(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) (protocol.BotIntegrations, error) {
+func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread, viewerUserID string) (protocol.BotIntegrations, error) {
 	out := protocol.BotIntegrations{
 		BotID:         bot.ID,
 		Providers:     []protocol.IntegrationProviderSummary{},
@@ -63,7 +65,7 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 		return out, err
 	}
 	convs = s.backfillConversationProfiles(ctx, connByID, convs)
-	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs)
+	rows, activeThreads, err := s.integrationRows(ctx, bot, connByID, convs, viewerUserID)
 	if err != nil {
 		return out, err
 	}
@@ -205,6 +207,7 @@ func (s *Server) integrationRows(
 	bot protocol.Thread,
 	connByID map[string]protocol.Connector,
 	convs []protocol.ExternalConversation,
+	viewerUserID string,
 ) ([]protocol.IntegrationConversation, []protocol.IntegrationActiveThread, error) {
 	ids := make([]string, 0, len(convs))
 	for _, c := range convs {
@@ -218,7 +221,9 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, nil, err
 	}
-	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, Limit: 500})
+	// Integration threads share their captain's visibility and creator, and the caller can see the
+	// captain (checked by every caller), so all of them are listed.
+	threads, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, IntegrationBotID: bot.ID, IncludeArchived: true, AllVisibility: true, Limit: 500})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -226,7 +231,9 @@ func (s *Server) integrationRows(
 	for _, t := range threads {
 		byID[t.ID] = t
 	}
-	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, Limit: 500})
+	// Crew started from a chat belong to whoever asked there (TON-134): never list someone
+	// else's private crew.
+	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: bot.ID, ViewerUserID: viewerUserID, Limit: 500})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -450,7 +457,7 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 		cloud = larkCloudLabel(c)
 	}
 	backfilled := s.backfillConversationProfiles(ctx, connByID, []protocol.ExternalConversation{conv})
-	rows, _, err := s.integrationRows(ctx, bot, connByID, backfilled)
+	rows, _, err := s.integrationRows(ctx, bot, connByID, backfilled, s.callerUserID(r))
 	if err != nil || len(rows) == 0 {
 		handleDBError(w, err, "load conversation failed")
 		return
@@ -478,7 +485,7 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 			if previews, err := s.db.ListLatestThreadPreviews(ctx, th.WorkspaceID); err == nil {
 				detail.ThreadPreview = truncatePreview(previews[th.ID], 280)
 			}
-			if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, OriginThreadID: th.ID, Limit: 100}); err == nil {
+			if crew, err := s.db.ListThreads(ctx, db.ThreadFilter{WorkspaceID: th.WorkspaceID, OriginThreadID: th.ID, ViewerUserID: s.callerUserID(r), Limit: 100}); err == nil {
 				detail.Crew = crew
 			}
 		}
@@ -493,7 +500,9 @@ func (s *Server) handleGetConversationDetail(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, detail)
 }
 
-// PATCH /api/connectors/conversations/{id}: mute, pause, mark read.
+// PATCH /api/connectors/conversations/{id}: mute, pause, mark read. Anyone who sees the
+// captain may mark a conversation read; muting and pausing change what the captain does and
+// what the owner hears, so they need the right to manage its chat connections (TON-133 L7).
 func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Muted  *bool `json:"muted"`
@@ -504,8 +513,11 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	conv, _, ok := s.loadConversationForCaller(w, r)
+	conv, bot, ok := s.loadConversationForCaller(w, r)
 	if !ok {
+		return
+	}
+	if (in.Muted != nil || in.Paused != nil) && !s.requireConnectorManager(w, r, bot.ID) {
 		return
 	}
 	updated, err := s.db.UpdateConversationFlags(r.Context(), conv.ID, in.Muted, in.Paused, in.Read)
@@ -522,8 +534,13 @@ func (s *Server) handleUpdateConversation(w http.ResponseWriter, r *http.Request
 }
 
 // loadConversationForCaller loads conversation {id} and its captain, 404 unless the caller may
-// see that captain.
+// see that captain (TON-133). A turn token instead must answer that conversation itself (or be
+// its captain's thread or crew, see turnMaySpeakIn), whoever the turn acts for.
 func (s *Server) loadConversationForCaller(w http.ResponseWriter, r *http.Request) (protocol.ExternalConversation, protocol.Thread, bool) {
+	notFound := func() (protocol.ExternalConversation, protocol.Thread, bool) {
+		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
+		return protocol.ExternalConversation{}, protocol.Thread{}, false
+	}
 	conv, err := s.db.GetExternalConversation(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		handleDBError(w, err, "conversation not found")
@@ -531,8 +548,15 @@ func (s *Server) loadConversationForCaller(w http.ResponseWriter, r *http.Reques
 	}
 	c, err := s.db.GetConnector(r.Context(), conv.ConnectorID)
 	if err != nil || c.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-		return protocol.ExternalConversation{}, protocol.Thread{}, false
+		return notFound()
+	}
+	if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn {
+		bot, err := s.db.GetThread(r.Context(), c.BotID)
+		if err != nil || bot.WorkspaceID != c.WorkspaceID || !s.turnMaySpeakIn(r.Context(), p, conv) {
+			s.auditDenied(r, p, "turn token outside its own conversation")
+			return notFound()
+		}
+		return conv, bot, true
 	}
 	bot, ok := s.loadAccessibleThread(w, r, c.BotID)
 	if !ok {

@@ -158,8 +158,9 @@ func TestIntegrationRoutingDMGroupTopic(t *testing.T) {
 	if dm2.threadID != dm.threadID {
 		t.Fatalf("second DM should reuse the DM thread: %s vs %s", dm2.threadID, dm.threadID)
 	}
-	if dm.userID != "user-owner" {
-		t.Fatalf("allow-listed sender should run as the captain's owner, got %q", dm.userID)
+	// TON-134: each message runs as the linked person who sent it, never the captain's owner.
+	if dm.userID != "user-me" || grp.userID != "user-ann" || topic.userID != "user-me" {
+		t.Fatalf("turns should run as their senders, got dm=%q group=%q topic=%q", dm.userID, grp.userID, topic.userID)
 	}
 
 	keys := map[string]string{"lark:oc_dm": dm.threadID, "lark:oc_grp": grp.threadID, "lark:oc_grp:topic:omt_1": topic.threadID}

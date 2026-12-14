@@ -65,7 +65,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     description: "Connected accounts and workspaces: GitHub and Lark / Feishu.",
     rows: [
       { title: "GitHub", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth"] },
-      { title: "Lark / Feishu", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "allowed users", "long connection", "connectors"] },
+      { title: "Lark / Feishu", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
       { title: "GitHub issue & PR triggers", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
     ],
   },
