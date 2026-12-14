@@ -59,6 +59,20 @@ func (s *Server) githubReady(w http.ResponseWriter) bool {
 	return true
 }
 
+// requireGitHubAppAdmin gates the server-wide GitHub App (register, replace, delete, check
+// installations): a workspace owner/admin in local mode; only the server operator in jwt mode,
+// where every sign-up owns a personal workspace (TON-117).
+func (s *Server) requireGitHubAppAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if s.cfg.AuthMode != "jwt" {
+		return s.requireBillingAdmin(w, r)
+	}
+	if s.isBillingOperator(r) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "operator_only", "Only the server operator can manage this server's GitHub App")
+	return false
+}
+
 // kvValues is the short-lived value store for flow state (memory when no kv is wired).
 func (s *Server) kvValues() kv.ValueStore {
 	if vs, ok := s.kv.(kv.ValueStore); ok {
@@ -77,7 +91,7 @@ type manifestState struct {
 
 // POST /api/github-app/manifest (admin) → ManifestForm.
 func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	if s.github.EnvManaged() {
@@ -109,7 +123,7 @@ func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request)
 
 // POST /api/github-app/conversions (admin) {code, state} → AppInfo.
 func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -137,6 +151,12 @@ func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Reques
 	_ = s.kvValues().DeleteValue(ctx, key) // single use
 	var st manifestState
 	_ = json.Unmarshal(raw, &st)
+	if st.ActorID != "" && st.ActorID != actor {
+		// Only the admin who started the registration may finish it.
+		s.github.Audit(ws, kind, actor, "github_app.created", "denied", map[string]any{"reason": "different actor"})
+		writeError(w, http.StatusBadRequest, "invalid_state", "This GitHub App registration was started by someone else; start again with `ton github-app create`.")
+		return
+	}
 	info, err := s.github.CompleteManifest(ctx, in.Code, actor, st.BaseURL)
 	if err != nil {
 		s.github.Audit(ws, kind, actor, "github_app.created", "error", map[string]any{"error": err.Error()})
@@ -188,7 +208,7 @@ func (s *Server) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/github-app (admin): forget the app locally; it stays on GitHub.
 func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	info, err := s.github.Delete(r.Context())
@@ -212,7 +232,7 @@ func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/github-app/installations/sync (admin): re-list installations with the app JWT.
 func (s *Server) handleSyncGitHubInstallations(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	list, err := s.github.SyncInstallations(r.Context(), s.requestWorkspaceID(r))
@@ -230,7 +250,7 @@ func (s *Server) handleSyncGitHubInstallations(w http.ResponseWriter, r *http.Re
 // POST /api/github-app/installations/{id}/token-check (admin): mint an installation token and
 // report its expiry, never the token.
 func (s *Server) handleGitHubInstallationTokenCheck(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -275,6 +295,8 @@ type oauthState struct {
 	RedirectURI  string `json:"redirectUri"`
 	DesktopNonce string `json:"desktopNonce,omitempty"`
 	Standalone   bool   `json:"standalone,omitempty"`
+	// BindHash: hash of the browser-binding cookie set by the login request (TON-117).
+	BindHash string `json:"bindHash"`
 }
 
 // AuthProviders is GET /api/auth/providers (public): what the sign-in page can offer.
@@ -381,6 +403,7 @@ func (s *Server) handleGitHubLogin(w http.ResponseWriter, r *http.Request) {
 		RedirectURI:  redirectURI,
 		DesktopNonce: desktopNonce,
 		Standalone:   standalone,
+		BindHash:     s.bindOAuthBrowser(w, r, state, oauthStateTTL),
 	})
 	if err := s.kvValues().SetValue(ctx, kvOAuthPrefix+state, raw, oauthStateTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -435,14 +458,26 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state, code := q.Get("state"), q.Get("code")
-	raw, ok, err := s.kvValues().GetValue(ctx, kvOAuthPrefix+state)
-	if state == "" || code == "" || err != nil || !ok {
+	if state == "" || code == "" {
 		loginFailed(w, r, "invalid_state")
 		return
 	}
-	_ = s.kvValues().DeleteValue(ctx, kvOAuthPrefix+state)
+	raw, ok, err := s.takeFlowValue(ctx, kvOAuthPrefix+state) // single use
+	if err != nil || !ok {
+		loginFailed(w, r, "invalid_state")
+		return
+	}
 	var st oauthState
 	_ = json.Unmarshal(raw, &st)
+	// Only the browser that started this sign-in may finish it: a callback URL carried to
+	// another browser would sign that browser into someone else's account (login CSRF).
+	if !s.oauthBrowserMatches(w, r, state, st.BindHash) {
+		if s.github != nil {
+			s.github.Audit(s.workspaceID, "anonymous", "", "auth.github_login", "denied", map[string]any{"reason": "browser mismatch"})
+		}
+		loginFailed(w, r, "browser_mismatch")
+		return
+	}
 	var tok githubapp.UserToken
 	if st.Standalone {
 		tok, err = s.standaloneGitHubExchange(ctx, code, st.RedirectURI, st.Verifier)

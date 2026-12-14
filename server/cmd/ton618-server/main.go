@@ -352,7 +352,7 @@ func main() {
 	githubPlatform := githubapp.New(githubapp.Options{
 		DB: store, Secrets: secretBoxOrNil(secretBox), Telemetry: w5Telemetry,
 		APIBaseURL: os.Getenv("TON618_GITHUB_API_URL"), WebBaseURL: os.Getenv("TON618_GITHUB_WEB_URL"),
-		App: envGitHubApp,
+		App: envGitHubApp, MultiTenant: cfg.AuthMode == "jwt",
 	})
 	hostGH := grants.HostNodeResolver(nodeHub, "")
 	if cfg.AuthMode == "jwt" {
