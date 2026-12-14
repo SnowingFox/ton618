@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -98,6 +99,7 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	}
 	current := id == p.SessionID || (chain != "" && chain == p.SessionSID)
 	s.auditSession(r, p, "auth.session_revoked", map[string]any{"sessionId": id, "current": current})
+	s.closeSessionSockets(sessionChain(chain, id)) // TON-124: its open sockets end too
 	if current && auth.BearerToken(r) == "" {
 		// Ending the current browser session signs this tab out too.
 		http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
@@ -116,6 +118,10 @@ func (s *Server) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.auditSession(r, p, "auth.sessions_revoked", map[string]any{"revoked": n})
+	if s.realtimeHub != nil {
+		// TON-124: the ended sessions' open sockets close too; this one's stay.
+		s.realtimeHub.DisconnectUserSessions(p.UserID, realtime.SessionCredential(sessionChain(p.SessionSID, p.SessionID)))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
 }
 
