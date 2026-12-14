@@ -1,4 +1,8 @@
-import type { TurnAttachment, UploadedAttachmentResponse } from "@ton618/core";
+import {
+  Ton618ApiError,
+  type TurnAttachment,
+  type UploadedAttachmentResponse,
+} from "@ton618/core";
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/png",
@@ -10,10 +14,11 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 /** Maximum byte size per image attachment (10 MB, matching harness vision limits). */
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 /**
- * Maximum byte size per uploaded file attachment (100 MB), matching Cloudflare's
- * 100 MB single-request upload limit on free plans.
+ * Maximum byte size per uploaded file attachment (95 MiB).
+ * Leaves headroom for multipart boundaries/headers under Cloudflare's 100 MB free-plan
+ * single-request limit so files near the cap are never rejected by the edge proxy.
  */
-export const MAX_FILE_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+export const MAX_FILE_ATTACHMENT_BYTES = 95 * 1024 * 1024;
 /** Backwards-compatible alias for the image attachment size limit (10 MB). */
 export const MAX_ATTACHMENT_BYTES = MAX_IMAGE_ATTACHMENT_BYTES;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
@@ -46,6 +51,11 @@ export interface ComposerAttachmentItem {
   progress: number;
   stage?: AttachmentProcessingStage;
   error?: string;
+  /**
+   * Whether an errored attachment can be retried (true for transient network / 5xx / aborted
+   * failures; false for permanent validation errors like too large, unsupported type, or too many).
+   */
+  retryable?: boolean;
   /** Underlying wire-ready TurnAttachment when `status === "ready"`. */
   attachment?: TurnAttachment;
 }
@@ -231,7 +241,7 @@ export function validateAttachmentFile(
   if (file.size > MAX_FILE_ATTACHMENT_BYTES) {
     return {
       ok: false,
-      reason: `"${file.name || "File"}" exceeds the 100 MB upload limit.`,
+      reason: `"${file.name || "File"}" exceeds the 95 MB upload limit.`,
     };
   }
   return {
@@ -239,6 +249,35 @@ export function validateAttachmentFile(
     kind: "file",
     mimeType: mime || "application/octet-stream",
   };
+}
+
+const NON_RETRYABLE_ERROR_RE =
+  /exceeds|too large|payload|413|unsupported|not a supported|too many|up to \d+ attachments|invalid\s+(?:attachment|format|mime|type)|sign in|unauthorized|forbidden/i;
+
+/**
+ * Determine from an error message string whether retrying could succeed (transient) vs
+ * permanent validation failure (too large, unsupported type, too many files, auth error).
+ */
+export function isRetryableErrorText(error?: string): boolean {
+  const trimmed = (error ?? "").trim();
+  if (!trimmed) return true;
+  return !NON_RETRYABLE_ERROR_RE.test(trimmed);
+}
+
+/**
+ * Return true only for transient attachment failures (network errors, 5xx, 408/429, aborted);
+ * return false for permanent validation/client errors (413 too large, 400/415 unsupported type,
+ * 401/403/422) where retrying cannot succeed.
+ */
+export function isRetryableAttachmentError(err: unknown): boolean {
+  if (err instanceof Ton618ApiError) {
+    return err.status >= 500 || err.status === 408 || err.status === 429;
+  }
+  if (err instanceof Error) {
+    if (err.name === "AbortError") return true;
+    return isRetryableErrorText(err.message);
+  }
+  return true;
 }
 
 /**
