@@ -792,6 +792,50 @@ export interface Ton618ApiClientOptions {
   getAuthToken?: () => string | null | undefined;
 }
 
+/**
+ * Only inline `data:` URLs carry image bytes. A `blob:` URL (the composer's local preview) or a
+ * server attachment URL (`/api/attachments/{id}`, `/api/threads/{id}/attachments/{attId}`, also
+ * absolute) is a reference the server must resolve, never base64 (TON-87).
+ */
+export function isInlineAttachmentData(dataUrl: string | undefined | null): boolean {
+  return typeof dataUrl === "string" && dataUrl.trim().startsWith("data:");
+}
+
+const ATTACHMENT_URL_RE =
+  /\/api\/(?:attachments\/([^/?#]+)|threads\/[^/?#]+\/attachments\/[^/?#]+)(?:[?#].*)?$/;
+
+/** The uploaded blob id an `/api/attachments/{id}` URL carries, if any. */
+export function blobIdFromAttachmentUrl(dataUrl: string | undefined | null): string | undefined {
+  if (typeof dataUrl !== "string") return undefined;
+  const m = ATTACHMENT_URL_RE.exec(dataUrl.trim());
+  if (!m || !m[1] || m[1] === "upload") return undefined;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return m[1];
+  }
+}
+
+/**
+ * Wire form of outgoing attachments: uploaded attachments travel as `blobId` only, and a
+ * `blob:` or `/api/...` URL is never sent as `dataUrl` (the server would try to decode it as
+ * base64). A compact `/api/threads/{id}/attachments/{attId}` URL is dropped and the attachment
+ * keeps its `id`, which the server resolves within the thread. Inline `data:` URLs (CLI, older
+ * clients, offline fallback) pass through unchanged.
+ */
+export function toWireAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): TurnAttachment[] | undefined {
+  if (!attachments) return undefined;
+  return attachments.map((att) => {
+    const dataUrl = att.dataUrl;
+    if (dataUrl === undefined || isInlineAttachmentData(dataUrl)) return att;
+    const { dataUrl: _dropped, ...rest } = att;
+    const blobId = att.blobId || blobIdFromAttachmentUrl(dataUrl);
+    return blobId ? { ...rest, blobId } : rest;
+  });
+}
+
 export class Ton618ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -1478,7 +1522,9 @@ export class Ton618ApiClient {
   createThread(input: CreateThreadInput): Promise<Thread> {
     return this.request<Thread>("/api/threads", {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
@@ -1812,7 +1858,9 @@ export class Ton618ApiClient {
   async sendTurn(threadId: string, input: SendTurnInput): Promise<SendTurnResult> {
     const res = await this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/turns`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
     if (!isSteeredTurnResponse(res)) {
       this.resolveAttachmentDataUrls([res], undefined);
@@ -1827,7 +1875,9 @@ export class Ton618ApiClient {
   tellThread(threadId: string, input: TellThreadInput): Promise<SendTurnResult> {
     return this.request<SendTurnResult>(`/api/threads/${enc(threadId)}/messages`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
@@ -1840,7 +1890,9 @@ export class Ton618ApiClient {
       `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/edit`,
       {
         method: "POST",
-        body: input,
+        body: input.attachments
+          ? { ...input, attachments: toWireAttachments(input.attachments) }
+          : input,
       },
     );
     this.resolveAttachmentDataUrls([res], undefined);
@@ -1871,7 +1923,9 @@ export class Ton618ApiClient {
       `/api/threads/${enc(threadId)}/steer`,
       {
         method: "POST",
-        body: attachments?.length ? { text, attachments } : { text },
+        body: attachments?.length
+          ? { text, attachments: toWireAttachments(attachments) }
+          : { text },
       },
     );
   }
@@ -1900,7 +1954,9 @@ export class Ton618ApiClient {
   askBtw(threadId: string, input: BtwQuestionInput): Promise<BtwAnswer> {
     return this.request<BtwAnswer>(`/api/threads/${enc(threadId)}/btw`, {
       method: "POST",
-      body: input,
+      body: input.attachments
+        ? { ...input, attachments: toWireAttachments(input.attachments) }
+        : input,
     });
   }
 
