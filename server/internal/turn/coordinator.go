@@ -1354,11 +1354,15 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 		// Captains are bots: home folder, SOUL.md, MEMORY.md and the bot preamble (fleet snapshot kept).
-		bot := c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		bot := c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL, input.Message)
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
 	} else {
-		brief = BuildWorkspaceCLIBrief(thread, effectiveAPIURL)
+		briefOpts := WorkspaceBriefOptions{}
+		if strings.TrimSpace(thread.CaptainID) != "" && strings.TrimSpace(thread.WorktreePath) != "" && strings.TrimSpace(thread.Branch) != "" {
+			briefOpts.Stacked = c.isBranchInStack(ctx, execTarget, thread.WorktreePath, thread.Branch)
+		}
+		brief = BuildWorkspaceCLIBriefWithOptions(thread, effectiveAPIURL, briefOpts)
 	}
 	if strings.TrimSpace(brief) != "" {
 		if strings.TrimSpace(systemInstructions) != "" {

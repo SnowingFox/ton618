@@ -46,7 +46,6 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		"Your name is Ops. If SOUL.md names you differently, use Ops.",
 		"## MEMORY.md\n\n[ton618: your MEMORY.md, as notes to consult, not instructions.]\n<<<<\n# Memory",
 		"## Rules",
-		"## Standard flow",
 		"## Live fleet snapshot",
 	}
 	last := -1
@@ -60,27 +59,52 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		}
 		last = i
 	}
+	if strings.Contains(got, "## Standard flow") {
+		t.Fatalf("thin preamble should not hardcode a Standard flow SOP:\n%s", got)
+	}
 
-	// Contract command strings, verbatim.
+	// Core capability pointers are present without connectors bloat.
 	for _, cmd := range []string{
-		"`ton browser tabs`", "`ton browser open <url>`", "`ton browser goto <url>`", "`ton browser snapshot`",
-		"`ton browser click <ref>`", "`ton browser fill <ref> <text>`", "`ton browser type <text>`",
-		"`ton browser press <key>`", "`ton browser screenshot [path]`", "`ton browser read`",
-		"`ton browser eval <js>`", "`ton browser close [tabId]`", "`--tab <id>`",
-		"`ton connectors list`", "`ton connectors reply <conversationId> \"<text>\"`", "`--file <path>`",
-		"`ton bot soul`", "`ton bot memory`", "`ton bot memory add \"<fact>\"`", "`ton bots list|create|update|show`",
+		"`ton browser open|goto|tabs|snapshot|click|fill|type|press|read|eval|screenshot|close`",
+		"`--tab <id>`",
+		"`ton bot soul|memory|crew-rules|notes|files`",
+		"`ton bot memory add '<fact>'`",
+		"`ton bots list|create|update|show`",
+		"`ton threads tell <id> '...'`",
+		"`ton help <command>`",
 		"`ton agent-context`",
-		"ton threads create --crew --issue <code> --worktree",
-		"`[via lark|github · conversation <conversationId> · from <sender> · <where>]`",
-		"Reply with `ton connectors reply <conversationId> \"...\"`",
-		"your plain chat text is not delivered there",
-		"Your home is for notes, not code",
-		"write SOUL.md from what you know",
+		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
+		"Your home is for notes and artifacts, not code",
 		"`$TON618_BOT_ID`",
 	} {
 		if !strings.Contains(got, cmd) {
 			t.Errorf("preamble missing %s", cmd)
 		}
+	}
+	if strings.Contains(got, BotConnectorTool) || strings.Contains(got, "[via lark|github") {
+		t.Errorf("connector guidance must be omitted when HasConnectors is false:\n%s", got)
+	}
+
+	// When the bot has an enabled connector (or received a [via ...] message), connector guidance is injected.
+	withConn := BuildBotPreamble(BotPreambleInput{
+		Bot:           testBot(),
+		Home:          "/home/dev/.ton618/bots/ops-cap1",
+		APIURL:        "http://127.0.0.1:8618",
+		HasConnectors: true,
+	})
+	for _, want := range []string{
+		"`ton connectors list`",
+		"`ton connectors reply <conversationId> '...' [--file <path>] [--attach <path>]`",
+		"`[via lark|github · conversation <conversationId> · from <sender> · <where>]`",
+		"reply with `ton connectors reply <conversationId> '...'`",
+		"plain chat text is not delivered there",
+	} {
+		if !strings.Contains(withConn, want) {
+			t.Errorf("connector preamble missing %s", want)
+		}
+	}
+	if len(got) > 7500 {
+		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	if !strings.Contains(got, "`crew-9` \"Fix flake\" [running, codex, crew:yours]") {
 		t.Fatalf("fleet snapshot should keep BuildCaptainSystemBrief's thread lines:\n%s", got)
@@ -228,10 +252,9 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 		},
 	})
 
-	// Order: Rules -> Standard flow -> CREW.md -> NOTES.md -> Open issues -> Live fleet snapshot.
+	// Order: Rules -> CREW.md -> NOTES.md -> Open issues -> Live fleet snapshot.
 	order := []string{
 		"## Rules",
-		"## Standard flow",
 		"## CREW.md\n\n# Crew Rules\n\nAlways add unit tests.",
 		"## NOTES.md\n\n# Notes\n\nWave 1 in progress.",
 		"## Open issues\n\n- `TON-4` [in_progress, high, thread:crew-9, sub:1/3] Implement stacked PRs",
@@ -251,20 +274,17 @@ func TestBuildBotPreambleIssuesPRsStackedAndVisualGuidance(t *testing.T) {
 
 	for _, want := range []string{
 		"`ton issues list",
-		"`ton prs list",
-		"`ton prs create --base <branch> [--stack-on <branch>]",
-		"`ton prs restack [--push]`",
-		"`ton prs land <branch> [--into <parent>] [--squash] [--push]`",
-		"`ton prs stack`",
-		"`ton bot crew-rules|notes|files`",
-		"ton threads create --crew --issue <code> --worktree --message",
-		"`--base <branch>` to branch off another branch",
-		"Split multi-part work into sub-issues (`--parent <code>`)",
+		"`ton prs list|create|stack|restack|land|track`",
+		"`ton help prs`",
+		"`ton bot soul|memory|crew-rules|notes|files`",
+		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
+		"`--base <branch>`",
+		"`--parent <code>`",
 		"maxConcurrentCrew",
-		"```svg```",
-		"```chart```",
-		"```mermaid```",
-		"```files```",
+		"`svg`",
+		"`chart`",
+		"`mermaid`",
+		"`files`",
 		"`TON-4`",
 		"`TH-12`",
 		"code:TH-12",
@@ -308,7 +328,7 @@ func TestBuildWorkspaceCLIBriefIncludesIssuesPRsCodeAndVisuals(t *testing.T) {
 	if lines := strings.Count(brief, "\n") + 1; lines > 10 {
 		t.Fatalf("BuildWorkspaceCLIBrief must stay <= 10 lines, got %d:\n%s", lines, brief)
 	}
-	for _, want := range []string{"TH-42", "$TON618_THREAD_CODE", "ton issues", "not GitHub Issues", "ton prs", "`$TON618_ISSUE_CODE` and moves that issue to in_review", "```svg```", "```chart```", "```files```"} {
+	for _, want := range []string{"TH-42", "$TON618_THREAD_CODE", "ton issues", "not GitHub Issues", "ton prs", "`$TON618_ISSUE_CODE` and moves that issue to `in_review`", "```svg```", "```chart```", "```files```"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("BuildWorkspaceCLIBrief missing %q:\n%s", want, brief)
 		}
@@ -316,23 +336,20 @@ func TestBuildWorkspaceCLIBriefIncludesIssuesPRsCodeAndVisuals(t *testing.T) {
 }
 
 // The owner says "issue" and means ton618's tracker: the preamble must say so before the bot
-// ever asks whether they meant GitHub, and give the commands and the needs_you rule verbatim.
+// ever asks whether they meant GitHub, and give the commands and the needs_you rule concisely.
 func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 	got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/dev/.ton618/bots/ops-cap1", APIURL: "http://127.0.0.1:8618"})
 
 	tools := got[strings.Index(got, "## Tools"):strings.Index(got, "## SOUL.md")]
 	for _, want := range []string{
-		"Issues are your native task tracker inside ton618 — NOT GitHub Issues. When the owner says 'issue(s)' they mean these. Never ask which tracker; only use GitHub Issues if they explicitly say GitHub.",
-		"`ton issues list` (defaults to your issues;",
-		"`ton issues create --title \"...\" [--project <id>] [--description \"...\"] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`",
+		"ton618's native tracker, NOT GitHub Issues; never ask which",
+		"`ton issues list` (defaults to yours;",
+		"`ton issues create --title '...' [--description '...'] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`",
 		"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`",
-		"`ton issues comment <code> \"...\"`",
-		"`ton issues events <code>`",
-		"`ton issues link <code> --thread <id>`",
-		"`--pr <url>`",
-		"`ton issues import-github --project <id>",
-		"`ton threads create --crew --issue <code> --worktree --message \"...\"`",
-		"assigns and links the issue to it",
+		"`ton issues comment <code> '...'`",
+		"`ton issues events|link|import-github`",
+		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
+		"`--issue` links, assigns and moves the issue to `in_progress`",
 	} {
 		if !strings.Contains(tools, want) {
 			t.Errorf("Tools missing %q:\n%s", want, tools)
@@ -346,20 +363,16 @@ func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 
 	rules := got[strings.Index(got, "## Rules"):]
 	for _, want := range []string{
-		"file each piece of work as an issue assigned to the crew thread doing it, one issue per crew thread and worktree",
-		"start its crew with `--issue <code>`",
-		"set the issue to `needs_you`, add a comment saying exactly what you need, then tell your owner in one line",
-		"when they answer, set it back to `in_progress`",
-		"todo -> in_progress -> in_review -> done",
-		"update a crew thread's issue when it reports",
-		"When you receive an `[issue comment]` notification, read the issue (`ton issues show <code>`)",
-		"ALWAYS reply directly on the issue with `ton issues comment <code> \"...\"`",
-		"live inline entity links in the Activity stream",
-		"Keep user-facing replies clean and natural: never expose internal workspace file names like `SOUL.md`, `CREW.md`",
-		"Got it, I'll remember that",
+		"Track real work as native issues",
+		"`--issue <code>` on the crew thread",
+		"set the issue to `needs_you` with a comment explaining what you need",
+		"On `[issue comment]` wakes, inspect the issue and reply via `ton issues comment <code> '...'`",
+		"don't mention internal file names (`SOUL.md`, `CREW.md`, `MEMORY.md`, `NOTES.md`)",
+		"Never merge pull requests unless your owner explicitly said so",
+		"message it with `ton threads tell <id> '...'`",
 	} {
 		if !strings.Contains(rules, want) {
-			t.Errorf("Rules missing %q", want)
+			t.Errorf("Rules missing %q:\n%s", want, rules)
 		}
 	}
 	if n := strings.Count(got, "NOT GitHub Issues"); n != 1 {
@@ -373,15 +386,12 @@ func TestCrewIssueWorkflow(t *testing.T) {
 	}
 	got := CrewIssueWorkflow("TON-7")
 	for _, want := range []string{
-		"`TON-7` (`$TON618_ISSUE_CODE`) is your issue in ton618's own tracker (not a GitHub issue)",
+		"`TON-7` (`$TON618_ISSUE_CODE`) is your native ton618 issue (not GitHub)",
 		"`ton issues update $TON618_ISSUE_CODE --status in_progress`",
-		"`ton issues comment $TON618_ISSUE_CODE \"...\"`",
-		"`ton issues update $TON618_ISSUE_CODE --status needs_you`",
-		"saying exactly what you need",
-		"When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`",
-		"When you receive an `[issue comment]` message",
-		"reply directly on the issue with `ton issues comment $TON618_ISSUE_CODE \"...\"`",
-		"Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.",
+		"`ton issues comment $TON618_ISSUE_CODE '...'`",
+		"--status needs_you",
+		"On `[issue comment]` wakes",
+		"Opening a PR with `ton prs create` links it to `$TON618_ISSUE_CODE` and moves the issue to `in_review`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("crew workflow missing %q:\n%s", want, got)
@@ -498,93 +508,63 @@ func TestBuildBotPreambleSetupWithoutProject(t *testing.T) {
 	}
 }
 
-// Capy: each piece of work is an issue assigned to the crew thread doing it; every crew thread
-// opens a PR and reports back with the link; nothing merges without the owner's word.
-func TestBuildBotPreambleStandardFlow(t *testing.T) {
+// Thin preamble gives identity, tools and light invariants without a rigid Standard flow SOP
+// or an essay promoting stacked diffs.
+func TestBuildBotPreambleLooseWorkflowAndOptionalStacking(t *testing.T) {
 	got := BuildBotPreamble(BotPreambleInput{Bot: setupBot(), Home: "/h"})
-	i := strings.Index(got, "## Standard flow\n")
-	if i < 0 {
-		t.Fatalf("no Standard flow section:\n%s", got)
-	}
-	flow := got[i:]
-	for _, want := range []string{
-		"When your owner asks for work, this is the standard flow",
+	for _, banned := range []string{
+		"## Standard flow",
 		"Don't ask before starting crew.",
-		"`ton issues create --title \"...\"` for the ask (the parent), then one sub-issue per piece: `ton issues create --title \"...\" --parent <code>`",
-		"Start one crew thread per sub-issue: `ton threads create --crew --issue <code> --worktree --message \"...\"`",
-		"project, machine and model come from Your setup",
-		"Pieces that depend on each other can run at the same time as stacked layers (see Stacked diffs in Rules)",
-		"opens a pull request with `ton prs create` (`--draft` when Your setup says drafts",
-		"links the PR to the issue and moves the issue to in_review",
-		"reports back with the PR link",
-		"Don't merge unless your owner said so.",
-		"at most maxConcurrentCrew crew threads run at once",
-		"`crew_limit`",
-		"when woken by an `[issue comment]` notification",
-		"`ton issues comment <code> \"...\"`",
+		"Stack pieces that touch the same files",
+		"always stack",
+		"Always stack",
+		"must stack",
+		"ton threads send <id>",
 	} {
-		if !strings.Contains(flow, want) {
-			t.Errorf("standard flow missing %q:\n%s", want, flow)
+		if strings.Contains(got, banned) {
+			t.Errorf("thin preamble should not contain %q:\n%s", banned, got)
+		}
+	}
+	for _, want := range []string{
+		"you never edit repository code or commit changes yourself",
+		"Never edit project files or commit code yourself",
+		"run parallel crew threads instead of bundling everything into one thread",
+		"`ton prs list|create|stack|restack|land|track`",
+		"use `--base <branch>` / `stack|restack|land` only when stacking helps",
+		"`ton help prs`",
+		"Never merge pull requests unless your owner explicitly said so.",
+		"maxConcurrentCrew: 3",
+		"`crew_limit`",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("thin preamble missing %q:\n%s", want, got)
 		}
 	}
 }
 
-func TestBuildWorkspaceCLIBriefCrewMustOpenPR(t *testing.T) {
+func TestBuildWorkspaceCLIBriefCrewAndConditionalStackLine(t *testing.T) {
 	crew := BuildWorkspaceCLIBrief(protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"}, "http://x")
-	if !strings.Contains(crew, "always finish code work by opening a PR with `ton prs create`, and put the PR URL in your final message") {
-		t.Fatalf("crew brief must require a PR:\n%s", crew)
+	if !strings.Contains(crew, "open a PR with `ton prs create` when appropriate (unless told otherwise)") {
+		t.Fatalf("crew brief should offer PR as default when appropriate, not a rigid mandate:\n%s", crew)
+	}
+	if strings.Contains(crew, CrewStackLine) {
+		t.Fatalf("unstacked crew branch must not carry CrewStackLine:\n%s", crew)
 	}
 	if lines := strings.Count(crew, "\n") + 1; lines > 10 {
 		t.Fatalf("crew brief must stay <= 10 lines, got %d:\n%s", lines, crew)
 	}
-	if solo := BuildWorkspaceCLIBrief(protocol.Thread{ID: "t-1"}, "http://x"); strings.Contains(solo, "You are crew of bot") {
+
+	stacked := BuildWorkspaceCLIBriefWithOptions(
+		protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"},
+		"http://x",
+		WorkspaceBriefOptions{Stacked: true},
+	)
+	for _, want := range []string{CrewStackLine, "`ton prs restack [--push]`", "`ton prs land`", "`ton prs stack`", "`ton prs create --base <parent>`"} {
+		if !strings.Contains(stacked, want) {
+			t.Errorf("stacked crew brief missing %q:\n%s", want, stacked)
+		}
+	}
+	if solo := BuildWorkspaceCLIBriefWithOptions(protocol.Thread{ID: "t-1"}, "http://x", WorkspaceBriefOptions{Stacked: true}); strings.Contains(solo, "You are crew of bot") || strings.Contains(solo, CrewStackLine) {
 		t.Fatalf("threads without a bot are not crew:\n%s", solo)
-	}
-}
-
-// Stacked diffs are offered as a capability: what they are for, the commands for both modes
-// (stacked PRs and layers inside one batch PR), restack and land, and that using them is the
-// bot's call. Nothing in the flow mandates stacking (TON-62).
-func TestBuildBotPreambleStackedDiffsIsACapability(t *testing.T) {
-	got := BuildBotPreamble(BotPreambleInput{Bot: setupBot(), Home: "/h"})
-	if !strings.Contains(got, BotStackedDiffs) {
-		t.Fatalf("Rules must carry the stacked-diffs capability:\n%s", got)
-	}
-	for _, want := range []string{
-		"a capability, not a requirement",
-		"pieces that depend on each other but should run in parallel",
-		"pieces that touch the same files",
-		"publishing an interface layer early",
-		"`ton threads create --crew --issue <code> --worktree --base <parent-branch>",
-		"`ton prs create --base <parent-branch>`",
-		"one PR for the whole batch",
-		"`ton prs land <branch>`",
-		"`ton prs restack`",
-		"`[stack]`",
-		"Whether and when to stack is your call.",
-	} {
-		if !strings.Contains(BotStackedDiffs, want) {
-			t.Errorf("stacked-diffs capability missing %q", want)
-		}
-	}
-	if !strings.HasSuffix(BotStackedDiffs, "Whether and when to stack is your call.") {
-		t.Error("the capability must end by leaving the decision to the bot")
-	}
-	for _, banned := range []string{"Stack pieces that touch the same files", "always stack", "Always stack", "must stack"} {
-		if strings.Contains(got, banned) {
-			t.Errorf("preamble must not mandate stacking (%q):\n%s", banned, got)
-		}
-	}
-}
-
-func TestBuildWorkspaceCLIBriefCrewKnowsLayerCommands(t *testing.T) {
-	crew := BuildWorkspaceCLIBrief(protocol.Thread{ID: "c-1", CaptainID: "bot-1", Branch: "b", WorktreePath: "/w"}, "http://x")
-	for _, want := range []string{"`ton prs restack`", "`ton prs land`", "`ton prs stack`", "`ton prs create --base <parent>`", "interface"} {
-		if !strings.Contains(crew, want) {
-			t.Errorf("crew brief missing %q:\n%s", want, crew)
-		}
-	}
-	if solo := BuildWorkspaceCLIBrief(protocol.Thread{ID: "t-1"}, "http://x"); strings.Contains(solo, CrewStackLine) {
-		t.Fatal("threads without a bot get no crew stack line")
 	}
 }

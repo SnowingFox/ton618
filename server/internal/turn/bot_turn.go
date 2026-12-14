@@ -25,6 +25,12 @@ type BotHomeStore interface {
 	SetThreadBotHome(ctx context.Context, threadID, home string) error
 }
 
+// BotConnectorStore is an optional Store extension (implemented by *db.DB) used to check
+// whether a bot has any enabled external connector so connector guidance is injected only when needed.
+type BotConnectorStore interface {
+	ListConnectors(ctx context.Context, workspaceID string) ([]protocol.Connector, error)
+}
+
 // botFileHashes are the SOUL.md / MEMORY.md / CREW.md / NOTES.md hashes a bot's live session last saw.
 type botFileHashes struct {
 	soul      string
@@ -171,10 +177,17 @@ func (c *Coordinator) prepareBotTurn(
 	turnIndex int,
 	fleet *protocol.FleetSummary,
 	apiURL string,
+	userMessage string,
 ) botTurn {
 	out := botTurn{}
 	freshSession := strings.TrimSpace(thread.HarnessSessionID) == ""
-	in := BotPreambleInput{Bot: thread, Cwd: cwd, Fleet: fleet, APIURL: apiURL}
+	in := BotPreambleInput{
+		Bot:           thread,
+		Cwd:           cwd,
+		Fleet:         fleet,
+		APIURL:        apiURL,
+		HasConnectors: c.botHasConnectors(ctx, thread, userMessage),
+	}
 	in.Setup = c.loadBotSetup(ctx, thread)
 
 	c.cfgMu.RLock()
@@ -222,6 +235,31 @@ func (c *Coordinator) prepareBotTurn(
 }
 
 const botSetupTimeout = 4 * time.Second
+
+// botHasConnectors reports whether connector tool/reply guidance should be injected for this
+// bot turn: true when the incoming message arrived via a connector or when the bot has at least
+// one enabled connector bound to it.
+func (c *Coordinator) botHasConnectors(ctx context.Context, thread protocol.Thread, userMessage string) bool {
+	if strings.HasPrefix(strings.TrimSpace(userMessage), "[via ") {
+		return true
+	}
+	cs, ok := c.store.(BotConnectorStore)
+	if !ok {
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	list, err := cs.ListConnectors(checkCtx, thread.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, conn := range list {
+		if conn.Enabled && strings.TrimSpace(conn.BotID) == thread.ID {
+			return true
+		}
+	}
+	return false
+}
 
 // loadBotSetup reads what "Your setup" says: the bot's project and repository, the target it
 // runs on, and the names of crew placement overrides. Lookups that fail are left out.

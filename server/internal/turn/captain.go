@@ -126,10 +126,23 @@ const CommitCoAuthorTrailer = "Co-Authored-By: Ton618 <noreply@ton618.dev>"
 // CommitAttributionNote is appended to every agent turn's system instructions.
 const CommitAttributionNote = "## Commit attribution\nWhen you create a git commit, end the message with this trailer line (keep any other trailers you already add):\n`" + CommitCoAuthorTrailer + "`"
 
+// WorkspaceBriefOptions customizes the workspace CLI brief injected into non-Captain threads.
+type WorkspaceBriefOptions struct {
+	// Stacked adds stacked-branch instructions when the crew thread's branch actually has a
+	// recorded parent or child layer.
+	Stacked bool
+}
+
 // BuildWorkspaceCLIBrief generates a concise (<=10 lines) Ton618 workspace, worktree, machine,
 // and `ton` CLI brief injected into non-Captain threads so any session can manage branches,
 // worktrees, and workspace state without bloating normal coding prompts.
 func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
+	return BuildWorkspaceCLIBriefWithOptions(thread, apiURL, WorkspaceBriefOptions{})
+}
+
+// BuildWorkspaceCLIBriefWithOptions is BuildWorkspaceCLIBrief with conditional guidance (such
+// as stacked-branch hints when the thread actually sits in a stack).
+func BuildWorkspaceCLIBriefWithOptions(thread protocol.Thread, apiURL string, opts WorkspaceBriefOptions) string {
 	var sb strings.Builder
 
 	sb.WriteString("## Ton618 Workspace CLI\n")
@@ -139,13 +152,17 @@ func BuildWorkspaceCLIBrief(thread protocol.Thread, apiURL string) string {
 		sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`$TON618_THREAD_ID`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, apiURL))
 	}
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
-	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|send|steer|cancel`.\n")
-	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|create|update|comment|events`, `ton prs list|stack|create|restack|land` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to in_review); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
+	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|tell|send|steer|cancel`.\n")
+	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|create|update|comment|events`, `ton prs list|create|stack|restack|land` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to `in_review`); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + " Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
 	if botID := strings.TrimSpace(thread.CaptainID); botID != "" && !thread.IsCaptain {
-		sb.WriteString("- You are crew of bot `" + botID + "`, which hears when your turn ends: always finish code work by opening a PR with `ton prs create`, and put the PR URL in your final message. " + CrewStackLine + "\n")
+		line := "- You are crew of bot `" + botID + "`, which wakes when your turn ends. For code changes, commit on your branch and open a PR with `ton prs create` when appropriate (unless told otherwise), and include your result or PR URL in your final message."
+		if opts.Stacked {
+			line += " " + CrewStackLine
+		}
+		sb.WriteString(line + "\n")
 	}
 	if strings.TrimSpace(thread.WorktreePath) != "" {
 		sb.WriteString("- You are in an isolated worktree on branch `" + thread.Branch + "`; other agents may work in sibling worktrees of the same repo.\n")
@@ -162,19 +179,17 @@ func CrewIssueWorkflow(code string) string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("`" + code + "` (`$TON618_ISSUE_CODE`) is your issue in ton618's own tracker (not a GitHub issue). Keep it current:\n")
-	sb.WriteString("- When you start: `ton issues update $TON618_ISSUE_CODE --status in_progress`.\n")
-	sb.WriteString("- At each milestone: `ton issues comment $TON618_ISSUE_CODE \"...\"` with what is done and what is next.\n")
-	sb.WriteString("- Blocked on the owner (a decision, approval or access): `ton issues update $TON618_ISSUE_CODE --status needs_you`, then `ton issues comment $TON618_ISSUE_CODE \"...\"` saying exactly what you need.\n")
-	sb.WriteString("- When unblocked or after the owner answers: `ton issues update $TON618_ISSUE_CODE --status in_progress`, then carry on.\n")
-	sb.WriteString("- When you receive an `[issue comment]` message, read the issue if needed (`ton issues show $TON618_ISSUE_CODE`), act on the feedback, and reply directly on the issue with `ton issues comment $TON618_ISSUE_CODE \"...\"` (citing canonical codes like `" + code + "` or `$TON618_THREAD_CODE`).\n")
-	sb.WriteString("- Always finish code work by opening a PR with `ton prs create` (it links to `$TON618_ISSUE_CODE` and moves it to in_review); report the PR URL in your final message.")
+	sb.WriteString("`" + code + "` (`$TON618_ISSUE_CODE`) is your native ton618 issue (not GitHub):\n")
+	sb.WriteString("- Keep status and progress current (`ton issues update $TON618_ISSUE_CODE --status in_progress`, `ton issues comment $TON618_ISSUE_CODE '...'`).\n")
+	sb.WriteString("- Blocked on owner input: set `--status needs_you` and comment what you need; resume `in_progress` once answered.\n")
+	sb.WriteString("- On `[issue comment]` wakes, act on the feedback and reply via `ton issues comment $TON618_ISSUE_CODE '...'`.\n")
+	sb.WriteString("- Opening a PR with `ton prs create` links it to `$TON618_ISSUE_CODE` and moves the issue to `in_review`.")
 	return sb.String()
 }
 
-// CrewStackLine is the crew's one line on stacked layers: what to run when its branch is
-// stacked on another (its bot started it with --base <parent>) or others build on it.
-const CrewStackLine = "Stacked layers: if your branch is stacked on another (`ton prs stack` shows its parent, ahead/behind and children): after the parent moves, commit and run `ton prs restack` (`--push` once pushed); if others build on you, commit and push the interface (types, stubs, file names) early; open your PR on the parent (`ton prs create --base <parent>`), or, when your bot said the batch ships as one PR, land the finished layer into its parent with `ton prs land` and report that instead."
+// CrewStackLine is injected into a crew thread's brief only when its branch actually participates
+// in a recorded stack (has a parent layer or children).
+const CrewStackLine = "Stacked branch: run `ton prs stack` to see parent/children, `ton prs restack [--push]` after the parent moves, `ton prs create --base <parent>` for a stacked PR, or `ton prs land` to merge into a batch branch."
 
 // CrewPRDraftNote is added to a crew thread's instructions when its bot opens PRs as drafts
 // (botConfig.prDefaultDraft).
