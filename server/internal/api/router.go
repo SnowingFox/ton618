@@ -113,6 +113,9 @@ type Server struct {
 	// Feishu/Lark bot QR setup sessions (built on first use; tests may preset larkRegistrar).
 	larkRegistrar *connectors.LarkRegistrar
 	larkRegOnce   sync.Once
+	// larkUserAuth confirms the Lark account behind a binding link (TON-131); nil = the real
+	// Feishu/Lark hosts. Tests preset a fake.
+	larkUserAuth connectors.LarkUserAuth
 
 	// devAuth is config.DevAuthEnabled: /api/dev/auth/* (developer mock sign-in) is mounted.
 	devAuth bool
@@ -838,6 +841,11 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)
 		api.Get("/connectors/lark/bind/{token}", s.handleGetLarkBind)
 		api.Post("/connectors/lark/bind/{token}", s.handleConfirmLarkBind)
+		api.Post("/connectors/lark/bind/{token}/verify", s.handleStartLarkBindVerify)
+		api.Post("/connectors/lark/bind/{token}/verify/{id}", s.handlePollLarkBindVerify)
+		api.Post("/connectors/lark/bind/{token}/verify/{id}/confirm", s.handleConfirmLarkBindVerify)
+		api.Get("/connectors/lark/linked-accounts", s.handleListMyLinkedAccounts)
+		api.Delete("/connectors/lark/linked-accounts/{id}", s.handleUnlinkMyLinkedAccount)
 		api.Get("/connectors/conversations/{id}/files/{key}", s.handleGetConversationFile)
 		api.Get("/connectors/{id}/identities", s.handleListConnectorIdentities)
 		api.Delete("/connectors/{id}/identities/{identityId}", s.handleDeleteConnectorIdentity)

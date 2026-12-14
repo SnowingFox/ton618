@@ -59,6 +59,9 @@ const workspaceEventEnvelopeSchema = z.object({
     "browser.tabs",
     // Connector runner status (Settings → Connectors follows it live).
     "connectors.updated",
+    // A chat account was linked to / unlinked from me (TON-131).
+    "connector.account_linked",
+    "connector.account_unlinked",
     // Issues (board / sub-issues / links / comments).
     "issue.created",
     "issue.updated",

@@ -348,3 +348,34 @@ type ConnectorReplyResult struct {
 	ExternalIDs       []string `json:"externalIds,omitempty"`
 	URL               string   `json:"url,omitempty"`
 }
+
+// Account-link notices (TON-131), sent only to the ton618 user the chat account was linked to
+// or unlinked from (WorkspaceEvent.OnlyUserID), with the account in WorkspaceEvent.Linked.
+const (
+	ConnectorAccountLinkedEvent   = "connector.account_linked"
+	ConnectorAccountUnlinkedEvent = "connector.account_unlinked"
+)
+
+// ConnectorLinkedAccount is a chat account (a Lark open_id on one bot) linked to the caller,
+// listed under Settings › Integrations › Lark / Feishu so they can see and remove their links.
+type ConnectorLinkedAccount struct {
+	ID            string `json:"id"`
+	ConnectorID   string `json:"connectorId"`
+	ConnectorName string `json:"connectorName"`
+	BotID         string `json:"botId"`
+	BotName       string `json:"botName"`
+	Cloud         string `json:"cloud"` // "Feishu" | "Lark"
+	// ExternalName is the person's name in Lark as seen when they linked ("" when unknown).
+	ExternalName string `json:"externalName,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	// Via is how the link ended, on unlink notices: "chat" (/unlink) or "settings".
+	Via string `json:"via,omitempty"`
+}
+
+// LarkCloudName is the product name for a Lark connector domain ("lark" → "Lark", else "Feishu").
+func LarkCloudName(domain string) string {
+	if domain == "lark" || domain == "Lark" || domain == "LARK" {
+		return "Lark"
+	}
+	return "Feishu"
+}

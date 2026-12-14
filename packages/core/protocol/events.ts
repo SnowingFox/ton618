@@ -551,6 +551,12 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A chat account was linked to, or unlinked from, the signed-in user (sent to them only). */
+      type: "connector.account_linked" | "connector.account_unlinked";
+      linked?: import("./connectors").ConnectorLinkedAccount;
+      ts?: string;
+    }
+  | {
       /** The desktop browser's tab list changed (or its host went online/offline). */
       type: "browser.tabs";
       status?: "online" | "offline";
