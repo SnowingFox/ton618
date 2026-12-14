@@ -67,6 +67,8 @@ export const runThreadsCreateCommand = async (
     ? await resolveIssueUuid(client, issueRaw)
     : undefined;
 
+  const flowRaw = optRef(options.flow);
+  const flowRef = flowRaw ? (/^\d+$/.test(flowRaw) ? `FL-${flowRaw}` : flowRaw) : undefined;
   const initialMessage = options.message?.trim() || positionalMessage?.trim();
 
   const payload: CreateThreadInput = {
@@ -79,6 +81,8 @@ export const runThreadsCreateCommand = async (
     baseBranch: optString(options.base),
     createWorktree: options.worktree ? true : undefined,
     issueId,
+    flowId: flowRef,
+    flowStep: flowRef ? optString(options.step)?.toLowerCase() : undefined,
     harness: options.harness,
     modelKey: options.model?.trim() || undefined,
     routeId: options.route?.trim() || undefined,

@@ -667,6 +667,17 @@ func (s *Server) Router() http.Handler {
 		api.Delete("/issues/{id}/links/{linkId}", s.handleRemoveIssueLink)
 		api.Post("/issues/{id}/comments", s.handleAddIssueComment)
 
+		// Flows (a captain's drawn plan per request: steps linked to issues and crew)
+		api.Get("/flows", s.handleListFlows)
+		api.Post("/flows", s.handleCreateFlow)
+		api.Get("/flows/{id}", s.handleGetFlow)
+		api.Get("/flows/{id}/events", s.handleListFlowEvents)
+		api.Patch("/flows/{id}", s.handleUpdateFlow)
+		api.Delete("/flows/{id}", s.handleDeleteFlow)
+		api.Put("/flows/{id}/spec", s.handleApplyFlowSpec)
+		api.Post("/flows/{id}/steps", s.handleAddFlowStep)
+		api.Patch("/flows/{id}/steps/{key}", s.handleUpdateFlowStep)
+		api.Delete("/flows/{id}/steps/{key}", s.handleRemoveFlowStep)
 		// Captains & Fleet Supervision
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)

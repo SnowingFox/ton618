@@ -8,6 +8,8 @@ import {
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
+  type Flow,
+  type FlowStep,
   type Issue,
   type PrefetchThreadOnHover,
   type PullRequestInfo,
@@ -56,6 +58,7 @@ import {
   type IssueRowContext,
 } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
+import { FlowsSection } from "./flows-section";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
 import {
@@ -74,6 +77,9 @@ export interface BotOverviewProps {
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
   onOpenTab?: (tab: "integrations") => void;
+  onOpenFlow?: (flow: Flow) => void;
+  onOpenFlowStep?: (flow: Flow, step: FlowStep) => void;
+  onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
 
@@ -432,6 +438,9 @@ export function BotOverview({
   onOpenSubagent,
   onNavigateThread,
   onOpenTab,
+  onOpenFlow,
+  onOpenFlowStep,
+  onJumpToRequest,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -541,6 +550,14 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+      {/* Flows — what was asked and how it is going, one lane graph per request */}
+      <FlowsSection
+        captainId={botId}
+        onOpenFlow={onOpenFlow}
+        onOpenStep={onOpenFlowStep}
+        onJumpToRequest={onJumpToRequest}
+      />
+
       {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
       {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
       {!issuesLoading && !crewLoading && needsYouCount > 0 && (
@@ -710,42 +727,6 @@ export function BotOverview({
         </CollapsibleGroup>
       </section>
 
-      {/* A single way into conversations, regardless of the number of connections. */}
-      <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
-
-      {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
-      {stackLayerCount > 0 && (
-        <section data-section="stack" className="flex flex-col gap-0.5">
-          <SectionHeader
-            label="Stack"
-            count={stackLayerCount}
-            open={!collapsed.has("stack")}
-            onToggle={() => toggle("stack")}
-          />
-          <CollapsibleGroup open={!collapsed.has("stack")}>
-            <div className="flex flex-col gap-1.5 pt-0.5">
-              {stackTrees.map((tree) => (
-                <div key={tree.base} className="flex flex-col">
-                  <span className="flex items-center gap-1.5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-2">
-                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{tree.base}</span>
-                  </span>
-                  {tree.rows.map(({ layer, depth }) => (
-                    <StackLayerRow
-                      key={layer.branch}
-                      layer={layer}
-                      depth={depth}
-                      onNavigate={onNavigateThread}
-                      onPrefetch={prefetchThread}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
-          </CollapsibleGroup>
-        </section>
-      )}
-
       {/* Subagents — active first, completed tail behind; only shown when the captain launched some */}
       {subagentEntries.ordered.length > 0 && (
         <section data-section="subagents" className="flex flex-col gap-0.5">
@@ -795,6 +776,43 @@ export function BotOverview({
           </CollapsibleGroup>
         </section>
       )}
+
+      {/* A single way into conversations, regardless of the number of connections. */}
+      <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
+
+      {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
+      {stackLayerCount > 0 && (
+        <section data-section="stack" className="flex flex-col gap-0.5">
+          <SectionHeader
+            label="Stack"
+            count={stackLayerCount}
+            open={!collapsed.has("stack")}
+            onToggle={() => toggle("stack")}
+          />
+          <CollapsibleGroup open={!collapsed.has("stack")}>
+            <div className="flex flex-col gap-1.5 pt-0.5">
+              {stackTrees.map((tree) => (
+                <div key={tree.base} className="flex flex-col">
+                  <span className="flex items-center gap-1.5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-2">
+                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tree.base}</span>
+                  </span>
+                  {tree.rows.map(({ layer, depth }) => (
+                    <StackLayerRow
+                      key={layer.branch}
+                      layer={layer}
+                      depth={depth}
+                      onNavigate={onNavigateThread}
+                      onPrefetch={prefetchThread}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </CollapsibleGroup>
+        </section>
+      )}
+
     </div>
   );
 }

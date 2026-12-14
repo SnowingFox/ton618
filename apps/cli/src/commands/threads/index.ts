@@ -55,6 +55,8 @@ export const registerThreadsCommand = (
     .option('--base <branch>', 'Base git branch for new branch/worktree (create)')
     .option('--worktree', 'Create git worktree for branch (create)')
     .option('--issue <code|id>', 'Issue code or ID to link and assign (create)')
+    .option('--flow <FL-n>', "Flow whose step this crew takes (create; with --step <key>, added if new)")
+    .option('--step <key>', 'Flow step key the crew takes (create, with --flow)')
     .option('--machine <id>', 'Cloud machine ID, prefix, or name to run on (create)')
     .option('--harness <id>', 'Harness: claude-code | codex | opencode')
     .option('--model <key>', 'Model key')

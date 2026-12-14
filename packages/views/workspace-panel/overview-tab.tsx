@@ -4,6 +4,8 @@ import {
   useIssue,
   useIssues,
   useThreadPRs,
+  type Flow,
+  type FlowStep,
   type Issue,
   type PullRequestInfo,
   type Thread,
@@ -63,6 +65,12 @@ export interface OverviewTabProps {
   onOpenTab: (tab: WorkspacePanelTab) => void;
   onOpenBotFile: (path: string) => void;
   onOpenSubagent: (taskId: string) => void;
+  /** Opens a flow as its own panel tab (captain Overview Flows section). */
+  onOpenFlow?: (flow: Flow) => void;
+  /** A flow step row was clicked: open its crew thread or issue. */
+  onOpenFlowStep?: (flow: Flow, step: FlowStep) => void;
+  /** Scroll the owner's message a flow answers into view. */
+  onJumpToRequest?: (flow: Flow) => void;
   /** Opens an issue as its own panel tab (captain Overview rows). */
   onOpenIssue?: (issue: Issue) => void;
   onOpenWorkspaceFile?: (path: string) => void;
@@ -114,6 +122,9 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenSubagent={props.onOpenSubagent}
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}
+        onOpenFlow={props.onOpenFlow}
+        onOpenFlowStep={props.onOpenFlowStep}
+        onJumpToRequest={props.onJumpToRequest}
         className={props.className}
       />
     );

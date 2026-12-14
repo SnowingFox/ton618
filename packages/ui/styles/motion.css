@@ -720,3 +720,140 @@
     opacity: 0.45;
   }
 }
+
+/* ── Captain flows (Overview lane graph) ──────────────────────────────────── */
+
+/* Work flowing down a rail into a working step: a slow dash drift, quiet enough to ignore. */
+@keyframes ton-flow-rail {
+  from {
+    stroke-dashoffset: 8;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.ton-flow-rail-live {
+  stroke-dasharray: 2 2;
+  animation: ton-flow-rail 1.2s linear infinite;
+}
+
+/* A soft halo behind a working node, breathing at rest pace. */
+@keyframes ton-flow-halo {
+  0%,
+  100% {
+    opacity: 0.18;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.38;
+    transform: scale(1.15);
+  }
+}
+
+.ton-flow-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ton-flow-halo 2.4s var(--motion-ease-cubic, ease-in-out) infinite;
+}
+
+/* Needs you: two soft rings on arrival, then still (never an endless blink). */
+@keyframes ton-flow-attention {
+  0% {
+    opacity: 0.5;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+.ton-flow-attention {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ton-flow-attention 1.1s var(--motion-ease-quint, ease-out) 2 both;
+}
+
+/* Progress segments grow into place when a step finishes. */
+.ton-flow-segment {
+  transition:
+    background-color 220ms var(--motion-ease-cubic, ease),
+    opacity 220ms var(--motion-ease-cubic, ease);
+}
+
+/* A status glyph cross-fades when the step changes state. */
+@keyframes ton-flow-glyph-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ton-flow-glyph-in {
+  animation: ton-flow-glyph-in 220ms var(--motion-ease-quint, ease-out) both;
+}
+
+/* Rows of a newly drawn step rise in; the gutter rail draws itself down. */
+@keyframes ton-flow-rail-draw {
+  from {
+    stroke-dashoffset: var(--rail-len, 40);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ton-flow-rail-live,
+  .ton-flow-halo,
+  .ton-flow-attention,
+  .ton-flow-glyph-in {
+    animation: none !important;
+  }
+
+  .ton-flow-rail-live {
+    stroke-dasharray: none;
+  }
+
+  .ton-flow-halo {
+    opacity: 0.25;
+  }
+
+  .ton-flow-attention {
+    opacity: 0;
+  }
+
+  .ton-flow-segment {
+    transition: none !important;
+  }
+}
+
+/* Jump-to-message: the focused turn gets a soft ring that fades out. */
+@keyframes ton-focus-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--text-link) 0%, transparent);
+  }
+  20% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--text-link) 28%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--text-link) 0%, transparent);
+  }
+}
+
+[data-turn-id][data-focus-ring="true"] {
+  border-radius: 12px;
+  animation: ton-focus-ring 1.6s var(--motion-ease-cubic, ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-turn-id][data-focus-ring="true"] {
+    animation: none;
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-link) 25%, transparent);
+  }
+}

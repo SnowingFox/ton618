@@ -339,7 +339,7 @@ func RequiredAccess(method, path string) Access {
 	}
 	switch {
 	case hasSegmentPrefix(p, "/threads"), hasSegmentPrefix(p, "/captains"), hasSegmentPrefix(p, "/bots"),
-		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
+		hasSegmentPrefix(p, "/issues"), hasSegmentPrefix(p, "/flows"), hasSegmentPrefix(p, "/browser"), hasSegmentPrefix(p, "/connectors/conversations"),
 		hasSegmentPrefix(p, "/attachments"):
 		return Access{Scope: auth.ScopeThreads}
 	case hasSegmentPrefix(p, "/machines"), hasSegmentPrefix(p, "/devices"), hasSegmentPrefix(p, "/environments"),
@@ -412,7 +412,7 @@ var turnReadPaths = map[string]bool{
 	"/auth/whoami": true, "/fleet/summary": true, "/models": true, "/jobs": true, "/gateway/status": true,
 	"/captains": true, "/bots": true, "/projects": true, "/usage": true, "/quotas": true, "/nodes": true,
 	"/targets": true, "/machines": true, "/machines/config": true, "/billing/account": true,
-	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true,
+	"/billing/usage": true, "/billing/plans": true, "/threads": true, "/issues": true, "/flows": true,
 	"/browser/status": true, "/browser/tabs": true, "/connectors": true, "/connectors/conversations": true,
 }
 
@@ -456,6 +456,8 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 			return true
 		case seg[0] == "issues":
 			return true // GET /issues, GET /issues/{id}
+		case seg[0] == "flows":
+			return true // GET /flows, GET /flows/{id}, /events
 		case seg[0] == "threads" && len(seg) >= 2 && seg[1] != "":
 			return true // thread detail, context, git, prs, images
 		case seg[0] == "projects" && len(seg) == 2 && seg[1] != "":
@@ -485,6 +487,13 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 	case seg[0] == "issues":
 		// Agents may create/update/comment/link/import issues, never delete issues.
 		return method == http.MethodPost || method == http.MethodPatch
+	case seg[0] == "flows":
+		// Agents may draw and reshape their captain's flows (the handler checks the captain);
+		// they may remove steps but never delete a flow.
+		if len(seg) == 4 && seg[2] == "steps" && method == http.MethodDelete {
+			return true
+		}
+		return method == http.MethodPost || method == http.MethodPatch || method == http.MethodPut
 	case seg[0] == "bots" && len(seg) == 3 && (seg[2] == "soul" || seg[2] == "memory") && sc.controls(seg[1]):
 		return method == http.MethodPut || method == http.MethodPost
 	case seg[0] == "bots" && len(seg) == 3 && seg[2] == "file" && sc.controls(seg[1]):
