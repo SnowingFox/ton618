@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import {
   Check,
   ChevronRight,
+  Cloud,
   Copy,
   FileCode2,
   FileText,
@@ -23,8 +24,8 @@ import {
   usePlatform,
   useProject,
   useProjectFile,
+  useProjectFiles,
   useProjectOverview,
-  useTargetFiles,
   useTargets,
   useThreads,
   useUpdateProject,
@@ -72,6 +73,7 @@ import {
   getHarnessLabel,
   getThreadStatusMeta,
 } from "../common/format";
+import { DeviceOfflineNotice, isDeviceOfflineError } from "../common/device-offline-notice";
 import { AppLink, useNavigation } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { useDebouncedValue } from "./combobox";
@@ -212,9 +214,12 @@ function ProjectThreadRow({ thread }: { thread: Thread }): React.JSX.Element {
 function ProjectFilesTab({
   project,
   initialPath,
+  onUseCloud,
 }: {
   project: Project;
   initialPath?: string;
+  /** Start a thread on a cloud machine instead (shown when the project's device is offline). */
+  onUseCloud?: () => void;
 }): React.JSX.Element {
   const platform = usePlatform();
   const [filter, setFilter] = React.useState("");
@@ -225,11 +230,7 @@ function ProjectFilesTab({
   const [showRawMarkdown, setShowRawMarkdown] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
 
-  const filesQuery = useTargetFiles(
-    project.targetId,
-    project.cwd,
-    debouncedFilter || undefined,
-  );
+  const filesQuery = useProjectFiles(project.id, debouncedFilter || undefined);
   const files = React.useMemo(() => filesQuery.data ?? [], [filesQuery.data]);
 
   React.useEffect(() => {
@@ -311,9 +312,17 @@ function ProjectFilesTab({
               <Skeleton className="h-4 w-5/6" />
             </div>
           ) : fileQuery.error ? (
-            <div className="p-6 text-caption text-destructive">
-              {fileQuery.error.message}
-            </div>
+            project.targetId && isDeviceOfflineError(fileQuery.error) ? (
+              <div className="p-6">
+                <DeviceOfflineNotice
+                  onUseCloud={project.repoUrl ? () => onUseCloud?.() : undefined}
+                />
+              </div>
+            ) : (
+              <div className="p-6 text-caption text-destructive">
+                {fileQuery.error.message}
+              </div>
+            )
           ) : fileData?.binary ? (
             <div className="p-8 text-center text-caption text-muted-foreground-2">
               Binary file ({formatFileSize(fileData.size)}) — preview unavailable.
@@ -738,6 +747,13 @@ export function ProjectDetailPage(): React.JSX.Element {
     [targetsQuery.data, project?.targetId],
   );
   const overview = overviewQuery.data;
+  // A device project whose device is offline: say so with one fix instead of the raw error.
+  // Cloud projects (no targetId) never show a device error.
+  const deviceOffline = Boolean(
+    project?.targetId &&
+      (isDeviceOfflineError(overview?.error) || isDeviceOfflineError(overviewQuery.error)),
+  );
+  const overviewError = deviceOffline ? undefined : overview?.error;
   const threads = threadsQuery.data ?? [];
   const pinned = Boolean(project && pinnedSet.has(project.id));
 
@@ -774,7 +790,7 @@ export function ProjectDetailPage(): React.JSX.Element {
   const description =
     project.description?.trim() ||
     (overview?.readmeExcerpt ? stripMarkdownInline(overview.readmeExcerpt) : "") ||
-    compactPath(project.cwd);
+    (project.targetId ? compactPath(project.cwd) : repoSlugOf(project.repoUrl));
   const branch = overview?.branch || project.defaultBranch;
 
   return (
@@ -902,14 +918,19 @@ export function ProjectDetailPage(): React.JSX.Element {
                 {description}
               </p>
               <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-muted-foreground-2">
-                {target && (
+                {target ? (
                   <span className="inline-flex items-center gap-1.5">
                     <Server className="size-3 text-muted-foreground-3" />
                     <span>{target.name}</span>
                   </span>
-                )}
+                ) : !project.targetId ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Cloud className="size-3 text-muted-foreground-3" />
+                    <span>Cloud machines</span>
+                  </span>
+                ) : null}
                 <span className="inline-flex items-center font-mono text-muted-foreground-2">
-                  {compactPath(project.cwd)}
+                  {project.targetId ? compactPath(project.cwd) : repoSlugOf(project.repoUrl)}
                 </span>
                 {branch && (
                   <span className="inline-flex items-center gap-1 font-mono text-muted-foreground-2">
@@ -1013,8 +1034,24 @@ export function ProjectDetailPage(): React.JSX.Element {
                   <div className="flex flex-col items-center justify-center gap-2.5 px-6 py-12 text-center">
                     <FileText className="size-7 text-muted-foreground-3" />
                     <p className="text-caption font-medium text-foreground">
-                      {overview?.error ?? "No README found in this project"}
+                      {deviceOffline
+                        ? "Your device is offline."
+                        : (overviewError ?? "No README found in this project")}
                     </p>
+                    {deviceOffline ? (
+                      <DeviceOfflineNotice
+                        message={
+                          project.repoUrl
+                            ? "Open it on a cloud machine, or reconnect the device."
+                            : "Reconnect the device to read this folder."
+                        }
+                        onUseCloud={
+                          project.repoUrl ? () => launchThread(project, { cloud: true }) : undefined
+                        }
+                        className="max-w-md justify-center"
+                      />
+                    ) : (
+                    <>
                     <p className="text-micro text-muted-foreground-2">
                       Browse project files or start a new thread to explore the
                       repository.
@@ -1031,6 +1068,8 @@ export function ProjectDetailPage(): React.JSX.Element {
                         New Thread
                       </Button>
                     </div>
+                    </>
+                    )}
                   </div>
                 )}
               </div>
@@ -1110,7 +1149,9 @@ export function ProjectDetailPage(): React.JSX.Element {
                     <p className="text-caption text-muted-foreground-2">
                       {overview?.isGitRepo === false
                         ? "This directory is not a git repository."
-                        : overview?.error || "No commits found."}
+                        : deviceOffline
+                          ? "Your device is offline."
+                          : overviewError || "No commits found."}
                     </p>
                   </div>
                 )}
@@ -1122,6 +1163,7 @@ export function ProjectDetailPage(): React.JSX.Element {
               <ProjectFilesTab
                 project={project}
                 initialPath={overview?.readmePath}
+                onUseCloud={() => launchThread(project, { cloud: true })}
               />
             </TabsContent>
 
@@ -1142,4 +1184,11 @@ export function ProjectDetailPage(): React.JSX.Element {
       </div>
     </div>
   );
+}
+
+/** owner/name of a GitHub repo URL (the URL itself otherwise). */
+function repoSlugOf(url?: string): string {
+  if (!url) return "";
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url);
+  return m ? `${m[1]}/${m[2]}` : url;
 }

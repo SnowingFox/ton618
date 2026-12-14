@@ -204,6 +204,12 @@ func randomInstallationID(t *testing.T) int64 {
 
 func newIntegrationFixture(t *testing.T) *integrationFixture {
 	t.Helper()
+	return newIntegrationFixtureWith(t, nil)
+}
+
+// newIntegrationFixtureWith lets wrap add GitHub endpoints in front of the fake's own.
+func newIntegrationFixtureWith(t *testing.T, wrap func(*integrationFixture) http.Handler) *integrationFixture {
+	t.Helper()
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	f := &integrationFixture{t: t, store: store, webhook: "hook-secret-" + uuid.NewString()[:6],
@@ -244,7 +250,11 @@ func newIntegrationFixture(t *testing.T) *integrationFixture {
 	f.gh.repos[f.instHidden] = []string{"secret-corp/vault"}
 	f.gh.repos[f.instCarol] = []string{"carol-gh/notes"}
 	f.gh.visible = map[string][]int64{"alice-gh": {f.instAlice}, "carol-gh": {f.instCarol}}
-	srv := httptest.NewServer(f.gh.handler())
+	var gh http.Handler = f.gh.handler()
+	if wrap != nil {
+		gh = wrap(f)
+	}
+	srv := httptest.NewServer(gh)
 	t.Cleanup(srv.Close)
 
 	box, _ := grants.NewSecretBox(bytes.Repeat([]byte{5}, 32))

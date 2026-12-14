@@ -419,8 +419,8 @@ function WorkspaceFilesStateView({
           size={size}
           className={className}
           illustration="machine-offline"
-          title="Host is offline"
-          description="Files appear when this machine reconnects."
+          title="Your device is offline"
+          description="Files appear when the device reconnects."
           action={retryButton}
         />
       );

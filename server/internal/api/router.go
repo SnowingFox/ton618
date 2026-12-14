@@ -622,7 +622,11 @@ func (s *Server) Router() http.Handler {
 		api.Patch("/devices/{nodeId}", s.handleUpdateDevice)
 		api.Delete("/devices/{nodeId}", s.handleRevokeDevice)
 
-		// GitHub (`gh` CLI integration)
+		// GitHub: the platform App first (server-side installation tokens), the `gh` CLI on a
+		// device only as a fallback.
+		api.Post("/github/pulls", s.handleCreateGitHubPull)
+		api.Post("/github/pulls/{number}/merge", s.handleMergeGitHubPull)
+		api.Patch("/github/pulls/{number}", s.handleUpdateGitHubPull)
 		api.Get("/github/status", s.handleGitHubStatus)
 		api.Get("/github/repos", s.handleListGitHubRepos)
 		api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
@@ -633,6 +637,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects/{id}", s.handleGetProject)
 		api.Get("/projects/{id}/overview", s.handleGetProjectOverview)
 		api.Get("/projects/{id}/file", s.handleGetProjectFile)
+		api.Get("/projects/{id}/files", s.handleListProjectFiles)
 		api.Get("/projects/{id}/prs", s.handleListProjectPRs)
 		api.Get("/projects/{id}/github-issues", s.handleListProjectGitHubIssues)
 		api.Patch("/projects/{id}", s.handleUpdateProject)

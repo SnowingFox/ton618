@@ -10,20 +10,34 @@ Projects keep the order you give them; they never reorder because a thread becam
 
 ## Adding a project
 
-**Projects → New project** (or **+** next to a project group in the sidebar) asks for:
+**Projects → New project** (or **+** next to a project group in the sidebar) opens on **GitHub**:
 
 <Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
 
+1. **Repository**: the repositories the ton618 GitHub App can reach, grouped by owner, with a private badge and the default branch. Search filters them. Nothing to install: the server reads them with the app's short-lived installation tokens.
+2. **Branch** and **Name** fill themselves in from the repository.
+3. **Runs on** defaults to **Cloud machine**: nothing is cloned when you add the project. Each thread's cloud machine checks the repository out under `/workspace/<name>` with a token scoped to that one repository. Pick a device or devbox instead to clone it there now (optional).
+
+| State | What you see |
+| --- | --- |
+| GitHub not connected | One **Connect GitHub** button: authorize your account, then choose the repositories for the app on GitHub, and you come back to the list. |
+| A repository is missing | **Add repositories on GitHub** opens the installation settings; the list refreshes when you come back. |
+
+**Folder** is for code that already sits on a device or devbox: pick the device, then the folder on it.
+
 | Field | Meaning |
 | --- | --- |
-| Devbox | The target that has the code: this computer, an SSH devbox, a paired device. |
-| Source | **Folder**: an existing directory on that target. **GitHub**: pick a repository and branch, cloned for you. |
+| Repository / Folder | A GitHub repository (cloud-first), or a folder on a device. |
+| Runs on | **Cloud machine** (default for GitHub) or a device to clone onto. |
 | Name | Shown in the sidebar. Also the source of the issue prefix. |
 | Default harness | Claude Code, Codex or OpenCode for new threads. |
 
+A cloud project's README, commits, files, pull requests and GitHub issues come from GitHub through the app, so the project page works with no device online. When a device project's device is offline, the page says so and offers **Use a cloud machine**.
+
 ```bash
-ton projects create --name my-app --cwd ~/code/my-app
-ton projects create --name api --repo-url https://github.com/acme/api.git --cwd ~/code/api --clone
+ton projects create --repo-url https://github.com/acme/api.git            # cloud project
+ton projects create --name my-app --cwd ~/code/my-app --target my-laptop  # folder on a device
+ton projects create --name api --repo-url https://github.com/acme/api.git --cwd ~/code/api --target my-laptop --clone
 ```
 
 ## Project page

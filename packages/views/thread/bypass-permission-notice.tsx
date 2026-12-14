@@ -24,10 +24,13 @@ export function BypassPermissionNotice({
   targetId,
   cwd,
   message,
+  isCloud = false,
 }: {
   targetId?: string;
   cwd?: string;
   message?: string;
+  /** The turn ran on a cloud machine: no local settings or terminal steps apply there. */
+  isCloud?: boolean;
 }): React.JSX.Element {
   const enableBypass = useEnableTargetBypassPermissions();
   const [result, setResult] = React.useState<EnableBypassPermissionsResult | null>(null);
@@ -111,11 +114,18 @@ export function BypassPermissionNotice({
                 <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
                   permissions.disableBypassPermissionsMode
                 </code>{" "}
-                there (or run{" "}
-                <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
-                  claude --dangerously-skip-permissions
-                </code>{" "}
-                once in a terminal to confirm).
+                there
+                {isCloud ? (
+                  "."
+                ) : (
+                  <>
+                    {" "}(or run{" "}
+                    <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px] text-foreground">
+                      claude --dangerously-skip-permissions
+                    </code>{" "}
+                    once in a terminal to confirm).
+                  </>
+                )}
               </p>
             )}
             {message && (

@@ -24,7 +24,7 @@ var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 func (s *Server) resolveHostLocalTarget(nodeID string) (target.ExecutionTarget, error) {
 	rt, ok := s.resolveNodeRuntime(nodeID)
 	if !ok {
-		return nil, fmt.Errorf("host node is offline")
+		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Integrations → GitHub instead")
 	}
 	return rt.Target(protocol.ExecutionTarget{
 		ID:   rt.Info().ID,
@@ -49,10 +49,8 @@ func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
-		writeJSON(w, http.StatusOK, protocol.GitHubStatus{
-			Available: false,
-			Error:     err.Error(),
-		})
+		// Cloud-first: with no device the answer is "connect the GitHub App", never a CLI.
+		writeJSON(w, http.StatusOK, protocol.GitHubStatus{Available: false, Source: "app", Error: "GitHub isn't connected"})
 		return
 	}
 
@@ -92,7 +90,7 @@ func (s *Server) handleListGitHubRepos(w http.ResponseWriter, r *http.Request) {
 
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
+		writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to list your repositories.")
 		return
 	}
 
@@ -211,7 +209,7 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 
 	hostTarget, err := s.resolveHostLocalTarget(strings.TrimSpace(r.URL.Query().Get("nodeId")))
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
+		writeError(w, http.StatusConflict, "github_app_missing", "Add "+owner+"/"+repo+" to the ton618 GitHub App to list its branches.")
 		return
 	}
 

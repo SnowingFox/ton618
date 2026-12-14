@@ -34,7 +34,7 @@ type ProjectRepoInfo struct {
 func (d *DB) GetProjectRepoInfo(ctx context.Context, projectID string) (ProjectRepoInfo, error) {
 	var p ProjectRepoInfo
 	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, target_id, name, cwd, default_branch, repo_url, environment_id
+		SELECT id, workspace_id, COALESCE(target_id, ''), name, cwd, default_branch, repo_url, environment_id
 		FROM projects WHERE id = $1
 	`, projectID).Scan(&p.ProjectID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Cwd, &p.DefaultBranch, &p.RepoURL, &p.EnvironmentID)
 	if err != nil {
