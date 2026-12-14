@@ -26,6 +26,7 @@ import {
   formatFileSize,
   formatMiddleEllipsisFilename,
   getFileTypeLabel,
+  isRetryableErrorText,
   type ComposerAttachmentItem,
 } from "./attachments";
 import { isMentionAttachmentKind } from "./mention-model";
@@ -186,12 +187,25 @@ function isImageTileItem(item: ComposerAttachmentItem): boolean {
 function formatConciseAttachmentError(error?: string): string {
   const trimmed = (error ?? "").trim();
   if (!trimmed) return "Upload failed";
-  if (/100\s*mb|too large|payload/i.test(trimmed)) return "Exceeds 100 MB";
-  if (/10\s*mb/i.test(trimmed)) return "Exceeds 10 MB";
+  if (/95\s*mb|100\s*mb|10\s*mb|too large|payload|413|exceeds/i.test(trimmed)) return "Too large";
+  if (/unsupported|not a supported|invalid\s+(?:format|mime|type)/i.test(trimmed)) {
+    return "Unsupported type";
+  }
+  if (/too many|up to \d+ attachments/i.test(trimmed)) return "Too many files";
   if (/connection|network|offline/i.test(trimmed)) return "Network error";
+  if (/\b5\d\d\b|server error|unavailable|timeout/i.test(trimmed)) return "Server error";
   if (/unauth|401|sign in/i.test(trimmed)) return "Sign in required";
   if (trimmed.length <= 22) return trimmed;
   return "Upload failed";
+}
+
+function canRetryAttachmentItem(
+  item: ComposerAttachmentItem,
+  onRetry?: (id: string) => void,
+): boolean {
+  if (item.status !== "error" || !onRetry) return false;
+  if (item.retryable !== undefined) return item.retryable;
+  return isRetryableErrorText(item.error);
 }
 
 function formatReadyFileCaption(item: ComposerAttachmentItem): string {
@@ -284,6 +298,7 @@ function ImageAttachmentTile({
   const imgSrc = item.previewUrl || item.dataUrl;
   const isProcessing = item.status === "processing";
   const isError = item.status === "error";
+  const canRetry = canRetryAttachmentItem(item, onRetry);
   const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
   const progressLabel =
     item.stage === "uploading"
@@ -345,12 +360,12 @@ function ImageAttachmentTile({
         )}
       </button>
 
-      {isError && onRetry && (
+      {canRetry ? (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onRetry(item.id);
+            onRetry?.(item.id);
           }}
           aria-label={`Retry ${item.name}`}
           title={item.error ? `${item.error} Click to retry.` : "Retry"}
@@ -359,7 +374,14 @@ function ImageAttachmentTile({
         >
           <RotateCcw className="size-2.5" strokeWidth={1.9} />
         </button>
-      )}
+      ) : isError && imgSrc ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 m-auto inline-flex size-[22px] items-center justify-center rounded-full border-[0.5px] border-destructive/35 bg-card/90 text-destructive/85"
+        >
+          <AlertCircle className="size-3" strokeWidth={1.85} />
+        </span>
+      ) : null}
 
       {onRemove && (
         <button
@@ -395,6 +417,7 @@ function FileAttachmentCard({
 }): React.JSX.Element {
   const isProcessing = item.status === "processing";
   const isError = item.status === "error";
+  const canRetry = canRetryAttachmentItem(item, onRetry);
   const progressPct = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
   const isUploading = isProcessing && item.stage === "uploading";
   const progressLabel = isUploading
@@ -457,10 +480,10 @@ function FileAttachmentCard({
               <span className="min-w-0 truncate text-destructive/90" title={item.error}>
                 {formatConciseAttachmentError(item.error)}
               </span>
-              {onRetry && (
+              {canRetry && (
                 <button
                   type="button"
-                  onClick={() => onRetry(item.id)}
+                  onClick={() => onRetry?.(item.id)}
                   aria-label={`Retry ${item.name}`}
                   data-slot={`${slotPrefix}-attachment-retry`}
                   className="shrink-0 cursor-pointer font-medium text-foreground/85 underline decoration-border-3 underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"

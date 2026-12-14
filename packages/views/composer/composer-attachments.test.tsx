@@ -169,10 +169,10 @@ describe("ComposerAttachmentStrip (Capy-style redesign)", () => {
     expect(html).not.toContain("-top-1.5 -right-1.5");
   });
 
-  test("renders concise error state with inline Retry and remove controls for file cards and image tiles", () => {
+  test("renders Retry ONLY for transient failures and omits Retry on permanent validation errors", () => {
     const items: ComposerAttachmentItem[] = [
       {
-        id: "err-img",
+        id: "err-net-img",
         kind: "image",
         name: "broken.png",
         mimeType: "image/png",
@@ -180,15 +180,48 @@ describe("ComposerAttachmentStrip (Capy-style redesign)", () => {
         status: "error",
         progress: 0,
         error: "Upload failed — check your connection.",
+        retryable: true,
       },
       {
-        id: "err-file",
+        id: "err-net-file",
         kind: "file",
         name: "Aside-2.0.14-universal-arm64.dmg",
         mimeType: "application/x-apple-diskimage",
         status: "error",
         progress: 0,
         error: "Upload failed — check your connection.",
+        retryable: true,
+      },
+      {
+        id: "err-too-large",
+        kind: "file",
+        name: "oversized-release-bundle.tar.gz",
+        mimeType: "application/gzip",
+        status: "error",
+        progress: 0,
+        error: "File exceeds the 95 MB upload limit.",
+        retryable: false,
+      },
+      {
+        id: "err-bad-type",
+        kind: "file",
+        name: "vector-logo.svg",
+        mimeType: "image/svg+xml",
+        status: "error",
+        progress: 0,
+        error: '"vector-logo.svg" is not a supported format.',
+        retryable: false,
+      },
+      {
+        id: "err-large-img",
+        kind: "image",
+        name: "huge-raw.png",
+        mimeType: "image/png",
+        previewUrl: "blob:huge",
+        status: "error",
+        progress: 0,
+        error: '"huge-raw.png" exceeds the 10 MB limit.',
+        retryable: false,
       },
     ];
     const html = renderToStaticMarkup(
@@ -200,13 +233,22 @@ describe("ComposerAttachmentStrip (Capy-style redesign)", () => {
       />,
     );
     expect(html).toContain('data-status="error"');
-    expect(html).toContain('data-slot="composer-attachment-retry"');
+    // Transient errors get Retry + Remove
     expect(html).toContain('aria-label="Retry broken.png"');
     expect(html).toContain('aria-label="Remove broken.png"');
     expect(html).toContain('aria-label="Retry Aside-2.0.14-universal-arm64.dmg"');
     expect(html).toContain('aria-label="Remove Aside-2.0.14-universal-arm64.dmg"');
     expect(html).toContain("Network error");
     expect(html).toContain(">Retry</button>");
+    // Permanent validation errors show concise reason + Remove ONLY (NO Retry!)
+    expect(html).toContain("Too large");
+    expect(html).toContain("Unsupported type");
+    expect(html).toContain('aria-label="Remove oversized-release-bundle.tar.gz"');
+    expect(html).not.toContain('aria-label="Retry oversized-release-bundle.tar.gz"');
+    expect(html).toContain('aria-label="Remove vector-logo.svg"');
+    expect(html).not.toContain('aria-label="Retry vector-logo.svg"');
+    expect(html).toContain('aria-label="Remove huge-raw.png"');
+    expect(html).not.toContain('aria-label="Retry huge-raw.png"');
   });
 
   test("supports side-chat slotPrefix with identical Capy-style cards and image tiles", () => {

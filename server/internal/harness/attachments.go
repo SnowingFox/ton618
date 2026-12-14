@@ -16,9 +16,9 @@ const (
 	MaxAttachmentsPerTurn = 10
 	// MaxImageAttachmentBytes is the maximum decoded byte size per image attachment (10 MiB).
 	MaxImageAttachmentBytes = 10 * 1024 * 1024
-	// MaxFileAttachmentBytes is the maximum byte size per uploaded file attachment (100 MiB),
-	// matching Cloudflare's 100 MB single-request upload limit on free plans.
-	MaxFileAttachmentBytes = 100 * 1024 * 1024
+	// MaxFileAttachmentBytes is the maximum byte size per uploaded file attachment (95 MiB).
+	// Leaves ~5 MB headroom for multipart framing under Cloudflare's 100 MB free-plan request limit.
+	MaxFileAttachmentBytes = 95 * 1024 * 1024
 )
 
 // DecodedImage holds a validated image attachment ready to send to any harness.
@@ -39,7 +39,7 @@ var AllowedImageMimeTypes = map[string]string{
 }
 
 // ValidateAttachments checks upload attachment count, image MIME types (png/jpeg/gif/webp),
-// decoded image sizes (<= 10 MiB), and blob-backed file sizes (<= 100 MiB).
+// decoded image sizes (<= 10 MiB), and blob-backed file sizes (<= 95 MiB).
 func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 	uploadCount := 0
 	for i, att := range attachments {
@@ -55,7 +55,7 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 			if label == "" {
 				label = fmt.Sprintf("#%d", i+1)
 			}
-			return fmt.Errorf("file attachment %s exceeds maximum size of 100 MB", label)
+			return fmt.Errorf("file attachment %s exceeds maximum size of 95 MB", label)
 		}
 		if kind != "image" {
 			continue

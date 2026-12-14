@@ -316,7 +316,10 @@ func TestAttachmentUploadAuthCSRFAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("cross-user unattached draft attach: got %d want 400 (%s)", rec.Code, rec.Body.String())
 	}
 
-	// 5. Over-limit upload rejection (>100 MB Content-Length) -> 413
+	// 5. Over-limit upload rejection (>95 MB cap for Cloudflare 100 MB headroom) -> 413
+	if MaxUploadedAttachmentBytes != 95*1024*1024 {
+		t.Fatalf("MaxUploadedAttachmentBytes = %d want %d (95 MiB)", MaxUploadedAttachmentBytes, 95*1024*1024)
+	}
 	req = httptest.NewRequest(http.MethodPost, "/api/attachments/upload", strings.NewReader("x"))
 	req.ContentLength = MaxUploadedAttachmentBytes + (2 << 20)
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=abc")
@@ -325,6 +328,9 @@ func TestAttachmentUploadAuthCSRFAndWorkspaceIsolation(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("over-limit upload: got %d want 413 (%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "95 MB") {
+		t.Fatalf("expected 413 body to mention 95 MB limit, got %s", rec.Body.String())
 	}
 
 	// 6. Read-only API key cannot upload -> 403 insufficient_scope; threads scope key -> 201

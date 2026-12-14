@@ -5,6 +5,7 @@ import {
   createPreviewObjectUrl,
   extractClipboardFiles,
   isAbortError,
+  isRetryableAttachmentError,
   processSingleAttachmentFile,
   revokePreviewObjectUrl,
   toReadyAttachmentItem,
@@ -46,6 +47,7 @@ export interface OptimisticAttachmentRecord {
   progress: number;
   stage: AttachmentProcessingStage;
   error?: string;
+  retryable?: boolean;
   order: number;
 }
 
@@ -177,6 +179,7 @@ export function mergeComposerAttachmentItems(params: {
         progress: rec.progress,
         stage: rec.stage,
         error: rec.error,
+        retryable: rec.retryable,
       },
     });
   }
@@ -289,6 +292,7 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
       const message = options.uploadBlob
         ? rawMsg || `Couldn't upload "${rec.name || "file"}".`
         : `Couldn't read "${rec.name || "file"}".`;
+      const retryable = isRetryableAttachmentError(err);
       const current = pending.get(rec.id);
       if (current) {
         pending.set(rec.id, {
@@ -296,6 +300,7 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
           status: "error",
           progress: 0,
           error: message,
+          retryable,
         });
       }
       // Never silently submit when an in-flight attachment failed.
@@ -368,13 +373,16 @@ export function createAttachmentIntake(options: AttachmentIntakeOptions): Attach
 
   const retry = async (id: string): Promise<TurnAttachment | null> => {
     const current = pending.get(id);
-    if (!current || current.status !== "error" || !options.onAdd) return null;
+    if (!current || current.status !== "error" || current.retryable === false || !options.onAdd) {
+      return null;
+    }
     const nextRec: OptimisticAttachmentRecord = {
       ...current,
       status: "processing",
       progress: options.uploadBlob ? 0 : 0.08,
       stage: options.uploadBlob && current.kind === "file" ? "uploading" : "reading",
       error: undefined,
+      retryable: undefined,
     };
     pending.set(id, nextRec);
     emit();
