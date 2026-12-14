@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -40,41 +41,45 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// issueActor identifies who is changing an issue: a turn token acts as its thread (kind bot
-// for a bot thread, thread otherwise; name = thread title, falling back to its code); every
-// other caller acts as the calling user (name = the user's display name when known).
-// ActingThreadHeader is sent by the `ton` CLI inside an agent turn ($TON618_THREAD_ID). Agents
-// on the server's own computer authenticate as the local owner, so this header is how their
-// issue changes are attributed to the bot or crew thread. It is only honoured for local-owner
-// callers (who could act as any thread anyway); turn tokens use the token's own thread.
+// ActingThreadHeader is sent by the `ton` CLI inside an agent turn ($TON618_THREAD_ID), so issue
+// changes made by an agent are attributed to its bot or crew thread instead of the person whose
+// credentials the CLI uses. See mayActAsThread for whom it is honoured.
 const ActingThreadHeader = "X-Ton618-Acting-Thread"
 
+// issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
+// acts as its own thread; the local owner or a signed-in user acts as the thread named by
+// ActingThreadHeader when mayActAsThread allows it; everyone else acts as the calling user.
+// Threads act as kind bot (bot thread) or thread, named by title, falling back to code; users are
+// named by their display name when known.
 func (s *Server) issueActor(r *http.Request) db.IssueActor {
 	ctx := r.Context()
 	p := auth.FromContext(ctx)
 	threadID := ""
-	switch {
-	case p.Kind == auth.PrincipalTurn && p.ThreadID != "":
-		threadID = p.ThreadID
-	case p.Kind == auth.PrincipalLocalOwner:
+	switch p.Kind {
+	case auth.PrincipalTurn:
+		threadID = strings.TrimSpace(p.ThreadID)
+	case auth.PrincipalLocalOwner, auth.PrincipalUser:
 		threadID = strings.TrimSpace(r.Header.Get(ActingThreadHeader))
 	}
-	if threadID != "" && p.Kind == auth.PrincipalLocalOwner && s.db != nil {
-		if _, err := s.db.GetThread(ctx, threadID); err != nil {
-			threadID = "" // unknown thread: fall back to the owner
+	var th protocol.Thread
+	found := false
+	if threadID != "" && s.db != nil {
+		if got, err := s.db.GetThread(ctx, threadID); err == nil {
+			th, found = got, true
 		}
+	}
+	if threadID != "" && p.Kind != auth.PrincipalTurn && !(found && s.mayActAsThread(ctx, p, th)) {
+		threadID = "" // unknown or someone else's thread: the caller acts as themselves
 	}
 	if threadID != "" {
 		actor := db.IssueActor{Kind: protocol.IssueActorThread, ID: threadID}
-		if s.db != nil {
-			if th, err := s.db.GetThread(ctx, threadID); err == nil {
-				if th.IsCaptain {
-					actor.Kind = protocol.IssueActorBot
-				}
-				actor.Name = strings.TrimSpace(th.Title)
-				if actor.Name == "" {
-					actor.Name = strings.TrimSpace(th.Code)
-				}
+		if found {
+			if th.IsCaptain {
+				actor.Kind = protocol.IssueActorBot
+			}
+			actor.Name = strings.TrimSpace(th.Title)
+			if actor.Name == "" {
+				actor.Name = strings.TrimSpace(th.Code)
 			}
 		}
 		return actor
@@ -86,6 +91,33 @@ func (s *Server) issueActor(r *http.Request) db.IssueActor {
 		}
 	}
 	return actor
+}
+
+// mayActAsThread reports whether a local-owner or signed-in caller may have its issue changes
+// attributed to th (ActingThreadHeader). The local owner may act as any thread. A signed-in user
+// (session or API key) may act only as a thread of their workspace that they created, or that
+// belongs to a bot they created: agents on a paired device run the `ton` CLI with their owner's
+// sign-in. Acting as a thread only narrows a request: thread and bot comments wake no agent and
+// never answer a needs_you issue.
+func (s *Server) mayActAsThread(ctx context.Context, p auth.Principal, th protocol.Thread) bool {
+	switch p.Kind {
+	case auth.PrincipalLocalOwner:
+		return true
+	case auth.PrincipalUser:
+		uid := strings.TrimSpace(p.UserID)
+		if uid == "" || !s.canAccessThread(p, th) {
+			return false
+		}
+		if strings.TrimSpace(th.CreatedByUserID) == uid {
+			return true
+		}
+		if capID := strings.TrimSpace(th.CaptainID); capID != "" && s.db != nil {
+			if bot, err := s.db.GetThread(ctx, capID); err == nil && bot.WorkspaceID == th.WorkspaceID {
+				return strings.TrimSpace(bot.CreatedByUserID) == uid
+			}
+		}
+	}
+	return false
 }
 
 // issueActorContext returns r's context carrying issueActor(r) for the issue events the
@@ -614,11 +646,11 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// authorKind, authorId and authorName in the body are ignored (TON-125): the author is always
+	// the authenticated caller (issueActor). Honouring them let a member post as another member and
+	// wake that member's agents as them.
 	var in struct {
-		Body       string `json:"body"`
-		AuthorKind string `json:"authorKind"`
-		AuthorID   string `json:"authorId"`
-		AuthorName string `json:"authorName"`
+		Body string `json:"body"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -631,39 +663,11 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The comment author defaults to the caller (see issueActor); explicit author fields win.
-	authorKind := strings.ToLower(strings.TrimSpace(in.AuthorKind))
-	authorID := strings.TrimSpace(in.AuthorID)
-	authorName := strings.TrimSpace(in.AuthorName)
-	if authorKind == "" {
-		authorKind = string(actor.Kind)
-	}
-	if actor.Kind != protocol.IssueActorUser || authorKind == string(protocol.IssueActorUser) {
-		if authorID == "" {
-			authorID = actor.ID
-		}
-		if authorName == "" && authorID == actor.ID {
-			authorName = actor.Name
-		}
-	}
-	if authorName == "" && authorKind == string(protocol.IssueActorUser) && authorID != "" && authorID != actor.ID {
-		if u, uErr := s.db.GetUser(ctx, authorID); uErr == nil {
-			authorName = strings.TrimSpace(u.Name)
-		}
-	}
-
-	switch authorKind {
-	case "user", "thread", "bot":
-	default:
-		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("invalid authorKind %q", authorKind))
-		return
-	}
-
 	comment, err := s.db.AddIssueComment(ctx, protocol.IssueComment{
 		IssueID:    iss.ID,
-		AuthorKind: authorKind,
-		AuthorID:   authorID,
-		AuthorName: authorName,
+		AuthorKind: string(actor.Kind),
+		AuthorID:   actor.ID,
+		AuthorName: actor.Name,
 		Body:       body,
 	})
 	if err != nil {
@@ -677,33 +681,43 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
 	writeJSON(w, http.StatusCreated, comment)
-	s.maybeWakeOnIssueComment(wsID, s.callerUserID(r), actor, targetIssue, comment)
+	s.maybeWakeOnIssueComment(auth.FromContext(r.Context()), wsID, s.callerUserID(r), actor, targetIssue, comment)
 }
 
-func (s *Server) maybeWakeOnIssueComment(wsID, viewerUserID string, callerActor db.IssueActor, iss protocol.Issue, comment protocol.IssueComment) {
+// maybeWakeOnIssueComment wakes the issue's agents for a person's comment. The woken turn runs as
+// senderUserID, the authenticated caller who wrote it (never the thread's owner), so it carries
+// only that person's own identity, routes and credentials; and it wakes only threads the caller may
+// access. Agent comments, and comments without a known person behind them, wake nobody.
+func (s *Server) maybeWakeOnIssueComment(p auth.Principal, wsID, senderUserID string, callerActor db.IssueActor, iss protocol.Issue, comment protocol.IssueComment) {
 	if s.coordinator == nil || s.db == nil {
 		return
 	}
-	// Gate on the authenticated caller's kind, not just the body's AuthorKind: a bot or crew
-	// turn token must never trigger an auto-wake loop by passing authorKind: "user".
+	// Gate on the authenticated caller's kind: a bot or crew thread's comment must never start an
+	// auto-wake loop.
 	if callerActor.Kind != protocol.IssueActorUser {
 		return
 	}
-	if !strings.EqualFold(strings.TrimSpace(comment.AuthorKind), string(protocol.IssueActorUser)) {
+	senderUserID = strings.TrimSpace(senderUserID)
+	if senderUserID == "" || senderUserID != strings.TrimSpace(comment.AuthorID) {
 		return
 	}
 	go func() {
 		wakeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		candidates := s.issueCommentWakeCandidates(wakeCtx, wsID, viewerUserID, iss)
+		candidates := s.issueCommentWakeCandidates(wakeCtx, p, wsID, senderUserID, iss)
 		targets := turn.ResolveIssueCommentWakeTargets(iss, comment, candidates)
 		for _, targetID := range targets {
-			_ = s.coordinator.NotifyIssueComment(wakeCtx, targetID, iss, comment)
+			if err := s.coordinator.NotifyIssueComment(wakeCtx, targetID, iss, comment, senderUserID); err != nil {
+				log.Printf("issues: wake %s for comment on %s: %v", targetID, iss.Code, err)
+			}
 		}
 	}()
 }
 
-func (s *Server) issueCommentWakeCandidates(ctx context.Context, wsID, viewerUserID string, iss protocol.Issue) []protocol.Thread {
+// issueCommentWakeCandidates lists the threads a comment on iss may wake (workspace captains and the
+// issue's assigned, captain and linked threads), keeping only those p may access: a comment never
+// wakes another workspace's thread or someone else's private thread.
+func (s *Server) issueCommentWakeCandidates(ctx context.Context, p auth.Principal, wsID, viewerUserID string, iss protocol.Issue) []protocol.Thread {
 	if s.db == nil {
 		return nil
 	}
@@ -728,7 +742,7 @@ func (s *Server) issueCommentWakeCandidates(ctx context.Context, wsID, viewerUse
 			return
 		}
 		seen[id] = true
-		if th, err := s.db.GetThread(ctx, id); err == nil {
+		if th, err := s.db.GetThread(ctx, id); err == nil && s.canAccessThread(p, th) {
 			out = append(out, th)
 		}
 	}
