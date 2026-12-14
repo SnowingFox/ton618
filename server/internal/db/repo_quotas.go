@@ -138,15 +138,50 @@ func (d *DB) ListQuotas(ctx context.Context, workspaceID string) ([]protocol.Quo
 
 // --- Provider Configs ---
 
+// computeAPIKeyHint is the client-facing hint of a stored key: the last four characters
+// only (protocol.MaskSecret), so it never reveals more than the header masks do.
 func computeAPIKeyHint(key string) string {
-	k := strings.TrimSpace(key)
-	if k == "" {
-		return ""
+	return protocol.MaskSecret(strings.TrimSpace(key))
+}
+
+const providerConfigColumns = `id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
+			api_key, api_key_hint, headers, models, enabled, discovered,
+			created_at, updated_at, secrets_enc`
+
+// providerRow is a scanned provider_configs row before its secrets are opened.
+type providerRow struct {
+	p                     protocol.ProviderConfig
+	routeKind             string
+	rawHeaders, rawModels []byte
+	secretsEnc            []byte
+	createdAt, updatedAt  time.Time
+}
+
+func scanProviderRow(row pgx.Row) (providerRow, error) {
+	var r providerRow
+	err := row.Scan(
+		&r.p.ID, &r.p.WorkspaceID, &r.p.OwnerUserID, &r.p.Scope, &r.p.Name, &r.p.Kind, &r.routeKind, &r.p.BaseURL, &r.p.WireAPI,
+		&r.p.APIKey, &r.p.APIKeyHint, &r.rawHeaders, &r.rawModels, &r.p.Enabled, &r.p.Discovered,
+		&r.createdAt, &r.updatedAt, &r.secretsEnc,
+	)
+	return r, err
+}
+
+// sealedProviderColumns returns what to store for a provider's secrets: with a sealer, empty
+// plaintext columns and the sealed value; without one, the plaintext and no sealed value.
+func (d *DB) sealedProviderColumns(id, apiKey string, headers map[string]string) (storedKey string, headersJSON, enc []byte, err error) {
+	if headers == nil {
+		headers = map[string]string{}
 	}
-	if len(k) <= 8 {
-		return "****"
+	if d.secretSealer() == nil {
+		headersJSON, err = json.Marshal(headers)
+		return apiKey, headersJSON, nil, err
 	}
-	return k[:4] + "..." + k[len(k)-4:]
+	enc, err = d.sealJSON(providerSecrets{APIKey: apiKey, Headers: headers}, apiKey == "" && len(headers) == 0, providerSecretAAD(id))
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("seal provider secrets: %w", err)
+	}
+	return "", []byte("{}"), enc, nil
 }
 
 func (d *DB) CreateProviderConfig(ctx context.Context, p protocol.ProviderConfig) (protocol.ProviderConfig, error) {
@@ -173,62 +208,37 @@ func (d *DB) CreateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 	if err != nil {
 		return protocol.ProviderConfig{}, fmt.Errorf("marshal provider models: %w", err)
 	}
-	headers := p.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	headersJSON, err := json.Marshal(headers)
+	storedKey, headersJSON, enc, err := d.sealedProviderColumns(p.ID, p.APIKey, p.Headers)
 	if err != nil {
-		return protocol.ProviderConfig{}, fmt.Errorf("marshal provider headers: %w", err)
+		return protocol.ProviderConfig{}, err
 	}
 
 	now := time.Now().UTC()
-	var routeKind string
-	var rawModels, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err = d.pool.QueryRow(ctx, `
+	r, err := scanProviderRow(d.pool.QueryRow(ctx, `
 		INSERT INTO provider_configs (
 			id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
 			api_key, api_key_hint, headers, models, enabled, discovered,
-			created_at, updated_at
+			created_at, updated_at, secrets_enc
 		)
-		VALUES ($1, $2, $15, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
-		RETURNING id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
-			api_key, api_key_hint, headers, models, enabled, discovered,
-			created_at, updated_at
-	`, p.ID, p.WorkspaceID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
-		p.APIKey, p.APIKeyHint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.OwnerUserID, p.Scope).Scan(
-		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
-		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
-		&createdAt, &updatedAt,
-	)
+		VALUES ($1, $2, $15, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $17)
+		RETURNING `+providerConfigColumns,
+		p.ID, p.WorkspaceID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
+		storedKey, p.APIKeyHint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.OwnerUserID, p.Scope, enc))
 	if err != nil {
 		return protocol.ProviderConfig{}, fmt.Errorf("create provider config: %w", err)
 	}
-	return hydrateProviderConfig(p, routeKind, rawHeaders, rawModels, createdAt, updatedAt), nil
+	return d.hydrateProviderConfig(r), nil
 }
 
 func (d *DB) GetProviderConfig(ctx context.Context, id string) (protocol.ProviderConfig, error) {
-	var p protocol.ProviderConfig
-	var routeKind string
-	var rawModels, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
-			api_key, api_key_hint, headers, models, enabled, discovered,
-			created_at, updated_at
+	r, err := scanProviderRow(d.pool.QueryRow(ctx, `
+		SELECT `+providerConfigColumns+`
 		FROM provider_configs WHERE id = $1
-	`, id).Scan(
-		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
-		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
-		&createdAt, &updatedAt,
-	)
+	`, id))
 	if err != nil {
 		return protocol.ProviderConfig{}, mapNotFound(err)
 	}
-	return hydrateProviderConfig(p, routeKind, rawHeaders, rawModels, createdAt, updatedAt), nil
+	return d.hydrateProviderConfig(r), nil
 }
 
 func (d *DB) ListProviderConfigs(ctx context.Context, workspaceID string) ([]protocol.ProviderConfig, error) {
@@ -243,9 +253,7 @@ func (d *DB) ListProviderConfigsForUser(ctx context.Context, workspaceID, userID
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
-			api_key, api_key_hint, headers, models, enabled, discovered,
-			created_at, updated_at
+		SELECT `+providerConfigColumns+`
 		FROM provider_configs
 		WHERE workspace_id = $1
 			AND (scope = 'workspace' OR ($2 <> '' AND scope = 'personal' AND owner_user_id = $2))
@@ -258,34 +266,23 @@ func (d *DB) ListProviderConfigsForUser(ctx context.Context, workspaceID, userID
 
 	out := make([]protocol.ProviderConfig, 0)
 	for rows.Next() {
-		var p protocol.ProviderConfig
-		var routeKind string
-		var rawModels, rawHeaders []byte
-		var createdAt, updatedAt time.Time
-		if err := rows.Scan(
-			&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
-			&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
-			&createdAt, &updatedAt,
-		); err != nil {
+		r, err := scanProviderRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan provider config: %w", err)
 		}
-		out = append(out, hydrateProviderConfig(p, routeKind, rawHeaders, rawModels, createdAt, updatedAt))
+		out = append(out, d.hydrateProviderConfig(r))
 	}
 	return out, rows.Err()
 }
 
 // UpdateProviderConfig updates a provider config; if apiKey is empty and clearAPIKey is false,
-// the existing stored API key and hint are preserved.
+// the existing stored API key and hint are preserved. Headers are replaced as given.
 func (d *DB) UpdateProviderConfig(ctx context.Context, p protocol.ProviderConfig, clearAPIKey bool) (protocol.ProviderConfig, error) {
 	if p.RouteKind == "" {
 		p.RouteKind = protocol.RouteKindBYOK
 	}
 	if p.Scope != "personal" {
 		p.Scope = "workspace"
-	}
-	hint := ""
-	if p.APIKey != "" {
-		hint = computeAPIKeyHint(p.APIKey)
 	}
 	models := p.Models
 	if models == nil {
@@ -295,40 +292,57 @@ func (d *DB) UpdateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 	if err != nil {
 		return protocol.ProviderConfig{}, fmt.Errorf("marshal provider models: %w", err)
 	}
-	headers := p.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	headersJSON, err := json.Marshal(headers)
+
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return protocol.ProviderConfig{}, fmt.Errorf("marshal provider headers: %w", err)
+		return protocol.ProviderConfig{}, fmt.Errorf("begin provider update: %w", err)
 	}
+	defer func() { _ = tx.Rollback(ctx) }()
 
-	now := time.Now().UTC()
-	var routeKind string
-	var rawModels, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err = d.pool.QueryRow(ctx, `
-		UPDATE provider_configs
-		SET name = $2, kind = $3, route_kind = $4, base_url = $5, wire_api = $6,
-			api_key = CASE WHEN $7 THEN '' WHEN $8 <> '' THEN $8 ELSE api_key END,
-			api_key_hint = CASE WHEN $7 THEN '' WHEN $8 <> '' THEN $9 ELSE api_key_hint END,
-			headers = $10, models = $11, enabled = $12, discovered = $13, scope = $15, updated_at = $14
-		WHERE id = $1
-		RETURNING id, workspace_id, owner_user_id, scope, name, kind, route_kind, base_url, wire_api,
-			api_key, api_key_hint, headers, models, enabled, discovered,
-			created_at, updated_at
-	`, p.ID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
-		clearAPIKey, p.APIKey, hint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.Scope).Scan(
-		&p.ID, &p.WorkspaceID, &p.OwnerUserID, &p.Scope, &p.Name, &p.Kind, &routeKind, &p.BaseURL, &p.WireAPI,
-		&p.APIKey, &p.APIKeyHint, &rawHeaders, &rawModels, &p.Enabled, &p.Discovered,
-		&createdAt, &updatedAt,
-	)
+	// The stored key is kept unless replaced or cleared; it may be sealed, so it is read and
+	// re-sealed with the new headers rather than kept in SQL.
+	cur, err := scanProviderRow(tx.QueryRow(ctx, `
+		SELECT `+providerConfigColumns+` FROM provider_configs WHERE id = $1 FOR UPDATE
+	`, p.ID))
 	if err != nil {
 		return protocol.ProviderConfig{}, mapNotFound(err)
 	}
-	return hydrateProviderConfig(p, routeKind, rawHeaders, rawModels, createdAt, updatedAt), nil
+	var sec providerSecrets
+	if err := d.openJSON(cur.secretsEnc, providerSecretAAD(p.ID), &sec); err != nil {
+		return protocol.ProviderConfig{}, fmt.Errorf("update provider config %s: %w", p.ID, err)
+	}
+	key, hint := sec.APIKey, cur.p.APIKeyHint
+	if cur.p.APIKey != "" {
+		key = cur.p.APIKey
+	}
+	switch {
+	case clearAPIKey:
+		key, hint = "", ""
+	case p.APIKey != "":
+		key, hint = p.APIKey, computeAPIKeyHint(p.APIKey)
+	}
+	storedKey, headersJSON, enc, err := d.sealedProviderColumns(p.ID, key, p.Headers)
+	if err != nil {
+		return protocol.ProviderConfig{}, err
+	}
+
+	now := time.Now().UTC()
+	r, err := scanProviderRow(tx.QueryRow(ctx, `
+		UPDATE provider_configs
+		SET name = $2, kind = $3, route_kind = $4, base_url = $5, wire_api = $6,
+			api_key = $7, api_key_hint = $8, headers = $9, models = $10, enabled = $11, discovered = $12,
+			scope = $14, updated_at = $13, secrets_enc = $15
+		WHERE id = $1
+		RETURNING `+providerConfigColumns,
+		p.ID, p.Name, p.Kind, string(p.RouteKind), p.BaseURL, p.WireAPI,
+		storedKey, hint, headersJSON, modelsJSON, p.Enabled, p.Discovered, now, p.Scope, enc))
+	if err != nil {
+		return protocol.ProviderConfig{}, mapNotFound(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.ProviderConfig{}, fmt.Errorf("commit provider update: %w", err)
+	}
+	return d.hydrateProviderConfig(r), nil
 }
 
 func (d *DB) DeleteProviderConfig(ctx context.Context, id string) error {
@@ -342,24 +356,31 @@ func (d *DB) DeleteProviderConfig(ctx context.Context, id string) error {
 	return nil
 }
 
-func hydrateProviderConfig(
-	p protocol.ProviderConfig,
-	routeKind string,
-	rawHeaders, rawModels []byte,
-	createdAt, updatedAt time.Time,
-) protocol.ProviderConfig {
-	p.RouteKind = protocol.ModelRouteKind(routeKind)
-	p.HasAPIKey = p.APIKey != ""
+// hydrateProviderConfig opens a row's sealed secrets: each of the API key and the headers
+// comes from the sealed value when it has one and from the plaintext column otherwise.
+func (d *DB) hydrateProviderConfig(r providerRow) protocol.ProviderConfig {
+	p := r.p
+	p.RouteKind = protocol.ModelRouteKind(r.routeKind)
 	p.Models = []string{}
-	_ = json.Unmarshal(rawModels, &p.Models)
-	if len(rawHeaders) > 0 {
-		hdrs := map[string]string{}
-		if json.Unmarshal(rawHeaders, &hdrs) == nil && len(hdrs) > 0 {
-			p.Headers = hdrs
+	_ = json.Unmarshal(r.rawModels, &p.Models)
+	p.Headers = decodeStringMap(r.rawHeaders)
+	var sec providerSecrets
+	if err := d.openJSON(r.secretsEnc, providerSecretAAD(p.ID), &sec); err != nil {
+		logSecretOpenFailure("provider config", p.ID, err)
+	} else {
+		if p.APIKey == "" {
+			p.APIKey = sec.APIKey
+		}
+		if len(p.Headers) == 0 && len(sec.Headers) > 0 {
+			p.Headers = sec.Headers
 		}
 	}
-	p.CreatedAt = formatTS(createdAt)
-	p.UpdatedAt = formatTS(updatedAt)
+	p.HasAPIKey = p.APIKey != ""
+	if p.HasAPIKey {
+		p.APIKeyHint = computeAPIKeyHint(p.APIKey) // older rows stored first4...last4
+	}
+	p.CreatedAt = formatTS(r.createdAt)
+	p.UpdatedAt = formatTS(r.updatedAt)
 	return p
 }
 

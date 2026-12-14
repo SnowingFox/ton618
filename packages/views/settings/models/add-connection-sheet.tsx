@@ -22,6 +22,7 @@ import {
   useProbeProvider,
   useProbeQuotas,
   useUpdateProvider,
+  SECRET_MASK_PREFIX,
   type ProbeProviderResult,
   type ProviderConfig,
   type ProviderWireApi,
@@ -372,6 +373,15 @@ export function AddConnectionSheet({
     );
   };
 
+  /** A saved value is write-only: replacing it starts from an empty input. */
+  const handleReplaceHeader = (id: string) => {
+    setHeaders((prev) =>
+      prev.map((row) =>
+        row.id === id ? { ...row, value: "", saved: false } : row,
+      ),
+    );
+  };
+
   const handleRemoveHeader = (id: string) => {
     setHeaders((prev) => prev.filter((row) => row.id !== id));
   };
@@ -388,12 +398,14 @@ export function AddConnectionSheet({
     const fp = currentFingerprint;
     try {
       const result = await probeProvider.mutateAsync({
-        providerId:
-          editingProvider && !clearApiKey ? editingProvider.id : undefined,
+        // Saved header values and the saved key stay on the server; the check uses them
+        // only for the URL they were saved for.
+        providerId: editingProvider ? editingProvider.id : undefined,
         kind,
         baseUrl: trimmedUrl,
         wireApi,
         apiKey: apiKey.trim() || undefined,
+        clearApiKey: (editingProvider && clearApiKey) || undefined,
         headers: headersListToRecord(headers),
       });
 
@@ -1415,9 +1427,16 @@ export function AddConnectionSheet({
                       )}
                     </button>
                   </div>
-                  {isEdit && editingProvider?.hasApiKey && !clearApiKey && (
-                    <span className="text-[11.5px] text-muted-foreground-3">
-                      Stored key {editingProvider.apiKeyHint || "configured"}
+                  {isEdit && editingProvider?.hasApiKey && !clearApiKey && !apiKey && (
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted-foreground-2">
+                      <Lock className="size-3" aria-hidden="true" />
+                      <span>
+                        Saved
+                        <span className="ml-1 font-mono tabular-nums text-muted-foreground-3">
+                          {editingProvider.apiKeyHint || SECRET_MASK_PREFIX}
+                        </span>
+                      </span>
+                      <span className="text-muted-foreground-3">· type a new key to replace it</span>
                     </span>
                   )}
                 </div>
@@ -1617,22 +1636,31 @@ export function AddConnectionSheet({
                                 className="h-8 rounded-lg font-mono text-[12px]"
                                 autoComplete="off"
                                 spellCheck={false}
+                                readOnly={row.saved}
                               />
-                              <Input
-                                value={row.value}
-                                onChange={(e) =>
-                                  handleUpdateHeader(
-                                    row.id,
-                                    "value",
-                                    e.target.value,
-                                  )
-                                }
-                                placeholder="Value"
-                                aria-label="Header value"
-                                className="h-8 rounded-lg font-mono text-[12px]"
-                                autoComplete="off"
-                                spellCheck={false}
-                              />
+                              {row.saved ? (
+                                <SavedSecretValue
+                                  masked={row.value}
+                                  label={row.key}
+                                  onReplace={() => handleReplaceHeader(row.id)}
+                                />
+                              ) : (
+                                <Input
+                                  value={row.value}
+                                  onChange={(e) =>
+                                    handleUpdateHeader(
+                                      row.id,
+                                      "value",
+                                      e.target.value,
+                                    )
+                                  }
+                                  placeholder="Value"
+                                  aria-label="Header value"
+                                  className="h-8 rounded-lg font-mono text-[12px]"
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                />
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -1842,5 +1870,38 @@ export function AddConnectionSheet({
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * A saved write-only value (header, env var): the server only returns it masked. Shows a calm
+ * Saved state with the last characters and a Replace action that starts a fresh input.
+ */
+function SavedSecretValue({
+  masked,
+  label,
+  onReplace,
+}: {
+  masked: string;
+  label: string;
+  onReplace: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="flex h-8 min-w-0 items-center justify-between gap-1.5 rounded-lg bg-secondary/45 pl-2.5 pr-1">
+      <span className="flex min-w-0 items-center gap-1 text-[12px] text-muted-foreground-1">
+        <Lock className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
+        <span className="min-w-0 truncate">Saved</span>
+        {/* The last characters are the point of the mask: never truncated. */}
+        <span className="shrink-0 font-mono text-[11.5px] tabular-nums text-muted-foreground-3">{masked}</span>
+      </span>
+      <button
+        type="button"
+        onClick={onReplace}
+        aria-label={`Replace the saved value of ${label || "this header"}`}
+        className="inline-flex h-6 shrink-0 cursor-pointer items-center rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+      >
+        Replace
+      </button>
+    </div>
   );
 }

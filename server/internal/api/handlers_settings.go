@@ -66,6 +66,10 @@ func (s *Server) handleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "name is required")
 		return
 	}
+	if protocol.HasMaskedSecret(in.Env) || protocol.HasMaskedSecret(in.Headers) {
+		writeError(w, http.StatusBadRequest, "validation_error", "env and header values are hidden once saved; type each value again")
+		return
+	}
 	enabled := true
 	if in.Enabled != nil {
 		enabled = *in.Enabled

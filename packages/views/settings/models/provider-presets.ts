@@ -1,7 +1,8 @@
-import type {
-  ProviderConfig,
-  ProviderKind,
-  ProviderWireApi,
+import {
+  isMaskedSecret,
+  type ProviderConfig,
+  type ProviderKind,
+  type ProviderWireApi,
 } from "@ton618/core";
 
 export type ProviderPresetGroup =
@@ -379,6 +380,11 @@ export interface HeaderRow {
   id: string;
   key: string;
   value: string;
+  /**
+   * The row holds a saved value the server only returns masked ("••••wxyz"). It is sent
+   * back unchanged (the server keeps the stored value) until the user replaces it.
+   */
+  saved?: boolean;
 }
 
 export function headersListToRecord(
@@ -401,6 +407,7 @@ export function recordToHeadersList(
     id: `hdr-${idx}-${key}`,
     key,
     value,
+    ...(isMaskedSecret(value) ? { saved: true } : {}),
   }));
 }
 
