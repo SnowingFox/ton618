@@ -7,6 +7,7 @@ import {
   History,
   ImagePlus,
   Pencil,
+  RotateCcw,
   X,
 } from "lucide-react";
 import {
@@ -14,6 +15,7 @@ import {
   useEditTurn,
   usePlatform,
   useRewindTurn,
+  type RewindTurnResult,
   type TurnAttachment,
   type ChatBlock,
   type Thread,
@@ -374,6 +376,16 @@ export function AttachmentThumbnails({
   );
 }
 
+/** Quiet confirmation once a rewind put the message back in the composer. */
+export function rewoundToast(result: RewindTurnResult): void {
+  const restored = result.userMessage.trim() || (result.attachments?.length ?? 0) > 0;
+  const title = result.filesRestored ? "Rewound · files restored" : "Rewound";
+  toast.message(title, {
+    id: `rewound-${result.threadId}`,
+    description: restored ? "Your message is back in the composer" : undefined,
+  });
+}
+
 /** "Rewind to here" with a confirm popover (conversation only, or + files). */
 function RewindAction({
   threadId,
@@ -384,22 +396,17 @@ function RewindAction({
   turnId: string;
   disabled: boolean;
 }): React.JSX.Element {
-  const rewind = useRewindTurn();
-  const setDraft = useComposerStore((s) => s.setDraft);
+  // The prompt goes back in the composer and the toast shows from the hook's own callbacks:
+  // this row unmounts as soon as the transcript is trimmed (TON-128).
+  const rewind = useRewindTurn({
+    onRewound: rewoundToast,
+    onError: (err) => toast.error(`Couldn't rewind: ${err.message}`),
+  });
   const [open, setOpen] = React.useState(false);
 
   const run = (restoreFiles: boolean) => {
-    rewind.mutate(
-      { threadId, turnId, restoreFiles },
-      {
-        onSuccess: (result) => {
-          setOpen(false);
-          if (result.userMessage) setDraft(threadId, result.userMessage);
-          toast.success(result.filesRestored ? "Rewound · files restored" : "Rewound");
-        },
-        onError: (err) => toast.error(`Couldn't rewind: ${err.message}`),
-      },
-    );
+    setOpen(false);
+    rewind.mutate({ threadId, turnId, restoreFiles });
   };
 
   return (
@@ -693,6 +700,38 @@ export const TurnView = React.memo(function TurnView({
         },
         onError: (err) => toast.error(err.message),
       },
+    );
+  };
+
+  // Retry a failed turn (F14): the same message and attachments, sent again in its place with
+  // the composer's current model (so a model or connection fixed meanwhile is used). The
+  // server keeps the stored attachments when none are sent.
+  const canRetry =
+    turn.status === "failed" &&
+    isLatestTurn &&
+    !isActiveTurn &&
+    !threadBusy &&
+    !inboundMessage &&
+    turn.errorCode !== "checkout_failed" &&
+    (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
+  const retryTurn = () => {
+    if (editTurn.isPending) return;
+    editTurn.mutate(
+      {
+        threadId,
+        turnId: turn.id,
+        input: {
+          message: turn.userMessage,
+          harness: harness || turn.harness,
+          modelKey: modelKey || turn.modelKey,
+          routeId: routeId || turn.routeId,
+          effort: effort || turn.effort,
+          fastMode,
+          planMode: turn.planMode ?? false,
+          permissionMode,
+        },
+      },
+      { onError: (err) => toast.error(`Couldn't retry: ${err.message}`) },
     );
   };
 
@@ -1554,6 +1593,33 @@ export const TurnView = React.memo(function TurnView({
               </div>
             )
           ))}
+
+        {/* Failed turn: a quiet Retry under the error (F14) */}
+        {canRetry && (
+          <div
+            data-slot="turn-retry"
+            className="flex items-center gap-2 pt-0.5 text-micro text-muted-foreground-3"
+          >
+            <button
+              type="button"
+              onClick={retryTurn}
+              disabled={editTurn.isPending}
+              aria-label="Retry this message"
+              title="Send this message again"
+              className="-ml-1.5 inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
+            >
+              <RotateCcw className="size-3" />
+              {editTurn.isPending ? (
+                <TextShimmer tone="tertiary" className="text-micro">
+                  Retrying
+                </TextShimmer>
+              ) : (
+                <span>Retry</span>
+              )}
+            </button>
+            {timestampLabel && <span>{timestampLabel}</span>}
+          </div>
+        )}
 
         {/* Quiet turn footer */}
         {isSettled && (fullAssistantText || timestampLabel) && (

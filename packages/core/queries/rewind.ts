@@ -1,0 +1,35 @@
+import type { RewindTurnResult } from "../protocol/fleet";
+import { useComposerStore } from "../stores/composer-store";
+import { useThreadInteractionStore } from "../stores/thread-interaction-store";
+
+const PLAN_TOKEN_RE = /^\s*\/plan(?=\s|$)/i;
+
+/**
+ * The text a rewound message goes back into the composer as: plan-mode messages keep their
+ * leading `/plan` so resending them plans again (the composer reads plan mode from the text).
+ */
+export function rewoundDraftText(result: Pick<RewindTurnResult, "userMessage" | "planMode">): string {
+  const text = result.userMessage ?? "";
+  if (!result.planMode || PLAN_TOKEN_RE.test(text)) return text;
+  const body = text.trimStart();
+  return body ? `/plan ${body}` : "/plan ";
+}
+
+/**
+ * Local state after a conversation was rewound (TON-128, TON-129). Runs from the rewind
+ * mutation's own `onSuccess`, which TanStack calls even after the message row that started
+ * the rewind unmounted (the transcript is trimmed before the per-call callbacks would run):
+ * - queued "Next step" messages sent into the removed turns are forgotten, so they can never
+ *   be sent again by this or a later page load;
+ * - the removed message and its attachments go back in the thread's composer, in front of
+ *   anything already typed there.
+ */
+export function applyRewindResult(threadId: string, result: RewindTurnResult): void {
+  const removed = [result.turnId, ...(result.removedTurnIds ?? [])].filter(Boolean);
+  useThreadInteractionStore.getState().dropSteersForTurns(threadId, removed);
+  const text = rewoundDraftText(result);
+  const attachments = result.attachments ?? [];
+  if (text.trim() || attachments.length > 0) {
+    useComposerStore.getState().restoreDraft(threadId, text, attachments);
+  }
+}

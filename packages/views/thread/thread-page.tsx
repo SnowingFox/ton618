@@ -116,7 +116,9 @@ import {
   SteerQueue,
   acknowledgeSteers,
   findUndeliveredSteers,
+  collectDeliveredSteerIds,
   mergeQueuedSteers,
+  settleRestoredSteers,
   shouldAutoFlushLocalSteers,
   type QueuedSteer,
 } from "./steer-queue";
@@ -200,8 +202,14 @@ function ThreadPageContent({
 }): React.JSX.Element {
   const { threadId } = useParams<{ threadId: string }>();
   const nav = useNavigation();
-  const { detail, stream, wsStatus, isLoading, error } =
-    useThreadStream(threadId);
+  const {
+    detail,
+    stream,
+    wsStatus,
+    isLoading,
+    isFetching: detailFetching,
+    error,
+  } = useThreadStream(threadId);
   const {
     loadEarlier,
     loadingEarlier,
@@ -736,18 +744,9 @@ function ThreadPageContent({
   const restoreToComposer = React.useCallback(
     (text: string, restoredAttachments?: TurnAttachment[]) => {
       if (!threadId) return;
-      const composer = useComposerStore.getState();
-      const current = (composer.draftsByThread[threadId] ?? "").trim();
-      setDraft(threadId, current ? `${text}\n\n${current}` : text);
-      if (restoredAttachments && restoredAttachments.length > 0) {
-        const currentAttachments = composer.attachmentsByThread[threadId] ?? [];
-        const existing = currentAttachments.filter(
-          (a) => !restoredAttachments.some((r) => r.id === a.id),
-        );
-        composer.setAttachments([...restoredAttachments, ...existing], threadId);
-      }
+      useComposerStore.getState().restoreDraft(threadId, text, restoredAttachments);
     },
-    [threadId, setDraft],
+    [threadId],
   );
 
   const enqueueLocalPending = React.useCallback(
@@ -1169,8 +1168,14 @@ function ThreadPageContent({
       if (localFlushInFlightRef.current) return;
       const queue =
         useThreadInteractionStore.getState().steerQueueByThread[targetThreadId] ?? [];
+      // Rows queued before this page showed the thread are only sent on an explicit
+      // "Send now"; otherwise they are settled against the server first (TON-129).
       const pending = queue.filter(
-        (q) => q.localOnly && q.acknowledgedAt === undefined && !q.busy,
+        (q) =>
+          q.localOnly &&
+          q.acknowledgedAt === undefined &&
+          !q.busy &&
+          (opts?.manual || !q.restored),
       );
       if (pending.length === 0) return;
       localFlushInFlightRef.current = true;
@@ -1301,28 +1306,67 @@ function ThreadPageContent({
   // Delivered once the stream shows the steer on its turn (turn_steered, including mergedSteerIds)
   React.useEffect(() => {
     if (!threadId || steerQueue.length === 0) return;
-    const deliveredIds = new Set<string>();
-    if (stream) {
-      for (const id of stream.blockOrder) {
-        const blk = stream.blocksById[id];
-        if (blk?.kind === "steer") {
-          if (blk.steerId) deliveredIds.add(blk.steerId);
-          if (blk.mergedSteerIds) {
-            for (const mid of blk.mergedSteerIds) deliveredIds.add(mid);
-          }
-        }
-      }
-    }
     const next = acknowledgeSteers(
       steerQueue,
       (turnId) => stream?.turnsById[turnId]?.steers,
       Date.now(),
-      deliveredIds,
+      collectDeliveredSteerIds(stream),
     );
     if (next) {
       useThreadInteractionStore.getState().setSteerQueue(threadId, next);
     }
   }, [threadId, stream, steerQueue]);
+
+  // Queued messages restored from storage are never sent on their own (TON-129): another tab
+  // or browser may have rewound the conversation or consumed them meanwhile. Once the server
+  // detail is in (not a disk snapshot), drop the ones whose turn is gone and put the rest
+  // back in the composer, unless the server says their turn is still live.
+  React.useLayoutEffect(() => {
+    if (threadId) useThreadInteractionStore.getState().markSteersRestored(threadId);
+  }, [threadId]);
+  const serverDetailLoaded = Boolean(
+    detail && stream && !stream.hydratedFromSnapshot && !detailFetching,
+  );
+  React.useEffect(() => {
+    if (!threadId || !serverDetailLoaded || !detail) return;
+    const interactions = useThreadInteractionStore.getState();
+    let queue = interactions.steerQueueByThread[threadId] ?? [];
+    if (!queue.some((q) => q.restored && q.acknowledgedAt === undefined)) return;
+    // Settle what the stream already shows as delivered first (effect order independent).
+    const fresh = useThreadStreamStore.getState().threads[threadId];
+    const acked = acknowledgeSteers(
+      queue,
+      (turnId) => fresh?.turnsById[turnId]?.steers,
+      Date.now(),
+      collectDeliveredSteerIds(fresh),
+    );
+    if (acked) {
+      interactions.setSteerQueue(threadId, acked);
+      queue = acked;
+    }
+    const known = new Set((detail.turns ?? []).map((t) => t.id));
+    const streamTurns = fresh?.turnsById ?? {};
+    const oldestIndex = detail.oldestTurnIndex ?? 1;
+    const { drop, toComposer } = settleRestoredSteers(queue, {
+      liveActiveTurnId,
+      turnExists: (turnId) => {
+        if (known.has(turnId) || turnId in streamTurns) return true;
+        // The detail only holds the newest turns: a turn older than its window may still
+        // exist, so only a thread with no older history proves the turn is gone.
+        return Boolean(detail.hasMoreTurns) && oldestIndex > 1;
+      },
+    });
+    if (drop.length === 0 && toComposer.length === 0) return;
+    const settledIds = new Set([...drop, ...toComposer].map((q) => q.id));
+    useThreadInteractionStore
+      .getState()
+      .setSteerQueue(threadId, (prev) => prev.filter((q) => !settledIds.has(q.id)));
+    if (toComposer.length > 0) {
+      const merged = mergeQueuedSteers(toComposer);
+      restoreToComposer(merged.text, merged.attachments);
+      toast.message("Unsent message moved back to the composer");
+    }
+  }, [threadId, serverDetailLoaded, detail, liveActiveTurnId, steerQueue, restoreToComposer]);
 
   // When a turn ends without consuming queued steers, combine them and send together
   // (or restore to composer if the turn was explicitly cancelled).
