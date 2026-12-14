@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  MAX_CONCURRENT_CREW,
   useCaptains,
   useComposerStore,
   useCreateCaptain,
@@ -452,7 +453,7 @@ export function CaptainForm({
     Boolean(existing?.botConfig?.crewEffort),
   );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
-    existing?.botConfig?.maxConcurrentCrew ?? 4,
+    existing?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
     existing?.botConfig?.branchPrefix ?? "ton618",
@@ -656,7 +657,7 @@ export function CaptainForm({
     const crewMachineId = crewRuntime.startsWith(MACHINE_PREFIX)
       ? crewRuntime.slice(MACHINE_PREFIX.length)
       : undefined;
-    const clampedMax = Math.min(20, Math.max(1, Math.round(maxConcurrentCrew || 4)));
+    const clampedMax = Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)));
 
     return {
       ...(existing?.botConfig?.envVars ? { envVars: existing.botConfig.envVars } : {}),
@@ -755,7 +756,7 @@ export function CaptainForm({
 
   const crewSummaryHint = [
     crewRuntime === SAME_AS_CAPTAIN ? "Same runtime" : "Custom runtime",
-    `Max ${Math.min(20, Math.max(1, Math.round(maxConcurrentCrew || 4)))}`,
+    `Max ${Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)))}`,
     prDefaultDraft ? "Draft PRs" : null,
   ]
     .filter(Boolean)
@@ -1245,7 +1246,7 @@ export function CaptainForm({
                         <Input
                           type="number"
                           min={1}
-                          max={20}
+                          max={MAX_CONCURRENT_CREW}
                           value={maxConcurrentCrew}
                           onChange={(e) => {
                             const val = Number.parseInt(e.target.value, 10);

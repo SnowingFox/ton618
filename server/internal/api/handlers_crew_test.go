@@ -196,6 +196,9 @@ func TestBotCrewDefaultsIssueCaptainAndLimit(t *testing.T) {
 		if got := botMaxConcurrentCrew(protocol.Thread{}); got != turn.DefaultMaxConcurrentCrew {
 			t.Fatalf("unset cap = %d, want %d", got, turn.DefaultMaxConcurrentCrew)
 		}
+		if got := botMaxConcurrentCrew(protocol.Thread{BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 500}}); got != turn.MaxConcurrentCrewCap {
+			t.Fatalf("over-cap value = %d, want cap %d", got, turn.MaxConcurrentCrewCap)
+		}
 		if got := botMaxConcurrentCrew(protocol.Thread{BotConfig: &protocol.BotConfig{MaxConcurrentCrew: 7}}); got != 7 {
 			t.Fatalf("configured cap = %d", got)
 		}

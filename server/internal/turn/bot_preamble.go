@@ -37,7 +37,22 @@ type BotPreambleInput struct {
 
 // DefaultMaxConcurrentCrew is the live-crew cap the server applies when botConfig leaves
 // maxConcurrentCrew unset (the setup UI's default).
-const DefaultMaxConcurrentCrew = 4
+const DefaultMaxConcurrentCrew = 32
+
+// MaxConcurrentCrewCap is the highest live-crew cap a captain can be configured with.
+const MaxConcurrentCrewCap = 32
+
+// EffectiveMaxConcurrentCrew is the live-crew cap for a configured value: unset (<= 0) means
+// DefaultMaxConcurrentCrew, and anything above MaxConcurrentCrewCap is capped.
+func EffectiveMaxConcurrentCrew(configured int) int {
+	if configured <= 0 {
+		return DefaultMaxConcurrentCrew
+	}
+	if configured > MaxConcurrentCrewCap {
+		return MaxConcurrentCrewCap
+	}
+	return configured
+}
 
 // BotSetup is what a bot is told about itself as data: its project, where it runs, and the
 // defaults the server applies to crew it starts without --project/--target/--machine/--model.
@@ -122,10 +137,7 @@ func ResolveBotSetup(bot protocol.Thread, proj *protocol.Project, tgt protocol.E
 		s.CrewRouteID = strings.TrimSpace(proj.DefaultRouteID)
 	}
 	s.CrewHarness = cfg.CrewHarness
-	s.MaxConcurrentCrew = cfg.MaxConcurrentCrew
-	if s.MaxConcurrentCrew <= 0 {
-		s.MaxConcurrentCrew = DefaultMaxConcurrentCrew
-	}
+	s.MaxConcurrentCrew = EffectiveMaxConcurrentCrew(cfg.MaxConcurrentCrew)
 	s.PRDefaultDraft = cfg.PRDefaultDraft != nil && *cfg.PRDefaultDraft
 	return s
 }
