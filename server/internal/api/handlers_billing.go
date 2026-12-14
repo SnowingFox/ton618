@@ -23,10 +23,7 @@ func readLimitedBody(r *http.Request, limit int64) ([]byte, error) {
 // requestWorkspaceID is the workspace a billing/grants request acts on: the principal's, or
 // the server's default workspace when the caller carries none (local mode).
 func (s *Server) requestWorkspaceID(r *http.Request) string {
-	if ws := auth.FromContext(r.Context()).WorkspaceID; ws != "" {
-		return ws
-	}
-	return s.workspaceID
+	return s.callerWorkspaceID(r)
 }
 
 // requireBillingAdmin allows workspace admins (Principal.IsAdmin: the local owner, or an

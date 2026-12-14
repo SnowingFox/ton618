@@ -59,14 +59,8 @@ func (s *Server) prepareNewBotHome(ctx context.Context, botID, name, description
 // botHomeContext loads bot {id}, resolves its target and makes sure its home exists (existing
 // captains get theirs here or on their next turn). Writes the HTTP error and returns ok=false on failure.
 func (s *Server) botHomeContext(w http.ResponseWriter, r *http.Request) (protocol.Thread, target.ExecutionTarget, bothome.Files, bool) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	bot, err := s.db.GetThread(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "bot not found")
-		return protocol.Thread{}, nil, bothome.Files{}, false
-	}
-	if !bot.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return protocol.Thread{}, nil, bothome.Files{}, false
 	}
 	_, execTarget, err := s.execTargetFor(r.Context(), bot.TargetID)
@@ -111,14 +105,8 @@ func (s *Server) noteOwnerEdit(botID, by string) {
 }
 
 func (s *Server) handleGetBot(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	bot, err := s.db.GetThread(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "bot not found")
-		return
-	}
-	if !bot.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.buildCaptainCard(r.Context(), bot))
@@ -442,19 +430,13 @@ func (s *Server) handlePutBotFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	ctx := r.Context()
-	bot, err := s.db.GetThread(ctx, id)
-	if err != nil {
-		handleDBError(w, err, "bot not found")
+	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
-	if !bot.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "bot not found")
-		return
-	}
-	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
-		_ = s.coordinator.CancelTurn(ctx, id)
+	if s.coordinator != nil && s.coordinator.IsTurnActive(bot.ID) {
+		_ = s.coordinator.CancelTurn(ctx, bot.ID)
 	}
 	if err := s.archiveBotCrew(ctx, bot.WorkspaceID, bot.ID); err != nil {
 		handleDBError(w, err, "archive crew failed")
@@ -465,10 +447,15 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			Type:     "thread.deleted",
-			ThreadID: bot.ID,
-		})
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: bot.WorkspaceID,
+			Type:        "thread.deleted",
+			ThreadID:    bot.ID,
+		}
+		if bot.Visibility == "private" {
+			ev.OnlyUserID = bot.CreatedByUserID
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

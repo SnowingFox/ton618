@@ -210,7 +210,7 @@ func (d *DB) GetThreadByIDOrCode(ctx context.Context, workspaceID, ref string) (
 	t, err := scanThread(d.pool.QueryRow(ctx, `
 		SELECT `+threadSelectCols+`
 		FROM threads
-		WHERE id = $2 OR (workspace_id = $1 AND code <> '' AND UPPER(code) = UPPER($2))
+		WHERE workspace_id = $1 AND (id = $2 OR (code <> '' AND UPPER(code) = UPPER($2)))
 		ORDER BY (id = $2) DESC
 		LIMIT 1
 	`, workspaceID, ref))

@@ -132,11 +132,7 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 //   - if thread.Visibility == "private", ONLY the creator (thread.CreatedByUserID == p.UserID)
 //     may read, stream, or mutate it — even workspace owners/admins cannot view private threads.
 func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
-	ws := p.WorkspaceID
-	if ws == "" && s.cfg.AuthMode != "jwt" {
-		ws = s.workspaceID
-	}
-	if ws != "" && t.WorkspaceID != ws {
+	if !s.inCallerWorkspace(p, t.WorkspaceID) {
 		return false
 	}
 	if t.Visibility == "private" {
@@ -149,6 +145,113 @@ func (s *Server) canAccessThread(p auth.Principal, t protocol.Thread) bool {
 		}
 	}
 	return true
+}
+
+// principalWorkspace is the workspace p acts in: its own, else (local mode only) the server's.
+// In jwt mode a principal without a workspace has none, and every by-id lookup fails closed.
+func (s *Server) principalWorkspace(p auth.Principal) string {
+	if ws := strings.TrimSpace(p.WorkspaceID); ws != "" {
+		return ws
+	}
+	if s.cfg.AuthMode == "jwt" {
+		return ""
+	}
+	return s.workspaceID
+}
+
+// inCallerWorkspace reports whether a row stored in rowWorkspaceID belongs to p's workspace.
+// A principal with no workspace matches nothing in jwt mode (and everything in local mode,
+// where the only human is the server owner).
+func (s *Server) inCallerWorkspace(p auth.Principal, rowWorkspaceID string) bool {
+	ws := s.principalWorkspace(p)
+	if ws == "" {
+		return s.cfg.AuthMode != "jwt"
+	}
+	return strings.TrimSpace(rowWorkspaceID) == ws
+}
+
+// canAccessProject: a project is visible to members of its workspace only.
+func (s *Server) canAccessProject(p auth.Principal, proj protocol.Project) bool {
+	return s.inCallerWorkspace(p, proj.WorkspaceID)
+}
+
+// loadAccessibleProject loads project {id} for the caller, 404 on any other workspace's project
+// so ids cannot be probed.
+func (s *Server) loadAccessibleProject(w http.ResponseWriter, r *http.Request, projectID string) (protocol.Project, bool) {
+	proj, err := s.db.GetProject(r.Context(), strings.TrimSpace(projectID))
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return protocol.Project{}, false
+	}
+	if !s.canAccessProject(auth.FromContext(r.Context()), proj) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
+		return protocol.Project{}, false
+	}
+	return proj, true
+}
+
+// projectAccessibleBy reports whether projectID names a project the caller may attach a bot or
+// thread to (empty ids pass: they clear the project).
+func (s *Server) projectAccessibleBy(r *http.Request, projectID string) bool {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return true
+	}
+	proj, err := s.db.GetProject(r.Context(), projectID)
+	return err == nil && s.canAccessProject(auth.FromContext(r.Context()), proj)
+}
+
+// canAccessTarget: a target is usable by members of its workspace (and personal devices only by
+// their owner, see targetUsableBy). In local mode the built-in Local Machine target is the
+// server owner's own computer and stays usable from any of their workspaces.
+func (s *Server) canAccessTarget(ctx context.Context, p auth.Principal, tgt protocol.ExecutionTarget) bool {
+	if !s.inCallerWorkspace(p, tgt.WorkspaceID) &&
+		!(s.cfg.AuthMode != "jwt" && (tgt.ID == db.DefaultLocalTargetID || strings.TrimSpace(tgt.WorkspaceID) == "")) {
+		return false
+	}
+	return s.targetUsableBy(ctx, p, tgt)
+}
+
+// loadAccessibleBot is loadAccessibleThread for a captain (bot): 404 unless {id} is a captain
+// the caller may see (its workspace, and its creator only when private).
+func (s *Server) loadAccessibleBot(w http.ResponseWriter, r *http.Request, botID string) (protocol.Thread, bool) {
+	bot, ok := s.loadAccessibleThread(w, r, strings.TrimSpace(botID))
+	if !ok {
+		return protocol.Thread{}, false
+	}
+	if !bot.IsCaptain {
+		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+		return protocol.Thread{}, false
+	}
+	return bot, true
+}
+
+// resolveCaptainRef resolves a captain id or code from a request body to a captain the caller
+// may see in their workspace (""/true for an empty ref). ok=false: unknown, foreign, private to
+// someone else, or not a captain.
+func (s *Server) resolveCaptainRef(r *http.Request, ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", true
+	}
+	th, err := s.db.GetThreadByIDOrCode(r.Context(), s.callerWorkspaceID(r), ref)
+	if err != nil || !th.IsCaptain || !s.canAccessThread(auth.FromContext(r.Context()), th) {
+		return "", false
+	}
+	return th.ID, true
+}
+
+// threadRefAccessible reports whether a thread id from a request body (a captainId) names a
+// thread the caller may see in their workspace; empty ids pass. TON-104: a foreign captainId
+// would hand the bot's env vars and CREW.md to the caller's turns and wake the bot with
+// caller-written crew events.
+func (s *Server) threadRefAccessible(r *http.Request, threadID string) bool {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return true
+	}
+	th, err := s.db.GetThread(r.Context(), threadID)
+	return err == nil && s.canAccessThread(auth.FromContext(r.Context()), th)
 }
 
 // loadAccessibleThread loads a thread by ID and verifies caller workspace + private visibility,
