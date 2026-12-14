@@ -437,7 +437,7 @@ describe("SetupEnvironmentLine", () => {
     expect(expanded).toContain("0.6s");
   });
 
-  test("error: one line in the error tone with exactly one inline fix", () => {
+  test("error: a status line with a hint of the error tone and exactly one quiet inline fix", () => {
     const view = setupEnvironmentView({
       phase: "error",
       repo: "acme/web",
@@ -447,7 +447,11 @@ describe("SetupEnvironmentLine", () => {
     const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} onFix={() => undefined} />);
     expect(html).toContain('data-phase="error"');
     expect(html).toContain('data-slot="setup-error-line"');
-    expect(html).toContain("text-destructive");
+    // Restrained: only a small muted error-tone dot; the text itself is never red
+    expect(html).toContain('data-slot="setup-error-dot"');
+    expect(html).toContain("bg-destructive/60");
+    expect(html).not.toContain("text-destructive");
+    expect(html).not.toContain("font-medium text-foreground underline");
     expect(html).toContain("Couldn&#x27;t clone acme/web");
     expect(html).toContain("permission denied");
     expect((html.match(/data-slot="setup-fix-action"/g) ?? []).length).toBe(1);
