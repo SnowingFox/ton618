@@ -10,8 +10,9 @@ import (
 )
 
 // APIKeyRow is an api_keys row. SecretHash is the sha256 hex of the full secret; the secret
-// itself is never stored. UserRole and PlanRPM are filled only by GetAPIKeyBySecretHash (the
-// creating user's current role and the workspace plan's default rate limit).
+// itself is never stored. MemberRole and PlanRPM are filled only by GetAPIKeyBySecretHash (the
+// creating user's current workspace_members role in the key's workspace, "" when they are no
+// longer a member, and the workspace plan's default rate limit).
 type APIKeyRow struct {
 	ID           string
 	WorkspaceID  string
@@ -27,8 +28,10 @@ type APIKeyRow struct {
 	RevokedAt    *time.Time
 	CreatedAt    time.Time
 
-	UserRole string
-	PlanRPM  int
+	// MemberRole is workspace_members.role of (WorkspaceID, UserID); "" = not a member. Never
+	// users.role: that is the user's role in their own personal workspace (always owner).
+	MemberRole string
+	PlanRPM    int
 	// UserIsMock is the key creator's users.is_mock (GetAPIKeyBySecretHash only).
 	UserIsMock bool
 }
@@ -106,13 +109,15 @@ func (d *DB) CreateAPIKey(ctx context.Context, k APIKeyRow) (APIKeyRow, error) {
 	return out, nil
 }
 
-// GetAPIKeyBySecretHash looks a key up by secret hash, with the creating user's role and the
-// workspace plan's API rate limit. Revoked and expired keys are returned too; callers decide.
+// GetAPIKeyBySecretHash looks a key up by secret hash, with the creating user's membership role
+// in the key's workspace and the workspace plan's API rate limit. Revoked and expired keys are
+// returned too; callers decide.
 func (d *DB) GetAPIKeyBySecretHash(ctx context.Context, secretHash string) (APIKeyRow, error) {
 	row := d.pool.QueryRow(ctx, `
-		SELECT `+apiKeyColumns+`, COALESCE(u.role, ''), COALESCE(p.api_rpm, 0), COALESCE(u.is_mock, FALSE)
+		SELECT `+apiKeyColumns+`, COALESCE(m.role, ''), COALESCE(p.api_rpm, 0), COALESCE(u.is_mock, FALSE)
 		FROM api_keys k
 		LEFT JOIN users u ON u.id = k.user_id
+		LEFT JOIN workspace_members m ON m.workspace_id = k.workspace_id AND m.user_id = k.user_id
 		LEFT JOIN billing_accounts a ON a.workspace_id = k.workspace_id
 		LEFT JOIN billing_plans p ON p.id = a.plan_id
 		WHERE k.secret_hash = $1`, secretHash)
@@ -123,7 +128,7 @@ func (d *DB) GetAPIKeyBySecretHash(ctx context.Context, secretHash string) (APIK
 	if err != nil {
 		return APIKeyRow{}, err
 	}
-	k.UserRole, k.PlanRPM, k.UserIsMock = role, rpm, mock
+	k.MemberRole, k.PlanRPM, k.UserIsMock = role, rpm, mock
 	return k, nil
 }
 

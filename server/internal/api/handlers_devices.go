@@ -300,6 +300,19 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
 			return
 		}
+		// The grant is re-checked against the minter's membership now (TON-105): a key minted
+		// by someone removed since, or demoted from admin, does not add their device.
+		role, err := s.db.GetWorkspaceMemberRole(ctx, grant.WorkspaceID, grant.UserID)
+		if err != nil && !(errors.Is(err, db.ErrNotFound) && s.cfg.AuthMode != "jwt" && grant.UserID == s.userID) {
+			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key's owner is no longer a member of the workspace; copy a fresh command from Add a device")
+			return
+		}
+		if err == nil && !auth.Role(role).AtLeast(auth.RoleAdmin) {
+			grant.Admin = false
+			if grant.Access == deviceAccessShared {
+				grant.Access = deviceAccessPrivate
+			}
+		}
 		if kind == "pool" && !grant.Admin {
 			writeError(w, http.StatusForbidden, "forbidden", "only admins can add hosts for cloud machines")
 			return
@@ -695,11 +708,30 @@ func (s *Server) pairedDeviceJSON(n db.PairedDeviceRow) pairedDevice {
 	return out
 }
 
-func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
-	return isWorkspaceAdmin(p) || n.Access == deviceAccessShared || n.OwnerUserID == p.UserID
+// personalDevice reports whether n is someone's personal device: usable, visible and
+// manageable only by the person who added it, workspace admins included (TON-89, TON-105).
+// Shared devices and pool hosts are the workspace's; a legacy device without an owner is
+// treated as the workspace's too.
+func personalDevice(n db.PairedDeviceRow) bool {
+	return n.Kind != "pool" && n.Access != deviceAccessShared && n.OwnerUserID != ""
 }
 
+// canSeeDevice: the workspace's devices are visible to every member; a personal device only
+// to its owner (sessions and API keys alike; an admin sees only their own).
+func canSeeDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
+	return true
+}
+
+// canManageDevice: a personal device is renamed, shared or revoked by its owner only (an admin
+// cannot turn someone's computer into a shared one); the workspace's devices by admins (and
+// whoever added them).
 func canManageDevice(p auth.Principal, n db.PairedDeviceRow) bool {
+	if personalDevice(n) {
+		return p.UserID != "" && n.OwnerUserID == p.UserID
+	}
 	return isWorkspaceAdmin(p) || (n.OwnerUserID != "" && n.OwnerUserID == p.UserID)
 }
 

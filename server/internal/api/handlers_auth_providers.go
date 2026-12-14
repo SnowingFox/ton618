@@ -641,8 +641,14 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	wsID := s.callerWorkspaceID(r)
+	activeWS := s.callerWorkspaceID(r)
+	wsID := activeWS
 	uid := p.UserID
+	if p.Kind != auth.PrincipalLocalOwner && !p.Role.AtLeast(auth.RoleAdmin) {
+		// A member finishing onboarding inside someone else's team changes only their own
+		// profile and preferences, never the workspace or its invitations (TON-105).
+		wsID = ""
+	}
 
 	if name := strings.TrimSpace(in.DisplayName); name != "" || in.AvatarURL != "" {
 		var namePtr, avatarPtr *string
@@ -721,7 +727,7 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "user not found")
 		return
 	}
-	ws, _ := s.db.GetWorkspace(ctx, wsID)
+	ws, _ := s.db.GetWorkspace(ctx, activeWS)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"user":      user,
