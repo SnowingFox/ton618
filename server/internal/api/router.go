@@ -482,14 +482,19 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	if !in.TargetIsLocal {
 		return nil
 	}
-	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, "", "", false)
+	// Probe the computer the turn runs on (its CLI login), not just any of the caller's devices.
+	disc := s.getOrDiscoverForCaller(ctx, in.WorkspaceID, in.UserID, in.NodeID, "", false)
 	if disc == nil {
 		return nil
 	}
 	for _, m := range disc.Models {
 		if m.RouteID == routeID && m.Key == in.ModelKey {
-			if m.Unavailable {
-				return turn.SubscriptionNotConnected(turn.SubscriptionLabel(in.Harness, routeID))
+			label := turn.SubscriptionLabel(in.Harness, routeID)
+			switch {
+			case m.SignedOut:
+				return turn.SubscriptionSignedOut(label, in.TargetName)
+			case m.Unavailable:
+				return turn.SubscriptionNotConnected(label)
 			}
 			return nil
 		}
@@ -1100,6 +1105,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	}
 	if disc != nil {
 		disc = s.officialForCaller(ctx, disc, workspaceID, userID)
+		disc = s.webSignInForCaller(ctx, disc, userID)
 	}
 
 	s.discoveryMu.Lock()
@@ -1136,6 +1142,42 @@ func (s *Server) officialForCaller(ctx context.Context, disc *provider.Aggregate
 		out.Models = append(out.Models, m)
 	}
 	return &out
+}
+
+// webSignInForCaller clears the signed-out mark on subscription models the caller signed in to on
+// the web: those turns carry the web sign-in, whatever the computer's CLI says. The aggregated
+// discovery may be shared, so this copies it when it changes anything.
+func (s *Server) webSignInForCaller(ctx context.Context, disc *provider.AggregatedDiscovery, userID string) *provider.AggregatedDiscovery {
+	if disc == nil || s.subscriptions == nil || userID == "" {
+		return disc
+	}
+	connected := map[string]bool{}
+	var out *provider.AggregatedDiscovery
+	for i, m := range disc.Models {
+		if !m.SignedOut {
+			continue
+		}
+		key := provider.NormalizeProviderKey(m.RouteID)
+		ok, seen := connected[key]
+		if !seen {
+			ok = s.subscriptions.HasConnection(ctx, userID, key)
+			connected[key] = ok
+		}
+		if !ok {
+			continue
+		}
+		if out == nil {
+			cp := *disc
+			cp.Models = append([]protocol.ModelCatalogEntry(nil), disc.Models...)
+			out = &cp
+		}
+		out.Models[i].SignedOut, out.Models[i].Unavailable = false, false
+		out.Models[i].UnavailableReason, out.Models[i].Connect = "", ""
+	}
+	if out == nil {
+		return disc
+	}
+	return out
 }
 
 func (s *Server) invalidateDiscoveryCache() {

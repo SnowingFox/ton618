@@ -26,6 +26,13 @@ func (c *Coordinator) autoTitleAsync(
 	active harness.ActiveTurn,
 	userMessage string,
 ) {
+	// One generation per thread at a time: the launch-time pass and the post-turn retry used to
+	// both run for every first turn (TON-130 F9).
+	if _, busy := c.titling.LoadOrStore(thread.ID, struct{}{}); busy {
+		return
+	}
+	defer c.titling.Delete(thread.ID)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -39,12 +46,16 @@ func (c *Coordinator) autoTitleAsync(
 	}
 
 	rawTitle := ""
+	// attempted: some generator ran. If none produced a usable title, the thread keeps its
+	// default title so a later pass retries, instead of locking in the message's first line.
+	attempted := false
 
 	// 0. Custom injected generator (used in tests).
 	c.cfgMu.RLock()
 	customGen := c.titleGenFn
 	c.cfgMu.RUnlock()
 	if customGen != nil {
+		attempted = true
 		if t, err := customGen(ctx, latest, execTarget, turnReq, userMessage); err == nil {
 			rawTitle = t
 		}
@@ -53,6 +64,7 @@ func (c *Coordinator) autoTitleAsync(
 	// 1. Live Claude CLI control_request `generate_session_title` (persist: false).
 	if rawTitle == "" && active != nil {
 		if gen, ok := active.(harness.TitleGenerator); ok {
+			attempted = true
 			if t, err := gen.GenerateSessionTitle(ctx, userMessage); err == nil && strings.TrimSpace(t) != "" {
 				rawTitle = t
 			}
@@ -61,6 +73,7 @@ func (c *Coordinator) autoTitleAsync(
 
 	// 2. Cheap OpenAI-compatible chat completion via Magpie/BYOK gateway (fast, never blocks turn).
 	if rawTitle == "" && (turnReq.RouteKind == protocol.RouteKindMagpie || turnReq.RouteKind == protocol.RouteKindBYOK) && strings.TrimSpace(turnReq.RouteMeta.BaseURL) != "" {
+		attempted = true
 		if t, err := generateTitleViaGateway(ctx, turnReq, userMessage); err == nil && strings.TrimSpace(t) != "" {
 			rawTitle = t
 		}
@@ -68,6 +81,7 @@ func (c *Coordinator) autoTitleAsync(
 
 	// 3. Fallback: one-shot Claude CLI call (when claude-code) or clean heuristic summary.
 	if rawTitle == "" && thread.Harness == protocol.HarnessClaudeCode && execTarget != nil {
+		attempted = true
 		if t, err := harness.GenerateClaudeTitleOnce(ctx, execTarget, turnReq, userMessage); err == nil && strings.TrimSpace(t) != "" {
 			rawTitle = t
 		}
@@ -75,6 +89,11 @@ func (c *Coordinator) autoTitleAsync(
 
 	cleaned := CleanGeneratedTitle(rawTitle)
 	if cleaned == "" {
+		if attempted && strings.TrimSpace(rawTitle) != "" {
+			// A generator answered with something that isn't a title (stream JSON, …): keep the
+			// default title and let the next pass try again (TON-130 F4).
+			return
+		}
 		cleaned = CleanGeneratedTitle(deriveThreadTitle(userMessage))
 	}
 	if cleaned == "" || cleaned == "New Thread" || cleaned == "New Captain" {
@@ -99,7 +118,7 @@ func (c *Coordinator) autoTitleAsync(
 // and caps non-CJK titles at 6 words (or 24 runes for CJK) so sidebar labels stay crisp.
 func CleanGeneratedTitle(raw string) string {
 	s := strings.TrimSpace(strings.ReplaceAll(raw, "\r\n", "\n"))
-	if s == "" {
+	if s == "" || LooksLikeJSONOutput(s) {
 		return ""
 	}
 	// Take first non-empty line.
@@ -157,6 +176,26 @@ func CleanGeneratedTitle(raw string) string {
 		return unicode.IsSpace(r)
 	})
 	return strings.TrimSpace(s)
+}
+
+// LooksLikeJSONOutput reports text that is machine output, not a title: a JSON object/array or
+// NDJSON stream lines (`{"type":"system","subtype":"init",…}`). Such a "title" is rejected so the
+// thread keeps its default title and a later turn can try again (TON-130 F4).
+func LooksLikeJSONOutput(s string) bool {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return false
+	}
+	if t[0] == '{' || t[0] == '[' {
+		return true
+	}
+	for _, line := range strings.Split(t, "\n") {
+		line = strings.TrimSpace(line)
+		if len(line) > 1 && (line[0] == '{' || line[0] == '[') && json.Valid([]byte(line)) {
+			return true
+		}
+	}
+	return false
 }
 
 func generateTitleViaGateway(ctx context.Context, req harness.TurnRequest, userMessage string) (string, error) {

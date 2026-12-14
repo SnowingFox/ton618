@@ -185,6 +185,10 @@ type managedTurn struct {
 	gwErrMessage      string
 	isCloudMachine    bool
 	usedPlatformRelay bool
+	// targetName is the computer the turn runs on; webSignIn is set when the turn carries the
+	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
+	targetName string
+	webSignIn  bool
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
 	steerMu      sync.Mutex
@@ -256,6 +260,8 @@ func (m *managedTurn) markLaunched() {
 // Coordinator manages active turns across threads, enforcing one concurrent turn per thread,
 // routing interactive approvals/questions, orchestrating Plan Mode, and snapshotting git diffs.
 type Coordinator struct {
+	// titling holds the threads with a title generation in flight (one at a time per thread).
+	titling       sync.Map
 	store         Store
 	nodes         NodeResolver
 	registry      *harness.Registry
@@ -400,13 +406,14 @@ func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
 // applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
 // turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
 // the target. Without a connection the harness uses the target's own CLI login, as before.
+// Reports whether a web sign-in was applied.
 func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
-	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) {
+	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) bool {
 	c.cfgMu.RLock()
 	src := c.subscriptionCreds
 	c.cfgMu.RUnlock()
 	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" {
-		return
+		return false
 	}
 	credCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -415,12 +422,12 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 		if err != nil {
 			log.Printf("turn: subscription credential for %s: %v", routeID, err)
 		}
-		return
+		return false
 	}
 	env, err := subscriptions.Materialize(credCtx, execTarget, cred)
 	if err != nil {
 		log.Printf("turn: place subscription credential for %s: %v", routeID, err)
-		return
+		return false
 	}
 	for k, v := range env {
 		extraEnv[k] = v
@@ -432,6 +439,7 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 			}
 		})
 	}
+	return true
 }
 
 // SetTurnTokenIssuer installs the issuer used for official/relayed gateway routes on machines.
@@ -1061,6 +1069,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.mu.Lock()
 	l.m.res = res
 	l.m.isCloudMachine = tgtCfg.MachineID != ""
+	l.m.targetName = tgtCfg.Name
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
@@ -1246,6 +1255,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		RouteID:       thread.RouteID,
 		Route:         routeInfo,
 		TargetIsLocal: tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
+		NodeID:        tgtCfg.NodeID,
+		TargetName:    tgtCfg.Name,
 	}); rerr != nil {
 		res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
 		c.failLaunch(l, rerr.Code, rerr)
@@ -1418,7 +1429,11 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(ownerUserID, input.UserID), execTarget, extraEnv, res)
+	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(ownerUserID, input.UserID), execTarget, extraEnv, res) {
+		c.mu.Lock()
+		l.m.webSignIn = true
+		c.mu.Unlock()
+	}
 	if res.token == "" && tokens != nil && (tgtCfg.MachineID != "" || tgtCfg.Kind == protocol.TargetKindDocker) {
 		// Containers are not the local owner (the server refuses tokenless callers that reach
 		// it through host.docker.internal), so the `ton` CLI there gets a turn token without a
@@ -1993,7 +2008,9 @@ func (c *Coordinator) finishTurn(
 			}
 		}
 
-		// Re-title once more after the first turn completes if the title is still default.
+		// Re-title after the first turn only when the launch-time title attempt didn't run or
+		// produced nothing usable (the title is still default). autoTitleAsync also skips a
+		// thread whose title is still being generated, so one first turn costs one generation.
 		if !thread.IsCaptain && turnRecord.TurnIndex <= 1 && strings.TrimSpace(turnRecord.UserMessage) != "" {
 			if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && (latest.TitleSource == "" || latest.TitleSource == "default") {
 				go c.autoTitleAsync(latest, execTarget, turnReq, nil, turnRecord.UserMessage)

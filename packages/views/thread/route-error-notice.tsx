@@ -56,6 +56,16 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
     case "subscription_not_connected": {
       const provider = subscriptionProvider(body);
       const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
+      // "Codex is signed out on owner-mac. Run `codex login` on that computer, or …" (TON-130):
+      // the CLI on the turn's computer is signed out and there is no web sign-in.
+      const signedOut = /^(.+? is signed out on [^.]+)\.\s*([\s\S]*)$/.exec(body);
+      if (provider && signedOut) {
+        return {
+          title: signedOut[1]!,
+          body: signedOut[2]?.trim() || `Sign in to ${name} to run this model.`,
+          action: { label: `Sign in to ${name}`, href: `/settings/models?connect=${provider}` },
+        };
+      }
       return {
         title: name ? `${name} subscription not connected` : "Subscription not connected",
         body: why || "Connect the subscription to run this model.",
@@ -120,7 +130,7 @@ export function RouteErrorNotice({
             <span className="font-medium text-destructive">{copy.title}</span>
             {model?.trim() && <ErrorModelChip model={model} />}
           </span>
-          <span className="text-foreground/85">{copy.body}</span>
+          <span className="text-foreground/85">{withInlineCode(copy.body)}</span>
           {copy.detail && (
             <span className="break-words font-mono text-micro text-muted-foreground-2">
               {copy.detail}
@@ -149,6 +159,21 @@ export function RouteErrorNotice({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Renders `backtick` spans (CLI commands in route copy) as inline code. */
+function withInlineCode(text: string): React.ReactNode {
+  const parts = text.split(/`([^`]+)`/);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <code key={i} className="rounded bg-secondary/80 px-1 py-px font-mono text-[0.92em]">
+        {part}
+      </code>
+    ) : (
+      part
+    ),
   );
 }
 
