@@ -9,8 +9,8 @@ export const BILLING_GROUP_COMMAND: HelpCommand = {
     ['billing plans', 'Available plans and what they include (* = current)'],
     ['billing usage [--from --to --group-by]', 'Machine and model spend grouped by day, model, machine, thread, or member'],
     ['billing ledger [--limit <n>]', 'Append-only ledger entries, newest first'],
-    ['billing topup <usd> [--note]', 'Add credits to the balance (admin)'],
-    ['billing plan <planId>', 'Change the workspace plan (admin)'],
+    ['billing topup <usd> [--note]', 'Add credits by hand, no payment (server operator only)'],
+    ['billing plan <planId>', 'Change the plan by hand, no payment (server operator only)'],
   ],
   options: [
     ['--from <date>', 'Usage window start, YYYY-MM-DD or RFC3339 (usage)'],

@@ -13,8 +13,10 @@ import {
   AddCreditsDialog,
   BillingLedgerTable,
   BillingPolicyCard,
+  BillingUnavailableNotice,
   PlanAllowancesCard,
   PlanComparisonGrid,
+  billingCheckoutAvailable,
   canManageBilling,
   openBillingExternalUrl,
 } from "../billing/billing-shared";
@@ -42,6 +44,9 @@ export function BillingSettings(): React.JSX.Element {
   const workspace = bootstrapQuery.data?.workspace;
   const canManage = canManageBilling(meQuery.data, workspace);
   const showReadOnlyNotice = !meQuery.isLoading && !canManage;
+  // No payment provider on this server (TON-106): no buy buttons, one calm notice.
+  const checkoutUnavailable = Boolean(account) && !billingCheckoutAvailable(account);
+  const canBuy = canManage && !checkoutUnavailable;
 
   const handleOpenStripePortal = () => {
     if (!canManage || billingPortal.isPending) return;
@@ -87,15 +92,17 @@ export function BillingSettings(): React.JSX.Element {
                   <span>Manage in Stripe</span>
                 </Button>
               )}
-              <Button
-                type="button"
-                size="sm"
-                disabled={accountQuery.isLoading || !account}
-                onClick={() => setAddCreditsOpen(true)}
-              >
-                <Plus className="size-3.5" />
-                <span>Add credits</span>
-              </Button>
+              {!checkoutUnavailable && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={accountQuery.isLoading || !account}
+                  onClick={() => setAddCreditsOpen(true)}
+                >
+                  <Plus className="size-3.5" />
+                  <span>Add credits</span>
+                </Button>
+              )}
             </div>
           ) : undefined
         }
@@ -143,6 +150,8 @@ export function BillingSettings(): React.JSX.Element {
         </div>
       )}
 
+      {checkoutUnavailable && <BillingUnavailableNotice className="-mt-2" />}
+
       {showReadOnlyNotice && (
         <div className="flex items-start gap-2.5 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5 text-caption">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
@@ -161,7 +170,7 @@ export function BillingSettings(): React.JSX.Element {
         account={account}
         loading={accountQuery.isLoading}
         canManage={canManage}
-        onAddCredits={canManage ? () => setAddCreditsOpen(true) : undefined}
+        onAddCredits={canBuy ? () => setAddCreditsOpen(true) : undefined}
       />
 
       <PlanComparisonGrid
@@ -185,6 +194,7 @@ export function BillingSettings(): React.JSX.Element {
         open={addCreditsOpen}
         onOpenChange={setAddCreditsOpen}
         stripeConfigured={Boolean(account?.stripeConfigured)}
+        available={!checkoutUnavailable}
         returnUrl="/settings/billing"
       />
     </div>
