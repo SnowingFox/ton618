@@ -1,0 +1,17 @@
+[Unit]
+Description=ton618: close public SSH (:22 only from loopback, i.e. the Cloudflare tunnel)
+Documentation=file:///etc/ton618/ton618-ssh.nft
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/ton618/ton618-ssh.nft
+ExecReload=/usr/sbin/nft -f /etc/ton618/ton618-ssh.nft
+ExecStop=-/usr/sbin/nft delete table inet ton618_ssh
+
+[Install]
+WantedBy=sysinit.target
