@@ -596,6 +596,51 @@ function ProposalQueue({ flow }: { flow: Flow }) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Situation line                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The answer to "what is going on?" in one line, above everything: requests in flight, how
+ * many need the owner, how much crew is working right now, and pending plan changes.
+ */
+function SituationLine({ flows, onJumpToNeedsYou }: { flows: Flow[]; onJumpToNeedsYou?: () => void }) {
+  const active = flows.filter((f) => f.state === "active");
+  const needs = active.reduce((n, f) => n + f.progress.needsYou, 0);
+  const working = active.reduce((n, f) => n + f.steps.filter(isStepLive).length, 0);
+  const proposals = active.reduce((n, f) => n + (f.proposals?.length ?? 0), 0);
+  return (
+    <p data-slot="flows-situation" className="text-label leading-5 text-muted-foreground-1">
+      <span className="font-medium text-foreground tabular-nums">{active.length}</span> in flight
+      {needs > 0 && (
+        <>
+          <span className="text-muted-foreground-3"> · </span>
+          <button type="button" onClick={onJumpToNeedsYou} className="font-medium text-destructive tabular-nums hover:underline">
+            {needs} {needs === 1 ? "needs" : "need"} you
+          </button>
+        </>
+      )}
+      {working > 0 && (
+        <>
+          <span className="text-muted-foreground-3"> · </span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <DotGridLoader size={9} label="Working" className="text-foreground/55" />
+            {working} crew at work
+          </span>
+        </>
+      )}
+      {proposals > 0 && (
+        <>
+          <span className="text-muted-foreground-3"> · </span>
+          <span className="tabular-nums">
+            {proposals} plan {proposals === 1 ? "change waits" : "changes wait"} for the captain
+          </span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Run view                                                                   */
 /* -------------------------------------------------------------------------- */
 
@@ -768,6 +813,15 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
       )}
       <main className="min-w-0 flex-1 overflow-y-auto">
         <div className={cn("mx-auto flex max-w-[1080px] flex-col gap-7", narrow ? "px-4 py-4" : "px-8 py-6")}>
+          <SituationLine
+            flows={all}
+            onJumpToNeedsYou={() => {
+              const target = ordered.active.find((f) => f.progress.needsYou > 0);
+              if (!target) return;
+              setSelectedCode(target.code);
+              setSelectedStep(target.steps.find((s) => s.status === "needs_you")?.key);
+            }}
+          />
           {narrow && (
             <div className="-mx-4 flex flex-col gap-1">
               <div role="tablist" aria-label="Flows" className="no-scrollbar flex gap-1 overflow-x-auto px-4">
