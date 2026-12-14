@@ -227,7 +227,9 @@ func NewServer(deps Dependencies) *Server {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
 	s.mailer = auth.NewMailer(deps.Config.Email)
-	if deps.DB != nil && s.authSvc != nil {
+	// Email-code sign-in (TON618_EMAIL_SIGNIN): without the OTP service no code is generated,
+	// stored, mailed or logged, and /api/auth/email/* are not mounted (404).
+	if on, _ := deps.Config.EmailSignIn(); on && deps.DB != nil && s.authSvc != nil {
 		s.otpSvc = auth.NewOTPService(deps.DB, s.authSvc, s.mailer, s.kvValues())
 	}
 	if deps.Config.GoogleClientID != "" && deps.Config.GoogleClientSecret != "" {

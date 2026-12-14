@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -298,7 +299,8 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 		StripeEnabled: s.stripe != nil && s.stripe.Enabled(),
 		DevAuth:       s.devAuth,
 	}
-	if s.mailer != nil {
+	// The mail provider is only worth naming when email sign-in is offered.
+	if out.Email && s.mailer != nil {
 		out.EmailProvider = s.mailer.ProviderName()
 	}
 	if s.github != nil {
@@ -453,19 +455,33 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var gu githubapp.GitHubUser
+	var verifiedEmail string
 	if s.github != nil {
 		gu, err = s.github.FetchUser(ctx, tok.AccessToken)
-		if err == nil && gu.Email == "" {
-			gu.Email = s.github.PrimaryEmail(ctx, tok.AccessToken)
+		if err == nil {
+			verifiedEmail = s.github.PrimaryEmail(ctx, tok.AccessToken)
 		}
 	} else {
 		gu, err = fetchGitHubUserDirect(ctx, tok.AccessToken)
+		if err == nil {
+			verifiedEmail = fetchGitHubPrimaryEmailDirect(ctx, tok.AccessToken)
+		}
 	}
 	if err != nil {
 		loginFailed(w, r, "github_user_failed")
 		return
 	}
-	user, err := s.admitGitHubUser(ctx, gu, tok.AccessToken)
+	// Only the primary, verified address from /user/emails identifies the person across
+	// providers. The public profile email (/user) is display data and never links accounts.
+	emailVerified := verifiedEmail != ""
+	if emailVerified {
+		gu.Email = verifiedEmail
+	}
+	user, err := s.admitGitHubUser(ctx, gu, tok.AccessToken, emailVerified)
+	if errors.Is(err, errEmailInUse) {
+		loginFailed(w, r, "email_in_use")
+		return
+	}
 	if errors.Is(err, errNotInvited) {
 		if s.github != nil {
 			s.github.Audit(s.workspaceID, "github", gu.Login, "auth.github_login", "denied", map[string]any{"login": gu.Login, "reason": "not invited"})
@@ -536,6 +552,39 @@ func fetchGitHubUserDirect(ctx context.Context, accessToken string) (githubapp.G
 	return gu, nil
 }
 
+// fetchGitHubPrimaryEmailDirect is githubapp.Platform.PrimaryEmail for the standalone OAuth
+// app (scope user:email): the primary verified address, "" when there is none.
+func fetchGitHubPrimaryEmailDirect(ctx context.Context, accessToken string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	var emails []struct {
+		Email    string `json:"email"`
+		Primary  bool   `json:"primary"`
+		Verified bool   `json:"verified"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&emails) != nil {
+		return ""
+	}
+	for _, e := range emails {
+		if e.Primary && e.Verified {
+			return e.Email
+		}
+	}
+	return ""
+}
+
 var errNotInvited = errors.New("not invited")
 
 // admitGitHubUser applies the access policy and links or provisions the ton618 user:
@@ -544,7 +593,10 @@ var errNotInvited = errors.New("not invited")
 //   - in multi-tenant jwt mode with no allowlist, new GitHub users self-signup into their own
 //     personal workspace (or unify with an existing verified email account);
 //   - in local mode with no allowlist, the first GitHub sign-in claims local-owner.
-func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string) (db.GitHubUserRow, error) {
+//
+// emailVerified says gu.Email is the account's primary verified address (GitHub /user/emails);
+// only then may it link to an existing account with the same address.
+func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string, emailVerified bool) (db.GitHubUserRow, error) {
 	// A GitHub account whose email sits in the developer mock domain never signs in.
 	if config.IsMockEmail(gu.Email) {
 		return db.GitHubUserRow{}, errMockEmailReserved
@@ -568,20 +620,25 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 		return db.GitHubUserRow{}, errNotInvited
 	}
 
-	// Local mode without allowlist: first GitHub sign-in claims local-owner.
+	// Local mode without allowlist: first GitHub sign-in claims local-owner. Only a verified
+	// address is stored ("" keeps the owner's email; a new member gets the noreply address).
 	if s.cfg.AuthMode != "jwt" {
 		ws := s.workspaceID
+		email := ""
+		if emailVerified {
+			email = gu.Email
+		}
 		n, err := s.db.CountGitHubUsers(ctx, ws)
 		if err != nil {
 			return db.GitHubUserRow{}, err
 		}
 		if n == 0 {
-			return s.db.LinkUserGitHub(ctx, s.userID, gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
+			return s.db.LinkUserGitHub(ctx, s.userID, gu.ID, gu.Login, gu.Name, email, gu.AvatarURL)
 		}
 		if !hasAllowlist {
 			return db.GitHubUserRow{}, errNotInvited
 		}
-		created, err := s.db.CreateGitHubUser(ctx, ws, string(auth.RoleMember), gu.ID, gu.Login, gu.Name, gu.Email, gu.AvatarURL)
+		created, err := s.db.CreateGitHubUser(ctx, ws, string(auth.RoleMember), gu.ID, gu.Login, gu.Name, email, gu.AvatarURL)
 		if err == nil {
 			_ = s.db.AddWorkspaceMember(ctx, ws, created.UserID, string(auth.RoleMember))
 		}
@@ -589,8 +646,14 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 	}
 
 	// Multi-tenant jwt mode: provision a dedicated personal workspace (or unify by verified email).
+	// Without a verified address the account gets GitHub's noreply address, so an unverified
+	// email can neither link to nor collide with someone else's account.
 	ghID := gu.ID
-	u, activeWS, err := s.findOrProvisionUserByIdentity(ctx, "github", strconv.FormatInt(gu.ID, 10), gu.Email, gu.Name, gu.AvatarURL, gu.Email != "", &ghID, gu.Login)
+	email := gu.Email
+	if !emailVerified {
+		email = gu.NoReplyEmail()
+	}
+	u, activeWS, err := s.findOrProvisionUserByIdentity(ctx, "github", strconv.FormatInt(gu.ID, 10), email, gu.Name, gu.AvatarURL, emailVerified, &ghID, gu.Login)
 	if err != nil {
 		return db.GitHubUserRow{}, err
 	}
