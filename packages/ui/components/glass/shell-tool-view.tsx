@@ -385,7 +385,7 @@ export function ShellToolView({
         <TokenizedCommand
           command={command}
           wrap
-          className="no-scrollbar max-h-[180px] overflow-y-auto"
+          className="scroll-fade-b no-scrollbar max-h-[180px] overflow-y-auto"
         />
       </div>
       <button
