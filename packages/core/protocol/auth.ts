@@ -160,6 +160,8 @@ export interface AuthProviders {
   email?: boolean;
   emailProvider?: string;
   stripeEnabled?: boolean;
+  /** Self-serve checkout on this server (see BillingAccount.checkout). */
+  billingCheckout?: "stripe" | "instant" | "unavailable";
   appSlug?: string;
   installUrl?: string;
   localMode: boolean;

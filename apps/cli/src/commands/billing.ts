@@ -89,7 +89,7 @@ export const formatBillingAccountText = (
   if (a.outOfCredits) {
     lines.push(
       paint(
-        'Machines will not wake and gateway calls are refused until an admin tops up (`ton billing topup <usd>`) or changes plan.',
+        'Machines will not wake and gateway calls are refused until credits are added or the plan changes (Settings → Billing).',
         'warn',
         colorize
       )
@@ -304,7 +304,7 @@ export const registerBillingCommand = (cli: CAC, runtime: TonCommandRuntime) => 
     .option('--to <date>', 'Usage window end, YYYY-MM-DD or RFC3339 (usage)')
     .option('--group-by <key>', 'day | model | machine | thread | member (usage)')
     .option('--limit <n>', 'Max ledger entries (ledger, default 50)')
-    .option('--note <text>', 'Ledger note (topup)')
+    .option('--note <text>', 'Ledger note (topup; server operator only)')
     .action((args: string[] | undefined, options: BillingCommandOptions) =>
       runBillingCommand((args ?? []).map(String), options, runtime)
     );

@@ -136,8 +136,9 @@ Add your block with a `// W<n>:` comment. Pass new collaborators to `api.NewServ
 - `GET /billing/account` → `BillingAccount`.
 - `GET /billing/ledger?limit=&before=` → `LedgerEntry[]`.
 - `GET /billing/usage?from=&to=&groupBy=` → `BillingUsageReport`.
-- `POST /billing/topup` with `TopUpInput` (admin) → `BillingAccount`.
-- `POST /billing/plan` with `ChangePlanInput` (admin) → `BillingAccount`.
+- `POST /admin/billing/topup` with `TopUpInput` (server operator only, TON-106) → `BillingAccount`.
+- `POST /admin/billing/plan` with `ChangePlanInput` (server operator only, TON-106) → `BillingAccount`.
+- Workspace admins fund through `POST /billing/checkout/{credits,plan}` (Stripe; 503 `billing_unavailable` without it).
 
 **Connectors and grants (W5)** (under `/api/permissions` because `/api/connectors` belongs to the bot connectors on feat/cli)
 - `GET /permissions/connectors` → `ConnectorInfo[]`; `POST /permissions/connectors/{id}/discover` → `ConnectorAccount[]`.

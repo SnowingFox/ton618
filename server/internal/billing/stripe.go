@@ -493,12 +493,15 @@ func (c *StripeClient) handleCheckoutCompleted(ctx context.Context, ledger *Ledg
 		Subscription      stripeID          `json:"subscription"`
 		ClientReferenceID string            `json:"client_reference_id"`
 		AmountTotal       int64             `json:"amount_total"`
+		Currency          string            `json:"currency"`
 		Metadata          map[string]string `json:"metadata"`
 	}
 	if err := json.Unmarshal(raw, &sess); err != nil {
 		return fmt.Errorf("stripe: decode checkout session: %w", err)
 	}
-	if sess.PaymentStatus == "unpaid" {
+	// Only a session Stripe reports as paid grants anything: "unpaid" (async methods still
+	// pending), "no_payment_required" and a missing status are ignored.
+	if sess.PaymentStatus != "paid" {
 		return nil
 	}
 	kind := strings.TrimSpace(sess.Metadata["kind"])
@@ -515,22 +518,29 @@ func (c *StripeClient) handleCheckoutCompleted(ctx context.Context, ledger *Ledg
 		if wsID == "" {
 			return errors.New("stripe: credits_topup checkout missing workspace_id")
 		}
-		var amountMicros int64
+		if sess.Mode != "payment" {
+			return fmt.Errorf("stripe: credits_topup checkout has mode %q, want payment", sess.Mode)
+		}
+		// Credit what was charged: amount_total (USD cents) bounds the metadata amount, so a
+		// discounted or altered session never credits more than Stripe collected.
+		if !strings.EqualFold(strings.TrimSpace(sess.Currency), "usd") {
+			return fmt.Errorf("%w: credits_topup currency %q, want usd", ErrInvalidAmount, sess.Currency)
+		}
+		if sess.AmountTotal <= 0 || sess.AmountTotal > MaxTopUpMicros/10_000 {
+			return fmt.Errorf("%w: credits_topup amount_total %d out of range", ErrInvalidAmount, sess.AmountTotal)
+		}
+		amountMicros := sess.AmountTotal * 10_000
 		if rawAmt := strings.TrimSpace(sess.Metadata["amount_micros"]); rawAmt != "" {
 			n, err := strconv.ParseInt(rawAmt, 10, 64)
-			if err != nil {
+			if err != nil || n <= 0 {
 				return fmt.Errorf("%w: invalid amount_micros %q", ErrInvalidAmount, rawAmt)
 			}
-			amountMicros = n
-		} else if sess.AmountTotal > 0 {
-			amountMicros = sess.AmountTotal * 10_000
+			amountMicros = min(amountMicros, n)
 		}
-		if amountMicros <= 0 {
-			return fmt.Errorf("%w: credits_topup missing positive amount", ErrInvalidAmount)
-		}
+		// One credit per paid session, whichever event delivers it.
 		idemKey := "stripe:" + eventID
-		if eventID == "" && sess.ID != "" {
-			idemKey = "stripe:" + sess.ID
+		if sess.ID != "" {
+			idemKey = "stripe:session:" + sess.ID
 		}
 		if _, err := ledger.TopUp(ctx, wsID, amountMicros, "Stripe credits purchase", actor, idemKey); err != nil {
 			return err
@@ -546,9 +556,19 @@ func (c *StripeClient) handleCheckoutCompleted(ctx context.Context, ledger *Ledg
 		if wsID == "" {
 			return errors.New("stripe: plan_subscription checkout missing workspace_id")
 		}
+		if sess.Mode != "subscription" || subscriptionID == "" {
+			return fmt.Errorf("stripe: plan_subscription checkout has mode %q (subscription %q), want a subscription", sess.Mode, subscriptionID)
+		}
+		if !strings.EqualFold(strings.TrimSpace(sess.Currency), "usd") || sess.AmountTotal <= 0 {
+			return fmt.Errorf("%w: plan_subscription charged %d %q, want a positive usd amount", ErrInvalidAmount, sess.AmountTotal, sess.Currency)
+		}
 		planID := strings.ToLower(strings.TrimSpace(sess.Metadata["plan_id"]))
 		if planID == "" {
 			return fmt.Errorf("%w: plan_subscription checkout missing plan_id", ErrUnknownPlan)
+		}
+		// Only the self-serve paid tiers are sold through Checkout (never free or enterprise).
+		if planID != PlanLite && planID != PlanPro && planID != PlanMax {
+			return fmt.Errorf("%w: %q", ErrPlanNotPurchasable, planID)
 		}
 		interval := strings.TrimSpace(sess.Metadata["interval"])
 		priceID := strings.TrimSpace(sess.Metadata["price_id"])

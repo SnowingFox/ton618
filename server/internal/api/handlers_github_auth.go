@@ -284,20 +284,24 @@ type AuthProviders struct {
 	Email         bool   `json:"email"`
 	EmailProvider string `json:"emailProvider,omitempty"`
 	StripeEnabled bool   `json:"stripeEnabled"`
-	AppSlug       string `json:"appSlug,omitempty"`
-	InstallURL    string `json:"installUrl,omitempty"`
-	LocalMode     bool   `json:"localMode"`
+	// BillingCheckout is how self-serve checkout works here: stripe | instant (dev only) |
+	// unavailable (no payment provider; checkout is 503 billing_unavailable).
+	BillingCheckout string `json:"billingCheckout"`
+	AppSlug         string `json:"appSlug,omitempty"`
+	InstallURL      string `json:"installUrl,omitempty"`
+	LocalMode       bool   `json:"localMode"`
 	// DevAuth: developer mock sign-in (/api/dev/auth/*) is enabled on this server.
 	DevAuth bool `json:"devAuth"`
 }
 
 func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	out := AuthProviders{
-		LocalMode:     s.cfg.AuthMode != "jwt",
-		Google:        s.googleOAuth != nil && s.googleOAuth.Enabled(),
-		Email:         s.otpSvc != nil,
-		StripeEnabled: s.stripe != nil && s.stripe.Enabled(),
-		DevAuth:       s.devAuth,
+		LocalMode:       s.cfg.AuthMode != "jwt",
+		Google:          s.googleOAuth != nil && s.googleOAuth.Enabled(),
+		Email:           s.otpSvc != nil,
+		StripeEnabled:   s.stripe != nil && s.stripe.Enabled(),
+		BillingCheckout: s.checkoutMode(),
+		DevAuth:         s.devAuth,
 	}
 	// The mail provider is only worth naming when email sign-in is offered.
 	if out.Email && s.mailer != nil {
