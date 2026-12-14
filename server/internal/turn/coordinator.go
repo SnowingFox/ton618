@@ -17,6 +17,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -78,6 +79,12 @@ type UsageBaselineStore interface {
 // IssueStore is an optional Store extension (implemented by *db.DB) for loading issues linked to a thread.
 type IssueStore interface {
 	ListIssuesForThread(ctx context.Context, workspaceID, threadID string) ([]protocol.Issue, error)
+}
+
+// FlowStepStore is the optional store capability behind the crew flow brief: the active flow
+// steps a crew thread is linked to (satisfied by *db.DB).
+type FlowStepStore interface {
+	ListFlowStepsForThread(ctx context.Context, threadID string) ([]db.FlowStepRef, error)
 }
 
 // Broadcaster pushes live thread events and workspace updates to realtime WS clients (satisfied by *realtime.Hub).
@@ -1386,6 +1393,18 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					isb.WriteString("\n\n" + workflow)
 				}
 				crewExtras = append(crewExtras, isb.String())
+			}
+		}
+	}
+	if !thread.IsCaptain {
+		if fs, ok := c.store.(FlowStepStore); ok {
+			fctx, cancelFlows := context.WithTimeout(ctx, 3*time.Second)
+			refs, fErr := fs.ListFlowStepsForThread(fctx, thread.ID)
+			cancelFlows()
+			if fErr == nil && len(refs) > 0 {
+				extraEnv["TON618_FLOW_CODE"] = refs[0].FlowCode
+				extraEnv["TON618_FLOW_STEP"] = refs[0].StepKey
+				crewExtras = append(crewExtras, CrewFlowBrief(refs))
 			}
 		}
 	}

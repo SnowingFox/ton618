@@ -127,6 +127,7 @@ export * from "./admin";
 export * from "./github";
 export * from "./auth";
 export * from "./issues";
+export * from "./flows";
 export * from "./connectors";
 export * from "./model-connections";
 export * from "./dev-auth";

@@ -11,6 +11,10 @@ import {
   getWorkspacePanelStore,
   isBotOnlyWorkspacePanelTab,
   visiblePanelTabs,
+  openFlowTabState,
+  closeFlowTabState,
+  parseFlowTabId,
+  isFlowTabId,
   isIssueTabId,
   isSideTabId,
   issueTabId,
@@ -442,5 +446,31 @@ describe("workspace-panel-store persistence", () => {
     expect(visiblePanelTabs(["overview", "issues", "issue:TON-3", "integrations"], true))
       .toEqual(["overview", "issues", "integrations", "issue:TON-3"]);
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
+  });
+
+  test("an open Subagent tab ranks above Integrations", () => {
+    expect(visiblePanelTabs(["overview", "issues", "integrations", "files", "subagent"], true)).toEqual([
+      "overview",
+      "issues",
+      "subagent",
+      "integrations",
+      "files",
+    ]);
+    expect(visiblePanelTabs(["overview", "subagent"], false)).toEqual(["overview", "subagent"]);
+  });
+
+  test("flows open as their own closable tabs", () => {
+    const start = defaultWorkspacePanelState({ isBot: true });
+    const opened = openFlowTabState(start, "FL-3");
+    expect(opened.openTabs).toContain("flow:FL-3");
+    expect(opened.activeTab).toBe("flow:FL-3");
+    expect(parseFlowTabId("flow:FL-3")).toBe("FL-3");
+    expect(isFlowTabId("issue:TON-1")).toBe(false);
+    const persisted = partializeWorkspacePanelState({ "bot-1": { ...opened, isBot: true } });
+    const restored = sanitizePersistedWorkspacePanel(JSON.parse(JSON.stringify(persisted)));
+    expect(restored["bot-1"]?.openTabs).toContain("flow:FL-3");
+    const closed = closeFlowTabState(opened, "FL-3");
+    expect(closed.openTabs).not.toContain("flow:FL-3");
+    expect(closed.activeTab).not.toBe("flow:FL-3");
   });
 });

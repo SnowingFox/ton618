@@ -14,6 +14,7 @@ import type { BrowserHostStatus } from "../protocol/browser";
 import type { WorkspaceEvent } from "../protocol/events";
 import type { BackgroundJob, UsageQuery } from "../protocol/fleet";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
+import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type {
   DevicePairing,
   Environment,
@@ -92,6 +93,11 @@ export const queryKeys = {
     detail: (idOrCode: string) => ["issues", "detail", idOrCode] as const,
     events: (idOrCode: string, filter?: string) =>
       ["issues", "events", idOrCode, filter ?? "all"] as const,
+  },
+  flows: {
+    all: ["flows"] as const,
+    list: (params?: ListFlowsParams) => ["flows", "list", params ?? {}] as const,
+    detail: (idOrCode: string) => ["flows", "detail", idOrCode] as const,
   },
   threads: {
     all: ["threads"] as const,
@@ -453,6 +459,7 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      invalidateFlowsShowing(queryClient, { threadId: event.threadId, threadStatus: event.thread?.status });
       break;
     }
 
@@ -743,6 +750,7 @@ export function applyWorkspaceEventToQueryClient(
         );
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
+      invalidateFlowsShowing(queryClient, { issueId: event.issueId ?? event.issue?.id });
       break;
     }
 
@@ -800,5 +808,89 @@ export function applyWorkspaceEventToQueryClient(
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
       break;
     }
+
+    case "flow.created":
+    case "flow.updated": {
+      if (event.flow) {
+        const flow = event.flow;
+        for (const [key] of queryClient.getQueriesData<Flow[]>({ queryKey: ["flows", "list"] })) {
+          const params = key[2] as ListFlowsParams | undefined;
+          queryClient.setQueryData<Flow[]>(key, (prev) => {
+            if (!Array.isArray(prev)) return prev;
+            const matches = flowMatchesListParams(flow, params);
+            const idx = prev.findIndex((item) => item.id === flow.id);
+            if (idx === -1) return matches ? [flow, ...prev] : prev;
+            if (!matches) return prev.filter((item) => item.id !== flow.id);
+            const copy = [...prev];
+            copy[idx] = flow;
+            return copy;
+          });
+        }
+        queryClient.setQueriesData<FlowDetail>({ queryKey: ["flows", "detail"] }, (prev) =>
+          prev && prev.flow.id === flow.id ? { ...prev, flow } : prev,
+        );
+      }
+      // Details carry the event timeline, which the event does not include.
+      void queryClient.invalidateQueries({ queryKey: ["flows", "detail"] });
+      if (!event.flow) void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
+      break;
+    }
+
+    case "flow.deleted": {
+      const id = event.flowId ?? event.flow?.id;
+      if (id) {
+        queryClient.setQueriesData<Flow[]>({ queryKey: ["flows", "list"] }, (prev) =>
+          Array.isArray(prev) ? prev.filter((item) => item.id !== id) : prev,
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
+      break;
+    }
   }
+}
+
+function flowMatchesListParams(flow: Flow, params: ListFlowsParams | undefined): boolean {
+  if (!params) return true;
+  if (params.captainId && params.captainId !== flow.captainId) return false;
+  switch (params.state) {
+    case undefined:
+    case "all":
+      break;
+    case "finished":
+      if (flow.state === "active") return false;
+      break;
+    default:
+      if (flow.state !== params.state) return false;
+  }
+  if (params.threadId && !flow.steps.some((st) => st.thread?.id === params.threadId)) return false;
+  return true;
+}
+
+/**
+ * A linked thread or issue moved: refetch the cached flows that show it, so derived step status
+ * (crew running → idle, issue → in review) follows without a dedicated flow event. Skips the
+ * refetch when the cached step already shows the same thread status (streaming deltas).
+ */
+function invalidateFlowsShowing(
+  queryClient: QueryClient,
+  ref: { threadId?: string; threadStatus?: string; issueId?: string; issueStatus?: string },
+): void {
+  let stale = false;
+  const check = (flow: Flow) => {
+    for (const st of flow.steps) {
+      if (ref.threadId && st.thread?.id === ref.threadId) {
+        if (!ref.threadStatus || st.thread.status !== ref.threadStatus) stale = true;
+      }
+      if (ref.issueId && st.issue?.id === ref.issueId) {
+        if (!ref.issueStatus || st.issue.status !== ref.issueStatus) stale = true;
+      }
+    }
+  };
+  for (const [, data] of queryClient.getQueriesData<Flow[]>({ queryKey: ["flows", "list"] })) {
+    if (Array.isArray(data)) data.forEach(check);
+  }
+  for (const [, data] of queryClient.getQueriesData<FlowDetail>({ queryKey: ["flows", "detail"] })) {
+    if (data?.flow) check(data.flow);
+  }
+  if (stale) void queryClient.invalidateQueries({ queryKey: queryKeys.flows.all });
 }

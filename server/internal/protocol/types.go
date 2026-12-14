@@ -519,7 +519,10 @@ type WorkspaceEvent struct {
 	// issue.created | issue.updated | issue.deleted
 	IssueID string `json:"issueId,omitempty"`
 	Issue   *Issue `json:"issue,omitempty"`
-	TS      string `json:"ts,omitempty"`
+	// flow.created | flow.updated | flow.deleted
+	FlowID string `json:"flowId,omitempty"`
+	Flow   *Flow  `json:"flow,omitempty"`
+	TS     string `json:"ts,omitempty"`
 }
 
 // ModelRouteKind matches @ton618/core/protocol ModelRouteKind.
