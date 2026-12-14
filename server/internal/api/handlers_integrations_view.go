@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -80,6 +81,10 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 			ConnectorID: c.ID,
 			Status:      c.Status,
 		}
+		if s.connectors != nil && c.Lark != nil && c.Lark.AppID != "" && s.connectors.ProfileScopesMissing(c.ID) {
+			p.MissingScopes = connectors.LarkProfileScopes
+			p.ScopesURL = connectors.LarkScopeGrantURL(c.Lark.Domain, c.Lark.AppID, connectors.LarkProfileScopes)
+		}
 		for _, row := range rows {
 			if row.ConnectorID != c.ID {
 				continue
@@ -109,8 +114,10 @@ func (s *Server) buildBotIntegrations(ctx context.Context, bot protocol.Thread) 
 	return out, nil
 }
 
-// Backfill legacy chats as the panel polls. A missing scope or unavailable profile must
-// never prevent reading the conversation. The manager caches misses as well as hits.
+// Backfill names and avatars from Lark as the panel polls (TON-90). Lark is the source of truth:
+// a name cached from the linked ton618 account before the bot could read contacts ("Local
+// Owner") is replaced as soon as Lark returns the real one. A missing scope or unavailable
+// profile never prevents reading the conversation; the manager caches hits and misses.
 func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[string]protocol.Connector, convs []protocol.ExternalConversation) []protocol.ExternalConversation {
 	if s.connectors == nil {
 		return convs
@@ -123,25 +130,60 @@ func (s *Server) backfillConversationProfiles(ctx context.Context, conns map[str
 		if !ok || lookup.Err() != nil {
 			continue
 		}
-		name := connectors.CleanLarkDisplayName(conv.DisplayName)
-		if name != "" && conv.AvatarURL != "" {
-			continue
-		}
 		profile := s.connectors.ResolveLarkConversationProfile(lookup, c, *conv)
-		if name != "" {
-			profile.Name = name
-		}
-		if conv.AvatarURL != "" {
-			profile.AvatarURL = conv.AvatarURL
-		}
-		if profile.Name == name && profile.AvatarURL == conv.AvatarURL {
+		name := connectors.CleanLarkDisplayName(profile.Name)
+		avatar := strings.TrimSpace(profile.AvatarURL)
+		if (name == "" || name == conv.DisplayName) && (avatar == "" || avatar == conv.AvatarURL) {
 			continue
 		}
-		// Only update the profile cache. A GET must not rewrite thread state or user titles.
-		_ = s.db.UpdateConversationProfile(ctx, *conv, profile.Name, profile.AvatarURL)
-		conv.DisplayName, conv.AvatarURL = profile.Name, profile.AvatarURL
+		// Only the profile columns change. A GET must not rewrite thread state or user titles.
+		_ = s.db.UpdateConversationProfile(ctx, *conv, name, avatar)
+		if name != "" {
+			conv.DisplayName = name
+		}
+		if avatar != "" {
+			conv.AvatarURL = avatar
+		}
 	}
 	return convs
+}
+
+// linkedUserNames maps "connector|open_id" of DM senders to the name of the ton618 account they
+// linked, the secondary hint shown next to a person's Lark name.
+func (s *Server) linkedUserNames(ctx context.Context, conns map[string]protocol.Connector) map[string]string {
+	out := map[string]string{}
+	for id := range conns {
+		list, err := s.db.ListConnectorIdentities(ctx, id)
+		if err != nil {
+			continue
+		}
+		for _, ci := range list {
+			name := strings.TrimSpace(ci.UserName)
+			if name == "" && strings.Contains(ci.UserEmail, "@") {
+				name, _, _ = strings.Cut(ci.UserEmail, "@")
+			}
+			if name != "" {
+				out[id+"|"+ci.ExternalID] = name
+			}
+		}
+	}
+	return out
+}
+
+// larkChatOpenURL is the AppLink that opens a conversation's chat in the Feishu/Lark client.
+func larkChatOpenURL(c protocol.Connector, conv protocol.ExternalConversation) string {
+	chatID := strings.TrimSpace(conv.Meta.ChatID)
+	if chatID == "" && strings.HasPrefix(conv.ExternalKey, "lark:") {
+		chatID, _, _ = strings.Cut(strings.TrimPrefix(conv.ExternalKey, "lark:"), ":")
+	}
+	if !strings.HasPrefix(chatID, "oc_") {
+		return ""
+	}
+	host := "https://applink.feishu.cn"
+	if c.Lark != nil && c.Lark.Domain == "lark" {
+		host = "https://applink.larksuite.com"
+	}
+	return host + "/client/chat/open?openChatId=" + url.QueryEscape(chatID)
 }
 
 func larkCloudLabel(c protocol.Connector) string {
@@ -202,6 +244,7 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, nil, err
 	}
+	linked := s.linkedUserNames(ctx, connByID)
 	today := startOfDay(time.Now())
 	out := make([]protocol.IntegrationConversation, 0, len(convs))
 	activeThreads := make([]protocol.IntegrationActiveThread, 0)
@@ -212,6 +255,14 @@ func (s *Server) integrationRows(
 		}
 		row := protocol.IntegrationConversation{ExternalConversation: c, Kind: connectors.LarkConversationKind(c.Meta, c.ExternalKey)}
 		row.Name = integrationName(c, row.Kind, cloud)
+		if conn, ok := connByID[c.ConnectorID]; ok {
+			row.OpenURL = larkChatOpenURL(conn, c)
+		}
+		if row.Kind == protocol.IntegrationKindDM {
+			if hint := linked[c.ConnectorID+"|"+strings.TrimSpace(c.Meta.SenderOpenID)]; hint != "" && hint != row.Name {
+				row.LinkedUserName = hint
+			}
+		}
 		if m, ok := last[c.ID]; ok {
 			mm := sanitizeConversationMessage(m, row.Name, row.Kind, cloud)
 			row.LastMessage = &mm

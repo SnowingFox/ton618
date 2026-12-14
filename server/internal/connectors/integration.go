@@ -283,8 +283,8 @@ func legacyHistoryNote(conv protocol.ExternalConversation, th protocol.Thread, l
 }
 
 // LarkNamer looks up display names (optional on a LarkAPI; the SDK client implements it). Chat
-// names need no extra scope for chats the bot is in; user names need contact:user.base:readonly,
-// which QR setup does not request, so they often fail and the linked ton618 user's name is used.
+// names need im:chat:readonly; user names need contact:user.base:readonly or
+// contact:user.basic_profile:readonly. QR setup requests all three since TON-90.
 type LarkNamer interface {
 	ChatName(ctx context.Context, chatID string) (string, error)
 	UserName(ctx context.Context, openID string) (string, error)
@@ -413,50 +413,92 @@ func mergeProfiles(primary, fallback LarkProfile) LarkProfile {
 	}
 }
 
-// larkSenderProfile resolves a sender's name and avatar: Lark contact profile when the app may
-// read it, filled in from the linked ton618 user (or connector owner for the installer) when
-// contact scope isn't granted.
-func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, api LarkAPI, openID, userID string) LarkProfile {
-	if openID == "" {
+// larkSenderProfile resolves a sender's Lark name and avatar (contact API, cached). It never
+// falls back to the linked ton618 user: a conversation is named after the person in Lark, and
+// the linked account is only a hint (larkLinkedName). A missing contact scope is remembered so
+// the owner can be told how to add it.
+func (m *Manager) larkSenderProfile(ctx context.Context, c protocol.Connector, api LarkAPI, openID string) LarkProfile {
+	if openID == "" || api == nil {
 		return LarkProfile{}
 	}
-	var prof LarkProfile
-	// Paused connections can still resolve a local identity. Do not cache a miss
-	// for a remote profile that was never requested.
-	if api != nil {
-		prof = m.profiles.get(c.ID+"|u|"+openID, func() LarkProfile {
-			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if p, ok := api.(LarkProfiler); ok {
-				if v, err := p.UserProfile(cctx, openID); err == nil {
-					return v
-				}
-				return LarkProfile{}
-			}
-			if n, ok := api.(LarkNamer); ok {
-				if v, err := n.UserName(cctx, openID); err == nil {
-					return LarkProfile{Name: v}
-				}
+	return m.profiles.get(c.ID+"|u|"+openID, func() LarkProfile {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if p, ok := api.(LarkProfiler); ok {
+			v, err := p.UserProfile(cctx, openID)
+			m.noteProfileScope(c.ID, err, v.Name != "")
+			if err == nil {
+				return v
 			}
 			return LarkProfile{}
-		})
-	}
-	if prof.Name != "" && prof.AvatarURL != "" {
-		return prof
-	}
+		}
+		if n, ok := api.(LarkNamer); ok {
+			if v, err := n.UserName(cctx, openID); err == nil {
+				return LarkProfile{Name: v}
+			}
+		}
+		return LarkProfile{}
+	})
+}
+
+// larkLinkedName is the name of the ton618 account a Lark sender is linked to (or the
+// connector owner, for the person who created the bot by QR): a hint, never the chat's name.
+func (m *Manager) larkLinkedName(ctx context.Context, c protocol.Connector, openID, userID string) string {
 	uid := strings.TrimSpace(userID)
-	if uid == "" && m.deps.Identities != nil {
+	if uid == "" && openID != "" && m.deps.Identities != nil {
 		if linked, err := m.deps.Identities.LinkedUser(ctx, c.ID, openID); err == nil && linked != "" {
 			uid = linked
 		}
 	}
-	if uid == "" && c.Lark != nil && c.Lark.InstallerOpenID == openID {
+	if uid == "" && openID != "" && c.Lark != nil && c.Lark.InstallerOpenID == openID {
 		uid = m.connectorOwner(ctx, c)
 	}
-	if uid != "" {
-		prof = mergeProfiles(prof, m.ton618UserProfile(ctx, uid))
+	if uid == "" {
+		return ""
 	}
-	return prof
+	return m.ton618UserProfile(ctx, uid).Name
+}
+
+// noteProfileScope records whether a connector's app may read names: a scope error marks it
+// missing, a resolved name clears it.
+func (m *Manager) noteProfileScope(connectorID string, err error, resolved bool) {
+	switch {
+	case errors.Is(err, ErrLarkContactScope) || errors.Is(err, ErrLarkChatScope):
+		m.scopes.set(connectorID, true)
+	case err == nil && resolved:
+		m.scopes.set(connectorID, false)
+	}
+}
+
+// ProfileScopesMissing reports whether the connector's app was last seen lacking the scopes for
+// people's or chats' names (LarkProfileScopes), so the UI can say how to add them.
+func (m *Manager) ProfileScopesMissing(connectorID string) bool {
+	return m.scopes.get(connectorID)
+}
+
+// scopeFlags remembers per connector whether profile scopes are missing.
+type scopeFlags struct {
+	mu      sync.Mutex
+	missing map[string]bool
+}
+
+func (f *scopeFlags) set(id string, missing bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.missing == nil {
+		f.missing = map[string]bool{}
+	}
+	if missing {
+		f.missing[id] = true
+	} else {
+		delete(f.missing, id)
+	}
+}
+
+func (f *scopeFlags) get(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.missing[id]
 }
 
 // larkChatProfile resolves a group chat's name and avatar URL.
@@ -468,7 +510,9 @@ func (m *Manager) larkChatProfile(ctx context.Context, c protocol.Connector, api
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if p, ok := api.(LarkProfiler); ok {
-			if v, err := p.ChatProfile(cctx, chatID); err == nil {
+			v, err := p.ChatProfile(cctx, chatID)
+			m.noteProfileScope(c.ID, err, v.Name != "")
+			if err == nil {
 				return v
 			}
 			return LarkProfile{}
@@ -506,7 +550,7 @@ func (m *Manager) ResolveLarkConversationProfile(ctx context.Context, c protocol
 				}
 			}
 		}
-		return m.larkSenderProfile(ctx, c, api, openID, "")
+		return m.larkSenderProfile(ctx, c, api, openID)
 	}
 	if api == nil {
 		return LarkProfile{}
@@ -528,8 +572,12 @@ func (m *Manager) ResolveLarkConversationProfile(ctx context.Context, c protocol
 func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector, msg LarkMessage, userID string) string {
 	in := larkInbound(msg)
 	api := m.larkAPI(c)
-	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen, userID)
-	in.senderName = senderProf.Name
+	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen)
+	in.senderName = firstNonEmpty(senderProf.Name, m.larkLinkedName(ctx, c, msg.SenderOpen, userID))
+	in.metaSender = firstNonEmpty(msg.SenderOpen, "unknown")
+	if senderProf.Name != "" {
+		in.metaSender = senderProf.Name + " (" + in.metaSender + ")"
+	}
 	if msg.ChatType == "p2p" {
 		in.displayName = senderProf.Name
 		in.avatarURL = senderProf.AvatarURL
@@ -539,7 +587,7 @@ func (m *Manager) commandConversation(ctx context.Context, c protocol.Connector,
 		in.avatarURL = chatProf.AvatarURL
 	}
 	meta := in.meta
-	meta.Sender = in.sender
+	meta.Sender = in.metaSender
 	meta.Where = in.where
 	if prev, ok := m.findConversation(ctx, c.ID, in.externalKey); ok {
 		// Keep the reply target and last message of the ongoing conversation.

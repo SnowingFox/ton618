@@ -30,6 +30,22 @@ export interface LarkConnectorConfig {
   botName?: string;
   /** How the connector was made: `qr` (Feishu bot setup) or `manual` (existing app). */
   createdVia?: "qr" | "manual" | string;
+  /** Who may use the bot. Unset means linked workspace members, in DMs and groups. */
+  access?: LarkAccessPolicy;
+}
+
+/** Who may use a Lark bot: every linked workspace member, or only listed people and groups. */
+export type LarkAccessMode = "members" | "allowlist";
+
+/** A bot's access policy. The server checks every message against it. */
+export interface LarkAccessPolicy {
+  mode: LarkAccessMode;
+  /** ton618 user ids (workspace members) allowed in `allowlist` mode. */
+  people: string[];
+  /** Lark chat ids (oc_…) whose members are allowed in `allowlist` mode. */
+  groups: string[];
+  /** Whether the bot answers @-mentions in group chats. Unset means yes. */
+  groupChats?: boolean;
 }
 
 export interface GitHubConnectorConfig {
@@ -57,6 +73,8 @@ export interface Connector {
   notice?: string;
   /** When a person's message first reached the connector (RFC 3339); unset while waiting. */
   firstMessageAt?: string;
+  /** Whether the caller may change, pause or disconnect it (workspace owners/admins, the captain's owner). */
+  canManage?: boolean;
   lark?: LarkConnectorConfig;
   github?: GitHubConnectorConfig;
   createdAt: string;
@@ -145,6 +163,10 @@ export interface IntegrationConversation extends ExternalConversation {
   issuesToday: number;
   crewThreadIds?: string[];
   issueCodes?: string[];
+  /** DM: the ton618 account the sender linked, a hint next to their Lark name. */
+  linkedUserName?: string;
+  /** AppLink that opens the chat in Feishu/Lark. */
+  openUrl?: string;
 }
 
 /** One integration's counts (the Overview line). */
@@ -164,6 +186,10 @@ export interface IntegrationProviderSummary {
   openIssues?: number;
   doneIssues?: number;
   issuesToday: number;
+  /** Name/avatar scopes the bot's app lacks; unset when names resolve. */
+  missingScopes?: string[];
+  /** Developer console page with `missingScopes` pre-selected. */
+  scopesUrl?: string;
 }
 
 /** A running or needs-you thread tied to an integration conversation. */

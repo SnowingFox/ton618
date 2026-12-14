@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus, Unplug, Users, Zap } from "lucide-react";
 import {
+  useBotIntegrations,
   useConnectorIdentities,
   useConnectors,
   useDeleteConnector,
@@ -33,6 +34,7 @@ import {
 } from "@ton618/ui";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog } from "./connector-dialog";
+import { LarkAccessSection } from "./lark-access";
 import { ChatLink, LarkConnectDialog, RegionSegmented } from "./lark-connect-dialog";
 import {
   botLarkConnectors,
@@ -40,6 +42,7 @@ import {
   larkConnectionView,
   larkConsoleUrl,
   larkRegionLabel,
+  larkScopeGrantUrl,
 } from "./lark-integration-model";
 import { CopyButton, LarkQrScan, SuccessCheck, useLarkQrSetup } from "./lark-qr-setup";
 
@@ -47,8 +50,9 @@ import { CopyButton, LarkQrScan, SuccessCheck, useLarkQrSetup } from "./lark-qr-
  * Captain settings › Lark: the one place to manage a captain's Feishu/Lark bot.
  * Not connected: an empty state with "Connect Feishu" (region switch above it); the QR runs
  * inline, then a short success moment. Connected: one card per bot with an identity row, an
- * overflow menu (Test, Pause, Linked accounts, Manage, Disconnect with a confirm) and "Message
- * it from Feishu" with copy.
+ * overflow menu (Test, Pause, Linked accounts, Manage, Disconnect with a confirm), "Message
+ * it from Feishu" with copy, and Access: who can use the bot (TON-90). Only workspace owners and
+ * admins, or the captain's owner, see the actions that change it (the server enforces the same).
  */
 export function CaptainLarkPane({ captainId, captainName }: { captainId: string; captainName: string }): React.JSX.Element {
   const connectorsQuery = useConnectors();
@@ -215,6 +219,12 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
   const [showLinked, setShowLinked] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
   const detail = c.lastError || c.notice;
+  const canManage = c.canManage !== false;
+  // The server reports when the bot was last seen unable to read names (older bots lack the scope).
+  const integrations = useBotIntegrations(c.botId);
+  const scopesMissing = Boolean(
+    integrations.data?.providers.find((p) => p.connectorId === c.id)?.missingScopes?.length,
+  );
 
   const runTest = () =>
     test.mutate(c.id, {
@@ -261,33 +271,43 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
             <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52 flat-overlay [&_svg]:stroke-[1.75]">
-            <DropdownMenuItem disabled={test.isPending} onClick={runTest}>
-              <Zap className="size-3.5 text-muted-foreground-1" />
-              Test connection
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={update.isPending} onClick={togglePause}>
-              {c.enabled ? <Pause className="size-3.5 text-muted-foreground-1" /> : <Play className="size-3.5 text-muted-foreground-1" />}
-              {c.enabled ? "Pause" : "Resume"}
-            </DropdownMenuItem>
+            {canManage && (
+              <>
+                <DropdownMenuItem disabled={test.isPending} onClick={runTest}>
+                  <Zap className="size-3.5 text-muted-foreground-1" />
+                  Test connection
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={update.isPending} onClick={togglePause}>
+                  {c.enabled ? <Pause className="size-3.5 text-muted-foreground-1" /> : <Play className="size-3.5 text-muted-foreground-1" />}
+                  {c.enabled ? "Pause" : "Resume"}
+                </DropdownMenuItem>
+              </>
+            )}
             <DropdownMenuItem onClick={() => setShowLinked((v) => !v)}>
               <Users className="size-3.5 text-muted-foreground-1" />
               {showLinked ? "Hide linked accounts" : "Linked accounts"}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => setEditing(true)}>
-              <Pencil className="size-3.5 text-muted-foreground-1" />
-              Edit details
-            </DropdownMenuItem>
-            {appId && (
+            {canManage && (
+              <DropdownMenuItem onClick={() => setEditing(true)}>
+                <Pencil className="size-3.5 text-muted-foreground-1" />
+                Edit details
+              </DropdownMenuItem>
+            )}
+            {appId && canManage && (
               <DropdownMenuItem onClick={() => window.open(larkConsoleUrl(region, appId), "_blank", "noreferrer")}>
                 <ExternalLink className="size-3.5 text-muted-foreground-1" />
                 Manage in {cloud}
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={() => setConfirmRemove(true)}>
-              <Unplug className="size-3.5" />
-              Disconnect
-            </DropdownMenuItem>
+            {canManage && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onClick={() => setConfirmRemove(true)}>
+                  <Unplug className="size-3.5" />
+                  Disconnect
+                </DropdownMenuItem>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -305,7 +325,25 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
           {detail}
         </p>
       )}
-      {showLinked && <LinkedAccounts connectorId={c.id} />}
+      {showLinked && <LinkedAccounts connectorId={c.id} canManage={canManage} />}
+      <section aria-label="Access" className="flex flex-col">
+        <h3 className="px-4 pt-3 text-micro font-medium text-muted-foreground-2">Access</h3>
+        <LarkAccessSection connector={c} />
+      </section>
+      {appId && canManage && scopesMissing && (
+        <p data-slot="lark-names-hint" className="px-4 py-2.5 text-caption text-muted-foreground-2">
+          Lark names and avatars need contact access.{" "}
+          <a
+            href={larkScopeGrantUrl(region, appId)}
+            target="_blank"
+            rel="noreferrer"
+            className="text-muted-foreground-1 underline-offset-4 hover:text-foreground hover:underline"
+          >
+            Add contact access
+          </a>{" "}
+          in {cloud}, then publish a version.
+        </p>
+      )}
       {editing && <ConnectorDialog state={{ mode: "edit", connector: c }} onClose={() => setEditing(false)} />}
 
       <Dialog open={confirmRemove} onOpenChange={setConfirmRemove}>
@@ -344,7 +382,7 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
   );
 }
 
-function LinkedAccounts({ connectorId }: { connectorId: string }): React.JSX.Element {
+function LinkedAccounts({ connectorId, canManage }: { connectorId: string; canManage: boolean }): React.JSX.Element {
   const q = useConnectorIdentities(connectorId);
   const unlink = useUnlinkConnectorIdentity(connectorId);
   const list = q.data ?? [];
@@ -364,16 +402,18 @@ function LinkedAccounts({ connectorId }: { connectorId: string }): React.JSX.Ele
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {ci.userName || ci.userEmail || "Linked account"}
               </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="text-muted-foreground-2 hover:text-destructive"
-                disabled={unlink.isPending}
-                onClick={() => unlink.mutate(ci.id, { onError: (err) => toast.error(err.message) })}
-              >
-                Unlink
-              </Button>
+              {canManage && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="text-muted-foreground-2 hover:text-destructive"
+                  disabled={unlink.isPending}
+                  onClick={() => unlink.mutate(ci.id, { onError: (err) => toast.error(err.message) })}
+                >
+                  Unlink
+                </Button>
+              )}
             </li>
           ))}
         </ul>
