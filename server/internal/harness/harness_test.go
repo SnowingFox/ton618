@@ -1156,7 +1156,7 @@ type planFileMockTarget struct {
 }
 
 func (p *planFileMockTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) {
-	if req.Command == "cat" && len(req.Args) == 1 && req.Args[0] == "/tmp/fake-plan.md" {
+	if req.Command == "cat" && len(req.Args) == 2 && req.Args[0] == "--" && req.Args[1] == "/tmp/fake-plan.md" {
 		return &target.ExecResult{Stdout: p.fileContent, ExitCode: 0}, nil
 	}
 	return &target.ExecResult{ExitCode: 1}, nil
