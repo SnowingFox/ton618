@@ -1686,8 +1686,8 @@ func (s *Server) crewLimitAllows(w http.ResponseWriter, r *http.Request, bot pro
 // botMaxConcurrentCrew is the live-crew cap of bot: botConfig.maxConcurrentCrew, else
 // turn.DefaultMaxConcurrentCrew (the cap its preamble tells it about).
 func botMaxConcurrentCrew(bot protocol.Thread) int {
-	if bot.BotConfig != nil && bot.BotConfig.MaxConcurrentCrew > 0 {
-		return bot.BotConfig.MaxConcurrentCrew
+	if bot.BotConfig != nil {
+		return turn.EffectiveMaxConcurrentCrew(bot.BotConfig.MaxConcurrentCrew)
 	}
 	return turn.DefaultMaxConcurrentCrew
 }

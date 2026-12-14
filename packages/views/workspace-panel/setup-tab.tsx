@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  MAX_CONCURRENT_CREW,
   useBotFile,
   useBotMemory,
   useCaptains,
@@ -407,7 +408,7 @@ export function SetupTab({
     (bot?.botConfig?.crewEffort as EffortLevel | undefined) ?? bot?.effort ?? "high",
   );
   const [maxConcurrentCrew, setMaxConcurrentCrew] = React.useState<number>(
-    bot?.botConfig?.maxConcurrentCrew ?? 4,
+    bot?.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW,
   );
   const [branchPrefix, setBranchPrefix] = React.useState<string>(
     bot?.botConfig?.branchPrefix ?? "ton618",
@@ -443,7 +444,7 @@ export function SetupTab({
     setCrewEffort(
       (bot.botConfig?.crewEffort as EffortLevel | undefined) ?? bot.effort ?? "high",
     );
-    setMaxConcurrentCrew(bot.botConfig?.maxConcurrentCrew ?? 4);
+    setMaxConcurrentCrew(bot.botConfig?.maxConcurrentCrew ?? MAX_CONCURRENT_CREW);
     setBranchPrefix(bot.botConfig?.branchPrefix ?? "ton618");
     setPrDefaultDraft(Boolean(bot.botConfig?.prDefaultDraft));
     setAutoWakeOnCrewDone(bot.botConfig?.autoWakeOnCrewDone ?? true);
@@ -505,7 +506,7 @@ export function SetupTab({
   };
 
   const handleSaveRuntimeConfig = () => {
-    const clampedMax = Math.min(20, Math.max(1, Math.round(maxConcurrentCrew || 4)));
+    const clampedMax = Math.min(MAX_CONCURRENT_CREW, Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)));
     const botTargetId = botRuntime.startsWith(TARGET_PREFIX)
       ? botRuntime.slice(TARGET_PREFIX.length)
       : undefined;
@@ -822,7 +823,7 @@ export function SetupTab({
               <Input
                 type="number"
                 min={1}
-                max={20}
+                max={MAX_CONCURRENT_CREW}
                 value={maxConcurrentCrew}
                 onChange={(e) => {
                   const val = Number.parseInt(e.target.value, 10);
