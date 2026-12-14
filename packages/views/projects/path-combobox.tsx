@@ -141,7 +141,7 @@ export function PathCombobox({
           placeholder={
             target
               ? `Search folders on ${target.name}, or type a path like ~/dev/`
-              : "Pick a devbox first"
+              : "Choose a device above to browse its folders"
           }
           onChange={(e) => {
             onValueChange(e.target.value);

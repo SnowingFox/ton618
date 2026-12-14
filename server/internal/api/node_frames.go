@@ -234,7 +234,7 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 
 	purpose := strings.TrimSpace(req.Purpose)
 	if purpose == "" {
-		purpose = "git-credential"
+		purpose = grants.PurposeGitCredential
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

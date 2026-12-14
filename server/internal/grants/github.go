@@ -135,8 +135,8 @@ func (c *GitHubConnector) LookupUserID(ctx context.Context, login string) (int64
 // The token's own scopes bound what it can do; grants decided whether it may be handed out.
 //
 // With the platform GitHub App set (SetGitHubApp) and no grant bound to a specific account,
-// the app sources come first in PlanGitHubSources order: the thread creator's own token for
-// writes, an installation token scoped to the one repository for reads, and the gh login last.
+// the app sources come first in PlanGitHubSourcesFor order: the thread creator's own token for
+// writes (a machine's git push takes the repo-scoped installation token first), an installation token scoped to the one repository for reads, and the gh login last.
 func (c *GitHubConnector) Mint(ctx context.Context, acct Account, resource string, action Action) (Credential, error) {
 	mr, ok := mintRequestFrom(ctx)
 	switch {
@@ -154,7 +154,7 @@ func (c *GitHubConnector) Mint(ctx context.Context, acct Account, resource strin
 		cred.AccountID, cred.Source = acct.ID, source
 		return cred, nil
 	case ok && !mr.bound:
-		cred, source, handled, err := c.mintFromApp(ctx, mr.req.WorkspaceID, PlanGitHubSources(action, mr.req.Principals), resource, action)
+		cred, source, handled, err := c.mintFromApp(ctx, mr.req.WorkspaceID, PlanGitHubSourcesFor(mr.req), resource, action)
 		if handled {
 			cred.AccountID, cred.Source = acct.ID, source
 			return cred, nil

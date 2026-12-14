@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -38,13 +39,16 @@ func (s *Server) resolveProjectTarget(ctx context.Context, projectID string) (pr
 	if err != nil {
 		return protocol.Project{}, nil, err
 	}
+	if isCloudProject(proj) {
+		return proj, nil, errCloudProject
+	}
 	tgtCfg, err := s.db.GetTarget(ctx, proj.TargetID)
 	if err != nil {
 		return proj, nil, fmt.Errorf("target not found: %w", err)
 	}
 	rt, ok := s.resolveTargetNode(tgtCfg)
 	if !ok {
-		return proj, nil, fmt.Errorf("host node is offline")
+		return proj, nil, errDeviceOffline
 	}
 	execTarget, err := rt.Target(tgtCfg)
 	if err != nil {
@@ -67,6 +71,20 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 	summaryOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("summaryOnly")), "true")
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+		// No device to read from: the repository's default branch through the GitHub App.
+		if ov, ok := s.appProjectOverview(r.Context(), proj, commitLimit, summaryOnly); ok {
+			writeJSON(w, http.StatusOK, ov)
+			return
+		}
+		if errors.Is(err, errCloudProject) {
+			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, Commits: []protocol.ProjectCommit{},
+				RemoteURL: proj.RepoURL, Error: "Connect GitHub to preview this repository; threads check it out on a cloud machine."})
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		return
+	}
 	if err != nil {
 		handleDBError(w, err, "project not found")
 		return
@@ -338,6 +356,17 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+		if s.serveAppProjectFile(w, r, proj, relPath) {
+			return
+		}
+		if errors.Is(err, errCloudProject) {
+			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to read this repository's files.")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		return
+	}
 	if err != nil {
 		handleDBError(w, err, "project not found")
 		return
@@ -365,7 +394,7 @@ func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
 			writeMachineAsleep(w)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "host node is offline")
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
 		return
 	}
 	execTarget, err := rt.Target(tgtCfg)
@@ -484,4 +513,131 @@ func looksBinary(b []byte) bool {
 		}
 	}
 	return !utf8.Valid(sample)
+}
+
+var (
+	// errCloudProject: the project has no device; its repository is read through the App.
+	errCloudProject = errors.New("cloud project")
+	// errDeviceOffline is the actionable copy for a device target whose node is not connected.
+	errDeviceOffline = errors.New("Your device is offline. Use a cloud machine instead, or reconnect the device.")
+)
+
+// appProjectOverview builds the overview of a project's GitHub repository (default branch)
+// through the App: README, latest commits. ok=false when the App doesn't cover it.
+func (s *Server) appProjectOverview(ctx context.Context, proj protocol.Project, commitLimit int, summaryOnly bool) (protocol.ProjectOverview, bool) {
+	slug := projectRepoSlug(proj)
+	ws := proj.WorkspaceID
+	if slug == "" || !s.appRepoReady(ctx, ws, slug) {
+		return protocol.ProjectOverview{}, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	out := protocol.ProjectOverview{ProjectID: proj.ID, IsGitRepo: true, Branch: proj.DefaultBranch,
+		RemoteURL: "https://github.com/" + slug, Commits: []protocol.ProjectCommit{}}
+	if out.Branch == "" {
+		if info, err := s.github.RepoInfo(cctx, ws, slug); err == nil {
+			out.Branch = info.DefaultBranch
+		}
+	}
+	readmeMax := maxProjectReadmeBytes
+	if summaryOnly {
+		readmeMax = 4096
+	}
+	if path, raw, ok, err := s.github.RepoReadme(cctx, ws, slug, out.Branch, readmeMax); err == nil && ok {
+		out.ReadmePath = path
+		text := string(raw)
+		out.ReadmeExcerpt = extractReadmeExcerpt(text)
+		if !summaryOnly {
+			out.ReadmeContent = text
+		}
+	}
+	if !summaryOnly {
+		if commits, err := s.github.RepoCommits(cctx, ws, slug, out.Branch, commitLimit); err == nil {
+			for _, c := range commits {
+				short := c.SHA
+				if len(short) > 7 {
+					short = short[:7]
+				}
+				out.Commits = append(out.Commits, protocol.ProjectCommit{Hash: c.SHA, ShortHash: short, Subject: c.Subject,
+					AuthorName: c.AuthorName, AuthorEmail: c.AuthorEmail, AuthoredAt: c.AuthoredAt})
+			}
+		}
+	}
+	return out, true
+}
+
+// serveAppProjectFile answers a project file read from GitHub (default branch). false when the
+// App doesn't cover the repository (nothing written).
+func (s *Server) serveAppProjectFile(w http.ResponseWriter, r *http.Request, proj protocol.Project, relPath string) bool {
+	slug := projectRepoSlug(proj)
+	if slug == "" || !s.appRepoReady(r.Context(), proj.WorkspaceID, slug) {
+		return false
+	}
+	raw, size, truncated, ok, err := s.github.RepoFile(r.Context(), proj.WorkspaceID, slug, relPath, proj.DefaultBranch, maxProjectFileBytes)
+	switch {
+	case err != nil:
+		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+	case !ok:
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+	default:
+		isBinary := looksBinary(raw)
+		content := ""
+		if !isBinary {
+			content = string(raw)
+		}
+		writeJSON(w, http.StatusOK, protocol.ProjectFileContent{Path: relPath, Content: content, Size: size, Truncated: truncated, Binary: isBinary})
+	}
+	return true
+}
+
+// GET /api/projects/{id}/files?q=&limit=: the project's files. A cloud project (or a device
+// project whose device is offline) lists its GitHub repository's default branch through the
+// App; otherwise the files on its target.
+func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	limit := 200
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = min(n, 2000)
+		}
+	}
+	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
+	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
+		slug := projectRepoSlug(proj)
+		if slug != "" && s.appRepoReady(r.Context(), proj.WorkspaceID, slug) {
+			entries, terr := s.github.RepoTree(r.Context(), proj.WorkspaceID, slug, proj.DefaultBranch, query, limit)
+			if terr != nil {
+				writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(terr))
+				return
+			}
+			out := make([]protocol.TargetFileEntry, 0, len(entries))
+			for _, e := range entries {
+				size := e.Size
+				out = append(out, protocol.TargetFileEntry{Path: e.Path, Name: path.Base(e.Path), Size: &size})
+			}
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		if errors.Is(err, errCloudProject) {
+			writeError(w, http.StatusConflict, "github_app_missing", "Connect GitHub to browse this repository's files.")
+			return
+		}
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
+		return
+	}
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return
+	}
+	paths, err := execTarget.ListFiles(r.Context(), proj.Cwd, query, limit)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "list_files_failed", err.Error())
+		return
+	}
+	out := make([]protocol.TargetFileEntry, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, protocol.TargetFileEntry{Path: p, Name: path.Base(strings.ReplaceAll(p, "\\", "/"))})
+	}
+	writeJSON(w, http.StatusOK, out)
 }

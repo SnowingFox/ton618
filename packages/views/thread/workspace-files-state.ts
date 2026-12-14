@@ -50,9 +50,9 @@ export function isMachineAsleepError(error: unknown): boolean {
 /** Node offline / daemon disconnected / 502-504. */
 export function isNodeUnavailableError(error: unknown): boolean {
   const { code, status, message } = errorFields(error);
-  if (code === "node_unavailable") return true;
+  if (code === "node_unavailable" || code === "node_offline") return true;
   if (status === 502 || status === 503 || status === 504) return true;
-  return /node is offline|not connected|daemon disconnected|node unavailable/i.test(
+  return /node is offline|device is offline|not connected|daemon disconnected|node unavailable/i.test(
     message ?? "",
   );
 }

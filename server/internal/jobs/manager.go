@@ -171,7 +171,7 @@ func (m *Manager) StartHarnessInstall(ctx context.Context, targetID string, harn
 	}
 	rt, err := node.ResolveTargetNode(m.nodes, tgtCfg)
 	if err != nil {
-		return protocol.BackgroundJob{}, fmt.Errorf("target %s: host node is offline: %w", tgtCfg.ID, err)
+		return protocol.BackgroundJob{}, fmt.Errorf("target %s: device is offline: %w", tgtCfg.ID, err)
 	}
 	execTarget, err := rt.Target(tgtCfg)
 	if err != nil {

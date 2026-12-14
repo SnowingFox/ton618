@@ -271,6 +271,24 @@ export function useProjectFile(
   });
 }
 
+/** A project's files: its target's checkout, or (cloud project / offline device) its GitHub repo. */
+export function useProjectFiles(
+  id: string | undefined,
+  query?: string,
+  options?: QueryOptionOverrides<
+    TargetFileEntry[],
+    ReturnType<typeof queryKeys.projects.files>
+  >,
+) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.projects.files(id ?? "", query),
+    queryFn: ({ signal }) => api.listProjectFiles(id!, query, signal),
+    enabled: combineEnabled(Boolean(id), options?.enabled),
+  });
+}
+
 export function useThreads(
   params?: ListThreadsParams,
   options?: QueryOptionOverrides<

@@ -121,11 +121,11 @@ export function HarnessesSettings(): React.JSX.Element {
         <MatrixSkeleton />
       ) : targets.length === 0 ? (
         <MatrixMessage
-          title="No devboxes yet"
-          body="Add a devbox first, then install Claude Code, Codex or OpenCode on it from here."
+          title="No devices or devboxes yet"
+          body="Cloud machines set up their harnesses on their own. This page installs them on computers and devboxes you connect."
           action={
             <AppLink to="/devices" className={buttonVariants({ variant: "outline", size: "xs" })}>
-              Add a devbox
+              Open Devices
               <ArrowRight className="size-3" />
             </AppLink>
           }

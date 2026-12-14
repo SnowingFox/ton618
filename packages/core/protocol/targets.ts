@@ -251,6 +251,38 @@ export interface GitHubRepo {
   updatedAt?: string;
 }
 
+/** A pull request opened or changed server-side through the GitHub App (POST /api/github/pulls). */
+export interface GitHubAppPull {
+  number: number;
+  title: string;
+  htmlUrl: string;
+  state: "open" | "closed" | (string & {});
+  draft: boolean;
+  merged: boolean;
+  headRef: string;
+  baseRef: string;
+  updatedAt?: string;
+}
+
+export interface CreateGitHubPullInput {
+  /** owner/name; defaults to the thread's or project's repository. */
+  repo?: string;
+  threadId?: string;
+  projectId?: string;
+  head?: string;
+  base: string;
+  title: string;
+  body?: string;
+  draft?: boolean;
+}
+
+export interface CreateGitHubPullResult {
+  pullRequest: GitHubAppPull;
+  repo: string;
+  /** Whose token opened it: the user's own GitHub sign-in, or the ton618 app installation. */
+  via: "user" | "app" | (string & {});
+}
+
 export interface GitHubStatus {
   installed: boolean;
   authenticated: boolean;
