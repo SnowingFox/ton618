@@ -39,6 +39,7 @@ import {
   isSubagentToolCall,
   isTaskActive,
   normalizeToolInput,
+  resolveShellExitCode,
   stringifyToolOutput,
 } from "./transcript-model";
 
@@ -56,16 +57,6 @@ function getStringField(
     if (typeof val === "string" && val.trim().length > 0) {
       return val;
     }
-  }
-  return undefined;
-}
-
-function extractExitCode(block: ToolCallBlock): number | null | undefined {
-  if (block.output && typeof block.output === "object") {
-    const rec = block.output as Record<string, unknown>;
-    if (typeof rec.exitCode === "number") return rec.exitCode;
-    if (typeof rec.exit_code === "number") return rec.exit_code;
-    if (typeof rec.code === "number") return rec.code;
   }
   return undefined;
 }
@@ -439,7 +430,7 @@ export function CompactToolStepRow({
       block.toolName;
     const cwd = getStringField(input, ["cwd", "workdir"]);
     const output = block.error || stringifyToolOutput(block.output);
-    const exitCode = extractExitCode(block);
+    const exitCode = resolveShellExitCode(block);
     const shellStatus = block.status === "denied" ? "error" : block.status;
 
     return (
