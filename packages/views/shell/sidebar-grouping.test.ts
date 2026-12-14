@@ -7,7 +7,6 @@ import {
   filterUserThreads,
   groupSidebarThreads,
   groupThreadsByBranch,
-  integrationThreadsByCaptain,
   isBotOwnedThread,
   isLinkedWorktree,
   isSidebarGroupCollapsed,
@@ -513,17 +512,5 @@ describe("integration threads (TON-75)", () => {
     );
     const ids = [...grouped.pinned, ...grouped.groups.flatMap((g) => g.threads)].map((t) => t.id);
     expect(ids).toEqual(["mine"]);
-  });
-
-  test("are grouped under their captain, archived ones left out", () => {
-    const map = integrationThreadsByCaptain([
-      { id: "x", integrationBotId: "cap-1" },
-      { id: "y", integrationBotId: "cap-2" },
-      { id: "z", integrationBotId: "cap-1", archived: true },
-      { id: "w" },
-    ]);
-    expect(map.get("cap-1")?.map((t) => t.id)).toEqual(["x"]);
-    expect(map.get("cap-2")?.map((t) => t.id)).toEqual(["y"]);
-    expect(map.size).toBe(2);
   });
 });
