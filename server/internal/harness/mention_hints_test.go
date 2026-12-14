@@ -24,11 +24,11 @@ func TestFormatPromptWithEntityMentions(t *testing.T) {
 		"look at these",
 		"@server/main.go",
 		"Mentioned:",
-		"- [thread] TH-12 \"Docs site\" — read it with `ton threads show TH-12 --ai`",
+		"- [thread] TH-12 \"Docs site\" — read it with `ton threads show TH-12 --ai` (now: `ton threads peek TH-12`)",
 		"- [issue] TON-57 \"Fix login\" — read it with `ton issues show TON-57`",
 		"- [pull request] \"ton618#37\" https://github.com/acme/ton618/pull/37",
 		"- [captain] TH-74 \"Ops\" — hand it work with `ton threads send TH-74 \"...\"`",
-		"- [device] \"box-1\" — `ton machines show m-123`",
+		"- [device] \"box-1\" — `ton devices show m-123`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, got)

@@ -41,7 +41,7 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	sb.WriteString("- Background tasks & jobs: `ton tasks list [--thread <id>]`, `ton tasks stop <threadId> <taskId>`, `ton jobs`\n")
 	sb.WriteString("- Captains & crew: `ton captains list`, `ton captains crew`, `ton captains recruit <threadId>`, `ton captains release <threadId>`\n")
 	sb.WriteString("- Infrastructure & telemetry: `ton targets list`, `ton targets git <id> --cwd <path>`, `ton projects list`, `ton nodes`, `ton gateway`, `ton quotas`, `ton usage --range 7d`, `ton models`\n")
-	sb.WriteString("- Cloud machines (sleep when idle; a turn wakes its machine): `ton machines list|show <id>`, `ton machines keep-awake <id> [--hours N]` (your own machine), project environment `ton env show`, credits `ton billing` / `ton billing usage --group-by machine`\n")
+	sb.WriteString("- Cloud machines (sleep when idle; a turn wakes its machine): `ton devices list|show <id>`, `ton devices keep-awake <id> [--hours N]` (your own machine; alias `ton machines`), project environment `ton env show`, credits `ton billing` / `ton billing usage --group-by machine`\n")
 	sb.WriteString("- Full CLI reference: `ton help` or `ton help <command>` (if `ton` is unavailable on a remote container, fall back to `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` or `.../api/threads/<id>`).\n")
 
 	if summary != nil {
@@ -155,7 +155,7 @@ func BuildWorkspaceCLIBriefWithOptions(thread protocol.Thread, apiURL string, op
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
 	sb.WriteString("- Fleet & peers (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|tell|send|steer|cancel`. Before starting work or editing files another agent may touch, run `ton threads related` (your captain, fellow crew, threads on your issue or branch) and `ton threads peek TH-n` (what one is doing now); coordinate with `ton threads tell TH-n \"...\"` instead of duplicating work.\n")
 	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|children|create [--parent <code>]|update|status|assign|link|unlink|comment|events`, `ton prs list|create|stack|restack|land` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to `in_review`); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
-	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
+	sb.WriteString("- Devices & browser: `ton devices list|show <id>|wake <id>|keep-awake <id>` (cloud machines and paired devices; alias `ton machines`), `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + " Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
 	if botID := strings.TrimSpace(thread.CaptainID); botID != "" && !thread.IsCaptain {

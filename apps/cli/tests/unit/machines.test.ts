@@ -81,7 +81,7 @@ describe('ton machines', () => {
       body: { name: '42', size: 'large', provider: 'docker', start: false },
     });
     expect(plain(output.stdout)).toContain('Created machine 42');
-    expect(plain(output.stdout)).toContain('Start it with `ton machines wake a1b2ffff`');
+    expect(plain(output.stdout)).toContain('Start it with `ton devices wake a1b2ffff`');
 
     output.stdout = '';
     expect(await runCli(ton('machines', 'create'), '/repo', runtime)).toBe(0);
@@ -177,7 +177,7 @@ describe('ton machines', () => {
   test('an unknown prefix says so and points at the list command', async () => {
     const { runtime, output } = createTestRuntime(listHandler());
     expect(await runCli(ton('machines', 'wake', 'zzz'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('No machine matches "zzz". Run `ton machines list` to see valid ids.');
+    expect(output.stderr).toContain('No machine matches "zzz". Run `ton devices list` to see valid ids.');
   });
 
   test('a name resolves like an id', async () => {
@@ -239,7 +239,7 @@ describe('ton machines', () => {
     expect(await runCli(ton('machines', 'wake', MACHINE_C, '--wait'), '/repo', runtime)).toBe(1);
     expect(output.stdout).toContain('\r\x1b[2KWaking batch (c9d8e7f6): waking');
     expect(output.stderr).toContain('Machine batch (c9d8e7f6) failed to wake: image pull failed');
-    expect(output.stderr).toContain('ton machines events c9d8e7f6');
+    expect(output.stderr).toContain('ton devices events c9d8e7f6');
     expect(requests[0]?.path).toBe(`/api/machines/${MACHINE_C}/wake`);
   });
 
@@ -329,7 +329,7 @@ describe('ton machines', () => {
 
     output.stderr = '';
     expect(await runCli(ton('machines', 'restore', 'api-box'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton machines restore <id> <checkpointId>');
+    expect(output.stderr).toContain('Usage: ton devices restore <id> <checkpointId>');
   });
 
   test('delete refuses without --yes in --ai, prompts in a TTY, and deletes with --yes', async () => {
@@ -424,11 +424,11 @@ describe('ton machines', () => {
 
   test('API errors become actionable: 404, 409 machine_asleep, 402 out_of_credits, missing API', async () => {
     const cases: Array<[ReturnType<typeof apiError>, string[], string]> = [
-      [apiError(404, 'not_found', 'machine not found'), ['show', MACHINE_A], 'Machine "' + MACHINE_A + '" not found: machine not found. Run `ton machines list`'],
-      [apiError(409, 'machine_asleep', 'machine is sleeping'), ['checkpoint', MACHINE_A], `is asleep: machine is sleeping. Wake it first: \`ton machines wake ${MACHINE_A} --wait\``],
+      [apiError(404, 'not_found', 'machine not found'), ['show', MACHINE_A], 'Machine "' + MACHINE_A + '" not found: machine not found. Run `ton devices list`'],
+      [apiError(409, 'machine_asleep', 'machine is sleeping'), ['checkpoint', MACHINE_A], `is asleep: machine is sleeping. Wake it first: \`ton devices wake ${MACHINE_A} --wait\``],
       [apiError(402, 'out_of_credits', 'your workspace is out of credits'), ['wake', MACHINE_A], 'Out of credits: your workspace is out of credits. Check `ton billing account`'],
       [apiError(402, 'plan_size_locked', 'size ultra needs the pro plan'), ['create', '--size', 'ultra'], 'Not allowed on the current plan (plan_size_locked)'],
-      [apiError(409, 'state_conflict', 'machine state changed concurrently'), ['sleep', MACHINE_A], `Conflict (state_conflict): machine state changed concurrently. Check its state with \`ton machines show ${MACHINE_A}\``],
+      [apiError(409, 'state_conflict', 'machine state changed concurrently'), ['sleep', MACHINE_A], `Conflict (state_conflict): machine state changed concurrently. Check its state with \`ton devices show ${MACHINE_A}\``],
       [missingEndpoint(), ['list'], 'This ton618-server has no cloud machines API'],
     ];
     for (const [response, args, expected] of cases) {
@@ -442,10 +442,10 @@ describe('ton machines', () => {
   test('unknown subcommand and missing id print usage', async () => {
     const { runtime, output } = createTestRuntime(() => ({ body: [] }));
     expect(await runCli(ton('machines', 'explode'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Unknown machines subcommand "explode"');
+    expect(output.stderr).toContain('Unknown devices subcommand "explode"');
     output.stderr = '';
     expect(await runCli(ton('machines', 'show'), '/repo', runtime)).toBe(1);
-    expect(output.stderr).toContain('Usage: ton machines show <id>');
+    expect(output.stderr).toContain('Usage: ton devices show <id>');
   });
 
   test('ids used by the fixtures stay distinct', () => {

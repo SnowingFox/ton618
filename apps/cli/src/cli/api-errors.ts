@@ -9,7 +9,7 @@ export type ApiErrorContext = {
   noun?: string;
   /** The id as the user typed it, when the command addresses one resource. */
   ref?: string;
-  /** Command that lists valid ids, e.g. "ton machines list". */
+  /** Command that lists valid ids, e.g. "ton devices list". */
   listCommand?: string;
 };
 
@@ -49,7 +49,7 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
   if (error.code === 'machine_asleep') {
     const ref = ctx.ref ?? '<id>';
     return new SilentError(
-      `${capitalize(what)} is asleep: ${error.message}. Wake it first: \`ton machines wake ${ref} --wait\`.`,
+      `${capitalize(what)} is asleep: ${error.message}. Wake it first: \`ton devices wake ${ref} --wait\`.`,
       { cause: error }
     );
   }
@@ -61,7 +61,7 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
   }
   if (error.status === 402) {
     return new SilentError(
-      `Not allowed on the current plan (${error.code}): ${error.message}. Compare plans with \`ton billing plans\` and sizes with \`ton machines sizes\`.`,
+      `Not allowed on the current plan (${error.code}): ${error.message}. Compare plans with \`ton billing plans\` and sizes with \`ton devices sizes\`.`,
       { cause: error }
     );
   }
@@ -80,7 +80,7 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
   if (error.status === 409) {
     const check =
       ctx.noun === 'machine'
-        ? `Check its state with \`ton machines show ${ctx.ref ?? '<id>'}\` and retry.`
+        ? `Check its state with \`ton devices show ${ctx.ref ?? '<id>'}\` and retry.`
         : 'Re-read the current state and retry.';
     return new SilentError(`Conflict (${error.code}): ${error.message}. ${check}`, {
       cause: error,

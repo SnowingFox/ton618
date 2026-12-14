@@ -1,75 +1,73 @@
 import type { HelpCommand } from './types';
 
-export const MACHINES_GROUP_COMMAND: HelpCommand = {
-  name: 'machines',
+export const DEVICES_GROUP_COMMAND: HelpCommand = {
+  name: 'devices',
   description:
-    'Cloud machines: create, wake, sleep, keep awake, checkpoint, restore, and delete; sizes and lifecycle policy',
+    'Devices (the web app\'s Devices page): cloud machines that sleep when idle (wake, sleep, keep awake, checkpoints) and paired always-on devices (pairing, revoke)',
   usageText:
-    'ton machines <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args] [options]',
+    'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|pairings|approve|reject|revoke|rm> [...args] [options]',
   subcommands: [
-    ['machines list [--project <id>]', 'List machines: status, size, provider, generation, sleep countdown, threads'],
-    ['machines create [--name] [--project] [--size] [--provider] [--no-start]', 'Create a machine (provisions in the background)'],
-    ['machines show <id>', 'Detail: leases, instance, checkpoints, latest metrics'],
-    ['machines wake <id> [--wait]', 'Wake a sleeping machine; --wait blocks until it is ready'],
-    ['machines sleep <id>', 'Checkpoint and stop now instead of waiting for the idle timeout'],
-    ['machines keep-awake <id> [--hours 1-4]', 'Hold the machine awake with a manual lease'],
-    ['machines cancel-keep-awake <id>', 'Release the manual keep-awake lease'],
-    ['machines checkpoint <id>', 'Capture a portable checkpoint (repos, unpushed work, sessions)'],
-    ['machines restore <id> <checkpointId>', 'Restore a checkpoint onto a fresh instance'],
-    ['machines delete <id> [--yes]', 'Delete the machine, its disk and snapshots'],
-    ['machines events <id> [--limit <n>]', 'Lifecycle and telemetry events for one machine'],
-    ['machines sizes', 'Sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
-    ['machines config', 'Providers, lifecycle policy, and the default provider'],
+    ['devices list [--machines|--paired] [--project <id>]', 'Cloud machines (status, sleep countdown, threads) and paired devices (online, access, platform)'],
+    ['devices show <id|name>', 'A cloud machine (leases, instance, checkpoints, metrics) or a paired device (node, platform, last seen)'],
+    ['devices wake <id> [--wait]', 'Wake a sleeping cloud machine; --wait blocks until it is ready'],
+    ['devices sleep <id>', 'Checkpoint and stop a cloud machine now instead of waiting for the idle timeout'],
+    ['devices keep-awake <id> [--hours 1-4]', 'Hold a cloud machine awake with a manual lease'],
+    ['devices cancel-keep-awake <id>', 'Release the manual keep-awake lease'],
+    ['devices create [--name] [--project] [--size] [--provider] [--no-start]', 'Create a cloud machine (provisions in the background)'],
+    ['devices checkpoint <id>', 'Capture a portable checkpoint (repos, unpushed work, sessions)'],
+    ['devices restore <id> <checkpointId>', 'Restore a checkpoint onto a fresh instance'],
+    ['devices delete <id> [--yes]', 'Delete a cloud machine, its disk and snapshots'],
+    ['devices events <id> [--limit <n>]', 'Lifecycle and telemetry events for one cloud machine'],
+    ['devices sizes', 'Machine sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
+    ['devices config', 'Machine providers, lifecycle policy, and the default provider'],
+    ['devices pairings', 'Pending pairing requests with their codes'],
+    ['devices approve <code|pairingId> [--name] [--shared]', 'Approve the device showing <code>'],
+    ['devices reject <code|pairingId>', 'Reject a pairing request'],
+    ['devices revoke <nodeId> [--yes]', 'Revoke a paired device and disconnect it'],
+    ['devices rm <id|name> [--yes]', 'Delete a cloud machine or revoke a paired device, whichever the id names'],
   ],
-  options: [
-    ['--name <name>', 'Machine name (create)'],
-    ['--project <id>', 'Project ID or name (list filter, create)'],
-    ['--size <id>', 'Size ID from `ton machines sizes` (create)'],
-    ['--provider <id>', 'docker | cloudflare | aws (create; default from config)'],
-    ['--no-start', 'Create without starting (create)'],
-    ['--wait', 'Block until ready or failed (wake)'],
-    ['--wait-timeout <sec>', 'Max wait in seconds (wake --wait, default 600)'],
-    ['--hours <n>', 'Keep-awake hours, 1-4 (keep-awake, default 4)'],
-    ['--limit <n>', 'Max events (events, default 50)'],
-    ['-y, --yes', 'Skip the delete prompt; required with --ai or without a TTY'],
+  optionGroups: [
+    {
+      title: 'Listing',
+      options: [
+        ['--machines', 'Only cloud machines (list)'],
+        ['--paired', 'Only paired devices (list)'],
+        ['--project <id>', 'Cloud machines of a project (list, create)'],
+      ],
+    },
+    {
+      title: 'Cloud machine lifecycle',
+      options: [
+        ['--name <name>', 'Machine name (create) or device name (approve)'],
+        ['--size <id>', 'Size ID from `ton devices sizes` (create)'],
+        ['--provider <id>', 'docker | cloudflare | aws (create; default from config)'],
+        ['--no-start', 'Create without starting (create)'],
+        ['--wait', 'Block until ready or failed (wake)'],
+        ['--wait-timeout <sec>', 'Max wait in seconds (wake --wait, default 600)'],
+        ['--hours <n>', 'Keep-awake hours, 1-4 (keep-awake, default 4)'],
+        ['--limit <n>', 'Max events (events, default 50)'],
+      ],
+    },
+    {
+      title: 'Pairing',
+      options: [
+        ['--shared', 'Share with the workspace instead of personal (approve)'],
+        ['-y, --yes', 'Skip the delete/revoke prompt; required with --ai or without a TTY'],
+      ],
+    },
   ],
+  options: [],
   exampleGroups: [
     {
       title: 'Everyday lifecycle',
       examples: [
-        ['ton machines list', 'See which machines are active, idle, or asleep and when they sleep.'],
-        ['ton machines create --name api --project ton618 --size medium', 'Create a medium machine for a project.'],
-        ['ton machines wake 3f2a --wait', 'Wake by id prefix and wait until it is ready.'],
-        ['ton machines keep-awake 3f2a --hours 2', 'Stop it from idling to sleep for two hours.'],
-        ['ton machines delete 3f2a --yes --ai', 'Delete without a prompt (scripts and agents).'],
+        ['ton devices list', 'Cloud machines and paired devices: which are awake, asleep, online, and when machines sleep.'],
+        ['ton devices wake 3f2a --wait', 'Wake a cloud machine by id prefix and wait until it is ready.'],
+        ['ton devices keep-awake 3f2a --hours 2', 'Stop it from idling to sleep for two hours.'],
+        ['ton devices create --name api --project ton618 --size medium', 'Create a medium cloud machine for a project.'],
+        ['ton devices delete 3f2a --yes --ai', 'Delete without a prompt (scripts and agents).'],
       ],
     },
-  ],
-  notes: [
-    'Aliases: "machine", "m". Ids accept a unique prefix or the machine name.',
-    'Statuses: starting, active (a run holds it), idle (sleeps after the idle timeout), saving, sleeping, hibernated, reclaimed, waking, error.',
-    'Machines sleep on their own when idle; agents wake them automatically when a turn starts.',
-    'Errors: machine_asleep (409) → wake it; out_of_credits (402) → `ton billing account`.',
-  ],
-};
-
-export const DEVICES_GROUP_COMMAND: HelpCommand = {
-  name: 'devices',
-  description: 'Paired devices and pool nodes (always-on devboxes): list, approve or reject pairings, revoke',
-  usageText: 'ton devices <list|pairings|approve|reject|revoke> [...args] [options]',
-  subcommands: [
-    ['devices list', 'Paired devices with online state, access, and platform'],
-    ['devices pairings', 'Pending pairing requests with their codes'],
-    ['devices approve <code|pairingId> [--name] [--shared]', 'Approve the device showing <code>'],
-    ['devices reject <code|pairingId>', 'Reject a pairing request'],
-    ['devices revoke <nodeId> [--yes]', 'Revoke a device and disconnect it'],
-  ],
-  options: [
-    ['--name <name>', 'Device name (approve; default: the requested name)'],
-    ['--shared', 'Share with the workspace instead of personal (approve)'],
-    ['-y, --yes', 'Skip the revoke prompt; required with --ai or without a TTY'],
-  ],
-  exampleGroups: [
     {
       title: 'Pairing a devbox',
       examples: [
@@ -79,7 +77,32 @@ export const DEVICES_GROUP_COMMAND: HelpCommand = {
       ],
     },
   ],
-  notes: ['Alias: "device". Devices are always on: no sleep, no lifecycle, no billing.'],
+  notes: [
+    'Alias: "device". `ton machines` (aliases "machine", "m") is the same command; its `list` and `show` cover cloud machines only.',
+    'Ids accept a unique prefix or the name; paired devices also match their hostname.',
+    'Cloud machine statuses: starting, active (a run holds it), idle (sleeps after the idle timeout), saving, sleeping, hibernated, reclaimed, waking, error.',
+    'Cloud machines sleep on their own when idle; agents wake them automatically when a turn starts. Paired devices are always on: no sleep, wake, keep-awake or billing.',
+    'Errors: machine_asleep (409) → wake it; out_of_credits (402) → `ton billing account`.',
+  ],
+};
+
+/** `ton help machines`: the alias, pointing at `ton devices`. */
+export const MACHINES_GROUP_COMMAND: HelpCommand = {
+  ...DEVICES_GROUP_COMMAND,
+  name: 'machines',
+  description:
+    'Alias of `ton devices` (cloud machines and paired devices). `ton machines` and `ton machines list` list cloud machines only.',
+  usageText:
+    'ton machines <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args] [options]',
+  subcommands: [
+    ['machines list [--project <id>]', 'List cloud machines: status, size, provider, generation, sleep countdown, threads'],
+    ['machines show <id>', 'Cloud machine detail: leases, instance, checkpoints, latest metrics'],
+    ['machines wake <id> [--wait]', 'Wake a sleeping machine; --wait blocks until it is ready'],
+    ['machines sizes', 'Sizes with vCPU, memory, disk, $/h, machine-min/min and plan locks'],
+  ],
+  notes: [
+    'Aliases: "machine", "m". Prefer `ton devices`; every `ton devices` subcommand works here too.',
+  ],
 };
 
 export const ENV_GROUP_COMMAND: HelpCommand = {
@@ -124,9 +147,9 @@ export const ENV_GROUP_COMMAND: HelpCommand = {
 };
 
 export const MACHINES_COMMANDS: HelpCommand[] = [
-  { name: 'machines list', description: 'List cloud machines and their sleep state', options: [] },
-  { name: 'machines wake', description: 'Wake a machine (--wait until ready)', options: [] },
-  { name: 'machines sizes', description: 'Machine sizes, prices, and plan locks', options: [] },
-  { name: 'devices', description: 'Paired devices and pending pairings', options: [] },
+  { name: 'devices list', description: 'Cloud machines and paired devices with their state', options: [] },
+  { name: 'devices wake', description: 'Wake a cloud machine (--wait until ready)', options: [] },
+  { name: 'devices keep-awake', description: 'Hold a cloud machine awake (1-4 hours)', options: [] },
+  { name: 'devices pairings', description: 'Pending device pairings', options: [] },
   { name: 'env show', description: "Show a project's machine environment", options: [] },
 ];

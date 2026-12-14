@@ -23,6 +23,8 @@ Aliases: `thread`, `th`.
 | --- | --- |
 | `ton threads list [options]` | List threads with status/project/target/bot filters |
 | `ton threads show <id> [options]` | Inspect thread summary, turns, blocks, pending gates, and tasks |
+| `ton threads related [id\|TH-n]` | Threads that matter to this one ($TON618_THREAD_ID): its captain, fellow crew, threads on the same/parent/child issues and the same branch, running first, with what each is doing |
+| `ton threads peek <id\|TH-n\|me>` | What a thread is doing now, in a few lines: status, turn time, last prompt and reply, last tool steps, todos, issue, branch, PR |
 | `ton threads whoami [--thread <id>]` | Who am I: id, title, status, target, project, cwd, branch, worktree, bot |
 | `ton threads git <id\|me>` | Branch, effective cwd, worktree, and dirty/ahead/behind of a thread |
 | `ton threads create [options]` | Create a thread (optionally as your crew and/or with initial message) |
@@ -48,8 +50,8 @@ Aliases: `thread`, `th`.
 | `--captains-only` | Show only bot threads (list) |
 | `--archived` | Include archived threads (list) |
 | `-q, --query <text>` | Search query (list) |
-| `--limit <n>` | Max threads to return (list) |
-| `--thread <id>` | Thread to inspect instead of $TON618_THREAD_ID (whoami, git) |
+| `--limit <n>` | Max threads to return (list, related) |
+| `--thread <id>` | Thread to inspect instead of $TON618_THREAD_ID (whoami, git, related) |
 | `--tail <n>` | Show last N blocks (show) |
 | `--full` | Disable truncation in show output (show) |
 | `--blocks` | Include tool calls and thinking blocks (show) |
@@ -85,6 +87,12 @@ Aliases: `thread`, `th`.
 ```bash
 # Show all currently running threads.
 ton threads list --status running
+
+# Inside a thread: who else is on your issue, branch or crew, and what they are doing.
+ton threads related
+
+# Cheap look at what TH-12 is doing right now before you touch the same files.
+ton threads peek TH-12
 
 # Inspect a thread by short UUID prefix.
 ton threads show abe88bb5
@@ -132,7 +140,9 @@ ton threads plan <id> <planId> approve
 **Notes**
 
 - Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).
-- Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).
+- Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID); `peek` also takes codes like TH-12.
+- Before starting work or touching shared files, check peers: `ton threads related`, then `ton threads peek TH-n` for any that overlap.
+- `peek` reads only the latest turn (no tool outputs), so it is cheap to run often; use `show` for the full transcript.
 - Git worktrees and branch moves live under `ton worktree` (alias `wt`).
 - `tell` only works inside a ton618 thread ($TON618_THREAD_ID); the recipient sees the message as from your thread. Use `send` to act as the owner.
 - `create --crew` without --project leaves the project to the server: the issue's project, else the bot's. A bot past its maxConcurrentCrew gets HTTP 429 `crew_limit`.

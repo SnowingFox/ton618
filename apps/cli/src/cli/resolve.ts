@@ -15,7 +15,7 @@ export type PrefixCandidate = {
 export type PrefixOptions = {
   /** Singular noun for messages, e.g. "machine". */
   noun: string;
-  /** Command that lists valid ids, e.g. "ton machines list". */
+  /** Command that lists valid ids, e.g. "ton devices list". */
   listCommand: string;
   /**
    * Strict (default): no match is an error. Non-strict returns the input unchanged so a
@@ -80,7 +80,7 @@ export const resolveMachineId = async (
   return matchByPrefix(
     machines.map((m) => ({ id: m.id, names: [m.name], label: m.name })),
     input,
-    { noun: 'machine', listCommand: 'ton machines list', strict }
+    { noun: 'machine', listCommand: 'ton devices list', strict }
   );
 };
 

@@ -1,14 +1,14 @@
-import type { DevicePairing, PairedDevice } from '@ton618/core/protocol';
+import type { DevicePairing, MachineDetail, PairedDevice } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
-import { withApiHints } from '../cli/api-errors';
+import { isMissingEndpointError, withApiHints } from '../cli/api-errors';
 import { optString } from '../cli/args';
 import { confirmDestructive } from '../cli/confirm';
-import { matchByPrefix, resolveDeviceNodeId } from '../cli/resolve';
+import { isFullId, matchByPrefix, resolveDeviceNodeId } from '../cli/resolve';
 import { SilentError } from '../errors';
-import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
+import type { TonCommandRuntime } from '../runtime';
 import { paint } from '../ui/cloud';
 import {
   formatRelativeTime,
@@ -17,23 +17,52 @@ import {
   renderTable,
   truncate,
 } from '../ui/format';
+import {
+  formatMachineDetailText,
+  formatMachineListText,
+  MACHINES_USAGE,
+  runMachinesCommand,
+  type MachinesCommandOptions,
+} from './machines';
 
-export type DevicesCommandOptions = GlobalCliOptions & {
-  name?: string | number;
+export type DevicesCommandOptions = MachinesCommandOptions & {
   shared?: boolean;
-  yes?: boolean;
+  /** list: only cloud machines (`--machines`) or only paired devices (`--paired`). */
+  machines?: boolean;
+  paired?: boolean;
 };
 
-const USAGE = 'ton devices <list|pairings|approve|reject|revoke> [...args]';
+const USAGE =
+  'ton devices <list|show|wake|sleep|keep-awake|cancel-keep-awake|create|checkpoint|restore|delete|events|sizes|config|pairings|approve|reject|revoke|rm> [...args]';
+
+/** Subcommands that are cloud machine lifecycle operations (handled by the machines runner). */
+const MACHINE_SUBCOMMANDS = new Set([
+  'create',
+  'new',
+  'wake',
+  'start',
+  'sleep',
+  'stop',
+  'keep-awake',
+  'cancel-keep-awake',
+  'release',
+  'checkpoint',
+  'restore',
+  'delete',
+  'events',
+  'sizes',
+  'config',
+]);
 
 export const formatDeviceListText = (
   devices: PairedDevice[],
   colorize: boolean,
-  now: Date
+  now: Date,
+  heading = 'Devices'
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (devices.length === 0) {
-    return `${bold('Devices (0):')}\n  (no paired devices; pair one with \`ton618-daemon pair --server <url>\`)`;
+    return `${bold(`${heading} (0):`)}\n  (no paired devices; pair one with \`ton618-daemon pair --server <url>\`)`;
   }
   const rows = devices.map((d) => [
     d.nodeId,
@@ -46,13 +75,44 @@ export const formatDeviceListText = (
     formatRelativeTime(d.lastSeenAt, now),
   ]);
   return [
-    bold(`Devices (${devices.length}):`),
+    bold(`${heading} (${devices.length}):`),
     renderTable(
       ['NODE', 'NAME', 'STATUS', 'KIND', 'ACCESS', 'PLATFORM', 'HOST', 'SEEN'],
       rows,
       colorize
     ),
   ].join('\n');
+};
+
+export const formatDeviceDetailText = (d: PairedDevice, colorize: boolean, now: Date): string => {
+  const bold = (s: string) => (colorize ? pc.bold(s) : s);
+  const status = d.revokedAt ? 'revoked' : d.online ? 'online' : 'offline';
+  return [
+    `${bold(`Device ${d.name}`)} (paired ${d.kind === 'pool' ? 'pool node' : 'device'}, always on)`,
+    `  node:      ${d.nodeId}`,
+    `  status:    ${formatStatus(status, colorize)}   last seen ${formatRelativeTime(d.lastSeenAt, now)}`,
+    `  platform:  ${d.os}/${d.arch}   host: ${d.hostname || '-'}`,
+    `  access:    ${d.access === 'shared' ? 'shared with the workspace' : 'personal'}`,
+    `  paired:    ${formatRelativeTime(d.createdAt, now)}${d.revokedAt ? `   revoked ${formatRelativeTime(d.revokedAt, now)}` : ''}`,
+    `  Paired devices have no sleep, wake or keep-awake; revoke with \`ton devices revoke ${d.nodeId}\`.`,
+  ].join('\n');
+};
+
+/**
+ * `ton devices list`: cloud machines and paired devices in one view (as on the web Devices
+ * page). A side the server does not offer (404) or the caller may not read (401/403) is left
+ * out instead of failing the command.
+ */
+export const formatDevicesOverviewText = (
+  machines: MachineDetail[] | undefined,
+  devices: PairedDevice[] | undefined,
+  colorize: boolean,
+  now: Date
+): string => {
+  const parts: string[] = [];
+  if (machines) parts.push(formatMachineListText(machines, colorize, now, 'Cloud machines'));
+  if (devices) parts.push(formatDeviceListText(devices, colorize, now, 'Paired devices'));
+  return parts.join('\n\n');
 };
 
 export const formatPairingListText = (
@@ -105,34 +165,163 @@ const resolvePairing = async (
   return pairings.find((p) => p.id === id)!;
 };
 
+type Optional<T> = { value?: T[]; error?: unknown };
+
+/**
+ * Read a list; a server without that API (404) or a caller who may not read it (401/403) gets
+ * `value: undefined` and the error, other failures throw.
+ */
+const optionalList = async <T>(load: () => Promise<T[]>): Promise<Optional<T>> => {
+  try {
+    return { value: await load() };
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (isMissingEndpointError(error) || status === 404 || status === 401 || status === 403) {
+      return { error };
+    }
+    throw error;
+  }
+};
+
+type ResolvedDevice =
+  | { kind: 'machine'; id: string }
+  | { kind: 'paired'; device: PairedDevice };
+
+/**
+ * Resolve `ton devices show <ref>` against cloud machines (id, prefix, name) and paired devices
+ * (node id, prefix, name, hostname): exact id, then a unique exact name, then a unique id prefix.
+ * A ref that fits several devices is an error listing them.
+ */
+const resolveAnyDevice = async (
+  client: ReturnType<TonCommandRuntime['createClient']>,
+  input: string
+): Promise<ResolvedDevice> => {
+  const ref = input.trim();
+  if (isFullId(ref)) return { kind: 'machine', id: ref };
+  const [machineList, deviceList] = await Promise.all([
+    optionalList(() => client.listMachines()),
+    optionalList(() => client.listDevices()),
+  ]);
+  const machines = machineList.value;
+  const devices = deviceList.value;
+  type Candidate = { id: string; names: string[]; label: string; found: ResolvedDevice };
+  const candidates: Candidate[] = [
+    ...(machines ?? []).map((m) => ({
+      id: m.id,
+      names: [m.name],
+      label: `cloud machine ${m.name}`,
+      found: { kind: 'machine', id: m.id } as ResolvedDevice,
+    })),
+    ...(devices ?? []).map((d) => ({
+      id: d.nodeId,
+      names: [d.name, d.hostname],
+      label: `paired device ${d.name}`,
+      found: { kind: 'paired', device: d } as ResolvedDevice,
+    })),
+  ];
+  const lower = ref.toLowerCase();
+  const tiers = [
+    candidates.filter((c) => c.id.toLowerCase() === lower),
+    candidates.filter((c) => c.names.some((n) => n?.trim().toLowerCase() === lower)),
+    candidates.filter((c) => c.id.toLowerCase().startsWith(lower)),
+  ];
+  for (const tier of tiers) {
+    if (tier.length === 1) return tier[0]!.found;
+    if (tier.length > 1) {
+      const sample = tier.slice(0, 5).map((c) => `${c.id} (${c.label})`).join(', ');
+      throw new SilentError(`Ambiguous device "${ref}" matches ${tier.length}: ${sample}. Use a longer id.`);
+    }
+  }
+  throw new SilentError(`No device matches "${ref}". Run \`ton devices list\` to see valid ids.`);
+};
+
 export const runDevicesCommand = async (
   args: string[],
   options: DevicesCommandOptions,
   runtime: TonCommandRuntime
 ): Promise<number> => {
   const [subcommand, ...rest] = args;
+  if (subcommand !== undefined && MACHINE_SUBCOMMANDS.has(subcommand)) {
+    return runMachinesCommand(args, options, runtime);
+  }
   const client = runtime.createClient(options);
   const colorize = shouldColorize(options, runtime);
   const now = runtime.now();
   const json = isJsonMode(options);
   const ref = rest[0] === undefined ? undefined : String(rest[0]);
 
+  switch (subcommand) {
+    case undefined:
+    case 'list':
+    case 'ls': {
+      if (options.machines === true && options.paired === true) {
+        throw new SilentError('Pass at most one of --machines and --paired.');
+      }
+      // Paired devices belong to no project: --project lists that project's cloud machines.
+      if (options.machines === true || (optString(options.project) && options.paired !== true)) {
+        return runMachinesCommand(['list'], options, runtime);
+      }
+      return withApiHints({ feature: 'device pairing' }, async () => {
+        const [machineList, deviceList] = await Promise.all([
+          options.paired === true
+            ? Promise.resolve<Optional<MachineDetail>>({})
+            : optionalList(() => client.listMachines()),
+          optionalList(() => client.listDevices()),
+        ]);
+        const machines = machineList.value;
+        const devices = deviceList.value;
+        // Neither side readable: report why (the paired-devices API is on every server).
+        if (devices === undefined && machines === undefined) throw deviceList.error;
+        if (options.paired === true && devices === undefined) throw deviceList.error;
+        if (json) {
+          writeJson(
+            runtime,
+            options.paired === true ? (devices ?? []) : { machines: machines ?? [], devices: devices ?? [] }
+          );
+          return 0;
+        }
+        writeLine(runtime, formatDevicesOverviewText(machines, devices, colorize, now));
+        return 0;
+      });
+    }
+
+    case 'show':
+    case 'get': {
+      if (!ref?.trim()) throw new SilentError('Usage: ton devices show <id|name>');
+      return withApiHints(
+        { feature: 'devices', noun: 'device', ref, listCommand: 'ton devices list' },
+        async () => {
+          const found = await resolveAnyDevice(client, ref);
+          if (found.kind === 'machine') {
+            const machine = await client.getMachine(found.id);
+            if (json) writeJson(runtime, machine);
+            else writeLine(runtime, formatMachineDetailText(machine, colorize, now));
+            return 0;
+          }
+          if (json) writeJson(runtime, found.device);
+          else writeLine(runtime, formatDeviceDetailText(found.device, colorize, now));
+          return 0;
+        }
+      );
+    }
+  }
+
+  if (subcommand === 'rm') {
+    // `rm` removes whatever the ref names: a cloud machine is deleted, a paired device revoked.
+    if (!ref?.trim()) throw new SilentError('Usage: ton devices rm <id|name> [--yes]');
+    const found = await withApiHints(
+      { feature: 'devices', noun: 'device', ref, listCommand: 'ton devices list' },
+      () => resolveAnyDevice(client, ref)
+    );
+    return found.kind === 'machine'
+      ? runMachinesCommand(['delete', found.id], options, runtime)
+      : runDevicesCommand(['revoke', found.device.nodeId], options, runtime);
+  }
+
   return withApiHints(
     { feature: 'device pairing', noun: 'device', ref, listCommand: 'ton devices list' },
     async () => {
       switch (subcommand) {
-        case undefined:
-        case 'list':
-        case 'ls': {
-          const devices = await client.listDevices();
-          if (json) {
-            writeJson(runtime, devices);
-            return 0;
-          }
-          writeLine(runtime, formatDeviceListText(devices, colorize, now));
-          return 0;
-        }
-
         case 'pairings':
         case 'pending': {
           const pairings = await client.listDevicePairings();
@@ -181,8 +370,7 @@ export const runDevicesCommand = async (
           return 0;
         }
 
-        case 'revoke':
-        case 'rm': {
+        case 'revoke': {
           if (!ref) throw new SilentError('Usage: ton devices revoke <nodeId> [--yes]');
           const nodeId = await resolveDeviceNodeId(client, ref);
           await confirmDestructive(
@@ -207,15 +395,57 @@ export const runDevicesCommand = async (
   );
 };
 
-export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => {
-  cli
-    .command('devices [...args]', 'Paired devices and pool nodes: list, approve pairings, revoke')
-    .alias('device')
-    .usage(USAGE)
-    .option('--name <name>', 'Device name (approve; default: the requested name)')
+/** Flags shared by `ton devices` and its `ton machines` alias. */
+const deviceOptions = (command: ReturnType<CAC['command']>) =>
+  command
+    .option('--machines', 'Only cloud machines (list)')
+    .option('--paired', 'Only paired devices (list)')
+    .option('--name <name>', 'Machine name (create) or device name (approve)')
+    .option('--project <id>', 'Project ID or name (list: cloud machines of a project; create)')
+    .option('--size <id>', 'Machine size (create; see `ton devices sizes`)')
+    .option('--provider <id>', 'Provider: docker | cloudflare | aws (create)')
+    .option('--no-start', 'Create without starting (create)')
+    .option('--wait', 'Block until the machine is ready (wake)')
+    .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
+    .option('--hours <n>', 'Keep-awake hours 1-4 (keep-awake, default 4)')
+    .option('--limit <n>', 'Max events (events, default 50)')
     .option('--shared', 'Share the device with the workspace (approve; default personal)')
-    .option('-y, --yes', 'Skip revoke confirmation (required with --ai)')
-    .action((args: string[] | undefined, options: DevicesCommandOptions) =>
-      runDevicesCommand((args ?? []).map(String), options, runtime)
-    );
+    .option('-y, --yes', 'Skip delete/revoke confirmation (required with --ai)');
+
+/**
+ * `ton devices` (alias `device`) is the primary noun for everything on the web Devices page:
+ * cloud machines (lifecycle) and paired devices (pairing). `ton machines` (aliases `machine`,
+ * `m`) stays as an alias for scripts and old prompts; with no subcommand or `list` it keeps
+ * listing cloud machines only. Server routes (/api/machines, /api/devices) are unchanged.
+ */
+export const registerDevicesCommand = (cli: CAC, runtime: TonCommandRuntime) => {
+  deviceOptions(
+    cli
+      .command(
+        'devices [...args]',
+        'Devices: cloud machines (wake, sleep, keep awake, checkpoints) and paired devices (pairing)'
+      )
+      .alias('device')
+      .usage(USAGE)
+  ).action((args: string[] | undefined, options: DevicesCommandOptions) =>
+    runDevicesCommand((args ?? []).map(String), options, runtime)
+  );
+
+  deviceOptions(
+    cli
+      .command('machines [...args]', 'Alias of `ton devices` (cloud machines list by default)')
+      .alias('machine')
+      .alias('m')
+      .usage(MACHINES_USAGE.replace('ton devices', 'ton machines'))
+  ).action((args: string[] | undefined, options: DevicesCommandOptions) => {
+    const list = (args ?? []).map(String);
+    const [sub] = list;
+    // The old noun listed and showed cloud machines only; keep that for scripts.
+    if (sub === undefined || sub === 'list' || sub === 'ls') {
+      return runDevicesCommand(['list'], { ...options, machines: options.paired !== true }, runtime);
+    }
+    if (sub === 'show' || sub === 'get' || sub === 'rm') return runMachinesCommand(list, options, runtime);
+    return runDevicesCommand(list, options, runtime);
+  });
 };
+

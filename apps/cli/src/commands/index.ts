@@ -17,7 +17,6 @@ import { registerHelpCommand } from './help';
 import { registerIssuesCommand } from './issues';
 import { registerJobsCommand } from './jobs';
 import { registerLoginCommands } from './login';
-import { registerMachinesCommand } from './machines';
 import { registerTelemetryCommands } from './models';
 import { registerNodesCommands } from './nodes';
 import { registerPRsCommand } from './prs';
@@ -51,7 +50,6 @@ export const registerCoreCommands = (
   registerProjectsCommand(cli, runtime);
   registerNodesCommands(cli, runtime);
   registerTelemetryCommands(cli, runtime);
-  registerMachinesCommand(cli, runtime);
   registerDevicesCommand(cli, runtime);
   registerEnvCommand(cli, runtime);
   registerBillingCommand(cli, runtime);

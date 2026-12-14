@@ -39,13 +39,13 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 ### Cloud machine errors: `machine_asleep` or `out_of_credits`
 
-- `machine_asleep` (409): wake it with `ton machines wake <id> --wait`, or just send its thread a message.
+- `machine_asleep` (409): wake it with `ton devices wake <id> --wait`, or just send its thread a message.
 - `out_of_credits` (402): included minutes and the balance are used up. Check `ton billing` and top up, or switch the out-of-credits policy.
 
 ### A cloud machine won't start
 
 - Build the image first: `make machine-image` (`ton618/machine:latest`).
-- `ton machines events <id>` and the machine's detail sheet show lifecycle errors; `ton admin stability` summarizes failures.
+- `ton devices events <id>` and the machine's detail sheet show lifecycle errors; `ton admin stability` summarizes failures.
 - A failed prebuild leaves the previous snapshot serving; read `ton env prebuild-log <id>`.
 
 ### `git push` fails on a cloud machine
