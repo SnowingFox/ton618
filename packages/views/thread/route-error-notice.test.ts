@@ -122,3 +122,22 @@ describe("RouteErrorNotice model", () => {
     expect(html).toContain('data-maker="unknown"');
   });
 });
+
+describe("personal route not yours (TON-107)", () => {
+  test("calm copy, a model picker, never the owner's key or a red error", () => {
+    const c = routeErrorCopy("personal_route_not_yours", "anything the server sent");
+    expect(c?.title).toBe("Pick your own model");
+    expect(c?.body).toContain("another member's personal API key");
+    expect(c?.action).toEqual({ label: "Pick a model", pickModel: true });
+    expect(c?.calm).toBe(true);
+    expect(isLlmGatewayError("personal_route_not_yours", "x")).toBe(false);
+    const html = renderToStaticMarkup(
+      React.createElement(RouteErrorNotice, { code: "personal_route_not_yours", message: "x" }),
+    );
+    expect(html).toContain('data-tone="calm"');
+    expect(html).toContain("Pick a model");
+    expect(html).not.toContain("text-destructive");
+    expect(html).not.toContain("bg-destructive");
+    expect(html).not.toContain("/settings/models");
+  });
+});
