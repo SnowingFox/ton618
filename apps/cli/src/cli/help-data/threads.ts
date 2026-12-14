@@ -7,6 +7,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['threads list [options]', 'List threads with status/project/target/bot filters'],
     ['threads show <id> [options]', 'Inspect thread summary, turns, blocks, pending gates, and tasks'],
+    ['threads peek <id|TH-n|me>', 'What a thread is doing now, in a few lines: status, turn time, last prompt and reply, last tool steps, todos, issue, branch, PR'],
     ['threads whoami [--thread <id>]', 'Who am I: id, title, status, target, project, cwd, branch, worktree, bot'],
     ['threads git <id|me>', 'Branch, effective cwd, worktree, and dirty/ahead/behind of a thread'],
     ['threads create [options]', 'Create a thread (optionally as your crew and/or with initial message)'],
@@ -79,6 +80,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       title: 'Inspecting threads',
       examples: [
         ['ton threads list --status running', 'Show all currently running threads.'],
+        ['ton threads peek TH-12', 'Cheap look at what TH-12 is doing right now before you touch the same files.'],
         ['ton threads show abe88bb5', 'Inspect a thread by short UUID prefix.'],
         ['ton threads show 2e12067d --blocks --tail 20', 'See recent tool calls and pending questions.'],
         ['ton threads whoami', 'Inside an agent thread: print your own id, role, cwd, branch, and worktree.'],
@@ -109,7 +111,8 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   options: [],
   notes: [
     'Aliases: "thread", "th" (e.g. `ton th show 2e12067d`).',
-    'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID).',
+    'Thread IDs accept unambiguous short hex prefixes (e.g. first 8 chars) or "me" ($TON618_THREAD_ID, else $TON618_CAPTAIN_ID); `peek` also takes codes like TH-12.',
+    '`peek` reads only the latest turn (no tool outputs), so it is cheap to run often; use `show` for the full transcript.',
     'Git worktrees and branch moves live under `ton worktree` (alias `wt`).',
     '`tell` only works inside a ton618 thread ($TON618_THREAD_ID); the recipient sees the message as from your thread. Use `send` to act as the owner.',
     '`create --crew` without --project leaves the project to the server: the issue\'s project, else the bot\'s. A bot past its maxConcurrentCrew gets HTTP 429 `crew_limit`.',
@@ -119,6 +122,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
 export const THREADS_COMMANDS: HelpCommand[] = [
   { name: 'threads list', description: 'List threads with optional filters', options: [] },
   { name: 'threads show', description: 'Inspect thread turns, blocks, pending gates, and tasks', options: [] },
+  { name: 'threads peek', description: 'What a thread is doing now: status, last prompt, reply, steps, todos', options: [] },
   { name: 'threads whoami', description: 'Show the calling thread identity and location', options: [] },
   { name: 'threads git', description: 'Show a thread branch, worktree, and dirty state', options: [] },
   { name: 'threads create', description: 'Spawn a new thread (optionally as a bot\'s crew)', options: [] },

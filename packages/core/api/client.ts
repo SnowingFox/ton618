@@ -49,6 +49,7 @@ import type {
   RewindTurnInput,
   RewindTurnResult,
   SteerReceipt,
+  ThreadActivity,
   ThreadContextUsage,
   UpdateCaptainInput,
   UsageAnalyticsResponse,
@@ -1967,6 +1968,17 @@ export class Ton618ApiClient {
         method: "POST",
         body: message ? { message } : {},
       },
+    );
+  }
+
+  /** What a thread is doing now (`ton threads peek`); `idOrCode` may be a code like TH-12. */
+  getThreadActivity(
+    idOrCode: string,
+    signal?: AbortSignal,
+  ): Promise<ThreadActivity> {
+    return this.request<ThreadActivity>(
+      `/api/threads/${enc(idOrCode)}/activity`,
+      { signal },
     );
   }
 
