@@ -103,7 +103,6 @@ import {
   GitHubLogo,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
-import { LowCreditsPill } from "../billing/funding-sheet";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
 import { SidebarJobsIndicator } from "../jobs/jobs-indicator";
 import { AppLink, useNavigation } from "../navigation";
@@ -1575,14 +1574,10 @@ export function MainSidebar({
         )}
       </div>
 
-      {/* Background jobs & low-credit alert, directly above the account footer */}
+      {/* Background jobs, directly above the account footer. Credits never alert here: they
+          only matter where billed work is chosen (composer) and on Usage (TON-92). */}
       <SectionErrorBoundary>
         <SidebarJobsIndicator className="pt-2" />
-      </SectionErrorBoundary>
-      <SectionErrorBoundary>
-        <div className="px-2 pb-1.5 empty:hidden">
-          <LowCreditsPill className="w-full justify-between" />
-        </div>
       </SectionErrorBoundary>
 
       {/* Account footer */}

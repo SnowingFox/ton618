@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlertCircle, ArrowRight } from "lucide-react";
+import { AlertCircle, ArrowRight, Info } from "lucide-react";
 import type { TurnRecord } from "@ton618/core";
 import {
   Button,
@@ -153,12 +153,24 @@ export function MachineFailureNotice({
       <div
         data-slot="machine-failure"
         data-code={code}
-        className="mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border border-border-1 bg-destructive-soft/35 px-3.5 py-2.5 text-caption"
+        className={cn(
+          "mx-[var(--ui-tool-call-card-outdent)] flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-caption",
+          // Credits are a calm, fixable state, not an error (TON-92).
+          isCreditsFailure
+            ? "border-[0.5px] border-border-2 bg-secondary/60"
+            : "border-border-1 bg-destructive-soft/35",
+        )}
       >
-        <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        {isCreditsFailure ? (
+          <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground-1" />
+        ) : (
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        )}
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <div className="flex flex-col gap-0.5">
-            <span className="font-medium text-destructive">{copy.title}</span>
+            <span className={cn("font-medium", isCreditsFailure ? "text-foreground" : "text-destructive")}>
+              {copy.title}
+            </span>
             <span className="text-foreground/85">{copy.body}</span>
             {message && message !== copy.title && (
               <span className="text-micro text-muted-foreground-2">{message}</span>
@@ -169,26 +181,12 @@ export function MachineFailureNotice({
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <Button
                 type="button"
+                variant="outline"
                 size="xs"
                 onClick={() => setFundingOpen(true)}
               >
                 Add credits
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => setFundingOpen(true)}
-              >
-                Choose a plan
-              </Button>
-              <AppLink
-                to="/settings/billing"
-                className="inline-flex items-center gap-1 px-1 text-micro font-medium text-muted-foreground-1 underline-offset-4 hover:text-foreground hover:underline"
-              >
-                <span>Open billing</span>
-                <ArrowRight className="size-3" />
-              </AppLink>
             </div>
           ) : (
             <AppLink

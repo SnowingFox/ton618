@@ -602,3 +602,30 @@ func TestOfficialAvailable(t *testing.T) {
 		t.Fatal("unreachable upstream reported available")
 	}
 }
+
+// TestOwnRoutesNeverGatedOnCredits is TON-92 A: when the workspace is out of credits, the
+// user's own key or subscription routes still run (and are recorded at $0); only Official
+// calls are refused.
+func TestOwnRoutesNeverGatedOnCredits(t *testing.T) {
+	f := newFixture(t)
+	f.billing.deny = true
+	for _, tc := range []struct{ path, token, body string }{
+		{"/gateway/r/byok-anthropic/v1/messages", "ton_tt_byok", `{"model":"claude-sonnet-4-5","max_tokens":8}`},
+		{"/gateway/r/magpie/v1/messages", "ton_tt_magpie", `{"model":"auto/claude-sonnet-5-5"}`},
+	} {
+		resp := f.do(t, "POST", tc.path, tc.token, tc.body)
+		if body := readAll(t, resp); resp.StatusCode != 200 {
+			t.Fatalf("%s with zero credits: %d %s", tc.path, resp.StatusCode, body)
+		}
+	}
+	waitFor(t, func() bool { return len(f.billing.usages()) == 2 })
+	for _, u := range f.billing.usages() {
+		if !u.BYOK {
+			t.Fatalf("own-route usage billed: %+v", u)
+		}
+	}
+	resp := f.do(t, http.MethodPost, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"auto/claude-sonnet-5-5"}`)
+	if body := readAll(t, resp); resp.StatusCode != http.StatusPaymentRequired || !strings.Contains(body, `"code":"out_of_credits"`) {
+		t.Fatalf("official with zero credits: %d %s", resp.StatusCode, body)
+	}
+}
