@@ -270,7 +270,7 @@ const BotIssuesTool = "- Issues (ton618's native tracker, NOT GitHub Issues; nev
 	"`ton issues list` (defaults to yours; `--all`, `--status open|needs_you|...`), `ton issues show <code>`, " +
 	"`ton issues create --title '...' [--description '...'] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`, " +
 	"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`, " +
-	"`ton issues comment <code> '...'`, `ton issues events|link|import-github` (`ton help issues` for flags)."
+	"`ton issues comment <code> '...'`, `ton issues status|assign|children|events|link|unlink|import-github` (`ton help issues` for flags)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.

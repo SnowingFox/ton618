@@ -289,9 +289,12 @@ describe('agent-context', () => {
     expect(issues?.subcommands.map((s) => s.name)).toEqual([
       'list',
       'show',
+      'children',
       'events',
       'create',
       'update',
+      'status',
+      'assign',
       'delete',
       'link',
       'unlink',
