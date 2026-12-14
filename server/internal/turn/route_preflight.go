@@ -23,7 +23,27 @@ const (
 	ErrorCodeMissingAPIKey = "missing_api_key"
 	// ErrorCodeUpstreamAuth: the provider rejected the credential (401/403, expired login).
 	ErrorCodeUpstreamAuth = "upstream_auth_failed"
+	// ErrorCodePersonalRouteNotYours: the thread's model runs on another member's personal key
+	// or login, which only serves that member's own turns (TON-107). The sender picks a model
+	// of their own; the owner's key is never used for them.
+	ErrorCodePersonalRouteNotYours = "personal_route_not_yours"
 )
+
+// PersonalRouteNotYoursMessage is the thread copy when a member's turn hits another member's
+// personal route. Calm: nothing is broken, the sender just needs a model of their own.
+const PersonalRouteNotYoursMessage = "This thread's model uses another member's personal API key, which only runs their own messages. Pick a model of your own to continue."
+
+// PersonalRouteNotYours builds the error for a turn whose route is someone else's personal one.
+func PersonalRouteNotYours() *RouteError {
+	return &RouteError{Code: ErrorCodePersonalRouteNotYours, Message: PersonalRouteNotYoursMessage}
+}
+
+// ForeignPersonalRoute marks a RouteInfo the resolver withheld because the route is another
+// user's personal provider: RouteKind BYOK and RouteID set, but no credentials. Resolvers
+// return it instead of the owner's key so the coordinator can fail with a clear error.
+func ForeignPersonalRoute(routeID string) RouteInfo {
+	return RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: routeID}, ForeignPersonal: true}
+}
 
 // RouteError is a classified route failure with copy fit for the thread's error block.
 type RouteError struct {
@@ -136,6 +156,9 @@ func MissingAPIKey(label string) *RouteError {
 // preflightRoute runs the installed availability check plus the structural checks the
 // coordinator can do alone (a BYOK route with neither base URL nor key).
 func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput) *RouteError {
+	if in.Route.ForeignPersonal {
+		return PersonalRouteNotYours()
+	}
 	c.cfgMu.RLock()
 	fn := c.routeAvailability
 	c.cfgMu.RUnlock()
@@ -172,6 +195,8 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 	switch lowCode {
 	case ErrorCodeOfficialUnavailable:
 		return OfficialUnavailable("")
+	case ErrorCodePersonalRouteNotYours:
+		return PersonalRouteNotYours()
 	case ErrorCodeSubscriptionNotConnected, ErrorCodeMissingAPIKey, ErrorCodeUpstreamAuth:
 		return &RouteError{Code: lowCode, Message: strings.TrimSpace(msg)}
 	}

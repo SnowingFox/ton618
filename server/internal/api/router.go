@@ -328,6 +328,13 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		userID = s.userID
 	}
 
+	// Another user's personal provider (BYOK key, personal gateway) serves only that user: say
+	// so instead of resolving it, so the turn fails with a clear error and never runs on their
+	// key nor silently falls back to another route (TON-107).
+	if foreign, ok := s.foreignPersonalRoute(ctx, workspaceID, userID, routeID); ok {
+		return foreign
+	}
+
 	disabled := s.disconnectedProviderKeys(ctx, workspaceID, userID)
 	if isDiscoveredRouteID(routeID) && disabled[provider.NormalizeProviderKey(routeID)] {
 		return turn.RouteInfo{}
@@ -370,7 +377,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 				if m.RouteKind == protocol.RouteKindBYOK {
 					if s.db != nil {
 						if cfg, err := s.db.GetProviderConfig(ctx, m.RouteID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
-							(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
+							!personalOfOther(cfg, userID) {
 							meta.BaseURL = cfg.BaseURL
 							meta.APIKey = cfg.APIKey
 							meta.WireAPI = cfg.WireAPI
@@ -409,7 +416,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	// 2. Check persisted BYOK provider_configs directly (strictly scoped to workspace & owner).
 	if routeID != "" && s.db != nil {
 		if cfg, err := s.db.GetProviderConfig(ctx, routeID); err == nil && cfg.Enabled && !cfg.Discovered && cfg.WorkspaceID == workspaceID &&
-			(cfg.Scope != "personal" || cfg.OwnerUserID == "" || cfg.OwnerUserID == userID) {
+			!personalOfOther(cfg, userID) {
 			rk := cfg.RouteKind
 			if rk == "" {
 				rk = protocol.RouteKindBYOK
@@ -436,6 +443,26 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 			ProviderModelID: modelKey,
 		},
 	}
+}
+
+// foreignPersonalRoute reports routeID as withheld when it is a personal provider of this
+// workspace owned by someone other than userID (or by anyone, for a caller with no user).
+func (s *Server) foreignPersonalRoute(ctx context.Context, workspaceID, userID, routeID string) (turn.RouteInfo, bool) {
+	routeID = strings.TrimSpace(routeID)
+	if routeID == "" || s.db == nil || isDiscoveredRouteID(routeID) || routeID == provider.OfficialRouteID {
+		return turn.RouteInfo{}, false
+	}
+	cfg, err := s.db.GetProviderConfig(ctx, routeID)
+	if err != nil || cfg.WorkspaceID != workspaceID || !personalOfOther(cfg, userID) {
+		return turn.RouteInfo{}, false
+	}
+	return turn.ForeignPersonalRoute(routeID), true
+}
+
+// personalOfOther: cfg is a personal provider that userID does not own.
+func personalOfOther(cfg protocol.ProviderConfig, userID string) bool {
+	owner := strings.TrimSpace(cfg.OwnerUserID)
+	return cfg.Scope == "personal" && owner != "" && owner != strings.TrimSpace(userID)
 }
 
 // routeAvailabilityForTurn fails a turn fast when its model's route can't run for the owner:
@@ -1212,4 +1239,26 @@ func (s *Server) withSubscriptionCatalog(ctx context.Context, userID string, mod
 	add("subscription:claude", "claude", "Connect your Claude subscription", provider.BuiltinClaudeModels(protocol.RouteKindSubscription, "Claude Subscription"))
 	add("subscription:codex", "codex", "Connect your Codex subscription", provider.BuiltinCodexModels(protocol.RouteKindSubscription, "Codex Subscription"))
 	return models
+}
+
+// refuseForeignPersonalRoute writes 403 and returns false when routeID is another member's
+// personal provider: a thread or turn may only pick the caller's own personal routes, and
+// shared ones (TON-107).
+func (s *Server) refuseForeignPersonalRoute(w http.ResponseWriter, r *http.Request, workspaceID, routeID string) bool {
+	if _, foreign := s.foreignPersonalRoute(r.Context(), workspaceID, s.callerUserID(r), routeID); foreign {
+		writeError(w, http.StatusForbidden, turn.ErrorCodePersonalRouteNotYours, "That model uses another member's personal API key. Pick one of your own models.")
+		return false
+	}
+	return true
+}
+
+// writeTurnBusy writes the 409 for a send or steer the live turn refused: turn_owner_only when
+// it runs as another member (the client holds the message until the thread is idle), else
+// turn_already_active.
+func writeTurnBusy(w http.ResponseWriter, err error) {
+	if errors.Is(err, turn.ErrTurnOwnerOnly) {
+		writeError(w, http.StatusConflict, "turn_owner_only", "Another member's turn is running here. Your message will send when it ends.")
+		return
+	}
+	writeError(w, http.StatusConflict, "turn_already_active", err.Error())
 }

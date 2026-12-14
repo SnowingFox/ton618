@@ -30,6 +30,10 @@ var (
 	ErrTurnAlreadyActive = errors.New("a turn is already active on this thread")
 	// ErrNoActiveTurn is returned when cancelling or steering a thread that has no active turn.
 	ErrNoActiveTurn = errors.New("no active turn on this thread")
+	// ErrTurnOwnerOnly: the thread's live turn acts as another user (their models, keys and
+	// turn token), so only that user can add to it. It wraps ErrTurnAlreadyActive: callers
+	// that retry or queue until the thread is idle keep working.
+	ErrTurnOwnerOnly = fmt.Errorf("%w: it runs as another member, so your message will send when it ends", ErrTurnAlreadyActive)
 	// ErrTurnNotFound is returned when a target turn does not exist on the given thread.
 	ErrTurnNotFound = errors.New("turn not found")
 	// ErrTaskNotFound is returned when a requested background task does not exist on the thread.
@@ -96,6 +100,9 @@ type NodeResolver interface {
 type RouteInfo struct {
 	RouteKind protocol.ModelRouteKind
 	Meta      harness.RouteMeta
+	// ForeignPersonal: the route is another user's personal provider, withheld from the
+	// caller (no credentials in Meta). Turns on it fail with PersonalRouteNotYours.
+	ForeignPersonal bool
 }
 
 // RouteResolver resolves model route metadata (e.g. Magpie gateway URL or BYOK API baseURL/key).
@@ -189,6 +196,9 @@ type managedTurn struct {
 	// owner's web-signed-in subscription (not the computer's CLI login). Both shape route errors.
 	targetName string
 	webSignIn  bool
+	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
+	// servers are that user's. Set when the slot is reserved and never changed.
+	actingUser string
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
 	steerMu      sync.Mutex
@@ -301,6 +311,10 @@ type Coordinator struct {
 	mu     sync.RWMutex
 	active map[string]*managedTurn
 
+	// warmUsers: per thread, the user its last turn acted as (evictWarmForOtherUser).
+	warmMu    sync.Mutex
+	warmUsers map[string]string
+
 	// planDecideLocks serializes plan decisions per thread (threadID -> *sync.Mutex), so a
 	// double click on Build sees the first decision instead of racing it.
 	planDecideLocks sync.Map
@@ -389,6 +403,26 @@ func (c *Coordinator) SetSubscriptionCredentials(s SubscriptionCredentials) {
 	c.cfgMu.Lock()
 	c.subscriptionCreds = s
 	c.cfgMu.Unlock()
+}
+
+// TurnActingUser is the user a turn acts as: whoever sent it, else (crew updates, wakes, plan
+// follow-ups) the thread owner. The turn's model route, its gateway turn token and personal MCP
+// servers follow this user, never someone else's, so another member's message on your thread
+// runs on their own models and keys (TON-107). Lark-started turns use it too (TON-134).
+func TurnActingUser(thread protocol.Thread, senderUserID string) string {
+	if sender := strings.TrimSpace(senderUserID); sender != "" {
+		return sender
+	}
+	return strings.TrimSpace(thread.CreatedByUserID)
+}
+
+// preflightUser is whose access the pre-launch route check looks at: the acting user, except
+// for subscription routes, which run on the owner's sign-in or the CLI login of the computer.
+func preflightUser(route RouteInfo, threadRouteID, actingUserID, subscriptionOwner string) string {
+	if route.RouteKind == protocol.RouteKindSubscription || strings.HasPrefix(strings.TrimSpace(threadRouteID), "subscription:") {
+		return subscriptionOwner
+	}
+	return actingUserID
 }
 
 // SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
@@ -776,11 +810,12 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())
 	placeholder := &managedTurn{
-		threadID:  threadID,
-		cancelCtx: cancelTurn,
-		startedAt: time.Now(),
-		done:      make(chan struct{}),
-		launched:  make(chan struct{}),
+		threadID:   threadID,
+		cancelCtx:  cancelTurn,
+		startedAt:  time.Now(),
+		actingUser: TurnActingUser(thread, input.UserID),
+		done:       make(chan struct{}),
+		launched:   make(chan struct{}),
 	}
 	c.mu.Lock()
 	if _, exists := c.active[threadID]; exists {
@@ -1231,17 +1266,23 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
-	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId).
+	// Resolve model routing metadata (Magpie/BYOK baseURL + key + providerModelId) for the user
+	// the turn acts as: the sender, else the owner. A personal route serves only its owner, so a
+	// member's message on someone else's thread never runs on that person's key (TON-107).
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
-	if ownerUserID == "" {
-		ownerUserID = strings.TrimSpace(input.UserID)
+	actingUserID := TurnActingUser(thread, input.UserID)
+	// Subscriptions keep the TON-70 rule: only the owner's own turns carry the owner's web
+	// sign-in, and the subscription check looks at the owner's computer the target runs on.
+	subscriptionOwner := ownerUserID
+	if subscriptionOwner == "" {
+		subscriptionOwner = actingUserID
 	}
 	c.cfgMu.RLock()
 	userRouteFn := c.userRouteFn
 	c.cfgMu.RUnlock()
 	var routeInfo RouteInfo
 	if userRouteFn != nil {
-		routeInfo = userRouteFn(ctx, thread.WorkspaceID, ownerUserID, thread.RouteID, thread.ModelKey)
+		routeInfo = userRouteFn(ctx, thread.WorkspaceID, actingUserID, thread.RouteID, thread.ModelKey)
 	} else {
 		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
 	}
@@ -1249,7 +1290,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// harness starts, with a classified error the thread renders with a fix action.
 	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
 		WorkspaceID:   thread.WorkspaceID,
-		UserID:        ownerUserID,
+		UserID:        preflightUser(routeInfo, thread.RouteID, actingUserID, subscriptionOwner),
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,
@@ -1272,17 +1313,25 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
+	// The turn token acts as the turn's user: the gateway serves only that user's personal
+	// routes, and the `ton` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
-			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
+			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 		}
 		return tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 	}
+	// A member's turn on another member's computer (local/SSH/docker target owned by the thread
+	// owner) never receives the member's own key in the environment either: their BYOK/Magpie
+	// route is proxied by the gateway like on a cloud machine.
+	viaGateway := tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
+		(actingUserID != ownerUserID && ownerUserID != "" &&
+			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
 	usedPlatformRelay := false
-	if (tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial) && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
+	if viaGateway && tokens != nil && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		if tok, err := issueTurnTok(routeInfo.Meta.RouteID, string(routeInfo.RouteKind)); err == nil && tok != "" {
 			res.token, res.tokens = tok, tokens
 			serverBase := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
@@ -1300,6 +1349,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			usedPlatformRelay = true
 		}
 	}
+	if viaGateway && !usedPlatformRelay && actingUserID != ownerUserID && ownerUserID != "" &&
+		(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie) {
+		// Fail closed: without a gateway token the key would land on another member's computer.
+		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through ton618 for this thread. Pick another model, or try again."}
+		res.addSpan("route.gateway", time.Now(), rerr, map[string]any{"routeId": routeInfo.Meta.RouteID})
+		c.failLaunch(l, rerr.Code, rerr)
+		return
+	}
 	c.mu.Lock()
 	l.m.usedPlatformRelay = usedPlatformRelay
 	c.mu.Unlock()
@@ -1308,7 +1365,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	var mcpServers []protocol.MCPServer
 	if us, ok := c.store.(UserMCPStore); ok {
-		mcpServers, _ = us.ListMCPServersForUser(ctx, thread.WorkspaceID, ownerUserID, thread.ProjectID)
+		mcpServers, _ = us.ListMCPServersForUser(ctx, thread.WorkspaceID, actingUserID, thread.ProjectID)
 	} else {
 		mcpServers, _ = c.store.ListMCPServers(ctx, thread.WorkspaceID, thread.ProjectID)
 	}
@@ -1429,7 +1486,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(ownerUserID, input.UserID), execTarget, extraEnv, res) {
+	if c.applySubscriptionCredential(ctx, thread.Harness, routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true
 		c.mu.Unlock()
@@ -1508,6 +1565,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.evictWarmForOtherUser(thread, actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
 		TurnID:             turnRecord.ID,
@@ -1670,12 +1728,17 @@ type SendResult struct {
 // ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
 // stream has closed and it does not finish in time).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
-	if receipt, ok := c.queueWhilePreparing(threadID, input.Message, input.Attachments, input.Source); ok {
+	// A live turn that acts as another user takes no input from this sender (TON-107).
+	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+		return SendResult{}, err
+	}
+	steerCtx := WithSender(ctx, input.UserID)
+	if receipt, ok := c.queueWhilePreparing(threadID, input.UserID, input.Message, input.Attachments, input.Source); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if c.canSteer(ctx, threadID) {
-			receipt, err := c.SteerTurnFrom(ctx, threadID, input.Message, input.Attachments, input.Source)
+			receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, input.Attachments, input.Source)
 			if err == nil {
 				if !input.AutoWake && c.crewWaker != nil {
 					c.crewWaker.ResetBot(threadID)
@@ -1698,7 +1761,11 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 			return SendResult{}, err
 		}
 		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
-		// its launch and routes this message as a steer instead of returning 409.
+		// its launch and routes this message as a steer instead of returning 409 (unless that
+		// turn acts as someone else).
+		if gErr := c.checkTurnInput(threadID, input.UserID); gErr != nil {
+			return SendResult{}, gErr
+		}
 	}
 	return SendResult{}, ErrTurnAlreadyActive
 }
@@ -2422,10 +2489,18 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	if err := harness.ValidateAttachments(attachments); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
-	if receipt, ok := c.queueWhilePreparing(threadID, trimmed, attachments, source); ok {
+	// Steers run inside the live turn, with its user's route and token (TON-107).
+	sender := SenderFrom(ctx)
+	if err := c.checkTurnInput(threadID, sender); err != nil {
+		return protocol.SteerReceipt{}, err
+	}
+	if receipt, ok := c.queueWhilePreparing(threadID, sender, trimmed, attachments, source); ok {
 		return receipt, nil
 	}
 	m, active := c.liveTurn(ctx, threadID)
+	if m != nil && !inputAllowed(m.actingUser, sender) {
+		return protocol.SteerReceipt{}, ErrTurnOwnerOnly // another member's turn started meanwhile
+	}
 	if active == nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
 			// The turn lives on a draining older server process (hot reload). It may predate
@@ -2758,8 +2833,11 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 
 	// 1. If a live turn supports in-band `side_question` (Claude Code), ask it directly without interrupting the turn.
 	// The in-band control request carries text only, so questions with attachments go to the forked call below.
+	// Only the turn's own user asks it in-band (it answers with that user's model and session);
+	// anyone else gets the forked call below (TON-107).
+	inBand := c.checkTurnInput(threadID, SenderFrom(ctx)) == nil
 	if active := c.ActiveHarnessTurn(threadID); active != nil {
-		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments {
+		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments && inBand {
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
 				answer = strings.TrimSpace(ans)
 			}
@@ -3000,6 +3078,10 @@ func (c *Coordinator) EditTurn(
 	if targetTurn.ThreadID != threadID {
 		return protocol.TurnRecord{}, ErrTurnNotFound
 	}
+	// Editing replaces the live turn: not another member's (TON-107).
+	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+		return protocol.TurnRecord{}, err
+	}
 
 	resolvedAttachments := resolveEditAttachments(targetTurn.Attachments, input.Attachments, input.AttachmentsProvided)
 	if strings.TrimSpace(newMessage) == "" && len(resolvedAttachments) == 0 {
@@ -3059,6 +3141,7 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 	}
 	_, err := c.StartTurn(ctx, threadID, StartTurnInput{
 		Message: "/compact",
+		UserID:  SenderFrom(ctx),
 	})
 	return err
 }
@@ -3089,6 +3172,10 @@ func (c *Coordinator) AnswerQuestion(
 	answers protocol.QuestionAnswers,
 	skipped bool,
 ) error {
+	// Answers are input to the live turn, which runs with its user's credentials.
+	if err := c.checkTurnInput(threadID, SenderFrom(ctx)); err != nil {
+		return err
+	}
 	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)
 	if err != nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -3281,7 +3368,8 @@ func (c *Coordinator) resolveRoute(ctx context.Context, workspaceID, routeID, mo
 	if routeID != "" {
 		if configs, err := c.store.ListProviderConfigs(ctx, workspaceID); err == nil {
 			for _, cfg := range configs {
-				if cfg.ID == routeID && cfg.Enabled {
+				// Personal providers serve only their owner, which this fallback can't check.
+				if cfg.ID == routeID && cfg.Enabled && cfg.Scope != "personal" {
 					rk := cfg.RouteKind
 					if rk == "" {
 						rk = protocol.RouteKindBYOK
