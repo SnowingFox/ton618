@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -2800,7 +2801,36 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 		RemovedTurnIDs: removedIDs,
 		FilesRestored:  filesRestored,
 		UserMessage:    targetTurn.UserMessage,
+		Attachments:    RewoundAttachments(targetTurn.Attachments),
+		PlanMode:       targetTurn.PlanMode,
 	}, nil
+}
+
+// RewoundAttachments returns a rewound message's attachments in the form the composer keeps and
+// re-sends (TON-128). The turn row is gone after a rewind, so a compact
+// /api/threads/{id}/attachments/{attId} URL no longer resolves: an uploaded image points at its
+// blob (/api/attachments/{blobId}, still bound to the thread), an uploaded file keeps only its
+// blobId, and an older inline image keeps its data URL. Skills are dropped: the composer finds
+// them again in the text.
+func RewoundAttachments(atts []protocol.TurnAttachment) []protocol.TurnAttachment {
+	out := make([]protocol.TurnAttachment, 0, len(atts))
+	for _, att := range atts {
+		if strings.EqualFold(strings.TrimSpace(att.Kind), "skill") {
+			continue
+		}
+		if blobID := strings.TrimSpace(att.BlobID); blobID != "" {
+			if strings.EqualFold(strings.TrimSpace(att.Kind), "image") {
+				att.DataURL = "/api/attachments/" + url.PathEscape(blobID)
+			} else {
+				att.DataURL = ""
+			}
+		}
+		out = append(out, att)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // AskBtw answers a quick /btw side question using the thread's context without creating turns,

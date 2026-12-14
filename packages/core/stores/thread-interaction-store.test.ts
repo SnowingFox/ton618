@@ -68,6 +68,8 @@ describe("useThreadInteractionStore", () => {
     assert.equal(restored?.[0]?.text, "after this, also update the docs");
     assert.equal(restored?.[0]?.steerId, "srv-1");
     assert.equal(restored?.[0]?.status, "queued");
+    // Restored rows are settled against the server, never sent on their own (TON-129).
+    assert.equal(restored?.[0]?.restored, true);
   });
 });
 
@@ -107,5 +109,6 @@ describe("restorePersistedSteerQueue", () => {
     assert.equal(sending?.status, "queued");
     assert.equal(sending?.localOnly, true);
     assert.equal(sending?.steerId, undefined);
+    assert.ok(out.every((q) => q.restored === true));
   });
 });
