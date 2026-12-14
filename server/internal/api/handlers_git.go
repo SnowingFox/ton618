@@ -155,7 +155,7 @@ func (s *Server) handleCreateTargetBranch(w http.ResponseWriter, r *http.Request
 		writeGitError(w, err)
 		return
 	}
-	s.broadcastGitChanged(tgtCfg.ID, cwd, head, nil)
+	s.broadcastGitChanged(tgtCfg.WorkspaceID, tgtCfg.ID, cwd, head, nil)
 	writeJSON(w, http.StatusCreated, head)
 }
 
@@ -214,7 +214,7 @@ func (s *Server) handleDeleteTargetBranch(w http.ResponseWriter, r *http.Request
 		writeGitError(w, err)
 		return
 	}
-	s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
+	s.broadcastGitChanged(tgtCfg.WorkspaceID, tgtCfg.ID, cwd, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -244,7 +244,7 @@ func (s *Server) handleCreateTargetWorktree(w http.ResponseWriter, r *http.Reque
 		if base := strings.TrimSpace(in.Base); base != "" {
 			recordStackParent(r.Context(), gt, wt.Path, strings.TrimSpace(in.Branch), base)
 		}
-		s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
+		s.broadcastGitChanged(tgtCfg.WorkspaceID, tgtCfg.ID, cwd, nil, nil)
 	}
 	writeJSON(w, status, wt)
 }
@@ -360,7 +360,7 @@ func (s *Server) handleRemoveTargetWorktree(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	s.broadcastGitChanged(tgtCfg.ID, cwd, nil, nil)
+	s.broadcastGitChanged(tgtCfg.WorkspaceID, tgtCfg.ID, cwd, nil, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -406,16 +406,17 @@ func pathWithin(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
-func (s *Server) broadcastGitChanged(targetID, cwd string, head *protocol.GitHeadInfo, threadIDs []string) {
-	if s.realtimeHub == nil {
+func (s *Server) broadcastGitChanged(workspaceID, targetID, cwd string, head *protocol.GitHeadInfo, threadIDs []string) {
+	if s.realtimeHub == nil || workspaceID == "" {
 		return
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-		Type:      "git.changed",
-		TargetID:  targetID,
-		Cwd:       cwd,
-		Head:      head,
-		ThreadIDs: threadIDs,
+		WorkspaceID: workspaceID,
+		Type:        "git.changed",
+		TargetID:    targetID,
+		Cwd:         cwd,
+		Head:        head,
+		ThreadIDs:   threadIDs,
 	})
 }
 
@@ -626,7 +627,7 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 	}
 	result.Thread = updated
 	s.broadcastThreadUpdated(updated)
-	s.broadcastGitChanged(tgtCfg.ID, threadEffectiveCwd(updated, cwd), result.Head, []string{updated.ID})
+	s.broadcastGitChanged(tgtCfg.WorkspaceID, tgtCfg.ID, threadEffectiveCwd(updated, cwd), result.Head, []string{updated.ID})
 	writeJSON(w, http.StatusOK, result)
 }
 

@@ -181,6 +181,9 @@ func TestByIDRoutesAreWorkspaceScoped(t *testing.T) {
 		{"POST", "/api/threads", map[string]any{"title": "Evil thread", "projectId": projA.ID, "targetId": tgtB}},
 		{"POST", "/api/issues", map[string]any{"title": "Evil issue", "projectId": projA.ID}},
 		{"POST", "/api/issues/import-github", map[string]any{"projectId": projA.ID}},
+		// Raw ids of A's bot/thread as captainId / assignee (wakes A's bot, leaks its env vars).
+		{"POST", "/api/issues", map[string]any{"title": "Evil issue", "captainId": botA.ID}},
+		{"POST", "/api/threads", map[string]any{"title": "Evil crew", "targetId": tgtB, "captainId": botA.ID}},
 	}
 
 	var all []route
@@ -195,6 +198,36 @@ func TestByIDRoutesAreWorkspaceScoped(t *testing.T) {
 				t.Fatalf("workspace B user got %d on workspace A id, want 404: %s", rec.Code, rec.Body)
 			}
 		})
+	}
+
+	// Mallory's own thread and issue cannot be re-pointed at A's bot or thread.
+	rec := do(malloryTok, "POST", "/api/threads", map[string]any{"title": "Mallory thread", "targetId": tgtB})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("mallory create own thread: %d %s", rec.Code, rec.Body)
+	}
+	var mThread protocol.Thread
+	_ = json.Unmarshal(rec.Body.Bytes(), &mThread)
+	if rec := do(malloryTok, "PATCH", "/api/threads/"+mThread.ID, map[string]any{"captainId": botA.ID}); rec.Code != http.StatusNotFound {
+		t.Fatalf("PATCH own thread captainId=<A's bot> = %d, want 404: %s", rec.Code, rec.Body)
+	}
+	rec = do(malloryTok, "POST", "/api/issues", map[string]any{"title": "Mallory issue"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("mallory create own issue: %d %s", rec.Code, rec.Body)
+	}
+	var mIssue protocol.Issue
+	_ = json.Unmarshal(rec.Body.Bytes(), &mIssue)
+	if rec := do(malloryTok, "PATCH", "/api/issues/"+mIssue.ID, map[string]any{"captainId": botA.ID}); rec.Code != http.StatusNotFound {
+		t.Fatalf("PATCH own issue captainId=<A's bot> = %d, want 404: %s", rec.Code, rec.Body)
+	}
+	// An unknown and a foreign assignee answer alike ("assigned thread not found").
+	if rec := do(malloryTok, "POST", "/api/issues", map[string]any{"title": "Evil issue", "assignedThreadId": threadA.ID}); rec.Code < 400 {
+		t.Fatalf("POST issue assignedThreadId=<A's thread> = %d, want refusal: %s", rec.Code, rec.Body)
+	}
+	if rec := do(malloryTok, "PATCH", "/api/issues/"+mIssue.ID, map[string]any{"assignedThreadId": threadA.ID}); rec.Code == http.StatusOK {
+		t.Fatalf("PATCH own issue assignedThreadId=<A's thread> = 200, want refusal: %s", rec.Body)
+	}
+	if rec := do(malloryTok, "POST", "/api/issues/"+mIssue.ID+"/links", map[string]any{"threadId": threadA.ID}); rec.Code < 400 {
+		t.Fatalf("link own issue to A's thread = %d, want refusal: %s", rec.Code, rec.Body)
 	}
 
 	// A plain member of A cannot reach Alice's private thread or private bot by id.

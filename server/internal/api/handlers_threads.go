@@ -304,6 +304,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if !s.turnThreadCreate(w, r, targetID, &in.PermissionMode, &in.CaptainID, &in.IsCaptain) {
 		return
 	}
+	if !s.threadRefAccessible(r, in.CaptainID) {
+		writeError(w, http.StatusNotFound, "not_found", "captain not found")
+		return
+	}
 	if owningBot != nil {
 		unlock, ok := s.crewLimitAllows(w, r, *owningBot)
 		if !ok {
@@ -883,6 +887,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.CaptainID != nil {
+		if !s.threadRefAccessible(r, *in.CaptainID) {
+			writeError(w, http.StatusNotFound, "not_found", "captain not found")
+			return
+		}
 		existing.CaptainID = strings.TrimSpace(*in.CaptainID)
 	}
 	if in.CaptainDescription != nil {
