@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // HarnessID identifies a supported CLI coding harness.
 type HarnessID string
@@ -489,6 +492,9 @@ type WorkspaceEvent struct {
 	// (and optionally one user, e.g. for private thread updates).
 	WorkspaceID string `json:"-"`
 	OnlyUserID  string `json:"-"`
+	// OnlyUserIDs restricts delivery to these users (with OnlyUserID): the creator and editors
+	// of a private thread (see ScopeToThread).
+	OnlyUserIDs []string `json:"-"`
 
 	Type       string           `json:"type"` // "thread.created" | "thread.updated" | "thread.deleted" | "target.status" | "node.status" | "quota.updated" | "providers.updated" | "job.started" | "job.progress" | "job.completed" | "job.failed" | "git.changed" | "projects.updated" | "browser.tabs"
 	Thread     *Thread          `json:"thread,omitempty"`
@@ -1239,15 +1245,51 @@ type CaptainAvatar struct {
 	Background string `json:"background,omitempty"`
 }
 
+// ThreadAudience is who may see th besides workspace-wide viewers (TON-116): nil for a workspace
+// thread (every member of its workspace), else its creator and editors. A private thread without
+// a creator has an empty, non-nil audience: its events reach no one.
+func ThreadAudience(th Thread) []string {
+	if th.Visibility != "private" {
+		return nil
+	}
+	out := make([]string, 0, 1+len(th.EditorUserIDs))
+	if creator := strings.TrimSpace(th.CreatedByUserID); creator != "" {
+		out = append(out, creator)
+		for _, id := range th.EditorUserIDs {
+			if id = strings.TrimSpace(id); id != "" && id != creator {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// ScopeToThread restricts ev to the users who may see th (ThreadAudience). It returns false when
+// th is private and nobody may see it, so the event must not be sent at all.
+func (ev *WorkspaceEvent) ScopeToThread(th Thread) bool {
+	aud := ThreadAudience(th)
+	if aud == nil {
+		return true
+	}
+	if len(aud) == 0 {
+		return false
+	}
+	ev.OnlyUserIDs = aud
+	return true
+}
+
 // Thread matches @ton618/core/protocol Thread.
 type Thread struct {
-	ID               string       `json:"id"`
-	Code             string       `json:"code,omitempty"`
-	WorkspaceID      string       `json:"workspaceId,omitempty"`
-	ProjectID        string       `json:"projectId,omitempty"`
-	TargetID         string       `json:"targetId"`
-	CreatedByUserID  string       `json:"createdByUserId,omitempty"`
-	Visibility       string       `json:"visibility,omitempty"` // "workspace" | "private"
+	ID              string `json:"id"`
+	Code            string `json:"code,omitempty"`
+	WorkspaceID     string `json:"workspaceId,omitempty"`
+	ProjectID       string `json:"projectId,omitempty"`
+	TargetID        string `json:"targetId"`
+	CreatedByUserID string `json:"createdByUserId,omitempty"`
+	Visibility      string `json:"visibility,omitempty"` // "workspace" | "private"
+	// EditorUserIDs are the workspace members the creator gave edit access (TON-116): only the
+	// creator and editors may change the thread; everyone else who can see it is read-only.
+	EditorUserIDs    []string     `json:"editorUserIds,omitempty"`
 	Cwd              string       `json:"cwd"`
 	Branch           string       `json:"branch,omitempty"`
 	WorktreePath     string       `json:"worktreePath,omitempty"`

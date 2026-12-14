@@ -39,6 +39,7 @@ import {
   parseTimeMs,
 } from "./transcript-model";
 import { getSubagentPaneActions } from "./subagent-view-model";
+import { useThreadReadOnly } from "./thread-read-only";
 
 export interface SubagentGroupProps {
   threadId: string;
@@ -259,7 +260,9 @@ export function SubagentResumeAction({
   status: SubagentTaskStatus;
 }): React.JSX.Element | null {
   const resumeTask = useResumeTask();
+  const readOnly = useThreadReadOnly();
   const label = status === "error" ? "Retry" : "Resume";
+  if (readOnly) return null;
   return (
     <button
       type="button"

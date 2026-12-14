@@ -461,7 +461,10 @@ export interface CreateThreadInput {
 
 export interface UpdateThreadInput {
   title?: string;
+  /** General access; the creator and workspace owners/admins only. */
   visibility?: "workspace" | "private";
+  /** Replaces the thread's editors (workspace member ids); the creator and owners/admins only. */
+  editorUserIds?: string[];
   harness?: HarnessId;
   modelKey?: string;
   routeId?: string;

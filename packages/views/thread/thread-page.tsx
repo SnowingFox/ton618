@@ -38,7 +38,9 @@ import {
   useThreadPRs,
   useThreadStream,
   useThreadStreamStore,
+  useThreadAccess,
   useUpdateThread,
+  useWorkspaceMembers,
   type ApprovalBlock,
   type Issue,
   type ModelCatalogEntry,
@@ -146,6 +148,8 @@ import {
   DEFAULT_THREAD_WORKSPACE,
   useThreadWorkspaceStore,
 } from "./workspace-tabs";
+import { ReadOnlyComposer } from "./read-only-composer";
+import { ThreadReadOnlyContext } from "./thread-read-only";
 
 function errorCode(err: unknown): string | undefined {
   if (err && typeof err === "object" && "code" in err) {
@@ -352,6 +356,12 @@ function ThreadPageContent({
 
   const thread = detail?.thread;
   const isBot = Boolean(isBotRoute || thread?.isCaptain);
+  // TON-116: a thread the caller can view but not change is read-only (the server enforces it).
+  const access = useThreadAccess(thread);
+  const readOnly = Boolean(thread) && !access.canEdit;
+  const ownerMembers = useWorkspaceMembers(readOnly ? thread?.workspaceId : undefined, { staleTime: 60_000 });
+  const ownerMember = ownerMembers.data?.find((m) => m.userId === thread?.createdByUserId);
+  const ownerName = ownerMember ? ownerMember.name?.trim() || ownerMember.email?.split("@")[0] : undefined;
   const panelDefaults = React.useMemo(
     () => ({ isBot, hasProject: Boolean(thread?.projectId) }),
     [isBot, thread?.projectId],
@@ -671,7 +681,7 @@ function ThreadPageContent({
   );
 
   const startTitleEdit = () => {
-    if (!thread) return;
+    if (!thread || readOnly) return;
     setTitleInput(thread.title);
     setEditingTitle(true);
   };
@@ -1931,6 +1941,7 @@ function ThreadPageContent({
   );
 
   return (
+    <ThreadReadOnlyContext.Provider value={readOnly}>
     <ThreadEntityResolverProvider
       projectId={thread?.projectId}
       captainId={isBot ? threadId : thread?.captainId}
@@ -2054,9 +2065,18 @@ function ThreadPageContent({
                 )}
                 {thread?.visibility === "private" && (
                   <Lock
-                    aria-label="Private thread (only visible to you)"
+                    aria-label="Private thread (only you and its editors can see it)"
                     className="size-3 shrink-0 text-muted-foreground-2"
                   />
+                )}
+                {readOnly && (
+                  <span
+                    data-slot="thread-view-only-chip"
+                    title="You can view this thread but not change it"
+                    className="inline-flex shrink-0 items-center rounded-sm bg-secondary/80 px-1 py-px text-[10.5px] font-medium text-muted-foreground-1"
+                  >
+                    View only
+                  </span>
                 )}
                 {thread?.integrationBotId && (
                   <span
@@ -2673,7 +2693,7 @@ function ThreadPageContent({
                   )}
 
                   {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
-                  {activeTrayKind === "approval" && activeApproval && (
+                  {activeTrayKind === "approval" && activeApproval && !readOnly && (
                     <ApprovalTray
                       threadId={threadId ?? ""}
                       targetId={thread?.targetId}
@@ -2688,7 +2708,7 @@ function ThreadPageContent({
                     />
                   )}
 
-                  {activeTrayKind === "question" && activeQuestion && (
+                  {activeTrayKind === "question" && activeQuestion && !readOnly && (
                     <QuestionTray
                       threadId={threadId ?? ""}
                       block={activeQuestion}
@@ -2702,7 +2722,7 @@ function ThreadPageContent({
                     />
                   )}
 
-                  {activePlan && planDock !== "hidden" && (
+                  {activePlan && planDock !== "hidden" && !readOnly && (
                     <PlanTray
                       threadId={threadId ?? ""}
                       plan={activePlan}
@@ -2718,6 +2738,7 @@ function ThreadPageContent({
                   )}
 
                   {/* 3. Messages sent while running (waiting for next turn boundary) */}
+                  {!readOnly && (
                   <SteerQueue
                     items={steerQueue}
                     onEdit={handleEditQueued}
@@ -2729,15 +2750,21 @@ function ThreadPageContent({
                         : undefined
                     }
                   />
+                  )}
 
                   {/* 4. Credits, only when this thread's model or machine is billed and the
                       workspace can't pay for it (TON-92) */}
+                  {!readOnly && (
                   <ComposerCreditsNotice
                     usesOfficialModel={isOfficialSelection(routeId, modelKey)}
                     runsOnCloud={Boolean(target?.machineId)}
                   />
+                  )}
 
-                  {/* 5. Composer Card */}
+                  {/* 5. Composer Card (a quiet "View only" line for read-only viewers, TON-116) */}
+                  {readOnly ? (
+                    <ReadOnlyComposer ownerName={ownerName} isCaptain={thread?.isCaptain} />
+                  ) : (
                   <ComposerCard
                     threadId={threadId}
                     docked={threadLayout.isPhone}
@@ -2783,6 +2810,7 @@ function ThreadPageContent({
                       if (threadId) removeAttachment(id, threadId);
                     }}
                   />
+                  )}
 
                   {/* 5. Below-composer environment & branch strip (with popover) + live hints */}
                   <div className="flex items-center justify-between gap-2 px-1 text-micro text-muted-foreground-2 sm:px-0.5">
@@ -2860,5 +2888,6 @@ function ThreadPageContent({
       />
     </div>
     </ThreadEntityResolverProvider>
+    </ThreadReadOnlyContext.Provider>
   );
 }

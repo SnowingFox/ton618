@@ -681,7 +681,7 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 		s.broadcastIssueEvent("issue.updated", refreshed.ID, &refreshed)
 	}
 	writeJSON(w, http.StatusCreated, comment)
-	s.maybeWakeOnIssueComment(auth.FromContext(r.Context()), wsID, s.callerUserID(r), actor, targetIssue, comment)
+	s.maybeWakeOnIssueComment(writerPrincipal(r), wsID, s.callerUserID(r), actor, targetIssue, comment)
 }
 
 // maybeWakeOnIssueComment wakes the issue's agents for a person's comment. The woken turn runs as
@@ -705,8 +705,17 @@ func (s *Server) maybeWakeOnIssueComment(p auth.Principal, wsID, senderUserID st
 		wakeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		candidates := s.issueCommentWakeCandidates(wakeCtx, p, wsID, senderUserID, iss)
+		writable := make(map[string]bool, len(candidates))
+		for _, th := range candidates {
+			// A comment wakes only threads its author may change (TON-116): starting a turn
+			// on someone else's read-only thread is a write.
+			writable[th.ID] = s.canWriteThread(wakeCtx, p, th)
+		}
 		targets := turn.ResolveIssueCommentWakeTargets(iss, comment, candidates)
 		for _, targetID := range targets {
+			if !writable[targetID] {
+				continue
+			}
 			if err := s.coordinator.NotifyIssueComment(wakeCtx, targetID, iss, comment, senderUserID); err != nil {
 				log.Printf("issues: wake %s for comment on %s: %v", targetID, iss.Code, err)
 			}

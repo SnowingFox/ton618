@@ -502,7 +502,13 @@ export interface Thread {
   projectId?: string;
   targetId: string;
   createdByUserId?: string;
+  /** General access: "workspace" = every member can view, "private" = only the creator and editors. */
   visibility?: "workspace" | "private";
+  /**
+   * Members the creator gave edit access (TON-116). Only the creator and editors may change the
+   * thread; everyone else who can see it is read-only (the server answers 403 `read_only`).
+   */
+  editorUserIds?: string[];
   cwd: string;
   branch?: string;
   worktreePath?: string;

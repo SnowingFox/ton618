@@ -47,7 +47,7 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id, checkout_status`
+	integration_bot_id, origin_thread_id, checkout_status, editor_user_ids`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
@@ -63,7 +63,7 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID, &rawCheckout,
+		&integrationBotID, &originThreadID, &rawCheckout, &t.EditorUserIDs,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
@@ -166,7 +166,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			effort, fast_mode, plan_mode, permission_mode, status, harness_session_id, resume_session_at, last_turn_id,
 			last_seq, last_usage, total_cost_usd, message_count, pinned, archived,
 			is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
-			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id
+			last_activity_at, created_at, updated_at, integration_bot_id, origin_thread_id, editor_user_ids
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $31,
@@ -174,7 +174,7 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 			$15, $16, $17, $18, $19, $20, $21, '',
 			0, NULL, 0, 0, $22, $23,
 			$24, $25, $26, $27, $28, $29,
-			$30, $30, $30, $32, $33
+			$30, $30, $30, $32, $33, $34
 		)
 		RETURNING `+threadSelectCols+`
 	`, t.ID, t.Code, t.WorkspaceID, nullableString(t.ProjectID), t.TargetID, nullableString(t.CreatedByUserID),
@@ -182,7 +182,8 @@ func (d *DB) CreateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		string(t.Effort), t.FastMode, t.PlanMode, t.PermissionMode, string(t.Status), t.HarnessSessionID, t.ResumeSessionAt,
 		t.Pinned, t.Archived,
 		t.IsCaptain, nullableString(t.CaptainID), t.CaptainDescription, avatarJSON, t.BotHome, botConfigJSON,
-		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID)))
+		now, t.Visibility, nullableString(t.IntegrationBotID), nullableString(t.OriginThreadID),
+		NormalizeEditorUserIDs(t.EditorUserIDs, t.CreatedByUserID)))
 	if err != nil {
 		return protocol.Thread{}, fmt.Errorf("create thread: %w", err)
 	}
@@ -242,7 +243,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		SELECT `+threadSelectCols+`
 		FROM threads
 		WHERE workspace_id = $1
-			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND created_by_user_id = $11))
+			AND ($14 OR visibility = 'workspace' OR ($11 <> '' AND (created_by_user_id = $11 OR $11 = ANY(editor_user_ids))))
 			AND ($2 = '' OR project_id = $2)
 			AND ($3 = '' OR target_id = $3)
 			AND ($4 = '' OR status = $4)
@@ -357,6 +358,37 @@ func (d *DB) UpdateThread(ctx context.Context, t protocol.Thread) (protocol.Thre
 		return protocol.Thread{}, mapNotFound(err)
 	}
 	return updated, nil
+}
+
+// SetThreadEditors replaces the users with edit access to thread id (TON-116). It touches only
+// editor_user_ids, so a concurrent UpdateThread of other columns cannot undo it.
+func (d *DB) SetThreadEditors(ctx context.Context, id string, editorUserIDs []string) (protocol.Thread, error) {
+	t, err := scanThread(d.pool.QueryRow(ctx, `
+		UPDATE threads SET editor_user_ids = $2, updated_at = $3
+		WHERE id = $1
+		RETURNING `+threadSelectCols, id, NormalizeEditorUserIDs(editorUserIDs, ""), time.Now().UTC()))
+	if err != nil {
+		return protocol.Thread{}, mapNotFound(err)
+	}
+	return t, nil
+}
+
+// NormalizeEditorUserIDs trims, dedupes and sorts editor ids, dropping empties and the creator
+// (who always has edit access). Never nil: the column is NOT NULL.
+func NormalizeEditorUserIDs(ids []string, creatorUserID string) []string {
+	creatorUserID = strings.TrimSpace(creatorUserID)
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || id == creatorUserID || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // UpdateThreadSessionID atomically updates only harness_session_id (and optionally clears resume_session_at)
@@ -499,7 +531,7 @@ func (d *DB) listActiveTaskBlocks(ctx context.Context, workspaceID, viewerUserID
 		FROM thread_blocks tb
 		INNER JOIN threads t ON t.id = tb.thread_id
 		WHERE t.workspace_id = $1
-			AND ($3 OR t.visibility = 'workspace' OR ($2 <> '' AND t.created_by_user_id = $2))
+			AND ($3 OR t.visibility = 'workspace' OR ($2 <> '' AND (t.created_by_user_id = $2 OR $2 = ANY(t.editor_user_ids))))
 			AND t.archived = FALSE
 			AND tb.kind = 'task'
 			AND COALESCE(tb.payload->'task'->>'status', tb.payload->>'status', '') IN ('running', 'waiting')
