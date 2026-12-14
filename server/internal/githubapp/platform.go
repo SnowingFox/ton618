@@ -43,6 +43,10 @@ type Options struct {
 	// App is the deployment's own GitHub App (TON618_GITHUB_APP_*). When set it wins over the
 	// manifest-registered app in the database, which stays the self-host fallback.
 	App *StaticApp
+	// MultiTenant: workspaces belong to different people (jwt auth mode). The app's own list
+	// of installations is then never copied into a workspace; installations are linked only
+	// through a user's token, like with App (TON-117).
+	MultiTenant bool
 }
 
 // StaticApp is a GitHub App configured by the deployment (environment variables) instead of
@@ -80,6 +84,8 @@ type Platform struct {
 	now      func() time.Time
 	syncGap  time.Duration
 	static   *StaticApp
+	// multiTenant: never copy the app's installation list into a workspace (Options.MultiTenant).
+	multiTenant bool
 
 	mu         sync.Mutex
 	app        *loadedApp
@@ -108,7 +114,7 @@ func New(opts Options) *Platform {
 	p := &Platform{
 		db: opts.DB, box: opts.Secrets, http: opts.HTTPClient, sink: opts.Telemetry, now: opts.Now,
 		api: strings.TrimRight(opts.APIBaseURL, "/"), web: strings.TrimRight(opts.WebBaseURL, "/"),
-		syncGap: opts.InstallSyncInterval, static: opts.App,
+		syncGap: opts.InstallSyncInterval, static: opts.App, multiTenant: opts.MultiTenant,
 		instTokens: map[string]Token{}, lastSync: map[string]time.Time{}, userLocks: map[string]*sync.Mutex{},
 	}
 	if p.http == nil {
@@ -508,7 +514,7 @@ func (p *Platform) AppInstallations(ctx context.Context) ([]Installation, error)
 // installations GitHub no longer reports. installedBy maps installation id → user id
 // (optional).
 func (p *Platform) SyncInstallations(ctx context.Context, workspaceID string) ([]Installation, error) {
-	if p.static != nil {
+	if p.static != nil || p.multiTenant {
 		// One app serves every workspace: never link another tenant's installations here. Only
 		// the installations this workspace already linked (through a user) are refreshed.
 		list, err := p.RefreshLinkedInstallations(ctx, workspaceID)

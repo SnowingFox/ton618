@@ -34,8 +34,11 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/logout":           true,
 	"/api/auth/providers":        true,
 	"/api/webhooks/stripe":       true,
-	// GitHub returns here from authorize/install pages; a single-use KV state binds the flow.
+	// GitHub returns here from authorize/install pages; a single-use KV state, the browser's
+	// binding cookie and its session bind the flow (TON-117).
 	"/api/integrations/github/callback": true,
+	// The browser leg of a connect: checks the session itself (sign in first, or refuse).
+	"/api/integrations/github/handoff": true,
 	// Verified with X-Hub-Signature-256 inside the handler.
 	"/api/webhooks/github": true,
 }
