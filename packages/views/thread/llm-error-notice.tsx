@@ -36,6 +36,7 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "official_unavailable",
   "missing_api_key",
   "upstream_auth_failed",
+  "personal_route_not_yours",
 ]);
 
 /**
@@ -90,6 +91,7 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   official_unavailable: "Official models unavailable",
   missing_api_key: "API key missing",
   upstream_auth_failed: "Sign-in rejected",
+  personal_route_not_yours: "Pick your own model",
 };
 
 /**

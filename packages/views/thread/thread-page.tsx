@@ -897,6 +897,16 @@ function ThreadPageContent({
                 .getState()
                 .removeOptimisticTurn(targetThreadId, tempTurnId);
             }
+            // Another member's turn is running (it acts with their models and keys, so it
+            // takes no input from us): hold the message and send it once the thread is idle.
+            if (errorCode(err) === "turn_owner_only") {
+              enqueueLocalPending(
+                targetThreadId,
+                text,
+                outgoingAttachments.length > 0 ? outgoingAttachments : undefined,
+              );
+              return;
+            }
             // A live turn already owns the thread (e.g. older server without SendOrSteer,
             // or a turn finishing up): seamlessly steer into it, or queue locally to
             // auto-merge & send as soon as the slot frees — never toast 409!
@@ -950,6 +960,7 @@ function ThreadPageContent({
                     // auto-merges with any other queued messages and sends once idle.
                     if (
                       errorCode(steerErr) === "no_active_turn" ||
+                      errorCode(steerErr) === "turn_owner_only" ||
                       /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
                         steerErr.message,
                       )
@@ -985,6 +996,7 @@ function ThreadPageContent({
       clearDraft,
       clearAttachments,
       restoreToComposer,
+      enqueueLocalPending,
     ],
   );
 
@@ -1114,6 +1126,15 @@ function ThreadPageContent({
           });
         },
         onError: (err) => {
+          if (errorCode(err) === "turn_owner_only") {
+            // Another member's turn: hold the row locally; it sends once the thread is idle.
+            useThreadInteractionStore.getState().updateSteer(targetThreadId, id, {
+              status: "queued",
+              localOnly: true,
+              steerId: undefined,
+            });
+            return;
+          }
           if (
             errorCode(err) === "no_active_turn" ||
             /stdin closed|broken pipe|turn input channel closed|already cancelled/i.test(
@@ -1228,7 +1249,7 @@ function ThreadPageContent({
           },
           onError: (err) => {
             localFlushInFlightRef.current = false;
-            if (errorCode(err) === "turn_already_active") {
+            if (errorCode(err) === "turn_already_active" || errorCode(err) === "turn_owner_only") {
               // Live turn is still tearing down or closed its stdin: keep the exact same
               // rows quietly in place and wait until idle (or bounded backoff if idle).
               useThreadInteractionStore.getState().setSteerQueue(targetThreadId, (prev) =>
