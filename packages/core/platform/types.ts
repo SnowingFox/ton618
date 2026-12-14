@@ -209,7 +209,8 @@ export interface PlatformDesktopAuthBridge {
     remoteUrl?: string;
   }) => Promise<void>;
   startBrowserSignIn: () => Promise<void>;
-  signOut: () => Promise<void>;
+  /** revoked: the server confirmed it ended the session (local credentials are cleared anyway). */
+  signOut: () => Promise<{ revoked: boolean; error?: string } | void>;
   enrollRelay: () => Promise<{ ok: boolean; nodeId?: string; error?: string }>;
 }
 

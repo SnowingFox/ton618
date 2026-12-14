@@ -93,24 +93,22 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 		}
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/api/auth/") || path == "/api/workspaces" || strings.HasPrefix(path, "/api/invitations/") {
-			if role, err := s.db.GetWorkspaceMemberRole(r.Context(), targetWS, p.UserID); err == nil {
+			// Account routes work for a person outside any team (sign-in, invitations), so a
+			// workspace they are not a member of is dropped, never kept: the principal falls back
+			// to their own default workspace with its role (TON-118, review A3).
+			if role, err := s.memberRole(r.Context(), targetWS, p.UserID); err == nil {
 				p.WorkspaceID = targetWS
 				p.Role = auth.Role(role)
+			} else if _, mErr := s.memberRole(r.Context(), p.WorkspaceID, p.UserID); mErr != nil {
+				if fb, fbRole, fbErr := s.db.FallbackWorkspaceForUser(r.Context(), p.UserID); fbErr == nil {
+					p.WorkspaceID, p.Role = fb, auth.Role(fbRole)
+				} else {
+					p.WorkspaceID, p.Role = "", auth.RoleMember
+				}
 			}
 			return p, true
 		}
-		role, err := s.db.GetWorkspaceMemberRole(r.Context(), targetWS, p.UserID)
-		if errors.Is(err, db.ErrNotFound) {
-			// Legacy compatibility: if the user row itself points to targetWS (e.g. a test inserted
-			// directly into `users` without inserting `workspace_members`), honor the user's primary workspace.
-			if u, uErr := s.db.GetUser(r.Context(), p.UserID); uErr == nil && u.WorkspaceID == targetWS {
-				role = u.Role
-				if role == "" {
-					role = string(auth.RoleMember)
-				}
-				err = nil
-			}
-		}
+		role, err := s.memberRole(r.Context(), targetWS, p.UserID)
 		if errors.Is(err, db.ErrNotFound) {
 			s.auditDenied(r, p, "caller is not a member of workspace "+targetWS)
 			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
@@ -125,6 +123,29 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 		return p, true
 	}
 	return p, true
+}
+
+// memberRole is userID's workspace_members role in workspaceID. Legacy compatibility: the
+// server's own local owner on an old database with no membership rows acts with users.role in
+// its home workspace. Nobody else gets that fallback: a member created in local mode and then
+// removed has no membership left either, and their users.workspace_id still names the team
+// (TON-118).
+func (s *Server) memberRole(ctx context.Context, workspaceID, userID string) (string, error) {
+	role, err := s.db.GetWorkspaceMemberRole(ctx, workspaceID, userID)
+	if !errors.Is(err, db.ErrNotFound) || workspaceID == "" || userID != s.userID {
+		return role, err
+	}
+	u, uErr := s.db.GetUser(ctx, userID)
+	if uErr != nil || u.WorkspaceID != workspaceID {
+		return "", err
+	}
+	if list, lErr := s.db.ListUserWorkspaces(ctx, userID); lErr != nil || len(list) > 0 {
+		return "", err
+	}
+	if u.Role == "" {
+		return string(auth.RoleMember), nil
+	}
+	return u.Role, nil
 }
 
 // canAccessThread enforces strict workspace AND private-thread isolation:
@@ -382,6 +403,50 @@ func (s *Server) canAccessNode(p auth.Principal, n protocol.NodeInfo) bool {
 		return n.OwnerUserID == uid
 	}
 	return true
+}
+
+// requireInteractiveHuman admits the local owner or a person on an interactive session (browser
+// cookie, desktop or CLI session token); API keys, turn and node tokens are refused (TON-18).
+func (s *Server) requireInteractiveHuman(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	p := auth.FromContext(r.Context())
+	if p.Kind == auth.PrincipalLocalOwner {
+		return p, true
+	}
+	if p.Kind == auth.PrincipalUser && p.APIKeyID == "" && p.UserID != "" && (p.SessionID != "" || s.db == nil) {
+		if p.SessionSuperseded {
+			// A rotated token in its grace period mints nothing new (TON-118).
+			writeError(w, http.StatusUnauthorized, "session_rotated", "this session was renewed; reload and try again")
+			return auth.Principal{}, false
+		}
+		return p, true
+	}
+	writeError(w, http.StatusForbidden, "forbidden", "this needs a signed-in session, not an API key")
+	return auth.Principal{}, false
+}
+
+// memberWorkspaceOrFallback is the workspace an account action of p applies to: p's active
+// workspace when p is still a member of it, else p's own default workspace (TON-118: a removed
+// member's session may still point at the old team). The local owner keeps its workspace. 403
+// when the user belongs to no workspace at all.
+func (s *Server) memberWorkspaceOrFallback(w http.ResponseWriter, r *http.Request, p auth.Principal) (string, bool) {
+	ws := s.callerWorkspaceID(r)
+	if p.Kind == auth.PrincipalLocalOwner || s.db == nil {
+		return ws, true
+	}
+	if ws != "" {
+		if _, err := s.memberRole(r.Context(), ws, p.UserID); err == nil {
+			return ws, true
+		} else if !errors.Is(err, db.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify workspace membership")
+			return "", false
+		}
+	}
+	fb, _, err := s.db.FallbackWorkspaceForUser(r.Context(), p.UserID)
+	if err != nil || fb == "" {
+		writeError(w, http.StatusForbidden, "forbidden", "you are not a member of any workspace")
+		return "", false
+	}
+	return fb, true
 }
 
 // requireHumanActor refuses machine tokens (turn tokens, node tokens) on sensitive human routes.

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,14 @@ const CSRFHeader = "X-Ton618-CSRF"
 // SessionTTL is how long a session lasts (slid forward during active use).
 const SessionTTL = 30 * 24 * time.Hour
 
+// SessionMaxLifetime caps a session however actively it is used: it ends this long after the
+// sign-in that created it (rotations keep the original created_at). TON-118.
+const SessionMaxLifetime = 90 * 24 * time.Hour
+
+// SessionRotateGrace is how long a rotated (superseded) session token keeps working, so
+// requests already in flight and other tabs that have not seen the new cookie yet do not fail.
+const SessionRotateGrace = 2 * time.Minute
+
 // ErrNoSession means the request carries no (usable) session cookie.
 var ErrNoSession = errors.New("no session")
 
@@ -45,6 +54,20 @@ type ExtendedSessionStore interface {
 	ExtendSession(ctx context.Context, id string, lastSeen, expiresAt time.Time) error
 	UpdateSessionActiveWorkspace(ctx context.Context, id, workspaceID string) error
 	GetWorkspaceMemberRole(ctx context.Context, workspaceID, userID string) (string, error)
+}
+
+// SessionAdminStore is optionally satisfied by *db.DB: listing, revoking and rotating sessions,
+// and the workspace a session falls back to when its active one is no longer the user's.
+type SessionAdminStore interface {
+	ListUserSessions(ctx context.Context, userID string, now time.Time) ([]db.SessionRow, error)
+	RevokeUserSession(ctx context.Context, userID, id string, at time.Time) (string, error)
+	RevokeOtherUserSessions(ctx context.Context, userID, keepID string, at time.Time) (int64, error)
+	RevokeUserSessionsForWorkspace(ctx context.Context, userID, workspaceID string, at time.Time) (int64, error)
+	RotateSession(ctx context.Context, oldID, newID, newTokenHash, workspaceID string, at, graceUntil time.Time) (time.Time, error)
+	MarkUserSessionsForRotation(ctx context.Context, userID string) error
+	FallbackWorkspaceForUser(ctx context.Context, userID string) (string, string, error)
+	UserHasMemberships(ctx context.Context, userID string) (bool, error)
+	MarkSessionDelivered(ctx context.Context, id string) error
 }
 
 // SetSessionStore enables browser/desktop sessions.
@@ -112,12 +135,102 @@ func (s *Service) RevokeSessionToken(ctx context.Context, token string) error {
 	return s.sessions.RevokeSession(ctx, HashSecret(token), s.now())
 }
 
-// SwitchSessionWorkspace updates the active workspace on a persisted session.
+// SwitchSessionWorkspace updates the active workspace on a persisted session in place (bearer
+// sessions of the desktop app and CLI, whose token cannot be replaced from the server).
 func (s *Service) SwitchSessionWorkspace(ctx context.Context, sessionID, workspaceID string) error {
 	if ext, ok := s.sessions.(ExtendedSessionStore); ok && sessionID != "" && workspaceID != "" {
 		return ext.UpdateSessionActiveWorkspace(ctx, sessionID, workspaceID)
 	}
 	return nil
+}
+
+// ErrNoWorkspace rejects a session whose user belongs to no workspace any more (removed from
+// their last one).
+var ErrNoWorkspace = fmt.Errorf("%w: you are no longer a member of any workspace", ErrUnauthorized)
+
+// ErrSessionsUnsupported means the session store cannot list, revoke or rotate sessions.
+var ErrSessionsUnsupported = errors.New("session management is not available")
+
+// RotateSession replaces a browser session with a fresh token pointed at workspaceID ("" keeps
+// its stored active workspace; a workspace switch or role change, TON-118) and returns the new cookie value and expiry. The
+// old token keeps working for SessionRotateGrace, keeps no renewal, and the new session keeps
+// the sid (CSRF tokens of open tabs stay valid) and the original sign-in time (the absolute
+// lifetime cap still applies). It returns the new token, the new session id and its expiry.
+func (s *Service) RotateSession(ctx context.Context, sessionID, workspaceID string) (string, string, time.Time, error) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok || sessionID == "" {
+		return "", "", time.Time{}, ErrSessionsUnsupported
+	}
+	tok, err := NewSecret(SessionPrefix)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	now := s.now()
+	newID := uuid.NewString()
+	exp, err := adm.RotateSession(ctx, sessionID, newID, HashSecret(tok), workspaceID, now, now.Add(SessionRotateGrace))
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	return tok, newID, exp, nil
+}
+
+// ListSessions returns the user's live sessions, most recently used first.
+func (s *Service) ListSessions(ctx context.Context, userID string) ([]db.SessionRow, error) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return nil, ErrSessionsUnsupported
+	}
+	rows, err := adm.ListUserSessions(ctx, userID, s.now())
+	if err != nil {
+		return nil, err
+	}
+	// Sessions past the absolute cap are dead even if their sliding expiry is still ahead.
+	out := rows[:0]
+	for _, r := range rows {
+		if s.now().Before(r.CreatedAt.Add(SessionMaxLifetime)) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// RevokeUserSession ends one of the user's sessions and returns its sid (db.ErrNotFound when it
+// is not theirs).
+func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID string) (string, error) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return "", ErrSessionsUnsupported
+	}
+	return adm.RevokeUserSession(ctx, userID, sessionID, s.now())
+}
+
+// RevokeOtherSessions ends every session of the user except keepSessionID ("" ends all).
+func (s *Service) RevokeOtherSessions(ctx context.Context, userID, keepSessionID string) (int64, error) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return 0, ErrSessionsUnsupported
+	}
+	return adm.RevokeOtherUserSessions(ctx, userID, keepSessionID, s.now())
+}
+
+// RevokeSessionsForWorkspace ends the user's sessions whose active workspace is workspaceID
+// (they were removed from it).
+func (s *Service) RevokeSessionsForWorkspace(ctx context.Context, userID, workspaceID string) (int64, error) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return 0, nil
+	}
+	return adm.RevokeUserSessionsForWorkspace(ctx, userID, workspaceID, s.now())
+}
+
+// MarkSessionsForRotation asks the user's browser sessions to rotate on their next request
+// (their role changed).
+func (s *Service) MarkSessionsForRotation(ctx context.Context, userID string) error {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return nil
+	}
+	return adm.MarkUserSessionsForRotation(ctx, userID)
 }
 
 // CSRFTokenForSession returns a deterministic HMAC-SHA256 token bound to the session's stable sid.
@@ -201,6 +314,11 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 	if !now.Before(row.ExpiresAt) {
 		return Principal{}, ErrExpired
 	}
+	// Absolute lifetime (TON-118): however actively a session is used, it ends
+	// SessionMaxLifetime after the sign-in that created it.
+	if !row.CreatedAt.IsZero() && !now.Before(row.CreatedAt.Add(SessionMaxLifetime)) {
+		return Principal{}, ErrExpired
+	}
 	// Developer mock sign-in sessions (and any session of a mock user) only resolve while
 	// TON618_DEV_AUTH is enabled; a real deployment never accepts them.
 	isMock := row.IsMock || row.UserIsMock
@@ -214,11 +332,29 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 	if err != nil {
 		return Principal{}, err
 	}
+	if !row.Delivered {
+		// First use of a rotated token: its client has it, so the token it replaced may no
+		// longer rotate again (synchronous, once per rotation).
+		if adm, ok := s.sessions.(SessionAdminStore); ok {
+			if err := adm.MarkSessionDelivered(ctx, row.ID); err != nil {
+				return Principal{}, err
+			}
+		}
+	}
 
-	// Sliding renewal when more than half the TTL has elapsed; otherwise throttled touch.
-	if ext, ok := s.sessions.(ExtendedSessionStore); ok && row.ExpiresAt.Sub(now) < SessionTTL/2 {
+	// Sliding renewal when more than half the TTL has elapsed, never past the absolute cap and
+	// never for a superseded (rotated) token; otherwise a throttled touch.
+	ext, hasExt := s.sessions.(ExtendedSessionStore)
+	if hasExt && row.SupersededAt == nil && row.ExpiresAt.Sub(now) < SessionTTL/2 {
 		nextExp := now.Add(SessionTTL)
-		s.touch("ss:"+row.ID, now, func(ctx context.Context) error { return ext.ExtendSession(ctx, row.ID, now, nextExp) })
+		if hardEnd := row.CreatedAt.Add(SessionMaxLifetime); !row.CreatedAt.IsZero() && nextExp.After(hardEnd) {
+			nextExp = hardEnd
+		}
+		if nextExp.After(row.ExpiresAt) {
+			s.touch("ss:"+row.ID, now, func(ctx context.Context) error { return ext.ExtendSession(ctx, row.ID, now, nextExp) })
+		} else {
+			s.touch("ss:"+row.ID, now, func(ctx context.Context) error { return s.sessions.TouchSession(ctx, row.ID, now) })
+		}
 	} else {
 		s.touch("ss:"+row.ID, now, func(ctx context.Context) error { return s.sessions.TouchSession(ctx, row.ID, now) })
 	}
@@ -227,11 +363,42 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 	if wsID == "" {
 		wsID = row.WorkspaceID
 	}
-	role := Role(u.Role)
-	if ext, ok := s.sessions.(ExtendedSessionStore); ok && wsID != "" {
-		if mRole, err := ext.GetWorkspaceMemberRole(ctx, wsID, row.UserID); err == nil && mRole != "" {
+	if row.SuccessorUnused && row.SuccessorWorkspaceID != "" {
+		// The browser lost the cookie of a workspace switch: act where the switch went (the
+		// session rotates to it on this request).
+		wsID = row.SuccessorWorkspaceID
+	}
+	// The role is the user's workspace_members role in the active workspace, never users.role
+	// (every sign-up is "owner" of their own workspace). A session whose active workspace is no
+	// longer one of the user's (they were removed) falls back to their own default workspace,
+	// and the session is moved there, so nothing (/api/auth/*, the model gateway) keeps acting
+	// in the old team. TON-118.
+	role := RoleMember
+	if hasExt && wsID != "" {
+		mRole, err := ext.GetWorkspaceMemberRole(ctx, wsID, row.UserID)
+		switch {
+		case err == nil && mRole != "":
 			role = Role(mRole)
+		case errors.Is(err, db.ErrNotFound):
+			if fbWS, fbRole, ok := s.fallbackWorkspace(ctx, row.UserID); ok {
+				if fbWS != wsID {
+					_ = ext.UpdateSessionActiveWorkspace(ctx, row.ID, fbWS)
+				}
+				wsID, role = fbWS, Role(fbRole)
+			} else if row.UserID == s.userID && wsID == u.WorkspaceID && !s.hasMemberships(ctx, row.UserID) {
+				// The server's own local owner on an old database with no membership rows acts
+				// with users.role in its home workspace. Nobody else gets this: a member created in
+				// local mode and then removed also has no membership left, and users.workspace_id
+				// still names the team.
+				role = Role(u.Role)
+			} else {
+				return Principal{}, ErrNoWorkspace
+			}
+		case err != nil:
+			return Principal{}, err
 		}
+	} else if !hasExt {
+		role = Role(u.Role)
 	}
 	if role != RoleOwner && role != RoleAdmin {
 		role = RoleMember
@@ -250,5 +417,32 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 		ClientKind:  row.ClientKind,
 		Scopes:      []Scope{ScopeAll},
 		IsMock:      isMock,
+		// A browser session rotates on its next request after a role change (TON-118).
+		// A superseded token whose successor was never used lost its Set-Cookie: rotate again.
+		SessionRotate:     (row.RotatePending && row.SupersededAt == nil) || row.SuccessorUnused,
+		SessionSuperseded: row.SupersededAt != nil,
 	}, nil
+}
+
+func (s *Service) hasMemberships(ctx context.Context, userID string) bool {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return false
+	}
+	has, err := adm.UserHasMemberships(ctx, userID)
+	return err != nil || has
+}
+
+// fallbackWorkspace is the workspace a session falls back to when its active workspace is not
+// the user's anymore (their default, else the first they joined).
+func (s *Service) fallbackWorkspace(ctx context.Context, userID string) (string, string, bool) {
+	adm, ok := s.sessions.(SessionAdminStore)
+	if !ok {
+		return "", "", false
+	}
+	ws, role, err := adm.FallbackWorkspaceForUser(ctx, userID)
+	if err != nil || ws == "" {
+		return "", "", false
+	}
+	return ws, role, true
 }

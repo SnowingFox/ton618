@@ -339,10 +339,19 @@ func main() {
 		logger.Printf("billing: TON618_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
 	}
 	var secretBox *grants.SecretBox
+	// csrfSecret keys the session-bound CSRF tokens. It is derived from the persistent secret
+	// key (TON618_SECRET_KEY or the generated key file), so a deploy or restart does not
+	// invalidate the CSRF token of every open browser tab (TON-118, review A5).
+	var csrfSecret []byte
 	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
 		logger.Printf("warning: connector secret storage disabled: %v", err)
-	} else if secretBox, err = grants.NewSecretBox(key); err != nil {
-		logger.Printf("warning: connector secret storage disabled: %v", err)
+	} else {
+		if strings.TrimSpace(cfg.SecretKey) == "" {
+			csrfSecret = auth.DeriveCSRFSecret(key)
+		}
+		if secretBox, err = grants.NewSecretBox(key); err != nil {
+			logger.Printf("warning: connector secret storage disabled: %v", err)
+		}
 	}
 	if secretBox != nil {
 		store.SetSecretSealer(secretBox)
@@ -400,7 +409,7 @@ func main() {
 		logger.Printf("warning: %s", kvWarn)
 	}
 	defer kvStore.Close()
-	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret})
+	authSvc := auth.NewService(store, kvStore, cfg, auth.Options{Telemetry: telemetryRT.Sink, LocalSecret: localSecret, CSRFSecret: csrfSecret})
 	nodeHub.SetAuthenticator(authSvc.NodeAuthenticator())
 
 	gatewayRelay := gateway.NewRelay(gateway.Config{

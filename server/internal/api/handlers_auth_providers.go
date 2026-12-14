@@ -53,6 +53,11 @@ func (s *Server) mountProductAuthRoutes(api chiRouter) {
 	// Profile & Onboarding
 	api.Post("/auth/onboarding/complete", s.handleCompleteOnboarding)
 
+	// Your sessions: list, end one, end all others (TON-118)
+	api.Get("/auth/sessions", s.handleListSessions)
+	api.Delete("/auth/sessions/{id}", s.handleRevokeSession)
+	api.Post("/auth/sessions/revoke-others", s.handleRevokeOtherSessions)
+
 	// Workspaces, Members & Invitations
 	api.Get("/workspaces", s.handleListWorkspaces)
 	api.Post("/workspaces", s.handleCreateWorkspace)
@@ -549,16 +554,18 @@ type cliAuthCodeRecord struct {
 	State       string `json:"state"`
 }
 
-// POST /api/auth/cli/approve { state, callbackUrl } (human session required) -> { redirectUrl }
+// POST /api/auth/cli/approve { state, callbackUrl } -> { redirectUrl }. Only an interactive
+// signed-in session (or the local owner) may approve a `ton login`: an API key, whatever its
+// scopes, never turns itself into a full session that would outlive the key (TON-18, TON-117). The new CLI session is pinned to a
+// workspace the person is still a member of: the active one, else their own default (TON-118,
+// review A8: a removed member's stale session must not mint a session for the old team).
 func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
+	p, ok := s.requireInteractiveHuman(w, r)
 	if !ok {
 		return
 	}
-	if p.APIKeyID != "" {
-		// A person approves `ton login` from a signed-in session; an API key never mints a
-		// session (which would outlive the key's revocation).
-		writeError(w, http.StatusForbidden, "forbidden", "approve CLI sign-in from a signed-in browser session, not an API key")
+	wsID, ok := s.memberWorkspaceOrFallback(w, r, p)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -580,7 +587,7 @@ func (s *Server) handleCLIAuthApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := randomHex(24)
-	raw, _ := json.Marshal(cliAuthCodeRecord{UserID: p.UserID, WorkspaceID: p.WorkspaceID, State: state})
+	raw, _ := json.Marshal(cliAuthCodeRecord{UserID: p.UserID, WorkspaceID: wsID, State: state})
 	if err := s.kvValues().SetValue(r.Context(), kvCLICodePrefix+code, raw, cliCodeTTL); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 		return
@@ -651,8 +658,13 @@ func validateLoopbackCallback(raw string) (*url.URL, error) {
 
 // --- Onboarding Completion ---
 
+// POST /api/auth/onboarding/complete: the signed-in person finishes onboarding. Their profile
+// and preferences always apply. The workspace settings and invitations in the payload apply
+// only to a workspace the caller is still an owner or admin of (TON-18; TON-118 review A3: a
+// removed member's session used to rename the team and invite itself back). API keys are
+// refused.
 func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
+	p, ok := s.requireInteractiveHuman(w, r)
 	if !ok || s.db == nil {
 		return
 	}
@@ -672,13 +684,20 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := r.Context()
-	activeWS := s.callerWorkspaceID(r)
+	activeWS, ok := s.memberWorkspaceOrFallback(w, r, p)
+	if !ok {
+		return
+	}
 	wsID := activeWS
 	uid := p.UserID
-	if p.Kind != auth.PrincipalLocalOwner && !p.Role.AtLeast(auth.RoleAdmin) {
-		// A member finishing onboarding inside someone else's team changes only their own
-		// profile and preferences, never the workspace or its invitations (TON-105).
-		wsID = ""
+	if p.Kind != auth.PrincipalLocalOwner {
+		// The role is re-read from workspace_members here, not taken from the principal: a
+		// member finishing onboarding inside someone else's team changes only their own profile
+		// and preferences, never the workspace or its invitations (TON-105, TON-18).
+		role, err := s.memberRole(ctx, activeWS, uid)
+		if err != nil || !auth.Role(role).AtLeast(auth.RoleAdmin) {
+			wsID = ""
+		}
 	}
 
 	if name := strings.TrimSpace(in.DisplayName); name != "" || in.AvatarURL != "" {
