@@ -50,7 +50,7 @@ export interface MentionEntity {
 /** A row in the menu: either a category to drill into, or an entity to insert. */
 export type MentionRow =
   | { kind: "category"; category: MentionCategory }
-  | { kind: "entity"; entity: MentionEntity };
+  | { kind: "entity"; entity: MentionEntity; section?: string };
 
 /** Match quality of `q` (lowercased, trimmed) against text: lower is better, Infinity = no match. */
 export function matchScore(text: string, q: string): number {
@@ -100,18 +100,22 @@ export function buildMentionRows({
   category,
   entities,
   perCategory = 6,
+  recent,
 }: {
   query: string;
   category: MentionCategoryId | null;
   entities: Partial<Record<MentionCategoryId, readonly MentionEntity[]>>;
   perCategory?: number;
+  /** Recently mentioned entities, shown above the categories when nothing is typed. */
+  recent?: readonly MentionEntity[];
 }): MentionRow[] {
   const q = query.trim().toLowerCase();
   if (category) {
     return rankEntities(entities[category] ?? [], q).map((entity) => ({ kind: "entity", entity }));
   }
   if (!q) {
-    return MENTION_CATEGORIES.map((c) => ({ kind: "category", category: c }));
+    const recentRows: MentionRow[] = (recent ?? []).slice(0, 3).map((entity) => ({ kind: "entity", entity, section: "Recent" }));
+    return [...recentRows, ...MENTION_CATEGORIES.map((c): MentionRow => ({ kind: "category", category: c }))];
   }
   const rows: MentionRow[] = MENTION_CATEGORIES.filter(
     (c) => Number.isFinite(matchScore(c.label, q)) || Number.isFinite(matchScore(c.id, q)),
@@ -143,4 +147,18 @@ export function splitPath(path: string): { name: string; parent: string } {
 /** Readable token for a person or captain name: spaces become dashes. */
 export function nameToken(name: string): string {
   return name.trim().replace(/\s+/g, "-") || "someone";
+}
+
+/** Attachment kinds that represent an @-mentioned entity (rendered inline, not as a chip). */
+export function isMentionAttachmentKind(kind: string): boolean {
+  return (
+    kind === "mention" ||
+    kind === "thread" ||
+    kind === "issue" ||
+    kind === "pr" ||
+    kind === "captain" ||
+    kind === "person" ||
+    kind === "device" ||
+    kind === "subagent"
+  );
 }

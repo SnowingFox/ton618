@@ -256,22 +256,29 @@ func (d *DB) DeleteConnector(ctx context.Context, id string) error {
 // --- External conversations ---
 
 const externalConversationColumns = `e.id, e.connector_id, c.kind, c.name, c.bot_id, e.external_key,
-	e.thread_id, e.meta, e.created_at, e.updated_at`
+	e.thread_id, e.meta, e.created_at, e.updated_at,
+	e.display_name, e.muted, e.paused, e.read_at, e.legacy_thread_id`
 
 func scanExternalConversation(row interface{ Scan(dest ...any) error }) (protocol.ExternalConversation, error) {
 	var e protocol.ExternalConversation
 	var kind string
-	var threadID *string
+	var threadID, legacyThreadID *string
 	var rawMeta []byte
 	var createdAt, updatedAt time.Time
+	var readAt *time.Time
 	if err := row.Scan(
 		&e.ID, &e.ConnectorID, &kind, &e.ConnectorName, &e.BotID, &e.ExternalKey,
 		&threadID, &rawMeta, &createdAt, &updatedAt,
+		&e.DisplayName, &e.Muted, &e.Paused, &readAt, &legacyThreadID,
 	); err != nil {
 		return protocol.ExternalConversation{}, err
 	}
 	e.ConnectorKind = protocol.ConnectorKind(kind)
 	e.ThreadID = derefString(threadID)
+	e.LegacyThreadID = derefString(legacyThreadID)
+	if readAt != nil {
+		e.ReadAt = formatTS(*readAt)
+	}
 	_ = json.Unmarshal(rawMeta, &e.Meta)
 	e.CreatedAt = formatTS(createdAt)
 	e.UpdatedAt = formatTS(updatedAt)
@@ -294,13 +301,14 @@ func (d *DB) UpsertExternalConversation(ctx context.Context, e protocol.External
 	now := time.Now().UTC()
 	var id string
 	if err := d.pool.QueryRow(ctx, `
-		INSERT INTO external_conversations (id, connector_id, external_key, thread_id, meta, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6)
+		INSERT INTO external_conversations (id, connector_id, external_key, thread_id, meta, created_at, updated_at, display_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
 		ON CONFLICT (connector_id, external_key) DO UPDATE
 		SET thread_id = COALESCE(EXCLUDED.thread_id, external_conversations.thread_id),
-			meta = EXCLUDED.meta, updated_at = EXCLUDED.updated_at
+			meta = EXCLUDED.meta, updated_at = EXCLUDED.updated_at,
+			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE external_conversations.display_name END
 		RETURNING id
-	`, e.ID, e.ConnectorID, e.ExternalKey, nullableString(e.ThreadID), meta, now).Scan(&id); err != nil {
+	`, e.ID, e.ConnectorID, e.ExternalKey, nullableString(e.ThreadID), meta, now, strings.TrimSpace(e.DisplayName)).Scan(&id); err != nil {
 		return protocol.ExternalConversation{}, fmt.Errorf("upsert external conversation: %w", err)
 	}
 	return d.GetExternalConversation(ctx, id)
@@ -378,6 +386,193 @@ func (d *DB) ListExternalConversations(ctx context.Context, f ExternalConversati
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// SetConversationThread links a conversation to its integration thread, only while it has none
+// (or still has expectedThreadID), so two racing first messages agree on one thread. It returns
+// the thread the conversation ends up linked to.
+func (d *DB) SetConversationThread(ctx context.Context, conversationID, threadID, expectedThreadID string) (string, error) {
+	var out *string
+	err := d.pool.QueryRow(ctx, `
+		UPDATE external_conversations
+		SET thread_id = CASE WHEN thread_id IS NULL OR thread_id = $3 THEN $2 ELSE thread_id END
+		WHERE id = $1
+		RETURNING thread_id`, conversationID, threadID, expectedThreadID).Scan(&out)
+	if err != nil {
+		return "", mapNotFound(err)
+	}
+	return derefString(out), nil
+}
+
+// UpdateConversationFlags sets mute / pause and marks the conversation read (nil leaves a flag).
+func (d *DB) UpdateConversationFlags(ctx context.Context, id string, muted, paused *bool, markRead bool) (protocol.ExternalConversation, error) {
+	ct, err := d.pool.Exec(ctx, `
+		UPDATE external_conversations
+		SET muted = COALESCE($2, muted), paused = COALESCE($3, paused),
+			read_at = CASE WHEN $4 THEN NOW() ELSE read_at END
+		WHERE id = $1`, id, muted, paused, markRead)
+	if err != nil {
+		return protocol.ExternalConversation{}, fmt.Errorf("update conversation: %w", err)
+	}
+	if ct.RowsAffected() == 0 {
+		return protocol.ExternalConversation{}, ErrNotFound
+	}
+	return d.GetExternalConversation(ctx, id)
+}
+
+// GetConversationByThread returns the conversation an integration thread answers.
+func (d *DB) GetConversationByThread(ctx context.Context, threadID string) (protocol.ExternalConversation, error) {
+	row := d.pool.QueryRow(ctx, `SELECT `+externalConversationColumns+`
+		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
+		WHERE e.thread_id = $1
+		ORDER BY e.updated_at DESC LIMIT 1`, threadID)
+	e, err := scanExternalConversation(row)
+	if err != nil {
+		return protocol.ExternalConversation{}, mapNotFound(err)
+	}
+	return e, nil
+}
+
+// ListConversationsNeedingThread returns Lark conversations of a connector that have no
+// integration thread yet (conversations that predate integration threads, migration 031).
+func (d *DB) ListConversationsNeedingThread(ctx context.Context, connectorID string) ([]protocol.ExternalConversation, error) {
+	rows, err := d.pool.Query(ctx, `SELECT `+externalConversationColumns+`
+		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
+		WHERE e.connector_id = $1 AND e.thread_id IS NULL
+		ORDER BY e.created_at ASC`, connectorID)
+	if err != nil {
+		return nil, fmt.Errorf("list conversations needing a thread: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.ExternalConversation, 0)
+	for rows.Next() {
+		e, err := scanExternalConversation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// AddConversationMessage appends one line to a conversation's log and bumps its activity time.
+func (d *DB) AddConversationMessage(ctx context.Context, m protocol.ConversationMessage) (protocol.ConversationMessage, error) {
+	if m.ID == "" {
+		m.ID = uuid.NewString()
+	}
+	if m.Direction != "out" {
+		m.Direction = "in"
+	}
+	if m.SenderKind == "" {
+		m.SenderKind = "external"
+	}
+	now := time.Now().UTC()
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO external_conversation_messages (id, conversation_id, direction, sender_kind, sender_id, sender_name, text, external_id, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (id) DO NOTHING`,
+		m.ID, m.ConversationID, m.Direction, m.SenderKind, m.SenderID, m.SenderName, m.Text, m.ExternalID, now); err != nil {
+		return protocol.ConversationMessage{}, fmt.Errorf("add conversation message: %w", err)
+	}
+	_, _ = d.pool.Exec(ctx, `UPDATE external_conversations SET updated_at = $2 WHERE id = $1`, m.ConversationID, now)
+	m.CreatedAt = formatTS(now)
+	return m, nil
+}
+
+// ListConversationMessages returns the newest limit lines of a conversation, oldest first.
+func (d *DB) ListConversationMessages(ctx context.Context, conversationID string, limit int) ([]protocol.ConversationMessage, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT id, conversation_id, direction, sender_kind, sender_id, sender_name, text, external_id, created_at
+		FROM (
+			SELECT * FROM external_conversation_messages WHERE conversation_id = $1
+			ORDER BY created_at DESC, id DESC LIMIT $2
+		) m ORDER BY created_at ASC, id ASC`, conversationID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation messages: %w", err)
+	}
+	defer rows.Close()
+	out := make([]protocol.ConversationMessage, 0)
+	for rows.Next() {
+		var m protocol.ConversationMessage
+		var at time.Time
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Direction, &m.SenderKind, &m.SenderID, &m.SenderName, &m.Text, &m.ExternalID, &at); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = formatTS(at)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// LastConversationMessages returns the newest log line of each conversation.
+func (d *DB) LastConversationMessages(ctx context.Context, conversationIDs []string) (map[string]protocol.ConversationMessage, error) {
+	out := make(map[string]protocol.ConversationMessage, len(conversationIDs))
+	if len(conversationIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT DISTINCT ON (conversation_id) id, conversation_id, direction, sender_kind, sender_id, sender_name, text, external_id, created_at
+		FROM external_conversation_messages
+		WHERE conversation_id = ANY($1)
+		ORDER BY conversation_id, created_at DESC, id DESC`, conversationIDs)
+	if err != nil {
+		return nil, fmt.Errorf("last conversation messages: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m protocol.ConversationMessage
+		var at time.Time
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Direction, &m.SenderKind, &m.SenderID, &m.SenderName, &m.Text, &m.ExternalID, &at); err != nil {
+			return nil, err
+		}
+		m.CreatedAt = formatTS(at)
+		out[m.ConversationID] = m
+	}
+	return out, rows.Err()
+}
+
+// SetIssueOriginConversation records the conversation an issue was opened from (/issue).
+func (d *DB) SetIssueOriginConversation(ctx context.Context, issueID, conversationID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE issues SET origin_conversation_id = $2 WHERE id = $1`, issueID, nullableString(conversationID))
+	if err != nil {
+		return fmt.Errorf("set issue origin conversation: %w", err)
+	}
+	return nil
+}
+
+// ConversationIssueIDs lists, per conversation, the issues opened from it (newest first) with
+// their creation time.
+func (d *DB) ConversationIssueIDs(ctx context.Context, conversationIDs []string) (map[string][]IssueRef, error) {
+	out := make(map[string][]IssueRef, len(conversationIDs))
+	if len(conversationIDs) == 0 {
+		return out, nil
+	}
+	rows, err := d.pool.Query(ctx, `
+		SELECT origin_conversation_id, id, created_at FROM issues
+		WHERE origin_conversation_id = ANY($1)
+		ORDER BY created_at DESC`, conversationIDs)
+	if err != nil {
+		return nil, fmt.Errorf("conversation issues: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var conv, id string
+		var at time.Time
+		if err := rows.Scan(&conv, &id, &at); err != nil {
+			return nil, err
+		}
+		out[conv] = append(out[conv], IssueRef{ID: id, CreatedAt: at})
+	}
+	return out, rows.Err()
+}
+
+// IssueRef is an issue id with its creation time.
+type IssueRef struct {
+	ID        string
+	CreatedAt time.Time
 }
 
 // MarkConnectorMessage records an external message id for a connector. It reports false when the

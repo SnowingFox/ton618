@@ -119,7 +119,7 @@ type PeerProxy interface {
 	DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error
 	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
 	StopTask(ctx context.Context, threadID, taskID string) error
-	AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error)
+	AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error)
 	GetContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error)
 }
 
@@ -721,7 +721,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	if !input.AutoWake && thread.IsCaptain && c.crewWaker != nil {
+	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
 		c.crewWaker.ResetBot(thread.ID)
 	}
 
@@ -1346,7 +1346,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
 	var brief string
-	if thread.IsCaptain {
+	persona, isIntegration := c.integrationPersona(ctx, thread)
+	if thread.IsCaptain || isIntegration {
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {
 			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
@@ -1354,7 +1355,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 		// Captains are bots: home folder, SOUL.md, MEMORY.md and the bot preamble (fleet snapshot kept).
-		bot := c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		// An integration thread runs as its captain (same files and preamble) in its own session.
+		var bot botTurn
+		if isIntegration {
+			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		} else {
+			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		}
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
 	} else {
@@ -1736,6 +1743,8 @@ func (c *Coordinator) finishTurn(
 
 	if thread.IsCaptain {
 		c.absorbBotFiles(thread, execTarget)
+	} else if persona, ok := c.integrationPersona(ctx, thread); ok {
+		c.absorbIntegrationFiles(thread, persona, execTarget)
 	}
 	if outcome.SessionID != "" {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)
@@ -2549,12 +2558,20 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 }
 
 // AskBtw answers a quick /btw side question using the thread's context without creating turns,
-// mutating thread history, or interrupting an active turn.
-func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+// mutating thread history, or interrupting an active turn. Image attachments ride along to the
+// harness the same way they do on normal turns.
+func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
 	question = strings.TrimSpace(question)
-	if question == "" {
+	if question == "" && len(attachments) == 0 {
 		return protocol.BtwAnswer{}, errors.New("question is required")
 	}
+	if err := harness.ValidateAttachments(attachments); err != nil {
+		return protocol.BtwAnswer{}, err
+	}
+	if question == "" {
+		question = "Describe the attached image."
+	}
+	hasAttachments := len(attachments) > 0
 
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
@@ -2569,14 +2586,15 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 	var callErr error
 
 	// 1. If a live turn supports in-band `side_question` (Claude Code), ask it directly without interrupting the turn.
+	// The in-band control request carries text only, so questions with attachments go to the forked call below.
 	if active := c.ActiveHarnessTurn(threadID); active != nil {
-		if sq, ok := active.(harness.SideQuestionProvider); ok {
+		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments {
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
 				answer = strings.TrimSpace(ans)
 			}
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-		if ans, err := p.AskBtw(btwCtx, threadID, question); err == nil && strings.TrimSpace(ans.Answer) != "" {
+		if ans, err := p.AskBtw(btwCtx, threadID, question, attachments); err == nil && strings.TrimSpace(ans.Answer) != "" {
 			return ans, nil
 		}
 	}
@@ -2590,6 +2608,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 		if thread.HarnessSessionID == "" {
 			turnReq.SystemInstructions = c.buildHistorySummary(btwCtx, threadID)
 		}
+		turnReq.Attachments = attachments
 		switch thread.Harness {
 		case protocol.HarnessCodex:
 			answer, callErr = harness.AskCodexSideQuestion(btwCtx, execTarget, turnReq, question)

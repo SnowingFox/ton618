@@ -9,6 +9,7 @@ import {
   defaultWorkspacePanelState,
   getThreadWorkspacePanelState,
   getWorkspacePanelStore,
+  isBotOnlyWorkspacePanelTab,
   isIssueTabId,
   isSideTabId,
   issueTabId,
@@ -419,5 +420,23 @@ describe("workspace-panel-store persistence", () => {
     store.closeSideTab("th-9", "side_abc");
     expect(getWorkspacePanelStore().byThread["th-9"]?.activeTab).toBe("overview");
     store.resetAll();
+  });
+
+  test("integrations tab opens, is bot-only, and survives persistence sanitization", () => {
+    const opened = openWorkspacePanelTabState(DEFAULT_WORKSPACE_PANEL_WITH_ISSUES, "integrations");
+    expect(opened.activeTab).toBe("integrations");
+    expect(opened.openTabs).toEqual(["overview", "issues", "integrations"]);
+    expect(isBotOnlyWorkspacePanelTab("integrations")).toBe(true);
+    expect(isBotOnlyWorkspacePanelTab("setup")).toBe(true);
+    expect(isBotOnlyWorkspacePanelTab("issues")).toBe(false);
+
+    const persisted = partializeWorkspacePanelState({ "bot-1": { ...opened, isBot: true } });
+    const restored = sanitizePersistedWorkspacePanel(JSON.parse(JSON.stringify(persisted)));
+    expect(restored["bot-1"]?.openTabs).toEqual(["overview", "issues", "integrations"]);
+    expect(restored["bot-1"]?.activeTab).toBe("integrations");
+
+    const closed = closeWorkspacePanelTabState(opened, "integrations");
+    expect(closed.openTabs).toEqual(["overview", "issues"]);
+    expect(closed.activeTab).toBe("issues");
   });
 });

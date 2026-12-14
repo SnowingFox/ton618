@@ -16,16 +16,17 @@ import (
 )
 
 type fakeTurnController struct {
-	mu           sync.Mutex
-	activeTurns  map[string]string
-	steeredText  string
-	cancelledID  string
-	approvedID   string
-	approvedDec  protocol.ApprovalDecision
-	answeredID   string
-	stoppedTask  string
-	btwQuestion  string
-	ctxUsageResp *protocol.ThreadContextUsage
+	mu             sync.Mutex
+	activeTurns    map[string]string
+	steeredText    string
+	cancelledID    string
+	approvedID     string
+	approvedDec    protocol.ApprovalDecision
+	answeredID     string
+	stoppedTask    string
+	btwQuestion    string
+	btwAttachments []protocol.TurnAttachment
+	ctxUsageResp   *protocol.ThreadContextUsage
 }
 
 func (f *fakeTurnController) ActiveTurns() map[string]string {
@@ -111,13 +112,14 @@ func (f *fakeTurnController) StopTask(_ context.Context, threadID, taskID string
 	return nil
 }
 
-func (f *fakeTurnController) AskBtw(_ context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+func (f *fakeTurnController) AskBtw(_ context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.activeTurns[threadID] == "" {
 		return protocol.BtwAnswer{}, turn.ErrNoActiveTurn
 	}
 	f.btwQuestion = question
+	f.btwAttachments = attachments
 	return protocol.BtwAnswer{Question: question, Answer: "peer-answer"}, nil
 }
 
@@ -298,9 +300,13 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 	if err := hub.StopTask(ctx, "thread-1", "task-9"); err != nil || ctrl.stoppedTask != "task-9" {
 		t.Fatalf("StopTask failed: err=%v stoppedTask=%q", err, ctrl.stoppedTask)
 	}
-	btw, err := hub.AskBtw(ctx, "thread-1", "status?")
+	btwImg := protocol.TurnAttachment{ID: "att-1", Kind: "image", Name: "shot.png", MimeType: "image/png", DataURL: "data:image/png;base64,iVBORw0KGgo="}
+	btw, err := hub.AskBtw(ctx, "thread-1", "status?", []protocol.TurnAttachment{btwImg})
 	if err != nil || btw.Answer != "peer-answer" {
 		t.Fatalf("AskBtw failed: btw=%+v err=%v", btw, err)
+	}
+	if len(ctrl.btwAttachments) != 1 || ctrl.btwAttachments[0].DataURL != btwImg.DataURL {
+		t.Fatalf("AskBtw attachments not forwarded to peer: %+v", ctrl.btwAttachments)
 	}
 	cu, err := hub.GetContextUsage(ctx, "thread-1")
 	if err != nil || cu == nil || cu.MaxTokens != 1000000 {

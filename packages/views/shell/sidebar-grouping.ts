@@ -171,17 +171,37 @@ export function groupThreadsByBranch(
   return out;
 }
 
-type BotOwnershipFields = Pick<Thread, "isCaptain" | "captainId" | "crewOfCaptain">;
+type BotOwnershipFields = Pick<Thread, "isCaptain" | "captainId" | "crewOfCaptain" | "integrationBotId">;
 
 /**
  * True for threads that belong to a captain (bot) rather than to the user: the captain thread
- * itself and its crew (the server marks a thread `crewOfCaptain` when its `captainId` is a
- * captain). Captains manage their own sessions, so these stay out of the user's thread lists
- * even when the captain is archived or not in the loaded page. A helper thread spawned by an
- * ordinary thread also has a `captainId` but is the user's own.
+ * itself, its crew (the server marks a thread `crewOfCaptain` when its `captainId` is a
+ * captain) and its integration threads (one per Lark DM / group / topic, `integrationBotId`).
+ * Captains manage their own sessions, so these stay out of the user's thread lists even when
+ * the captain is archived or not in the loaded page. A helper thread spawned by an ordinary
+ * thread also has a `captainId` but is the user's own.
  */
 export function isBotOwnedThread(thread: BotOwnershipFields): boolean {
-  return Boolean(thread.isCaptain) || (Boolean(thread.crewOfCaptain) && Boolean(thread.captainId?.trim()));
+  return (
+    Boolean(thread.isCaptain) ||
+    Boolean(thread.integrationBotId?.trim()) ||
+    (Boolean(thread.crewOfCaptain) && Boolean(thread.captainId?.trim()))
+  );
+}
+
+/** Integration threads of each captain (by `integrationBotId`), archived ones left out. */
+export function integrationThreadsByCaptain<T extends Pick<Thread, "integrationBotId" | "archived">>(
+  threads: readonly T[],
+): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const t of threads) {
+    const botId = t.integrationBotId?.trim();
+    if (!botId || t.archived) continue;
+    const list = map.get(botId) ?? [];
+    list.push(t);
+    map.set(botId, list);
+  }
+  return map;
 }
 
 /** The user's own threads: drops captains and their crew (see `isBotOwnedThread`). */

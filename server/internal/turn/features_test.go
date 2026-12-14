@@ -176,9 +176,15 @@ func TestSteerReceiptCancelAndMidTurnBtw(t *testing.T) {
 	}
 
 	// 4. Ask /btw while turn is STILL running -> answered via in-band SideQuestionProvider without new turn!
-	btw, err := coord.AskBtw(context.Background(), "thr-st", "Quick question?")
+	btw, err := coord.AskBtw(context.Background(), "thr-st", "Quick question?", nil)
 	if err != nil || btw.Answer != "Mid-turn BTW answer" || btw.ThreadID != "thr-st" {
 		t.Fatalf("unexpected mid-turn btw: %+v err=%v", btw, err)
+	}
+
+	// /btw rejects an unsupported image with the same validation as turns, before touching any harness.
+	badImg := protocol.TurnAttachment{ID: "a1", Kind: "image", Name: "x.svg", MimeType: "image/svg+xml", DataURL: "data:image/svg+xml;base64,PHN2Zz4="}
+	if _, err := coord.AskBtw(context.Background(), "thr-st", "What is this?", []protocol.TurnAttachment{badImg}); err == nil || !strings.Contains(err.Error(), "unsupported image") {
+		t.Fatalf("expected unsupported image error from /btw, got %v", err)
 	}
 
 	close(release)
