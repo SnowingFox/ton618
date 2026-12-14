@@ -781,6 +781,11 @@ export interface CheckoutPlanInput {
   returnUrl?: string;
 }
 
+/**
+ * Legacy author hint for POST /api/issues/{id}/comments. Current servers ignore it and attribute
+ * the comment to the authenticated caller (TON-125): a turn token or the acting-thread header
+ * makes it the agent thread's, anything else the signed-in person's. Only older servers read it.
+ */
 export interface IssueCommentAuthor {
   kind?: string;
   id?: string;

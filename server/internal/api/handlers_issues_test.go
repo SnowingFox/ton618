@@ -254,9 +254,15 @@ func TestIssuesCRUDLinksCommentsAndFilters(t *testing.T) {
 		t.Fatalf("expected parsed repo/prNumber on link: %+v", link)
 	}
 
+	// Body author fields are ignored: the comment is the caller's (TON-125).
 	rec = do(http.MethodPost, "/api/issues/"+parent.Code+"/comments", `{"body":"Looks solid","authorKind":"bot","authorName":"Ops"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST comment: %d %s", rec.Code, rec.Body.String())
+	}
+	var posted protocol.IssueComment
+	_ = json.Unmarshal(rec.Body.Bytes(), &posted)
+	if posted.AuthorKind != string(protocol.IssueActorUser) || posted.AuthorID != db.DefaultUserID || posted.AuthorName == "Ops" {
+		t.Fatalf("comment author = %s/%s/%q, want the calling user", posted.AuthorKind, posted.AuthorID, posted.AuthorName)
 	}
 
 	rec = do(http.MethodGet, "/api/issues/"+parent.Code, "")
@@ -641,6 +647,12 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 		}
 	}
 
+	owner, err := store.GetUser(ctx, db.DefaultUserID)
+	if err != nil {
+		t.Fatalf("GetUser owner: %v", err)
+	}
+	ownerName := strings.TrimSpace(owner.Name)
+
 	waitWake := func(wantThreadID string) issueWakeCall {
 		t.Helper()
 		select {
@@ -657,10 +669,11 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	}
 
 	// 1. User comment with no mention wakes assigned crew thread (not captain).
+	// The author is the caller (the local owner), even though the body claims to be Alice (TON-125).
 	postComment("", `{"body":"Please add jitter to backoff","authorName":"Alice"}`)
 	got := waitWake(crew.ID)
 	for _, want := range []string{
-		"[issue comment] " + iss.Code + ` "Fix reconnect loop" (status: in_progress) — Alice commented:`,
+		"[issue comment] " + iss.Code + ` "Fix reconnect loop" (status: in_progress) — ` + ownerName + ` commented:`,
 		"Please add jitter to backoff",
 		"ton issues comment " + iss.Code,
 	} {
@@ -672,12 +685,12 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	if turns, err := store.ListTurns(ctx, crew.ID); err != nil || len(turns) == 0 {
 		t.Fatalf("crew turns: %v (%d)", err, len(turns))
 	} else if src := turns[len(turns)-1].Source; src == nil || src.Kind != protocol.MessageSourceIssueComment ||
-		src.IssueCode != iss.Code || src.Author != "Alice" {
+		src.IssueCode != iss.Code || src.Author != ownerName {
 		t.Fatalf("issue comment wake source = %+v", src)
 	}
 
 	// 2. User comment explicitly mentioning @<CaptainTitle> wakes the captain instead of crew.
-	postComment("", `{"body":"Hey @`+botName+`, can we split this into two PRs?","authorName":"Alice"}`)
+	postComment("", `{"body":"Hey @`+botName+`, can we split this into two PRs?"}`)
 	got = waitWake(bot.ID)
 	if !strings.Contains(got.prompt, "can we split this into two PRs?") {
 		t.Fatalf("captain wake prompt unexpected:\n%s", got.prompt)
@@ -697,7 +710,7 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	if _, err := store.UpdateThread(ctx, crew); err != nil {
 		t.Fatalf("archive crew: %v", err)
 	}
-	postComment("", `{"body":"Following up after crew archived","authorName":"Alice"}`)
+	postComment("", `{"body":"Following up after crew archived"}`)
 	got = waitWake(bot.ID)
 	if !strings.Contains(got.prompt, "Following up after crew archived") {
 		t.Fatalf("fallback captain wake prompt unexpected:\n%s", got.prompt)

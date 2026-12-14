@@ -471,14 +471,22 @@ func TestNotifyIssueCommentGuardsAndResetsCrewWakeCap(t *testing.T) {
 	userComment := protocol.IssueComment{AuthorKind: "user", AuthorID: "u-1", AuthorName: "Alice", Body: "Please check"}
 
 	// Archived and auto-wake-disabled captains are skipped without attempting a turn.
-	if err := coord.NotifyIssueComment(ctx, "bot-archived", iss, userComment); err != nil {
+	if err := coord.NotifyIssueComment(ctx, "bot-archived", iss, userComment, "u-1"); err != nil {
 		t.Fatalf("archived captain err = %v", err)
 	}
-	if err := coord.NotifyIssueComment(ctx, "bot-disabled", iss, userComment); err != nil {
+	if err := coord.NotifyIssueComment(ctx, "bot-disabled", iss, userComment, "u-1"); err != nil {
 		t.Fatalf("disabled captain err = %v", err)
 	}
 	if st.getTargetCalled != 0 {
 		t.Fatalf("expected 0 delivery attempts for ineligible bots, got %d", st.getTargetCalled)
+	}
+	// TON-125: a person's comment without an authenticated sender wakes nobody, even when the
+	// comment names an author: an empty UserID would run the turn as the thread's owner.
+	if err := coord.NotifyIssueComment(ctx, "bot-active", iss, userComment, ""); err != nil {
+		t.Fatalf("senderless human comment err = %v", err)
+	}
+	if st.getTargetCalled != 0 {
+		t.Fatalf("a human comment without a sender must not wake, got %d delivery attempts", st.getTargetCalled)
 	}
 
 	// Simulate hitting the 10-wake consecutive auto-wake cap on bot-active.
@@ -487,7 +495,7 @@ func TestNotifyIssueCommentGuardsAndResetsCrewWakeCap(t *testing.T) {
 	coord.crewWaker.mu.Unlock()
 
 	// A human user comment resets the cap and proceeds to SendOrSteer (stopping at GetTarget).
-	err := coord.NotifyIssueComment(ctx, "bot-active", iss, userComment)
+	err := coord.NotifyIssueComment(ctx, "bot-active", iss, userComment, "u-1")
 	if !errors.Is(err, errStopBeforeLaunch) {
 		t.Fatalf("expected errStopBeforeLaunch proving delivery attempted, got %v", err)
 	}
@@ -500,7 +508,7 @@ func TestNotifyIssueCommentGuardsAndResetsCrewWakeCap(t *testing.T) {
 
 	// After Shutdown/Stop, NotifyIssueComment becomes a no-op.
 	coord.crewWaker.Stop()
-	if err := coord.NotifyIssueComment(ctx, "bot-active", iss, userComment); err != nil {
+	if err := coord.NotifyIssueComment(ctx, "bot-active", iss, userComment, "u-1"); err != nil {
 		t.Fatalf("stopped coordinator err = %v", err)
 	}
 	if st.getTargetCalled != 1 {
