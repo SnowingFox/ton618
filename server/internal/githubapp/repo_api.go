@@ -30,6 +30,8 @@ type PullRequest struct {
 	UpdatedAt   string `json:"updatedAt"`
 	ChecksState string `json:"checksState,omitempty"` // passing | failing | pending | none ("" = not read)
 	Author      string `json:"author,omitempty"`
+	MergedAt    string `json:"mergedAt,omitempty"`
+	ClosedAt    string `json:"closedAt,omitempty"`
 }
 
 type ghPull struct {
@@ -39,6 +41,7 @@ type ghPull struct {
 	State    string `json:"state"`
 	Draft    bool   `json:"draft"`
 	MergedAt string `json:"merged_at"`
+	ClosedAt string `json:"closed_at"`
 	Merged   bool   `json:"merged"`
 	Head     struct {
 		Ref string `json:"ref"`
@@ -56,7 +59,7 @@ type ghPull struct {
 func (g ghPull) toPull() PullRequest {
 	return PullRequest{Number: g.Number, Title: g.Title, HTMLURL: g.HTMLURL, State: g.State, Draft: g.Draft,
 		Merged: g.Merged || g.MergedAt != "", HeadRef: g.Head.Ref, HeadSHA: g.Head.SHA, BaseRef: g.Base.Ref,
-		UpdatedAt: g.UpdatedAt, Author: g.User.Login}
+		UpdatedAt: g.UpdatedAt, Author: g.User.Login, MergedAt: g.MergedAt, ClosedAt: g.ClosedAt}
 }
 
 // SplitRepo validates "owner/name".

@@ -382,15 +382,17 @@ func (h *PeerHub) StopTask(ctx context.Context, threadID, taskID string) error {
 	return doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/tasks/"+url.PathEscape(taskID)+"/stop", nil, nil)
 }
 
-func (h *PeerHub) AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+func (h *PeerHub) AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
 	pc := h.peerFor(threadID)
 	if pc == nil {
 		return protocol.BtwAnswer{}, turn.ErrNoActiveTurn
 	}
 	var out protocol.BtwAnswer
-	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/btw", map[string]any{
-		"question": question,
-	}, &out)
+	body := map[string]any{"question": question}
+	if len(attachments) > 0 {
+		body["attachments"] = attachments
+	}
+	err := doPeerJSON(ctx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/btw", body, &out)
 	return out, err
 }
 

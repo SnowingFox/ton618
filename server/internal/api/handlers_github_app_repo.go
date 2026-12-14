@@ -78,6 +78,7 @@ func appPRsToInfo(ownerRepo string, prs []githubapp.PullRequest) []protocol.Pull
 			Number: p.Number, Repo: short, FullRepo: ownerRepo, Title: strings.TrimSpace(p.Title), URL: p.HTMLURL,
 			State: normalizePullRequestState(state, p.Draft), IsDraft: p.Draft,
 			HeadBranch: p.HeadRef, BaseBranch: p.BaseRef, UpdatedAt: p.UpdatedAt, ChecksState: checks,
+			MergedAt: p.MergedAt, ClosedAt: p.ClosedAt,
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

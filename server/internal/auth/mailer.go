@@ -85,7 +85,7 @@ func NewMailer(cfg config.EmailConfig) Mailer {
 			}
 		}
 	}
-	return &devLogMailer{from: from, fromName: fromName}
+	return &devLogMailer{from: from, fromName: fromName, logContent: cfg.LogContent}
 }
 
 // --- Cloudflare Email Service REST API ---
@@ -268,15 +268,28 @@ func (m *smtpMailer) Send(_ context.Context, msg MailMessage) error {
 
 // --- Dev log fallback ---
 
+// devLogMailer prints mail to the server log instead of sending it. It prints the subject and
+// body (which carry sign-in codes) only when logContent is set, i.e. on a developer's own
+// server (config.Config.LocalDevServer); anywhere else it logs that a message was dropped.
 type devLogMailer struct {
-	from     string
-	fromName string
+	from       string
+	fromName   string
+	logContent bool
+	logf       func(format string, args ...any) // log.Printf; tests capture it
 }
 
 func (m *devLogMailer) ProviderName() string { return "dev_log" }
 
 func (m *devLogMailer) Send(_ context.Context, msg MailMessage) error {
-	log.Printf("[auth/mailer:dev_log] From=%s <%s> To=%s Subject=%q\n%s", m.fromName, m.from, msg.To, msg.Subject, msg.Text)
+	logf := m.logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	if !m.logContent {
+		logf("[auth/mailer:dev_log] dropped a message to %s: no mail provider configured, and dev_log never logs message content outside local development", msg.To)
+		return nil
+	}
+	logf("[auth/mailer:dev_log] From=%s <%s> To=%s Subject=%q\n%s", m.fromName, m.from, msg.To, msg.Subject, msg.Text)
 	return nil
 }
 

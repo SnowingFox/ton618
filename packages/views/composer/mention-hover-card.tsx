@@ -1,0 +1,133 @@
+import * as React from "react";
+import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageCircle, UserRound } from "lucide-react";
+import { usePlatform, type TurnAttachment } from "@ton618/core";
+import { cn } from "@ton618/ui";
+import { useNavigation } from "../navigation";
+import { useResolvedThreadRef } from "../thread/inbound-message";
+
+const KIND_LABEL: Record<string, string> = {
+  thread: "Thread",
+  captain: "Captain",
+  issue: "Issue",
+  pr: "Pull request",
+  person: "Person",
+  device: "Device",
+  subagent: "Subagent",
+  mention: "File",
+};
+
+function KindIcon({ kind }: { kind: string }): React.JSX.Element {
+  const cls = "size-3.5 shrink-0 text-muted-foreground-2";
+  switch (kind) {
+    case "thread":
+      return <MessageCircle className={cls} strokeWidth={1.75} />;
+    case "captain":
+      return <Crown className={cls} strokeWidth={1.75} />;
+    case "issue":
+    case "subagent":
+      return <ListTree className={cls} strokeWidth={1.75} />;
+    case "pr":
+      return <GitPullRequest className={cls} strokeWidth={1.75} />;
+    case "person":
+      return <UserRound className={cls} strokeWidth={1.75} />;
+    case "device":
+      return <Cloud className={cls} strokeWidth={1.75} />;
+    default:
+      return <FileText className={cls} strokeWidth={1.75} />;
+  }
+}
+
+/** Where a mention opens: in-app route or an external URL. */
+function mentionHref(att: TurnAttachment, threadId?: string): { to?: string; url?: string } {
+  switch (att.kind) {
+    case "thread":
+      return threadId ? { to: `/threads/${threadId}` } : {};
+    case "captain":
+      return threadId ? { to: `/bots/${threadId}` } : {};
+    case "pr":
+      return att.ref ? { url: att.ref } : {};
+    case "device":
+      return att.ref ? { to: `/devices/${att.ref}` } : { to: "/devices" };
+    default:
+      return {};
+  }
+}
+
+/**
+ * Small card shown while hovering an @mention in the composer: kind, name, one detail line and
+ * an Open link when the entity has a page. Positioned by the caller next to the token.
+ */
+export function MentionHoverCard({
+  attachment,
+  anchor,
+  onMouseEnter,
+  onMouseLeave,
+}: {
+  attachment: TurnAttachment;
+  /** Token rect in viewport coordinates. */
+  anchor: DOMRect;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+}): React.JSX.Element {
+  const nav = useNavigation();
+  const platform = usePlatform();
+  const isThreadLike = attachment.kind === "thread" || attachment.kind === "captain";
+  const ref = attachment.ref ?? "";
+  const resolved = useResolvedThreadRef(
+    isThreadLike && !/^[A-Z][A-Z0-9]*-\d+$/i.test(ref) ? ref : undefined,
+    isThreadLike && /^[A-Z][A-Z0-9]*-\d+$/i.test(ref) ? ref : undefined,
+  );
+  const threadId = resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : undefined;
+  const status = resolved ? resolved.status : undefined;
+  const { to, url } = mentionHref(attachment, threadId);
+  const detail =
+    attachment.kind === "mention"
+      ? attachment.path
+      : attachment.kind === "pr"
+        ? attachment.ref?.replace(/^https?:\/\/(www\.)?github\.com\//, "")
+        : attachment.kind === "person"
+          ? attachment.ref
+          : isThreadLike
+            ? [ref, status && status.replace(/_/g, " ")].filter(Boolean).join(" · ")
+            : ref;
+
+  const open = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (url) void platform.openExternal(url);
+    else if (to) nav.push(to);
+  };
+
+  const width = 260;
+  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+  const top = Math.max(8, anchor.top - 8);
+
+  return (
+    <div
+      role="tooltip"
+      data-slot="composer-mention-hover"
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      style={{ position: "fixed", left, top, width, transform: "translateY(-100%)" }}
+      className="z-50 flex flex-col gap-1 rounded-lg border-[0.5px] border-border-2/80 bg-popover px-3 py-2 text-popover-foreground shadow-[0_10px_30px_-10px_oklch(0%_0_0/0.14),0_2px_8px_-2px_oklch(0%_0_0/0.06)]"
+    >
+      <div className="flex items-center gap-1.5 text-micro text-muted-foreground-2">
+        <KindIcon kind={attachment.kind} />
+        <span>{KIND_LABEL[attachment.kind] ?? "Mention"}</span>
+      </div>
+      <div className="truncate text-label font-medium text-foreground">{resolved?.title || attachment.name}</div>
+      {detail && <div className="truncate font-mono text-[11.5px] text-muted-foreground-2">{detail}</div>}
+      {(to || url) && (
+        <button
+          type="button"
+          onMouseDown={open}
+          className={cn(
+            "mt-0.5 inline-flex w-fit cursor-pointer items-center gap-0.5 text-caption text-[var(--text-link)] outline-none hover:underline",
+          )}
+        >
+          Open
+          <ArrowUpRight className="size-3" />
+        </button>
+      )}
+    </div>
+  );
+}

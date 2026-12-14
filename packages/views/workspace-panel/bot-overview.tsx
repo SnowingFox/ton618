@@ -56,8 +56,13 @@ import {
   type IssueRowContext,
 } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
+import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
-import { effectivePullRequestState, type PullRequestSort } from "./pr-stacks-model";
+import {
+  effectivePullRequestState,
+  recentPullRequests,
+  type PullRequestSort,
+} from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
 
 export interface BotOverviewProps {
@@ -67,6 +72,8 @@ export interface BotOverviewProps {
   onOpenIssue: (issue: Issue) => void;
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
+  /** Opens a panel tab (the Integrations summary links to the Integrations view). */
+  onOpenTab?: (tab: "integrations") => void;
   className?: string;
 }
 
@@ -442,6 +449,7 @@ export function BotOverview({
   onOpenIssue,
   onOpenSubagent,
   onNavigateThread,
+  onOpenTab,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -475,6 +483,9 @@ export function BotOverview({
   const issues = React.useMemo(() => issuesQuery.data ?? [], [issuesQuery.data]);
   const sections = React.useMemo(() => botOverviewSections(issues, crewList), [issues, crewList]);
   const pullRequests = React.useMemo(() => prsQuery.data?.pullRequests ?? [], [prsQuery.data]);
+  // Overview is "recent activity": open PRs plus anything merged/closed in the last 24 h. The
+  // Pull requests tab keeps the full list.
+  const recentPRs = React.useMemo(() => recentPullRequests(pullRequests), [pullRequests]);
   const prsByThread = React.useMemo(() => {
     const map = new Map<string, PullRequestInfo[]>();
     for (const pr of pullRequests) {
@@ -686,7 +697,7 @@ export function BotOverview({
       <section data-section="pull-requests" className="flex flex-col gap-1">
         <SectionHeader
           label="Pull requests"
-          count={prsQuery.isLoading ? null : pullRequests.length}
+          count={prsQuery.isLoading ? null : recentPRs.length}
           open={!collapsed.has("prs")}
           onToggle={() => toggle("prs")}
           actions={
@@ -708,14 +719,17 @@ export function BotOverview({
           <PRStacksSection
             hideHeader
             sort={prSort}
-            pullRequests={pullRequests}
+            pullRequests={recentPRs}
             isLoading={prsQuery.isLoading}
             error={prsQuery.error}
             onRetry={() => void prsQuery.refetch()}
-            emptyMessage="No pull requests from this captain's crew yet."
+            emptyMessage="No recent pull requests"
           />
         </CollapsibleGroup>
       </section>
+
+      {/* Integrations — one summary line per connected chat app; absent when nothing is connected */}
+      <IntegrationsSummarySection botId={botId} onOpen={() => onOpenTab?.("integrations")} />
 
       {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
       {stackLayerCount > 0 && (

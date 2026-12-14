@@ -411,3 +411,12 @@ func (s *Server) handleGetConversationFile(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(res.Data)
 }
+
+// UserDisplayName names a linked sender when the Lark app may not read their profile.
+func (s larkIdentityStore) UserDisplayName(ctx context.Context, userID string) (string, error) {
+	u, err := s.db.GetUser(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return u.Name, nil
+}

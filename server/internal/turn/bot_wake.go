@@ -410,6 +410,14 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 	if err != nil || !shouldAutoWakeBot(bot) {
 		return
 	}
+	// Crew started by an integration thread (TON-75) report back to that thread, so the work
+	// for a Lark conversation never lands in the captain's main chat.
+	wakeID := bot.ID
+	if origin := strings.TrimSpace(thread.OriginThreadID); origin != "" {
+		if o, oErr := c.store.GetThread(ctx, origin); oErr == nil && !o.Archived && o.IntegrationBotID == bot.ID {
+			wakeID = o.ID
+		}
+	}
 	ev := crewWakeEvent{
 		ThreadID: thread.ID,
 		Code:     thread.Code,
@@ -423,7 +431,7 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 		ev.IssueStatus = string(iss.Status)
 	}
 	ev.StackParent, ev.StackBehind, ev.RestackChildren = c.crewStackState(ctx, thread)
-	c.crewWaker.Enqueue(bot.ID, ev)
+	c.crewWaker.Enqueue(wakeID, ev)
 }
 
 // crewStackState reads the crew branch's stacked-diff layer from git (branch.<b>.ton-parent):
@@ -553,7 +561,19 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 	defer cancel()
 
 	bot, err := c.store.GetThread(ctx, botID)
-	if err != nil || !shouldAutoWakeBot(bot) {
+	if err != nil {
+		return
+	}
+	if bot.IntegrationBotID != "" && !bot.IsCaptain {
+		// An integration thread: wake it while its captain auto-wakes on crew.
+		if bot.Archived {
+			return
+		}
+		cap, cErr := c.store.GetThread(ctx, bot.IntegrationBotID)
+		if cErr != nil || !shouldAutoWakeBot(cap) {
+			return
+		}
+	} else if !shouldAutoWakeBot(bot) {
 		return
 	}
 	_, _ = c.SendOrSteer(ctx, botID, StartTurnInput{
