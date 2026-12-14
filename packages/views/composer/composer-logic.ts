@@ -1,6 +1,14 @@
 import type { SkillEntry, TurnAttachment } from "@ton618/core";
 
-export type SlashCommandId = "plan" | "side" | "compact" | "clear" | "fast";
+export type SlashCommandId =
+  | "plan"
+  | "side"
+  | "model"
+  | "reasoning"
+  | "new"
+  | "compact"
+  | "fast"
+  | "clear";
 
 export interface SlashCommandItem {
   id: SlashCommandId;
@@ -9,6 +17,8 @@ export interface SlashCommandItem {
   description: string;
   /** Other words that find this command in the slash menu (e.g. `btw` finds `/side`). */
   aliases?: readonly string[];
+  /** Opens a nested list (models, reasoning levels) instead of running directly. */
+  submenu?: boolean;
 }
 
 export type SlashMenuEntry =
@@ -45,8 +55,29 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: "plan",
     command: "/plan",
-    label: "Plan Mode",
-    description: "Ask the agent to propose a structured plan before editing files",
+    label: "Plan mode",
+    description: "Propose a plan before editing files",
+  },
+  {
+    id: "model",
+    command: "/model",
+    label: "Model",
+    description: "Switch the model for this thread",
+    submenu: true,
+  },
+  {
+    id: "reasoning",
+    command: "/reasoning",
+    label: "Reasoning",
+    description: "Change how hard the model thinks",
+    aliases: ["effort", "think"],
+    submenu: true,
+  },
+  {
+    id: "new",
+    command: "/new",
+    label: "New thread",
+    description: "Start a new thread",
   },
   {
     id: "side",
@@ -58,20 +89,20 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: "compact",
     command: "/compact",
-    label: "Compact Context",
-    description: "Summarize earlier conversation turns to reclaim context window",
+    label: "Compact",
+    description: "Summarize earlier turns to free up context",
   },
   {
     id: "fast",
     command: "/fast",
-    label: "Toggle Fast Mode",
-    description: "Prefer lower-latency inference when supported by the model",
+    label: "Fast mode",
+    description: "Prefer lower latency when the model supports it",
   },
   {
     id: "clear",
     command: "/clear",
-    label: "Clear Draft",
-    description: "Clear the composer input and start fresh",
+    label: "Clear draft",
+    description: "Clear the composer",
   },
 ];
 
