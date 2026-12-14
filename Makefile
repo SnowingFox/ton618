@@ -1,4 +1,4 @@
-.PHONY: help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
+.PHONY: release-daemon help install db-up db-down server dev-auth dev-mock dev-mock-web reload daemon dev-web dev-desktop dev build build-server build-cli link-cli test typecheck docker-up docker-down machine-daemon machine-image
 
 help:
 	@echo "ton618 targets:"
@@ -13,6 +13,7 @@ help:
 	@echo "  make dev-web      Run Vite Web SPA (:5178)"
 	@echo "  make dev-desktop  Run Electron Desktop app"
 	@echo "  make build-cli    Build the ton CLI (apps/cli/dist/cli.js)"
+	@echo "  make release-daemon  Build ton618-daemon for darwin/linux x arm64/amd64 + checksums + install.sh (dist/daemon)"
 	@echo "  make link-cli     Build and link 'ton' into ~/.local/bin/ton"
 	@echo "  make build        Build Go binaries + ton CLI + Web SPA + Desktop app"
 	@echo "  make test         Run Go (-race) + Bun unit tests"
@@ -85,6 +86,22 @@ dev-desktop:
 build-server:
 	mkdir -p server/bin
 	cd server && go build -o bin/ton618-server.new ./cmd/ton618-server && mv bin/ton618-server.new bin/ton618-server && go build -o bin/ton618-daemon.new ./cmd/ton618-daemon && mv bin/ton618-daemon.new bin/ton618-daemon
+
+# Release assets for `curl -fsSL https://ton618.ai-skills.sh/install.sh | sh` (TON-89): static
+# ton618-daemon binaries, their sha256 sums and the install script, in dist/daemon. Upload them
+# to the GitHub release: gh release upload <tag> dist/daemon/* --clobber
+DAEMON_DIST := dist/daemon
+DAEMON_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+release-daemon:
+	rm -rf $(DAEMON_DIST) && mkdir -p $(DAEMON_DIST)
+	for os in darwin linux; do for arch in arm64 amd64; do \
+		(cd server && CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
+			-ldflags "-s -w -X main.version=$(DAEMON_VERSION)" \
+			-o ../$(DAEMON_DIST)/ton618-daemon-$$os-$$arch ./cmd/ton618-daemon) || exit 1; \
+	done; done
+	cp apps/site/public/install.sh $(DAEMON_DIST)/install.sh
+	cd $(DAEMON_DIST) && shasum -a 256 ton618-daemon-* > ton618-daemon-checksums.txt
+	@cat $(DAEMON_DIST)/ton618-daemon-checksums.txt
 
 build-cli:
 	bun run build:cli
