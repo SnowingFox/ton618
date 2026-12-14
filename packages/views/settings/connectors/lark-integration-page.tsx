@@ -1,14 +1,5 @@
 import * as React from "react";
-import {
-  ChevronRight,
-  ExternalLink,
-  Github,
-  MessageCircle,
-  Pencil,
-  Plus,
-  Trash2,
-  Zap,
-} from "lucide-react";
+import { ChevronRight, Github, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import {
   useCaptains,
   useConnectors,
@@ -19,15 +10,16 @@ import {
   type Connector,
 } from "@ton618/core";
 import {
-  Badge,
   Button,
+  DotGridLoader,
+  EmptyState,
   LarkLogo,
   SettingsCard,
   SettingsRow,
   SettingsSection,
   Skeleton,
   Switch,
-  buttonVariants,
+  TextShimmer,
   cn,
   toast,
 } from "@ton618/ui";
@@ -41,16 +33,15 @@ import { LarkConnectDialog } from "./lark-connect-dialog";
 import {
   larkConnectionPhase,
   larkConnectionView,
-  larkConsoleUrl,
   larkIntegrationStatus,
   larkRegionLabel,
   type IntegrationTone,
 } from "./lark-integration-model";
 
 /**
- * Settings › Integrations › Lark / Feishu. Lists the connected Feishu/Lark bots (each routes chats
- * into a ton618 bot over a long connection), creates new ones by QR, and keeps the GitHub issue &
- * PR triggers as a secondary section.
+ * Settings › Integrations › Lark / Feishu: a calm header, the connected bots (one row each:
+ * captain avatar + name, bot name and status; the row opens that captain's Lark pane, where
+ * the bot is managed), one "Connect a bot" button, and the GitHub triggers below.
  */
 export function LarkIntegrationPage(): React.JSX.Element {
   const connectorsQuery = useConnectors();
@@ -77,75 +68,48 @@ export function LarkIntegrationPage(): React.JSX.Element {
         <span className="font-medium text-foreground">Lark / Feishu</span>
       </nav>
 
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-lg border-[0.5px] border-card-hairline bg-card text-foreground shadow-card">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-lg border-[0.5px] border-card-hairline bg-card shadow-card">
             <LarkLogo size={20} />
           </span>
-          <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-title font-semibold tracking-[-0.02em] text-foreground">Lark / Feishu</h1>
               {loading ? <Skeleton className="h-5 w-24 rounded-full" /> : <StatusPill tone={status.tone} label={status.label} />}
             </div>
-            <p className="text-caption text-muted-foreground-2">
-              Chat with your bots from Feishu or Lark. Direct messages and group @-mentions reach the bot; it replies in the chat.
-            </p>
+            <p className="text-caption text-muted-foreground-2">Chat with your captains from Feishu or Lark.</p>
           </div>
         </div>
         <Button size="sm" onClick={() => setConnectOpen(true)}>
           <Plus className="size-3.5" />
-          <span>Connect bot</span>
+          <span>Connect a bot</span>
         </Button>
       </header>
 
-      <SettingsSection title="Connected bots">
+      <SettingsSection title="Bots" count={loading ? undefined : larkConnectors.length}>
         <SettingsCard>
           {loading ? (
             <BotRowsSkeleton />
           ) : larkConnectors.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
-              <p className="max-w-sm text-caption text-muted-foreground-2">
-                No Feishu or Lark bot yet. Pick a captain, then scan a QR code in Feishu to create its bot. It takes about a minute.
-              </p>
-              <Button size="sm" variant="outline" onClick={() => setConnectOpen(true)}>
-                <Plus className="size-3.5" />
-                Connect bot
-              </Button>
-            </div>
+            <EmptyState
+              size="sm"
+              illustration="chat"
+              title="No bots yet"
+              description="Connect one and message a captain from Feishu."
+              className="py-8"
+            />
           ) : (
             larkConnectors.map((c) => (
-              <LarkBotRow
-                key={c.id}
-                connector={c}
-                captain={captainById.get(c.botId)}
-                captainLoading={captainsQuery.isLoading}
-                onEdit={() => setDialog({ mode: "edit", connector: c })}
-              />
+              <LarkBotRow key={c.id} connector={c} captain={captainById.get(c.botId)} captainLoading={captainsQuery.isLoading} />
             ))
           )}
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title="How it works">
-        <SettingsCard>
-          <SettingsRow
-            icon={<MessageCircle className="size-4" />}
-            title="Long connection, no public URL"
-            description={
-              <>
-                ton618 holds a long connection to Feishu/Lark, so it works behind NAT. Each person links their ton618
-                account on their first message, and only members of this workspace are heard. The bot sees each message as{" "}
-                <code className="font-mono text-micro">[via lark · conversation &lt;id&gt; · from …]</code> and answers with{" "}
-                <code className="font-mono text-micro">ton connectors reply</code>. Each bot binds to one captain; manage it in that captain&apos;s settings › Lark.
-              </>
-            }
-          />
-        </SettingsCard>
-      </SettingsSection>
-
       <SettingsSection
         title="GitHub issue & PR triggers"
-        description="Poll repositories through this machine's gh login; issues, PRs and comments with the trigger word reach a bot."
+        description="Issues, PRs and comments with the trigger word reach a captain."
         action={
           <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
             <Github className="size-3.5" />
@@ -155,7 +119,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
       >
         <SettingsCard>
           {loading ? (
-            <BotRowsSkeleton count={1} />
+            <BotRowsSkeleton trailing="controls" />
           ) : githubConnectors.length === 0 ? (
             <div className="px-4 py-5 text-center text-caption text-muted-foreground-2">No GitHub triggers.</div>
           ) : (
@@ -192,24 +156,28 @@ function StatusPill({ tone, label }: { tone: IntegrationTone; label: string }): 
   );
 }
 
-function BotRowsSkeleton({ count = 2 }: { count?: number }): React.JSX.Element {
+function BotRowsSkeleton({ count = 1, trailing = "chevron" }: { count?: number; trailing?: "chevron" | "controls" }): React.JSX.Element {
   return (
     <>
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex items-center justify-between gap-4 px-4 py-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <Skeleton className="mt-0.5 size-4" />
+        <div key={i} aria-hidden="true" className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <Skeleton className="size-8 rounded-lg" />
             <div className="flex flex-col gap-1.5">
-              <Skeleton className="h-3.5 w-40" />
-              <Skeleton className="h-3 w-64" />
+              <Skeleton className="h-3.5 w-32" />
+              <Skeleton className="h-3 w-52" />
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Skeleton className="h-6 w-14" />
-            <Skeleton className="size-6" />
-            <Skeleton className="size-6" />
-            <Skeleton className="h-[18px] w-8 rounded-full" />
-          </div>
+          {trailing === "chevron" ? (
+            <Skeleton className="size-4" />
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <Skeleton className="h-6 w-14" />
+              <Skeleton className="size-6" />
+              <Skeleton className="size-6" />
+              <Skeleton className="h-[18px] w-8 rounded-full" />
+            </div>
+          )}
         </div>
       ))}
     </>
@@ -270,84 +238,58 @@ function RowControls({
   );
 }
 
+/** One connected bot, led by its captain; the whole row opens that captain's Lark pane. */
 function LarkBotRow({
   connector: c,
   captain,
   captainLoading,
-  onEdit,
 }: {
   connector: Connector;
   captain?: CaptainCard;
   captainLoading: boolean;
-  onEdit: () => void;
 }): React.JSX.Element {
-  const status = larkConnectionView(larkConnectionPhase(c));
-  const detail = c.lastError || c.notice;
-  const region = c.lark?.domain ?? "feishu";
-  const appId = c.lark?.appId ?? "";
-  const users = c.lark?.allowedUsers.length ?? 0;
+  const phase = larkConnectionPhase(c);
+  const status = larkConnectionView(phase);
   const captainName = captain?.title || c.botName || c.botId.slice(0, 8);
+  const botName = c.lark?.botName || c.name;
   return (
-    <SettingsRow
+    <button
+      type="button"
       data-slot="lark-bot-row"
-      icon={<LarkLogo className="size-4" />}
-      title={
-        <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate">{c.lark?.botName || c.name}</span>
-          <Badge variant="outline" className="text-[10px]">
-            {larkRegionLabel(region)}
-          </Badge>
-          <span className="inline-flex items-center gap-1.5 text-caption font-normal text-muted-foreground-2">
+      onClick={() => openCaptainSettings(c.botId, "lark")}
+      aria-label={`${captainName}: ${botName}, ${status.label}. Open Lark settings`}
+      className="group flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors outline-none hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/25 focus-visible:ring-inset"
+    >
+      {captainLoading && !captain ? (
+        <Skeleton className="size-8 rounded-lg" />
+      ) : (
+        <CaptainAvatar avatar={captain?.captainAvatar} name={captainName} seed={c.botId} size={32} />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span data-slot="lark-bot-row-captain" className="truncate text-label font-medium text-foreground">
+          {captainLoading && !captain ? <Skeleton className="inline-block h-3.5 w-24 align-middle" /> : captainName}
+        </span>
+        <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground-2">
+          <LarkLogo size={12} className="shrink-0" />
+          <span className="truncate">{botName}</span>
+          <span className="text-muted-foreground-3">·</span>
+          {phase === "waiting" || phase === "connecting" ? (
+            <DotGridLoader size={9} className="shrink-0" />
+          ) : (
             <StatusDot tone={status.tone} />
-            {status.label}
-          </span>
+          )}
+          {phase === "waiting" || phase === "connecting" ? (
+            <TextShimmer tone="tertiary" className="truncate">
+              {status.label}
+            </TextShimmer>
+          ) : (
+            <span className={cn("shrink-0", phase === "error" && "text-destructive")}>{status.label}</span>
+          )}
+          <span className="hidden shrink-0 text-muted-foreground-3 sm:inline">· {larkRegionLabel(c.lark?.domain)}</span>
         </span>
-      }
-      description={
-        <span className="flex flex-col gap-1">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <span>Answers as</span>
-            {captainLoading && !captain ? (
-              <Skeleton className="inline-block h-4 w-24 align-middle" />
-            ) : (
-              <button
-                type="button"
-                data-slot="lark-bot-row-captain"
-                onClick={() => openCaptainSettings(c.botId, "lark")}
-                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-foreground underline-offset-4 hover:underline"
-                title={`Open ${captainName}'s Lark settings`}
-              >
-                <CaptainAvatar avatar={captain?.captainAvatar} name={captainName} seed={c.botId} size={16} />
-                <span className="truncate font-medium">{captainName}</span>
-              </button>
-            )}
-            <span className="text-muted-foreground-3">·</span>
-            <span className="font-mono">{appId || "no app id"}</span>
-            {users > 0 && <span>· {users} allowed without linking</span>}
-          </span>
-          {detail && <span className={c.lastError ? "text-destructive" : "text-muted-foreground-2"}>{detail}</span>}
-        </span>
-      }
-      control={
-        <RowControls
-          c={c}
-          onEdit={onEdit}
-          extra={
-            appId ? (
-              <a
-                href={larkConsoleUrl(region, appId)}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Manage ${c.name} in ${larkRegionLabel(region)}`}
-                className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
-              >
-                <ExternalLink className="size-3.5" />
-              </a>
-            ) : undefined
-          }
-        />
-      }
-    />
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground-3 transition-transform group-hover:translate-x-0.5 group-hover:text-muted-foreground-1" />
+    </button>
   );
 }
 
