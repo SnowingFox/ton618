@@ -35,6 +35,7 @@ import {
   orderFlows,
   stepElapsedMs,
   stepStateLabel,
+  topoSteps,
   type StageJob,
 } from "./flow-model";
 import { IssueStatusIcon } from "./issue-primitives";
@@ -328,18 +329,18 @@ function JobGraph({
   // When the graph is wider than the panel, scroll the job that matters into view once.
   const focusKey =
     flow.steps.find((s) => s.status === "needs_you")?.key ?? flow.steps.find((s) => isStepLive(s))?.key;
+  // Re-run when the panel settles on a new width (it measures while still opening), not on
+  // every pixel, so a manual scroll is left alone.
+  const widthBucket = width > 0 ? Math.round(inner / 32) : 0;
   React.useEffect(() => {
     const el = scroller.current;
-    if (!el || !width || totalW <= inner + 1 || !focusKey) return;
-    const job = layout.jobs.find((j) => j.step.key === focusKey);
-    if (!job) return;
-    const left = stageX[job.stage]!;
-    // Only when it is cut off: keep the start of the run in view whenever possible.
-    if (left + g.jobW <= inner) return;
-    el.scrollLeft = Math.max(0, left + g.jobW - inner + 24);
-    // Only on first layout for this flow and width bucket.
+    if (!el || !widthBucket) return;
+    const job = focusKey ? layout.jobs.find((j) => j.step.key === focusKey) : undefined;
+    const right = job ? stageX[job.stage]! + g.jobW : 0;
+    // Keep the start of the run in view unless the job that matters would be cut off.
+    el.scrollLeft = totalW > inner + 1 && right > inner ? Math.max(0, right - inner + 24) : 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flow.id, focusKey, width > 0]);
+  }, [flow.id, focusKey, widthBucket]);
   // Orthogonal connectors with rounded corners, like Actions' `needs:` lines.
   const path = (from: StageJob, to: StageJob) => {
     const a = pos(from);
@@ -458,7 +459,7 @@ function StepDrawer({
     <section
       data-slot="flow-step-drawer"
       className={cn(
-        "ton-row-enter flex flex-col gap-3 rounded-xl px-4 py-3.5",
+        "ton-row-enter flex flex-col gap-3 rounded-xl px-3 py-3",
         step.status === "needs_you" ? "bg-destructive/[0.045] shadow-[inset_2px_0_0_var(--destructive)]" : "bg-secondary/45",
       )}
     >
@@ -556,6 +557,119 @@ function StepDrawer({
           />
         </div>
       )}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Now: the plan in words                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** A short list of titles, each one opens its step (used for "Up next" and "Done"). */
+function StepNames({ steps, onSelect }: { steps: FlowStep[]; onSelect: (key: string) => void }) {
+  return (
+    <span className="min-w-0">
+      {steps.map((s, i) => (
+        <React.Fragment key={s.key}>
+          {i > 0 && <span className="text-muted-foreground-3"> · </span>}
+          <button
+            type="button"
+            onClick={() => onSelect(s.key)}
+            className={cn("text-left transition-colors hover:text-foreground", s.status === "cancelled" && "line-through decoration-muted-foreground-3")}
+          >
+            {s.title}
+          </button>
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * The graph shows the shape; this says what is happening in words. Open steps get a row each
+ * (title, the crew's latest note, who is on it, how long it has run); steps behind others and
+ * finished steps fold into one line each. The selected step opens in place.
+ */
+function StepLedger({
+  flow,
+  selected,
+  onSelect,
+  drawer,
+}: {
+  flow: Flow;
+  selected?: string;
+  onSelect: (key: string) => void;
+  drawer: (step: FlowStep) => React.ReactNode;
+}) {
+  const ordered = React.useMemo(() => topoSteps(flow.steps), [flow.steps]);
+  const open = ordered.filter((s) => !isStepFinished(s) && !s.waiting);
+  const next = ordered.filter((s) => !isStepFinished(s) && s.waiting);
+  const done = ordered.filter((s) => isStepFinished(s));
+  const now = useNow(1000, open.some(isStepLive));
+  const picked = flow.steps.find((s) => s.key === selected);
+  const pickedIn = (group: FlowStep[]) => (picked && group.includes(picked) ? drawer(picked) : null);
+  return (
+    <section data-slot="flow-step-ledger" className="flex flex-col gap-1">
+      <span className="text-caption font-medium text-foreground">Now</span>
+      <div className="-mx-3 flex flex-col gap-0.5">
+        {open.map((s) => {
+          if (s.key === selected) return <React.Fragment key={s.key}>{drawer(s)}</React.Fragment>;
+          const live = isStepLive(s);
+          const ms = live ? stepElapsedMs(s, now) : 0;
+          return (
+            <button
+              key={s.key}
+              type="button"
+              data-ledger-step={s.key}
+              onClick={() => onSelect(s.key)}
+              className="ton-row-enter flex w-full items-start gap-2.5 rounded-lg px-3 py-1.5 text-left outline-none transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40"
+            >
+              <span className="mt-[2px]">
+                <StepGlyph step={s} />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className={cn("truncate text-label", s.status === "needs_you" ? "font-medium text-foreground" : "text-foreground/90")}>
+                  {s.title}
+                </span>
+                {s.note && <span className="truncate text-caption text-muted-foreground-2">{s.note}</span>}
+              </span>
+              <span className="mt-[2px] flex shrink-0 items-center gap-2">
+                {s.thread?.code && <span className={META}>{s.thread.code}</span>}
+                {live && ms > 0 && (
+                  <span className="inline-flex items-center gap-1">
+                    <DotGridLoader size={8} label="Running" className="text-foreground/55" />
+                    <DurationRoll ms={ms} className="text-[11px] text-muted-foreground-2" />
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+        {next.length > 0 && (
+          <div className="flex items-start gap-2.5 px-3 py-1.5 text-caption text-muted-foreground-2">
+            <span className="mt-[1px] opacity-45">
+              <IssueStatusIcon status="todo" size={14} />
+            </span>
+            <span className="min-w-0">
+              <span className="text-muted-foreground-3">Up next </span>
+              <StepNames steps={next} onSelect={onSelect} />
+            </span>
+          </div>
+        )}
+        {pickedIn(next)}
+        {done.length > 0 && (
+          <div className="flex items-start gap-2.5 px-3 py-1.5 text-caption text-muted-foreground-2">
+            <span className="mt-[1px]">
+              <IssueStatusIcon status="done" size={14} />
+            </span>
+            <span className="min-w-0">
+              <span className="text-muted-foreground-3">Done </span>
+              <StepNames steps={done} onSelect={onSelect} />
+            </span>
+          </div>
+        )}
+        {pickedIn(done)}
+      </div>
     </section>
   );
 }
@@ -893,7 +1007,6 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
     );
   }
 
-  const step = flow.steps.find((s) => s.key === selectedStep);
   const select = (code: string) => {
     setSelectedCode(code);
     setSelectedStep(undefined);
@@ -1016,14 +1129,22 @@ export function FlowsTab({ captainId, onOpenThread, onOpenIssue, onJumpToRequest
             </DragOverlay>
           </DndContext>
           )}
-          {view === "run" && step && (
-            <StepDrawer
+          {view === "run" && (
+            <StepLedger
               flow={flow}
-              step={step}
-              captainId={captainId}
-              onClose={() => setSelectedStep(undefined)}
-              onOpenThread={onOpenThread}
-              onOpenIssue={onOpenIssue}
+              selected={selectedStep}
+              onSelect={(key) => setSelectedStep((cur) => (cur === key ? undefined : key))}
+              drawer={(s) => (
+                <StepDrawer
+                  key={s.key}
+                  flow={flow}
+                  step={s}
+                  captainId={captainId}
+                  onClose={() => setSelectedStep(undefined)}
+                  onOpenThread={onOpenThread}
+                  onOpenIssue={onOpenIssue}
+                />
+              )}
             />
           )}
           {view === "run" && <ProposalQueue flow={flow} />}
