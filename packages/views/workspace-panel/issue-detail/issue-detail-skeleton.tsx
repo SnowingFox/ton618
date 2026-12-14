@@ -28,15 +28,24 @@ export function IssueDetailSkeleton(): React.JSX.Element {
         <Skeleton className="h-3 w-3/5 rounded-[3px]" />
       </div>
       <Skeleton className="h-8 w-full rounded-lg" />
-      <Skeleton className="h-8 w-full rounded-lg" />
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2">
-          <Skeleton className="size-4 rounded-full" />
-          <Skeleton className="h-3 w-40 rounded-[3px]" />
+      <div className="flex flex-col gap-2">
+        <div className="flex h-6 items-center justify-between gap-2">
+          <Skeleton className="h-3 w-14 rounded-[3px]" />
+          <div className="flex items-center gap-1">
+            <Skeleton className="h-6 w-8 rounded-md" />
+            <Skeleton className="h-6 w-16 rounded-md" />
+            <Skeleton className="h-6 w-24 rounded-md" />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Skeleton className="size-4 rounded-full" />
-          <Skeleton className="h-3 w-52 rounded-[3px]" />
+        <div className="flex flex-col gap-1.5">
+          <div className="flex h-6 items-center gap-1.5 pl-4">
+            <Skeleton className="size-4 rounded-[4px]" />
+            <Skeleton className="h-3 w-40 rounded-[3px]" />
+          </div>
+          <div className="flex h-6 items-center gap-1.5 pl-4">
+            <Skeleton className="size-4 rounded-[4px]" />
+            <Skeleton className="h-3 w-52 rounded-[3px]" />
+          </div>
         </div>
       </div>
     </div>

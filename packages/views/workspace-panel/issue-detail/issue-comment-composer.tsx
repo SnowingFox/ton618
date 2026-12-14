@@ -150,14 +150,14 @@ export function IssueCommentComposer({
   return (
     <div
       data-slot="issue-comment-composer"
-      className="relative shrink-0 border-t-[0.5px] border-border-1 bg-panel px-3 pt-2 pb-3"
+      className="relative shrink-0 border-t-[0.5px] border-border-1 bg-panel px-4 pt-2 pb-3"
     >
       {mentionOpen && (
         <div
           role="listbox"
           aria-label="Mention captain or thread"
           data-slot="issue-mention-menu"
-          className="ton-row-enter absolute right-3 bottom-full left-3 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1 shadow-overlay"
+          className="ton-row-enter absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-56 overflow-y-auto rounded-lg border-[0.5px] border-border-2 bg-popover p-1 shadow-overlay"
         >
           {mentionCandidates.map((cand, idx) => (
             <button
@@ -249,7 +249,7 @@ export function IssueCommentComposer({
               submit();
             }
           }}
-          className="max-h-40 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-label text-foreground outline-none placeholder:text-muted-foreground-3"
+          className="max-h-40 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-caption leading-5 text-foreground outline-none placeholder:text-muted-foreground-3"
         />
         <button
           type="submit"
