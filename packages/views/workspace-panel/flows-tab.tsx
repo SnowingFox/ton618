@@ -251,7 +251,7 @@ function JobNode({
       <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", iconOnly && "sr-only", compact && "flex-row items-center gap-2")}>
         <span
           className={cn(
-            finished || compact ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:normal] [word-break:keep-all]",
+            finished || compact ? "truncate text-[12.5px] leading-[16px]" : "line-clamp-2 text-[12.5px] leading-[16px] [overflow-wrap:anywhere] [word-break:normal]",
             finished || step.waiting ? "text-muted-foreground-1" : "font-medium text-foreground",
           )}
         >
@@ -309,7 +309,8 @@ function JobGraph({
   const g = {
     ...base,
     gapX,
-    jobW: Math.max(112, Math.min(compact ? 200 : 224, fitOpen)),
+    // Below ~136px a two-word title breaks mid-word; scroll sideways instead.
+    jobW: Math.max(136, Math.min(compact ? 200 : 224, fitOpen)),
     jobH: compact ? 32 : base.jobH,
     doneH: compact ? 28 : base.doneH,
     gapY: compact ? 6 : base.gapY,
