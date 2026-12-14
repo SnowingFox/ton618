@@ -158,6 +158,14 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A cloud project (no device, TON-74) runs on a cloud machine unless the request names a
+	// target or machine.
+	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && s.machines != nil {
+		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID && strings.TrimSpace(proj.TargetID) == "" {
+			in.RunOn = "cloud"
+		}
+	}
+
 	// Capy-style lazy cloud machine provisioning: when runOn == "cloud" with no pre-existing
 	// machineId, create a sleeping cloud machine attached to this thread/project (starts on first run).
 	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
