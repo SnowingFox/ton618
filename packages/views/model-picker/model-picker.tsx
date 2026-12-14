@@ -38,6 +38,7 @@ import { useNavigation } from "../navigation";
 import {
   filterCompatibleModels,
   findModelEntry,
+  isModelOffered,
   modelEntryKey,
   modelNameKey,
 } from "./model-compat";
@@ -204,10 +205,14 @@ export function ModelPicker({
   const allModels = modelsQuery.data ?? [];
   const quotas = quotasQuery.data ?? [];
 
-  // Strict: only models whose harness list includes the current harness. No fallback.
+  // Strict: only models whose harness list includes the current harness. No fallback. A
+  // subscription signed out on the user's computer isn't offered (unless it is the current pick).
   const harnessModels = React.useMemo(
-    () => filterCompatibleModels(allModels, harness),
-    [allModels, harness],
+    () =>
+      filterCompatibleModels(allModels, harness).filter((m) =>
+        isModelOffered(m, { modelKey, routeId }),
+      ),
+    [allModels, harness, modelKey, routeId],
   );
 
   const activeModel = React.useMemo(

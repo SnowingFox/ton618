@@ -75,6 +75,16 @@ func (c *CodexSource) Discover(ctx context.Context, rt node.NodeRuntime, targetI
 	}
 
 	models := BuiltinCodexModels(routeKind, routeLabel)
+	if authState == protocol.AuthStateSignedOut {
+		// The CLI is installed but signed out: its subscription can't run here. The API server
+		// drops these entries unless the user signed in on the web (SignedOutSubscriptionReason).
+		for i := range models {
+			models[i].Unavailable = true
+			models[i].UnavailableReason = SignedOutSubscriptionReason("Codex")
+			models[i].Connect = "codex"
+			models[i].SignedOut = true
+		}
+	}
 	modelKeys := make([]string, 0, len(models))
 	for _, m := range models {
 		modelKeys = append(modelKeys, m.Key)

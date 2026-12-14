@@ -74,3 +74,8 @@ func DiscoveredProviderMeta(raw string) (name, kind string, routeKind protocol.M
 	}
 }
 
+// SignedOutSubscriptionReason is the UnavailableReason of a subscription whose CLI is installed
+// but signed out on the probed computer (CodexSource / ClaudeSource also set SignedOut).
+func SignedOutSubscriptionReason(label string) string {
+	return label + " is signed out on this computer"
+}

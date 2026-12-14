@@ -107,10 +107,11 @@ func writeMachineError(w http.ResponseWriter, err error) {
 
 func (s *Server) handleMachinesConfig(w http.ResponseWriter, r *http.Request) {
 	if s.machines == nil {
-		// Machines off: the UI still renders the page with an explanatory empty state.
+		// Machines off: the UI renders the section's "turned off" state. No policy: a zero policy
+		// read as "sleeps after 1s idle · hibernates after 1s" (TON-130 F6).
 		writeJSON(w, http.StatusOK, map[string]any{
 			"enabled": false, "sizes": []any{}, "providers": []any{}, "defaultProvider": "docker",
-			"policy": lifecycle.PolicyView{},
+			"policy": nil,
 		})
 		return
 	}

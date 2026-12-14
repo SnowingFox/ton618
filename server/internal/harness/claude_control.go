@@ -452,5 +452,7 @@ func extractClaudeJSONResult(stdout, stderr string, exitCode int) (string, error
 		msg := firstNonEmpty(strings.TrimSpace(stderr), trimmed)
 		return "", fmt.Errorf("claude exited with status %d: %s", exitCode, msg)
 	}
-	return trimmed, nil
+	// Never hand back raw stdout: when the CLI printed stream lines instead of one result object
+	// (older/newer CLI, a wrapper, verbose output) that text became the thread title (TON-130 F4).
+	return "", errors.New("claude title: no result in the CLI output")
 }

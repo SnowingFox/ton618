@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -395,4 +396,81 @@ func TestAutoTitleRulesAndCleanGeneratedTitle(t *testing.T) {
 		t.Fatalf("expected workspace thread.updated broadcast with auto title")
 	}
 	_ = strings.TrimSpace("")
+}
+
+// TON-130 F4: a title generator that answers with stream JSON never becomes the thread title,
+// and the thread keeps its default title so a later pass can retry.
+func TestAutoTitleRejectsJSONOutput(t *testing.T) {
+	for _, in := range []string{
+		`{"type": "system", "subtype": "init", "session_id": "abc"}`,
+		"{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"result\",\"result\":\"x\"}",
+		`["a","b"]`,
+	} {
+		if got := turn.CleanGeneratedTitle(in); got != "" {
+			t.Fatalf("CleanGeneratedTitle(%q) = %q, want rejected", in, got)
+		}
+	}
+	if !turn.LooksLikeJSONOutput("note\n{\"type\":\"assistant\"}") || turn.LooksLikeJSONOutput("Fix {braces} in parser") {
+		t.Fatal("LooksLikeJSONOutput misclassifies")
+	}
+
+	store := newMemStore()
+	store.threads["thr-json"] = protocol.Thread{
+		ID: "thr-json", WorkspaceID: "default", TargetID: "local-target",
+		Title: "New Thread", TitleSource: "default", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, _ harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	var calls atomic.Int32
+	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
+		calls.Add(1)
+		return `{"type": "system", "subtype": "init", "session_id": "abc"}`, nil
+	})
+	if _, err := coord.StartTurn(context.Background(), "thr-json", turn.StartTurnInput{Message: "Why does auth token refresh fail?"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-json")
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(150 * time.Millisecond)
+	thr, _ := store.GetThread(context.Background(), "thr-json")
+	if thr.TitleSource != "default" || strings.Contains(thr.Title, "{") {
+		t.Fatalf("JSON title applied or thread locked: title=%q source=%q", thr.Title, thr.TitleSource)
+	}
+}
+
+// TON-130 F9: a first turn generates its title once, even when generation outlasts the turn.
+func TestAutoTitleRunsOncePerFirstTurn(t *testing.T) {
+	store := newMemStore()
+	store.threads["thr-once"] = protocol.Thread{
+		ID: "thr-once", WorkspaceID: "default", TargetID: "local-target",
+		Title: "New Thread", TitleSource: "default", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
+	}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, _ harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+		return &harness.TurnOutcome{FinalText: "ok"}, nil
+	}})
+	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	var calls atomic.Int32
+	coord.SetTitleGenerator(func(context.Context, protocol.Thread, target.ExecutionTarget, harness.TurnRequest, string) (string, error) {
+		calls.Add(1)
+		time.Sleep(300 * time.Millisecond) // slower than the turn: the post-turn pass sees it in flight
+		return "Debug token refresh", nil
+	})
+	if _, err := coord.StartTurn(context.Background(), "thr-once", turn.StartTurnInput{Message: "Why does auth token refresh fail?"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = coord.WaitThreadIdle(context.Background(), "thr-once")
+	time.Sleep(700 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("title generated %d times for one first turn, want 1", n)
+	}
+	if thr, _ := store.GetThread(context.Background(), "thr-once"); thr.Title != "Debug token refresh" || thr.TitleSource != "auto" {
+		t.Fatalf("title=%q source=%q", thr.Title, thr.TitleSource)
+	}
 }

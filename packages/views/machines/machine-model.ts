@@ -370,6 +370,10 @@ export function describeLifecyclePolicy(
     "idleSleepAfterSeconds" | "hibernateAfterSeconds" | "reclaimAfterSeconds"
   >,
 ): string {
+  // A zero or missing span is "no policy" (machines off), never "after 1s" (TON-130 F6).
+  if (!(policy.idleSleepAfterSeconds > 0) || !(policy.hibernateAfterSeconds > 0) || !(policy.reclaimAfterSeconds > 0)) {
+    return "";
+  }
   return [
     `Sleeps after ${humanizeSpan(policy.idleSleepAfterSeconds)} idle`,
     `hibernates after ${humanizeSpan(policy.hibernateAfterSeconds)}`,

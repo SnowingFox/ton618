@@ -292,36 +292,38 @@ func probeSingleHarness(ctx context.Context, h protocol.HarnessID, execFn func(c
 	return info
 }
 
-// ParseClaudeAuthStatus interprets `claude auth status --json` output.
+// ParseClaudeAuthStatus interprets `claude auth status --json` output. The JSON is the source of
+// truth (`loggedIn`, `authMethod`); only an older CLI without --json falls back to text, where
+// signed-out phrases are checked first because "Not logged in" contains "logged in".
+//
+// Real outputs (Claude Code 2.x):
+//
+//	{"loggedIn":false,"authMethod":"none",...}                     (exit 1)
+//	{"loggedIn":true,"authMethod":"oauth_token",...}
+//	{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY",...}
+//	Not logged in. Run claude auth login to authenticate.          (--text, exit 1)
 func ParseClaudeAuthStatus(stdout, stderr string) (protocol.QuotaAuthState, string) {
 	trimmed := strings.TrimSpace(stdout)
 	if trimmed == "" {
 		trimmed = strings.TrimSpace(stderr)
 	}
 	var payload struct {
-		LoggedIn         bool   `json:"loggedIn"`
+		LoggedIn         *bool  `json:"loggedIn"`
 		AuthMethod       string `json:"authMethod"`
 		APIProvider      string `json:"apiProvider"`
 		SubscriptionType string `json:"subscriptionType"`
 	}
-	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
-		lower := strings.ToLower(trimmed)
-		if strings.Contains(lower, "logged in") {
-			return protocol.AuthStateSubscription, firstNonEmptyLine(trimmed, "")
-		}
-		if strings.Contains(lower, "not logged") || strings.Contains(lower, "signed out") {
-			return protocol.AuthStateSignedOut, ""
-		}
-		return protocol.AuthStateUnknown, firstNonEmptyLine(trimmed, "")
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil || payload.LoggedIn == nil {
+		return parseLoginText(stdout+"\n"+stderr, "")
 	}
-	if !payload.LoggedIn {
+	method := strings.ToLower(strings.TrimSpace(payload.AuthMethod))
+	if !*payload.LoggedIn || method == "none" {
 		return protocol.AuthStateSignedOut, ""
 	}
-	method := strings.ToLower(payload.AuthMethod)
 	switch {
 	case strings.Contains(method, "api"):
 		return protocol.AuthStateAPIKey, "API Key"
-	case strings.Contains(method, "oauth"), strings.Contains(method, "subscription"), method == "":
+	case strings.Contains(method, "oauth"), strings.Contains(method, "subscription"), strings.Contains(method, "claude.ai"), method == "":
 		tier := strings.TrimSpace(payload.SubscriptionType)
 		if tier == "" {
 			tier = "Pro / Max"
@@ -332,21 +334,55 @@ func ParseClaudeAuthStatus(stdout, stderr string) (protocol.QuotaAuthState, stri
 	}
 }
 
-// ParseCodexLoginStatus interprets `codex login status` output.
+// ParseCodexLoginStatus interprets `codex login status`. Codex has no JSON status, so this reads
+// its text, signed-out phrases first ("Not logged in" contains "logged in").
+//
+// Real outputs (codex-cli 0.175):
+//
+//	Not logged in                                                  (exit 1, on stderr)
+//	Logged in using ChatGPT
+//	API key configured - sk-proj-***e1234                          (plus a hint line)
+//	Logged in using an API key - sk-proj-***                       (older CLIs)
+//	Error checking login status: failed to deserialize CLI auth…   (exit 1)
 func ParseCodexLoginStatus(stdout, stderr string) (protocol.QuotaAuthState, string) {
-	combined := strings.TrimSpace(stdout + "\n" + stderr)
+	return parseLoginText(stdout+"\n"+stderr, "ChatGPT")
+}
+
+// signedOutPhrases mark a CLI that is installed but not signed in. Checked before any positive
+// phrase: "not logged in" contains "logged in".
+var signedOutPhrases = []string{
+	"not logged in", "not logged", "logged out", "not signed in", "signed out", "no credentials",
+	"please log in", "please login", "run codex login", "run `codex login`", "run claude auth login",
+	"run /login", "please run /login",
+}
+
+// parseLoginText classifies a CLI's plain-text login status. subscriptionTier names the plan when
+// the text says "ChatGPT" (Codex); an unrecognised positive login keeps the CLI's first line.
+func parseLoginText(text, subscriptionTier string) (protocol.QuotaAuthState, string) {
+	combined := strings.TrimSpace(text)
 	lower := strings.ToLower(combined)
+	if lower == "" {
+		return protocol.AuthStateUnknown, ""
+	}
+	for _, phrase := range signedOutPhrases {
+		if strings.Contains(lower, phrase) {
+			return protocol.AuthStateSignedOut, ""
+		}
+	}
+	// A status the CLI couldn't read (corrupt auth file, keychain locked): not a sign-in.
+	if strings.HasPrefix(lower, "error") || strings.Contains(lower, "error checking login status") {
+		return protocol.AuthStateUnknown, ""
+	}
 	switch {
-	case strings.Contains(lower, "chatgpt"):
-		return protocol.AuthStateSubscription, "ChatGPT"
 	case strings.Contains(lower, "api key"), strings.Contains(lower, "api_key"), strings.Contains(lower, "openai_api_key"):
 		return protocol.AuthStateAPIKey, "API Key"
-	case strings.Contains(lower, "logged in"):
-		return protocol.AuthStateSubscription, firstNonEmptyLine(stdout, stderr)
-	case strings.Contains(lower, "not logged"), strings.Contains(lower, "logged out"), strings.Contains(lower, "signed out"):
-		return protocol.AuthStateSignedOut, ""
+	case subscriptionTier != "" && strings.Contains(lower, "chatgpt"):
+		return protocol.AuthStateSubscription, subscriptionTier
+	case strings.Contains(lower, "logged in"), strings.Contains(lower, "signed in"):
+		// Signed in some other way; the CLI's sentence is not a plan name.
+		return protocol.AuthStateSubscription, ""
 	default:
-		return protocol.AuthStateUnknown, firstNonEmptyLine(stdout, stderr)
+		return protocol.AuthStateUnknown, ""
 	}
 }
 

@@ -832,6 +832,8 @@ export function AddConnectionSheet({
                                 label: "Disconnected",
                                 tone: "disconnected",
                               };
+                            } else if (sub?.authState === "signed_out") {
+                              pill = { label: "Signed out", tone: "muted" };
                             }
                           } else if (preset.id === "magpie") {
                             if (magpieDisconnected) {

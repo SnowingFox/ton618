@@ -213,6 +213,10 @@ func main() {
 			Status: string(info.Status),
 			Node:   &cp,
 		})
+		// TON-130 F5: a device that comes online gets its harnesses probed (paired or reconnected).
+		if apiServer != nil {
+			apiServer.ProbeDeviceOnConnect(info)
+		}
 	})
 
 	nodeHub.SetPublicURL(cfg.PublicURL) // W12: allowed browser origin for /ws/nodes
