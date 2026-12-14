@@ -194,7 +194,7 @@ func TestDevicePairingApproveFlow(t *testing.T) {
 	}](t, rec)
 	nodeID := approved.Pairing.NodeID
 	cleanupPairing(t, store, started.PairingID, nodeID)
-	if !strings.HasPrefix(nodeID, "pool-") || len(nodeID) != len("pool-")+8 {
+	if !strings.HasPrefix(nodeID, "pool-") || len(nodeID) != len("pool-")+32 { // 128-bit ids (TON-114)
 		t.Fatalf("node id = %q", nodeID)
 	}
 	if approved.Device.Name != "Pool A" || approved.Device.Kind != "pool" || approved.Device.Access != "shared" || approved.Device.Online {
@@ -358,7 +358,7 @@ func TestPairingCodeFormat(t *testing.T) {
 	if len(seen) < 190 {
 		t.Fatalf("codes are not random enough: %d unique of 200", len(seen))
 	}
-	if id, _ := newDeviceNodeID("device"); !strings.HasPrefix(id, "device-") || len(id) != 15 {
+	if id, _ := newDeviceNodeID("device"); !strings.HasPrefix(id, "device-") || len(id) != len("device-")+32 {
 		t.Fatalf("device node id %q", id)
 	}
 }
