@@ -396,7 +396,7 @@ func newLarkHarnessWith(t *testing.T, cfg protocol.LarkConnectorConfig, extra fu
 		Logger:      log.New(io.Discard, "", 0),
 		NewLarkAPI:  func(protocol.LarkConnectorConfig) LarkAPI { return h.api },
 		NewLarkStream: func(_ protocol.LarkConnectorConfig, onMessage func(context.Context, *larkim.P2MessageReceiveV1) error, hooks LarkStreamHooks) LarkStream {
-			d := dispatcher.NewEventDispatcher("", "").OnP2MessageReceiveV1(onMessage)
+			d := newLarkEventDispatcher(onMessage)
 			s := &fakeLarkStream{handler: d, hooks: hooks, ready: make(chan struct{})}
 			h.stream <- s
 			return s
@@ -852,5 +852,25 @@ func TestSplitText(t *testing.T) {
 	}
 	if parts := splitText(strings.Repeat("x", 130), 60); len(parts) != 3 {
 		t.Fatalf("hard split: %d parts", len(parts))
+	}
+}
+
+// Reaction events (the app may add the "Typing" reaction) are acknowledged, not reported as
+// "not found handler" failures, and never reach the bot (TON-72).
+func TestLarkDispatcherAcceptsReactionEvents(t *testing.T) {
+	delivered := 0
+	d := newLarkEventDispatcher(func(context.Context, *larkim.P2MessageReceiveV1) error {
+		delivered++
+		return nil
+	})
+	for _, typ := range []string{"im.message.reaction.created_v1", "im.message.reaction.deleted_v1"} {
+		payload := `{"schema":"2.0","header":{"event_id":"ev-` + typ + `","event_type":"` + typ + `","app_id":"cli_x","tenant_key":"t"},` +
+			`"event":{"message_id":"om_1","reaction_type":{"emoji_type":"Typing"},"operator_type":"app","user_id":{"open_id":"ou_bot"}}}`
+		if _, err := d.Do(context.Background(), []byte(payload)); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+	}
+	if delivered != 0 {
+		t.Fatalf("reactions must not be delivered as messages, got %d", delivered)
 	}
 }

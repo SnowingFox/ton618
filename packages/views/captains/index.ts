@@ -9,3 +9,10 @@ export {
 export { CaptainPage } from "./captain-page";
 export { FleetPage } from "./fleet-page";
 export { CaptainRow, SidebarCaptainsSection } from "./captain-sidebar-section";
+export { CaptainSettingsHost } from "./captain-settings";
+export {
+  openCaptainSettings,
+  closeCaptainSettings,
+  useCaptainSettingsState,
+  type CaptainSettingsPane,
+} from "./captain-settings-store";

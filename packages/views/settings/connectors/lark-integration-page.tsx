@@ -10,10 +10,12 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  useCaptains,
   useConnectors,
   useDeleteConnector,
   useTestConnector,
   useUpdateConnector,
+  type CaptainCard,
   type Connector,
 } from "@ton618/core";
 import {
@@ -29,6 +31,8 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { CaptainAvatar } from "../../captains/captain-avatar";
+import { openCaptainSettings } from "../../captains/captain-settings-store";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import { ConnectorDialog, type ConnectorDialogState } from "./connector-dialog";
@@ -57,6 +61,11 @@ export function LarkIntegrationPage(): React.JSX.Element {
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [dialog, setDialog] = React.useState<ConnectorDialogState>(null);
   const status = larkIntegrationStatus(all);
+  const captainsQuery = useCaptains();
+  const captainById = React.useMemo(
+    () => new Map((captainsQuery.data ?? []).map((c) => [c.id, c] as const)),
+    [captainsQuery.data],
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -96,7 +105,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
           ) : larkConnectors.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
               <p className="max-w-sm text-caption text-muted-foreground-2">
-                No Feishu or Lark bot yet. Scan a QR code in Feishu to create one. It takes about a minute.
+                No Feishu or Lark bot yet. Pick a captain, then scan a QR code in Feishu to create its bot. It takes about a minute.
               </p>
               <Button size="sm" variant="outline" onClick={() => setConnectOpen(true)}>
                 <Plus className="size-3.5" />
@@ -105,7 +114,13 @@ export function LarkIntegrationPage(): React.JSX.Element {
             </div>
           ) : (
             larkConnectors.map((c) => (
-              <LarkBotRow key={c.id} connector={c} onEdit={() => setDialog({ mode: "edit", connector: c })} />
+              <LarkBotRow
+                key={c.id}
+                connector={c}
+                captain={captainById.get(c.botId)}
+                captainLoading={captainsQuery.isLoading}
+                onEdit={() => setDialog({ mode: "edit", connector: c })}
+              />
             ))
           )}
         </SettingsCard>
@@ -121,7 +136,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
                 ton618 holds a long connection to Feishu/Lark, so it works behind NAT. Each person links their ton618
                 account on their first message, and only members of this workspace are heard. The bot sees each message as{" "}
                 <code className="font-mono text-micro">[via lark · conversation &lt;id&gt; · from …]</code> and answers with{" "}
-                <code className="font-mono text-micro">ton connectors reply</code>. You can also connect a bot from its Setup tab › Messaging.
+                <code className="font-mono text-micro">ton connectors reply</code>. Each bot binds to one captain; manage it in that captain&apos;s settings › Lark.
               </>
             }
           />
@@ -255,18 +270,30 @@ function RowControls({
   );
 }
 
-function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: () => void }): React.JSX.Element {
+function LarkBotRow({
+  connector: c,
+  captain,
+  captainLoading,
+  onEdit,
+}: {
+  connector: Connector;
+  captain?: CaptainCard;
+  captainLoading: boolean;
+  onEdit: () => void;
+}): React.JSX.Element {
   const status = larkConnectionView(larkConnectionPhase(c));
   const detail = c.lastError || c.notice;
   const region = c.lark?.domain ?? "feishu";
   const appId = c.lark?.appId ?? "";
   const users = c.lark?.allowedUsers.length ?? 0;
+  const captainName = captain?.title || c.botName || c.botId.slice(0, 8);
   return (
     <SettingsRow
+      data-slot="lark-bot-row"
       icon={<LarkLogo className="size-4" />}
       title={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate">{c.name}</span>
+          <span className="truncate">{c.lark?.botName || c.name}</span>
           <Badge variant="outline" className="text-[10px]">
             {larkRegionLabel(region)}
           </Badge>
@@ -277,13 +304,26 @@ function LarkBotRow({ connector: c, onEdit }: { connector: Connector; onEdit: ()
         </span>
       }
       description={
-        <span className="flex flex-col gap-0.5">
-          <span>
-            <span className="font-mono">{appId || "no app id"}</span> · answers as{" "}
-            <AppLink to={`/bots/${c.botId}`} className="text-foreground underline-offset-4 hover:underline">
-              {c.botName || c.botId.slice(0, 8)}
-            </AppLink>
-            {users > 0 && ` · ${users} allowed without linking`}
+        <span className="flex flex-col gap-1">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+            <span>Answers as</span>
+            {captainLoading && !captain ? (
+              <Skeleton className="inline-block h-4 w-24 align-middle" />
+            ) : (
+              <button
+                type="button"
+                data-slot="lark-bot-row-captain"
+                onClick={() => openCaptainSettings(c.botId, "lark")}
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md text-foreground underline-offset-4 hover:underline"
+                title={`Open ${captainName}'s Lark settings`}
+              >
+                <CaptainAvatar avatar={captain?.captainAvatar} name={captainName} seed={c.botId} size={16} />
+                <span className="truncate font-medium">{captainName}</span>
+              </button>
+            )}
+            <span className="text-muted-foreground-3">·</span>
+            <span className="font-mono">{appId || "no app id"}</span>
+            {users > 0 && <span>· {users} allowed without linking</span>}
           </span>
           {detail && <span className={c.lastError ? "text-destructive" : "text-muted-foreground-2"}>{detail}</span>}
         </span>

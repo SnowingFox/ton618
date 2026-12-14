@@ -389,6 +389,9 @@ type LarkRegistrationRequest struct {
 	Region              string
 	NamePreset          string
 	Finish              func(ctx context.Context, res LarkRegistrationResult) (string, error)
+	// OnDone, when set, runs once the session reaches success or error (after the status is
+	// recorded), so the caller can push a realtime event instead of waiting for the next poll.
+	OnDone func(view LarkRegistrationView)
 }
 
 // LarkRegistrationView is a snapshot of a session, safe to show its owner (no device code, no secret).
@@ -431,6 +434,7 @@ type larkRegSession struct {
 	deviceCode string
 	domain     string
 	finish     func(ctx context.Context, res LarkRegistrationResult) (string, error)
+	onDone     func(view LarkRegistrationView)
 	cancel     context.CancelFunc
 	finishedAt time.Time
 }
@@ -486,6 +490,7 @@ func (r *LarkRegistrar) Begin(ctx context.Context, req LarkRegistrationRequest) 
 		deviceCode: begin.DeviceCode,
 		domain:     begin.Domain,
 		finish:     req.Finish,
+		onDone:     req.OnDone,
 		cancel:     cancel,
 	}
 	r.mu.Lock()
@@ -554,7 +559,17 @@ func (r *LarkRegistrar) fail(s *larkRegSession, reason, msg string) {
 	r.mu.Lock()
 	s.view.Status, s.view.Reason, s.view.Message = LarkRegStatusError, reason, msg
 	s.finishedAt = r.cfg.Now()
+	view := s.view
 	r.mu.Unlock()
+	r.done(s, view)
+}
+
+// done tells the caller the session finished (a cancelled session is gone: nobody to tell).
+func (r *LarkRegistrar) done(s *larkRegSession, view LarkRegistrationView) {
+	if s.onDone == nil || view.Reason == LarkRegReasonCancelled {
+		return
+	}
+	s.onDone(view)
 }
 
 func (r *LarkRegistrar) poll(ctx context.Context, s *larkRegSession) {
@@ -671,8 +686,10 @@ func (r *LarkRegistrar) succeed(s *larkRegSession, res LarkRegistrationPoll, reg
 	r.mu.Lock()
 	s.view.Status, s.view.ConnectorID, s.view.Reason, s.view.Message = LarkRegStatusSuccess, connectorID, "", ""
 	s.finishedAt = r.cfg.Now()
+	view := s.view
 	r.mu.Unlock()
-	r.cfg.Logger.Printf("lark registration %s: bot %q (%s app %s) connected as connector %s", s.view.ID, bot.Name, region, res.AppID, connectorID)
+	r.cfg.Logger.Printf("lark registration %s: bot %q (%s app %s) connected as connector %s", view.ID, bot.Name, region, res.AppID, connectorID)
+	r.done(s, view)
 }
 
 func randomRegistrationID() (string, error) {
