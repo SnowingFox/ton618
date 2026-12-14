@@ -56,6 +56,7 @@ import {
   type IssueRowContext,
 } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
+import { FlowsSummaryRow } from "./flows-summary";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
 import {
@@ -73,7 +74,7 @@ export interface BotOverviewProps {
   onOpenSubagent: (taskId: string) => void;
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
-  onOpenTab?: (tab: "integrations") => void;
+  onOpenTab?: (tab: "integrations" | "flows") => void;
   className?: string;
 }
 
@@ -541,6 +542,8 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+      {/* One line into the Flows tab: what was asked and how it is going lives there */}
+      <FlowsSummaryRow captainId={botId} onOpen={() => onOpenTab?.("flows")} />
 
       {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
       {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
