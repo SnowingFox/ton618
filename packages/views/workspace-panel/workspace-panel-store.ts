@@ -5,6 +5,7 @@ import { createStore } from "zustand/vanilla";
 
 export type WorkspacePanelTab =
   | "overview"
+  | "flows"
   | "issues"
   | "integrations"
   | "files"
@@ -26,6 +27,7 @@ export type WorkspacePanelTabId = WorkspacePanelTab | IssueTabId | SideTabId | F
 
 export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "overview",
+  "flows",
   "issues",
   "integrations",
   "files",
@@ -179,7 +181,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview" || tab === "integrations") return prev;
+  if (tab === "overview" || tab === "integrations" || tab === "flows") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -312,17 +314,17 @@ export function closeSideTabState(
 }
 
 /** Tabs that only exist on captain (bot) panels. */
-export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations"];
+export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = ["setup", "integrations", "flows"];
 
 /**
- * Resident tabs are always first, even for saved layouts predating Integrations. An open
- * Subagent tab ranks above Integrations (Overview, Issues, Subagent, Integrations, …).
+ * Resident tabs are always first, even for saved layouts predating them: Overview, Flows,
+ * Issues, then an open Subagent tab (it ranks above Integrations), then Integrations.
  */
 export function visiblePanelTabs(tabs: readonly WorkspacePanelTabId[], isBot: boolean): WorkspacePanelTabId[] {
   if (!isBot) return tabs.filter((tab) => !isBotOnlyWorkspacePanelTab(tab));
   const resident: WorkspacePanelTabId[] = tabs.includes("subagent")
-    ? ["overview", "issues", "subagent", "integrations"]
-    : ["overview", "issues", "integrations"];
+    ? ["overview", "flows", "issues", "subagent", "integrations"]
+    : ["overview", "flows", "issues", "integrations"];
   return [...resident, ...tabs.filter((tab) => !resident.includes(tab))];
 }
 

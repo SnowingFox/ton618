@@ -7,110 +7,94 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// deriveFlowStatuses fills each step's effective Status, Live flag and the flow's Progress and
-// Complete fields from the stored overrides, the linked issues and threads, and the edges.
+// deriveFlowStatuses fills each step's effective issue Status (and Waiting) and the flow's
+// Progress and Complete from stored overrides, linked issues and threads, and the edges.
 // Steps must already carry their Override, Issue, Thread and After fields.
 //
-// Rules, first match wins:
-//  1. a terminal override (done, skipped, failed) stands;
-//  2. a linked issue that is done or cancelled finishes the step (done / skipped), so a stale
-//     "blocked" override never outlives the work;
-//  3. any other override stands (todo is re-derived as ready/waiting from the predecessors);
-//  4. the linked issue: needs you → needs_you, in_review → review, in_progress → working;
-//  5. the linked thread: running → working, waiting on the owner → needs_you, error → failed,
-//     archived (released crew) → done, idle → working (started, not live);
-//  6. otherwise ready when every predecessor is done or skipped, else waiting.
+// A step reads exactly like an issue. First match wins:
+//  1. a finished override (done, cancelled) stands;
+//  2. a linked issue that is done or cancelled finishes the step, so a stale override never
+//     outlives the work;
+//  3. any other override stands;
+//  4. the linked issue's status, with needs_you when its crew waits on the owner (issue.NeedsYou);
+//  5. the linked thread: running → in_progress, waiting on the owner or errored → needs_you,
+//     released (archived) → done, idle → in_progress (started, between turns);
+//  6. otherwise todo; Waiting marks a todo step whose predecessors are not all finished.
 func deriveFlowStatuses(f *protocol.Flow) {
 	byKey := make(map[string]*protocol.FlowStep, len(f.Steps))
 	for i := range f.Steps {
 		byKey[f.Steps[i].Key] = &f.Steps[i]
 	}
-	// Resolve in topological order so "ready" sees its predecessors' final status.
-	order := topoOrder(f.Steps)
-	for _, idx := range order {
+	for _, idx := range topoOrder(f.Steps) {
 		st := &f.Steps[idx]
-		st.Status = deriveOneStep(st, byKey)
+		st.Status = deriveOneStep(st)
+		st.Waiting = false
+		if st.Status == protocol.IssueStatusTodo {
+			for _, k := range st.After {
+				if pred, ok := byKey[k]; ok && !isClosedIssueStatus(pred.Status) {
+					st.Waiting = true
+					break
+				}
+			}
+		}
 	}
 	var p protocol.FlowProgress
 	for _, st := range f.Steps {
 		p.Total++
 		switch st.Status {
-		case protocol.FlowStepDone:
+		case protocol.IssueStatusDone:
 			p.Done++
-		case protocol.FlowStepSkipped:
-			p.Skipped++
-		case protocol.FlowStepWorking:
-			p.Working++
-		case protocol.FlowStepReview:
-			p.Review++
-		case protocol.FlowStepNeedsYou:
+		case protocol.IssueStatusCancelled:
+			p.Cancelled++
+		case protocol.IssueStatusInProgress:
+			p.InProgress++
+		case protocol.IssueStatusInReview:
+			p.InReview++
+		case protocol.IssueStatusNeedsYou:
 			p.NeedsYou++
-		case protocol.FlowStepBlocked:
-			p.Blocked++
-		case protocol.FlowStepFailed:
-			p.Failed++
+		default:
+			p.Todo++
 		}
 	}
 	f.Progress = p
-	f.Complete = p.Total > 0 && p.Done+p.Skipped == p.Total
+	f.Complete = p.Total > 0 && p.Done+p.Cancelled == p.Total
 }
 
-func deriveOneStep(st *protocol.FlowStep, byKey map[string]*protocol.FlowStep) protocol.FlowStepStatus {
+func deriveOneStep(st *protocol.FlowStep) protocol.IssueStatus {
 	ov := st.Override
-	switch ov {
-	case protocol.FlowStepDone, protocol.FlowStepSkipped, protocol.FlowStepFailed:
+	if isClosedIssueStatus(ov) {
 		return ov
+	}
+	if st.Issue != nil && isClosedIssueStatus(st.Issue.Status) {
+		return st.Issue.Status
+	}
+	if ov != "" {
+		return ov
+	}
+	// The crew thread waiting on the owner (or crashed) needs the owner whatever the issue says.
+	if st.Thread != nil && !st.Thread.Archived &&
+		(isAwaitingOwnerThreadStatus(string(st.Thread.Status)) || st.Thread.Status == protocol.ThreadStatusError) {
+		return protocol.IssueStatusNeedsYou
 	}
 	if st.Issue != nil {
-		switch st.Issue.Status {
-		case protocol.IssueStatusDone:
-			return protocol.FlowStepDone
-		case protocol.IssueStatusCancelled:
-			return protocol.FlowStepSkipped
+		if st.Issue.NeedsYou {
+			return protocol.IssueStatusNeedsYou
+		}
+		if st.Issue.Status != protocol.IssueStatusTodo || st.Thread == nil {
+			return st.Issue.Status
 		}
 	}
-	if ov != "" && ov != protocol.FlowStepTodo {
-		return ov
-	}
-	if ov == "" {
-		if st.Issue != nil {
-			switch {
-			case st.Issue.Status == protocol.IssueStatusNeedsYou || st.Issue.NeedsYou:
-				return protocol.FlowStepNeedsYou
-			case st.Issue.Status == protocol.IssueStatusInReview:
-				return protocol.FlowStepReview
-			case st.Issue.Status == protocol.IssueStatusInProgress:
-				if st.Thread != nil && st.Thread.Status == protocol.ThreadStatusError {
-					return protocol.FlowStepFailed
-				}
-				return protocol.FlowStepWorking
-			}
-		}
-		if st.Thread != nil {
-			switch {
-			case st.Thread.Archived:
-				return protocol.FlowStepDone
-			case st.Thread.Status == protocol.ThreadStatusRunning:
-				return protocol.FlowStepWorking
-			case isAwaitingOwnerThreadStatus(string(st.Thread.Status)):
-				return protocol.FlowStepNeedsYou
-			case st.Thread.Status == protocol.ThreadStatusError:
-				return protocol.FlowStepFailed
-			default:
-				return protocol.FlowStepWorking
-			}
+	if st.Thread != nil {
+		switch {
+		case st.Thread.Archived:
+			return protocol.IssueStatusDone
+		case isAwaitingOwnerThreadStatus(string(st.Thread.Status)), st.Thread.Status == protocol.ThreadStatusError:
+			return protocol.IssueStatusNeedsYou
+		default:
+			return protocol.IssueStatusInProgress
 		}
 	}
-	for _, k := range st.After {
-		pred, ok := byKey[k]
-		if !ok {
-			continue
-		}
-		if pred.Status != protocol.FlowStepDone && pred.Status != protocol.FlowStepSkipped {
-			return protocol.FlowStepWaiting
-		}
-	}
-	return protocol.FlowStepReady
+	return protocol.IssueStatusTodo
 }
 
 // topoOrder returns step indexes so every step comes after its predecessors; ties (and any

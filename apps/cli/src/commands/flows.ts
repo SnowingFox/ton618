@@ -42,6 +42,9 @@ export type FlowsCommandOptions = GlobalCliOptions & {
   cancel?: boolean;
   reopen?: boolean;
   limit?: number | string;
+  detail?: string;
+  kind?: string;
+  spec?: string;
 };
 
 const USAGE = `flows <command> [options]
@@ -57,6 +60,9 @@ Commands:
   step add <FL-n> <key>:'<title>'      Add a step (--after a,b  --before c)
   step set <FL-n> <key>                Change a step (--status --note --issue --thread --title --after)
   step rm <FL-n> <key>                 Remove a step (its successors inherit its predecessors)
+  step note <FL-n> <key> '<line>'      Progress note on a step (crew: their own step)
+  propose <FL-n> '<what>' [--detail]   Crew: ask the captain to change the plan
+  accept|decline <FL-n> <proposal>     Captain: apply or reject a proposal
   note <FL-n> '<one line>'             Replace the flow's summary line
   close <FL-n> [--cancel|--reopen]     Close as done (or cancelled / reopen)
   events <FL-n>                        Timeline
@@ -66,7 +72,8 @@ Step specs (create, repeatable): --step '<key>[<pred,pred]:<title>'
   --step 'cookies<repro:Compare cookies' --step 'land<fix,cookies:Review & land'`;
 
 /** Step status names accepted by --status (auto clears the manual override). */
-const STEP_STATUSES = ['auto', 'todo', 'working', 'review', 'blocked', 'needs_you', 'done', 'skipped', 'failed'];
+/** Step statuses are issue statuses (auto clears the manual override). */
+const STEP_STATUSES = ['auto', 'needs_you', 'todo', 'in_progress', 'in_review', 'done', 'cancelled'];
 
 /* -------------------------------------------------------------------------- */
 /* Parsing                                                                    */
@@ -118,7 +125,10 @@ const asList = (v: string | string[] | undefined): string[] =>
 const normalizeStatus = (raw: string | undefined): string | undefined => {
   const v = raw?.trim().toLowerCase().replace(/-/g, '_');
   if (!v) return undefined;
-  const alias: Record<string, string> = { in_progress: 'working', running: 'working', in_review: 'review', cancelled: 'skipped' };
+  const alias: Record<string, string> = {
+    working: 'in_progress', running: 'in_progress', review: 'in_review', blocked: 'needs_you', failed: 'needs_you',
+    skipped: 'cancelled', canceled: 'cancelled', needsyou: 'needs_you',
+  };
   const s = alias[v] ?? v;
   if (!STEP_STATUSES.includes(s)) {
     throw new SilentError(`--status must be one of ${STEP_STATUSES.join('|')}`);
@@ -145,45 +155,35 @@ const palette = (colorize: boolean): Palette =>
     ? { dim: pc.dim, bold: pc.bold, red: pc.red, green: pc.green, yellow: pc.yellow, magenta: pc.magenta, cyan: pc.cyan }
     : { dim: (s) => s, bold: (s) => s, red: (s) => s, green: (s) => s, yellow: (s) => s, magenta: (s) => s, cyan: (s) => s };
 
+/** Same glyph family as `ton issues` (issue status rings). */
 const GLYPH: Record<FlowStepStatus, string> = {
-  done: '●',
-  skipped: '⊘',
-  review: '◕',
-  working: '◐',
   needs_you: '!',
-  blocked: '⊖',
-  failed: '✕',
-  ready: '○',
   todo: '○',
-  waiting: '·',
+  in_progress: '◐',
+  in_review: '◕',
+  done: '●',
+  cancelled: '⊘',
 };
 
 const LABEL: Record<FlowStepStatus, string> = {
-  done: 'done',
-  skipped: 'skipped',
-  review: 'in review',
-  working: 'working',
   needs_you: 'needs you',
-  blocked: 'blocked',
-  failed: 'failed',
-  ready: 'ready',
-  todo: 'to do',
-  waiting: 'waiting',
+  todo: 'todo',
+  in_progress: 'in progress',
+  in_review: 'in review',
+  done: 'done',
+  cancelled: 'cancelled',
 };
 
 const tone = (p: Palette, status: FlowStepStatus): Paint => {
   switch (status) {
     case 'done':
       return p.magenta;
-    case 'review':
+    case 'in_review':
       return p.green;
-    case 'working':
-      return p.cyan;
-    case 'needs_you':
-    case 'failed':
-      return p.red;
-    case 'blocked':
+    case 'in_progress':
       return p.yellow;
+    case 'needs_you':
+      return p.red;
     default:
       return p.dim;
   }
@@ -292,9 +292,9 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean): string[] => {
     const width = Math.max(lane + 1, lanes.length, 1);
     const paint = tone(p, st.status);
     const glyph = paint(GLYPH[st.status] ?? '○');
-    const title = st.status === 'needs_you' || st.status === 'working' ? p.bold(st.title) : st.status === 'waiting' ? p.dim(st.title) : st.title;
+    const title = st.status === 'needs_you' || st.status === 'in_progress' ? p.bold(st.title) : st.waiting ? p.dim(st.title) : st.title;
     const gutter = rail(new Set([...openNow].filter((l) => !forks.includes(l))), width, { lane, glyph });
-    const status = paint(LABEL[st.status] ?? st.status);
+    const status = st.waiting ? p.dim('waiting') : paint(LABEL[st.status] ?? st.status);
     lines.push(`${gutter}${title}  ${status}`);
     const meta: string[] = [];
     if (st.thread?.code) meta.push(st.thread.code + (st.thread.archived ? ' (archived)' : ''));
@@ -304,7 +304,7 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean): string[] => {
     }
     if (st.prs?.length) meta.push(st.prs.map((pr) => (pr.number ? `#${pr.number}` : pr.url)).join(' '));
     if (st.note) meta.push(st.note);
-    else if (st.status === 'waiting' && st.after.length) meta.push(`after ${st.after.join(', ')}`);
+    else if (st.waiting && st.after.length) meta.push(`after ${st.after.join(', ')}`);
     const keyTag = p.dim(`[${st.key}]`);
     // Lanes forked by this step start on the fork line below, not beside its meta line.
     const metaGutter = rail(new Set([...openNow].filter((l) => !forks.includes(l))), width);
@@ -330,7 +330,7 @@ export const formatFlowLanes = (flow: Flow, colorize: boolean): string[] => {
 const progressBar = (flow: Flow, colorize: boolean, width = 14): string => {
   const p = palette(colorize);
   const total = Math.max(1, flow.progress.total);
-  const done = flow.progress.done + (flow.progress.skipped ?? 0);
+  const done = flow.progress.done + (flow.progress.cancelled ?? 0);
   const filled = Math.round((done / total) * width);
   return p.magenta('▰'.repeat(filled)) + p.dim('▱'.repeat(width - filled));
 };
@@ -338,11 +338,9 @@ const progressBar = (flow: Flow, colorize: boolean, width = 14): string => {
 const countsLine = (flow: Flow): string => {
   const pr = flow.progress;
   const parts: string[] = [];
-  if (pr.working) parts.push(`${pr.working} working`);
-  if (pr.review) parts.push(`${pr.review} in review`);
   if (pr.needsYou) parts.push(`${pr.needsYou} needs you`);
-  if (pr.blocked) parts.push(`${pr.blocked} blocked`);
-  if (pr.failed) parts.push(`${pr.failed} failed`);
+  if (pr.inProgress) parts.push(`${pr.inProgress} in progress`);
+  if (pr.inReview) parts.push(`${pr.inReview} in review`);
   return parts.join(' · ');
 };
 
@@ -356,9 +354,19 @@ export const formatFlowShow = (flow: Flow, now: Date, colorize: boolean): string
   }
   if (flow.summary) lines.push(flow.summary);
   const counts = countsLine(flow);
-  lines.push(`${progressBar(flow, colorize)}  ${flow.progress.done + (flow.progress.skipped ?? 0)}/${flow.progress.total}${counts ? '  ' + counts : ''}`);
+  lines.push(`${progressBar(flow, colorize)}  ${flow.progress.done + (flow.progress.cancelled ?? 0)}/${flow.progress.total}${counts ? '  ' + counts : ''}`);
   lines.push('');
   lines.push(...formatFlowLanes(flow, colorize));
+  const pending = flow.proposals ?? [];
+  if (pending.length) {
+    lines.push('');
+    lines.push(p.bold(`Proposals waiting for the captain (${pending.length})`));
+    for (const pr of pending) {
+      const from = pr.fromThreadCode || pr.fromName || pr.fromKind;
+      lines.push(`  ${p.dim(pr.id.slice(0, 8))}  ${pr.summary}  ${p.dim(`— ${from}`)}`);
+      if (pr.detail) lines.push(`            ${p.dim(truncate(pr.detail, 120))}`);
+    }
+  }
   return lines.join('\n');
 };
 
@@ -368,7 +376,7 @@ export const formatFlowList = (flows: Flow[], now: Date, colorize: boolean): str
   const codeW = Math.max(...flows.map((f) => f.code.length));
   return flows
     .map((f) => {
-      const done = `${f.progress.done + (f.progress.skipped ?? 0)}/${f.progress.total}`;
+      const done = `${f.progress.done + (f.progress.cancelled ?? 0)}/${f.progress.total}`;
       const counts = countsLine(f);
       const state = f.state === 'active' ? formatRelativeTime(f.lastActivityAt, now) : f.state;
       const code = f.code + ' '.repeat(Math.max(0, codeW - visibleLength(f.code)));
@@ -568,6 +576,14 @@ export const runFlowsCommand = async (
           const flow = await withApiHints(hints(ref), () => client.updateFlowStep(ref, key, patch));
           return printFlow(flow, `Updated [${key}] in`);
         }
+        case 'note': {
+          const ref = flowRef(rawRef, "step note <FL-n> <key> '<one line>'");
+          const key = rawKey?.trim().toLowerCase();
+          const text = more.join(' ').trim();
+          if (!key || !text) throw new SilentError("Usage: ton flows step note <FL-n> <key> '<one line>'");
+          const flow = await withApiHints(hints(ref), () => client.updateFlowStep(ref, key, { note: text }));
+          return printFlow(flow, `Noted on [${key}] in`);
+        }
         case 'rm':
         case 'remove':
         case 'delete': {
@@ -605,6 +621,55 @@ export const runFlowsCommand = async (
       const state = options.reopen ? 'active' : options.cancel ? 'cancelled' : 'done';
       const flow = await withApiHints(hints(ref), () => client.updateFlow(ref, { state }));
       return printFlow(flow, state === 'active' ? 'Reopened' : state === 'cancelled' ? 'Cancelled' : 'Closed');
+    }
+
+    case 'propose': {
+      const ref = flowRef(rest[0], "propose <FL-n> '<what>' [--detail '<why>'] [--step <key>] [--kind add|split|reorder|drop]");
+      const summary = rest.slice(1).join(' ').trim();
+      if (!summary) throw new SilentError("Usage: ton flows propose <FL-n> '<what>' [--detail '<why>'] [--step <key>]");
+      let spec: { steps: FlowStepSpec[]; prune?: boolean } | undefined;
+      const specFile = optString(options.spec);
+      if (specFile) {
+        try {
+          spec = JSON.parse(readTextFile(specFile, runtime));
+        } catch (error) {
+          if (error instanceof SilentError) throw error;
+          throw new SilentError(`${specFile} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      const proposal = await withApiHints(hints(ref), () =>
+        client.proposeFlowChange(ref, {
+          summary,
+          detail: optString(options.detail),
+          stepKey: optString(options.step)?.toLowerCase(),
+          kind: optString(options.kind),
+          spec,
+        })
+      );
+      if (isJsonMode(options)) {
+        writeJson(runtime, proposal);
+        return 0;
+      }
+      writeLine(runtime, `Proposed on ${ref} (${proposal.id.slice(0, 8)}): ${proposal.summary}`);
+      writeLine(runtime, 'The captain decides with `ton flows accept|decline ' + ref + ' ' + proposal.id.slice(0, 8) + '`.');
+      return 0;
+    }
+
+    case 'accept':
+    case 'decline': {
+      const ref = flowRef(rest[0], `${subcommand} <FL-n> <proposal-id>`);
+      const pid = rest[1]?.trim();
+      if (!pid) throw new SilentError(`Usage: ton flows ${subcommand} <FL-n> <proposal-id> (see \`ton flows show ${ref}\`)`);
+      const proposal = await withApiHints(hints(ref), () => client.decideFlowProposal(ref, pid, subcommand === 'accept'));
+      if (isJsonMode(options)) {
+        writeJson(runtime, proposal);
+        return 0;
+      }
+      writeLine(runtime, `${subcommand === 'accept' ? 'Accepted' : 'Declined'}: ${proposal.summary}`);
+      if (subcommand === 'accept' && !proposal.spec) {
+        writeLine(runtime, 'It carried no spec: apply the change yourself with `ton flows step add|set|rm`.');
+      }
+      return 0;
     }
 
     case 'events':
@@ -657,6 +722,9 @@ export const registerFlowsCommand = (cli: CAC, runtime: TonCommandRuntime): void
     .option('--cancel', 'Close as cancelled (close)')
     .option('--reopen', 'Reopen a closed flow (close)')
     .option('--limit <n>', 'Max flows (list)')
+    .option('--detail <text>', 'Why the change is needed (propose)')
+    .option('--kind <kind>', 'add | split | reorder | drop (propose)')
+    .option('--spec <file|->', 'Steps to apply if the captain accepts, JSON like `apply` (propose)')
     .action((args: string[] | undefined, options: FlowsCommandOptions) =>
       runFlowsCommand((args ?? []).map(String), options, runtime)
     );

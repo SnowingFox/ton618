@@ -13,7 +13,7 @@ func step(key string, after ...string) protocol.FlowStep {
 	return protocol.FlowStep{Key: key, Title: key, After: after}
 }
 
-func TestDeriveFlowStatuses(t *testing.T) {
+func TestDeriveFlowStatusesUseIssueStatuses(t *testing.T) {
 	repro := step("repro")
 	repro.Thread = &protocol.FlowStepThreadRef{ID: "t1", Status: protocol.ThreadStatusIdle, Archived: true}
 	fix := step("fix", "repro")
@@ -24,28 +24,34 @@ func TestDeriveFlowStatuses(t *testing.T) {
 	private := step("private", "repro")
 	private.Thread = &protocol.FlowStepThreadRef{ID: "t3", Status: protocol.ThreadStatusAwaitingQuestion}
 	docs := step("docs", "repro")
-	docs.Override = protocol.FlowStepBlocked
+	docs.Override = protocol.IssueStatusNeedsYou
 	land := step("land", "fix", "cookies", "private")
 	notes := step("notes", "repro")
 	f := protocol.Flow{Steps: []protocol.FlowStep{land, notes, docs, private, cookies, fix, repro}}
 	deriveFlowStatuses(&f)
 
-	want := map[string]protocol.FlowStepStatus{
-		"repro":   protocol.FlowStepDone,
-		"fix":     protocol.FlowStepWorking,
-		"cookies": protocol.FlowStepReview,
-		"private": protocol.FlowStepNeedsYou,
-		"docs":    protocol.FlowStepBlocked,
-		"land":    protocol.FlowStepWaiting,
-		"notes":   protocol.FlowStepReady,
+	want := map[string]protocol.IssueStatus{
+		"repro":   protocol.IssueStatusDone,
+		"fix":     protocol.IssueStatusInProgress,
+		"cookies": protocol.IssueStatusInReview,
+		"private": protocol.IssueStatusNeedsYou,
+		"docs":    protocol.IssueStatusNeedsYou,
+		"land":    protocol.IssueStatusTodo,
+		"notes":   protocol.IssueStatusTodo,
 	}
 	for _, st := range f.Steps {
 		if st.Status != want[st.Key] {
 			t.Errorf("%s: status %q, want %q", st.Key, st.Status, want[st.Key])
 		}
+		if st.Key == "land" && !st.Waiting {
+			t.Error("land waits on unfinished steps")
+		}
+		if st.Key == "notes" && st.Waiting {
+			t.Error("notes' only predecessor is done: not waiting")
+		}
 	}
 	p := f.Progress
-	if p.Total != 7 || p.Done != 1 || p.Working != 1 || p.Review != 1 || p.NeedsYou != 1 || p.Blocked != 1 {
+	if p.Total != 7 || p.Done != 1 || p.InProgress != 1 || p.InReview != 1 || p.NeedsYou != 2 || p.Todo != 2 {
 		t.Errorf("progress = %+v", p)
 	}
 	if f.Complete {
@@ -53,46 +59,61 @@ func TestDeriveFlowStatuses(t *testing.T) {
 	}
 }
 
-func TestDeriveStepIssueDoneBeatsStaleOverride(t *testing.T) {
+func TestDeriveIssueDoneBeatsStaleOverride(t *testing.T) {
 	a := step("a")
-	a.Override = protocol.FlowStepBlocked
+	a.Override = protocol.IssueStatusNeedsYou
 	a.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusDone}
 	b := step("b", "a")
-	b.Override = protocol.FlowStepSkipped
+	b.Override = protocol.IssueStatusCancelled
 	f := protocol.Flow{Steps: []protocol.FlowStep{a, b}}
 	deriveFlowStatuses(&f)
-	if f.Steps[0].Status != protocol.FlowStepDone || f.Steps[1].Status != protocol.FlowStepSkipped {
+	if f.Steps[0].Status != protocol.IssueStatusDone || f.Steps[1].Status != protocol.IssueStatusCancelled {
 		t.Fatalf("got %q, %q", f.Steps[0].Status, f.Steps[1].Status)
 	}
 	if !f.Complete {
-		t.Error("done + skipped should be complete")
+		t.Error("done + cancelled should be complete")
 	}
 }
 
-func TestDeriveTodoOverrideStillWaitsOnPredecessors(t *testing.T) {
+func TestDeriveIssueNeedsYouAndThreads(t *testing.T) {
 	a := step("a")
-	a.Override = protocol.FlowStepWorking
-	b := step("b", "a")
-	b.Override = protocol.FlowStepTodo
-	f := protocol.Flow{Steps: []protocol.FlowStep{a, b}}
-	deriveFlowStatuses(&f)
-	if f.Steps[1].Status != protocol.FlowStepWaiting {
-		t.Fatalf("todo after a working step = %q, want waiting", f.Steps[1].Status)
-	}
-}
-
-func TestDeriveFailedThreadAndIdleThread(t *testing.T) {
-	a := step("a")
-	a.Thread = &protocol.FlowStepThreadRef{Status: protocol.ThreadStatusError}
+	a.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusInProgress, NeedsYou: true}
 	b := step("b")
-	b.Thread = &protocol.FlowStepThreadRef{Status: protocol.ThreadStatusIdle}
-	f := protocol.Flow{Steps: []protocol.FlowStep{a, b}}
+	b.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusInProgress}
+	b.Thread = &protocol.FlowStepThreadRef{Status: protocol.ThreadStatusError}
+	c := step("c")
+	c.Thread = &protocol.FlowStepThreadRef{Status: protocol.ThreadStatusIdle}
+	d := step("d")
+	d.Issue = &protocol.FlowStepIssueRef{Status: protocol.IssueStatusTodo}
+	d.Thread = &protocol.FlowStepThreadRef{Status: protocol.ThreadStatusRunning}
+	f := protocol.Flow{Steps: []protocol.FlowStep{a, b, c, d}}
 	deriveFlowStatuses(&f)
-	if f.Steps[0].Status != protocol.FlowStepFailed {
-		t.Errorf("error thread = %q", f.Steps[0].Status)
+	got := []protocol.IssueStatus{f.Steps[0].Status, f.Steps[1].Status, f.Steps[2].Status, f.Steps[3].Status}
+	want := []protocol.IssueStatus{protocol.IssueStatusNeedsYou, protocol.IssueStatusNeedsYou, protocol.IssueStatusInProgress, protocol.IssueStatusInProgress}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Errorf("step %d = %q, want %q", i, got[i], want[i])
+		}
 	}
-	if f.Steps[1].Status != protocol.FlowStepWorking {
-		t.Errorf("idle linked thread = %q, want working (started, between turns)", f.Steps[1].Status)
+}
+
+func TestNormalizeFlowStepStatusFoldsToIssueStatuses(t *testing.T) {
+	cases := map[string]protocol.IssueStatus{
+		"":            "",
+		"auto":        "",
+		"working":     protocol.IssueStatusInProgress,
+		"in-progress": protocol.IssueStatusInProgress,
+		"review":      protocol.IssueStatusInReview,
+		"blocked":     protocol.IssueStatusNeedsYou,
+		"failed":      protocol.IssueStatusNeedsYou,
+		"skipped":     protocol.IssueStatusCancelled,
+		"done":        protocol.IssueStatusDone,
+		"todo":        protocol.IssueStatusTodo,
+	}
+	for in, want := range cases {
+		if got := protocol.NormalizeFlowStepStatus(in); got != want {
+			t.Errorf("NormalizeFlowStepStatus(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
@@ -133,8 +154,7 @@ func TestTopoOrderKeepsPositionForTies(t *testing.T) {
 	for _, i := range order {
 		keys = append(keys, steps[i].Key)
 	}
-	got := keys[0] + keys[1] + keys[2] + keys[3]
-	if got != "abcland" {
+	if got := keys[0] + keys[1] + keys[2] + keys[3]; got != "abcland" {
 		t.Fatalf("order = %v", keys)
 	}
 }

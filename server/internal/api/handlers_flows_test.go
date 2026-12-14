@@ -78,17 +78,41 @@ func TestFlowsAPI(t *testing.T) {
 		t.Fatalf("created = %+v", flow)
 	}
 
-	// Crew of the captain may reshape it.
+	// Crew may not reshape the plan: they propose, the captain accepts.
 	if rec := do("POST", "/api/flows/"+flow.Code+"/steps", crew.ID, protocol.AddFlowStepRequest{
 		FlowStepSpec: protocol.FlowStepSpec{Key: "private", Title: "Private browsing", After: []string{"repro"}},
-		Before:       []string{"land"},
-	}); rec.Code != http.StatusCreated {
-		t.Fatalf("crew add step: %d %s", rec.Code, rec.Body)
+	}); rec.Code != http.StatusForbidden || !bytes.Contains(rec.Body.Bytes(), []byte("ton flows propose")) {
+		t.Fatalf("crew add step: %d %s (want 403 with a propose hint)", rec.Code, rec.Body)
 	}
+	rec = do("POST", "/api/flows/"+flow.Code+"/proposals", crew.ID, protocol.CreateFlowProposalRequest{
+		Kind: "add", Summary: "Also check private browsing",
+		Spec: &protocol.ApplyFlowSpecRequest{Steps: []protocol.FlowStepSpec{
+			{Key: "private", Title: "Private browsing", After: []string{"repro"}},
+			{Key: "land", After: []string{"fix", "private"}},
+		}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("crew propose: %d %s", rec.Code, rec.Body)
+	}
+	var prop protocol.FlowProposal
+	_ = json.Unmarshal(rec.Body.Bytes(), &prop)
+	if rec := do("POST", "/api/flows/"+flow.Code+"/proposals/"+prop.ID+"/accept", crew.ID, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("crew accepting its own proposal: %d, want 403", rec.Code)
+	}
+	if rec := do("POST", "/api/flows/"+flow.Code+"/proposals/"+prop.ID+"/accept", atlas.ID, nil); rec.Code != http.StatusOK {
+		t.Fatalf("captain accept: %d %s", rec.Code, rec.Body)
+	}
+	// Crew may note progress on their own step only.
 	note := "needs a test account"
+	if rec := do("PATCH", "/api/flows/"+flow.Code+"/steps/fix", crew.ID, protocol.UpdateFlowStepRequest{Note: &note}); rec.Code != http.StatusOK {
+		t.Fatalf("crew note on own step: %d %s", rec.Code, rec.Body)
+	}
 	status := "needs_you"
-	if rec := do("PATCH", "/api/flows/"+flow.Code+"/steps/private", crew.ID, protocol.UpdateFlowStepRequest{Status: &status, Note: &note}); rec.Code != http.StatusOK {
-		t.Fatalf("crew patch step: %d %s", rec.Code, rec.Body)
+	if rec := do("PATCH", "/api/flows/"+flow.Code+"/steps/fix", crew.ID, protocol.UpdateFlowStepRequest{Status: &status}); rec.Code != http.StatusForbidden {
+		t.Fatalf("crew status on own step: %d, want 403", rec.Code)
+	}
+	if rec := do("PATCH", "/api/flows/"+flow.Code+"/steps/private", atlas.ID, protocol.UpdateFlowStepRequest{Status: &status, Note: &note}); rec.Code != http.StatusOK {
+		t.Fatalf("captain patch step: %d %s", rec.Code, rec.Body)
 	}
 	// Another captain's crew may not.
 	if rec := do("PATCH", "/api/flows/"+flow.Code+"/steps/private", stranger.ID, protocol.UpdateFlowStepRequest{Note: &note}); rec.Code != http.StatusForbidden {
@@ -108,7 +132,7 @@ func TestFlowsAPI(t *testing.T) {
 	rec = do("GET", "/api/flows?captainId="+atlas.Code+"&state=active", "", nil)
 	var list []protocol.Flow
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
-	if rec.Code != http.StatusOK || len(list) != 1 || list[0].Progress.NeedsYou != 1 || list[0].Progress.Working != 1 {
+	if rec.Code != http.StatusOK || len(list) != 1 || list[0].Progress.NeedsYou != 1 || list[0].Progress.InProgress != 1 {
 		t.Fatalf("list: %d %+v", rec.Code, list)
 	}
 	rec = do("GET", "/api/flows/"+flow.Code, "", nil)

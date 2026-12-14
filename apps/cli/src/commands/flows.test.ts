@@ -24,17 +24,17 @@ const FLOW: Flow = {
   summary: 'Fix landed; cookies blocked on staging',
   request: { text: '修复 Safari 登录后丢失回跳地址', turnIndex: 4 },
   state: 'active',
-  progress: { total: 5, done: 1, working: 1, needsYou: 1, blocked: 1 },
+  progress: { total: 5, done: 1, inProgress: 1, needsYou: 2, todo: 1 },
   steps: [
     step('repro', [], 'done', { title: 'Reproduce in Safari 18', thread: { id: 't1', code: 'TH-398', status: 'idle' } }),
-    step('fix', ['repro'], 'working', {
+    step('fix', ['repro'], 'in_progress', {
       title: 'Restore return URL',
       thread: { id: 't2', code: 'TH-402', status: 'running' },
       issue: { id: 'i1', code: 'TON-88', title: 'x', status: 'in_progress', subIssueCount: 3, subIssueDoneCount: 2 },
     }),
-    step('cookies', ['repro'], 'blocked', { title: 'Compare session cookies', note: 'Waiting on staging' }),
+    step('cookies', ['repro'], 'needs_you', { title: 'Compare session cookies', note: 'Waiting on staging' }),
     step('private', ['repro'], 'needs_you', { title: 'Private browsing' }),
-    step('land', ['fix', 'cookies', 'private'], 'waiting', { title: 'Review & land' }),
+    step('land', ['fix', 'cookies', 'private'], 'todo', { title: 'Review & land', waiting: true }),
   ],
   createdAt: '2026-12-14T09:00:00Z',
   updatedAt: '2026-12-14T10:00:00Z',
@@ -67,7 +67,7 @@ describe('rendering', () => {
     const text = lines.join('\n');
     expect(text).toContain('├─┬─╮');
     expect(text).toContain('├─┴─╯');
-    expect(text).toMatch(/◐ .*Restore return URL  working/);
+    expect(text).toMatch(/◐ .*Restore return URL  in progress/);
     expect(text).toContain('[fix] TH-402 · TON-88 2/3');
     expect(text).toContain('[cookies] Waiting on staging');
     expect(text).toContain('[land] after fix, cookies, private');
@@ -77,12 +77,12 @@ describe('rendering', () => {
     const out = stripAnsi(formatFlowShow(FLOW, new Date('2026-12-14T10:05:00Z'), false));
     expect(out).toContain('Safari login fix  FL-3');
     expect(out).toContain('“修复 Safari 登录后丢失回跳地址” — owner');
-    expect(out).toContain('1/5  1 working · 1 needs you · 1 blocked');
+    expect(out).toContain('1/5  2 needs you · 1 in progress');
   });
 
   test('list shows one line per flow', () => {
     const out = stripAnsi(formatFlowList([FLOW], new Date('2026-12-14T10:05:00Z'), false));
-    expect(out).toMatch(/^FL-3 {2}▰+▱+ +1\/5 {2}Safari login fix {2}· 1 working · 1 needs you · 1 blocked {2}5m/);
+    expect(out).toMatch(/^FL-3 {2}▰+▱+ +1\/5 {2}Safari login fix {2}· 2 needs you · 1 in progress {2}5m/);
   });
 });
 
@@ -132,7 +132,7 @@ describe('ton flows', () => {
       runtime
     );
     expect(code).toBe(0);
-    expect(requests.at(-1)?.body).toEqual({ status: 'blocked', note: 'Waiting on staging', thread: THREAD_ID });
+    expect(requests.at(-1)?.body).toEqual({ status: 'needs_you', note: 'Waiting on staging', thread: THREAD_ID });
   });
 
   test('step add with --after/--before', async () => {
@@ -152,6 +152,20 @@ describe('ton flows', () => {
     expect(code).not.toBe(0);
     expect(output.stderr).toContain('--status must be one of');
     expect(requests.length).toBe(0);
+  });
+
+  test('crew propose a change; the captain accepts it', async () => {
+    const proposal = { id: 'abcdef12-0000-4000-8000-000000000000', flowId: 'flow-1', kind: 'split_step', summary: 'Split e2e', state: 'pending', fromKind: 'thread', createdAt: '2026-12-14T10:00:00Z' };
+    const { runtime, output, requests } = createTestRuntime(({ method, path }) => {
+      if (method === 'POST' && path === '/api/flows/FL-3/proposals') return { status: 201, body: proposal };
+      if (method === 'POST' && path === '/api/flows/FL-3/proposals/abcdef12/accept') return { body: { ...proposal, state: 'accepted' } };
+      return { status: 404, body: { message: 'not found' } };
+    });
+    expect(await runCli(['node', 'ton', 'flows', 'propose', 'FL-3', 'Split e2e', '--detail', 'Firefox needs a shim', '--kind', 'split'], '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)?.body).toEqual({ summary: 'Split e2e', detail: 'Firefox needs a shim', kind: 'split' });
+    expect(stripAnsi(output.stdout)).toContain('ton flows accept|decline FL-3 abcdef12');
+    expect(await runCli(['node', 'ton', 'flows', 'accept', 'FL-3', 'abcdef12'], '/repo', runtime)).toBe(0);
+    expect(stripAnsi(output.stdout)).toContain('Accepted: Split e2e');
   });
 
   test('older servers get an upgrade hint', async () => {

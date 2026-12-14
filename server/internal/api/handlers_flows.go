@@ -6,12 +6,14 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // Flows: a captain's drawn plan for one owner request (`ton flows`). Steps link to issues and
@@ -77,13 +79,38 @@ func captainOf(th protocol.Thread) string {
 	}
 }
 
-// mayEditFlow: people may edit any flow of their workspace; an agent only its own captain's.
-func (s *Server) mayEditFlow(r *http.Request, flow protocol.Flow) bool {
+// flowRole is how the caller relates to a flow: the owner (a person) and the captain (and its
+// integration threads, which act as the captain) shape the plan; crew of that captain may only
+// propose changes and note progress on their own step; anyone else may only read.
+type flowRole int
+
+const (
+	flowRoleNone flowRole = iota
+	flowRoleCrew
+	flowRoleCaptain
+)
+
+func (s *Server) flowRoleOf(r *http.Request, flow protocol.Flow) (flowRole, protocol.Thread) {
 	th, ok := s.actingThread(r)
 	if !ok {
-		return auth.FromContext(r.Context()).Kind != auth.PrincipalTurn
+		if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+			return flowRoleNone, protocol.Thread{}
+		}
+		return flowRoleCaptain, protocol.Thread{} // the owner
 	}
-	return captainOf(th) == flow.CaptainID
+	switch {
+	case th.ID == flow.CaptainID || (th.IntegrationBotID != "" && th.IntegrationBotID == flow.CaptainID):
+		return flowRoleCaptain, th
+	case th.CaptainID == flow.CaptainID:
+		return flowRoleCrew, th
+	default:
+		return flowRoleNone, th
+	}
+}
+
+func (s *Server) mayEditFlow(r *http.Request, flow protocol.Flow) bool {
+	role, _ := s.flowRoleOf(r, flow)
+	return role == flowRoleCaptain
 }
 
 func (s *Server) loadFlow(w http.ResponseWriter, r *http.Request) (protocol.Flow, bool) {
@@ -102,7 +129,11 @@ func (s *Server) loadEditableFlow(w http.ResponseWriter, r *http.Request) (proto
 		return f, false
 	}
 	if !s.mayEditFlow(r, f) {
-		writeError(w, http.StatusForbidden, "forbidden", "only "+f.Code+"'s captain, its crew or the owner may change it")
+		msg := "only " + f.Code + "'s captain or the owner may change the plan"
+		if role, _ := s.flowRoleOf(r, f); role == flowRoleCrew {
+			msg += "; crew propose instead: `ton flows propose " + f.Code + " '<what and why>'`"
+		}
+		writeError(w, http.StatusForbidden, "forbidden", msg)
 		return protocol.Flow{}, false
 	}
 	return f, true
@@ -408,7 +439,7 @@ func (s *Server) handleAddFlowStep(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
-	f, ok := s.loadEditableFlow(w, r)
+	f, ok := s.loadFlow(w, r)
 	if !ok {
 		return
 	}
@@ -416,6 +447,25 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
+	}
+	// Crew may only note progress on their own step; everything else goes through a proposal.
+	if role, th := s.flowRoleOf(r, f); role != flowRoleCaptain {
+		key := db.NormalizeFlowStepKey(chi.URLParam(r, "key"))
+		ownStep := false
+		for _, st := range f.Steps {
+			if st.Key == key && st.Thread != nil && st.Thread.ID == th.ID {
+				ownStep = true
+			}
+		}
+		noteOnly := in.Note != nil && in.Title == nil && in.Status == nil && in.Issue == nil && in.Thread == nil && in.After == nil && len(in.Before) == 0
+		if role != flowRoleCrew || !ownStep || !noteOnly {
+			msg := "only " + f.Code + "'s captain or the owner may change the plan"
+			if role == flowRoleCrew {
+				msg += "; crew may `--note` their own step, and propose everything else: `ton flows propose " + f.Code + " '<what and why>'`"
+			}
+			writeError(w, http.StatusForbidden, "forbidden", msg)
+			return
+		}
 	}
 	ctx := s.issueActorContext(r)
 	patch := db.StepPatch{Title: in.Title, Status: in.Status, Note: in.Note}
@@ -536,5 +586,92 @@ func (s *Server) linkCrewToFlowStep(r *http.Request, wsID, flowRef, stepKey stri
 	}
 	if fresh, err := s.db.GetFlow(ctx, wsID, f.ID); err == nil {
 		s.broadcastFlowEvent("flow.updated", fresh.WorkspaceID, fresh.ID, &fresh)
+	}
+}
+
+func (s *Server) handleCreateFlowProposal(w http.ResponseWriter, r *http.Request) {
+	f, ok := s.loadFlow(w, r)
+	if !ok {
+		return
+	}
+	if role, _ := s.flowRoleOf(r, f); role == flowRoleNone {
+		writeError(w, http.StatusForbidden, "forbidden", "only "+f.Code+"'s captain, its crew or the owner may propose changes")
+		return
+	}
+	var in protocol.CreateFlowProposalRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	p, err := s.db.CreateFlowProposal(s.issueActorContext(r), f.ID, in)
+	if err != nil {
+		writeFlowError(w, err, "flow not found")
+		return
+	}
+	s.broadcastFlowChanged(r, f.ID)
+	s.wakeCaptainForProposal(r, f, p)
+	writeJSON(w, http.StatusCreated, p)
+}
+
+// wakeCaptainForProposal tells the captain a crew thread proposed a change, the way a crew
+// message would (steers a live turn, else starts one). The owner's own proposals need no wake:
+// the owner can accept them directly.
+func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, p protocol.FlowProposal) {
+	if s.coordinator == nil {
+		return
+	}
+	role, sender := s.flowRoleOf(r, f)
+	if role != flowRoleCrew || sender.ID == "" {
+		return
+	}
+	msg := threadMessageHeader(sender) + "\n" +
+		"[flow proposal] " + f.Code + " " + f.Title + ": " + p.Summary
+	if p.Detail != "" {
+		msg += "\n" + p.Detail
+	}
+	msg += "\nDecide with `ton flows accept " + f.Code + " " + p.ID[:8] + "` or `ton flows decline " + f.Code + " " + p.ID[:8] + "` (`ton flows show " + f.Code + "` first)."
+	_, callerUserID := s.machineWorkspace(r)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = s.coordinator.SendOrSteer(ctx, f.CaptainID, turn.StartTurnInput{
+			Message:  msg,
+			UserID:   callerUserID,
+			AutoWake: true,
+			Source: &protocol.MessageSource{
+				Kind: protocol.MessageSourceThread, ThreadID: sender.ID,
+				ThreadCode: strings.TrimSpace(sender.Code), Title: strings.TrimSpace(sender.Title),
+			},
+		})
+	}()
+}
+
+// handleDecideFlowProposal is POST /api/flows/{id}/proposals/{pid}/accept|decline (captain or owner).
+func (s *Server) handleDecideFlowProposal(accept bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f, ok := s.loadEditableFlow(w, r)
+		if !ok {
+			return
+		}
+		pid := strings.TrimSpace(chi.URLParam(r, "pid"))
+		for _, cand := range f.Proposals {
+			if strings.HasPrefix(cand.ID, pid) && len(pid) >= 6 {
+				pid = cand.ID
+				break
+			}
+		}
+		p, err := s.db.DecideFlowProposal(s.issueActorContext(r), f.ID, pid, accept)
+		if err != nil {
+			writeFlowError(w, err, "proposal not found")
+			return
+		}
+		s.broadcastFlowChanged(r, f.ID)
+		writeJSON(w, http.StatusOK, p)
+	}
+}
+
+func (s *Server) broadcastFlowChanged(r *http.Request, flowID string) {
+	if f, err := s.db.GetFlow(r.Context(), s.callerWorkspaceID(r), flowID); err == nil {
+		s.broadcastFlowEvent("flow.updated", f.WorkspaceID, f.ID, &f)
 	}
 }

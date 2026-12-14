@@ -8,8 +8,6 @@ import {
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
-  type Flow,
-  type FlowStep,
   type Issue,
   type PrefetchThreadOnHover,
   type PullRequestInfo,
@@ -58,7 +56,6 @@ import {
   type IssueRowContext,
 } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
-import { FlowsSection } from "./flows-section";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { useBotIdentity } from "./issues-tab";
 import {
@@ -77,9 +74,6 @@ export interface BotOverviewProps {
   onNavigateThread?: (threadId: string) => void;
   /** Opens a panel tab (the Integrations summary links to the Integrations view). */
   onOpenTab?: (tab: "integrations") => void;
-  onOpenFlow?: (flow: Flow) => void;
-  onOpenFlowStep?: (flow: Flow, step: FlowStep) => void;
-  onJumpToRequest?: (flow: Flow) => void;
   className?: string;
 }
 
@@ -438,9 +432,6 @@ export function BotOverview({
   onOpenSubagent,
   onNavigateThread,
   onOpenTab,
-  onOpenFlow,
-  onOpenFlowStep,
-  onJumpToRequest,
   className,
 }: BotOverviewProps): React.JSX.Element {
   const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
@@ -550,13 +541,6 @@ export function BotOverview({
 
   return (
     <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
-      {/* Flows — what was asked and how it is going, one lane graph per request */}
-      <FlowsSection
-        captainId={botId}
-        onOpenFlow={onOpenFlow}
-        onOpenStep={onOpenFlowStep}
-        onJumpToRequest={onJumpToRequest}
-      />
 
       {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
       {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}

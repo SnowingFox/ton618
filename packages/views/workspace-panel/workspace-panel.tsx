@@ -35,7 +35,6 @@ import {
   useThreadPRs,
   useWakeMachine,
   type Flow,
-  type FlowStep,
   type PullRequestInfo,
   type QuestionBlock,
   type Thread,
@@ -68,7 +67,7 @@ import { SubagentSideView } from "../thread/subagent-side-view";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { FilesTab } from "./files-tab";
-import { FlowDetailTab } from "./flow-detail-tab";
+import { FlowsTab } from "./flows-tab";
 import { IssueDetailTab } from "./issue-detail/issue-detail-tab";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { integrationAttentionCount } from "./integrations-model";
@@ -170,7 +169,7 @@ function FlowTabLabel({ flowIdOrCode }: { flowIdOrCode: string }): React.JSX.Ele
   }
   return (
     <span className="flex items-center gap-1.5" title={`${flow.code} ${flow.title}`}>
-      {flow.progress.working > 0 ? (
+      {flow.steps.some((s) => s.status === "in_progress" && s.thread?.status === "running") ? (
         <DotGridLoader size={10} label="Working" className="shrink-0 text-foreground/75" />
       ) : (
         <Workflow className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
@@ -210,6 +209,7 @@ const TAB_META: Record<
   }
 > = {
   overview: { label: "Overview", Icon: LayoutGrid },
+  flows: { label: "Flows", Icon: Workflow },
   issues: { label: "Issues", Icon: CircleDot },
   integrations: { label: "Integrations", Icon: Plug },
   files: { label: "Files", Icon: FolderTree },
@@ -377,9 +377,19 @@ export function WorkspacePanel({
       {
         id: "overview",
         label: "Overview",
-        description: isBot ? "Flows, issues, crew threads and pull requests" : "Subagents, PRs, files, and changes",
+        description: isBot ? "Issues, crew threads, and pull requests" : "Subagents, PRs, files, and changes",
         Icon: LayoutGrid,
       },
+      ...(isBot
+        ? [
+            {
+              id: "flows" as const,
+              label: "Flows",
+              description: "Every request as a run: steps, who is on each, what needs you",
+              Icon: Workflow,
+            },
+          ]
+        : []),
       {
         id: "issues",
         label: "Issues",
@@ -456,12 +466,6 @@ export function WorkspacePanel({
   const activeSideId = isSideTabId(activeTab) ? parseSideTabId(activeTab) : null;
   const activeFlowId = isFlowTabId(activeTab) ? parseFlowTabId(activeTab) : null;
 
-  const handleOpenFlow = (flow: Flow) => openFlowTab(threadId, flow.code || flow.id, defaults);
-  // A step opens its crew thread, else its issue tab.
-  const handleOpenFlowStep = (_flow: Flow, step: FlowStep) => {
-    if (step.thread && onNavigateThread) onNavigateThread(step.thread.id);
-    else if (step.issue) handleOpenIssue({ id: step.issue.id, code: step.issue.code });
-  };
   const handleJumpToRequest = (flow: Flow) => {
     const target = flow.request.threadId;
     if (!target) return;
@@ -518,7 +522,7 @@ export function WorkspacePanel({
             if (!issueRef && !sideRef && !flowRef && !meta) return null;
             const label = meta?.label ?? issueRef ?? flowRef ?? (sideRef ? "Side chat" : "Tab");
             const selected = activeTab === tab;
-            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations";
+            const closeable = tab !== "overview" && tab !== "issues" && tab !== "integrations" && tab !== "flows";
             const showIssueCount = tab === "issues" && openIssueCount > 0;
             const showIntegrationCount = tab === "integrations" && integrationAttention > 0;
 
@@ -768,9 +772,6 @@ export function WorkspacePanel({
                 onOpenBotFile={(path) => openBotFile(threadId, path, defaults)}
                 onOpenSubagent={(taskId) => openSubagent(threadId, taskId, defaults)}
                 onOpenIssue={handleOpenIssue}
-                onOpenFlow={handleOpenFlow}
-                onOpenFlowStep={handleOpenFlowStep}
-                onJumpToRequest={handleJumpToRequest}
                 onOpenWorkspaceFile={onOpenWorkspaceFile}
                 onOpenWorkspaceChanges={onOpenWorkspaceChanges}
                 onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
@@ -814,12 +815,13 @@ export function WorkspacePanel({
             />
           )}
 
-          {activeFlowId && isBot && (
-            <FlowDetailTab
-              key={activeFlowId}
-              flowIdOrCode={activeFlowId}
-              onClose={() => closeFlowTab(threadId, activeFlowId, defaults)}
-              onOpenStep={handleOpenFlowStep}
+          {(activeTab === "flows" || activeFlowId) && isBot && (
+            <FlowsTab
+              key={activeFlowId ?? "flows"}
+              captainId={threadId}
+              initialFlow={activeFlowId ?? undefined}
+              onOpenThread={onNavigateThread}
+              onOpenIssue={handleOpenIssue}
               onJumpToRequest={handleJumpToRequest}
             />
           )}
