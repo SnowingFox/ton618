@@ -8,6 +8,8 @@
 # apps/docs, switches /opt/ton618/current and restarts the three services.
 #
 # Env: TON618_DEPLOY_HOST (ubuntu@170.106.106.170), TON618_DEPLOY_KEY (~/.ssh/id_ed25519_ton618_deploy)
+# SSH goes through the Cloudflare tunnel (public :22 is closed): this needs the ~/.ssh/config
+# block for 170.106.106.170 from deploy/lighthouse/README.md (section SSH) and cloudflared.
 set -euo pipefail
 
 HOST="${TON618_DEPLOY_HOST:-ubuntu@170.106.106.170}"
@@ -43,7 +45,11 @@ mkdir -p "$STAGE/deploy" && cp -R "$HERE/." "$STAGE/deploy/"
 
 REMOTE="/tmp/ton618-deploy-$REV"
 log "uploading to $HOST:$REMOTE"
-"${SSH[@]}" "rm -rf '$REMOTE' && mkdir -p '$REMOTE'"
+"${SSH[@]}" "rm -rf '$REMOTE' && mkdir -p '$REMOTE'" || {
+  echo "cannot reach $HOST over SSH. Public :22 is closed; SSH goes through the Cloudflare tunnel:" >&2
+  echo "add the ~/.ssh/config block from deploy/lighthouse/README.md (section SSH) and install cloudflared." >&2
+  exit 1
+}
 rsync -az -e "ssh -i $KEY -o BatchMode=yes" "$STAGE/source.tar.gz" "$STAGE"/ton618-* "$STAGE/deploy" "$HOST:$REMOTE/"
 
 log "remote setup"
