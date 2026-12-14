@@ -190,19 +190,13 @@
   --chart-8: oklch(40% 0.004 270);
   --chart-other: var(--muted-foreground-3);
 
-  /* Shadows */
-  --sh-plate: 0 1px 2px oklch(0% 0 0 / 0.05);
-  --card-hairline: transparent;
-  --sh-card: 0 0 0 0.5px oklch(0% 0 0 / 0.11);
-  --sh-overlay:
-    0 6px 18px oklch(0% 0 0 / 0.04),
-    0 2px 8px oklch(0% 0 0 / 0.04),
-    0 1px 1px oklch(0% 0 0 / 0.05);
+  /* Flat hairline surfaces: crisp borders instead of blurry drop shadows */
+  --sh-plate: none;
+  --card-hairline: oklch(0% 0 0 / 0.1);
+  --sh-card: none;
+  --sh-overlay: 0 1px 2px oklch(0% 0 0 / 0.04);
   --sh-composer: none;
-  --sh-sheet:
-    0 10px 44px oklch(0% 0 0 / 0.08),
-    0 4px 20px oklch(0% 0 0 / 0.09),
-    0 1px 1px oklch(0% 0 0 / 0.04);
+  --sh-sheet: 0 1px 3px oklch(0% 0 0 / 0.06);
 
   /* Text selection tint */
   --color-primary-20: color-mix(in oklch, var(--primary) 20%, transparent);
@@ -282,15 +276,12 @@
   --chart-7: oklch(60% 0.14 342);
   --chart-8: oklch(80% 0.004 270);
 
-  --sh-plate: 0 0.5px 1px 1px oklch(0% 0 0 / 0.3);
-  --card-hairline: var(--border-1);
-  --sh-card: 0 0 0 1px oklch(0% 0 0 / 0.3);
-  --sh-overlay:
-    0 4px 10px oklch(0% 0 0 / 0.16),
-    0 2px 5px oklch(0% 0 0 / 0.14),
-    0 1px 1px oklch(0% 0 0 / 0.14);
+  --sh-plate: none;
+  --card-hairline: oklch(100% 0 0 / 0.1);
+  --sh-card: none;
+  --sh-overlay: 0 1px 2px oklch(0% 0 0 / 0.24);
   --sh-composer: none;
-  --sh-sheet: var(--sh-overlay);
+  --sh-sheet: 0 1px 3px oklch(0% 0 0 / 0.3);
 }
 
 /* Colorblind-accessible diff palette */

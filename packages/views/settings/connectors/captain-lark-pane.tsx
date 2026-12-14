@@ -1,5 +1,18 @@
 import * as React from "react";
-import { ExternalLink, MoreHorizontal, Pause, Pencil, Play, Unplug, Users, Zap } from "lucide-react";
+import {
+  AtSign,
+  CircleDot,
+  ExternalLink,
+  HelpCircle,
+  MessageSquare,
+  MoreHorizontal,
+  Pause,
+  Pencil,
+  Play,
+  Unplug,
+  Users,
+  Zap,
+} from "lucide-react";
 import {
   useConnectorIdentities,
   useConnectors,
@@ -282,9 +295,40 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
       <div className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="text-label font-medium text-foreground">Message it from {cloud}</span>
-          <span className="truncate text-caption text-muted-foreground-2">DM {botName}, or @mention it in a group</span>
+          <span className="truncate text-caption text-muted-foreground-2">
+            DM {botName}, or @mention it in a group
+          </span>
         </div>
-        <CopyButton text={botName} label="Copy" className="shrink-0" />
+        <CopyButton text={botName} label="Copy name" className="shrink-0" />
+      </div>
+
+      {/* Scannable shortcuts & directives */}
+      <div data-slot="lark-shortcuts" className="flex flex-col gap-2 px-4 py-3">
+        <span className="text-micro font-medium text-muted-foreground-2">
+          Shortcuts &amp; commands
+        </span>
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <ShortcutHint
+            icon={<MessageSquare strokeWidth={1.75} className="size-3.5 text-muted-foreground-2" />}
+            command="DM directly"
+            description="Private thread synced to Integrations"
+          />
+          <ShortcutHint
+            icon={<AtSign strokeWidth={1.75} className="size-3.5 text-muted-foreground-2" />}
+            command={`@${botName}`}
+            description="Summon in any group chat or topic"
+          />
+          <ShortcutHint
+            icon={<CircleDot strokeWidth={1.75} className="size-3.5 text-muted-foreground-2" />}
+            command="/issue <title>"
+            description="File an issue; extra lines add details"
+          />
+          <ShortcutHint
+            icon={<HelpCircle strokeWidth={1.75} className="size-3.5 text-muted-foreground-2" />}
+            command="/help"
+            description="List chat commands right inside chat"
+          />
+        </div>
       </div>
 
       {detail && (
@@ -328,6 +372,28 @@ export function LarkBotCard({ connector: c }: { connector: Connector }): React.J
         </DialogContent>
       </Dialog>
     </PaneCard>
+  );
+}
+
+function ShortcutHint({
+  icon,
+  command,
+  description,
+}: {
+  icon: React.ReactNode;
+  command: string;
+  description: string;
+}): React.JSX.Element {
+  return (
+    <div className="flex items-start gap-2 rounded-md border-[0.5px] border-border-1 bg-panel/50 px-2.5 py-2">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <code className="truncate font-mono text-[11.5px] font-medium text-foreground">
+          {command}
+        </code>
+        <span className="text-micro leading-snug text-muted-foreground-2">{description}</span>
+      </div>
+    </div>
   );
 }
 

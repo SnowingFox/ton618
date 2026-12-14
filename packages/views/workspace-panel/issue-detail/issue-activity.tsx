@@ -43,6 +43,7 @@ export interface ActorResolver {
   botsById?: ReadonlyMap<string, BotIdentity>;
   crewById: ReadonlyMap<string, Thread>;
   links?: readonly IssueLink[];
+  onNavigateThread?: (threadId: string) => void;
 }
 
 function makeFallbackThread(ref: {
@@ -134,9 +135,11 @@ function resolveActor(actor: ActivityActor, r: ActorResolver) {
 /** Actor name: clickable + hoverable blue thread chip when the actor is a thread, medium text otherwise. */
 function ActorName({
   who,
+  onNavigateThread,
   className,
 }: {
   who: ReturnType<typeof resolveActor>;
+  onNavigateThread?: (threadId: string) => void;
   className?: string;
 }): React.JSX.Element {
   if (who.thread) {
@@ -145,6 +148,7 @@ function ActorName({
         thread={who.thread}
         label={who.name}
         hideIcon
+        onNavigateThread={onNavigateThread}
         className={cn(
           "mx-0 min-w-0 shrink px-0 py-0 font-medium",
           className,
@@ -182,6 +186,7 @@ function EventDescription({
                 key={idx}
                 thread={threadTarget}
                 label={part.text}
+                onNavigateThread={resolver.onNavigateThread}
                 className="mx-0 min-w-0 shrink px-1 py-0 font-normal"
               />
             );
@@ -265,7 +270,7 @@ export function EventsRow({
             className="ml-1.5 flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
           >
             <span className="flex min-w-0 items-center gap-1 overflow-hidden">
-              <ActorName who={who} className="max-w-[38%]" />
+              <ActorName who={who} onNavigateThread={resolver.onNavigateThread} className="max-w-[38%]" />
               <EventDescription parts={parts} resolver={resolver} className="shrink" />
             </span>
             <span className="shrink-0 text-muted-foreground-3" aria-hidden="true">
@@ -315,7 +320,7 @@ export function EventsRow({
           title={`${who.name} ${groupLabel}`}
           className="ml-1.5 flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap"
         >
-          <ActorName who={who} />
+          <ActorName who={who} onNavigateThread={resolver.onNavigateThread} />
           <button
             type="button"
             aria-expanded={open}
@@ -395,6 +400,7 @@ export function CommentCard({
               thread={who.thread}
               label={who.name}
               hideIcon
+              onNavigateThread={resolver.onNavigateThread}
               className="mx-0 min-w-0 shrink px-0 py-0 font-medium"
             />
           ) : (
@@ -438,6 +444,7 @@ export function IssueActivity({
   crew,
   captainRunning,
   lastReadAt,
+  onNavigateThread,
 }: {
   issueId: string;
   detail: IssueDetail;
@@ -448,6 +455,7 @@ export function IssueActivity({
   captainRunning?: boolean;
   /** Optional override for the unread "New" divider boundary (defaults to browser seen state). */
   lastReadAt?: string | null;
+  onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(true);
   const [filter, setFilter] = React.useState<IssueEventsFilter>("all");
@@ -551,8 +559,9 @@ export function IssueActivity({
       botsById,
       crewById: new Map(crew.map((t) => [t.id, t])),
       links: detail.links,
+      onNavigateThread,
     }),
-    [bot, botsById, crew, detail.links],
+    [bot, botsById, crew, detail.links, onNavigateThread],
   );
 
   // Detect live responding Captain or assigned crew thread.
@@ -684,6 +693,7 @@ export function IssueActivity({
                       thread={respondingActor.thread}
                       label={respondingActor.name}
                       hideIcon
+                      onNavigateThread={onNavigateThread}
                       className="mx-0 min-w-0 shrink px-0 py-0 font-medium"
                     />
                     <TextShimmer tone="secondary" className="shrink-0 text-caption font-medium">

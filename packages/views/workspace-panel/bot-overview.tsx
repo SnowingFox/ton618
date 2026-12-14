@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageCircle } from "lucide-react";
+import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop, MessageSquare } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -26,6 +26,7 @@ import {
   ModelLogo,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
+import { ThreadEntityChip, ThreadLinkChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import {
@@ -132,36 +133,38 @@ function CrewThreadRow({
   const modelSlug = shortModelLabel(member.modelKey);
 
   return (
-    <AppLink
-      to={`/threads/${member.id}`}
+    <div
+      data-slot="bot-crew-row"
       onMouseEnter={() => onPrefetch?.start(member.id)}
       onMouseLeave={() => onPrefetch?.cancel(member.id)}
-      onFocus={() => onPrefetch?.start(member.id)}
-      onBlur={() => onPrefetch?.cancel(member.id)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(member.id);
-        }
-      }}
-      data-slot="bot-crew-row"
-      className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
+      className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/50"
     >
-      <MessageCircle
-        aria-hidden="true"
-        strokeWidth={1.75}
-        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
-      />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span
+      <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
+        <MessageSquare
+          aria-hidden="true"
+          strokeWidth={1.75}
+          className="size-3.5 shrink-0 text-muted-foreground-2"
+        />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <AppLink
+          to={`/threads/${member.id}`}
+          onFocus={() => onPrefetch?.start(member.id)}
+          onBlur={() => onPrefetch?.cancel(member.id)}
+          onClick={(e) => {
+            if (onNavigate) {
+              e.preventDefault();
+              onNavigate(member.id);
+            }
+          }}
           className={cn(
-            "truncate text-label text-foreground/90 group-hover/crew:text-foreground",
+            "truncate text-label text-foreground/90 outline-none group-hover/crew:text-foreground",
             isThreadAwaitingOwner(member.status) && "font-semibold text-foreground",
           )}
         >
           {member.title || "Untitled thread"}
-        </span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+        </AppLink>
+        <div className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
           <span
             className="inline-flex shrink-0 items-center"
             title={isCloud ? "Cloud machine" : "Local"}
@@ -185,7 +188,13 @@ function CrewThreadRow({
           )}
           {member.code && (
             <>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
+              <ThreadEntityChip
+                thread={member}
+                showLiveStatus={false}
+                hideIcon
+                onNavigateThread={onNavigate}
+                className="mx-0 shrink-0 px-0.5 py-0 font-mono text-[11px]"
+              />
               <span className="text-muted-foreground-3">·</span>
             </>
           )}
@@ -199,13 +208,13 @@ function CrewThreadRow({
               </span>
             </>
           )}
-        </span>
-      </span>
+        </div>
+      </div>
       <span className="flex h-[18px] w-7 shrink-0 items-center justify-end gap-1.5">
         {running && <DotGridLoader size={10} label="Working" className="text-foreground/70" />}
         <ThreadStatusDot status={member.status} />
       </span>
-    </AppLink>
+    </div>
   );
 }
 
@@ -263,18 +272,61 @@ function StackLayerRow({
   ]
     .filter(Boolean)
     .join("\n");
-  const inner = (
-    <>
+  const rowClass = "flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-1.5 transition-colors";
+  const style = { paddingLeft: `${8 + depth * 12}px` };
+  if (!threadId) {
+    return (
+      <div title={title} className={rowClass} style={style}>
+        <span aria-hidden="true" className="shrink-0 font-mono text-[11px] text-muted-foreground-3">
+          └
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90">
+          {layer.branch}
+        </span>
+        <span
+          className={cn(
+            "shrink-0 text-micro tabular-nums",
+            layer.needsRestack ? "text-warning-fg" : "text-muted-foreground-2",
+          )}
+        >
+          {layerStateLabel(layer)}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      title={title}
+      style={style}
+      onMouseEnter={() => onPrefetch?.start(threadId)}
+      onMouseLeave={() => onPrefetch?.cancel(threadId)}
+      className={cn(rowClass, "hover:bg-secondary/50")}
+    >
       <span aria-hidden="true" className="shrink-0 font-mono text-[11px] text-muted-foreground-3">
         └
       </span>
-      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90">
+      <AppLink
+        to={`/threads/${threadId}`}
+        onClick={(e) => {
+          if (onNavigate) {
+            e.preventDefault();
+            onNavigate(threadId);
+          }
+        }}
+        className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90 outline-none"
+      >
         {layer.branch}
-      </span>
+      </AppLink>
       {layer.threadCode && (
-        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground-2 tabular-nums">
-          {layer.threadCode}
-        </span>
+        <ThreadLinkChip
+          threadId={threadId}
+          codeLabel={layer.threadCode}
+          titleLabel={layer.threadTitle}
+          showLiveStatus={false}
+          iconSize={11}
+          onNavigateThread={onNavigate}
+          className="mx-0 shrink-0 px-0.5 py-0 font-mono text-[10.5px]"
+        />
       )}
       <span
         className={cn(
@@ -284,34 +336,7 @@ function StackLayerRow({
       >
         {layerStateLabel(layer)}
       </span>
-    </>
-  );
-  const rowClass = "flex min-w-0 items-center gap-1.5 rounded-md py-1 pr-1.5 transition-colors";
-  const style = { paddingLeft: `${8 + depth * 12}px` };
-  if (!threadId) {
-    return (
-      <div title={title} className={rowClass} style={style}>
-        {inner}
-      </div>
-    );
-  }
-  return (
-    <AppLink
-      to={`/threads/${threadId}`}
-      title={title}
-      style={style}
-      onMouseEnter={() => onPrefetch?.start(threadId)}
-      onMouseLeave={() => onPrefetch?.cancel(threadId)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(threadId);
-        }
-      }}
-      className={cn(rowClass, "outline-none hover:bg-secondary/50")}
-    >
-      {inner}
-    </AppLink>
+    </div>
   );
 }
 
@@ -331,39 +356,49 @@ function NeedsYouThreadRow({
         ? "Plan ready for review"
         : "Waiting for your answer";
   return (
-    <AppLink
-      to={`/threads/${member.id}`}
+    <div
       onMouseEnter={() => onPrefetch?.start(member.id)}
       onMouseLeave={() => onPrefetch?.cancel(member.id)}
-      onFocus={() => onPrefetch?.start(member.id)}
-      onBlur={() => onPrefetch?.cancel(member.id)}
-      onClick={(e) => {
-        if (onNavigate) {
-          e.preventDefault();
-          onNavigate(member.id);
-        }
-      }}
-      className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
+      className="flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/50"
     >
-      <span className="mt-px">
+      <span className="flex h-[18px] items-center">
         <IssueStatusIcon status="needs_you" size={14} />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-label font-semibold text-foreground">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <AppLink
+          to={`/threads/${member.id}`}
+          onFocus={() => onPrefetch?.start(member.id)}
+          onBlur={() => onPrefetch?.cancel(member.id)}
+          onClick={(e) => {
+            if (onNavigate) {
+              e.preventDefault();
+              onNavigate(member.id);
+            }
+          }}
+          className="truncate text-label font-semibold text-foreground outline-none"
+        >
           {member.title || "Untitled thread"}
-        </span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+        </AppLink>
+        <div className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
           {member.code && (
-            <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
+            <>
+              <ThreadEntityChip
+                thread={member}
+                showLiveStatus={false}
+                iconSize={12}
+                onNavigateThread={onNavigate}
+                className="mx-0 shrink-0 px-0.5 py-0 font-mono text-[11px]"
+              />
+              <span className="text-muted-foreground-3">·</span>
+            </>
           )}
-          <span className="text-muted-foreground-3">·</span>
           <span className="truncate">{label}</span>
-        </span>
-      </span>
+        </div>
+      </div>
       <span className="shrink-0 pt-0.5 text-micro text-muted-foreground-3 tabular-nums">
         {formatRelativeTime(member.lastActivityAt)}
       </span>
-    </AppLink>
+    </div>
   );
 }
 
@@ -411,7 +446,7 @@ function OverviewSubagentRow({
       onClick={() => onOpenSubagent(entry.task.taskId)}
       className="flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <span className="mt-0.5 shrink-0">
+      <span className="flex h-[18px] w-3.5 shrink-0 items-center justify-center">
         {running ? (
           <DotGridLoader size={11} label="Working" className="text-foreground/75" />
         ) : (
@@ -525,8 +560,8 @@ export function BotOverview({
   }, [stream]);
 
   const rowCtx: IssueRowContext = React.useMemo(
-    () => ({ bot, crew: crewLookup, onOpenIssue }),
-    [bot, crewLookup, onOpenIssue],
+    () => ({ bot, crew: crewLookup, onOpenIssue, onNavigateThread }),
+    [bot, crewLookup, onOpenIssue, onNavigateThread],
   );
 
   const toggle = (id: SectionId) =>

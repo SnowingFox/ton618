@@ -100,6 +100,15 @@ export interface WorkspacePanelThreadState {
   isBot?: boolean;
 }
 
+export const DEFAULT_WORKSPACE_PANEL_BOT: WorkspacePanelThreadState = {
+  activeTab: "overview",
+  openTabs: ["overview", "issues", "integrations"],
+  activeSubagentTaskId: null,
+  focusedIssueId: null,
+  focusedBotFilePath: null,
+  focusedWorkspaceDir: null,
+};
+
 export const DEFAULT_WORKSPACE_PANEL_WITH_ISSUES: WorkspacePanelThreadState = {
   activeTab: "overview",
   openTabs: ["overview", "issues"],
@@ -118,10 +127,25 @@ export const DEFAULT_WORKSPACE_PANEL_MINIMAL: WorkspacePanelThreadState = {
   focusedWorkspaceDir: null,
 };
 
+/** Ensures resident bot tabs (Overview, Issues, Integrations) are present in order. */
+function ensureResidentBotTabs(tabs: readonly WorkspacePanelTabId[]): WorkspacePanelTabId[] {
+  const next = [...tabs];
+  if (!next.includes("overview")) next.unshift("overview");
+  if (!next.includes("integrations")) {
+    const issuesIdx = next.indexOf("issues");
+    const insertAt = issuesIdx >= 0 ? issuesIdx + 1 : 1;
+    next.splice(insertAt, 0, "integrations");
+  }
+  return next;
+}
+
 export function defaultWorkspacePanelState(
   defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
-  if (defaults?.isBot || defaults?.hasProject) {
+  if (defaults?.isBot) {
+    return DEFAULT_WORKSPACE_PANEL_BOT;
+  }
+  if (defaults?.hasProject) {
     return DEFAULT_WORKSPACE_PANEL_WITH_ISSUES;
   }
   return DEFAULT_WORKSPACE_PANEL_MINIMAL;
@@ -133,7 +157,12 @@ export function getThreadWorkspacePanelState(
   defaults?: WorkspacePanelDefaults,
 ): WorkspacePanelThreadState {
   if (!threadId) return defaultWorkspacePanelState(defaults);
-  return byThread[threadId] ?? defaultWorkspacePanelState(defaults);
+  const existing = byThread[threadId];
+  if (!existing) return defaultWorkspacePanelState(defaults);
+  if (defaults?.isBot && !existing.openTabs.includes("integrations")) {
+    return { ...existing, openTabs: ensureResidentBotTabs(existing.openTabs) };
+  }
+  return existing;
 }
 
 export function openWorkspacePanelTabState(
@@ -160,7 +189,7 @@ export function closeWorkspacePanelTabState(
   prev: WorkspacePanelThreadState,
   tab: WorkspacePanelTabId,
 ): WorkspacePanelThreadState {
-  if (tab === "overview") return prev;
+  if (tab === "overview" || tab === "integrations") return prev;
   const idx = prev.openTabs.indexOf(tab);
   if (idx === -1) return prev;
   const nextTabs = prev.openTabs.filter((item) => item !== tab);
@@ -260,6 +289,8 @@ export function openIssueTabState(
     tabs.splice(issuesIdx, 0, "issues");
   }
   let insertAt = issuesIdx + 1;
+  // Keep resident Integrations tab anchored right next to Overview & Issues.
+  if (tabs[insertAt] === "integrations") insertAt += 1;
   while (insertAt < tabs.length && isIssueTabId(tabs[insertAt]!)) insertAt += 1;
   tabs.splice(insertAt, 0, tab);
   return { ...prev, openTabs: tabs, activeTab: tab };
@@ -409,8 +440,9 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
     if (!isWorkspacePanelTabId(tab) || tabs.includes(tab)) continue;
     tabs.push(tab);
   }
+  const withResident = ensureResidentBotTabs(tabs);
   const activeTab =
-    isWorkspacePanelTabId(raw.activeTab) && tabs.includes(raw.activeTab)
+    isWorkspacePanelTabId(raw.activeTab) && withResident.includes(raw.activeTab)
       ? raw.activeTab
       : "overview";
   const focusedBotFilePath =
@@ -419,7 +451,7 @@ function sanitizePersistedEntry(value: unknown): WorkspacePanelThreadState | nul
       : null;
   return {
     activeTab,
-    openTabs: tabs,
+    openTabs: withResident,
     activeSubagentTaskId: null,
     focusedIssueId: null,
     focusedBotFilePath,

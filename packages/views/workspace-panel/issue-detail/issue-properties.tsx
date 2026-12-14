@@ -1,10 +1,11 @@
 import * as React from "react";
 import {
   CalendarDays,
+  ChevronDown,
   CircleDashed,
   GitPullRequest,
   ListPlus,
-  MessagesSquare,
+  MessageSquare,
   Plus,
   Tag,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { ThreadLinkChip } from "../../entities/entity-chips";
 import {
   ISSUE_PRIORITY_LABEL,
   ISSUE_STATUS_LABEL,
@@ -78,12 +80,14 @@ export function IssueProperties({
   crew,
   crewLoading,
   onAddSubIssue,
+  onNavigateThread,
 }: {
   issue: Issue;
   bot: BotIdentity | null;
   crew: readonly Thread[];
   crewLoading?: boolean;
   onAddSubIssue: () => void;
+  onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const { patch } = useIssuePatch(issue);
   const priority = normalizeIssuePriority(issue.priority);
@@ -123,40 +127,57 @@ export function IssueProperties({
         <span>{ISSUE_PRIORITY_LABEL[priority]}</span>
       </PriorityPicker>
 
-      <AssigneePicker
-        value={assigneeValue}
-        bot={bot}
-        crew={crew}
-        crewLoading={crewLoading}
-        onSelect={(id) => patch({ assignedThreadId: id })}
-        ariaLabel="Assignee"
-        triggerClassName={cn(PROPERTY_CHIP, "max-w-[14rem]")}
-      >
-        {assignedCrew || assignedLink ? (
-          <>
-            <ThreadChip
-              code={assignedCrew?.code ?? assignedLink?.threadCode}
-              title={assignedCrew?.title ?? assignedLink?.threadTitle}
-              size={14}
-            />
-            <span className="truncate">
-              {assignedCrew
-                ? threadOptionLabel(assignedCrew)
-                : assignedLink?.threadCode || assignedLink?.threadTitle || "Crew thread"}
-            </span>
-          </>
-        ) : assignedToBot && bot ? (
-          <>
-            <BotAvatar bot={bot} size={14} />
-            <span className="truncate">{bot.name}</span>
-          </>
-        ) : (
-          <>
-            <CircleDashed className="size-3.5 text-muted-foreground-2" />
-            <span className="text-muted-foreground-1">Assignee</span>
-          </>
-        )}
-      </AssigneePicker>
+      {assignedCrew || assignedLink ? (
+        <div
+          data-slot="issue-assignee-thread-pill"
+          className="inline-flex h-7 max-w-[16rem] shrink-0 items-center gap-0.5 rounded-md border-[0.5px] border-border-2 bg-card pr-1 pl-1.5 transition-colors hover:border-border-3"
+        >
+          <ThreadLinkChip
+            thread={assignedCrew}
+            threadId={issue.assignedThreadId ?? undefined}
+            codeLabel={assignedCrew?.code ?? assignedLink?.threadCode}
+            titleLabel={assignedCrew?.title ?? assignedLink?.threadTitle}
+            showTitle
+            showLiveStatus={false}
+            iconSize={13}
+            onNavigateThread={onNavigateThread}
+            className="mx-0 min-w-0 flex-1 px-0.5 py-0 text-caption"
+          />
+          <AssigneePicker
+            value={assigneeValue}
+            bot={bot}
+            crew={crew}
+            crewLoading={crewLoading}
+            onSelect={(id) => patch({ assignedThreadId: id })}
+            ariaLabel="Change assignee"
+            triggerClassName="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-border-3"
+          >
+            <ChevronDown className="size-3" />
+          </AssigneePicker>
+        </div>
+      ) : (
+        <AssigneePicker
+          value={assigneeValue}
+          bot={bot}
+          crew={crew}
+          crewLoading={crewLoading}
+          onSelect={(id) => patch({ assignedThreadId: id })}
+          ariaLabel="Assignee"
+          triggerClassName={cn(PROPERTY_CHIP, "max-w-[14rem]")}
+        >
+          {assignedToBot && bot ? (
+            <>
+              <BotAvatar bot={bot} size={14} />
+              <span className="truncate">{bot.name}</span>
+            </>
+          ) : (
+            <>
+              <CircleDashed className="size-3.5 text-muted-foreground-2" />
+              <span className="text-muted-foreground-1">Assignee</span>
+            </>
+          )}
+        </AssigneePicker>
+      )}
 
       <DuePicker
         value={due}
@@ -205,7 +226,7 @@ export function IssueProperties({
             Link pull request
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setLinkMode("thread")} className="text-caption">
-            <MessagesSquare className="size-3.5" />
+            <MessageSquare strokeWidth={1.75} className="size-3.5" />
             Link thread
           </DropdownMenuItem>
         </DropdownMenuContent>

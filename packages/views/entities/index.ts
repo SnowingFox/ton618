@@ -3,9 +3,11 @@ export {
   IssueStatusGlyph,
   PREntityChip,
   ThreadEntityChip,
+  ThreadLinkChip,
   type IssueEntityChipProps,
   type PREntityChipProps,
   type ThreadEntityChipProps,
+  type ThreadLinkChipProps,
 } from "./entity-chips";
 export {
   ThreadEntityResolverProvider,

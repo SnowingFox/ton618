@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, MessageSquare, MoreHorizontal, Pencil, Plug, Plus, Radar } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
 import {
   useCaptains,
   type CaptainCard,
@@ -19,7 +19,6 @@ import {
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
-import { integrationThreadsByCaptain } from "../shell/sidebar-grouping";
 import { AppLink, useNavigation } from "../navigation";
 import { CaptainAvatar } from "./captain-avatar";
 import { plainPreview } from "./fleet-shared";
@@ -29,7 +28,6 @@ import {
 } from "./captain-dialog-store";
 
 const EXPANDED_STORAGE_KEY = "ton618.sidebar.captains.expanded";
-const INTEGRATIONS_EXPANDED_STORAGE_KEY = "ton618.sidebar.captains.integrations-expanded";
 
 function readExpanded(key: string = EXPANDED_STORAGE_KEY): Record<string, boolean> {
   if (typeof window === "undefined") return {};
@@ -69,10 +67,6 @@ function useExpandedCaptains(key: string = EXPANDED_STORAGE_KEY) {
 export interface CaptainRowProps {
   captain: CaptainCard;
   crew: Thread[];
-  /** Integration threads (Lark DMs, groups, topics) the captain answers off its main chat. */
-  integrations?: Thread[];
-  integrationsExpanded?: boolean;
-  onToggleIntegrations?: () => void;
   active: boolean;
   activeThreadPath: string;
   expanded: boolean;
@@ -83,9 +77,6 @@ export interface CaptainRowProps {
 export function CaptainRow({
   captain,
   crew,
-  integrations = [],
-  integrationsExpanded = false,
-  onToggleIntegrations,
   active,
   activeThreadPath,
   expanded,
@@ -227,16 +218,6 @@ export function CaptainRow({
         </div>
       </div>
 
-      {integrations.length > 0 && (
-        <SidebarIntegrationsItem
-          threads={integrations}
-          expanded={integrationsExpanded}
-          onToggle={() => onToggleIntegrations?.()}
-          activeThreadPath={activeThreadPath}
-          onNavigate={onNavigate}
-        />
-      )}
-
       {expanded && crew.length > 0 && (
         <div className="animate-rise-in ml-[22px] flex flex-col gap-px border-l border-border-1 py-0.5 pl-2">
           {crew.map((t) => {
@@ -283,97 +264,6 @@ export function CaptainRow({
   );
 }
 
-/**
- * ONE collapsible "Integrations" item under a captain: its integration threads (one per Lark
- * DM, group or topic) never flood the sidebar. Shows a count and a needs-you or working mark.
- */
-function SidebarIntegrationsItem({
-  threads,
-  expanded,
-  onToggle,
-  activeThreadPath,
-  onNavigate,
-}: {
-  threads: Thread[];
-  expanded: boolean;
-  onToggle: () => void;
-  activeThreadPath: string;
-  onNavigate?: () => void;
-}): React.JSX.Element {
-  const needsYou = threads.some(
-    (t) =>
-      t.status === "awaiting_approval" || t.status === "awaiting_question" || t.status === "awaiting_plan",
-  );
-  const working = threads.some((t) => t.status === "running");
-  const ordered = React.useMemo(
-    () =>
-      [...threads].sort(
-        (a, b) => Date.parse(b.lastActivityAt || "") - Date.parse(a.lastActivityAt || ""),
-      ),
-    [threads],
-  );
-  return (
-    <div data-slot="sidebar-captain-integrations" className="ml-[22px] flex flex-col border-l border-border-1 pl-2">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-micro text-foreground/80 transition-colors hover:bg-row-hover"
-      >
-        <ChevronRight
-          aria-hidden="true"
-          className={cn("size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150", expanded && "rotate-90")}
-        />
-        <Plug aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-2" />
-        <span className={cn("min-w-0 flex-1 truncate", needsYou && "font-medium text-foreground")}>Integrations</span>
-        <span className="flex w-3 shrink-0 justify-center">
-          {needsYou ? (
-            <span title="Needs you" className="size-1.5 rounded-full bg-foreground" />
-          ) : working ? (
-            <DotGridLoader size={8} label="Working" className="text-foreground/70" />
-          ) : null}
-        </span>
-        <span className="min-w-[2ch] shrink-0 text-right text-muted-foreground-3 tabular-nums">{threads.length}</span>
-      </button>
-      {expanded && (
-        <div className="animate-rise-in flex flex-col gap-px pb-0.5 pl-3">
-          {ordered.map((t) => {
-            const meta = getThreadStatusMeta(t.status);
-            const isActive = activeThreadPath === `/threads/${t.id}`;
-            return (
-              <AppLink
-                key={t.id}
-                to={`/threads/${t.id}`}
-                onClick={onNavigate}
-                className={cn(
-                  "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-micro transition-colors",
-                  isActive ? "bg-row-active text-foreground" : "text-foreground/80 hover:bg-row-hover",
-                )}
-              >
-                <MessageSquare aria-hidden="true" className="size-3 shrink-0 text-muted-foreground-2" />
-                {meta.tone === "working" ? (
-                  <TextShimmer tone="primary" className="min-w-0 flex-1 truncate">
-                    {t.title || "Lark chat"}
-                  </TextShimmer>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate">{t.title || "Lark chat"}</span>
-                )}
-                <span
-                  title={meta.label}
-                  className={cn("size-1.5 shrink-0 rounded-full", meta.dotClass, meta.pulse && "animate-pulse")}
-                />
-                <span className="w-6 shrink-0 text-right text-muted-foreground-3 tabular-nums">
-                  {formatRelativeTime(t.lastActivityAt)}
-                </span>
-              </AppLink>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /* -------------------------------------------------------------------------- */
 /* Section                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -392,7 +282,6 @@ export function SidebarCaptainsSection({
   const nav = useNavigation();
   const captainsQuery = useCaptains();
   const { expanded, toggle } = useExpandedCaptains();
-  const integrationsExpansion = useExpandedCaptains(INTEGRATIONS_EXPANDED_STORAGE_KEY);
 
   const threadById = React.useMemo(() => {
     const map = new Map<string, Thread>();
@@ -431,8 +320,6 @@ export function SidebarCaptainsSection({
     }
     return map;
   }, [threads]);
-
-  const integrationsByCaptain = React.useMemo(() => integrationThreadsByCaptain(threads), [threads]);
 
   const needsYouCount = captains.filter((c) => c.needsYou).length;
 
@@ -517,9 +404,6 @@ export function SidebarCaptainsSection({
             key={captain.id}
             captain={captain}
             crew={crewByCaptain.get(captain.id) ?? []}
-            integrations={integrationsByCaptain.get(captain.id) ?? []}
-            integrationsExpanded={Boolean(integrationsExpansion.expanded[captain.id])}
-            onToggleIntegrations={() => integrationsExpansion.toggle(captain.id)}
             active={nav.pathname === `/bots/${captain.id}`}
             activeThreadPath={nav.pathname}
             expanded={Boolean(expanded[captain.id])}

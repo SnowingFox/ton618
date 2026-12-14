@@ -2,6 +2,7 @@ import * as React from "react";
 import { GitPullRequest } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Skeleton, cn, toast } from "@ton618/ui";
+import { ThreadLinkChip } from "../entities/entity-chips";
 import {
   ISSUE_STATUS_LABEL,
   issueNeedsYou,
@@ -31,6 +32,7 @@ export interface IssueRowContext {
   botsById?: ReadonlyMap<string, BotIdentity>;
   crew: CrewLookup;
   onOpenIssue: (issue: Issue) => void;
+  onNavigateThread?: (threadId: string) => void;
   /** Currently selected issue id or code (e.g. active split-pane on /issues). */
   selectedIssueKey?: string | null;
   /** When true, hover prefetch warms the cache under `issue.code` as well as `issue.id`. */
@@ -86,6 +88,10 @@ export function IssueOverviewRow({
   const warmCache = () => {
     prefetchIssue(ctx.prefetchByCode ? issue.code : issue.id);
   };
+  const crewMember =
+    owner.kind === "crew" ? ctx.crew.get(owner.threadId) : undefined;
+  const fullCrewThread =
+    crewMember && "status" in crewMember ? (crewMember as import("@ton618/core").Thread) : undefined;
   return (
     <div
       data-slot="issue-overview-row"
@@ -95,41 +101,48 @@ export function IssueOverviewRow({
       <span className="mt-px">
         <StatusButton issue={issue} />
       </span>
-      <button
-        type="button"
-        onFocus={warmCache}
-        onClick={() => ctx.onOpenIssue(issue)}
-        className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none"
-      >
-        <span
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <button
+          type="button"
+          onFocus={warmCache}
+          onClick={() => ctx.onOpenIssue(issue)}
           className={cn(
-            "truncate text-label text-foreground/90 group-hover/iss:text-foreground",
+            "min-w-0 cursor-pointer truncate text-left text-label text-foreground/90 outline-none group-hover/iss:text-foreground",
             issueNeedsYou(issue) && "font-semibold text-foreground",
           )}
         >
           {issue.title}
-        </span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">{issue.code}</span>
+        </button>
+        <div className="flex min-w-0 items-center gap-1 overflow-hidden text-caption text-muted-foreground-2">
+          <button
+            type="button"
+            onClick={() => ctx.onOpenIssue(issue)}
+            className="shrink-0 cursor-pointer font-mono text-[11px] tabular-nums outline-none hover:text-foreground"
+          >
+            {issue.code}
+          </button>
           <span className="shrink-0 px-0.5 text-muted-foreground-3">with</span>
           {owner.kind === "crew" ? (
-            <>
-              <ThreadChip code={owner.threadCode} title={owner.threadTitle} size={14} />
-              {owner.threadCode && (
-                <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                  {owner.threadCode}
-                </span>
-              )}
-              <span className="min-w-0 truncate">{owner.threadTitle}</span>
-            </>
+            <ThreadLinkChip
+              thread={fullCrewThread}
+              threadId={owner.threadId}
+              codeLabel={owner.threadCode}
+              titleLabel={owner.threadTitle}
+              showTitle
+              showLiveStatus={false}
+              iconSize={12}
+              onNavigateThread={ctx.onNavigateThread}
+              onSelectIssue={ctx.onOpenIssue}
+              className="mx-0 min-w-0 px-0.5 py-0 text-caption"
+            />
           ) : (
             <>
               {bot && <BotAvatar bot={bot} size={14} />}
               <span className="min-w-0 truncate">{owner.botName}</span>
             </>
           )}
-        </span>
-      </button>
+        </div>
+      </div>
       <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
         <PriorityBars priority={issue.priority} />
         <AgeLabel iso={issue.updatedAt || issue.createdAt} />

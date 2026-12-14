@@ -1,8 +1,9 @@
 import * as React from "react";
-import { BookText, Lock, Plug, Server, Settings2, X } from "lucide-react";
+import { BookText, Hash, Lock, Plug, Server, Settings2, Trash2, X } from "lucide-react";
 import {
   useAuthMe,
   useCaptains,
+  useDeleteThread,
   useUpdateCaptain,
   useUpdateThread,
   type CaptainAvatar as CaptainAvatarValue,
@@ -25,6 +26,7 @@ import {
 } from "@ton618/ui";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { PHONE_SHEET } from "../settings/responsive";
+import { useOptionalNavigation } from "../navigation";
 import { InstructionsMemoryCard, SetupTab } from "../workspace-panel/setup-tab";
 import { defaultCaptainAvatar } from "./captain-avatar";
 import { AvatarEditor } from "./captain-dialog";
@@ -81,7 +83,7 @@ export function CaptainSettingsHost(): React.JSX.Element {
     <Dialog open={state.open} onOpenChange={(open) => !open && closeCaptainSettings()}>
       <DialogContent
         showCloseButton={false}
-        className={cn(PHONE_SHEET, "gap-0 overflow-hidden p-0 sm:h-[min(640px,calc(100dvh-4rem))] sm:max-w-[820px]")}
+        className={cn(PHONE_SHEET, "flex flex-col gap-0 overflow-hidden p-0 sm:h-[min(640px,calc(100dvh-4rem))] sm:max-w-[820px]")}
       >
         {state.open && <CaptainSettings key={state.captainId} captainId={state.captainId} pane={state.pane} />}
       </DialogContent>
@@ -96,7 +98,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
   const meta = PANE_META[pane];
 
   return (
-    <div data-slot="captain-settings" className="flex h-full min-h-0 flex-col sm:flex-row">
+    <div data-slot="captain-settings" className="flex h-full min-h-0 min-w-0 w-full flex-col sm:flex-row">
       <nav
         aria-label="Captain settings"
         className="flex shrink-0 gap-0.5 overflow-x-auto border-b-[0.5px] border-border-1 bg-sidebar/60 p-2 sm:w-[200px] sm:flex-col sm:overflow-visible sm:border-r-[0.5px] sm:border-b-0"
@@ -114,7 +116,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
               className={cn(
                 "flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-caption transition-colors",
                 active
-                  ? "bg-secondary font-medium text-foreground shadow-plate"
+                  ? "bg-secondary font-medium text-foreground"
                   : "text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
               )}
             >
@@ -125,7 +127,7 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
         })}
       </nav>
 
-      <section className="relative flex min-h-0 flex-1 flex-col">
+      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex shrink-0 items-start justify-between gap-3 px-6 pt-5 pb-4">
           <div className="flex min-w-0 flex-col gap-0.5">
             <DialogTitle className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">{meta.title}</DialogTitle>
@@ -179,10 +181,36 @@ function IntegrationsPane({ captainId, captainName }: { captainId: string; capta
       </section>
       <section data-integration="more" className="flex flex-col gap-2">
         <h3 className="text-label font-medium text-muted-foreground-2">More integrations</h3>
-        <div className="flex items-center gap-2.5 rounded-lg border-[0.5px] border-dashed border-border-2 px-4 py-3 text-caption text-muted-foreground-3">
-          <GitHubLogo size={14} mono className="shrink-0 opacity-70" aria-hidden="true" />
-          <span>GitHub and other chat apps are coming here. Conversations from each one run off the main chat.</span>
-        </div>
+        <PaneCard>
+          <div className="flex items-center gap-3 px-4 py-2.5">
+            <span className="grid size-7 shrink-0 place-items-center rounded-md border-[0.5px] border-border-1 bg-secondary/45">
+              <GitHubLogo size={14} mono className="opacity-70" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="text-caption font-medium text-foreground/80">GitHub</span>
+              <span className="truncate text-micro text-muted-foreground-3">
+                Route issue and pull request @mentions off the main chat
+              </span>
+            </div>
+            <span className="shrink-0 rounded-md border-[0.5px] border-border-1 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground-3">
+              Coming soon
+            </span>
+          </div>
+          <div className="flex items-center gap-3 px-4 py-2.5">
+            <span className="grid size-7 shrink-0 place-items-center rounded-md border-[0.5px] border-border-1 bg-secondary/45">
+              <Hash strokeWidth={1.75} className="size-3.5 text-muted-foreground-2" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="text-caption font-medium text-foreground/80">Slack</span>
+              <span className="truncate text-micro text-muted-foreground-3">
+                Sync channels, DMs, and threads with {captainName}
+              </span>
+            </div>
+            <span className="shrink-0 rounded-md border-[0.5px] border-border-1 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground-3">
+              Coming soon
+            </span>
+          </div>
+        </PaneCard>
       </section>
     </div>
   );
@@ -211,10 +239,13 @@ function PaneCard({ children, className }: { children: React.ReactNode; classNam
 }
 
 function GeneralPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
+  const nav = useOptionalNavigation();
   const update = useUpdateCaptain();
+  const remove = useDeleteThread();
   const [name, setName] = React.useState(captain.title);
   const [description, setDescription] = React.useState(captain.captainDescription ?? "");
   const [avatar, setAvatar] = React.useState<CaptainAvatarValue>(captain.captainAvatar ?? defaultCaptainAvatar(captain.id));
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
   const dirty =
     name.trim() !== captain.title ||
     description.trim() !== (captain.captainDescription ?? "") ||
@@ -279,6 +310,53 @@ function GeneralPane({ captain }: { captain: CaptainCard }): React.JSX.Element {
           {update.isPending ? "Saving…" : "Save"}
         </Button>
       </div>
+
+      <PaneCard>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-label font-medium text-foreground">Delete captain</span>
+            <span className="text-caption text-muted-foreground-2">
+              Permanently remove {captain.title || "this captain"} and its conversation history.
+            </span>
+          </div>
+          {confirmDelete ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button type="button" variant="ghost" size="xs" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="xs"
+                disabled={remove.isPending}
+                onClick={() =>
+                  remove.mutate(captain.id, {
+                    onSuccess: () => {
+                      toast.success("Captain deleted");
+                      closeCaptainSettings();
+                      nav?.push("/fleet");
+                    },
+                    onError: (err) => toast.error(err.message || "Couldn't delete captain"),
+                  })
+                }
+              >
+                {remove.isPending ? "Deleting…" : "Confirm delete"}
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="shrink-0 text-destructive hover:text-destructive"
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 strokeWidth={1.75} className="size-3" />
+              Delete
+            </Button>
+          )}
+        </div>
+      </PaneCard>
     </div>
   );
 }

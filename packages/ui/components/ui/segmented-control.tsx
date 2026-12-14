@@ -50,8 +50,8 @@ function SegmentedControlItem({
           ? "h-6 px-2 text-micro [&_svg:not([class*='size-'])]:size-3"
           : "h-7 px-2.5 text-caption [&_svg:not([class*='size-'])]:size-3.5",
         active
-          ? "bg-card text-foreground shadow-plate"
-          : "text-tab-inactive-foreground hover:text-tab-hover-foreground",
+          ? "border-[0.5px] border-border-1 bg-card text-foreground"
+          : "border-[0.5px] border-transparent text-tab-inactive-foreground hover:text-tab-hover-foreground",
         className
       )}
       {...props}

@@ -318,3 +318,73 @@ func TestLarkConversationKeyAndKind(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanLarkDisplayNameRejectsRawIDs(t *testing.T) {
+	if !LooksLikeLarkRawID("ou_54f46a45bb8d2fecc7af1c5a0f7c1000") {
+		t.Fatal("expected ou_ open_id to be recognized as raw Lark ID")
+	}
+	if !LooksLikeLarkRawID("oc_abcdef12345678") {
+		t.Fatal("expected oc_ chat_id to be recognized as raw Lark ID")
+	}
+	if LooksLikeLarkRawID("Alice Chen") {
+		t.Fatal("expected real name not to be flagged as raw Lark ID")
+	}
+	if got := CleanLarkDisplayName("ou_54f46a45bb8d2fecc7af1c5a0f7c1000"); got != "" {
+		t.Fatalf("expected raw open_id to clean to empty, got %q", got)
+	}
+	if got := CleanLarkDisplayName("Alice Chen (ou_54f46a45bb8d2fecc7af1c5a0f7c1000)"); got != "Alice Chen" {
+		t.Fatalf("expected trailing open_id stripped, got %q", got)
+	}
+	if got := CleanLarkDisplayName("Engineering Ops"); got != "Engineering Ops" {
+		t.Fatalf("expected normal name preserved, got %q", got)
+	}
+}
+
+type fakeProfilerLark struct {
+	*fakeLarkAPI
+	users map[string]LarkProfile
+	chats map[string]LarkProfile
+}
+
+func (f *fakeProfilerLark) UserProfile(_ context.Context, openID string) (LarkProfile, error) {
+	if p, ok := f.users[openID]; ok {
+		return p, nil
+	}
+	return LarkProfile{}, fmt.Errorf("no contact scope")
+}
+
+func (f *fakeProfilerLark) ChatProfile(_ context.Context, chatID string) (LarkProfile, error) {
+	if p, ok := f.chats[chatID]; ok {
+		return p, nil
+	}
+	return LarkProfile{}, fmt.Errorf("chat not found")
+}
+
+func TestLarkProfileResolutionStoresNameAndAvatar(t *testing.T) {
+	profAPI := &fakeProfilerLark{
+		fakeLarkAPI: &fakeLarkAPI{bot: LarkBot{OpenID: "ou_bot", Name: "Ton Bot"}},
+		users: map[string]LarkProfile{
+			"ou_me": {Name: "Lin Wei", AvatarURL: "https://cdn.example/lin.png"},
+		},
+		chats: map[string]LarkProfile{
+			"oc_eng": {Name: "Core Infra", AvatarURL: "https://cdn.example/eng.png"},
+		},
+	}
+	h, _, _ := newIntegrationHarness(t, func(d *Deps) {
+		d.NewLarkAPI = func(protocol.LarkConnectorConfig) LarkAPI { return profAPI }
+	})
+	stream := h.start(t)
+	stream.push(t, larkEvent("ev-1", "om_1", "oc_dm_lin", "p2p", "ou_me", "text", `{"text":"hello"}`, ""))
+	h.sender.wait(t)
+	dm, ok := h.store.convByKey("lark:oc_dm_lin")
+	if !ok || dm.DisplayName != "Lin Wei" || dm.AvatarURL != "https://cdn.example/lin.png" {
+		t.Fatalf("DM profile not stored: %+v", dm)
+	}
+
+	stream.push(t, larkEvent("ev-2", "om_2", "oc_eng", "group", "ou_ann", "text", `{"text":"@_user_1 status?"}`, botMentionJSON))
+	h.sender.wait(t)
+	grp, ok := h.store.convByKey("lark:oc_eng")
+	if !ok || grp.DisplayName != "Core Infra" || grp.AvatarURL != "https://cdn.example/eng.png" {
+		t.Fatalf("group profile not stored: %+v", grp)
+	}
+}

@@ -47,6 +47,7 @@ export interface IssueDetailTabProps {
   /** The panel's bot (or null for ordinary threads). */
   bot: BotIdentity | null;
   onOpenIssue: (issue: Issue) => void;
+  onNavigateThread?: (threadId: string) => void;
   onClose: () => void;
   onSpawnCrew: (issue: Issue) => void;
   spawningIssueId: string | null;
@@ -107,6 +108,7 @@ export function IssueDetailTab({
   issueIdOrCode,
   bot,
   onOpenIssue,
+  onNavigateThread,
   onClose,
   onSpawnCrew,
   spawningIssueId,
@@ -311,6 +313,7 @@ export function IssueDetailTab({
             crew={crew}
             crewLoading={crewQuery.isLoading}
             onAddSubIssue={() => setAddingSub(true)}
+            onNavigateThread={onNavigateThread}
           />
 
           <IssueDescription issue={issue} />
@@ -323,6 +326,7 @@ export function IssueDetailTab({
             adding={addingSub}
             onAddingChange={setAddingSub}
             onOpenIssue={onOpenIssue}
+            onNavigateThread={onNavigateThread}
           />
 
           <IssueActivity
@@ -331,6 +335,7 @@ export function IssueDetailTab({
             bot={ownerBot}
             botsById={botsById}
             crew={crew}
+            onNavigateThread={onNavigateThread}
           />
         </div>
       </div>

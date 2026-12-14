@@ -13,14 +13,15 @@ import (
 
 // ConnectorIdentity links a sender of an external chat app (a Lark open_id) to a ton618 user.
 type ConnectorIdentity struct {
-	ID           string
-	ConnectorID  string
-	ExternalID   string
-	ExternalName string
-	UserID       string
-	UserName     string
-	UserEmail    string
-	CreatedAt    string
+	ID            string
+	ConnectorID   string
+	ExternalID    string
+	ExternalName  string
+	UserID        string
+	UserName      string
+	UserEmail     string
+	UserAvatarURL string
+	CreatedAt     string
 }
 
 // ConnectorBindToken is a one-time account link sent to an unlinked sender.
@@ -43,10 +44,10 @@ func (d *DB) GetConnectorIdentity(ctx context.Context, connectorID, externalID s
 	var created time.Time
 	err := d.pool.QueryRow(ctx, `
 		SELECT ci.id, ci.connector_id, ci.external_id, ci.external_name, ci.user_id,
-			COALESCE(u.name, ''), COALESCE(u.email, ''), ci.created_at
+			COALESCE(u.name, ''), COALESCE(u.email, ''), COALESCE(u.avatar_url, ''), ci.created_at
 		FROM connector_identities ci LEFT JOIN users u ON u.id = ci.user_id
 		WHERE ci.connector_id = $1 AND ci.external_id = $2`, connectorID, externalID).
-		Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &created)
+		Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &ci.UserAvatarURL, &created)
 	if err != nil {
 		return ConnectorIdentity{}, mapNotFound(err)
 	}
@@ -58,7 +59,7 @@ func (d *DB) GetConnectorIdentity(ctx context.Context, connectorID, externalID s
 func (d *DB) ListConnectorIdentities(ctx context.Context, connectorID string) ([]ConnectorIdentity, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT ci.id, ci.connector_id, ci.external_id, ci.external_name, ci.user_id,
-			COALESCE(u.name, ''), COALESCE(u.email, ''), ci.created_at
+			COALESCE(u.name, ''), COALESCE(u.email, ''), COALESCE(u.avatar_url, ''), ci.created_at
 		FROM connector_identities ci LEFT JOIN users u ON u.id = ci.user_id
 		WHERE ci.connector_id = $1
 		ORDER BY ci.created_at ASC, ci.id ASC`, connectorID)
@@ -70,7 +71,7 @@ func (d *DB) ListConnectorIdentities(ctx context.Context, connectorID string) ([
 	for rows.Next() {
 		var ci ConnectorIdentity
 		var created time.Time
-		if err := rows.Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &created); err != nil {
+		if err := rows.Scan(&ci.ID, &ci.ConnectorID, &ci.ExternalID, &ci.ExternalName, &ci.UserID, &ci.UserName, &ci.UserEmail, &ci.UserAvatarURL, &created); err != nil {
 			return nil, fmt.Errorf("scan connector identity: %w", err)
 		}
 		ci.CreatedAt = formatTS(created)

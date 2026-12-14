@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageCircle, UserRound } from "lucide-react";
+import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, MessageSquare, UserRound } from "lucide-react";
 import { usePlatform, type TurnAttachment } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { useNavigation } from "../navigation";
@@ -20,7 +20,7 @@ function KindIcon({ kind }: { kind: string }): React.JSX.Element {
   const cls = "size-3.5 shrink-0 text-muted-foreground-2";
   switch (kind) {
     case "thread":
-      return <MessageCircle className={cls} strokeWidth={1.75} />;
+      return <MessageSquare className={cls} strokeWidth={1.75} />;
     case "captain":
       return <Crown className={cls} strokeWidth={1.75} />;
     case "issue":

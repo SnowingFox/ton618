@@ -529,11 +529,15 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	body = append(body, text)
 	in.text = strings.TrimSpace(strings.Join(body, "\n\n"))
 	in.preview = msg.Text
-	in.senderName = m.larkSenderName(ctx, c, api, msg.SenderOpen, userID)
+	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen, userID)
+	in.senderName = senderProf.Name
 	if msg.ChatType == "p2p" {
-		in.displayName = in.senderName
+		in.displayName = senderProf.Name
+		in.avatarURL = senderProf.AvatarURL
 	} else {
-		in.displayName = m.larkChatName(ctx, c, api, msg.ChatID)
+		chatProf := m.larkChatProfile(ctx, c, api, msg.ChatID)
+		in.displayName = chatProf.Name
+		in.avatarURL = chatProf.AvatarURL
 	}
 	if in.senderName != "" {
 		in.sender = in.senderName + " (" + firstNonEmpty(msg.SenderOpen, "unknown") + ")"
