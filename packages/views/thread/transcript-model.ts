@@ -1641,6 +1641,25 @@ export function getShellOutputTail(task: BackgroundTask, max = 5): string {
   return tailLines(output, max);
 }
 
+/**
+ * Exit code of a foreground shell tool call for its card footer: an explicit
+ * `exitCode`/`exit_code` in the output, else `0` once it completed (every harness
+ * reports a non-zero exit as an error status). Background launches only return a
+ * launch receipt, and failed calls leave it to the `Exit code N` output header, so
+ * both stay `undefined`.
+ */
+export function resolveShellExitCode(block: ToolCallBlock): number | undefined {
+  if (block.output && typeof block.output === "object") {
+    const rec = block.output as Record<string, unknown>;
+    for (const key of ["exitCode", "exit_code", "code"]) {
+      if (typeof rec[key] === "number") return rec[key] as number;
+    }
+  }
+  if (block.status !== "completed") return undefined;
+  if (normalizeToolInput(block.input).run_in_background === true) return undefined;
+  return 0;
+}
+
 /** Exit code from the task, or parsed from a "… (exit code N)" summary. */
 export function getTaskExitCode(task: BackgroundTask): number | undefined {
   if (typeof task.exitCode === "number") return task.exitCode;

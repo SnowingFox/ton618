@@ -25,6 +25,7 @@ import {
   findFinalTextIndex,
   getSubagentWaveBoundaryMs,
   partitionTurnBlocks,
+  resolveShellExitCode,
   resolveTaskBlocks,
   splitTurnIntoSegments,
   getSettledTaskStatus,
@@ -1640,3 +1641,26 @@ describe("chronological subagent placement in TurnSegment.chunks", () => {
 });
 
 
+
+describe("resolveShellExitCode", () => {
+  test("explicit exit codes win", () => {
+    expect(resolveShellExitCode(toolCall("s1", "Bash", "shell", { output: { exitCode: 3 } }))).toBe(3);
+    expect(resolveShellExitCode(toolCall("s2", "Bash", "shell", { output: { exit_code: 0 } }))).toBe(0);
+  });
+
+  test("a completed foreground command exited 0", () => {
+    expect(resolveShellExitCode(toolCall("s3", "Bash", "shell", { output: "ok" }))).toBe(0);
+  });
+
+  test("failed, running and background launches have no inferred code", () => {
+    expect(
+      resolveShellExitCode(toolCall("s4", "Bash", "shell", { status: "error", output: "Exit code 1\nx" })),
+    ).toBeUndefined();
+    expect(resolveShellExitCode(toolCall("s5", "Bash", "shell", { status: "running" }))).toBeUndefined();
+    expect(
+      resolveShellExitCode(
+        toolCall("s6", "Bash", "shell", { input: { command: "sleep 9", run_in_background: true } }),
+      ),
+    ).toBeUndefined();
+  });
+});
