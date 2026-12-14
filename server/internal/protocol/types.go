@@ -1699,6 +1699,11 @@ type RewindTurnResult struct {
 	RemovedTurnIDs []string `json:"removedTurnIds"`
 	FilesRestored  bool     `json:"filesRestored"`
 	UserMessage    string   `json:"userMessage"`
+	// Attachments of the rewound message, ready to go back in the composer: uploaded files keep
+	// their blobId (images point at /api/attachments/{blobId}, which outlives the removed turn).
+	Attachments []TurnAttachment `json:"attachments,omitempty"`
+	// PlanMode is set when the rewound message was sent in plan mode.
+	PlanMode bool `json:"planMode,omitempty"`
 }
 
 // BtwAnswer matches @ton618/core/protocol BtwAnswer returned by POST /api/threads/{id}/btw.

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
-import type { TurnAttachment } from "@ton618/core";
+import type { ChatBlock, TurnAttachment } from "@ton618/core";
 import {
   TextShimmer,
   Tooltip,
@@ -30,6 +30,8 @@ export interface QueuedSteer {
   busy?: boolean;
   /** Held client-side while a finishing turn settles (auto-merged & sent once ready). */
   localOnly?: boolean;
+  /** Queued before this page showed the thread: never sent on its own (TON-129). */
+  restored?: boolean;
 }
 
 /**
@@ -58,6 +60,23 @@ export function mergeQueuedSteers(
 export const STEER_ROW_MIN_VISIBLE_MS = 900;
 /** Exit animation length for a leaving row. */
 export const STEER_ROW_EXIT_MS = 200;
+
+/** Steer ids the stream shows as picked up by the agent (including merged ones). */
+export function collectDeliveredSteerIds(
+  stream:
+    | { blockOrder: readonly string[]; blocksById: Readonly<Record<string, ChatBlock>> }
+    | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  if (!stream) return ids;
+  for (const id of stream.blockOrder) {
+    const blk = stream.blocksById[id];
+    if (blk?.kind !== "steer") continue;
+    if (blk.steerId) ids.add(blk.steerId);
+    for (const mid of blk.mergedSteerIds ?? []) ids.add(mid);
+  }
+  return ids;
+}
 
 /**
  * Mark queued steers delivered once the stream shows them on their turn
@@ -107,11 +126,61 @@ export function findUndeliveredSteers(
     (item) =>
       item.acknowledgedAt === undefined &&
       !item.localOnly &&
+      !item.restored &&
       item.status === "queued" &&
       item.turnId !== null &&
       item.turnId !== activeTurnId &&
       item.turnId !== (liveActiveTurnId ?? null),
   );
+}
+
+export interface RestoredSteerSettlement {
+  /** Rows to forget: their turn is gone (rewound or deleted). */
+  drop: QueuedSteer[];
+  /** Rows to put back in the composer: their turn ended without them, or it is unknown. */
+  toComposer: QueuedSteer[];
+}
+
+/**
+ * Settle queued messages restored from storage on a page load against the server's view of
+ * the thread (pure; unit-tested). They are never sent on their own (TON-129): another tab or
+ * browser may have rewound the conversation, consumed or withdrawn the steer since.
+ * - While the server confirms their turn is still live they wait (the server still holds
+ *   them; the stream marks them delivered when the agent picks them up).
+ * - When their turn no longer exists (`turnExists` is false) they are dropped.
+ * - Otherwise (the turn ended, or a message held locally that never reached the server) they
+ *   go back to the composer, so nothing the user typed is lost and nothing is replayed.
+ * Call only once the thread's server detail has loaded, never on a disk snapshot.
+ */
+export function settleRestoredSteers(
+  queue: readonly QueuedSteer[],
+  opts: {
+    liveActiveTurnId: string | null;
+    turnExists: (turnId: string) => boolean;
+  },
+): RestoredSteerSettlement {
+  const drop: QueuedSteer[] = [];
+  const toComposer: QueuedSteer[] = [];
+  for (const item of queue) {
+    if (
+      !item.restored ||
+      item.acknowledgedAt !== undefined ||
+      item.status !== "queued" ||
+      item.busy
+    ) {
+      // Not restored, already leaving, or a request about it is still in flight.
+      continue;
+    }
+    if (item.turnId && opts.liveActiveTurnId && item.turnId === opts.liveActiveTurnId) {
+      continue;
+    }
+    if (item.turnId && !opts.turnExists(item.turnId)) {
+      drop.push(item);
+      continue;
+    }
+    toComposer.push(item);
+  }
+  return { drop, toComposer };
 }
 
 /**
@@ -126,7 +195,8 @@ export function shouldAutoFlushLocalSteers(
 ): boolean {
   if (!opts.ready || opts.isStreaming) return false;
   return queue.some(
-    (item) => item.localOnly && item.acknowledgedAt === undefined && !item.busy,
+    (item) =>
+      item.localOnly && !item.restored && item.acknowledgedAt === undefined && !item.busy,
   );
 }
 
