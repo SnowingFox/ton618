@@ -1227,6 +1227,10 @@ export function ThreadHoverCardBody({
 export interface ThreadEntityChipProps {
   thread: Thread | FleetThreadStatus;
   codeLabel?: string;
+  /** Optional custom inline text (e.g. truncated title or `TH-12 Title`); defaults to thread code. */
+  label?: string;
+  /** Omit the leading icon when the surrounding row already renders the thread glyph. */
+  hideIcon?: boolean;
   issues?: readonly Issue[];
   projectName?: string;
   target?: ExecutionTarget;
@@ -1238,6 +1242,8 @@ export interface ThreadEntityChipProps {
 export function ThreadEntityChip({
   thread,
   codeLabel,
+  label,
+  hideIcon = false,
   issues,
   projectName,
   target,
@@ -1261,7 +1267,7 @@ export function ThreadEntityChip({
     getThreadIsCaptain(thread) || Boolean(resolvedThread?.isCaptain);
   const effectiveStatus = resolvedThread?.status ?? thread.status;
   const code = getThreadCode(thread, codeLabel);
-  const inlineLabel = getThreadInlineLabel(thread, codeLabel);
+  const inlineLabel = label?.trim() || getThreadInlineLabel(thread, codeLabel);
   const title = resolvedThread?.title || thread.title || code;
   const harness = resolvedThread?.harness ?? thread.harness;
   const rawModelKey = resolvedThread?.modelKey ?? thread.modelKey;
@@ -1311,15 +1317,21 @@ export function ThreadEntityChip({
           />
         }
       >
-        {showLiveTriggerGlyph ? (
-          <FleetStatusGlyph status={effectiveStatus} size={10} />
-        ) : (
-          <MessageSquare
-            aria-hidden="true"
-            className="size-3 shrink-0 text-muted-foreground-2"
-          />
-        )}
-        <span data-chip-label className="self-baseline tabular-nums">{inlineLabel}</span>
+        {!hideIcon &&
+          (showLiveTriggerGlyph ? (
+            <FleetStatusGlyph status={effectiveStatus} size={10} />
+          ) : (
+            <MessageSquare
+              aria-hidden="true"
+              className="size-3 shrink-0 text-muted-foreground-2"
+            />
+          ))}
+        <span
+          data-chip-label
+          className={cn("self-baseline tabular-nums", label && "min-w-0 truncate")}
+        >
+          {inlineLabel}
+        </span>
       </PreviewCardTrigger>
       <PreviewCardContent
         side="top"
