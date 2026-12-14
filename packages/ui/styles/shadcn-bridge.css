@@ -65,6 +65,27 @@
   --color-diff-add-emphasis: var(--diff-add-emphasis);
   --color-diff-del-emphasis: var(--diff-del-emphasis);
 
+  /* File-type icon tints */
+  --color-file-blue: var(--file-blue);
+  --color-file-cyan: var(--file-cyan);
+  --color-file-teal: var(--file-teal);
+  --color-file-green: var(--file-green);
+  --color-file-yellow: var(--file-yellow);
+  --color-file-orange: var(--file-orange);
+  --color-file-red: var(--file-red);
+  --color-file-pink: var(--file-pink);
+  --color-file-purple: var(--file-purple);
+  --color-file-neutral: var(--file-neutral);
+  --color-file-folder: var(--file-folder);
+
+  /* Shell command syntax */
+  --color-shell-cmd: var(--shell-cmd);
+  --color-shell-flag: var(--shell-flag);
+  --color-shell-string: var(--shell-string);
+  --color-shell-path: var(--shell-path);
+  --color-shell-operator: var(--shell-operator);
+  --color-shell-env: var(--shell-env);
+
   /* Standard UI primitive bridge tokens */
   --color-background: var(--background);
   --color-foreground: var(--foreground);

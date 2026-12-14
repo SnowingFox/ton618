@@ -21,6 +21,13 @@ assets, each governed by its respective license:
   copied from the logo the Lark desktop client ships. Trademark of Beijing Feishu Technology Co., Ltd.;
   used only to identify the Lark / Feishu integration.
 
+## File-Type Icons
+
+- **Material Icon Theme** — Copyright (c) 2025 Material Extensions
+  License: MIT (`https://github.com/material-extensions/vscode-material-icon-theme`)
+  SVG path data in `packages/ui/icons/file-type-icons.tsx` is copied from the `icons/*.svg`
+  files of version 5.41.0 (each glyph notes its source file) and recolored with our own tints.
+
 ## Design Inspiration
 
 General workspace interaction patterns (such as collapsible sidebars, floating

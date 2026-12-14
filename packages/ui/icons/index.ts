@@ -56,3 +56,14 @@ export {
   type ModelLogoProps,
   type ModelNameProps,
 } from "./model-logo"
+
+export {
+  FileTypeIcon,
+  FolderTypeIcon,
+  fileTypeForName,
+  fileTypeTint,
+  type FileTypeId,
+  type FileTypeTint,
+  type FileTypeIconProps,
+  type FolderTypeIconProps,
+} from "./file-type-icons"
