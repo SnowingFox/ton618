@@ -119,7 +119,7 @@ type PeerProxy interface {
 	DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error
 	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
 	StopTask(ctx context.Context, threadID, taskID string) error
-	AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error)
+	AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error)
 	GetContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error)
 }
 
@@ -2549,12 +2549,20 @@ func (c *Coordinator) RewindTurn(ctx context.Context, threadID, turnID string, r
 }
 
 // AskBtw answers a quick /btw side question using the thread's context without creating turns,
-// mutating thread history, or interrupting an active turn.
-func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error) {
+// mutating thread history, or interrupting an active turn. Image attachments ride along to the
+// harness the same way they do on normal turns.
+func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error) {
 	question = strings.TrimSpace(question)
-	if question == "" {
+	if question == "" && len(attachments) == 0 {
 		return protocol.BtwAnswer{}, errors.New("question is required")
 	}
+	if err := harness.ValidateAttachments(attachments); err != nil {
+		return protocol.BtwAnswer{}, err
+	}
+	if question == "" {
+		question = "Describe the attached image."
+	}
+	hasAttachments := len(attachments) > 0
 
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
@@ -2569,14 +2577,15 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 	var callErr error
 
 	// 1. If a live turn supports in-band `side_question` (Claude Code), ask it directly without interrupting the turn.
+	// The in-band control request carries text only, so questions with attachments go to the forked call below.
 	if active := c.ActiveHarnessTurn(threadID); active != nil {
-		if sq, ok := active.(harness.SideQuestionProvider); ok {
+		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments {
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {
 				answer = strings.TrimSpace(ans)
 			}
 		}
 	} else if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-		if ans, err := p.AskBtw(btwCtx, threadID, question); err == nil && strings.TrimSpace(ans.Answer) != "" {
+		if ans, err := p.AskBtw(btwCtx, threadID, question, attachments); err == nil && strings.TrimSpace(ans.Answer) != "" {
 			return ans, nil
 		}
 	}
@@ -2590,6 +2599,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string) (pr
 		if thread.HarnessSessionID == "" {
 			turnReq.SystemInstructions = c.buildHistorySummary(btwCtx, threadID)
 		}
+		turnReq.Attachments = attachments
 		switch thread.Harness {
 		case protocol.HarnessCodex:
 			answer, callErr = harness.AskCodexSideQuestion(btwCtx, execTarget, turnReq, question)

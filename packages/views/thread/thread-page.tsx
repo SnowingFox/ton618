@@ -79,6 +79,7 @@ import {
   getSideChatStore,
   getWorkspacePanelStore,
   sendSideChatQuestion,
+  sideChatUploadAttachments,
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
@@ -1466,14 +1467,17 @@ function ThreadPageContent({
     (question: string) => {
       if (!threadId) return;
       const trimmed = question.trim();
-      if (!trimmed) return;
+      // Images pasted into the main composer go with the side question, not the next turn.
+      const sideAttachments = sideChatUploadAttachments(attachments);
+      if (!trimmed && sideAttachments.length === 0) return;
       const sideChat = getSideChatStore().createSideChat(threadId, trimmed);
       getWorkspacePanelStore().openSideTab(threadId, sideChat.id, panelDefaults);
       openWorkspacePanel();
       clearDraft(threadId);
-      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed);
+      for (const att of sideAttachments) removeAttachment(att.id, threadId);
+      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed, sideAttachments);
     },
-    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft],
+    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft, attachments, removeAttachment],
   );
 
   const handleOpenDiff = React.useCallback(

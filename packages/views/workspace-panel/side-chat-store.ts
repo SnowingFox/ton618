@@ -2,6 +2,7 @@ import {
   createCoreZustandStorage,
   type BtwAnswer,
   type BtwQuestionInput,
+  type TurnAttachment,
 } from "@ton618/core";
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -11,11 +12,18 @@ export const SIDE_CHAT_PERSIST_KEY = "ton618.side-chats";
 export const SIDE_CHAT_MAX_PER_THREAD = 20;
 export const SIDE_CHAT_MAX_THREADS = 100;
 export const SIDE_CHAT_MAX_MESSAGES = 60;
+/**
+ * Image bytes (as data URLs) kept in persisted side chats. Newer images win; older ones
+ * keep their name but drop the pixels so one big paste can't blow the storage quota.
+ */
+export const SIDE_CHAT_PERSIST_IMAGE_BUDGET = 1_500_000;
 
 export interface SideChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** Images or files sent with a user question. */
+  attachments?: TurnAttachment[];
   model?: string;
   durationMs?: number;
   status?: "pending" | "done" | "error";
@@ -64,7 +72,7 @@ export function buildSideChatPrompt(
     (m) =>
       m.status !== "pending" &&
       m.status !== "error" &&
-      m.content.trim().length > 0,
+      (m.content.trim().length > 0 || (m.attachments?.length ?? 0) > 0),
   );
   if (completed.length === 0) return cleanQuestion;
 
@@ -76,7 +84,8 @@ export function buildSideChatPrompt(
       m.content.length > 1600
         ? `${m.content.slice(0, 1600)}…`
         : m.content;
-    return `${label}: ${text}`;
+    const attached = attachmentNote(m.attachments);
+    return `${label}: ${text}${attached}`;
   });
   return [
     "Previous side-chat exchange (for continuity):",
@@ -84,6 +93,67 @@ export function buildSideChatPrompt(
     "",
     `Follow-up question: ${cleanQuestion}`,
   ].join("\n");
+}
+
+function attachmentNote(attachments: readonly TurnAttachment[] | undefined): string {
+  const n = attachments?.length ?? 0;
+  if (n === 0) return "";
+  const images = attachments!.filter((a) => a.kind === "image").length;
+  return images === n
+    ? ` [${n} image${n === 1 ? "" : "s"} attached]`
+    : ` [${n} attachment${n === 1 ? "" : "s"}]`;
+}
+
+/** Only uploads go to `/btw`; skill chips and @-mentions stay in the main composer. */
+export function sideChatUploadAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): TurnAttachment[] {
+  return (attachments ?? []).filter((a) => a.kind === "image" || a.kind === "file");
+}
+
+/**
+ * Drop data URLs from the oldest attachments once the persisted image budget is spent.
+ * Walks newest-first so the latest screenshots survive a reload.
+ */
+function budgetAttachmentPixels(
+  byThread: Record<string, SideChat[]>,
+  budget: number,
+): Record<string, SideChat[]> {
+  let remaining = budget;
+  const keep = new Set<TurnAttachment>();
+  const threads = Object.values(byThread);
+  for (let t = threads.length - 1; t >= 0; t -= 1) {
+    const chats = threads[t]!;
+    for (let c = chats.length - 1; c >= 0; c -= 1) {
+      const msgs = chats[c]!.messages;
+      for (let m = msgs.length - 1; m >= 0; m -= 1) {
+        for (const att of msgs[m]!.attachments ?? []) {
+          const cost = att.dataUrl?.length ?? 0;
+          if (cost > 0 && cost <= remaining) {
+            remaining -= cost;
+            keep.add(att);
+          }
+        }
+      }
+    }
+  }
+  const out: Record<string, SideChat[]> = {};
+  for (const [threadId, chats] of Object.entries(byThread)) {
+    out[threadId] = chats.map((chat) => ({
+      ...chat,
+      messages: chat.messages.map((msg) =>
+        msg.attachments?.some((a) => a.dataUrl && !keep.has(a))
+          ? {
+              ...msg,
+              attachments: msg.attachments.map((a) =>
+                a.dataUrl && !keep.has(a) ? { ...a, dataUrl: undefined } : a,
+              ),
+            }
+          : msg,
+      ),
+    }));
+  }
+  return out;
 }
 
 export interface PersistedSideChatState {
@@ -104,7 +174,28 @@ export function partializeSideChatState(
       messages: chat.messages.slice(-SIDE_CHAT_MAX_MESSAGES),
     }));
   }
-  return { byThread: out };
+  return { byThread: budgetAttachmentPixels(out, SIDE_CHAT_PERSIST_IMAGE_BUDGET) };
+}
+
+function sanitizeAttachments(raw: unknown): TurnAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: TurnAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const a = item as Record<string, unknown>;
+    if (typeof a.id !== "string" || typeof a.name !== "string") continue;
+    if (a.kind !== "image" && a.kind !== "file") continue;
+    out.push({
+      id: a.id,
+      kind: a.kind,
+      name: a.name,
+      mimeType: typeof a.mimeType === "string" ? a.mimeType : undefined,
+      dataUrl:
+        typeof a.dataUrl === "string" && a.dataUrl.startsWith("data:") ? a.dataUrl : undefined,
+      size: typeof a.size === "number" ? a.size : undefined,
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function sanitizeMessage(raw: unknown): SideChatMessage | null {
@@ -122,6 +213,7 @@ function sanitizeMessage(raw: unknown): SideChatMessage | null {
     id: r.id,
     role: r.role,
     content: typeof r.content === "string" ? r.content : "",
+    attachments: r.role === "user" ? sanitizeAttachments(r.attachments) : undefined,
     model: typeof r.model === "string" ? r.model : undefined,
     durationMs: typeof r.durationMs === "number" ? r.durationMs : undefined,
     status,
@@ -236,6 +328,8 @@ const sideChatStore = createStore<SideChatStore>()(
           id: input.id ?? newId("smsg"),
           role: input.role,
           content: input.content,
+          attachments:
+            input.attachments && input.attachments.length > 0 ? input.attachments : undefined,
           model: input.model,
           durationMs: input.durationMs,
           status: input.status,
@@ -246,10 +340,12 @@ const sideChatStore = createStore<SideChatStore>()(
         const shouldDeriveTitle =
           prevChat.title === "Side chat" &&
           msg.role === "user" &&
-          msg.content.trim().length > 0;
+          (msg.content.trim().length > 0 || Boolean(msg.attachments));
         const updatedChat: SideChat = {
           ...prevChat,
-          title: shouldDeriveTitle ? deriveSideChatTitle(msg.content) : prevChat.title,
+          title: shouldDeriveTitle
+            ? deriveSideChatTitle(msg.content.trim() || msg.attachments?.[0]?.name)
+            : prevChat.title,
           messages: [...prevChat.messages, msg].slice(-SIDE_CHAT_MAX_MESSAGES),
           updatedAt: now,
         };
@@ -362,38 +458,32 @@ export interface SideChatApiLike {
   askBtw(threadId: string, input: BtwQuestionInput): Promise<BtwAnswer>;
 }
 
-/**
- * Append user + pending assistant messages to a side chat and ask `api.askBtw`,
- * updating the assistant message live on resolve or error. Never touches the main turn.
- */
-export async function sendSideChatQuestion(
+/** Question sent when the user attaches images without typing anything. */
+export const IMAGE_ONLY_QUESTION = "Take a look at the attached image.";
+
+/** Request body for `/btw`: the prompt with side-chat history, plus this question's uploads. */
+export function buildSideChatRequest(
+  priorMessages: readonly SideChatMessage[],
+  question: string,
+  attachments?: readonly TurnAttachment[],
+): BtwQuestionInput {
+  const uploads = sideChatUploadAttachments(attachments);
+  const asked = question.trim() || (uploads.length > 0 ? IMAGE_ONLY_QUESTION : "");
+  const input: BtwQuestionInput = { question: buildSideChatPrompt(priorMessages, asked) };
+  if (uploads.length > 0) input.attachments = uploads;
+  return input;
+}
+
+async function resolveSideAnswer(
   api: SideChatApiLike,
   threadId: string,
   sideId: string,
-  question: string,
+  pendingId: string,
+  input: BtwQuestionInput,
 ): Promise<void> {
-  const trimmed = question.trim();
-  if (!trimmed) return;
-  const store = getSideChatStore();
-  const existing = store.byThread[threadId]?.find((c) => c.id === sideId);
-  const priorMessages = existing ? [...existing.messages] : [];
-  const prompt = buildSideChatPrompt(priorMessages, trimmed);
-
-  store.appendMessage(threadId, sideId, {
-    role: "user",
-    content: trimmed,
-    status: "done",
-  });
-  const pending = store.appendMessage(threadId, sideId, {
-    role: "assistant",
-    content: "",
-    status: "pending",
-  });
-  if (!pending) return;
-
   try {
-    const res = await api.askBtw(threadId, { question: prompt });
-    getSideChatStore().updateMessage(threadId, sideId, pending.id, {
+    const res = await api.askBtw(threadId, input);
+    getSideChatStore().updateMessage(threadId, sideId, pendingId, {
       content: res.answer,
       model: res.model,
       durationMs: res.durationMs,
@@ -403,9 +493,78 @@ export async function sendSideChatQuestion(
   } catch (err: unknown) {
     const msg =
       err instanceof Error ? err.message : "Couldn't answer side question";
-    getSideChatStore().updateMessage(threadId, sideId, pending.id, {
+    getSideChatStore().updateMessage(threadId, sideId, pendingId, {
       status: "error",
       error: msg,
     });
   }
+}
+
+/**
+ * Append user + pending assistant messages to a side chat and ask `api.askBtw`,
+ * updating the assistant message live on resolve or error. Never touches the main turn.
+ * Image attachments ride along with the question and show in the side transcript.
+ */
+export async function sendSideChatQuestion(
+  api: SideChatApiLike,
+  threadId: string,
+  sideId: string,
+  question: string,
+  attachments?: readonly TurnAttachment[],
+): Promise<void> {
+  const trimmed = question.trim();
+  const uploads = sideChatUploadAttachments(attachments);
+  if (!trimmed && uploads.length === 0) return;
+  const store = getSideChatStore();
+  const existing = store.byThread[threadId]?.find((c) => c.id === sideId);
+  const priorMessages = existing ? [...existing.messages] : [];
+  const input = buildSideChatRequest(priorMessages, trimmed, uploads);
+
+  store.appendMessage(threadId, sideId, {
+    role: "user",
+    content: trimmed,
+    attachments: uploads,
+    status: "done",
+  });
+  const pending = store.appendMessage(threadId, sideId, {
+    role: "assistant",
+    content: "",
+    status: "pending",
+  });
+  if (!pending) return;
+  await resolveSideAnswer(api, threadId, sideId, pending.id, input);
+}
+
+/**
+ * Re-ask the question behind a failed assistant message, with the same attachments.
+ * Returns false when there is nothing to retry (no preceding question, or an image
+ * whose pixels were dropped from storage).
+ */
+export async function retrySideChatAnswer(
+  api: SideChatApiLike,
+  threadId: string,
+  sideId: string,
+  errorMsgId: string,
+): Promise<boolean> {
+  const chat = getSideChatStore().byThread[threadId]?.find((c) => c.id === sideId);
+  if (!chat) return false;
+  const errorIdx = chat.messages.findIndex((m) => m.id === errorMsgId);
+  let userIdx = -1;
+  for (let i = errorIdx - 1; i >= 0; i -= 1) {
+    if (chat.messages[i]?.role === "user") {
+      userIdx = i;
+      break;
+    }
+  }
+  if (errorIdx === -1 || userIdx === -1) return false;
+  const user = chat.messages[userIdx]!;
+  const uploads = sideChatUploadAttachments(user.attachments);
+  if (uploads.some((a) => a.kind === "image" && !a.dataUrl)) return false;
+  const input = buildSideChatRequest(chat.messages.slice(0, userIdx), user.content, uploads);
+  getSideChatStore().updateMessage(threadId, sideId, errorMsgId, {
+    status: "pending",
+    error: undefined,
+  });
+  await resolveSideAnswer(api, threadId, sideId, errorMsgId, input);
+  return true;
 }

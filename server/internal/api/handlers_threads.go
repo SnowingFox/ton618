@@ -1281,17 +1281,22 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Question string `json:"question"`
+		Question    string                    `json:"question"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Question) == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "question is required")
+	if strings.TrimSpace(in.Question) == "" && len(in.Attachments) == 0 {
+		writeError(w, http.StatusBadRequest, "validation_error", "question or attachments is required")
 		return
 	}
-	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question)
+	if err := harness.ValidateAttachments(in.Attachments); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
+		return
+	}
+	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question, in.Attachments)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
