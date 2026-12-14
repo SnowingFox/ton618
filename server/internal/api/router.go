@@ -258,6 +258,8 @@ func NewServer(deps Dependencies) *Server {
 	if s.realtimeHub != nil {
 		s.realtimeHub.SetThreadAuthorizer(s.authorizeThreadWS)
 		s.realtimeHub.SetThreadDeviceAuthorizer(s.authorizeThreadDeviceWS)
+		// TON-124: events about a personal device reach only its owner.
+		s.realtimeHub.SetEventScoper(s.scopeWorkspaceEvent)
 	}
 	if s.coordinator != nil {
 		s.coordinator.SetOnTurnFinished(s.InvalidateThreadContextCache)

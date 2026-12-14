@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -105,6 +106,8 @@ func (s *Server) handleRevokeAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditAPIKey(r, p, "api_key.revoke", revoked.ID, "allowed", map[string]any{"name": revoked.Name, "prefix": revoked.Prefix})
+	// TON-124: sockets opened with the key stop streaming now, not when they reconnect.
+	s.closeCredentialSockets(realtime.APIKeyCredential(revoked.ID))
 	w.WriteHeader(http.StatusNoContent)
 }
 
