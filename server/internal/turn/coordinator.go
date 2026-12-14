@@ -721,7 +721,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 	if err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	if !input.AutoWake && thread.IsCaptain && c.crewWaker != nil {
+	if !input.AutoWake && (thread.IsCaptain || thread.IntegrationBotID != "") && c.crewWaker != nil {
 		c.crewWaker.ResetBot(thread.ID)
 	}
 
@@ -1346,7 +1346,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 
 	// Inject concise workspace CLI brief into non-Captain threads, and full Captain supervision brief into Captains.
 	var brief string
-	if thread.IsCaptain {
+	persona, isIntegration := c.integrationPersona(ctx, thread)
+	if thread.IsCaptain || isIntegration {
 		var fleetSnap *protocol.FleetSummary
 		if fleetFn != nil {
 			if snap, err := fleetFn(ctx, thread.WorkspaceID); err == nil {
@@ -1354,7 +1355,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 		// Captains are bots: home folder, SOUL.md, MEMORY.md and the bot preamble (fleet snapshot kept).
-		bot := c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		// An integration thread runs as its captain (same files and preamble) in its own session.
+		var bot botTurn
+		if isIntegration {
+			bot = c.prepareIntegrationTurn(ctx, thread, persona, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		} else {
+			bot = c.prepareBotTurn(ctx, thread, execTarget, effectiveCwd, l.turnRecord.TurnIndex, fleetSnap, effectiveAPIURL)
+		}
 		brief = bot.brief
 		prompt = bot.promptPrefix + prompt
 	} else {
@@ -1736,6 +1743,8 @@ func (c *Coordinator) finishTurn(
 
 	if thread.IsCaptain {
 		c.absorbBotFiles(thread, execTarget)
+	} else if persona, ok := c.integrationPersona(ctx, thread); ok {
+		c.absorbIntegrationFiles(thread, persona, execTarget)
 	}
 	if outcome.SessionID != "" {
 		c.persistSessionID(ctx, thread.ID, outcome.SessionID)

@@ -54,6 +54,29 @@ function parseTimestampMs(iso: string | undefined): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
+/** How far back merged/closed PRs stay in the captain Overview ("recent activity"). */
+export const RECENT_PR_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Overview's "recent activity" PR list: every open or draft PR, plus merged/closed PRs whose
+ * merge/close time (falling back to updatedAt) is within the last 24 hours. The dedicated Pull
+ * requests view shows everything.
+ */
+export function recentPullRequests(
+  prs: readonly PullRequestInfo[],
+  now: number = Date.now(),
+  windowMs: number = RECENT_PR_WINDOW_MS,
+): PullRequestInfo[] {
+  return prs.filter((pr) => {
+    const state = effectivePullRequestState(pr);
+    if (state === "open" || state === "draft") return true;
+    const at = parseTimestampMs(
+      (state === "merged" ? pr.mergedAt || pr.closedAt : pr.closedAt) || pr.updatedAt,
+    );
+    return at > 0 && now - at <= windowMs;
+  });
+}
+
 function comparePrRecency(a: PullRequestInfo, b: PullRequestInfo): number {
   const timeDiff = parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt);
   if (timeDiff !== 0) return timeDiff;

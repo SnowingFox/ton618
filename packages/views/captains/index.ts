@@ -12,6 +12,7 @@ export { CaptainRow, SidebarCaptainsSection } from "./captain-sidebar-section";
 export { CaptainSettingsHost } from "./captain-settings";
 export {
   openCaptainSettings,
+  normalizeCaptainSettingsPane,
   closeCaptainSettings,
   useCaptainSettingsState,
   type CaptainSettingsPane,

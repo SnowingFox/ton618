@@ -1,5 +1,5 @@
 import * as React from "react";
-import { BookText, Lock, Server, Settings2, X } from "lucide-react";
+import { BookText, Lock, Plug, Server, Settings2, X } from "lucide-react";
 import {
   useAuthMe,
   useCaptains,
@@ -13,6 +13,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  GitHubLogo,
   Input,
   LarkLogo,
   SegmentedControl,
@@ -54,11 +55,11 @@ const PANE_META: Record<CaptainSettingsPane, { label: string; title: string; ico
     icon: <Lock className="size-3.5" />,
     description: (name) => `Who in this workspace can see ${name}`,
   },
-  lark: {
-    label: "Lark",
-    title: "Lark / Feishu",
-    icon: <LarkLogo size={14} />,
-    description: (name) => `Message ${name} from Feishu or Lark and follow its replies there`,
+  integrations: {
+    label: "Integrations",
+    title: "Integrations",
+    icon: <Plug className="size-3.5" />,
+    description: (name) => `Connect chat apps so people can message ${name} from them`,
   },
   environment: {
     label: "Environment",
@@ -70,8 +71,9 @@ const PANE_META: Record<CaptainSettingsPane, { label: string; title: string; ico
 
 /**
  * Captain settings: one modal per captain with a pane list (General, Instructions, Sharing,
- * Lark, Environment). Opened from the captain header ⋯ menu, the Setup tab and the Lark
- * integration page. Mounted once in the shell.
+ * Integrations, Environment). Integrations holds Lark / Feishu today (GitHub and others later).
+ * Opened from the captain header ⋯ menu, the Setup tab and the Lark integration page. Mounted
+ * once in the shell.
  */
 export function CaptainSettingsHost(): React.JSX.Element {
   const state = useCaptainSettingsState();
@@ -150,11 +152,36 @@ function CaptainSettings({ captainId, pane }: { captainId: string; pane: Captain
             <InstructionsMemoryCard botId={captainId} />
           ) : pane === "sharing" ? (
             <SharingPane captain={captain} />
-          ) : pane === "lark" ? (
-            <CaptainLarkPane captainId={captainId} captainName={name} />
+          ) : pane === "integrations" ? (
+            <IntegrationsPane captainId={captainId} captainName={name} />
           ) : (
             <SetupTab botId={captainId} only="runtime" className="px-0 py-0" />
           )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * Captain settings › Integrations: one section per chat app. Lark / Feishu keeps its TON-73
+ * pane as is; more integrations get their own sections later.
+ */
+function IntegrationsPane({ captainId, captainName }: { captainId: string; captainName: string }): React.JSX.Element {
+  return (
+    <div data-slot="captain-integrations-pane" className="flex flex-col gap-5">
+      <section data-integration="lark" className="flex flex-col gap-2">
+        <h3 className="flex items-center gap-1.5 text-label font-medium text-foreground">
+          <LarkLogo size={14} className="shrink-0" />
+          Lark / Feishu
+        </h3>
+        <CaptainLarkPane captainId={captainId} captainName={captainName} />
+      </section>
+      <section data-integration="more" className="flex flex-col gap-2">
+        <h3 className="text-label font-medium text-muted-foreground-2">More integrations</h3>
+        <div className="flex items-center gap-2.5 rounded-lg border-[0.5px] border-dashed border-border-2 px-4 py-3 text-caption text-muted-foreground-3">
+          <GitHubLogo size={14} mono className="shrink-0 opacity-70" aria-hidden="true" />
+          <span>GitHub and other chat apps are coming here. Conversations from each one run off the main chat.</span>
         </div>
       </section>
     </div>

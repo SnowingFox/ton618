@@ -249,6 +249,11 @@ export const queryKeys = {
     all: ["connectors"] as const,
     conversations: (connectorId?: string, botId?: string) =>
       ["connectors", "conversations", connectorId ?? "", botId ?? ""] as const,
+    // Under "connectors" so connectors.updated (sent on every inbound message and reply)
+    // refreshes the Integrations view.
+    integrations: (botId: string) => ["connectors", "integrations", botId] as const,
+    conversationDetail: (conversationId: string) =>
+      ["connectors", "conversation-detail", conversationId] as const,
   },
   browser: {
     status: () => ["browser", "status"] as const,

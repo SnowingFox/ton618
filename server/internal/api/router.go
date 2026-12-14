@@ -25,7 +25,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
 	"github.com/SnowingFox/ton618/server/internal/gateway"
-	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -37,6 +36,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -81,7 +81,7 @@ type Server struct {
 	grantStore *grants.Store
 	// subscriptions: web-signed-in model subscriptions (nil = feature off).
 	subscriptions *subscriptions.Service
-	stripe     *billing.StripeClient
+	stripe        *billing.StripeClient
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
 	// W3: dev environments and prebuilds.
@@ -683,6 +683,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/bots/{id}/file", s.handleGetBotFile)
 		api.Put("/bots/{id}/file", s.handlePutBotFile)
 		api.Get("/bots/{id}/prs", s.handleGetBotPRs)
+		api.Get("/bots/{id}/integrations", s.handleGetBotIntegrations)
 		api.Get("/bots/{id}/stack", s.handleGetBotStack)
 
 		// Threads & Turns
@@ -764,6 +765,8 @@ func (s *Server) Router() http.Handler {
 		api.Post("/connectors", s.handleCreateConnector)
 		api.Get("/connectors/conversations", s.handleListExternalConversations)
 		api.Post("/connectors/conversations/{id}/reply", s.handleReplyExternalConversation)
+		api.Get("/connectors/conversations/{id}/detail", s.handleGetConversationDetail)
+		api.Patch("/connectors/conversations/{id}", s.handleUpdateConversation)
 		api.Post("/connectors/lark/register", s.handleBeginLarkRegistration)
 		api.Get("/connectors/lark/register/{sessionId}", s.handleGetLarkRegistration)
 		api.Delete("/connectors/lark/register/{sessionId}", s.handleCancelLarkRegistration)

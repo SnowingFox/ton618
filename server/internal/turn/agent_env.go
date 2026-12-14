@@ -36,6 +36,11 @@ func AgentEnv(thread protocol.Thread, apiURL string) map[string]string {
 		env["TON618_CAPTAIN_ID"] = thread.ID
 		// Captains are bots: `ton bot soul|memory` default to this id.
 		env["TON618_BOT_ID"] = thread.ID
+	case strings.TrimSpace(thread.IntegrationBotID) != "":
+		// An integration thread speaks as its captain: `ton bot soul|memory` and crew commands
+		// act for that captain (crew it starts record this thread as their origin).
+		env["TON618_CAPTAIN_ID"] = thread.IntegrationBotID
+		env["TON618_BOT_ID"] = thread.IntegrationBotID
 	case strings.TrimSpace(thread.CaptainID) != "":
 		env["TON618_CAPTAIN_ID"] = thread.CaptainID
 	}

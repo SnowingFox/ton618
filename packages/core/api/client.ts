@@ -16,6 +16,9 @@ import type {
   ConnectorTestResult,
   CreateConnectorInput,
   ExternalConversation,
+  BotIntegrations,
+  IntegrationConversationDetail,
+  UpdateConversationInput,
   LarkRegistrationInput,
   LarkRegistrationSession,
   ListExternalConversationsParams,
@@ -3130,6 +3133,33 @@ export class Ton618ApiClient {
     return this.request<ConnectorReplyResult>(
       `/api/connectors/conversations/${enc(conversationId)}/reply`,
       { method: "POST", body: files && files.length > 0 ? { text, files } : { text } },
+    );
+  }
+
+  /** A captain's integration conversations (Lark DMs, groups, topics) with per-provider counts. */
+  getBotIntegrations(botId: string, signal?: AbortSignal): Promise<BotIntegrations> {
+    return this.request<BotIntegrations>(`/api/bots/${enc(botId)}/integrations`, { signal });
+  }
+
+  /** One integration conversation: its message log, thread, crew threads and issues. */
+  getConversationDetail(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<IntegrationConversationDetail> {
+    return this.request<IntegrationConversationDetail>(
+      `/api/connectors/conversations/${enc(conversationId)}/detail`,
+      { signal },
+    );
+  }
+
+  /** Mute, pause or mark an integration conversation read. */
+  updateConversation(
+    conversationId: string,
+    patch: UpdateConversationInput,
+  ): Promise<ExternalConversation> {
+    return this.request<ExternalConversation>(
+      `/api/connectors/conversations/${enc(conversationId)}`,
+      { method: "PATCH", body: patch },
     );
   }
 

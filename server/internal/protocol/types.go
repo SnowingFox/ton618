@@ -975,25 +975,29 @@ const (
 
 // PullRequestInfo describes a GitHub Pull Request associated with a repo or branch.
 type PullRequestInfo struct {
-	Number            int              `json:"number"`
-	Repo              string           `json:"repo,omitempty"`
-	FullRepo          string           `json:"fullRepo,omitempty"`
-	Title             string           `json:"title,omitempty"`
-	URL               string           `json:"url"`
-	State             PullRequestState `json:"state"`
-	IsDraft           bool             `json:"isDraft,omitempty"`
-	HeadBranch        string           `json:"headBranch,omitempty"`
-	BaseBranch        string           `json:"baseBranch,omitempty"`
-	ReviewDecision    string           `json:"reviewDecision,omitempty"`
-	Additions         int              `json:"additions,omitempty"`
-	Deletions         int              `json:"deletions,omitempty"`
-	UpdatedAt         string           `json:"updatedAt,omitempty"`
-	StackID           string           `json:"stackId,omitempty"`
-	StackPosition     int              `json:"stackPosition,omitempty"`
-	StackSize         int              `json:"stackSize,omitempty"`
-	StackParentNumber int              `json:"stackParentNumber,omitempty"`
-	ChecksState       string           `json:"checksState,omitempty"`
-	MatchedThreadIDs  []string         `json:"matchedThreadIds,omitempty"`
+	Number         int              `json:"number"`
+	Repo           string           `json:"repo,omitempty"`
+	FullRepo       string           `json:"fullRepo,omitempty"`
+	Title          string           `json:"title,omitempty"`
+	URL            string           `json:"url"`
+	State          PullRequestState `json:"state"`
+	IsDraft        bool             `json:"isDraft,omitempty"`
+	HeadBranch     string           `json:"headBranch,omitempty"`
+	BaseBranch     string           `json:"baseBranch,omitempty"`
+	ReviewDecision string           `json:"reviewDecision,omitempty"`
+	Additions      int              `json:"additions,omitempty"`
+	Deletions      int              `json:"deletions,omitempty"`
+	UpdatedAt      string           `json:"updatedAt,omitempty"`
+	// MergedAt / ClosedAt (RFC 3339) when the PR was merged or closed; the Overview shows
+	// merged and closed PRs only for 24 h.
+	MergedAt          string   `json:"mergedAt,omitempty"`
+	ClosedAt          string   `json:"closedAt,omitempty"`
+	StackID           string   `json:"stackId,omitempty"`
+	StackPosition     int      `json:"stackPosition,omitempty"`
+	StackSize         int      `json:"stackSize,omitempty"`
+	StackParentNumber int      `json:"stackParentNumber,omitempty"`
+	ChecksState       string   `json:"checksState,omitempty"`
+	MatchedThreadIDs  []string `json:"matchedThreadIds,omitempty"`
 	// MatchedIssueCodes lists the bot issues this PR is linked to (bot PR scoping).
 	MatchedIssueCodes []string `json:"matchedIssueCodes,omitempty"`
 }
@@ -1249,11 +1253,18 @@ type Thread struct {
 	CrewOfCaptain      bool           `json:"crewOfCaptain,omitempty"`
 	CaptainDescription string         `json:"captainDescription,omitempty"`
 	CaptainAvatar      *CaptainAvatar `json:"captainAvatar,omitempty"`
-	BotHome            string         `json:"botHome,omitempty"` // bot (captain) home folder on its target
-	BotConfig          *BotConfig     `json:"botConfig,omitempty"`
-	LastActivityAt     string         `json:"lastActivityAt"`
-	CreatedAt          string         `json:"createdAt"`
-	UpdatedAt          string         `json:"updatedAt"`
+	// IntegrationBotID is set on an integration thread: one external conversation (a Lark DM,
+	// group chat or topic) that the named captain answers off its main thread. Its turns run as
+	// that captain (same SOUL/MEMORY/CREW and crew powers) in a session of their own.
+	IntegrationBotID string `json:"integrationBotId,omitempty"`
+	// OriginThreadID is the thread that started this one (e.g. the integration thread that
+	// spawned a crew thread); crew updates go back there.
+	OriginThreadID string     `json:"originThreadId,omitempty"`
+	BotHome        string     `json:"botHome,omitempty"` // bot (captain) home folder on its target
+	BotConfig      *BotConfig `json:"botConfig,omitempty"`
+	LastActivityAt string     `json:"lastActivityAt"`
+	CreatedAt      string     `json:"createdAt"`
+	UpdatedAt      string     `json:"updatedAt"`
 }
 
 // CaptainCard pairs a Captain thread with live crew telemetry for sidebar/dashboard cards.
