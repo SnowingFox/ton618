@@ -47,6 +47,14 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
+	// TON-126: instructions, a setup script and the default harness/model/route steer and run in
+	// every member's turns in this project, so only admins set them (as on PATCH). Members can
+	// still add projects without them.
+	if (strings.TrimSpace(in.Instructions) != "" || strings.TrimSpace(in.SetupScript) != "" ||
+		strings.TrimSpace(in.DefaultModelKey) != "" || strings.TrimSpace(in.DefaultRouteID) != "") &&
+		!s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 
 	var issuePrefix string
 	if strings.TrimSpace(in.IssuePrefix) != "" {
@@ -220,12 +228,11 @@ func shellExpandHomeExpr(p string) string {
 }
 
 func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetProject(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "project not found")
+	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	before := existing
 
 	var in struct {
 		Name            *string             `json:"name"`
@@ -263,10 +270,6 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			next = ""
-		}
-		if next != "" && next != existing.TargetID && !s.callerMayAccessTarget(r, next) {
-			writeError(w, http.StatusNotFound, "not_found", "target not found")
-			return
 		}
 		existing.TargetID = next
 	}
@@ -308,6 +311,17 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if in.Archived != nil {
 		existing.Archived = *in.Archived
 	}
+	if projectSharedConfigChanged(before, existing) && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	// Where the project runs and reads files from: another workspace's target or a teammate's
+	// personal device is 404 for everyone, admins included (only a device's owner binds to it).
+	// Changing only the path re-checks the current target too (TON-126: cwd "~" on a device).
+	if (existing.TargetID != before.TargetID || existing.Cwd != before.Cwd) && existing.TargetID != "" &&
+		!s.callerMayAccessTarget(r, existing.TargetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
 
 	updated, err := s.db.UpdateProject(r.Context(), existing)
 	if err != nil {
@@ -325,6 +339,20 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcastProjectsUpdated(updated.WorkspaceID)
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// projectSharedConfigChanged reports whether a project PATCH changes what runs in, or steers,
+// every member's agents in that project (TON-126): instructions, setup script and the default
+// harness, model and route. Name, description, color, default branch, issue prefix, archive and
+// sidebar order stay open to members, and so do the target and path, which follow the device
+// rule instead (any target the caller may use; a personal device only for its owner). Unchanged
+// values pass, so a settings form that sends every field still saves for members.
+func projectSharedConfigChanged(before, after protocol.Project) bool {
+	return before.Instructions != after.Instructions ||
+		before.SetupScript != after.SetupScript ||
+		before.DefaultHarness != after.DefaultHarness ||
+		before.DefaultModelKey != after.DefaultModelKey ||
+		before.DefaultRouteID != after.DefaultRouteID
 }
 
 // moveProjectTo places projectID at 1-based position (clamped) among the workspace's active
@@ -362,12 +390,15 @@ func (s *Server) broadcastProjectsUpdated(workspaceID string) {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	existing, err := s.db.GetProject(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
-		writeError(w, http.StatusNotFound, "not_found", "project not found")
+	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
+	// Deleting a project removes its issues, environment and project MCP servers for everyone.
+	if !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
+	id := existing.ID
 	if err := s.db.DeleteProject(r.Context(), id); err != nil {
 		handleDBError(w, err, "project not found")
 		return

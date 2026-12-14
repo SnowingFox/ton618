@@ -839,6 +839,11 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Pro
 		return []protocol.GitHubIssueSummary{}, nil
 	}
 
+	// TON-126: gh on the project's device runs with that device owner's login; never on a
+	// teammate's personal device.
+	if tgt, tErr := s.db.GetTarget(ctx, proj.TargetID); tErr == nil && !s.canAccessTarget(ctx, auth.FromContext(ctx), tgt) {
+		return nil, errTeammateDevice
+	}
 	_, execTarget, err := s.execTargetFor(ctx, proj.TargetID)
 	if err != nil {
 		return nil, err

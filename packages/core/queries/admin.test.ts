@@ -53,3 +53,32 @@ describe("billing.updated", () => {
     client.clear();
   });
 });
+
+describe("workspace config gating (TON-126)", () => {
+  // Imported lazily so this file keeps working without React in scope.
+  it("owners, admins and the local owner change shared config; members don't", async () => {
+    const { canChangeWorkspaceConfig, activeWorkspaceRole } = await import("./github");
+    const me = (role: "owner" | "admin" | "member", activeRole?: "owner" | "admin" | "member") => ({
+      kind: "user" as const,
+      workspaceId: "team",
+      activeWorkspaceId: "team",
+      role,
+      signedIn: true,
+      workspaces: activeRole
+        ? [
+            { id: "mine", name: "Mine", slug: "mine", role: "owner" as const, allowPrivateThreads: true, createdAt: "", updatedAt: "" },
+            { id: "team", name: "Team", slug: "team", role: activeRole, allowPrivateThreads: true, createdAt: "", updatedAt: "" },
+          ]
+        : undefined,
+    });
+    assert.equal(canChangeWorkspaceConfig({ kind: "local_owner", workspaceId: "w", signedIn: true }), true);
+    assert.equal(canChangeWorkspaceConfig(me("owner")), true);
+    assert.equal(canChangeWorkspaceConfig(me("admin")), true);
+    assert.equal(canChangeWorkspaceConfig(me("member")), false);
+    // The active workspace's membership wins over the principal's role.
+    assert.equal(canChangeWorkspaceConfig(me("owner", "member")), false);
+    assert.equal(activeWorkspaceRole(me("member", "admin")), "admin");
+    // Still loading: never enabled first and disabled later.
+    assert.equal(canChangeWorkspaceConfig(undefined), false);
+  });
+});

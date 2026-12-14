@@ -65,6 +65,10 @@ func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "node not found")
 		return
 	}
+	// TON-126: the workspace default target is where everyone's new threads land.
+	if in.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 
 	created, err := s.db.CreateTarget(r.Context(), protocol.ExecutionTarget{
 		WorkspaceID: s.callerWorkspaceID(r),
@@ -102,6 +106,7 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	before := existing
 
 	var in struct {
 		Name       *string                      `json:"name"`
@@ -189,6 +194,17 @@ func (s *Server) handleUpdateTarget(w http.ResponseWriter, r *http.Request) {
 	if in.IsDefault != nil {
 		existing.IsDefault = *in.IsDefault
 	}
+	// TON-126: a shared target's env, connection and folder decide where and how every member's
+	// agents run on it (its owner, or an admin, changes them); the workspace default is where
+	// everyone's new threads land, so only admins move it, even onto their own device.
+	// Renaming stays open to members.
+	if (in.DefaultCwd != nil || in.SSH != nil || in.Docker != nil || in.Env != nil) &&
+		!s.callerMayChangeTarget(w, r, before) {
+		return
+	}
+	if in.IsDefault != nil && *in.IsDefault != before.IsDefault && !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 
 	updated, err := s.db.UpdateTarget(r.Context(), existing)
 	if err != nil {
@@ -232,6 +248,9 @@ func (s *Server) handleDeleteTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	if tgt.MachineID != "" {
 		writeError(w, http.StatusConflict, "managed_by_machine", "this target belongs to a cloud machine; delete the cloud machine instead")
+		return
+	}
+	if !s.callerMayChangeTarget(w, r, tgt) {
 		return
 	}
 	if s.coordinator != nil {

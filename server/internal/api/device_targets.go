@@ -70,6 +70,40 @@ func (s *Server) nodeUsableBy(ctx context.Context, p auth.Principal, nodeID stri
 	return true
 }
 
+// targetOwnedBy reports whether tgt is p's own: the target of a device p added (personal or
+// shared) or of a cloud machine p owns. Everything else is a shared workspace target, whose
+// execution settings only admins change (TON-126).
+func (s *Server) targetOwnedBy(ctx context.Context, p auth.Principal, tgt protocol.ExecutionTarget) bool {
+	if s.db == nil {
+		return true
+	}
+	uid := p.UserID
+	if uid == "" && p.Kind == auth.PrincipalLocalOwner {
+		uid = s.userID
+	}
+	if uid == "" {
+		return false
+	}
+	if tgt.MachineID != "" {
+		m, err := s.db.GetMachineByTarget(ctx, tgt.ID)
+		return err == nil && m.OwnerUserID == uid
+	}
+	if tgt.ID == db.DeviceTargetID(tgt.NodeID) {
+		n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
+		return err == nil && n.OwnerUserID == uid
+	}
+	return false
+}
+
+// callerMayChangeTarget writes 403 unless the caller may change tgt's execution settings or
+// remove it: their own device or machine target, or any target for owners and admins.
+func (s *Server) callerMayChangeTarget(w http.ResponseWriter, r *http.Request, tgt protocol.ExecutionTarget) bool {
+	if s.targetOwnedBy(r.Context(), auth.FromContext(r.Context()), tgt) {
+		return true
+	}
+	return s.requireWorkspaceConfigAdmin(w, r)
+}
+
 // callerMayUseTarget is targetUsableBy for the request's principal; unknown ids pass (the
 // handler reports them).
 func (s *Server) callerMayUseTarget(r *http.Request, targetID string) bool {

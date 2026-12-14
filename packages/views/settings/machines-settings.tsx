@@ -6,6 +6,7 @@ import {
   useThemeStore,
   useUpdatePreferences,
   useUpdateTarget,
+  useCanChangeWorkspaceConfig,
 } from "@ton618/core";
 import {
   Badge,
@@ -17,12 +18,15 @@ import {
   toast,
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
+import { AdminOnlyNote } from "../common/admin-only-note";
 
 export function MachinesSettings(): React.JSX.Element {
   const nav = useNavigation();
   const targetsQuery = useTargets();
   const nodesQuery = useNodes();
   const updateTarget = useUpdateTarget();
+  // TON-126: the default target is where everyone's new threads land.
+  const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
 
   const targets = targetsQuery.data ?? [];
   const nodes = nodesQuery.data ?? [];
@@ -70,7 +74,7 @@ export function MachinesSettings(): React.JSX.Element {
                 control={
                   target.isDefault ? (
                     <Badge variant="secondary">Default</Badge>
-                  ) : (
+                  ) : !isAdmin ? undefined : (
                     <Button
                       type="button"
                       variant="outline"
@@ -93,6 +97,7 @@ export function MachinesSettings(): React.JSX.Element {
               />
             ))
           )}
+          {!isAdmin && targets.length > 1 && <AdminOnlyNote className="px-4 py-2.5" />}
         </SettingsCard>
       </SettingsSection>
 
