@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Skeleton,
   TextShimmer,
   Tooltip,
   TooltipContent,
@@ -268,6 +269,59 @@ export function CaptainRow({
 }
 
 /* -------------------------------------------------------------------------- */
+/* Loading skeleton                                                            */
+/* -------------------------------------------------------------------------- */
+
+/** Bar widths per placeholder row, staggered so the list reads as natural text. */
+const CAPTAIN_SKELETON_ROWS = [
+  { name: "46%", preview: "78%", crew: true },
+  { name: "30%", preview: "62%", crew: true },
+] as const;
+
+/**
+ * Placeholder for one `CaptainRow`, same box: `py-1.5 pr-2 pl-1.5`, the 28px avatar in the
+ * same inline wrapper (it sits on the text baseline, so the real row is 46px, not 40px) and
+ * two text lines (caption 16px + micro 15px). Nothing moves when the captains arrive.
+ */
+export function CaptainRowSkeleton({
+  nameWidth = "40%",
+  previewWidth = "70%",
+  showCrew = true,
+}: {
+  nameWidth?: string;
+  previewWidth?: string;
+  showCrew?: boolean;
+}): React.JSX.Element {
+  return (
+    <div
+      data-slot="captain-row-skeleton"
+      aria-hidden="true"
+      className="flex min-w-0 items-center gap-2 py-1.5 pr-2 pl-1.5"
+    >
+      <span className="relative shrink-0">
+        <Skeleton className="inline-block size-7 rounded-[7px] align-baseline" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex h-4 min-w-0 items-center gap-1">
+          <span className="min-w-0 flex-1">
+            <Skeleton className="h-3 rounded-[3px]" style={{ width: nameWidth }} />
+          </span>
+          <span className="flex w-[44px] shrink-0 justify-end">
+            <Skeleton className="h-2.5 w-5 rounded-[3px]" />
+          </span>
+        </span>
+        <span className="flex h-[15px] min-w-0 items-center gap-1">
+          <span className="min-w-0 flex-1">
+            <Skeleton className="h-2.5 rounded-[3px]" style={{ width: previewWidth }} />
+          </span>
+          {showCrew && <Skeleton className="h-2.5 w-9 shrink-0 rounded-[3px]" />}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 /* Section                                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -385,7 +439,21 @@ export function SidebarCaptainsSection({
         </span>
       </div>
 
-      {captains.length === 0 ? (
+      {captainsQuery.isPending ? (
+        // First load only: `isPending` means no data yet; background refetches keep the
+        // rows already on screen.
+        <div data-slot="sidebar-captains-loading" className="flex flex-col gap-0.5">
+          <span className="sr-only">Loading captains</span>
+          {CAPTAIN_SKELETON_ROWS.map((row, i) => (
+            <CaptainRowSkeleton
+              key={i}
+              nameWidth={row.name}
+              previewWidth={row.preview}
+              showCrew={row.crew}
+            />
+          ))}
+        </div>
+      ) : captains.length === 0 ? (
         <button
           type="button"
           onClick={openNewCaptainDialog}
