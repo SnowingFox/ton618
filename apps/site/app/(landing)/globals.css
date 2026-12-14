@@ -343,6 +343,15 @@
   }
 }
 
+/* Waiting for the site fonts (see HOLD_FOR_FONTS in hero-app.tsx). */
+.ha-window[data-fonts="pending"] {
+  opacity: 0;
+}
+
+.ha-window {
+  transition: opacity 240ms ease;
+}
+
 /* Paused (offscreen, hovered, tab hidden, not started yet): no CSS motion either. */
 .ha-window[data-paused] * {
   animation-play-state: paused !important;
