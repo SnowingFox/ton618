@@ -248,9 +248,10 @@ export function IssuesTab({
                 )}
               >
                 <span>{pill.label}</span>
-                {pill.id === "assigned" && (
+                {/* No zero counts (captain panel rule); the count only appears once there is one. */}
+                {pill.id === "assigned" && !issuesQuery.isLoading && assignedCount > 0 && (
                   <span className="min-w-[1ch] text-muted-foreground-2 tabular-nums">
-                    {issuesQuery.isLoading ? "–" : assignedCount}
+                    {assignedCount}
                   </span>
                 )}
               </button>

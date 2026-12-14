@@ -49,6 +49,9 @@ type RoutePreflightInput struct {
 	// TargetIsLocal: the turn runs on the owner's own paired computer, whose CLI login may
 	// serve a subscription route even without a web sign-in.
 	TargetIsLocal bool
+	// NodeID and TargetName identify the computer the turn runs on (for "signed out on …").
+	NodeID     string
+	TargetName string
 }
 
 // SetRouteAvailability installs the pre-launch route check.
@@ -80,6 +83,32 @@ func SubscriptionNotConnected(label string) *RouteError {
 		Code:    ErrorCodeSubscriptionNotConnected,
 		Message: label + " subscription not connected. Connect it in Settings > Models to run this model.",
 	}
+}
+
+// SubscriptionSignedOut builds the error for a subscription whose CLI is signed out on the
+// computer the turn runs on (and the user has no web sign-in for it). The client shows the first
+// sentence as the title and links "Sign in to <label>" to Settings > Models.
+func SubscriptionSignedOut(label, device string) *RouteError {
+	return &RouteError{
+		Code:    ErrorCodeSubscriptionNotConnected,
+		Message: label + " is signed out on " + DeviceLabel(device) + ". Run `" + loginCommand(label) + "` on that computer, or sign in to " + label + " in Settings > Models.",
+	}
+}
+
+// DeviceLabel names a computer in copy: its device/target name, or "this computer".
+func DeviceLabel(name string) string {
+	n := strings.TrimSpace(name)
+	if n == "" || strings.EqualFold(n, "Local Machine") || strings.EqualFold(n, "local") {
+		return "this computer"
+	}
+	return n
+}
+
+func loginCommand(label string) string {
+	if label == "Claude" {
+		return "claude auth login"
+	}
+	return "codex login"
 }
 
 // OfficialUnavailableMessage is the thread copy when an Official model can't run (gateway
@@ -126,10 +155,18 @@ func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput
 	return nil
 }
 
+// routeFailureContext is what a failed turn knows about where and how it ran.
+type routeFailureContext struct {
+	// TargetName is the computer the turn ran on ("owner-mac"), for "signed out on …".
+	TargetName string
+	// WebSignIn: the turn carried the owner's web sign-in (not the computer's CLI login).
+	WebSignIn bool
+}
+
 // classifyRouteFailure turns a raw harness / gateway failure on a route into a RouteError when
 // it is clearly a route problem the user can fix (not connected, auth rejected, gateway
 // unconfigured). Returns nil for anything else, which the general error policy handles.
-func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, meta harness.RouteMeta, code, msg string) *RouteError {
+func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, meta harness.RouteMeta, code, msg string, rc routeFailureContext) *RouteError {
 	low := strings.ToLower(strings.TrimSpace(msg))
 	lowCode := strings.ToLower(strings.TrimSpace(code))
 	switch lowCode {
@@ -149,14 +186,19 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 			return OfficialUnavailable("")
 		}
 	case protocol.RouteKindSubscription:
-		if isNotLoggedIn(low) {
-			return SubscriptionNotConnected(SubscriptionLabel(h, meta.RouteID))
-		}
-		if isAuthRejected(low) {
-			label := SubscriptionLabel(h, meta.RouteID)
+		// A subscription runs on the owner's web sign-in or on the computer's own CLI login. The
+		// provider's raw 401 (URLs, request ids) is logged server-side, never shown.
+		label := SubscriptionLabel(h, meta.RouteID)
+		notLoggedIn, rejected := isNotLoggedIn(low), isAuthRejected(low)
+		switch {
+		case (notLoggedIn || rejected) && !rc.WebSignIn && label != "subscription":
+			return SubscriptionSignedOut(label, rc.TargetName)
+		case notLoggedIn:
+			return SubscriptionNotConnected(label)
+		case rejected:
 			return &RouteError{
 				Code:    ErrorCodeUpstreamAuth,
-				Message: label + " rejected the sign-in (expired or revoked). Reconnect it in Settings > Models." + rawDetail(msg),
+				Message: label + " rejected the sign-in (expired or revoked). Reconnect it in Settings > Models.",
 			}
 		}
 	case protocol.RouteKindBYOK, protocol.RouteKindBuiltin:
@@ -189,6 +231,8 @@ func isNotLoggedIn(low string) bool {
 
 func isAuthRejected(low string) bool {
 	return strings.Contains(low, "invalid api key") ||
+		strings.Contains(low, "missing bearer") ||
+		strings.Contains(low, "unexpected status 401") ||
 		strings.Contains(low, "invalid x-api-key") ||
 		strings.Contains(low, "invalid_api_key") ||
 		strings.Contains(low, "authentication_error") ||

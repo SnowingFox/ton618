@@ -39,6 +39,21 @@ export function isModelRunnable(entry: Pick<ModelCatalogEntry, "unavailable">): 
   return !entry.unavailable;
 }
 
+/**
+ * Whether pickers list this entry. A subscription whose CLI is signed out on the user's computer
+ * (no web sign-in) is not offered (TON-130); the current model is always listed so a thread
+ * already on it still shows what it runs.
+ */
+export function isModelOffered(
+  entry: Pick<ModelCatalogEntry, "key" | "routeId" | "signedOut">,
+  current?: CurrentModelRef | null,
+): boolean {
+  if (!entry.signedOut) return true;
+  return Boolean(
+    current?.modelKey && entry.key === current.modelKey && entry.routeId === (current.routeId ?? entry.routeId),
+  );
+}
+
 export function filterCompatibleModels(
   models: readonly ModelCatalogEntry[],
   harness: HarnessId,
@@ -98,7 +113,9 @@ export function pickCompatibleModel(
   current?: CurrentModelRef | null,
   favorites: readonly FavoriteModelSlot[] = [],
 ): ModelCatalogEntry | undefined {
-  const allCompatible = models.filter((m) => isModelCompatible(m, harness));
+  const allCompatible = models.filter(
+    (m) => isModelCompatible(m, harness) && isModelOffered(m, current),
+  );
   if (allCompatible.length === 0) return undefined;
   // Defaults prefer a model that can run if any can; otherwise the catalog order stands and the
   // turn errors at run time. The current model is kept either way (it was the user's choice).

@@ -264,12 +264,16 @@ export const formatMachinesConfigText = (
     ),
     '',
     bold('Lifecycle policy:'),
-    `  idle sleep after:     ${formatDuration(p.idleSleepAfterSeconds * 1000)}`,
-    `  wind-down billed:     ${formatDuration(p.windDownSeconds * 1000)}`,
-    `  hibernate after:      ${formatDuration(p.hibernateAfterSeconds * 1000)} asleep`,
-    `  reclaim after:        ${formatDuration(p.reclaimAfterSeconds * 1000)} asleep`,
-    `  manual keep-awake:    ${formatDuration(p.manualKeepAwakeSeconds * 1000)}`,
-    `  max run lease:        ${formatDuration(p.runLeaseMaxSeconds * 1000)}`,
+    ...(p
+      ? [
+          `  idle sleep after:     ${formatDuration(p.idleSleepAfterSeconds * 1000)}`,
+          `  wind-down billed:     ${formatDuration(p.windDownSeconds * 1000)}`,
+          `  hibernate after:      ${formatDuration(p.hibernateAfterSeconds * 1000)} asleep`,
+          `  reclaim after:        ${formatDuration(p.reclaimAfterSeconds * 1000)} asleep`,
+          `  manual keep-awake:    ${formatDuration(p.manualKeepAwakeSeconds * 1000)}`,
+          `  max run lease:        ${formatDuration(p.runLeaseMaxSeconds * 1000)}`,
+        ]
+      : ['  - (cloud machines are turned off on this server)']),
     '',
     `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: ton devices sizes)`,
   ];

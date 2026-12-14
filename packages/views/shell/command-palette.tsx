@@ -20,6 +20,7 @@ import {
 import {
   isAdminPrincipal,
   useCaptains,
+  useMachinesConfig,
   useComposerStore,
   useDiscoverProviders,
   useShellStore,
@@ -51,6 +52,7 @@ import { CaptainAvatar } from "../captains/captain-avatar";
 import { openNewCaptainDialog } from "../captains/captain-dialog-store";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ADMIN_PAGES } from "../admin/admin-registry";
+import { adminPaletteEntries } from "./command-palette-admin";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import { filterUserThreads } from "./sidebar-grouping";
@@ -66,6 +68,18 @@ export function CommandPalette(): React.JSX.Element {
   const discoverProviders = useDiscoverProviders();
   const updatePrefs = useUpdatePreferences();
   const isAdmin = isAdminPrincipal(useWhoAmI().data);
+  const machinesConfig = useMachinesConfig({ enabled: open && isAdmin });
+  const [search, setSearch] = React.useState("");
+  React.useEffect(() => {
+    if (!open) setSearch("");
+  }, [open]);
+  const adminPages = React.useMemo(
+    () =>
+      isAdmin
+        ? adminPaletteEntries(ADMIN_PAGES, search, { machines: Boolean(machinesConfig.data?.enabled) })
+        : [],
+    [isAdmin, search, machinesConfig.data?.enabled],
+  );
 
   const harness = useComposerStore((s) => s.harness);
   const setHarness = useComposerStore((s) => s.setHarness);
@@ -119,7 +133,11 @@ export function CommandPalette(): React.JSX.Element {
             Search
           </span>
         </div>
-        <CommandInput placeholder="Type a command or search threads…" />
+        <CommandInput
+          placeholder="Type a command or search threads…"
+          value={search}
+          onValueChange={setSearch}
+        />
         <CommandList className="max-h-96 max-sm:max-h-none max-sm:min-h-0 max-sm:flex-1 max-sm:pb-[env(safe-area-inset-bottom)]">
           <CommandEmpty>No matching commands or threads.</CommandEmpty>
 
@@ -266,14 +284,16 @@ export function CommandPalette(): React.JSX.Element {
             </CommandItem>
           </CommandGroup>
 
-          {isAdmin && (
+          {adminPages.length > 0 && (
             <>
               <CommandSeparator />
               <CommandGroup heading="Admin">
-                {ADMIN_PAGES.map((page) => (
+                {adminPages.map((page) => (
                   <CommandItem
                     key={page.slug}
-                    value={`admin ${page.title} ${page.keywords.join(" ")}`}
+                    // adminPaletteEntries already matched the query by whole words; include it so
+                    // cmdk's fuzzy filter keeps exactly these rows.
+                    value={`admin ${page.title} ${page.keywords.join(" ")} ${search}`}
                     onSelect={() => runAndClose(() => nav.push(page.path))}
                   >
                     <ShieldCheck className="size-4 text-muted-foreground-1" />

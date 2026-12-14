@@ -574,6 +574,9 @@ type ModelCatalogEntry struct {
 	Unavailable       bool   `json:"unavailable,omitempty"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
 	Connect           string `json:"connect,omitempty"`
+	// SignedOut: a subscription whose CLI is installed but signed out on the caller's computer,
+	// with no web sign-in. Pickers don't offer it (it stays resolvable for a thread already on it).
+	SignedOut bool `json:"signedOut,omitempty"`
 	// PriceNote describes long-context pricing ("Above 272K context: $16.00 in / $60.00 out").
 	PriceNote string `json:"priceNote,omitempty"`
 }
