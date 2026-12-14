@@ -10,7 +10,8 @@ export function FlowsSummaryRow({ captainId, onOpen }: { captainId: string; onOp
   const query = useFlows({ captainId, state: "active", limit: 60 }, { retry: (n, err) => n < 2 && !/404/.test(err.message) });
   if (query.error || (!query.isLoading && (query.data?.length ?? 0) === 0)) return null;
   const flows = query.data ?? [];
-  const needsYou = flows.filter((f) => f.progress.needsYou > 0).length;
+  // Steps, like the Flows tab's situation line, so both say the same number.
+  const needsYou = flows.reduce((n, f) => n + f.progress.needsYou, 0);
   return (
     <button
       type="button"
@@ -28,7 +29,7 @@ export function FlowsSummaryRow({ captainId, onOpen }: { captainId: string; onOp
           {needsYou > 0 && (
             <>
               <span className="text-muted-foreground-3">·</span>
-              <span className="font-medium text-destructive">{needsYou} need you</span>
+              <span className="font-medium text-destructive">{needsYou} {needsYou === 1 ? "needs" : "need"} you</span>
             </>
           )}
         </span>
