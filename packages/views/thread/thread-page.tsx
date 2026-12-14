@@ -129,7 +129,6 @@ import {
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
 import { isCheckoutPreparing } from "./checkout-status-model";
-import { SetupEnvironmentBlock } from "./setup-environment-block";
 import { setupEnvironmentView } from "./setup-environment-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import {
@@ -2426,13 +2425,8 @@ function ThreadPageContent({
                       ? thread?.checkoutStatus?.repo || project?.name || "the repository"
                       : undefined
                   }
-                  setupEnvironment={
-                    setupView && thread ? (
-                      <SetupEnvironmentBlock view={setupView} thread={thread} />
-                    ) : null
-                  }
-                  setupPhase={setupView?.phase ?? null}
-                  hasQueuedMessages={steerQueue.length > 0}
+                  setupView={setupView}
+                  setupThread={thread}
                 />
               )}
 
