@@ -25,10 +25,8 @@ const (
 )
 
 func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	proj, err := s.db.GetProject(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "project not found")
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, proj)
@@ -69,6 +67,9 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 		}
 	}
 	summaryOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("summaryOnly")), "true")
+	if _, ok := s.loadAccessibleProject(w, r, id); !ok {
+		return
+	}
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
@@ -354,6 +355,9 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_path", "valid relative file path is required")
 		return
 	}
+	if _, ok := s.loadAccessibleProject(w, r, id); !ok {
+		return
+	}
 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {
@@ -601,6 +605,9 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			limit = min(n, 2000)
 		}
+	}
+	if _, ok := s.loadAccessibleProject(w, r, id); !ok {
+		return
 	}
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) {

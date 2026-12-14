@@ -498,10 +498,8 @@ func (s *Server) storePRCache(key, repo string, prs []protocol.PullRequestInfo, 
 
 // handleListProjectPRs returns cached GitHub PRs for a project's git repository.
 func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	proj, err := s.db.GetProject(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "project not found")
+	proj, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
@@ -528,6 +526,9 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 // handleGetThreadPRs returns the PR matching a thread's active branch plus recent repo PRs.
 func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+		return
+	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
 	thread, _, gt, cwd, err := s.threadGitContext(r.Context(), id)
 	if errors.Is(err, db.ErrNotFound) {
@@ -678,14 +679,8 @@ func scopeBotPRs(prs []protocol.PullRequestInfo, threadsByRepoBranch map[string]
 // Stacks are recomputed over the kept PRs.
 func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	bot, err := s.db.GetThread(ctx, id)
-	if err != nil {
-		handleDBError(w, err, "bot not found")
-		return
-	}
-	if !bot.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "bot not found")
+	bot, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
 
@@ -695,6 +690,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	}
 	crew, err := s.db.ListThreads(ctx, db.ThreadFilter{
 		WorkspaceID:     wsID,
+		ViewerUserID:    s.callerUserID(r),
 		CaptainID:       bot.ID,
 		IncludeArchived: true,
 		Limit:           500,

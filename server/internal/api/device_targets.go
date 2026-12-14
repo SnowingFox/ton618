@@ -52,10 +52,26 @@ func (s *Server) callerMayUseTarget(r *http.Request, targetID string) bool {
 	return s.targetUsableBy(r.Context(), auth.FromContext(r.Context()), tgt)
 }
 
-// requireUsableTarget guards /api/targets/{id}/*: someone else's personal device is 404.
+// callerMayAccessTarget is canAccessTarget for the request's principal: the target must be in
+// the caller's workspace and, when it is a personal device, theirs. Unknown ids pass (the
+// handler reports them as 404).
+func (s *Server) callerMayAccessTarget(r *http.Request, targetID string) bool {
+	targetID = strings.TrimSpace(targetID)
+	if targetID == "" || s.db == nil {
+		return true
+	}
+	tgt, err := s.db.GetTarget(r.Context(), targetID)
+	if err != nil {
+		return true
+	}
+	return s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt)
+}
+
+// requireUsableTarget guards /api/targets/{id}/*: another workspace's target and someone
+// else's personal device are 404 (TON-104: the per-handler workspace checks were incomplete).
 func (s *Server) requireUsableTarget(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.callerMayUseTarget(r, chi.URLParam(r, "id")) {
+		if !s.callerMayAccessTarget(r, chi.URLParam(r, "id")) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
 			return
 		}

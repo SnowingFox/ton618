@@ -174,7 +174,8 @@ func (s *Server) prActor(r *http.Request, threadID string) (workspaceID, userID 
 	}
 	if strings.TrimSpace(threadID) != "" {
 		th, gerr := s.db.GetThread(r.Context(), threadID)
-		if gerr != nil || (th.WorkspaceID != "" && th.WorkspaceID != workspaceID) {
+		if gerr != nil || (th.WorkspaceID != "" && th.WorkspaceID != workspaceID) ||
+			(auth.FromContext(r.Context()).Kind != auth.PrincipalTurn && !s.canAccessThread(auth.FromContext(r.Context()), th)) {
 			return "", "", nil, db.ErrNotFound
 		}
 		thread = &th
@@ -196,7 +197,7 @@ func (s *Server) resolvePRRepo(ctx context.Context, in prWriteInput, thread *pro
 		// Agents: only their thread's project repository (or the repo they name when it is
 		// that same repository, case-insensitively).
 		in.Project = thread.ProjectID
-		own := s.resolvePRRepo(context.Background(), prWriteInput{Project: thread.ProjectID}, nil)
+		own := s.resolvePRRepo(ctx, prWriteInput{Project: thread.ProjectID}, nil)
 		if named := githubapp.RepoSlugFromURL(in.Repo); named != "" && !strings.EqualFold(named, own) {
 			return ""
 		}
@@ -210,7 +211,8 @@ func (s *Server) resolvePRRepo(ctx context.Context, in prWriteInput, thread *pro
 		pid = thread.ProjectID
 	}
 	if pid != "" {
-		if p, err := s.db.GetProject(ctx, pid); err == nil {
+		// TON-104: only a project in the caller's workspace names the repository.
+		if p, err := s.db.GetProject(ctx, pid); err == nil && s.canAccessProject(auth.FromContext(ctx), p) {
 			return projectRepoSlug(p)
 		}
 	}

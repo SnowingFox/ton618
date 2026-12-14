@@ -60,9 +60,8 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	ctx := r.Context()
 
-	thread, err := s.db.GetThread(ctx, threadID)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
+	thread, ok := s.loadAccessibleThread(w, r, threadID)
+	if !ok {
 		return
 	}
 

@@ -348,8 +348,14 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = mt
 	}
-	if !s.callerMayUseTarget(r, targetID) {
+	// The bot runs on this target: never on another workspace's target or someone else's device.
+	// (An omitted target falls back to the built-in Local Machine below, as before.)
+	if targetID != "" && !s.callerMayAccessTarget(r, targetID) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
+	if !s.projectAccessibleBy(r, in.ProjectID) {
+		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
 	cwd := strings.TrimSpace(in.Cwd)
@@ -379,6 +385,10 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
+	}
+	if !s.callerMayUseTarget(r, targetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
 	}
 	if harnessID == "" {
 		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
@@ -464,17 +474,12 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	ctx := r.Context()
-	existing, err := s.db.GetThread(ctx, id)
-	if err != nil {
-		handleDBError(w, err, "captain not found")
+	existing, ok := s.loadAccessibleBot(w, r, chi.URLParam(r, "id"))
+	if !ok {
 		return
 	}
-	if !existing.IsCaptain {
-		writeError(w, http.StatusNotFound, "not_found", "captain not found")
-		return
-	}
+	id := existing.ID
 
 	var in struct {
 		Title              *string                 `json:"title"`
@@ -547,6 +552,10 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if in.ProjectID != nil {
+		if !s.projectAccessibleBy(r, *in.ProjectID) {
+			writeError(w, http.StatusNotFound, "not_found", "project not found")
+			return
+		}
 		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
 	}
 	if in.Title != nil {
