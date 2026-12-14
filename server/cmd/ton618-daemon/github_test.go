@@ -34,8 +34,8 @@ func (f *fakeGitConfig) run(_ context.Context, args ...string) (string, int, err
 		}
 		delete(f.vals, args[1])
 		return "", 0, nil
-	case len(args) == 2:
-		f.vals[args[0]] = args[1]
+	case len(args) == 3 && args[0] == "--":
+		f.vals[args[1]] = args[2]
 		return "", 0, nil
 	}
 	return "", 2, nil

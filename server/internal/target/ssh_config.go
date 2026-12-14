@@ -248,7 +248,7 @@ func ResolveSSHHost(ctx context.Context, configPath, alias string) (protocol.SSH
 	if strings.TrimSpace(configPath) != "" {
 		args = append(args, "-F", configPath)
 	}
-	args = append(args, alias)
+	args = append(args, "--", alias)
 
 	cmd := exec.CommandContext(ctx, "ssh", args...)
 	out, err := cmd.Output()

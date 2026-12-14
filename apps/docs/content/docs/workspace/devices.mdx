@@ -73,6 +73,35 @@ Paired devices don't receive GitHub tokens from ton618: they use the `git` and `
 
 The desktop app adds its own computer when you sign in to a remote ton618 (see [Install](/docs/get-started/install#desktop-app)), and **Add this Mac** adds it again if you removed it.
 
+## Device isolation model
+
+A device has **one isolation boundary: the operating-system user that runs `ton618-daemon`**. Every thread on the device runs agents, git and shell commands as that user, with that user's home directory. ton618 decides *who may start work* on a device; once a turn runs there, the device's file permissions decide *what it can read*.
+
+### What a turn can read
+
+| | Personal device | Shared device |
+| --- | --- | --- |
+| Who can start threads, read project files, browse folders, run git | Only the person who added it | Every member of the workspace |
+| What a running turn can read | Everything the daemon's user can read | Everything the daemon's user can read, **including other members' threads** |
+| Other members' worktrees (`~/.ton618/worktrees`) and clones (`~/.ton618/workbench`) | Only yours exist | Readable and writable by every turn |
+| `~/.ton618/daemon.json` (node token) | Readable by your own turns | Readable by every member's turns |
+| `~/.ssh` keys, `~/.ssh/config`, cloud CLI logins, `gh` / git credentials, browser profiles | Readable by your own turns | Readable by every member's turns |
+
+That means a **Shared** device is a computer you hand to everyone in the workspace with your login on it. Share only machines that are dedicated to the team: a build box or devbox whose user has no personal keys, with credentials scoped to the work you want shared (a deploy key, a bot account). Keep personal laptops **Personal**.
+
+### Guards ton618 enforces
+
+- **Who may use a device.** Only its owner can see a personal device's target, start or steer threads on it, browse its folders or run git there. Admins can't either. Teammates get *not found* or "runs on a teammate's personal device". A project on someone else's personal device is previewed through the GitHub App, never by reading files on their device.
+- **No command injection from settings.** Repository URLs must be `https://`, `ssh://` or `git@host:owner/repo`, with no credentials in the URL. `ext::`, `fd::`, `file://`, local paths and values starting with `-` are refused. Branch names follow `git check-ref-format` rules. SSH host, user, port, identity file and ProxyJump fields, Docker container, user and workdir, and environment variable names are allowlisted. Values are checked when you save them and again right before they reach `git`, `ssh` or `docker`. Commands put `--` before every value, and clones pin `GIT_ALLOW_PROTOCOL` so git refuses remote helpers even for a URL stored earlier.
+- **Paths stay where they belong.** New clones go under `~/.ton618/workbench/<owner>/<repo>` and new worktrees under `~/.ton618/worktrees`. A symlinked workbench, destination or repository folder that leads outside those roots is refused, not followed. Reading a project file never follows a symlink out of the project folder.
+- **Server secrets stay on the server.** Commands on a device never inherit the server's or daemon's own secrets: database URLs, `TON618_*` keys, tokens and passwords, Stripe keys, the node token. A turn gets only its own short-lived `TON618_TOKEN`, which can read the workspace but change only its own thread. Docker targets pass secret environment values by name, so they don't show in the host's process list.
+- **The daemon's own files.** `~/.ton618/daemon.json` and the daemon socket are mode `0600`. The server can read only `~/.ssh/config` and non-secret Magpie settings through the daemon's file API, never keys.
+- **SSH connections stay separate.** Two SSH targets that reach the same `user@host` with different keys never share a ControlMaster connection.
+
+### What ton618 does not isolate
+
+It does not sandbox turns from each other on one device. Turns can read each other's worktrees, `daemon.json` and `~/.ssh` because they run as the same user. For isolation between people, give each person their own Personal device or a [cloud machine](/docs/workspace/machines) (one container per machine), or run a separate `ton618-daemon` under a separate OS user per person.
+
 ## Revoke
 
 **Revoke** on a device (or `ton devices revoke <id|name|hostname> --yes`) disconnects it and invalidates its token. Pair again to reconnect.

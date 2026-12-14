@@ -283,8 +283,8 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		}
 		wb := protocol.WorkbenchCheckoutRel(project)
 		cands = append(cands,
-			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb), kind: candWorkbench},
-			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb+"-"+checkoutIDSuffix(project)), kind: candWorkbenchAlt},
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb), kind: candWorkbench, contained: true},
+			checkoutCandidate{expr: `"$HOME/"` + target.ShellQuote(".ton618/workbench/"+wb+"-"+checkoutIDSuffix(project)), kind: candWorkbenchAlt, contained: true},
 			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(name), kind: candLegacy},
 			checkoutCandidate{expr: `"$root/"` + target.ShellQuote(alt), kind: candLegacy},
 		)
@@ -321,6 +321,8 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 			reasons = append(reasons, fmt.Sprintf("%s is a checkout of %q, not %q", pr.dest, pr.origin, repoURL))
 		case "occupied":
 			reasons = append(reasons, fmt.Sprintf("%s exists and is not a git repository", pr.dest))
+		case "escaped":
+			reasons = append(reasons, fmt.Sprintf("%s is a symbolic link or resolves outside ~/.ton618/workbench", pr.dest))
 		}
 		if dest != "" {
 			break
@@ -352,6 +354,9 @@ const (
 type checkoutCandidate struct {
 	expr string // shell expression for the path ("$HOME/..." / "$root/..." / a quoted path)
 	kind candidateKind
+	// contained: the path must resolve inside ~/.ton618/workbench (no symlinked destination or
+	// parent pointing elsewhere, e.g. at another member's checkout on a shared device).
+	contained bool
 }
 
 type checkoutProbe struct {
@@ -366,8 +371,23 @@ func probeCheckouts(ctx context.Context, tgt target.ExecutionTarget, cands []che
 	var b strings.Builder
 	b.WriteString(`root="$HOME"
 if [ -d ` + pref + ` ] && [ -w ` + pref + ` ]; then root=` + pref + `; fi
+# The workbench is <physical ~/.ton618>/workbench; a symlinked workbench dir is never followed.
+wb=""
+if wbase=$(cd -- "$HOME/.ton618" 2>/dev/null && pwd -P) && [ ! -L "$HOME/.ton618/workbench" ]; then wb="$wbase/workbench"; fi
+inside_wb() {
+  r=$(cd -- "$1" 2>/dev/null && pwd -P) || return 1
+  case "$r/" in "$wb"/*) return 0 ;; esac
+  return 1
+}
 probe() {
   printf '%s.dest=%s\n' "$1" "$2"
+  if [ "$3" = 1 ]; then
+    d=$(dirname -- "$2")
+    if [ -L "$2" ] || { [ -e "$d" ] && { [ -z "$wb" ] || ! inside_wb "$d"; }; }; then
+      printf '%s.state=escaped\n' "$1"
+      return
+    fi
+  fi
   if [ -e "$2/.git" ]; then
     printf '%s.state=present\n' "$1"
     printf '%s.origin=%s\n' "$1" "$(git -C "$2" config --get remote.origin.url 2>/dev/null)"
@@ -380,7 +400,11 @@ probe() {
 }
 `)
 	for i, c := range cands {
-		fmt.Fprintf(&b, "probe %d %s\n", i, c.expr)
+		contained := 0
+		if c.contained {
+			contained = 1
+		}
+		fmt.Fprintf(&b, "probe %d %s %d\n", i, c.expr, contained)
 	}
 	pctx, cancel := context.WithTimeout(ctx, checkoutProbeTimeout)
 	res, err := tgt.ExecOnce(pctx, target.ExecRequest{Command: b.String(), Shell: true, Timeout: checkoutProbeTimeout})
