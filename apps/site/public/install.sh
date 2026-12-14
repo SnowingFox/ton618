@@ -1,0 +1,95 @@
+#!/bin/sh
+# Install ton618-daemon, the program that connects a computer to ton618.
+#
+#   curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
+#
+# It downloads the binary for this OS and CPU from the latest GitHub release, checks its
+# sha256, and puts it in a directory on your PATH (no sudo). Then run the `pair` command from
+# Add a device in the app.
+#
+# Environment:
+#   TON618_VERSION      release tag to install (default: latest), e.g. v0.2.1
+#   TON618_INSTALL_DIR  where to put the binary (default: first writable of
+#                       /opt/homebrew/bin, /usr/local/bin, ~/.local/bin)
+#   TON618_RELEASES     base URL of the releases (default: GitHub SnowingFox/ton618)
+set -eu
+
+REPO_RELEASES="${TON618_RELEASES:-https://github.com/SnowingFox/ton618/releases}"
+VERSION="${TON618_VERSION:-latest}"
+BIN=ton618-daemon
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'ton618: %s\n' "$*" >&2; exit 1; }
+
+case "$(uname -s)" in
+  Darwin) os=darwin ;;
+  Linux) os=linux ;;
+  *) fail "unsupported OS $(uname -s); ton618-daemon runs on macOS and Linux" ;;
+esac
+case "$(uname -m)" in
+  arm64 | aarch64) arch=arm64 ;;
+  x86_64 | amd64) arch=amd64 ;;
+  *) fail "unsupported CPU $(uname -m); ton618-daemon is built for arm64 and amd64" ;;
+esac
+
+if [ "$VERSION" = latest ]; then
+  base="$REPO_RELEASES/latest/download"
+else
+  base="$REPO_RELEASES/download/$VERSION"
+fi
+asset="$BIN-$os-$arch"
+
+if command -v curl >/dev/null 2>&1; then
+  fetch() { curl -fsSL --retry 2 -o "$2" "$1"; }
+elif command -v wget >/dev/null 2>&1; then
+  fetch() { wget -q -O "$2" "$1"; }
+else
+  fail "needs curl or wget"
+fi
+
+tmp="$(mktemp -d 2>/dev/null || mktemp -d -t ton618)"
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+say "Downloading $asset…"
+fetch "$base/$asset" "$tmp/$BIN" || fail "couldn't download $base/$asset"
+fetch "$base/$BIN-checksums.txt" "$tmp/checksums.txt" || fail "couldn't download the checksums"
+
+want="$(awk -v f="$asset" '$2 == f || $2 == "*"f { print $1 }' "$tmp/checksums.txt")"
+[ -n "$want" ] || fail "no checksum for $asset"
+if command -v sha256sum >/dev/null 2>&1; then
+  got="$(sha256sum "$tmp/$BIN" | awk '{ print $1 }')"
+else
+  got="$(shasum -a 256 "$tmp/$BIN" | awk '{ print $1 }')"
+fi
+[ "$got" = "$want" ] || fail "checksum mismatch for $asset"
+chmod 755 "$tmp/$BIN"
+
+on_path() {
+  case ":$PATH:" in *":$1:"*) return 0 ;; esac
+  return 1
+}
+dir="${TON618_INSTALL_DIR:-}"
+if [ -z "$dir" ]; then
+  for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+    if on_path "$d" && [ -d "$d" ] && [ -w "$d" ]; then
+      dir="$d"
+      break
+    fi
+  done
+fi
+[ -n "$dir" ] || dir="$HOME/.local/bin"
+mkdir -p "$dir" || fail "can't create $dir"
+mv -f "$tmp/$BIN" "$dir/$BIN" || fail "can't write $dir/$BIN"
+if [ "$os" = darwin ]; then
+  # Downloaded with curl, so there is no quarantine flag; clear it anyway in case.
+  xattr -d com.apple.quarantine "$dir/$BIN" 2>/dev/null || true
+fi
+
+say "Installed $("$dir/$BIN" version 2>/dev/null || echo "$BIN") to $dir/$BIN"
+if ! on_path "$dir"; then
+  say ""
+  say "Add it to your PATH:"
+  say "  export PATH=\"$dir:\$PATH\""
+fi
+say ""
+say "Next: run the pair command from Add a device in the app."
