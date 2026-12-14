@@ -5,6 +5,7 @@ import {
 } from "@ton618/core";
 import { Sheet, SheetContent, TooltipProvider, cn } from "@ton618/ui";
 import { CaptainDialogHost } from "../captains/captain-dialog";
+import { CaptainSettingsHost } from "../captains/captain-settings";
 import { GrainOverlay } from "../common/grain-overlay";
 import { FloatingJobsIndicator } from "../jobs/jobs-indicator";
 import { useNavigation } from "../navigation";
@@ -208,6 +209,9 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <CaptainDialogHost />
+        </SectionErrorBoundary>
+        <SectionErrorBoundary>
+          <CaptainSettingsHost />
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <UpdateNotification />

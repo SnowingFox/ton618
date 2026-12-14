@@ -160,3 +160,44 @@ export function larkConnectionView(phase: LarkConnectionPhase): { tone: Integrat
 export function botLarkConnectors(connectors: readonly Connector[], botId: string): Connector[] {
   return connectors.filter((c) => c.kind === "lark" && c.botId === botId);
 }
+
+/**
+ * Where a QR setup stands, as the dialog and the captain's Lark pane show it:
+ * `idle` (not started), `starting` (asking the server for a code), `waiting` (QR shown, the
+ * server polls Feishu), `success` (bot created and connector saved), or a terminal failure:
+ * `expired`, `denied` (cancelled in Feishu) or `error` (anything else, including a lost session).
+ */
+export type LarkQrPhase = "idle" | "starting" | "waiting" | "success" | "expired" | "denied" | "error";
+
+export function larkQrPhase(input: {
+  started: boolean;
+  beginError?: unknown;
+  session?: Pick<LarkRegistrationSession, "status" | "reason" | "expiresAt">;
+  /** The server no longer knows the session (404: restart, cancelled elsewhere). */
+  lost?: boolean;
+  /** Now (ms); a pending session past its expiry reads as expired before the server says so. */
+  now?: number;
+}): LarkQrPhase {
+  if (!input.started) return "idle";
+  if (input.beginError) return "error";
+  if (input.lost) return "error";
+  const s = input.session;
+  if (!s) return "starting";
+  switch (s.status) {
+    case "success":
+      return "success";
+    case "error":
+      if (s.reason === "expired") return "expired";
+      if (s.reason === "access_denied") return "denied";
+      return "error";
+    default:
+      if (input.now !== undefined && s.expiresAt && remainingMs(s.expiresAt, input.now) === 0) return "expired";
+      return "waiting";
+  }
+}
+
+/** One-line "how to reach it" copy for a connected bot. */
+export function larkReachCopy(botName: string | undefined): string {
+  const name = botName?.trim() || "the bot";
+  return `DM ${name}, or @${name} in a group`;
+}

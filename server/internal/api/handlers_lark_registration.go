@@ -85,6 +85,13 @@ func (s *Server) handleBeginLarkRegistration(w http.ResponseWriter, r *http.Requ
 		Finish: func(ctx context.Context, res connectors.LarkRegistrationResult) (string, error) {
 			return s.saveRegisteredLarkConnector(ctx, workspaceID, userID, botID, name, res)
 		},
+		// Clients refetch open setup sessions on connectors.updated, so the QR dialog flips to
+		// Connected (or the failure) at once instead of on its next poll.
+		OnDone: func(connectors.LarkRegistrationView) {
+			if s.realtimeHub != nil {
+				s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{Type: protocol.ConnectorsUpdatedEvent, WorkspaceID: workspaceID})
+			}
+		},
 	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "lark_unreachable", "Could not start Feishu bot setup: "+err.Error())
