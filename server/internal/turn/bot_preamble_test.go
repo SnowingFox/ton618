@@ -347,7 +347,7 @@ func TestBuildBotPreambleIssuesAreNativeNotGitHub(t *testing.T) {
 		"`ton issues create --title '...' [--description '...'] [--priority urgent|high|normal|low] [--parent <code>] [--due YYYY-MM-DD]`",
 		"`ton issues update <code> --status needs_you|todo|in_progress|in_review|done|cancelled [--assign <threadId|me>]`",
 		"`ton issues comment <code> '...'`",
-		"`ton issues events|link|import-github`",
+		"`ton issues status|assign|children|events|link|unlink|import-github`",
 		"`ton threads create --crew [--issue <code>] --worktree --message '...'",
 		"`--issue` links, assigns and moves the issue to `in_progress`",
 	} {
