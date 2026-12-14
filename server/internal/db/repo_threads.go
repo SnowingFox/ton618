@@ -2108,8 +2108,18 @@ func synthesizeSteerBlocks(threadID string, blocks []protocol.ChatBlock, steerEv
 func compactAttachmentList(threadID string, atts []protocol.TurnAttachment) {
 	escapedThread := url.PathEscape(threadID)
 	for i := range atts {
-		if atts[i].ID == "" ||
-			!strings.HasPrefix(atts[i].DataURL, "data:") ||
+		if atts[i].ID == "" {
+			continue
+		}
+		if atts[i].BlobID != "" {
+			if atts[i].Kind == "image" && (atts[i].DataURL == "" || strings.HasPrefix(atts[i].DataURL, "data:")) {
+				atts[i].DataURL = fmt.Sprintf("/api/threads/%s/attachments/%s", escapedThread, url.PathEscape(atts[i].ID))
+			} else if atts[i].Kind != "image" && strings.HasPrefix(atts[i].DataURL, "data:") {
+				atts[i].DataURL = ""
+			}
+			continue
+		}
+		if !strings.HasPrefix(atts[i].DataURL, "data:") ||
 			len(atts[i].DataURL) <= inlineAttachmentCompactThreshold {
 			continue
 		}

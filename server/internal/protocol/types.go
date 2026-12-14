@@ -1206,7 +1206,25 @@ type TurnAttachment struct {
 	Path     string `json:"path,omitempty"`
 	MimeType string `json:"mimeType,omitempty"`
 	DataURL  string `json:"dataUrl,omitempty"`
-	Size     *int64 `json:"size,omitempty"`
+	// BlobID references a server-uploaded attachment in blobstore (POST /api/attachments/upload).
+	BlobID string `json:"blobId,omitempty"`
+	Size   *int64 `json:"size,omitempty"`
+}
+
+// UploadedAttachment records metadata and workspace/user ownership for a blob-backed
+// composer attachment streamed to blobstore via POST /api/attachments/upload.
+type UploadedAttachment struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspaceId"`
+	UserID      string `json:"userId,omitempty"`
+	BlobKey     string `json:"blobKey"`
+	Filename    string `json:"filename"`
+	MimeType    string `json:"mimeType"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	SHA256      string `json:"sha256,omitempty"`
+	ThreadID    string `json:"threadId,omitempty"`
+	AttachedAt  string `json:"attachedAt,omitempty"`
+	CreatedAt   string `json:"createdAt"`
 }
 
 // CaptainAvatar configures the visual avatar badge for a Captain thread.

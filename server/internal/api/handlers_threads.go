@@ -341,6 +341,13 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(ctx, r, "", in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
+
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
@@ -457,6 +464,9 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
+		if boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments); status == 0 {
+			in.Attachments = boundAtts
+		}
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
 			Message:     in.InitialMessage,
 			Attachments: in.Attachments,
@@ -612,7 +622,8 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleGetThreadAttachment(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadAccessibleThread(w, r, id); !ok {
+	th, ok := s.loadAccessibleThread(w, r, id)
+	if !ok {
 		return
 	}
 	attachmentID := strings.TrimSpace(chi.URLParam(r, "attachmentId"))
@@ -621,6 +632,22 @@ func (s *Server) handleGetThreadAttachment(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// 1. Blob-backed attachment (TON-85): stream straight from blobstore after workspace + thread check.
+	if s.blobs != nil {
+		if row, err := s.db.GetThreadUploadedAttachment(r.Context(), id, attachmentID); err == nil {
+			if row.WorkspaceID == "" || th.WorkspaceID == "" || row.WorkspaceID == th.WorkspaceID {
+				s.streamUploadedAttachment(w, r, row)
+				return
+			}
+			writeError(w, http.StatusNotFound, "not_found", "attachment not found")
+			return
+		} else if !errors.Is(err, db.ErrNotFound) {
+			handleDBError(w, err, "attachment not found")
+			return
+		}
+	}
+
+	// 2. Legacy inline base64 dataUrl attachment stored on the turn/steer record.
 	dataURL, fallbackMIME, err := s.db.GetThreadAttachmentDataURL(r.Context(), id, attachmentID)
 	if err != nil {
 		handleDBError(w, err, "attachment not found")
@@ -949,6 +976,12 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
 		return
 	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
@@ -1075,6 +1108,12 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
 		return
 	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, target.ID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
+	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
@@ -1161,6 +1200,14 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
 		return
 	}
+	if attachmentsProvided && len(attachments) > 0 {
+		if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, attachments); status != 0 {
+			writeError(w, status, code, msg)
+			return
+		} else {
+			attachments = resolvedAtts
+		}
+	}
 
 	_, callerUserID := s.machineWorkspace(r)
 	rec, err := s.coordinator.EditTurn(r.Context(), threadID, turnID, in.Message, turn.StartTurnInput{
@@ -1221,6 +1268,12 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.Text) == "" && len(in.Attachments) == 0 {
 		writeError(w, http.StatusBadRequest, "validation_error", "text or attachments is required")
 		return
+	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
 	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
@@ -1335,6 +1388,12 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(in.Question) == "" && len(in.Attachments) == 0 {
 		writeError(w, http.StatusBadRequest, "validation_error", "question or attachments is required")
 		return
+	}
+	if resolvedAtts, status, code, msg := s.resolveUploadedAttachments(r.Context(), r, threadID, in.Attachments); status != 0 {
+		writeError(w, status, code, msg)
+		return
+	} else {
+		in.Attachments = resolvedAtts
 	}
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())

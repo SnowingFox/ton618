@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
@@ -150,6 +151,7 @@ type managedTurn struct {
 	turnID     string
 	threadID   string
 	active     harness.ActiveTurn
+	execTarget target.ExecutionTarget
 	cancelCtx  context.CancelFunc
 	normalizer *Normalizer
 	startedAt  time.Time
@@ -273,6 +275,7 @@ type Coordinator struct {
 	userRouteFn        UserRouteResolver
 	routeAvailability  RouteAvailability
 	skillsStore        SkillsStore
+	blobs              blobstore.Store
 
 	mu     sync.RWMutex
 	active map[string]*managedTurn
@@ -1445,12 +1448,18 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	turnRecord := l.turnRecord
 	norm := l.norm
 
+	harnessAttachments, hydErr := c.hydrateAttachmentsForHarness(ctx, thread, execTarget, input.Attachments)
+	if hydErr != nil {
+		c.failLaunch(l, "invalid_attachment", hydErr)
+		return
+	}
+
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
 		TurnID:             turnRecord.ID,
 		TargetID:           thread.TargetID,
 		Prompt:             prompt,
-		Attachments:        input.Attachments,
+		Attachments:        harnessAttachments,
 		Mode:               mode,
 		Model:              thread.ModelKey,
 		RouteKind:          routeInfo.RouteKind,
@@ -1483,8 +1492,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 					ev.Code = classified.Code
 					ev.Message = classified.Message
 				}
-				if ev.Type == "turn_steered" && ev.Source == nil {
-					ev.Source = l.m.steerSource(ev.SteerID, ev.MergedSteerIDs)
+				if ev.Type == "turn_steered" {
+					if ev.Source == nil {
+						ev.Source = l.m.steerSource(ev.SteerID, ev.MergedSteerIDs)
+					}
+					if len(ev.Attachments) > 0 {
+						ev.Attachments = compactBlobAttachmentsForEvent(thread.ID, ev.Attachments)
+					}
 				}
 				_, _ = norm.Emit(context.Background(), ev)
 				if ev.Type == "plan_proposed" && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
@@ -1530,6 +1544,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()
 	l.m.active = active
+	l.m.execTarget = execTarget
 	c.mu.Unlock()
 	l.m.markLaunched()
 	if ctx.Err() != nil {
@@ -2347,10 +2362,27 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	// before SteerWithOptions returns.
 	m.rememberSteerSource(steerID, source)
 	if steerable, ok := active.(harness.SteerableTurn); ok {
+		harnessAtts := attachments
+		if len(attachments) > 0 {
+			c.mu.RLock()
+			execTgt := m.execTarget
+			c.mu.RUnlock()
+			var thr protocol.Thread
+			if tRec, tErr := c.store.GetThread(ctx, threadID); tErr == nil {
+				thr = tRec
+			} else {
+				thr = protocol.Thread{ID: threadID}
+			}
+			hydrated, hErr := c.hydrateAttachmentsForHarness(ctx, thr, execTgt, attachments)
+			if hErr != nil {
+				return protocol.SteerReceipt{}, hErr
+			}
+			harnessAtts = hydrated
+		}
 		receipt, err := steerable.SteerWithOptions(ctx, harness.SteerInput{
 			SteerID:     steerID,
 			Text:        trimmed,
-			Attachments: attachments,
+			Attachments: harnessAtts,
 		})
 		if err != nil {
 			if isClosedInputErr(err) {
@@ -2670,7 +2702,11 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		if thread.HarnessSessionID == "" {
 			turnReq.SystemInstructions = c.buildHistorySummary(btwCtx, threadID)
 		}
-		turnReq.Attachments = attachments
+		hydratedAtts, hydErr := c.hydrateAttachmentsForHarness(btwCtx, thread, execTarget, attachments)
+		if hydErr != nil {
+			return protocol.BtwAnswer{}, hydErr
+		}
+		turnReq.Attachments = hydratedAtts
 		switch thread.Harness {
 		case protocol.HarnessCodex:
 			answer, callErr = harness.AskCodexSideQuestion(btwCtx, execTarget, turnReq, question)
@@ -2849,6 +2885,9 @@ func resolveEditAttachments(
 				if att.Size == nil && prev.Size != nil {
 					sz := *prev.Size
 					att.Size = &sz
+				}
+				if att.BlobID == "" {
+					att.BlobID = prev.BlobID
 				}
 				att.DataURL = prev.DataURL
 			}
