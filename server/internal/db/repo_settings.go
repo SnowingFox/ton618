@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -154,6 +155,53 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 
 // --- MCP Servers ---
 
+const mcpServerColumns = `id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
+			args, env, url, headers, enabled, status, last_error, created_at, updated_at, secrets_enc`
+
+// mcpRow is a scanned mcp_servers row before its secrets are opened.
+type mcpRow struct {
+	m                           protocol.MCPServer
+	projectID                   *string
+	rawArgs, rawEnv, rawHeaders []byte
+	secretsEnc                  []byte
+	createdAt, updatedAt        time.Time
+}
+
+func scanMCPRow(row pgx.Row) (mcpRow, error) {
+	var r mcpRow
+	err := row.Scan(
+		&r.m.ID, &r.m.WorkspaceID, &r.m.OwnerUserID, &r.projectID, &r.m.Name, &r.m.Transport, &r.m.Scope, &r.m.Command,
+		&r.rawArgs, &r.rawEnv, &r.m.URL, &r.rawHeaders, &r.m.Enabled, &r.m.Status, &r.m.LastError, &r.createdAt, &r.updatedAt,
+		&r.secretsEnc,
+	)
+	return r, err
+}
+
+// sealedMCPColumns returns what to store for an MCP server's env and headers: with a sealer,
+// empty plaintext columns and the sealed value; without one, the plaintext.
+func (d *DB) sealedMCPColumns(id string, env, headers map[string]string) (envJSON, headersJSON, enc []byte, err error) {
+	if env == nil {
+		env = map[string]string{}
+	}
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	if d.secretSealer() == nil {
+		if envJSON, err = json.Marshal(env); err != nil {
+			return nil, nil, nil, fmt.Errorf("marshal mcp env: %w", err)
+		}
+		if headersJSON, err = json.Marshal(headers); err != nil {
+			return nil, nil, nil, fmt.Errorf("marshal mcp headers: %w", err)
+		}
+		return envJSON, headersJSON, nil, nil
+	}
+	enc, err = d.sealJSON(mcpSecrets{Env: env, Headers: headers}, len(env) == 0 && len(headers) == 0, mcpSecretAAD(id))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("seal mcp secrets: %w", err)
+	}
+	return []byte("{}"), []byte("{}"), enc, nil
+}
+
 func (d *DB) CreateMCPServer(ctx context.Context, m protocol.MCPServer) (protocol.MCPServer, error) {
 	if m.ID == "" {
 		m.ID = uuid.NewString()
@@ -183,65 +231,36 @@ func (d *DB) CreateMCPServer(ctx context.Context, m protocol.MCPServer) (protoco
 	if err != nil {
 		return protocol.MCPServer{}, fmt.Errorf("marshal mcp args: %w", err)
 	}
-	env := m.Env
-	if env == nil {
-		env = map[string]string{}
-	}
-	envJSON, err := json.Marshal(env)
+	envJSON, headersJSON, enc, err := d.sealedMCPColumns(m.ID, m.Env, m.Headers)
 	if err != nil {
-		return protocol.MCPServer{}, fmt.Errorf("marshal mcp env: %w", err)
-	}
-	headers := m.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	headersJSON, err := json.Marshal(headers)
-	if err != nil {
-		return protocol.MCPServer{}, fmt.Errorf("marshal mcp headers: %w", err)
+		return protocol.MCPServer{}, err
 	}
 
 	now := time.Now().UTC()
-	var projectID *string
-	var rawArgs, rawEnv, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err = d.pool.QueryRow(ctx, `
+	r, err := scanMCPRow(d.pool.QueryRow(ctx, `
 		INSERT INTO mcp_servers (
 			id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
-			args, env, url, headers, enabled, status, last_error, created_at, updated_at
+			args, env, url, headers, enabled, status, last_error, created_at, updated_at, secrets_enc
 		)
-		VALUES ($1, $2, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15)
-		RETURNING id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
-			args, env, url, headers, enabled, status, last_error, created_at, updated_at
-	`, m.ID, m.WorkspaceID, nullableString(m.ProjectID), m.Name, m.Transport, m.Scope, m.Command,
-		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now, m.OwnerUserID).Scan(
-		&m.ID, &m.WorkspaceID, &m.OwnerUserID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
-		&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
-	)
+		VALUES ($1, $2, $16, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $17)
+		RETURNING `+mcpServerColumns,
+		m.ID, m.WorkspaceID, nullableString(m.ProjectID), m.Name, m.Transport, m.Scope, m.Command,
+		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now, m.OwnerUserID, enc))
 	if err != nil {
 		return protocol.MCPServer{}, fmt.Errorf("create mcp server: %w", err)
 	}
-	return hydrateMCPServer(m, projectID, rawArgs, rawEnv, rawHeaders, createdAt, updatedAt), nil
+	return d.hydrateMCPServer(r), nil
 }
 
 func (d *DB) GetMCPServer(ctx context.Context, id string) (protocol.MCPServer, error) {
-	var m protocol.MCPServer
-	var projectID *string
-	var rawArgs, rawEnv, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err := d.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
-			args, env, url, headers, enabled, status, last_error, created_at, updated_at
+	r, err := scanMCPRow(d.pool.QueryRow(ctx, `
+		SELECT `+mcpServerColumns+`
 		FROM mcp_servers WHERE id = $1
-	`, id).Scan(
-		&m.ID, &m.WorkspaceID, &m.OwnerUserID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
-		&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
-	)
+	`, id))
 	if err != nil {
 		return protocol.MCPServer{}, mapNotFound(err)
 	}
-	return hydrateMCPServer(m, projectID, rawArgs, rawEnv, rawHeaders, createdAt, updatedAt), nil
+	return d.hydrateMCPServer(r), nil
 }
 
 func (d *DB) ListMCPServers(ctx context.Context, workspaceID, projectID string) ([]protocol.MCPServer, error) {
@@ -253,8 +272,7 @@ func (d *DB) ListMCPServersForUser(ctx context.Context, workspaceID, userID, pro
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT id, workspace_id, owner_user_id, project_id, name, transport, scope, command,
-			args, env, url, headers, enabled, status, last_error, created_at, updated_at
+		SELECT `+mcpServerColumns+`
 		FROM mcp_servers
 		WHERE workspace_id = $1
 			AND ($2 = '' OR project_id = $2 OR project_id IS NULL)
@@ -268,17 +286,11 @@ func (d *DB) ListMCPServersForUser(ctx context.Context, workspaceID, userID, pro
 
 	out := make([]protocol.MCPServer, 0)
 	for rows.Next() {
-		var m protocol.MCPServer
-		var pid *string
-		var rawArgs, rawEnv, rawHeaders []byte
-		var createdAt, updatedAt time.Time
-		if err := rows.Scan(
-			&m.ID, &m.WorkspaceID, &m.OwnerUserID, &pid, &m.Name, &m.Transport, &m.Scope, &m.Command,
-			&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
-		); err != nil {
+		r, err := scanMCPRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan mcp server: %w", err)
 		}
-		out = append(out, hydrateMCPServer(m, pid, rawArgs, rawEnv, rawHeaders, createdAt, updatedAt))
+		out = append(out, d.hydrateMCPServer(r))
 	}
 	return out, rows.Err()
 }
@@ -292,45 +304,25 @@ func (d *DB) UpdateMCPServer(ctx context.Context, m protocol.MCPServer) (protoco
 	if err != nil {
 		return protocol.MCPServer{}, fmt.Errorf("marshal mcp args: %w", err)
 	}
-	env := m.Env
-	if env == nil {
-		env = map[string]string{}
-	}
-	envJSON, err := json.Marshal(env)
+	envJSON, headersJSON, enc, err := d.sealedMCPColumns(m.ID, m.Env, m.Headers)
 	if err != nil {
-		return protocol.MCPServer{}, fmt.Errorf("marshal mcp env: %w", err)
-	}
-	headers := m.Headers
-	if headers == nil {
-		headers = map[string]string{}
-	}
-	headersJSON, err := json.Marshal(headers)
-	if err != nil {
-		return protocol.MCPServer{}, fmt.Errorf("marshal mcp headers: %w", err)
+		return protocol.MCPServer{}, err
 	}
 
 	now := time.Now().UTC()
-	var projectID *string
-	var rawArgs, rawEnv, rawHeaders []byte
-	var createdAt, updatedAt time.Time
-
-	err = d.pool.QueryRow(ctx, `
+	r, err := scanMCPRow(d.pool.QueryRow(ctx, `
 		UPDATE mcp_servers
 		SET project_id = $2, name = $3, transport = $4, scope = $5, command = $6,
 			args = $7, env = $8, url = $9, headers = $10, enabled = $11,
-			status = $12, last_error = $13, updated_at = $14
+			status = $12, last_error = $13, updated_at = $14, secrets_enc = $15
 		WHERE id = $1
-		RETURNING id, workspace_id, project_id, name, transport, scope, command,
-			args, env, url, headers, enabled, status, last_error, created_at, updated_at
-	`, m.ID, nullableString(m.ProjectID), m.Name, m.Transport, m.Scope, m.Command,
-		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now).Scan(
-		&m.ID, &m.WorkspaceID, &projectID, &m.Name, &m.Transport, &m.Scope, &m.Command,
-		&rawArgs, &rawEnv, &m.URL, &rawHeaders, &m.Enabled, &m.Status, &m.LastError, &createdAt, &updatedAt,
-	)
+		RETURNING `+mcpServerColumns,
+		m.ID, nullableString(m.ProjectID), m.Name, m.Transport, m.Scope, m.Command,
+		argsJSON, envJSON, m.URL, headersJSON, m.Enabled, m.Status, m.LastError, now, enc))
 	if err != nil {
 		return protocol.MCPServer{}, mapNotFound(err)
 	}
-	return hydrateMCPServer(m, projectID, rawArgs, rawEnv, rawHeaders, createdAt, updatedAt), nil
+	return d.hydrateMCPServer(r), nil
 }
 
 func (d *DB) DeleteMCPServer(ctx context.Context, id string) error {
@@ -344,28 +336,27 @@ func (d *DB) DeleteMCPServer(ctx context.Context, id string) error {
 	return nil
 }
 
-func hydrateMCPServer(
-	m protocol.MCPServer,
-	projectID *string,
-	rawArgs, rawEnv, rawHeaders []byte,
-	createdAt, updatedAt time.Time,
-) protocol.MCPServer {
-	m.ProjectID = derefString(projectID)
+// hydrateMCPServer opens a row's sealed env and headers (each falls back to its plaintext
+// column when the sealed value doesn't have it).
+func (d *DB) hydrateMCPServer(r mcpRow) protocol.MCPServer {
+	m := r.m
+	m.ProjectID = derefString(r.projectID)
 	m.Args = []string{}
-	_ = json.Unmarshal(rawArgs, &m.Args)
-	if len(rawEnv) > 0 {
-		envMap := map[string]string{}
-		if json.Unmarshal(rawEnv, &envMap) == nil && len(envMap) > 0 {
-			m.Env = envMap
+	_ = json.Unmarshal(r.rawArgs, &m.Args)
+	m.Env = decodeStringMap(r.rawEnv)
+	m.Headers = decodeStringMap(r.rawHeaders)
+	var sec mcpSecrets
+	if err := d.openJSON(r.secretsEnc, mcpSecretAAD(m.ID), &sec); err != nil {
+		logSecretOpenFailure("mcp server", m.ID, err)
+	} else {
+		if len(m.Env) == 0 && len(sec.Env) > 0 {
+			m.Env = sec.Env
+		}
+		if len(m.Headers) == 0 && len(sec.Headers) > 0 {
+			m.Headers = sec.Headers
 		}
 	}
-	if len(rawHeaders) > 0 {
-		hdrMap := map[string]string{}
-		if json.Unmarshal(rawHeaders, &hdrMap) == nil && len(hdrMap) > 0 {
-			m.Headers = hdrMap
-		}
-	}
-	m.CreatedAt = formatTS(createdAt)
-	m.UpdatedAt = formatTS(updatedAt)
+	m.CreatedAt = formatTS(r.createdAt)
+	m.UpdatedAt = formatTS(r.updatedAt)
 	return m
 }

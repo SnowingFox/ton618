@@ -870,7 +870,7 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 		defer cancel()
 	}
 	resp, err := r.node.callRPC(ctx, FrameExecOnce, ExecOncePayload{
-		Target:  r.cfg,
+		Target:  WireTarget(r.cfg),
 		Request: req,
 	})
 	if err != nil {
@@ -903,7 +903,7 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 	r.node.mu.Unlock()
 
 	f, err := marshalFrame(streamID, FrameExecStreamStart, ExecStreamStartPayload{
-		Target:  r.cfg,
+		Target:  WireTarget(r.cfg),
 		Request: req,
 	}, "")
 	if err != nil {
