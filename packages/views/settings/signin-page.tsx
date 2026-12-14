@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowLeft, Check, ExternalLink, Mail, Monitor, Moon, Sun } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, ExternalLink, KeyRound, Mail, Monitor, Moon, Sun } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   queryKeys,
@@ -27,32 +27,20 @@ import {
   cn,
 } from "@ton618/ui";
 import { signInErrorMessage } from "./github-model";
+import { SIGNIN_DOCS_URL, providerSignInError, signInLayout } from "./signin-model";
 import { MockSignInPanel } from "../devtool/mock-signin-panel";
 
 function resolveSignInError(code: string | null | undefined): string | null {
-  switch (code) {
-    case null:
-    case undefined:
-    case "":
-      return null;
-    case "google_access_denied":
-      return "Google sign-in was cancelled.";
-    case "google_exchange_failed":
-      return "Google sign-in could not be completed. Try again.";
-    case "google_not_configured":
-      return "Google sign-in is not configured on this server.";
-    case "provision_failed":
-      return "Could not create your workspace account. Try again.";
-    case "session_failed":
-      return "Could not start a session. Try again.";
-    default:
-      return signInErrorMessage(code);
-  }
+  if (!code) return null;
+  const own = providerSignInError(code);
+  return own === undefined ? signInErrorMessage(code) : own;
 }
 
 /**
- * /signin: Two-column TON 618 sign-in surface with GitHub/Google OAuth,
- * 6-digit Email OTP verification, and Desktop deep-link handoff support.
+ * /signin: two-column TON 618 sign-in surface. GitHub and Google are the two equal choices
+ * (GitHub first); the 6-digit email code form appears only when the server offers it
+ * (TON618_EMAIL_SIGNIN, see signInLayout). `desktop_nonce` hands the session to the desktop
+ * app through every method.
  */
 export function SignInPage(): React.JSX.Element {
   const api = useApi();
@@ -103,12 +91,12 @@ export function SignInPage(): React.JSX.Element {
     setThemeMode(resolvedTheme === "dark" ? "light" : "dark");
   };
 
-  const hasGitHub = Boolean(providers.data?.github);
-  const hasGoogle = Boolean(providers.data?.google);
-  const hasEmail = providers.data?.email !== false;
+  const layout = signInLayout(providers.data);
+  const hasGitHub = layout.github;
+  const hasGoogle = layout.google;
+  const hasEmail = layout.email;
   const hasOAuth = hasGitHub || hasGoogle;
-  const isDevLogEmail = providers.data?.emailProvider === "dev_log";
-  const hasAnyProvider = hasOAuth || hasEmail;
+  const isDevLogEmail = layout.devLogNote;
 
   const handleSendCode = (e: React.FormEvent) => {
     e.preventDefault();
@@ -274,12 +262,8 @@ export function SignInPage(): React.JSX.Element {
             </div>
           ) : providers.isLoading ? (
             <SignInFormSkeleton />
-          ) : !hasAnyProvider ? (
-            <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-5 text-caption text-muted-foreground-2 shadow-card">
-              No sign-in providers are configured on this server yet. The owner can run{" "}
-              <code className="font-mono text-foreground">ton github-app create</code> or
-              configure email / Google OAuth on the server.
-            </div>
+          ) : layout.empty ? (
+            <NoSignInMethods />
           ) : (
             <div className="flex flex-col gap-5">
               {/* OAuth providers */}
@@ -315,7 +299,7 @@ export function SignInPage(): React.JSX.Element {
               )}
 
               {/* Divider */}
-              {hasOAuth && hasEmail && step === "email" && (
+              {layout.divider && step === "email" && (
                 <div className="flex items-center gap-3" role="separator">
                   <div className="h-[0.5px] flex-1 bg-border-2" />
                   <span className="text-micro tracking-wide text-muted-foreground-3 uppercase">
@@ -521,6 +505,7 @@ export function SignInPage(): React.JSX.Element {
   );
 }
 
+/** Same footprint as the loaded page in its usual shape: two provider buttons + error slot. */
 function SignInFormSkeleton(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-5" aria-hidden="true">
@@ -528,14 +513,36 @@ function SignInFormSkeleton(): React.JSX.Element {
         <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
         <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
       </div>
-      <Skeleton className="h-[15px] w-full rounded-sm" />
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1.5">
-          <Skeleton className="h-4 w-24 rounded-[3px]" />
-          <Skeleton className="h-[var(--h-control-lg)] w-full rounded-md" />
+      <div className="-mt-2 min-h-[1lh] text-micro" />
+    </div>
+  );
+}
+
+/** The server offers no way to sign in (no GitHub App or OAuth app, no Google, email off). */
+function NoSignInMethods(): React.JSX.Element {
+  return (
+    <div className="flex flex-col gap-4 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-5 shadow-card">
+      <div className="flex items-start gap-3">
+        <IconTile>
+          <KeyRound />
+        </IconTile>
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="text-label font-medium text-foreground">No sign-in methods yet</p>
+          <p className="text-caption text-muted-foreground-2">
+            This server has neither GitHub nor Google sign-in turned on yet. Whoever runs it
+            adds a GitHub App or Google OAuth client to its configuration; the guide shows how.
+          </p>
         </div>
-        <Skeleton className="h-[var(--h-control-lg)] w-full rounded-lg" />
       </div>
+      <a
+        href={SIGNIN_DOCS_URL}
+        target="_blank"
+        rel="noreferrer"
+        className={buttonVariants({ variant: "outline", size: "sm", className: "self-start" })}
+      >
+        <span>How to set up sign-in</span>
+        <ArrowUpRight className="size-3.5" />
+      </a>
     </div>
   );
 }
