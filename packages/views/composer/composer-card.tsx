@@ -232,6 +232,9 @@ export function ComposerCard({
     if (!mentionToken) setMentionCategory(null);
   }, [mentionToken]);
   const [recentMentions, setRecentMentions] = React.useState<MentionEntity[]>(() => loadRecentMentions());
+  React.useEffect(() => {
+    setMentionHover(null);
+  }, [value]);
   const mentionData = useMentionEntities({
     open: Boolean(mentionToken),
     category: mentionCategory,
@@ -318,9 +321,19 @@ export function ComposerCard({
   const slashRows = React.useMemo<SlashRow[]>(() => {
     if (slashSubmenu === "model") {
       const q = (slashToken?.query ?? "").replace(/^model\s*/, "").trim().toLowerCase();
-      return filterCompatibleModels(models ?? [], harness)
-        .filter((m) => !m.older)
-        .filter((m) => !q || m.name.toLowerCase().includes(q) || m.key.toLowerCase().includes(q))
+      // One row per model name: the current route wins, then a featured one, then the first.
+      const byName = new Map<string, ModelCatalogEntry>();
+      for (const m of filterCompatibleModels(models ?? [], harness)) {
+        if (m.older) continue;
+        if (q && !m.name.toLowerCase().includes(q) && !m.key.toLowerCase().includes(q)) continue;
+        const key = m.name.trim().toLowerCase();
+        const prev = byName.get(key);
+        const isCurrent = m.key === modelKey && m.routeId === routeId;
+        if (!prev || isCurrent || (!(prev.key === modelKey && prev.routeId === routeId) && m.featured && !prev.featured)) {
+          byName.set(key, m);
+        }
+      }
+      return [...byName.values()]
         .slice(0, 40)
         .map((m) => ({ kind: "model" as const, model: m, active: m.key === modelKey && m.routeId === routeId }));
     }
@@ -683,6 +696,8 @@ export function ComposerCard({
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
     pruneMentions(next);
+    window.clearTimeout(mentionHoverTimer.current);
+    setMentionHover(null);
     const caret = event.target.selectionStart ?? next.length;
     onChange(next);
     syncPlanModeFromText(next);
@@ -915,7 +930,7 @@ export function ComposerCard({
         />
       )}
 
-      {mentionHover && !mentionOpen && (
+      {mentionHover && !mentionOpen && !slashOpen && (
         <MentionHoverCard
           attachment={mentionHover.att}
           anchor={mentionHover.rect}
