@@ -707,6 +707,11 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		clearMockSessionCookie(w)
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	// Attachments and images are kept in the browser for a year (TON-93, private immutable);
+	// signing out drops this origin's HTTP cache so they never outlive the session on a shared
+	// computer.
+	w.Header().Set("Clear-Site-Data", `"cache"`)
+	w.Header().Set("Cache-Control", cacheNoStore)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

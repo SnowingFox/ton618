@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -660,12 +663,22 @@ func (s *Server) handleGetThreadAttachment(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	w.Header().Set("Content-Type", contentType)
+	// The bytes are stored on the turn record and never change under this id (TON-93): keep
+	// them for a year, and answer a forced reload with 304 instead of the decoded image.
+	sum := sha256.Sum256(rawBytes)
+	etag := strongETag(hex.EncodeToString(sum[:]))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=86400, immutable")
+	setCacheHeaders(w, cacheImmutablePrivate, etag, time.Time{})
+	if requestNotModified(r, etag, time.Time{}) {
+		writeNotModified(w)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(rawBytes)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(rawBytes)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(rawBytes)
+	}
 }
 
 func decodeAttachmentImageDataURL(dataURL, fallbackMIME string) (string, []byte, int, string, string) {

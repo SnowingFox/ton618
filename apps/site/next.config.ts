@@ -42,6 +42,21 @@ export default function config(phase: string): NextConfig {
       // Long-running API calls (uploads, turn starts) through the dev proxy.
       proxyTimeout: 10 * 60 * 1000,
     },
+    // Browser caching (TON-93). Next already serves the content-hashed /_next/static/* (JS, CSS,
+    // fonts) as "public, max-age=31536000, immutable"; this rule must leave /_next/ alone, since
+    // a headers() entry would replace that. Every other response here keeps its URL across
+    // deploys (the landing pages, the app shell, /icon.svg), so browsers revalidate it against
+    // Next's ETag instead of trusting Next's default "s-maxage=31536000". That default let
+    // Cloudflare keep a year-old document at the edge (e.g. /favicon.svg); no-cache keeps the
+    // edge out of it. /api, /ws and /gateway set their own headers in ton618-server.
+    async headers() {
+      return [
+        {
+          source: "/((?!_next/|api/|ws/|gateway/).*)",
+          headers: [{ key: "Cache-Control", value: "no-cache" }],
+        },
+      ]
+    },
     async redirects() {
       return [
         { source: "/docs", destination: `${docsUrl}/docs`, permanent: true },
