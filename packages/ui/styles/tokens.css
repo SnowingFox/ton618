@@ -179,6 +179,27 @@
   --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 22%, transparent);
   --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 22%, transparent);
 
+  /* File-type icon tints: one slightly desaturated hue per family, flat */
+  --file-blue: oklch(56% 0.11 250);
+  --file-cyan: oklch(58% 0.09 218);
+  --file-teal: oklch(58% 0.08 185);
+  --file-green: oklch(57% 0.1 150);
+  --file-yellow: oklch(66% 0.12 82);
+  --file-orange: oklch(60% 0.12 45);
+  --file-red: oklch(57% 0.13 25);
+  --file-pink: oklch(58% 0.12 355);
+  --file-purple: oklch(55% 0.11 295);
+  --file-neutral: oklch(58% 0.015 260);
+  --file-folder: oklch(62% 0.02 255);
+
+  /* Shell command line: restrained hues for command, flags, strings, paths, operators */
+  --shell-cmd: oklch(50% 0.12 250);
+  --shell-flag: oklch(51% 0.11 295);
+  --shell-string: oklch(51% 0.1 150);
+  --shell-path: oklch(51% 0.08 205);
+  --shell-operator: oklch(53% 0.13 355);
+  --shell-env: oklch(53% 0.11 65);
+
   /* Charts: graphite ramp with restrained accents */
   --chart-1: oklch(28% 0.004 270);
   --chart-2: oklch(62% 0.15 22);
@@ -272,6 +293,25 @@
   --diff-del-wash: color-mix(in lab, var(--card) 85%, var(--diff-del));
   --diff-add-emphasis: color-mix(in oklch, var(--diff-add) 30%, transparent);
   --diff-del-emphasis: color-mix(in oklch, var(--diff-del) 30%, transparent);
+
+  --file-blue: oklch(72% 0.09 248);
+  --file-cyan: oklch(75% 0.08 215);
+  --file-teal: oklch(75% 0.07 185);
+  --file-green: oklch(73% 0.09 150);
+  --file-yellow: oklch(83% 0.11 90);
+  --file-orange: oklch(74% 0.1 50);
+  --file-red: oklch(70% 0.11 22);
+  --file-pink: oklch(72% 0.09 355);
+  --file-purple: oklch(72% 0.08 295);
+  --file-neutral: oklch(66% 0.012 260);
+  --file-folder: oklch(64% 0.018 255);
+
+  --shell-cmd: oklch(77% 0.09 248);
+  --shell-flag: oklch(77% 0.08 295);
+  --shell-string: oklch(78% 0.09 150);
+  --shell-path: oklch(79% 0.07 205);
+  --shell-operator: oklch(75% 0.09 355);
+  --shell-env: oklch(81% 0.09 78);
 
   --chart-1: oklch(90% 0.003 270);
   --chart-2: oklch(65% 0.15 22);
