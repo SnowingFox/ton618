@@ -4,6 +4,7 @@ import type {
   CheckoutStep,
   CheckoutStepStatus,
   ThreadCheckoutStatus,
+  TurnRecord,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
 import { CHECKOUT_STALE_MS } from "./checkout-status-model";
@@ -32,20 +33,27 @@ export interface SetupEnvironmentView {
   repo: string;
   /** Optional target label ("MacBook", "Cloud machine"). */
   targetName?: string;
-  /** Primary title: "Setup environment" (running/error) or "Environment ready" (ready). */
+  /**
+   * The line's lead words: "Starting environment" (running), "Set up environment" (ready) or the
+   * error headline ("Couldn't clone acme/web").
+   */
   title: string;
-  /** Concise active step summary in header while running (e.g. "Cloning acme/web…", "Creating worktree"). */
+  /** The current step while running, said once ("Cloning acme/web", "Creating worktree"). */
   activeLabel?: string;
   /** Active determinate percent 0-100 while running. */
   percent?: number;
   /** Compact checkout path once ready (e.g. "~/.ton618/workbench/acme/web"). */
   path?: string;
-  /** Concise one-line error reason when phase === "error". */
+  /** Full one-line error when phase === "error" ("Couldn't clone acme/web: permission denied"). */
   error?: string;
+  /** The reason part of `error` ("permission denied"), shown muted after the headline. */
+  errorReason?: string;
   /** Single inline fix action when phase === "error". */
   fix?: { kind: CheckoutFix; label: string };
-  /** ISO timestamp when setup began (used for live elapsed timer while running). */
+  /** ISO timestamp when setup began. */
   startedAt?: string;
+  /** ISO timestamp of the last update (when setup finished, once ready or failed). */
+  updatedAt?: string;
   /** Settled or last-reported elapsed duration in ms. */
   elapsedMs?: number;
   /** Ordered initialization step timeline (extensible for future sandbox init steps). */
@@ -242,19 +250,20 @@ function resolveActiveHeaderLabel(
   steps: readonly SetupEnvironmentStep[],
 ): string {
   if (status.phase === "cloning") {
-    return `Cloning ${repo}…`;
+    return `Cloning ${repo}`;
   }
   const running = steps.find((s) => s.status === "running");
   if (running) {
-    if (running.id === "clone") return `Cloning ${repo}…`;
-    if (running.id === "fetch") return `Fetching ${repo}…`;
+    if (running.id === "clone") return `Cloning ${repo}`;
+    if (running.id === "fetch") return `Fetching ${repo}`;
     if (running.id === "worktree") return "Creating worktree";
     if (running.id === "setup") return running.detail || "Running setup";
-    return running.label;
+    const { action, object } = setupStepPhrase(running);
+    return object ? `${action} ${object}` : action;
   }
   const step = status.step?.trim();
   if (step) {
-    if (step.toLowerCase() === "fetching") return `Fetching ${repo}…`;
+    if (step.toLowerCase() === "fetching") return `Fetching ${repo}`;
     return step;
   }
   return "Preparing environment";
@@ -272,7 +281,7 @@ function resolveElapsedMs(status: ThreadCheckoutStatus): number | undefined {
 }
 
 /**
- * Pure view model for the transcript's `SetupEnvironmentBlock`.
+ * Pure view model for the setup line (`SetupEnvironmentLine`).
  * Returns null for threads without a setup/checkout phase or stale abandoned live phases.
  * Accepts server-supplied `status.steps` directly (so future sandbox steps plug straight in)
  * and synthesizes a clean step list from `phase`/`step`/`percent` when `steps` is absent.
@@ -304,9 +313,10 @@ export function setupEnvironmentView(
       rawPhase: "ready",
       repo,
       targetName,
-      title: "Environment ready",
+      title: "Set up environment",
       path: compactCheckoutPath(status.path),
       startedAt: status.startedAt,
+      updatedAt: status.updatedAt,
       elapsedMs,
       steps: steps.length > 0 ? steps : synthesizeSteps(status, repo, opts),
     };
@@ -323,15 +333,19 @@ export function setupEnvironmentView(
       const last = steps[steps.length - 1];
       if (last) last.status = "error";
     }
+    const error = status.error?.trim() || `Couldn't clone ${repo}`;
+    const { title, reason } = splitSetupError(error);
     return {
       phase: "error",
       rawPhase: "error",
       repo,
       targetName,
-      title: "Setup environment",
-      error: status.error?.trim() || `Couldn't clone ${repo}`,
+      title,
+      error,
+      errorReason: reason,
       fix: { kind, label: FIX_LABELS[kind] },
       startedAt: status.startedAt,
+      updatedAt: status.updatedAt,
       elapsedMs,
       steps,
     };
@@ -354,11 +368,133 @@ export function setupEnvironmentView(
     rawPhase: status.phase,
     repo,
     targetName,
-    title: "Setup environment",
+    title: "Starting environment",
     activeLabel: resolveActiveHeaderLabel(status, repo, steps),
     percent,
     startedAt: status.startedAt,
+    updatedAt: status.updatedAt,
     elapsedMs,
     steps,
   };
+}
+
+/**
+ * Split a checkout error into its headline and reason:
+ * "Couldn't clone acme/web: permission denied" → "Couldn't clone acme/web" + "permission denied".
+ */
+export function splitSetupError(message: string): { title: string; reason?: string } {
+  const text = message.trim();
+  const at = text.indexOf(": ");
+  if (at <= 0 || at >= text.length - 2) return { title: text };
+  return { title: text.slice(0, at), reason: text.slice(at + 2).trim() || undefined };
+}
+
+/** Present and past tense of the verbs setup steps start with ("Clone", "Boot", "Run"). */
+const STEP_VERBS: Record<string, readonly [running: string, done: string]> = {
+  boot: ["Booting", "Booted"],
+  build: ["Building", "Built"],
+  check: ["Checking", "Checked"],
+  clone: ["Cloning", "Cloned"],
+  copy: ["Copying", "Copied"],
+  create: ["Creating", "Created"],
+  download: ["Downloading", "Downloaded"],
+  fetch: ["Fetching", "Fetched"],
+  install: ["Installing", "Installed"],
+  mount: ["Mounting", "Mounted"],
+  prepare: ["Preparing", "Prepared"],
+  pull: ["Pulling", "Pulled"],
+  restore: ["Restoring", "Restored"],
+  run: ["Running", "Ran"],
+  start: ["Starting", "Started"],
+  sync: ["Syncing", "Synced"],
+  wake: ["Waking", "Woke"],
+};
+
+function lookupStepVerb(word: string): readonly [string, string] | undefined {
+  const low = word.toLowerCase();
+  const direct = STEP_VERBS[low];
+  if (direct) return direct;
+  for (const forms of Object.values(STEP_VERBS)) {
+    if (forms[0].toLowerCase() === low || forms[1].toLowerCase() === low) return forms;
+  }
+  return undefined;
+}
+
+/**
+ * A step as a transcript row reads it, in the tense of its state, like "Running" / "Ran":
+ * running "Cloning" + "acme/web", completed "Cloned" + "acme/web", pending or failed "Clone" +
+ * "acme/web". Labels that don't start with a known verb are kept as they are.
+ */
+export function setupStepPhrase(
+  step: Pick<SetupEnvironmentStep, "label" | "status">,
+): { action: string; object?: string } {
+  const label = step.label.trim();
+  const space = label.indexOf(" ");
+  const first = space > 0 ? label.slice(0, space) : label;
+  const object = space > 0 ? label.slice(space + 1).trim() || undefined : undefined;
+  const forms = lookupStepVerb(first);
+  if (!forms) return { action: label };
+  if (step.status === "running") return { action: forms[0], object };
+  if (step.status === "completed") return { action: forms[1], object };
+  const base = Object.keys(STEP_VERBS).find((k) => STEP_VERBS[k] === forms) ?? first;
+  return { action: base.charAt(0).toUpperCase() + base.slice(1), object };
+}
+
+/** Where the setup line goes: under the message of the turn it belongs to, or on its own. */
+export type SetupAnchor = { kind: "turn"; turnId: string } | { kind: "standalone" } | null;
+
+/** Slack for comparing the server's setup and turn timestamps. */
+const SETUP_ANCHOR_SLACK_MS = 2_000;
+
+function parseMs(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+/**
+ * Place the setup line in the transcript (never above the conversation):
+ * - running: the live turn waiting on it (the newest one), else on its own at the end;
+ * - error: the newest turn when that turn failed on its checkout (or is still live), else on its own;
+ * - ready: the turn whose run included the setup, so it folds into that turn's activity; null when
+ *   setup finished outside any turn (a new thread got ready before its first message), since a
+ *   setup that went fine has nothing to say there.
+ */
+export function resolveSetupAnchor(
+  view: Pick<SetupEnvironmentView, "phase" | "startedAt" | "updatedAt" | "elapsedMs"> | null | undefined,
+  turns: readonly Pick<TurnRecord, "id" | "status" | "errorCode" | "startedAt" | "completedAt">[],
+  activeTurnId?: string | null,
+): SetupAnchor {
+  if (!view) return null;
+  const latest = turns[turns.length - 1];
+  const latestLive =
+    Boolean(latest) &&
+    (latest!.id === activeTurnId || latest!.status === "running" || latest!.status === "queued");
+
+  if (view.phase === "running") {
+    return latest && latestLive ? { kind: "turn", turnId: latest.id } : { kind: "standalone" };
+  }
+  if (view.phase === "error") {
+    if (latest && (latestLive || (latest.status === "failed" && latest.errorCode === "checkout_failed"))) {
+      return { kind: "turn", turnId: latest.id };
+    }
+    return { kind: "standalone" };
+  }
+
+  // Ready: fold into the turn that was running while setup ran.
+  const elapsed = view.elapsedMs ?? 0;
+  const finishedMs =
+    parseMs(view.updatedAt) ??
+    (parseMs(view.startedAt) !== undefined ? parseMs(view.startedAt)! + elapsed : undefined);
+  const startedMs = parseMs(view.startedAt) ?? (finishedMs !== undefined ? finishedMs - elapsed : undefined);
+  if (finishedMs === undefined || startedMs === undefined) return null;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i]!;
+    const turnStart = parseMs(turn.startedAt);
+    if (turnStart === undefined || turnStart > finishedMs + SETUP_ANCHOR_SLACK_MS) continue;
+    const live = turn.id === activeTurnId || turn.status === "running" || turn.status === "queued";
+    const turnEnd = live ? Number.POSITIVE_INFINITY : (parseMs(turn.completedAt) ?? turnStart);
+    return turnEnd + SETUP_ANCHOR_SLACK_MS >= startedMs ? { kind: "turn", turnId: turn.id } : null;
+  }
+  return null;
 }
