@@ -27,6 +27,8 @@ export interface PixelStarfieldProps {
 
 const FRAME_INTERVAL_MS = 1000 / 30
 const OFFSCREEN_PAD = 4
+/** Resume twinkling this long after the last scroll event. */
+const SCROLL_IDLE_MS = 160
 
 function drawPixelStar(
   ctx: CanvasRenderingContext2D,
@@ -76,44 +78,38 @@ function drawPixelStar(
   }
 }
 
-function renderStaticBayerLayer(
-  offscreen: HTMLCanvasElement,
-  scene: StarfieldScene,
-  inkColor: string,
-  profile: InkProfile
-): void {
+/** Ink level of each cell of the static layer: 0 = empty. */
+const LEVEL_GALAXY_CORE = 1
+const LEVEL_GALAXY = 2
+const LEVEL_NEBULA_CORE = 3
+const LEVEL_NEBULA = 4
+const LEVEL_VEIL = 5
+
+/**
+ * Classifies every cell of the padded static layer (galaxy, nebulae, corner
+ * veil) once per size. The density math is the expensive part (tens of ms on
+ * a wide screen), so a theme change only repaints these levels in new ink.
+ */
+function classifyStaticLayer(scene: StarfieldScene): Uint8Array {
   const { cols, rows, galaxy, nebulae } = scene
   const paddedCols = cols + OFFSCREEN_PAD * 2
   const paddedRows = rows + OFFSCREEN_PAD * 2
-  if (offscreen.width !== paddedCols || offscreen.height !== paddedRows) {
-    offscreen.width = paddedCols
-    offscreen.height = paddedRows
-  }
-
-  const octx = offscreen.getContext("2d")
-  if (!octx) return
-
-  octx.clearRect(0, 0, paddedCols, paddedRows)
-  octx.fillStyle = inkColor
-
+  const levels = new Uint8Array(paddedCols * paddedRows)
   const aspect = cols / Math.max(1, rows)
 
   for (let row = -OFFSCREEN_PAD; row < rows + OFFSCREEN_PAD; row++) {
     const ny = (row + 0.5) / rows
     const clampedNy = Math.min(1, Math.max(0, ny))
-    const outRow = row + OFFSCREEN_PAD
+    const base = (row + OFFSCREEN_PAD) * paddedCols + OFFSCREEN_PAD
 
     for (let col = -OFFSCREEN_PAD; col < cols + OFFSCREEN_PAD; col++) {
       const nx = (col + 0.5) / cols
       const clampedNx = Math.min(1, Math.max(0, nx))
       const threshold = bayerThreshold8x8(col, row)
-      const outCol = col + OFFSCREEN_PAD
 
       const galaxyDensity = sampleGalaxyDensity(col, row, galaxy, cols, rows)
       if (galaxyDensity > threshold) {
-        octx.globalAlpha =
-          galaxyDensity > 0.52 ? profile.galaxyCoreAlpha : profile.galaxyAlpha
-        octx.fillRect(outCol, outRow, 1, 1)
+        levels[base + col] = galaxyDensity > 0.52 ? LEVEL_GALAXY_CORE : LEVEL_GALAXY
         continue
       }
 
@@ -125,17 +121,50 @@ function renderStaticBayerLayer(
         )
       }
       if (nebulaDensity > threshold) {
-        octx.globalAlpha =
-          nebulaDensity > 0.5 ? profile.nebulaCoreAlpha : profile.nebulaAlpha
-        octx.fillRect(outCol, outRow, 1, 1)
+        levels[base + col] = nebulaDensity > 0.5 ? LEVEL_NEBULA_CORE : LEVEL_NEBULA
         continue
       }
 
       const veilDensity = sampleCornerVeilDensity(clampedNx, clampedNy, aspect)
-      if (veilDensity > threshold) {
-        octx.globalAlpha = profile.veilAlpha
-        octx.fillRect(outCol, outRow, 1, 1)
-      }
+      if (veilDensity > threshold) levels[base + col] = LEVEL_VEIL
+    }
+  }
+  return levels
+}
+
+function renderStaticBayerLayer(
+  offscreen: HTMLCanvasElement,
+  scene: StarfieldScene,
+  levels: Uint8Array,
+  inkColor: string,
+  profile: InkProfile
+): void {
+  const paddedCols = scene.cols + OFFSCREEN_PAD * 2
+  const paddedRows = scene.rows + OFFSCREEN_PAD * 2
+  if (offscreen.width !== paddedCols || offscreen.height !== paddedRows) {
+    offscreen.width = paddedCols
+    offscreen.height = paddedRows
+  }
+
+  const octx = offscreen.getContext("2d")
+  if (!octx) return
+
+  octx.clearRect(0, 0, paddedCols, paddedRows)
+  octx.fillStyle = inkColor
+
+  const alphaByLevel = [
+    0,
+    profile.galaxyCoreAlpha,
+    profile.galaxyAlpha,
+    profile.nebulaCoreAlpha,
+    profile.nebulaAlpha,
+    profile.veilAlpha,
+  ]
+  // One pass per level keeps globalAlpha changes to five per repaint.
+  for (let level = 1; level < alphaByLevel.length; level++) {
+    octx.globalAlpha = alphaByLevel[level]!
+    for (let i = 0; i < levels.length; i++) {
+      if (levels[i] === level) octx.fillRect(i % paddedCols, (i / paddedCols) | 0, 1, 1)
     }
   }
 
@@ -152,7 +181,8 @@ function renderStaticBayerLayer(
  *
  * Uses `currentColor` (`text-foreground`) so light and dark themes automatically
  * match existing design tokens, freezes to a calm static frame under
- * `prefers-reduced-motion: reduce`, and pauses completely when `document.hidden`.
+ * `prefers-reduced-motion: reduce`, and pauses completely when `document.hidden`,
+ * when scrolled out of view, and while any scroller on the page is scrolling.
  */
 export function PixelStarfield({
   cell = 3,
@@ -168,6 +198,7 @@ export function PixelStarfield({
 
     const offscreen = document.createElement("canvas")
     let scene: StarfieldScene | null = null
+    let levels: Uint8Array | null = null
     let inkColor = ""
     let isDark = false
     let profile: InkProfile = LIGHT_INK_PROFILE
@@ -215,10 +246,11 @@ export function PixelStarfield({
         canvas.width = cols
         canvas.height = rows
         scene = buildStarfieldScene(cols, rows, seed)
+        levels = classifyStaticLayer(scene)
       }
 
-      if (scene) {
-        renderStaticBayerLayer(offscreen, scene, inkColor, profile)
+      if (scene && levels) {
+        renderStaticBayerLayer(offscreen, scene, levels, inkColor, profile)
       }
       return true
     }
@@ -319,9 +351,21 @@ export function PixelStarfield({
       }
     }
 
+    // Paused while scrolled out of view, and while the page scrolls (the
+    // field holds still for that moment, so scrolling never competes with it).
+    let onScreen = true
+    let scrolling = false
+    let scrollTimer = 0
+    const canRun = () =>
+      !reducedMotion &&
+      onScreen &&
+      !scrolling &&
+      !(typeof document !== "undefined" && document.hidden)
+
     const tick = (nowMs: number) => {
       rafId = 0
-      if (reducedMotion || (typeof document !== "undefined" && document.hidden)) {
+      if (!canRun()) {
+        lastFrameWallMs = 0
         return
       }
 
@@ -354,12 +398,18 @@ export function PixelStarfield({
         drawFrame(0, 0, 0)
         return
       }
-      if (typeof document !== "undefined" && document.hidden) {
-        return
-      }
       lastFrameWallMs = 0
+      if (!canRun()) return
       drawFrame(elapsedSec, currentPx, currentPy)
       rafId = requestAnimationFrame(tick)
+    }
+
+    /** Restarts the loop if it stopped and may run again; never draws twice. */
+    const resume = () => {
+      if (rafId === 0 && canRun()) {
+        lastFrameWallMs = 0
+        rafId = requestAnimationFrame(tick)
+      }
     }
 
     rebuildSceneAndStaticLayer()
@@ -403,9 +453,32 @@ export function PixelStarfield({
         stopLoop()
         lastFrameWallMs = 0
       } else {
-        startOrRenderStatic()
+        resume()
       }
     }
+
+    const intersectionObserver =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(([entry]) => {
+            onScreen = Boolean(entry?.isIntersecting)
+            if (onScreen) resume()
+            else stopLoop()
+          })
+        : undefined
+    intersectionObserver?.observe(canvas)
+
+    const onScroll = () => {
+      if (!scrolling) {
+        scrolling = true
+        stopLoop()
+      }
+      window.clearTimeout(scrollTimer)
+      scrollTimer = window.setTimeout(() => {
+        scrolling = false
+        resume()
+      }, SCROLL_IDLE_MS)
+    }
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true })
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityChange)
     }
@@ -429,6 +502,9 @@ export function PixelStarfield({
 
     return () => {
       stopLoop()
+      window.clearTimeout(scrollTimer)
+      window.removeEventListener("scroll", onScroll, { capture: true })
+      intersectionObserver?.disconnect()
       resizeObserver?.disconnect()
       themeObserver?.disconnect()
       if (typeof document !== "undefined") {

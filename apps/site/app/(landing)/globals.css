@@ -282,15 +282,74 @@
   --ha-frame: 0 0 0 1px oklch(1 0 0 / 0.1), 0 40px 90px -30px oklch(0 0 0 / 0.85);
 }
 
+/*
+ * The stage sizes and scales the window with container query units, so the
+ * server-rendered frame already has its final footprint and scale: no
+ * measuring, no ResizeObserver, nothing recomputed on scroll. Below 720px of
+ * column the window shows the center column only (440x620).
+ */
+.ha-stage {
+  container-type: inline-size;
+  --ha-w: 1136px;
+  --ha-h: 700px;
+}
+
+.ha-stage::before {
+  content: "";
+  display: block;
+  /* min(1, column / design width), unitless via tan(atan2()). */
+  height: calc(var(--ha-h) * min(1, tan(atan2(100cqw, var(--ha-w)))));
+}
+
 .ha-window {
+  width: var(--ha-w);
+  height: var(--ha-h);
+  transform: scale(min(1, tan(atan2(100cqw, var(--ha-w)))));
   box-shadow: var(--ha-frame);
   background: var(--ha-side);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   cursor: default;
   user-select: none;
+  /* Story updates never reach layout or paint outside the window. */
+  contain: layout paint style;
 }
 
+@container (width < 720px) {
+  .ha-stage::before {
+    height: calc(620px * min(1, tan(atan2(100cqw, 440px))));
+  }
+
+  .ha-window {
+    width: 440px;
+    height: 620px;
+    transform: scale(min(1, tan(atan2(100cqw, 440px))));
+    background: var(--ha-bg);
+  }
+
+  .ha-window .ha-side,
+  .ha-window .ha-panel {
+    display: none;
+  }
+
+  .ha-window .ha-window-inner {
+    background: var(--ha-bg);
+  }
+
+  .ha-window .ha-main {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+
+/* Paused (offscreen, hovered, tab hidden, not started yet): no CSS motion either. */
 .ha-window[data-paused] * {
+  animation-play-state: paused !important;
+}
+
+/* Sections scrolled out of view stop their loops (see OffscreenPause). */
+[data-offscreen] * {
   animation-play-state: paused !important;
 }
 
@@ -309,19 +368,24 @@
   opacity: 1;
 }
 
-@keyframes ha-sweep {
-  0%,
-  37.5% {
-    opacity: 1;
-  }
-  37.6%,
-  100% {
-    opacity: 0.18;
+/*
+ * The app's pixel 3×3 sweep loader as one element: the center stays lit while
+ * an arc of three pixels turns clockwise, one step per 110 ms. The mask is a
+ * strip of 8 frames plus a ninth, fully lit frame for reduced motion.
+ */
+@keyframes ha-loader {
+  to {
+    mask-position: -88px 0;
   }
 }
 
-.ha-sweep {
-  animation: ha-sweep 880ms steps(1, end) infinite;
+.ha-loader {
+  display: block;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='99' height='11' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='8' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='0' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='8' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='0' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='4' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='8' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='15' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='19' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='15' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='19' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='11' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='15' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='19' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='22' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='26' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='30' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='22' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='26' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='30' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='22' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='26' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='30' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='33' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='41' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='33' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='41' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='33' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='37' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='41' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='44' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='52' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='44' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='52' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='44' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='48' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='52' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='55' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='63' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='55' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='63' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='55' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='59' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='63' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='66' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='70' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='74' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='66' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='70' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='74' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='66' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='70' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='74' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='77' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='81' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='85' y='0' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='77' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='81' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='85' y='4' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='77' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='81' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='85' y='8' width='3' height='3' fill-opacity='0.18'/%3E%3Crect x='88' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='96' y='0' width='3' height='3' fill-opacity='1'/%3E%3Crect x='88' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='4' width='3' height='3' fill-opacity='0.9'/%3E%3Crect x='96' y='4' width='3' height='3' fill-opacity='1'/%3E%3Crect x='88' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='92' y='8' width='3' height='3' fill-opacity='1'/%3E%3Crect x='96' y='8' width='3' height='3' fill-opacity='1'/%3E%3C/svg%3E");
+  mask-size: 99px 11px;
+  mask-repeat: no-repeat;
+  mask-position: 0 0;
+  animation: ha-loader 880ms steps(8, end) infinite;
 }
 
 .ha-ping {
@@ -364,7 +428,11 @@
     transition: none;
   }
 
-  .ha-sweep,
+  .ha-loader {
+    animation: none;
+    mask-position: -88px 0;
+  }
+
   .ha-ping,
   .ha-caret,
   .ha-pop {
