@@ -189,7 +189,7 @@ ton issues create --title "Harden auth" --priority high
 ton prs create --title "Add rate limit" --stack-on 42 --issue TON-12
 ton prs restack --push                                  # rebase and push open stacks
 ton wt create feat/login --base main                    # isolated worktree for this thread
-ton machines create --name sandbox --size small         # a cloud machine
+ton devices create --name sandbox --size small          # a cloud machine
 ton browser open http://localhost:5178 && ton browser snapshot
 ```
 

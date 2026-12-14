@@ -200,7 +200,7 @@ func mentionHint(att protocol.TurnAttachment) string {
 		if ref == "" {
 			return "- [thread]" + quoted()
 		}
-		return fmt.Sprintf("- [thread] %s%s — read it with `ton threads show %s --ai`", ref, quoted(), ref)
+		return fmt.Sprintf("- [thread] %s%s — read it with `ton threads show %s --ai` (now: `ton threads peek %s`)", ref, quoted(), ref, ref)
 	case "captain":
 		if ref == "" {
 			return "- [captain]" + quoted()
@@ -220,7 +220,7 @@ func mentionHint(att protocol.TurnAttachment) string {
 		if ref == "" {
 			return "- [device]" + quoted()
 		}
-		return fmt.Sprintf("- [device]%s — `ton machines show %s`", quoted(), ref)
+		return fmt.Sprintf("- [device]%s — `ton devices show %s`", quoted(), ref)
 	case "subagent":
 		return fmt.Sprintf("- [subagent]%s (task %s, launched in this thread)", quoted(), ref)
 	case "person":

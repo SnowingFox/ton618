@@ -86,7 +86,8 @@ describe('help for the machines round groups', () => {
     const cases: Array<[string, string[]]> = [
       ['machines', ['ton machines', 'machines wake <id> [--wait]', 'machines sizes', 'Aliases: "machine", "m"']],
       ['m', ['ton machines']],
-      ['devices', ['ton devices', 'devices approve <code|pairingId>']],
+      ['devices', ['ton devices', 'devices approve <code|pairingId>', 'devices wake <id> [--wait]', 'devices keep-awake <id> [--hours 1-4]', 'Alias: "device"']],
+      ['device', ['ton devices']],
       ['env', ['ton env', 'env edit --file <setup.json>', 'env prebuild-log <id>']],
       ['billing', ['ton billing', 'billing topup <usd>', 'billing usage']],
       ['keys', ['ton api-keys', 'api-keys create <name>']],
@@ -104,11 +105,14 @@ describe('help for the machines round groups', () => {
     const { runtime, output } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(ton('--help'), '/repo', runtime)).toBe(0);
     const root = plain(output.stdout);
-    for (const line of ['ton help machines', 'ton help billing', 'ton help admin', 'machines list', 'whoami']) {
+    for (const line of ['ton help devices', 'ton help billing', 'ton help admin', 'devices list', 'devices keep-awake', 'whoami']) {
       expect(root).toContain(line);
     }
     output.stdout = '';
+    expect(await runCli(ton('devices', '-h'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('devices keep-awake <id> [--hours 1-4]');
+    output.stdout = '';
     expect(await runCli(ton('machines', '-h'), '/repo', runtime)).toBe(0);
-    expect(plain(output.stdout)).toContain('machines keep-awake <id> [--hours 1-4]');
+    expect(plain(output.stdout)).toContain('Alias of `ton devices`');
   });
 });

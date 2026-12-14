@@ -5,7 +5,6 @@ import type {
   MachinesConfig,
   TelemetryEvent,
 } from '@ton618/core/protocol';
-import type { CAC } from 'cac';
 import pc from 'picocolors';
 import { isAICommand, isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
@@ -53,8 +52,8 @@ export type MachinesCommandOptions = GlobalCliOptions & {
   yes?: boolean;
 };
 
-const USAGE =
-  'ton machines <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
+export const MACHINES_USAGE =
+  'ton devices <list|create|show|wake|sleep|keep-awake|cancel-keep-awake|checkpoint|restore|delete|events|sizes|config> [...args]';
 
 const PROVIDERS: readonly MachineProviderId[] = ['docker', 'cloudflare', 'aws'];
 
@@ -70,11 +69,12 @@ const WAIT_POLL_MS = 2000;
 export const formatMachineListText = (
   machines: MachineDetail[],
   colorize: boolean,
-  now: Date
+  now: Date,
+  heading = 'Machines'
 ): string => {
   const bold = (s: string) => (colorize ? pc.bold(s) : s);
   if (machines.length === 0) {
-    return `${bold('Machines (0):')}\n  (no cloud machines; create one with \`ton machines create\`)`;
+    return `${bold(`${heading} (0):`)}\n  (no cloud machines; create one with \`ton devices create\`)`;
   }
   const ids = uniquePrefixes(machines.map((m) => m.id));
   const rows = machines.map((m) => [
@@ -88,7 +88,7 @@ export const formatMachineListText = (
     String(m.threadIds?.length ?? 0),
   ]);
   return [
-    bold(`Machines (${machines.length}):`),
+    bold(`${heading} (${machines.length}):`),
     renderTable(
       ['ID', 'NAME', 'STATUS', 'SIZE', 'PROVIDER', 'GEN', 'SLEEPS IN/SLEPT', 'THREADS'],
       rows,
@@ -271,7 +271,7 @@ export const formatMachinesConfigText = (
     `  manual keep-awake:    ${formatDuration(p.manualKeepAwakeSeconds * 1000)}`,
     `  max run lease:        ${formatDuration(p.runLeaseMaxSeconds * 1000)}`,
     '',
-    `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: ton machines sizes)`,
+    `${bold('Sizes:')} ${config.sizes.map((s) => (s.locked ? `${s.id} (locked)` : s.id)).join(', ') || '-'}   (details: ton devices sizes)`,
   ];
   return lines.join('\n');
 };
@@ -365,7 +365,7 @@ const waitForMachineReady = async (
       if (json) writeJson(runtime, machine);
       else
         runtime.stderr(
-          `Machine ${label} failed to wake: ${machine.error || machine.stateReason || status}. Inspect with \`ton machines events ${shortId(machine.id)}\`.\n`
+          `Machine ${label} failed to wake: ${machine.error || machine.stateReason || status}. Inspect with \`ton devices events ${shortId(machine.id)}\`.\n`
         );
       return 1;
     }
@@ -402,7 +402,7 @@ const resolveCheckpointId = async (
   return matchByPrefix(
     checkpoints.map((c) => ({ id: c.id, label: `${c.kind} ${c.status} ${c.reason}` })),
     input,
-    { noun: 'checkpoint', listCommand: `ton machines show ${shortId(machineId)}` }
+    { noun: 'checkpoint', listCommand: `ton devices show ${shortId(machineId)}` }
   );
 };
 
@@ -420,7 +420,7 @@ export const runMachinesCommand = async (
   // Only subcommands that address one machine blame a 404 on "machine <ref>".
   const addressesMachine = ![undefined, 'list', 'ls', 'create', 'new', 'sizes', 'config'].includes(subcommand);
   const hints = addressesMachine
-    ? { feature: 'cloud machines', noun: 'machine', ref, listCommand: 'ton machines list' }
+    ? { feature: 'cloud machines', noun: 'machine', ref, listCommand: 'ton devices list' }
     : { feature: 'cloud machines' };
 
   return withApiHints(hints, async () => {
@@ -456,8 +456,8 @@ export const runMachinesCommand = async (
         }
         const next =
           options.start === false
-            ? `Start it with \`ton machines wake ${shortId(created.id)}\`.`
-            : `Provisioning in the background; follow with \`ton machines show ${shortId(created.id)}\` or \`ton machines wake ${shortId(created.id)} --wait\`.`;
+            ? `Start it with \`ton devices wake ${shortId(created.id)}\`.`
+            : `Provisioning in the background; follow with \`ton devices show ${shortId(created.id)}\` or \`ton devices wake ${shortId(created.id)} --wait\`.`;
         writeLine(
           runtime,
           `Created machine ${created.name} (${created.id})  size=${created.size}  provider=${created.provider}  status=${created.displayStatus || created.state}\n${next}`
@@ -469,7 +469,7 @@ export const runMachinesCommand = async (
       case 'get': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton machines show <id>')
+          requireArg(ref, 'ton devices show <id>')
         );
         const machine = await client.getMachine(id);
         if (json) {
@@ -484,7 +484,7 @@ export const runMachinesCommand = async (
       case 'start': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton machines wake <id> [--wait]')
+          requireArg(ref, 'ton devices wake <id> [--wait]')
         );
         const machine = await client.wakeMachine(id);
         const current = machine?.id ? machine : await client.getMachine(id);
@@ -507,7 +507,7 @@ export const runMachinesCommand = async (
 
       case 'sleep':
       case 'stop': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines sleep <id>'));
+        const id = await resolveMachineId(client, requireArg(ref, 'ton devices sleep <id>'));
         const machine = await client.sleepMachine(id);
         if (json) {
           writeJson(runtime, machine ?? { ok: true, machineId: id, action: 'sleep' });
@@ -515,7 +515,7 @@ export const runMachinesCommand = async (
         }
         writeLine(
           runtime,
-          `Putting machine ${machine?.name ?? shortId(id)} to sleep${machine?.id ? ` (${describeProgress(machine)})` : ''}: it checkpoints, then stops. Wake it with \`ton machines wake ${shortId(id)}\`.`
+          `Putting machine ${machine?.name ?? shortId(id)} to sleep${machine?.id ? ` (${describeProgress(machine)})` : ''}: it checkpoints, then stops. Wake it with \`ton devices wake ${shortId(id)}\`.`
         );
         return 0;
       }
@@ -523,7 +523,7 @@ export const runMachinesCommand = async (
       case 'keep-awake': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton machines keep-awake <id> [--hours 1-4]')
+          requireArg(ref, 'ton devices keep-awake <id> [--hours 1-4]')
         );
         const hours = optInt(options.hours, '--hours', 1, 4);
         const machine = await client.keepMachineAwake(id, hours);
@@ -536,7 +536,7 @@ export const runMachinesCommand = async (
           machine?.activeLeases?.find((l) => l.kind === 'manual')?.expiresAt;
         writeLine(
           runtime,
-          `Keeping machine ${machine?.name ?? shortId(id)} awake${until ? ` until ${until} (${formatUntil(until, now)})` : hours ? ` for ${hours}h` : ''}. Cancel with \`ton machines cancel-keep-awake ${shortId(id)}\`.`
+          `Keeping machine ${machine?.name ?? shortId(id)} awake${until ? ` until ${until} (${formatUntil(until, now)})` : hours ? ` for ${hours}h` : ''}. Cancel with \`ton devices cancel-keep-awake ${shortId(id)}\`.`
         );
         return 0;
       }
@@ -545,7 +545,7 @@ export const runMachinesCommand = async (
       case 'release': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton machines cancel-keep-awake <id>')
+          requireArg(ref, 'ton devices cancel-keep-awake <id>')
         );
         const machine = await client.cancelKeepAwake(id);
         if (json) {
@@ -560,7 +560,7 @@ export const runMachinesCommand = async (
       }
 
       case 'checkpoint': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines checkpoint <id>'));
+        const id = await resolveMachineId(client, requireArg(ref, 'ton devices checkpoint <id>'));
         const checkpoint = await client.checkpointMachine(id);
         if (json) {
           writeJson(runtime, checkpoint);
@@ -574,7 +574,7 @@ export const runMachinesCommand = async (
       }
 
       case 'restore': {
-        const usage = 'ton machines restore <id> <checkpointId>';
+        const usage = 'ton devices restore <id> <checkpointId>';
         const id = await resolveMachineId(client, requireArg(ref, usage));
         const checkpointId = await resolveCheckpointId(client, id, requireArg(rest[1], usage));
         const machine = await client.restoreMachine(id, checkpointId);
@@ -584,14 +584,14 @@ export const runMachinesCommand = async (
         }
         writeLine(
           runtime,
-          `Restoring machine ${machine?.name ?? shortId(id)} from checkpoint ${shortId(checkpointId)}${machine?.id ? ` (${describeProgress(machine)})` : ''}. Follow with \`ton machines wake ${shortId(id)} --wait\`.`
+          `Restoring machine ${machine?.name ?? shortId(id)} from checkpoint ${shortId(checkpointId)}${machine?.id ? ` (${describeProgress(machine)})` : ''}. Follow with \`ton devices wake ${shortId(id)} --wait\`.`
         );
         return 0;
       }
 
       case 'delete':
       case 'rm': {
-        const id = await resolveMachineId(client, requireArg(ref, 'ton machines delete <id> [--yes]'));
+        const id = await resolveMachineId(client, requireArg(ref, 'ton devices delete <id> [--yes]'));
         await confirmDestructive(
           runtime,
           options,
@@ -610,7 +610,7 @@ export const runMachinesCommand = async (
       case 'events': {
         const id = await resolveMachineId(
           client,
-          requireArg(ref, 'ton machines events <id> [--limit <n>]'),
+          requireArg(ref, 'ton devices events <id> [--limit <n>]'),
           false
         );
         const limit = optInt(options.limit, '--limit', 1, 1000) ?? 50;
@@ -644,28 +644,7 @@ export const runMachinesCommand = async (
       }
 
       default:
-        throw new SilentError(`Unknown machines subcommand "${subcommand}". Usage: ${USAGE}`);
+        throw new SilentError(`Unknown devices subcommand "${subcommand}". Usage: ${MACHINES_USAGE}`);
     }
   });
-};
-
-export const registerMachinesCommand = (cli: CAC, runtime: TonCommandRuntime) => {
-  cli
-    .command('machines [...args]', 'Manage cloud machines: lifecycle, sizes, checkpoints')
-    .alias('machine')
-    .alias('m')
-    .usage(USAGE)
-    .option('--name <name>', 'Machine name (create)')
-    .option('--project <id>', 'Project ID or name (list filter, create)')
-    .option('--size <id>', 'Machine size (create; see `ton machines sizes`)')
-    .option('--provider <id>', 'Provider: docker | cloudflare | aws (create)')
-    .option('--no-start', 'Create without starting (create)')
-    .option('--wait', 'Block until the machine is ready (wake)')
-    .option('--wait-timeout <sec>', 'Max seconds to wait (wake --wait, default 600)')
-    .option('--hours <n>', 'Keep-awake hours 1-4 (keep-awake, default 4)')
-    .option('--limit <n>', 'Max events (events, default 50)')
-    .option('-y, --yes', 'Skip delete confirmation (required with --ai)')
-    .action((args: string[] | undefined, options: MachinesCommandOptions) =>
-      runMachinesCommand(args ?? [], options, runtime)
-    );
 };

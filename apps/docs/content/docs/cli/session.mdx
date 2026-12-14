@@ -71,11 +71,17 @@ ton help [...command]
 
 ## ton agent-context
 
-Print every command, alias, flag, subcommand and description as JSON (for agents)
+Print every command, alias, flag, subcommand and description as JSON (for agents); inside a thread, also its related threads
 
 ```bash
-ton agent-context
+ton agent-context [--offline]
 ```
+
+**Flags**
+
+| Flag | Description |
+| --- | --- |
+| `--offline` | Skip the related-threads lookup inside a thread |
 
 **Examples**
 
@@ -88,9 +94,12 @@ ton agent-context | jq '.commands[].command'
 
 # Inside a bot: one line naming the bot, its project and machine.
 ton agent-context | jq -r '.setup'
+
+# Inside a thread: its captain, fellow crew and threads on the same issues or branch.
+ton agent-context | jq '.related.threads'
 ```
 
 **Notes**
 
-- Runs offline: it never contacts the ton618 server.
+- Offline outside a thread. Inside one ($TON618_THREAD_ID) it makes one API call for `related` (same data as `ton threads related`), left out on error, after 3s, or with --offline.
 - Inside a bot ($TON618_BOT_ID set) the JSON has a `setup` line: bot id, project ($TON618_PROJECT_ID) and cloud machine ($TON618_MACHINE_ID).

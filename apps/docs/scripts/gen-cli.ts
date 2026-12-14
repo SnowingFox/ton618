@@ -95,9 +95,10 @@ const GROUPS: Group[] = [
   {
     slug: "machines",
     title: "ton machines",
-    description: "Cloud machines: lifecycle, keep-awake, checkpoints, sizes.",
+    description: "Alias of ton devices for cloud machines: lifecycle, keep-awake, checkpoints, sizes.",
     commands: ["machines"],
     guide: { href: "/docs/workspace/machines", label: "Machines" },
+    intro: "`ton machines` is an alias of [`ton devices`](/docs/cli/devices); prefer `ton devices`. Its `list` and `show` cover cloud machines only.",
   },
   {
     slug: "env",
@@ -116,7 +117,7 @@ const GROUPS: Group[] = [
   {
     slug: "devices",
     title: "ton devices",
-    description: "Paired devices and pool nodes.",
+    description: "Devices: cloud machines (wake, sleep, keep awake, checkpoints) and paired devices (pairing).",
     commands: ["devices"],
     guide: { href: "/docs/workspace/devices", label: "Devices & pairing" },
   },

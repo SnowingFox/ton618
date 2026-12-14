@@ -1,7 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { DevicePairing, PairedDevice } from '@ton618/core/protocol';
 import { runCli } from '../../src/cli/app';
-import { apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
+import {
+  ALL_MACHINES,
+  MACHINE_A,
+  MACHINE_C,
+  activeMachine,
+  apiError,
+  missingEndpoint,
+  plain,
+  ton,
+} from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
 
 const devices: PairedDevice[] = [
@@ -59,6 +68,10 @@ const pairings: DevicePairing[] = [
 ];
 
 const handler = ({ method, path, body }: { method: string; path: string; body?: unknown }) => {
+  if (method === 'GET' && path === '/api/machines') return { body: ALL_MACHINES };
+  if (method === 'GET' && path === `/api/machines/${MACHINE_A}`) return { body: activeMachine };
+  if (method === 'POST' && path === `/api/machines/${MACHINE_A}/keep-awake`) return { body: activeMachine };
+  if (method === 'DELETE' && path === `/api/machines/${MACHINE_C}`) return { status: 204 };
   if (method === 'GET' && path === '/api/devices') return { body: devices };
   if (method === 'GET' && path === '/api/devices/pairings') return { body: pairings };
   if (method === 'POST' && path.endsWith('/approve')) {
@@ -79,9 +92,10 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
 describe('ton devices', () => {
   test('list and pairings render tables; --json is the raw payload', async () => {
     const { runtime, output } = createTestRuntime(handler);
-    expect(await runCli(ton('devices'), '/repo', runtime)).toBe(0);
+    expect(await runCli(ton('devices', '--paired'), '/repo', runtime)).toBe(0);
     const text = plain(output.stdout);
-    expect(text).toContain('Devices (2):');
+    expect(text).toContain('Paired devices (2):');
+    expect(text).not.toContain('Cloud machines');
     expect(text).toMatch(/node-gpu-01\s+gpu-box\s+online\s+pool\s+shared\s+linux\/amd64\s+gpu01\.lan\s+30s ago/);
     expect(text).toMatch(/node-mac-02\s+laptop\s+offline\s+device\s+personal\s+darwin\/arm64/);
 
@@ -92,7 +106,7 @@ describe('ton devices', () => {
     expect(p).toContain('ton devices approve <code>');
 
     output.stdout = '';
-    expect(await runCli(ton('devices', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(await runCli(ton('devices', 'list', '--paired', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(devices);
   });
 
@@ -156,5 +170,85 @@ describe('ton devices', () => {
     const forbidden = createTestRuntime(() => apiError(403, 'forbidden', 'admin role required'));
     expect(await runCli(ton('devices', 'pairings'), '/repo', forbidden.runtime)).toBe(1);
     expect(forbidden.output.stderr).toContain('Permission denied: admin role required. Check your role and scopes with `ton whoami`');
+  });
+});
+
+describe('ton devices: one noun for cloud machines and paired devices', () => {
+  test('list shows both kinds; --json returns {machines, devices}; --machines and --project list machines only', async () => {
+    const { runtime, output, requests } = createTestRuntime(handler);
+    expect(await runCli(ton('devices', '--ai'), '/repo', runtime)).toBe(0);
+    const text = plain(output.stdout);
+    expect(text).toContain('Cloud machines (3):');
+    expect(text).toContain('Paired devices (2):');
+    expect(text.indexOf('Cloud machines')).toBeLessThan(text.indexOf('Paired devices'));
+
+    output.stdout = '';
+    expect(await runCli(ton('devices', 'list', '--json'), '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout)).toEqual({ machines: ALL_MACHINES, devices });
+
+    output.stdout = '';
+    requests.length = 0;
+    expect(await runCli(ton('devices', 'list', '--machines'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Machines (3):');
+    expect(requests.map((r) => r.path)).toEqual(['/api/machines']);
+
+    expect(await runCli(ton('devices', 'list', '--machines', '--paired'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('Pass at most one of --machines and --paired.');
+  });
+
+  test('a server without cloud machines (or without access) still lists paired devices', async () => {
+    const { runtime, output } = createTestRuntime((req) =>
+      req.path === '/api/machines' ? apiError(403, 'forbidden', 'scope machines required') : handler(req)
+    );
+    expect(await runCli(ton('devices'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Paired devices (2):');
+    expect(plain(output.stdout)).not.toContain('Cloud machines');
+  });
+
+  test('show resolves machines and paired devices by name, id prefix or hostname', async () => {
+    const { runtime, output } = createTestRuntime(handler);
+    expect(await runCli(ton('devices', 'show', 'api-box'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Machine api-box');
+
+    output.stdout = '';
+    expect(await runCli(ton('devices', 'show', 'gpu01.lan'), '/repo', runtime)).toBe(0);
+    const paired = plain(output.stdout);
+    expect(paired).toContain('Device gpu-box (paired pool node, always on)');
+    expect(paired).toContain('node:      node-gpu-01');
+    expect(paired).toContain('Paired devices have no sleep, wake or keep-awake');
+
+    output.stdout = '';
+    expect(await runCli(ton('devices', 'show', 'node-mac', '--json'), '/repo', runtime)).toBe(0);
+    expect(JSON.parse(output.stdout).nodeId).toBe('node-mac-02');
+
+    expect(await runCli(ton('devices', 'show', 'nothing-here'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('No device matches "nothing-here". Run `ton devices list`');
+  });
+
+  test('lifecycle subcommands go to cloud machines; rm deletes a machine or revokes a paired device', async () => {
+    const { runtime, output, requests } = createTestRuntime(handler);
+    expect(await runCli(ton('devices', 'keep-awake', 'api-box', '--hours', '2'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/machines/${MACHINE_A}/keep-awake`, body: { hours: 2 } });
+    expect(plain(output.stdout)).toContain('Cancel with `ton devices cancel-keep-awake');
+
+    expect(await runCli(ton('devices', 'rm', 'batch', '--yes'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: `/api/machines/${MACHINE_C}` });
+    expect(await runCli(ton('devices', 'rm', 'laptop', '--yes'), '/repo', runtime)).toBe(0);
+    expect(requests.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/devices/node-mac-02' });
+  });
+
+  test('`ton machines` stays an alias: list and show cover cloud machines only', async () => {
+    const { runtime, output, requests } = createTestRuntime(handler);
+    expect(await runCli(ton('machines'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Machines (3):');
+    expect(plain(output.stdout)).not.toContain('Paired devices');
+    expect(requests.map((r) => r.path)).toEqual(['/api/machines']);
+
+    output.stdout = '';
+    expect(await runCli(ton('m', 'pairings'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('Pending pairings (2):');
+
+    expect(await runCli(ton('machines', 'show', 'gpu-box'), '/repo', runtime)).toBe(1);
+    expect(output.stderr).toContain('No machine matches "gpu-box"');
   });
 });
