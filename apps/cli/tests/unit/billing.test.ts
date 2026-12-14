@@ -108,10 +108,10 @@ const handler = ({ method, path, body }: { method: string; path: string; body?: 
   if (path === '/api/billing/plans') return { body: plans };
   if (path === '/api/billing/usage') return { body: report };
   if (path === '/api/billing/ledger') return { body: ledger };
-  if (method === 'POST' && path === '/api/billing/topup') {
+  if (method === 'POST' && path === '/api/admin/billing/topup') {
     return { body: { ...account, balanceMicros: account.balanceMicros + (body as { amountMicros: number }).amountMicros } };
   }
-  if (method === 'POST' && path === '/api/billing/plan') {
+  if (method === 'POST' && path === '/api/admin/billing/plan') {
     return { body: { ...account, planId: 'free', plan: plans[1], machineMinutesIncluded: 0, modelMicrosIncluded: 0 } };
   }
   return { status: 404, body: { code: 'not_found', error: 'not found' } };
@@ -216,13 +216,13 @@ describe('ton billing', () => {
     expect(await runCli(ton('billing', 'topup', '25.50', '--note', 'Dec'), '/repo', runtime)).toBe(0);
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
-      path: '/api/billing/topup',
+      path: '/api/admin/billing/topup',
       body: { amountMicros: 25_500_000, note: 'Dec' },
     });
     expect(plain(output.stdout)).toContain('Added $25.50. Balance is now $37.84.');
 
     expect(await runCli(ton('billing', 'plan', 'free', '--json'), '/repo', runtime)).toBe(0);
-    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/billing/plan', body: { planId: 'free' } });
+    expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/api/admin/billing/plan', body: { planId: 'free' } });
 
     output.stderr = '';
     expect(await runCli(ton('billing', 'plan', 'gold'), '/repo', runtime)).toBe(1);

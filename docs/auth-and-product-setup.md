@@ -134,7 +134,7 @@ To send live transactional OTP & workspace invite emails from `noreply@ton618.ai
 
 ## 4. Stripe Billing (Optional)
 
-Without Stripe keys, plan switches and credit top-ups in Settings → Billing and `FundingSheet` run immediately against the Postgres ledger (ideal for local dev/self-hosting). To enable live Stripe Checkout, Billing Portal, and Webhooks:
+Without Stripe keys, self-serve checkout grants nothing: `POST /api/billing/checkout/{credits,plan}` returns `503 billing_unavailable` (moving to Free still works) and Settings → Billing / `FundingSheet` show a "Payments aren't set up yet" notice. For local development only, `TON618_BILLING_INSTANT_TOPUP=1` grants immediately; the server ignores it when `TON618_ENV=production`, `TON618_ADDR` binds beyond loopback or `TON618_PUBLIC_URL` is not loopback. Manual grants are operator-only (`/api/admin/billing/*`; jwt mode: `TON618_OFFICIAL_OWNER_USER_ID`). To enable live Stripe Checkout, Billing Portal, and Webhooks:
 
 ```bash
 export STRIPE_SECRET_KEY="sk_live_..."

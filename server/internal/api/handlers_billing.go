@@ -39,6 +39,82 @@ func (s *Server) requireBillingAdmin(w http.ResponseWriter, r *http.Request) boo
 	return false
 }
 
+// requireBillingOperator allows only the server operator: the one who pays for Official model
+// supply and cloud machines. It gates everything that adds credits, changes a plan or lifts the
+// out-of-credits stop without a payment (manual grants, allow_overdraft). Never a workspace
+// owner or admin as such: every sign-up owns a personal workspace.
+//   - local auth mode: the local owner (loopback, local secret), or the local owner's own
+//     admin API key;
+//   - both modes: the operator's user (TON618_OFFICIAL_OWNER_USER_ID) with an admin principal
+//     (owner/admin of the request's workspace, admin scope).
+func (s *Server) requireBillingOperator(w http.ResponseWriter, r *http.Request) bool {
+	if s.isBillingOperator(r) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "operator_only", "Only the server operator can do this")
+	return false
+}
+
+func (s *Server) isBillingOperator(r *http.Request) bool {
+	p := auth.FromContext(r.Context())
+	if op := s.cfg.BillingOperatorUserID(); op != "" && p.Kind == auth.PrincipalUser && p.UserID == op && p.IsAdmin() {
+		return true
+	}
+	if s.cfg.AuthMode == "jwt" {
+		return false
+	}
+	switch p.Kind {
+	case auth.PrincipalLocalOwner, auth.PrincipalAnonymous: // anonymous: no authenticator wired (local mode)
+		return true
+	case auth.PrincipalUser:
+		return s.userID != "" && p.UserID == s.userID && p.IsAdmin()
+	}
+	return false
+}
+
+// Self-serve checkout modes (BillingAccount.checkout, AuthProviders.billingCheckout).
+const (
+	checkoutStripe      = "stripe"      // Stripe Checkout; credits and plans land via the signed webhook
+	checkoutInstant     = "instant"     // TON618_BILLING_INSTANT_TOPUP on a loopback dev server: granted without payment
+	checkoutUnavailable = "unavailable" // no payment provider: checkout is 503 billing_unavailable
+)
+
+// checkoutMode is how self-serve checkout works on this server. Without Stripe nothing is
+// granted, unless the dev-only instant flag is set on a server nobody else can reach.
+func (s *Server) checkoutMode() string {
+	switch {
+	case s.stripe != nil && s.stripe.Enabled():
+		return checkoutStripe
+	case s.cfg.BillingInstantTopUpEnabled():
+		return checkoutInstant
+	default:
+		return checkoutUnavailable
+	}
+}
+
+// checkoutAvailable writes 503 billing_unavailable when self-serve checkout cannot take a
+// payment on this server.
+func (s *Server) checkoutAvailable(w http.ResponseWriter) bool {
+	if s.checkoutMode() != checkoutUnavailable {
+		return true
+	}
+	writeError(w, http.StatusServiceUnavailable, "billing_unavailable",
+		"Payments are not set up on this server yet, so credits and plans can't be bought right now")
+	return false
+}
+
+// accountJSON is the BillingAccount the API returns: the ledger view plus how this caller may
+// fund it (checkout mode, operator grants).
+type accountJSON struct {
+	billing.AccountView
+	Checkout string `json:"checkout"`
+	Operator bool   `json:"operator,omitempty"`
+}
+
+func (s *Server) accountResponse(r *http.Request, acct billing.AccountView) accountJSON {
+	return accountJSON{AccountView: acct, Checkout: s.checkoutMode(), Operator: s.isBillingOperator(r)}
+}
+
 // requestActor names the caller for ledger rows and audit entries.
 func (s *Server) requestActor(r *http.Request) (kind, id string) {
 	p := auth.FromContext(r.Context())
@@ -70,7 +146,9 @@ func (s *Server) billingReady(w http.ResponseWriter) bool {
 func writeBillingError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, billing.ErrInvalidAmount), errors.Is(err, billing.ErrUnknownPlan),
-		errors.Is(err, billing.ErrInvalidRange), errors.Is(err, billing.ErrInvalidGroup):
+		errors.Is(err, billing.ErrInvalidRange), errors.Is(err, billing.ErrInvalidGroup),
+		errors.Is(err, billing.ErrInvalidPolicy), errors.Is(err, billing.ErrInvalidInterval),
+		errors.Is(err, billing.ErrPlanNotPurchasable):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
@@ -98,7 +176,7 @@ func (s *Server) handleGetBillingAccount(w http.ResponseWriter, r *http.Request)
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, acct)
+	writeJSON(w, http.StatusOK, s.accountResponse(r, acct))
 }
 
 func (s *Server) handleListBillingLedger(w http.ResponseWriter, r *http.Request) {
@@ -175,36 +253,65 @@ func (s *Server) handleGetBillingUsage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, report)
 }
 
-// handleBillingTopUp adds balance (admin). An Idempotency-Key header makes retries safe.
+// operatorTargetWorkspace is the workspace an operator grant applies to: body workspaceId
+// (support grants to any workspace), else the caller's. It writes 404 for an unknown id.
+func (s *Server) operatorTargetWorkspace(w http.ResponseWriter, r *http.Request, raw string) (string, bool) {
+	wsID := strings.TrimSpace(raw)
+	if wsID == "" {
+		return s.requestWorkspaceID(r), true
+	}
+	if s.db != nil {
+		if _, err := s.db.GetWorkspace(r.Context(), wsID); err != nil {
+			writeError(w, http.StatusNotFound, "not_found", "workspace not found")
+			return "", false
+		}
+	}
+	return wsID, true
+}
+
+// POST /api/admin/billing/topup { amountMicros, note?, workspaceId? } (operator only): adds
+// balance by hand, without a payment (support credit). An Idempotency-Key header makes retries
+// safe.
 func (s *Server) handleBillingTopUp(w http.ResponseWriter, r *http.Request) {
-	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.billingReady(w) || !s.requireBillingOperator(w, r) {
 		return
 	}
 	var in struct {
 		AmountMicros int64  `json:"amountMicros"`
 		Note         string `json:"note"`
+		WorkspaceID  string `json:"workspaceId"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
 		return
 	}
+	wsID, ok := s.operatorTargetWorkspace(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
+	note := strings.TrimSpace(in.Note)
+	if note == "" {
+		note = "Operator credit"
+	}
 	kind, id := s.requestActor(r)
-	acct, err := s.ledger.TopUp(r.Context(), s.requestWorkspaceID(r), in.AmountMicros, in.Note,
+	acct, err := s.ledger.TopUp(r.Context(), wsID, in.AmountMicros, note,
 		billing.Actor{Kind: kind, ID: id}, strings.TrimSpace(r.Header.Get("Idempotency-Key")))
 	if err != nil {
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, acct)
+	writeJSON(w, http.StatusOK, s.accountResponse(r, acct))
 }
 
-// handleChangeBillingPlan switches plan (admin); a new period starts with full allowances.
+// POST /api/admin/billing/plan { planId, workspaceId? } (operator only): switches plan by hand,
+// without a payment; a new period starts with full allowances.
 func (s *Server) handleChangeBillingPlan(w http.ResponseWriter, r *http.Request) {
-	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.billingReady(w) || !s.requireBillingOperator(w, r) {
 		return
 	}
 	var in struct {
-		PlanID string `json:"planId"`
+		PlanID      string `json:"planId"`
+		WorkspaceID string `json:"workspaceId"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
@@ -214,13 +321,17 @@ func (s *Server) handleChangeBillingPlan(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "validation_error", "planId is required")
 		return
 	}
+	wsID, ok := s.operatorTargetWorkspace(w, r, in.WorkspaceID)
+	if !ok {
+		return
+	}
 	kind, id := s.requestActor(r)
-	acct, err := s.ledger.ChangePlan(r.Context(), s.requestWorkspaceID(r), in.PlanID, billing.Actor{Kind: kind, ID: id})
+	acct, err := s.ledger.ChangePlan(r.Context(), wsID, in.PlanID, billing.Actor{Kind: kind, ID: id})
 	if err != nil {
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, acct)
+	writeJSON(w, http.StatusOK, s.accountResponse(r, acct))
 }
 
 // PATCH /api/billing/policy { outOfCreditsPolicy?, creditsFallback? } (workspace admin)
@@ -238,6 +349,11 @@ func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Reques
 	}
 	wsID := s.requestWorkspaceID(r)
 	kind, id := s.requestActor(r)
+	// Overdraft lets Official calls and cloud machines run past $0 on credit nobody collects
+	// (there is no invoicing), so only the operator may turn it on. Anyone may turn it off.
+	if strings.TrimSpace(in.OutOfCreditsPolicy) == billing.PolicyAllowOverdraft && !s.requireBillingOperator(w, r) {
+		return
+	}
 	if p := strings.TrimSpace(in.OutOfCreditsPolicy); p != "" {
 		if _, err := s.ledger.SetOutOfCreditsPolicy(r.Context(), wsID, p, billing.Actor{Kind: kind, ID: id}); err != nil {
 			writeBillingError(w, err)
@@ -256,13 +372,15 @@ func (s *Server) handleUpdateBillingPolicy(w http.ResponseWriter, r *http.Reques
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, acct)
+	writeJSON(w, http.StatusOK, s.accountResponse(r, acct))
 }
 
-// POST /api/billing/checkout/credits { amountMicros, returnUrl? }
-// Uses Stripe Checkout when STRIPE_SECRET_KEY is configured; otherwise falls back to instant dev top-up.
+// POST /api/billing/checkout/credits { amountMicros, returnUrl? } (workspace admin)
+// Starts a Stripe Checkout; the credits land only when Stripe's signed webhook confirms the
+// payment. Without Stripe it is 503 billing_unavailable and grants nothing, except on a
+// loopback dev server with TON618_BILLING_INSTANT_TOPUP=1 (mode "instant").
 func (s *Server) handleBillingCheckoutCredits(w http.ResponseWriter, r *http.Request) {
-	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
+	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) || !s.checkoutAvailable(w) {
 		return
 	}
 	var in struct {
@@ -273,12 +391,16 @@ func (s *Server) handleBillingCheckoutCredits(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
 		return
 	}
-	if in.AmountMicros < 5*billing.MicrosPerUSD {
+	if in.AmountMicros < billing.MinCreditsCheckoutMicros {
 		writeError(w, http.StatusBadRequest, "validation_error", "minimum credit purchase is $5")
 		return
 	}
+	if in.AmountMicros > billing.MaxTopUpMicros {
+		writeError(w, http.StatusBadRequest, "validation_error", "maximum credit purchase is $1,000,000")
+		return
+	}
 	wsID := s.requestWorkspaceID(r)
-	if s.stripe != nil && s.stripe.Enabled() {
+	if s.checkoutMode() == checkoutStripe {
 		origin := s.requestOrigin(r)
 		ret := safeReturn(in.ReturnURL)
 		if ret == "/" {
@@ -300,22 +422,37 @@ func (s *Server) handleBillingCheckoutCredits(w http.ResponseWriter, r *http.Req
 			origin+ret+"?billing=success", origin+ret+"?billing=cancelled",
 		)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+			writeStripeError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"mode": "stripe", "checkoutUrl": checkoutURL})
+		writeJSON(w, http.StatusOK, map[string]any{"mode": checkoutStripe, "checkoutUrl": checkoutURL})
 		return
 	}
+	// checkoutInstant: a developer's own loopback server (BillingInstantTopUpEnabled).
 	kind, id := s.requestActor(r)
-	acct, err := s.ledger.TopUp(r.Context(), wsID, in.AmountMicros, "Credits top-up", billing.Actor{Kind: kind, ID: id}, strings.TrimSpace(r.Header.Get("Idempotency-Key")))
+	acct, err := s.ledger.TopUp(r.Context(), wsID, in.AmountMicros, "Credits top-up (dev, unpaid)", billing.Actor{Kind: kind, ID: id}, strings.TrimSpace(r.Header.Get("Idempotency-Key")))
 	if err != nil {
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": "instant", "account": acct})
+	writeJSON(w, http.StatusOK, map[string]any{"mode": checkoutInstant, "account": s.accountResponse(r, acct)})
 }
 
-// POST /api/billing/checkout/plan { planId, interval?, returnUrl? }
+// writeStripeError maps a checkout error: bad input is 400, Stripe failures are 502.
+func writeStripeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, billing.ErrInvalidAmount) || errors.Is(err, billing.ErrUnknownPlan) ||
+		errors.Is(err, billing.ErrInvalidInterval) || errors.Is(err, billing.ErrPlanNotPurchasable) {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+	writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+}
+
+// POST /api/billing/checkout/plan { planId, interval?, returnUrl? } (workspace admin)
+// Starts a Stripe subscription Checkout for a paid plan; the plan changes only when Stripe's
+// signed webhook confirms it. Moving to Free needs no payment and applies now. Without Stripe
+// a paid plan is 503 billing_unavailable, except with the dev-only instant flag (see
+// checkout/credits).
 func (s *Server) handleBillingCheckoutPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.billingReady(w) || !s.requireBillingAdmin(w, r) {
 		return
@@ -329,9 +466,12 @@ func (s *Server) handleBillingCheckoutPlan(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid JSON body: "+err.Error())
 		return
 	}
-	planID := strings.TrimSpace(in.PlanID)
+	planID := strings.ToLower(strings.TrimSpace(in.PlanID))
 	if planID == "" {
 		writeError(w, http.StatusBadRequest, "validation_error", "planId is required")
+		return
+	}
+	if planID != billing.PlanFree && !s.checkoutAvailable(w) {
 		return
 	}
 	interval := "monthly"
@@ -339,7 +479,7 @@ func (s *Server) handleBillingCheckoutPlan(w http.ResponseWriter, r *http.Reques
 		interval = "annual"
 	}
 	wsID := s.requestWorkspaceID(r)
-	if s.stripe != nil && s.stripe.Enabled() && planID != billing.PlanFree {
+	if s.checkoutMode() == checkoutStripe && planID != billing.PlanFree {
 		origin := s.requestOrigin(r)
 		ret := safeReturn(in.ReturnURL)
 		if ret == "/" {
@@ -361,19 +501,20 @@ func (s *Server) handleBillingCheckoutPlan(w http.ResponseWriter, r *http.Reques
 			origin+ret+"?billing=success", origin+ret+"?billing=cancelled",
 		)
 		if err != nil {
-			writeError(w, http.StatusBadGateway, "stripe_error", err.Error())
+			writeStripeError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"mode": "stripe", "checkoutUrl": checkoutURL})
+		writeJSON(w, http.StatusOK, map[string]any{"mode": checkoutStripe, "checkoutUrl": checkoutURL})
 		return
 	}
+	// Free (any mode) or checkoutInstant (a developer's own loopback server).
 	kind, id := s.requestActor(r)
 	acct, err := s.ledger.ChangePlan(r.Context(), wsID, planID, billing.Actor{Kind: kind, ID: id})
 	if err != nil {
 		writeBillingError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mode": "instant", "account": acct})
+	writeJSON(w, http.StatusOK, map[string]any{"mode": checkoutInstant, "account": s.accountResponse(r, acct)})
 }
 
 // POST /api/billing/portal { returnUrl? }

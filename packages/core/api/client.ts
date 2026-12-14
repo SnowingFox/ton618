@@ -3197,14 +3197,14 @@ export class Ton618ApiClient {
   }
 
   topUp(input: TopUpInput): Promise<BillingAccount> {
-    return this.request<BillingAccount>("/api/billing/topup", {
+    return this.request<BillingAccount>("/api/admin/billing/topup", {
       method: "POST",
       body: input,
     });
   }
 
   changePlan(input: ChangePlanInput): Promise<BillingAccount> {
-    return this.request<BillingAccount>("/api/billing/plan", {
+    return this.request<BillingAccount>("/api/admin/billing/plan", {
       method: "POST",
       body: input,
     });

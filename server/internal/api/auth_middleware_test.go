@@ -25,8 +25,11 @@ func TestRequiredAccess(t *testing.T) {
 		want         Access
 	}{
 		{"GET", "/api/admin/overview", Access{Scope: auth.ScopeAdmin, Admin: true}},
-		{"POST", "/api/billing/topup", Access{Scope: auth.ScopeAdmin, Admin: true}},
-		{"POST", "/api/billing/plan", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/admin/billing/topup", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/admin/billing/plan", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/billing/checkout/credits", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"POST", "/api/billing/checkout/plan", Access{Scope: auth.ScopeAdmin, Admin: true}},
+		{"PATCH", "/api/billing/policy", Access{Scope: auth.ScopeAdmin, Admin: true}},
 		{"POST", "/api/grants", Access{Scope: auth.ScopeAdmin, Admin: true}},
 		{"DELETE", "/api/grants/g1", Access{Scope: auth.ScopeAdmin, Admin: true}},
 		{"POST", "/api/permissions/connectors/github/discover", Access{Scope: auth.ScopeAdmin, Admin: true}},
@@ -199,8 +202,10 @@ func TestTurnTokenMayCall(t *testing.T) {
 		// Configuration, credentials, billing, devices, environments: never.
 		{"POST", "/api/api-keys", sc, false},
 		{"DELETE", "/api/api-keys/k1", sc, false},
-		{"POST", "/api/billing/topup", sc, false},
-		{"POST", "/api/billing/plan", sc, false},
+		{"POST", "/api/admin/billing/topup", sc, false},
+		{"POST", "/api/admin/billing/plan", sc, false},
+		{"POST", "/api/billing/checkout/credits", sc, false},
+		{"POST", "/api/billing/checkout/plan", sc, false},
 		{"POST", "/api/grants", sc, false},
 		{"POST", "/api/grants/check", sc, false},
 		{"POST", "/api/devices/pairings/p1/approve", sc, false},
@@ -316,7 +321,8 @@ func TestAuthMiddlewareEnforcement(t *testing.T) {
 		{"threads key cannot create machines", "POST", "/api/machines", "ton_sk_threads", remote, nil, 403},
 		// Roles.
 		{"member full key cannot admin", "GET", "/api/admin/overview", "ton_sk_all_mem", remote, nil, 403},
-		{"member full key cannot top up", "POST", "/api/billing/topup", "ton_sk_all_mem", remote, nil, 403},
+		{"member full key cannot top up", "POST", "/api/admin/billing/topup", "ton_sk_all_mem", remote, nil, 403},
+		{"member full key cannot check out", "POST", "/api/billing/checkout/credits", "ton_sk_all_mem", remote, nil, 403},
 		{"member full key cannot grant", "POST", "/api/grants", "ton_sk_all_mem", remote, nil, 403},
 		{"turn token cannot admin", "GET", "/api/admin/overview", "ton_tt_turn", remote, nil, 403},
 		{"turn token cannot read providers", "GET", "/api/providers", "ton_tt_turn", remote, nil, 403},

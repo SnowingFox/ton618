@@ -308,6 +308,21 @@ func main() {
 	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
 		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
 	}
+	// Self-serve checkout never grants credits or plans without a payment, except on a
+	// developer's own loopback server with TON618_BILLING_INSTANT_TOPUP=1 (fail closed).
+	switch {
+	case cfg.Stripe.Enabled():
+		logger.Printf("billing: Stripe Checkout enabled; credits and plans land via the signed webhook")
+	case cfg.BillingInstantTopUp && cfg.BillingInstantTopUpError() != nil:
+		logger.Printf("WARNING: TON618_BILLING_INSTANT_TOPUP ignored (%v); it only runs on a loopback development server. Billing checkout is unavailable (503) until Stripe is configured", cfg.BillingInstantTopUpError())
+	case cfg.BillingInstantTopUpEnabled():
+		logger.Printf("DEVELOPMENT BILLING (TON618_BILLING_INSTANT_TOPUP): checkout grants credits and plans without payment on this loopback server")
+	default:
+		logger.Printf("billing: no payment provider (Stripe) configured; self-serve checkout returns 503 billing_unavailable")
+	}
+	if cfg.AuthMode == "jwt" && cfg.BillingOperatorUserID() == "" {
+		logger.Printf("billing: TON618_OFFICIAL_OWNER_USER_ID is unset, so nobody can grant credits or plans by hand (/api/admin/billing/*)")
+	}
 	var secretBox *grants.SecretBox
 	if key, err := grants.LoadOrCreateSecretKey(cfg.SecretKey, cfg.SecretKeyFile); err != nil {
 		logger.Printf("warning: connector secret storage disabled: %v", err)

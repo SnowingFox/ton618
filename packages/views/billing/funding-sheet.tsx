@@ -49,9 +49,11 @@ import {
 } from "../settings/responsive";
 import {
   BillingIntervalToggle,
+  BillingUnavailableNotice,
   FALLBACK_PLANS,
   PAID_QUICK_PLAN_IDS,
   applyCheckoutResult,
+  billingCheckoutAvailable,
   canManageBilling,
   effectiveMonthlyPriceMicros,
   formatCompactCount,
@@ -170,7 +172,12 @@ export function FundingSheet({
     meQuery.data,
     bootstrapQuery.data?.workspace,
   );
-  const showNonAdminNotice = !meQuery.isLoading && !canManage;
+  // No payment provider on this server (TON-106): no buy buttons, a calm notice instead.
+  const checkoutUnavailable =
+    Boolean(account) && !billingCheckoutAvailable(account);
+  const canBuy = canManage && !checkoutUnavailable;
+  const showNonAdminNotice =
+    !meQuery.isLoading && !canManage && !checkoutUnavailable;
 
   const needsLlm = needs.includes("llm");
   const needsMachine = needs.includes("machine") || needs.length === 0;
@@ -179,9 +186,13 @@ export function FundingSheet({
     ? "Your workspace is out of credits"
     : "Cloud machines need credits or a plan";
 
-  const subtitle = needsLlm
-    ? "Add credits or upgrade your plan to keep using cloud machines and the official model gateway. Local machines, SSH devboxes, personal subscriptions, and BYOK keys cost $0."
-    : "Choose a plan with included cloud machine minutes or add a credit balance to start cloud machines. Running locally on Desktop or an SSH devbox costs $0.";
+  const subtitle = checkoutUnavailable
+    ? needsLlm
+      ? "Official models and cloud machines run on workspace credits. Local machines, SSH devboxes, personal subscriptions, and BYOK keys cost $0."
+      : "Cloud machines run on a plan or a credit balance. Running locally on Desktop or an SSH devbox costs $0."
+    : needsLlm
+      ? "Add credits or upgrade your plan to keep using cloud machines and the official model gateway. Local machines, SSH devboxes, personal subscriptions, and BYOK keys cost $0."
+      : "Choose a plan with included cloud machine minutes or add a credit balance to start cloud machines. Running locally on Desktop or an SSH devbox costs $0.";
 
   const quickPlans = React.useMemo(() => {
     const source =
@@ -205,13 +216,13 @@ export function FundingSheet({
           : null
       : null;
   const canTopUp =
-    canManage &&
+    canBuy &&
     topUpAmount !== null &&
     topUpAmount >= MIN_TOPUP_MICROS &&
     !checkoutCredits.isPending;
 
   const handleChoosePlan = (plan: BillingPlan) => {
-    if (!canManage || checkoutPlan.isPending) return;
+    if (!canBuy || checkoutPlan.isPending) return;
     setPendingPlanId(plan.id);
     checkoutPlan.mutate(
       { planId: plan.id, interval, returnUrl },
@@ -284,6 +295,10 @@ export function FundingSheet({
             </div>
           )}
 
+          {checkoutUnavailable && <BillingUnavailableNotice />}
+
+          {!checkoutUnavailable && (
+            <>
           {/* Quick Plan Cards */}
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -311,7 +326,7 @@ export function FundingSheet({
                     key={plan.id}
                     selected={isCurrent}
                     disabled={
-                      !canManage || isCurrent || checkoutPlan.isPending
+                      !canBuy || isCurrent || checkoutPlan.isPending
                     }
                     onClick={() => handleChoosePlan(plan)}
                     className="group/plan flex min-w-0 flex-col gap-3 p-3 disabled:opacity-100"
@@ -460,6 +475,9 @@ export function FundingSheet({
             )}
           </form>
 
+            </>
+          )}
+
           {/* Escape hatches ($0 alternatives) */}
           {((needsMachine && onSwitchToLocal) || needsLlm) && (
             <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
@@ -529,7 +547,9 @@ export function FundingSheet({
             <span className="min-w-0 truncate">
               {account?.stripeConfigured
                 ? "Payments processed securely by Stripe."
-                : "Instant workspace billing is active."}
+                : account?.checkout === "instant"
+                  ? "Development server: credits apply without a payment."
+                  : "Local machines and your own keys always cost $0."}
             </span>
             {nav ? (
               <AppLink
@@ -641,12 +661,14 @@ export function LowCreditsPill({
   const accountQuery = useBillingAccount();
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const state = resolveLowCreditsState(accountQuery.data);
+  // Nothing to buy on this server: say it calmly, no alarm (TON-106).
+  const alarm = state.severity === "out" && billingCheckoutAvailable(accountQuery.data);
 
   if (!state.visible) return null;
 
   const pillClasses = cn(
     "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] px-2.5 text-micro font-medium tabular-nums transition-colors",
-    state.severity === "out"
+    alarm
       ? "border-destructive/30 bg-destructive-soft/50 text-destructive hover:bg-destructive-soft/80"
       : "border-border-2 bg-secondary/80 text-foreground hover:bg-secondary",
     className,
@@ -693,6 +715,8 @@ export function LowCreditsBanner({
   const accountQuery = useBillingAccount();
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const state = resolveLowCreditsState(accountQuery.data);
+  const canBuy = billingCheckoutAvailable(accountQuery.data);
+  const alarm = state.severity === "out" && canBuy;
 
   if (!state.visible) return null;
 
@@ -702,7 +726,7 @@ export function LowCreditsBanner({
         role="status"
         className={cn(
           "flex flex-wrap items-center justify-between gap-2.5 rounded-lg border-[0.5px] px-3.5 py-2 text-caption",
-          state.severity === "out"
+          alarm
             ? "border-destructive/30 bg-destructive-soft/35 text-foreground"
             : "border-border-2 bg-secondary/70 text-foreground",
           className,
@@ -712,7 +736,7 @@ export function LowCreditsBanner({
           <AlertTriangle
             className={cn(
               "size-3.5 shrink-0",
-              state.severity === "out"
+              alarm
                 ? "text-destructive"
                 : "text-muted-foreground-1",
             )}
@@ -723,10 +747,10 @@ export function LowCreditsBanner({
           <Button
             type="button"
             size="xs"
-            variant={state.severity === "out" ? "default" : "outline"}
+            variant={alarm ? "default" : "outline"}
             onClick={onClick ?? (() => setSheetOpen(true))}
           >
-            Add credits
+            {canBuy ? "Add credits" : "Options"}
           </Button>
           <AppLink
             to="/settings/billing"

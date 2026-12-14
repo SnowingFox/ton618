@@ -27,6 +27,14 @@ export interface BillingAccount {
   billingInterval?: "monthly" | "annual";
   stripeConfigured?: boolean;
   hasStripeCustomer?: boolean;
+  /**
+   * How self-serve checkout works on this server: "stripe" (Stripe Checkout), "instant"
+   * (loopback dev server with TON618_BILLING_INSTANT_TOPUP; grants without payment) or
+   * "unavailable" (no payment provider: checkout returns 503 billing_unavailable).
+   */
+  checkout?: BillingCheckoutMode;
+  /** The caller is the server operator (may grant credits and plans by hand, allow overdraft). */
+  operator?: boolean;
   /** Awake machine memory right now vs plan cap. */
   awakeMemoryGb: number;
   /** True when included allowances and balance are exhausted. */
@@ -154,19 +162,26 @@ export interface UsageSummary {
   };
 }
 
+/** POST /api/admin/billing/topup (server operator only): a manual grant, no payment. */
 export interface TopUpInput {
   amountMicros: number;
   note?: string;
+  /** Another workspace to credit (support); default the caller's. */
+  workspaceId?: string;
 }
 
+/** POST /api/admin/billing/plan (server operator only): a manual plan change, no payment. */
 export interface ChangePlanInput {
   planId: BillingPlan["id"];
+  workspaceId?: string;
 }
 
 export interface BillingPolicyInput {
   outOfCreditsPolicy?: "block" | "allow_overdraft";
   creditsFallback?: "ask_before_credits" | "auto_credits" | "block";
 }
+
+export type BillingCheckoutMode = "stripe" | "instant" | "unavailable";
 
 export interface BillingCheckoutResult {
   mode: "stripe" | "instant";

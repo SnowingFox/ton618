@@ -548,7 +548,10 @@ func TestHandleWebhookDB(t *testing.T) {
 		"data": {
 			"object": {
 				"id": "cs_topup_1",
+				"mode": "payment",
 				"payment_status": "paid",
+				"amount_total": 1500,
+				"currency": "usd",
 				"customer": %q,
 				"metadata": {
 					"workspace_id": %q,
@@ -582,7 +585,10 @@ func TestHandleWebhookDB(t *testing.T) {
 		"data": {
 			"object": {
 				"id": "cs_plan_1",
+				"mode": "subscription",
 				"payment_status": "paid",
+				"amount_total": 96000,
+				"currency": "usd",
 				"customer": %q,
 				"subscription": %q,
 				"metadata": {
@@ -638,6 +644,118 @@ func TestHandleWebhookDB(t *testing.T) {
 	}
 	if acct.PlanID != PlanFree || !acct.HasStripeCustomer || acct.StripeSubscriptionID != "" {
 		t.Fatalf("after subscription deleted: %+v", acct)
+	}
+}
+
+// TON-106: a checkout.session.completed only grants what Stripe actually collected.
+func TestHandleWebhookRejectsUnpaidAndMismatchedSessionsDB(t *testing.T) {
+	store := openStripeTestDB(t)
+	ctx := context.Background()
+	ws := newStripeTestWorkspace(t, store)
+
+	secret := "whsec_ton106"
+	now := time.Now().UTC()
+	l := NewLedger(store, Options{StripeConfigured: true})
+	client := NewStripeClient(config.StripeConfig{SecretKey: "sk_test_ton106", WebhookSecret: secret}, store)
+	client.Now = func() time.Time { return now }
+
+	n := 0
+	send := func(session map[string]any) error {
+		t.Helper()
+		n++
+		payload, err := json.Marshal(map[string]any{
+			"id":   fmt.Sprintf("evt_ton106_%s_%d", ws, n),
+			"type": "checkout.session.completed",
+			"data": map[string]any{"object": session},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.HandleWebhook(ctx, l, payload, signStripePayload(secret, now, payload))
+	}
+	credits := func(over map[string]any) map[string]any {
+		sess := map[string]any{
+			"id": "cs_" + uuid.NewString()[:8], "mode": "payment", "payment_status": "paid",
+			"amount_total": 2000, "currency": "usd",
+			"metadata": map[string]any{"workspace_id": ws, "kind": "credits_topup", "amount_micros": "20000000"},
+		}
+		for k, v := range over {
+			sess[k] = v
+		}
+		return sess
+	}
+	plan := func(over map[string]any) map[string]any {
+		sess := map[string]any{
+			"id": "cs_" + uuid.NewString()[:8], "mode": "subscription", "payment_status": "paid",
+			"amount_total": 20000, "currency": "usd", "subscription": "sub_" + uuid.NewString()[:8],
+			"metadata": map[string]any{"workspace_id": ws, "kind": "plan_subscription", "plan_id": "max", "interval": "monthly"},
+		}
+		for k, v := range over {
+			sess[k] = v
+		}
+		return sess
+	}
+	unchanged := func(name string) {
+		t.Helper()
+		acct, err := l.GetAccount(ctx, ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if acct.BalanceMicros != 0 || acct.PlanID != PlanFree {
+			t.Fatalf("%s granted something: %+v", name, acct)
+		}
+	}
+
+	// Ignored (no error, nothing granted): not paid.
+	for name, sess := range map[string]map[string]any{
+		"unpaid credits":              credits(map[string]any{"payment_status": "unpaid"}),
+		"no payment required credits": credits(map[string]any{"payment_status": "no_payment_required"}),
+		"missing status credits":      credits(map[string]any{"payment_status": nil}),
+		"unpaid plan":                 plan(map[string]any{"payment_status": "unpaid"}),
+		"free plan via trial":         plan(map[string]any{"payment_status": "no_payment_required", "amount_total": 0}),
+	} {
+		if err := send(sess); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		unchanged(name)
+	}
+	// Rejected (error, nothing granted): the session doesn't match what we sold.
+	for name, sess := range map[string]map[string]any{
+		"credits in subscription mode": credits(map[string]any{"mode": "subscription"}),
+		"credits in eur":               credits(map[string]any{"currency": "eur"}),
+		"credits zero total":           credits(map[string]any{"amount_total": 0}),
+		"credits negative total":       credits(map[string]any{"amount_total": -500}),
+		"credits over max":             credits(map[string]any{"amount_total": MaxTopUpMicros/10_000 + 1}),
+		"credits negative metadata":    credits(map[string]any{"metadata": map[string]any{"workspace_id": ws, "kind": "credits_topup", "amount_micros": "-5"}}),
+		"plan in payment mode":         plan(map[string]any{"mode": "payment"}),
+		"plan without subscription":    plan(map[string]any{"subscription": nil}),
+		"plan enterprise":              plan(map[string]any{"metadata": map[string]any{"workspace_id": ws, "kind": "plan_subscription", "plan_id": "enterprise"}}),
+		"plan free":                    plan(map[string]any{"metadata": map[string]any{"workspace_id": ws, "kind": "plan_subscription", "plan_id": "free"}}),
+		"plan in eur":                  plan(map[string]any{"currency": "eur"}),
+	} {
+		if err := send(sess); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		unchanged(name)
+	}
+
+	// Metadata asking for more than was charged credits only what was charged ($20, not $1M).
+	if err := send(credits(map[string]any{"metadata": map[string]any{"workspace_id": ws, "kind": "credits_topup", "amount_micros": "1000000000000"}})); err != nil {
+		t.Fatal(err)
+	}
+	if acct, _ := l.GetAccount(ctx, ws); acct.BalanceMicros != 20_000_000 {
+		t.Fatalf("credited %d, want what Stripe charged (20000000)", acct.BalanceMicros)
+	}
+	// The same paid session delivered by a second event credits once.
+	sess := credits(nil)
+	if err := send(sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := send(sess); err != nil {
+		t.Fatal(err)
+	}
+	if acct, _ := l.GetAccount(ctx, ws); acct.BalanceMicros != 40_000_000 {
+		t.Fatalf("session replay under a new event id: balance %d, want 40000000", acct.BalanceMicros)
 	}
 }
 
