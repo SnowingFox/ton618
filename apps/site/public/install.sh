@@ -50,7 +50,7 @@ fi
 tmp="$(mktemp -d 2>/dev/null || mktemp -d -t ton618)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-say "Downloading $asset…"
+say "Downloading ${asset}..."
 fetch "$base/$asset" "$tmp/$BIN" || fail "couldn't download $base/$asset"
 fetch "$base/$BIN-checksums.txt" "$tmp/checksums.txt" || fail "couldn't download the checksums"
 
