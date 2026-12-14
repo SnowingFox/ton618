@@ -619,4 +619,106 @@ describe("createAttachmentIntake", () => {
     expect(added).toHaveLength(1);
     expect(intake.getPending()).toHaveLength(0);
   });
+
+  test("maps raw Cloudflare edge 413 HTML page to clean non-retryable error state while keeping 5xx/network retryable", async () => {
+    class MockErrorXHR {
+      headers: Record<string, string> = {};
+      status = 0;
+      responseText = "";
+      upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open() {}
+      setRequestHeader(k: string, v: string) {
+        this.headers[k] = v;
+      }
+      send() {}
+      abort() {
+        this.onabort?.();
+      }
+      emitRawStatus(status: number, rawBody: string) {
+        this.status = status;
+        this.responseText = rawBody;
+        this.onload?.();
+      }
+      emitNetworkError() {
+        this.onerror?.();
+      }
+    }
+
+    const xhrs: MockErrorXHR[] = [];
+    const client = new Ton618ApiClient({ baseUrl: "https://ton618.ai-skills.sh" });
+    const added: TurnAttachment[] = [];
+    const errors: string[] = [];
+
+    const intake = createAttachmentIntake({
+      getCount: () => added.length,
+      onAdd: (att) => added.push(att),
+      onError: (msg) => errors.push(msg),
+      uploadBlob: (blob, meta) =>
+        client.uploadAttachment(blob, {
+          ...meta,
+          createXHR: () => {
+            const x = new MockErrorXHR();
+            xhrs.push(x);
+            return x as unknown as XMLHttpRequest;
+          },
+        }),
+    });
+
+    // 1. Cloudflare edge returns raw 413 HTML page -> clean error message, retryable === false!
+    const p413 = intake.addFiles([textFile("edge-huge.dmg", "payload")]);
+    expect(xhrs).toHaveLength(1);
+    xhrs[0]!.emitRawStatus(
+      413,
+      "<html><head><title>413 Request Entity Too Large</title></head><body><center>cloudflare</center></body></html>",
+    );
+    await p413;
+
+    const rec413 = intake.getPending()[0]!;
+    expect(rec413.status).toBe("error");
+    expect(rec413.retryable).toBe(false);
+    expect(rec413.error).toContain("95 MB");
+    expect(rec413.error).not.toContain("<html");
+    // Programmatic retry on a non-retryable validation error is a safe no-op.
+    expect(await intake.retry(rec413.id)).toBeNull();
+    expect(xhrs).toHaveLength(1);
+    intake.removePending(rec413.id);
+
+    // 2. Transient 502 Bad Gateway from edge -> retryable === true and retry succeeds!
+    const p502 = intake.addFiles([textFile("transient.bin", "payload")]);
+    expect(xhrs).toHaveLength(2);
+    xhrs[1]!.emitRawStatus(502, "<html><body>502 Bad Gateway</body></html>");
+    await p502;
+
+    const rec502 = intake.getPending()[0]!;
+    expect(rec502.status).toBe("error");
+    expect(rec502.retryable).toBe(true);
+
+    const pRetry = intake.retry(rec502.id);
+    expect(xhrs).toHaveLength(3);
+    xhrs[2]!.emitRawStatus(
+      201,
+      JSON.stringify({
+        id: "att-ok",
+        blobId: "att-ok",
+        kind: "file",
+        name: "transient.bin",
+        mimeType: "application/octet-stream",
+        size: 7,
+      }),
+    );
+    const recovered = await pRetry;
+    expect(recovered?.blobId).toBe("att-ok");
+    expect(added).toHaveLength(1);
+
+    // 3. Network drop (xhr.onerror) -> retryable === true
+    const pNet = intake.addFiles([textFile("offline.bin", "payload")]);
+    expect(xhrs).toHaveLength(4);
+    xhrs[3]!.emitNetworkError();
+    await pNet;
+    expect(intake.getPending()[0]?.status).toBe("error");
+    expect(intake.getPending()[0]?.retryable).toBe(true);
+  });
 });

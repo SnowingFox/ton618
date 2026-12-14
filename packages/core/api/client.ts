@@ -1733,8 +1733,11 @@ export class Ton618ApiClient {
             }
             return;
           }
-          let code: string | undefined;
-          let message = `Upload failed (${xhr.status})`;
+          let code: string | undefined = xhr.status === 413 ? "payload_too_large" : undefined;
+          let message =
+            xhr.status === 413
+              ? "File exceeds the 95 MB upload limit."
+              : `Upload failed (${xhr.status})`;
           let details: unknown;
           try {
             if (text) {
@@ -1745,11 +1748,7 @@ export class Ton618ApiClient {
               else if (typeof parsed.message === "string") message = parsed.message;
             }
           } catch {
-            // Non-JSON error body (e.g. Cloudflare 413 HTML page).
-            if (xhr.status === 413) {
-              code = "payload_too_large";
-              message = "File exceeds the 100 MB upload limit.";
-            }
+            // Non-JSON error body (e.g. raw Cloudflare 413/502 HTML page) — keep clean message & code.
           }
           reject(new Ton618ApiError(message, { status: xhr.status, code, details }));
         };
@@ -1775,18 +1774,21 @@ export class Ton618ApiClient {
         signal,
       });
       if (!response.ok) {
-        let code: string | undefined;
-        let message = `Upload failed (${response.status})`;
+        let code: string | undefined = response.status === 413 ? "payload_too_large" : undefined;
+        let message =
+          response.status === 413
+            ? "File exceeds the 95 MB upload limit."
+            : `Upload failed (${response.status})`;
         try {
-          const parsed = JSON.parse(await response.text()) as Record<string, unknown>;
-          if (typeof parsed.code === "string") code = parsed.code;
-          if (typeof parsed.error === "string") message = parsed.error;
-          else if (typeof parsed.message === "string") message = parsed.message;
-        } catch {
-          if (response.status === 413) {
-            code = "payload_too_large";
-            message = "File exceeds the 100 MB upload limit.";
+          const text = await response.text();
+          if (text) {
+            const parsed = JSON.parse(text) as Record<string, unknown>;
+            if (typeof parsed.code === "string") code = parsed.code;
+            if (typeof parsed.error === "string") message = parsed.error;
+            else if (typeof parsed.message === "string") message = parsed.message;
           }
+        } catch {
+          // Non-JSON error body (e.g. raw Cloudflare 413/502 HTML page) — keep clean message & code.
         }
         throw new Ton618ApiError(message, { status: response.status, code });
       }

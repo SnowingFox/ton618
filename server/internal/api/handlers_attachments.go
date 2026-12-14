@@ -27,8 +27,8 @@ import (
 )
 
 const (
-	// MaxUploadedAttachmentBytes is the maximum raw byte size per uploaded file (100 MiB).
-	// Matches Cloudflare's 100 MB single-request upload limit on free plans.
+	// MaxUploadedAttachmentBytes is the maximum raw byte size per uploaded file (95 MiB).
+	// Leaves headroom for multipart boundaries/headers under Cloudflare's 100 MB free-plan limit.
 	MaxUploadedAttachmentBytes int64 = harness.MaxFileAttachmentBytes
 
 	// maxUploadMultipartOverhead allows framing headers/boundaries above MaxUploadedAttachmentBytes.
@@ -124,7 +124,7 @@ func inferAttachmentKind(requestedKind, mimeType string, sizeBytes int64) (strin
 // RAM buffering, zero Base64) and records workspace/user ownership in uploaded_attachments.
 //
 // Route: POST /api/attachments/upload
-// Limit: MaxUploadedAttachmentBytes (100 MiB per file; 10 MiB for images).
+// Limit: MaxUploadedAttachmentBytes (95 MiB per file; 10 MiB for images).
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
 	if s.blobs == nil || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "blobstore_unavailable", "attachment upload storage is not configured")
@@ -138,7 +138,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	callerUserID := s.callerUserID(r)
 
 	if r.ContentLength > MaxUploadedAttachmentBytes+maxUploadMultipartOverhead {
-		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 100 MB upload limit")
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 		return
 	}
 
@@ -173,7 +173,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 				if stored {
 					_ = s.blobs.Delete(context.Background(), blobKey)
 				}
-				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 100 MB upload limit")
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 				return
 			}
 			if r.Context().Err() != nil {
@@ -218,7 +218,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			_ = part.Close()
 			var maxErr *http.MaxBytesError
 			if errors.As(headErr, &maxErr) {
-				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 100 MB upload limit")
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 				return
 			}
 			if r.Context().Err() != nil {
@@ -254,7 +254,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			_ = s.blobs.Delete(context.Background(), blobKey)
 			var maxErr *http.MaxBytesError
 			if errors.As(putErr, &maxErr) {
-				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 100 MB upload limit")
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 				return
 			}
 			if r.Context().Err() != nil {
@@ -265,7 +265,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		}
 		if n > MaxUploadedAttachmentBytes {
 			_ = s.blobs.Delete(context.Background(), blobKey)
-			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 100 MB upload limit")
+			writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "file exceeds the 95 MB upload limit")
 			return
 		}
 
