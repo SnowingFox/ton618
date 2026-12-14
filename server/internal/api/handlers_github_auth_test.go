@@ -34,6 +34,7 @@ type fakeGitHubSite struct {
 	users    map[string]githubapp.GitHubUser // code → user
 	verifier map[string]string               // code → expected PKCE challenge
 	orgs     map[string][]string             // login → active orgs
+	emails   map[string][]map[string]any     // login → GET /user/emails (default: <login>@example.com, primary + verified)
 }
 
 func (f *fakeGitHubSite) handler() http.Handler {
@@ -77,7 +78,13 @@ func (f *fakeGitHubSite) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /user/emails", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := userFor(r)
-		_ = json.NewEncoder(w).Encode([]map[string]any{{"email": u.Login + "@example.com", "primary": true, "verified": true}})
+		f.mu.Lock()
+		list, ok := f.emails[u.Login]
+		f.mu.Unlock()
+		if !ok {
+			list = []map[string]any{{"email": u.Login + "@example.com", "primary": true, "verified": true}}
+		}
+		_ = json.NewEncoder(w).Encode(list)
 	})
 	mux.HandleFunc("GET /user/memberships/orgs/{org}", func(w http.ResponseWriter, r *http.Request) {
 		u, _ := userFor(r)
@@ -100,6 +107,7 @@ func (f *fakeGitHubSite) handler() http.Handler {
 
 type githubAuthFixture struct {
 	store   *db.DB
+	srv     *Server
 	site    *fakeGitHubSite
 	router  http.Handler
 	authSvc *auth.Service
@@ -133,6 +141,13 @@ func (s *ghAuditSink) actions() []string {
 // talking to fakeGitHubSite, and the real auth service with sessions.
 func newGitHubAuthFixture(t *testing.T, allowed string) *githubAuthFixture {
 	t.Helper()
+	return newGitHubAuthFixtureMode(t, allowed, "local")
+}
+
+// newGitHubAuthFixtureMode is newGitHubAuthFixture in the given auth mode (jwt: multi-tenant
+// self-signup, every new user gets a personal workspace).
+func newGitHubAuthFixtureMode(t *testing.T, allowed, mode string) *githubAuthFixture {
+	t.Helper()
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	_ = store.DeleteGitHubApp(ctx)
@@ -145,19 +160,25 @@ func newGitHubAuthFixture(t *testing.T, allowed string) *githubAuthFixture {
 
 	k, _ := rsa.GenerateKey(rand.Reader, 2048)
 	site := &fakeGitHubSite{pem: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})),
-		users: map[string]githubapp.GitHubUser{}, verifier: map[string]string{}, orgs: map[string][]string{}}
+		users: map[string]githubapp.GitHubUser{}, verifier: map[string]string{}, orgs: map[string][]string{}, emails: map[string][]map[string]any{}}
 	gh := httptest.NewServer(site.handler())
 	t.Cleanup(gh.Close)
 	box, _ := grants.NewSecretBox(bytes.Repeat([]byte{9}, 32))
 	sink := &ghAuditSink{}
-	platform := githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: gh.URL, WebBaseURL: gh.URL, Telemetry: sink})
+	opts := githubapp.Options{DB: store, Secrets: box, APIBaseURL: gh.URL, WebBaseURL: gh.URL, Telemetry: sink}
+	if mode == "jwt" {
+		// A hosted deployment's own app (TON618_GITHUB_APP_*), as on prod: no manifest step.
+		opts.App = &githubapp.StaticApp{AppID: 77, Slug: "ton618-test", ClientID: "Iv1.test", ClientSecret: "sekret",
+			PrivateKeyPEM: site.pem, BaseURL: "http://localhost:5178"}
+	}
+	platform := githubapp.New(opts)
 
 	cfg := config.Load()
-	cfg.AuthMode, cfg.LocalTrust, cfg.GitHubAllowed = "local", config.LocalTrustLoopback, allowed
+	cfg.AuthMode, cfg.LocalTrust, cfg.GitHubAllowed = mode, config.LocalTrustLoopback, allowed
 	authSvc := auth.NewService(store, kv.NewMemory(), cfg, auth.Options{LocalWorkspaceID: ws, LocalUserID: owner})
 	srv := NewServer(Dependencies{Config: cfg, DB: store, Auth: authSvc, KV: kv.NewMemory(), GitHub: platform, Telemetry: sink})
 	srv.workspaceID, srv.userID = ws, owner
-	return &githubAuthFixture{store: store, site: site, router: srv.Router(), authSvc: authSvc, sink: sink, ws: ws}
+	return &githubAuthFixture{store: store, site: site, srv: srv, router: srv.Router(), authSvc: authSvc, sink: sink, ws: ws}
 }
 
 func mustExecAPI(t *testing.T, store *db.DB, sql string, args ...any) {
