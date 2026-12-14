@@ -289,7 +289,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		targetID = db.DefaultLocalTargetID
 	}
 	if targetID != "" && machineID == "" {
-		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID {
+		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil && ((tgt.WorkspaceID != "" && tgt.WorkspaceID != wsID) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt)) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
 			return
 		}
@@ -782,7 +782,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ws, _ := s.machineWorkspace(r)
-			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
+			if (tgt.WorkspaceID != "" && tgt.WorkspaceID != ws) || !s.targetUsableBy(r.Context(), auth.FromContext(r.Context()), tgt) {
 				writeError(w, http.StatusNotFound, "not_found", "target not found")
 				return
 			}
