@@ -2,15 +2,11 @@
 
 import * as React from "react"
 import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible"
-import { ArrowUpRight, ChevronRight, FileCode2, FilePlus2 } from "lucide-react"
+import { ArrowUpRight, ChevronRight } from "lucide-react"
 
+import { FileTypeIcon } from "../../icons/file-type-icons"
 import { cn } from "../../lib/utils"
-import {
-  DiffCodeLine,
-  computeInlineHighlights,
-  fileAccentClass,
-  useHighlightedDiffLines,
-} from "./diff-syntax"
+import { DiffCodeLine, computeInlineHighlights, useHighlightedDiffLines } from "./diff-syntax"
 import { NumberRoll } from "./number-roll"
 import { TextShimmer } from "./text-shimmer"
 
@@ -89,7 +85,11 @@ export function parseUnifiedDiff(diff: string): DiffLine[] {
   return result
 }
 
-function splitDisplayPath(
+/**
+ * File name, a short parent-directory hint (`internal/turn`, `…/internal/turn`) and the
+ * cwd-relative path of an edited file.
+ */
+export function splitDisplayPath(
   rawPath: string,
   cwd?: string
 ): { fileName: string; dirHint?: string; relPath: string } {
@@ -115,8 +115,11 @@ function splitDisplayPath(
 
 /**
  * Compact file-edit step row (`EditToolView`):
- * - Collapsed by default into a single quiet 13px line (`Edited claude_tasks.go harness/ +131 −82`).
- * - Expands smoothly on click to reveal a compact, hairline-shadowed diff preview.
+ * - Collapsed by default into a single quiet 13px line: `Edited <logo> claude_tasks.go +131 −82`.
+ *   The file-type logo is the only colour besides the diff counts.
+ * - Expands into a hairline card: `<logo> claude_tasks.go  …/internal/harness` with the
+ *   counts and the `Diff ↗` action on the right, then the diff with line numbers and
+ *   word-level highlights.
  */
 export function EditToolView({
   filePath,
@@ -162,7 +165,6 @@ export function EditToolView({
     counts.del === 0 &&
     parsedLines.every((l) => l.type !== "context")
   const actionLabel = isStreaming ? "Editing" : isCreated ? "Created" : "Edited"
-  const fileColorClass = React.useMemo(() => fileAccentClass(filePath), [filePath])
   const tokenLines = useHighlightedDiffLines(parsedLines, filePath, open && hasDiff)
   const inlineHighlights = React.useMemo(
     () => (open && hasDiff ? computeInlineHighlights(parsedLines) : new Map<number, [number, number]>()),
@@ -170,7 +172,7 @@ export function EditToolView({
   )
 
   const headerRow = (
-    <span className="flex min-w-0 items-baseline gap-1.5 truncate">
+    <span className="flex min-w-0 items-baseline gap-1.5">
       {isStreaming ? (
         <TextShimmer tone="secondary" className="shrink-0 font-medium">
           {actionLabel}
@@ -180,17 +182,16 @@ export function EditToolView({
           {actionLabel}
         </span>
       )}
-      <span
-        title={relPath}
-        className="truncate font-mono text-[12.5px] font-medium text-foreground/90"
-      >
-        {fileName}
-      </span>
-      {dirHint && (
-        <span className="hidden truncate font-mono text-[11.5px] text-muted-foreground-3 sm:inline">
-          {dirHint}
+      <span title={relPath} className="flex min-w-0 items-baseline gap-1">
+        <FileTypeIcon
+          name={fileName}
+          className="size-3.5 self-center"
+          data-slot="edit-file-logo"
+        />
+        <span className="truncate font-mono text-[12.5px] font-medium text-foreground/90">
+          {fileName}
         </span>
-      )}
+      </span>
       {(counts.add > 0 || counts.del > 0) && (
         <span className="inline-flex shrink-0 items-baseline gap-1.5 font-mono text-[11.5px] tabular-nums">
           {counts.add > 0 && (
@@ -265,19 +266,22 @@ export function EditToolView({
       >
         <div className="pt-1 pb-1.5">
           <div className="overflow-hidden rounded-[10px] border-[0.5px] border-border-2/80 bg-card shadow-[var(--sh-plate)]">
-            <div className="flex h-8 items-center justify-between gap-2 border-b-[0.5px] border-border-1 bg-section/60 px-2.5 text-[11.5px]">
-              <span className="flex min-w-0 items-center gap-1.5">
-                {isCreated ? (
-                  <FilePlus2 aria-hidden="true" className={cn("size-3.5 shrink-0", fileColorClass)} />
-                ) : (
-                  <FileCode2 aria-hidden="true" className={cn("size-3.5 shrink-0", fileColorClass)} />
+            <div
+              data-slot="edit-card-header"
+              className="flex h-8 items-center justify-between gap-3 border-b-[0.5px] border-border-1 px-2.5 text-[11.5px]"
+            >
+              <span title={relPath} className="flex min-w-0 items-center gap-1.5 font-mono">
+                <FileTypeIcon name={fileName} className="size-3.5" />
+                <span className="min-w-0 truncate font-medium text-foreground">{fileName}</span>
+                {dirHint && (
+                  // The directory gives way first; the file name only truncates once it is gone
+                  <span
+                    data-slot="edit-card-dir"
+                    className="min-w-0 shrink-[100] truncate text-muted-foreground-3"
+                  >
+                    {dirHint}
+                  </span>
                 )}
-                <span title={relPath} className="min-w-0 truncate font-mono">
-                  {dirHint && (
-                    <span className="text-muted-foreground-3">{dirHint}/</span>
-                  )}
-                  <span className="font-medium text-foreground">{fileName}</span>
-                </span>
               </span>
               <span className="flex shrink-0 items-center gap-2">
                 {(counts.add > 0 || counts.del > 0) && (
