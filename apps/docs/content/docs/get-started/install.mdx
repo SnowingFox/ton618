@@ -69,15 +69,13 @@ Every agent thread ton618 starts gets `ton` on its `PATH` (it is baked into the 
 
 ## The edge daemon
 
-`ton618-daemon` connects a computer to the server over `/ws/nodes`. Use it to add another laptop, a workstation or a Docker host that runs cloud machines:
+`ton618-daemon` connects a computer to the server over `/ws/nodes`. Install it with one line (macOS and Linux, arm64 and x64):
 
 ```bash
-cd server && go run ./cmd/ton618-daemon pair --server http://<host>:8618
-# later runs
-go run ./cmd/ton618-daemon run
+curl -fsSL https://ton618.ai-skills.sh/install.sh | sh
 ```
 
-Read [Devices & pairing](/docs/workspace/devices) for approval, `--pool` hosts and personal vs shared devices.
+Then copy the connect command from **Devices → Add a device**. Read [Devices & pairing](/docs/workspace/devices) for setup keys, approval codes, hosting cloud machines and personal vs shared devices.
 
 ## Agent CLIs
 

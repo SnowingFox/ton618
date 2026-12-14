@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -347,6 +348,10 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		}
 		targetID = mt
 	}
+	if !s.callerMayUseTarget(r, targetID) {
+		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
 	harnessID := in.Harness
@@ -524,7 +529,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			ws := s.callerWorkspaceID(r)
-			if tgt.WorkspaceID != "" && tgt.WorkspaceID != ws {
+			if (tgt.WorkspaceID != "" && tgt.WorkspaceID != ws) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt) {
 				writeError(w, http.StatusNotFound, "not_found", "target not found")
 				return
 			}

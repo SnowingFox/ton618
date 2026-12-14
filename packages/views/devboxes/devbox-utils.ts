@@ -13,7 +13,13 @@ export const DEVBOX_KIND_LABEL: Record<DevboxKind, string> = {
   docker: "Docker",
 };
 
+/** The target of a paired or enrolled device (`tgt-<node id>`, created by the server). */
+export function isDeviceTarget(target: Pick<ExecutionTarget, "id" | "nodeId" | "machineId">): boolean {
+  return !target.machineId && Boolean(target.nodeId) && target.id === `tgt-${target.nodeId}`;
+}
+
 export function getDevboxSubtitle(target: ExecutionTarget): string {
+  if (isDeviceTarget(target)) return compactPath(target.defaultCwd) || "Your device";
   switch (target.kind) {
     case "ssh": {
       const host = target.ssh?.hostAlias || target.ssh?.host || "";
@@ -57,7 +63,15 @@ export function resolveServerUrl(apiBaseUrl?: string): string {
   return base.replace(/\/+$/, "");
 }
 
-/** `ton618-daemon pair --server <url>` (add `--pool` for a self-hosted VPS pool node). */
-export function resolvePairCommand(apiBaseUrl?: string, pool = false): string {
-  return `ton618-daemon pair --server ${resolveServerUrl(apiBaseUrl)}${pool ? " --pool" : ""}`;
+/**
+ * `ton618-daemon pair --server <url> [--key <setup key>] [--pool]`. A setup key (from the Add
+ * a device dialog) connects without an approval code; `--pool` pairs a host for cloud machines.
+ */
+export function resolvePairCommand(
+  apiBaseUrl?: string,
+  pool = false,
+  setupKey?: string,
+): string {
+  const key = setupKey?.trim() ? ` --key ${setupKey.trim()}` : "";
+  return `ton618-daemon pair --server ${resolveServerUrl(apiBaseUrl)}${key}${pool ? " --pool" : ""}`;
 }

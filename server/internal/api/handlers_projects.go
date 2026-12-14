@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -119,7 +120,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var execTarget target.ExecutionTarget
 	if !cloud {
 		tgtCfg, err := s.db.GetTarget(ctx, targetID)
-		if err != nil || (targetID != db.DefaultLocalTargetID && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != wsID) {
+		if err != nil || (targetID != db.DefaultLocalTargetID && tgtCfg.WorkspaceID != "" && tgtCfg.WorkspaceID != wsID) || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgtCfg) {
 			writeError(w, http.StatusNotFound, "not_found", "target not found")
 			return
 		}
