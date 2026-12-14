@@ -553,7 +553,31 @@ export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
 /** One fix action for a failed checkout; the thread shows a single button for it. */
 export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud";
 
-/** Progress of a thread's project checkout on its device or cloud machine (TON-77). */
+/** Lifecycle state of a single step inside the thread's Setup environment block. */
+export type CheckoutStepStatus = "pending" | "running" | "completed" | "error";
+
+/**
+ * One structured initialization step (e.g. boot sandbox, clone repo, create worktree, run
+ * setup.json). Future sandbox steps append to `ThreadCheckoutStatus.steps` without changing the UI.
+ */
+export interface CheckoutStep {
+  id: string;
+  label: string;
+  status: CheckoutStepStatus;
+  /** Optional muted monospace detail line ("Receiving objects", branch name, path). */
+  detail?: string;
+  /** Optional determinate progress 0-100 for this step. */
+  percent?: number;
+  /** Optional command snippet (e.g. from setup.json). */
+  command?: string;
+  /** Optional streamed log snippet for setup scripts / sandbox output. */
+  output?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+
+/** Progress of a thread's project checkout on its device or cloud machine (TON-77 / TON-84). */
 export interface ThreadCheckoutStatus {
   phase: CheckoutPhase;
   /** "acme/web" (owner/repo), else the project name. */
@@ -571,6 +595,8 @@ export interface ThreadCheckoutStatus {
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;
+  /** Ordered initialization timeline; populated by the server and extensible for sandbox steps. */
+  steps?: CheckoutStep[];
 }
 
 export type TurnStatus =

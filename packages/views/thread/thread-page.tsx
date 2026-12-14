@@ -128,8 +128,9 @@ import {
   computeThreadUsageTotals,
 } from "./thread-metrics";
 import { TranscriptList } from "./transcript-list";
-import { CheckoutStatusLine } from "./checkout-status-line";
 import { isCheckoutPreparing } from "./checkout-status-model";
+import { SetupEnvironmentBlock } from "./setup-environment-block";
+import { setupEnvironmentView } from "./setup-environment-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import {
   collectThreadTasks,
@@ -1859,6 +1860,16 @@ function ThreadPageContent({
   );
   const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
+  const setupView = React.useMemo(
+    () =>
+      setupEnvironmentView(thread?.checkoutStatus, {
+        isCloud: Boolean(target?.machineId),
+        branch: thread?.branch,
+        setupScript: project?.setupScript,
+      }),
+    [thread?.checkoutStatus, target?.machineId, thread?.branch, project?.setupScript],
+  );
+
   return (
     <ThreadEntityResolverProvider
       projectId={thread?.projectId}
@@ -2415,6 +2426,13 @@ function ThreadPageContent({
                       ? thread?.checkoutStatus?.repo || project?.name || "the repository"
                       : undefined
                   }
+                  setupEnvironment={
+                    setupView && thread ? (
+                      <SetupEnvironmentBlock view={setupView} thread={thread} />
+                    ) : null
+                  }
+                  setupPhase={setupView?.phase ?? null}
+                  hasQueuedMessages={steerQueue.length > 0}
                 />
               )}
 
@@ -2641,14 +2659,6 @@ function ThreadPageContent({
                         setPermissionMode(mode);
                         if (threadId) exitThreadPlanMode(threadId);
                       }}
-                    />
-                  )}
-
-                  {/* 2b. Repository not ready on the target yet: one quiet status line (TON-77) */}
-                  {thread && (
-                    <CheckoutStatusLine
-                      thread={thread}
-                      isCloud={Boolean(target?.machineId)}
                     />
                   )}
 

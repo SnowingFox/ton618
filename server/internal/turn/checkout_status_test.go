@@ -415,4 +415,59 @@ func TestTurnCheckoutFailureAndRetry(t *testing.T) {
 	if thr.CheckoutStatus == nil || thr.CheckoutStatus.Phase != protocol.CheckoutPhaseReady {
 		t.Fatalf("status after retry = %+v", thr.CheckoutStatus)
 	}
+	if len(thr.CheckoutStatus.Steps) == 0 || thr.CheckoutStatus.Steps[0].Status != protocol.CheckoutStepCompleted {
+		t.Fatalf("steps after retry = %+v, want completed clone step", thr.CheckoutStatus.Steps)
+	}
+}
+
+func TestCheckoutReporterStepsAndCancel(t *testing.T) {
+	store := newCheckoutTestStore()
+	thread := protocol.Thread{ID: "thr-steps", ProjectID: "p1", TargetID: "t1", Branch: "feat/setup"}
+	store.threads[thread.ID] = thread
+	proj := protocol.Project{ID: "p1", Name: "web", RepoURL: "https://github.com/acme/web.git"}
+	tgt := protocol.ExecutionTarget{ID: "t1", Name: "MacBook"}
+	c := NewCoordinator(store, nil, harness.NewRegistry(nil), nil, nil)
+	rep := c.newCheckoutReporter(thread, proj, tgt)
+
+	pct := 46
+	rep.progress(protocol.CheckoutPhaseCloning, "Receiving objects", &pct)
+	st := store.threads[thread.ID].CheckoutStatus
+	if st == nil || len(st.Steps) != 2 {
+		t.Fatalf("cloning steps = %+v, want [clone(running), worktree(pending)]", st)
+	}
+	if st.Steps[0].ID != "clone" || st.Steps[0].Status != protocol.CheckoutStepRunning || st.Steps[0].Detail != "Receiving objects" || st.Steps[0].Percent == nil || *st.Steps[0].Percent != 46 {
+		t.Fatalf("clone step = %+v", st.Steps[0])
+	}
+	if st.Steps[1].ID != "worktree" || st.Steps[1].Status != protocol.CheckoutStepPending || st.Steps[1].Detail != "feat/setup" {
+		t.Fatalf("worktree step = %+v", st.Steps[1])
+	}
+
+	rep.progress(protocol.CheckoutPhasePreparing, "Creating worktree", nil)
+	st = store.threads[thread.ID].CheckoutStatus
+	if st == nil || len(st.Steps) != 2 {
+		t.Fatalf("preparing steps = %+v", st)
+	}
+	if st.Steps[0].Status != protocol.CheckoutStepCompleted || st.Steps[0].Percent != nil {
+		t.Fatalf("completed clone step = %+v", st.Steps[0])
+	}
+	if st.Steps[1].Status != protocol.CheckoutStepRunning || st.Steps[1].Label != "Create worktree" {
+		t.Fatalf("running worktree step = %+v", st.Steps[1])
+	}
+
+	rep.ready("/home/u/.ton618/worktrees/web/feat-setup")
+	st = store.threads[thread.ID].CheckoutStatus
+	if st == nil || st.Phase != protocol.CheckoutPhaseReady || len(st.Steps) != 2 {
+		t.Fatalf("ready status = %+v", st)
+	}
+	if st.Steps[0].Status != protocol.CheckoutStepCompleted || st.Steps[1].Status != protocol.CheckoutStepCompleted {
+		t.Fatalf("ready steps = %+v", st.Steps)
+	}
+
+	// Cancellation clears the status rather than pretending the environment is ready.
+	rep2 := c.newCheckoutReporter(thread, proj, tgt)
+	rep2.progress(protocol.CheckoutPhaseCloning, "Counting objects", nil)
+	rep2.cancelled()
+	if got := store.threads[thread.ID].CheckoutStatus; got != nil {
+		t.Fatalf("status after cancel = %+v, want nil", got)
+	}
 }

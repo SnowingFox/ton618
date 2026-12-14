@@ -20,6 +20,7 @@ import {
 } from "./transcript-model";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { TurnView } from "./turn-view";
+import type { SetupEnvironmentPhase } from "./setup-environment-model";
 
 const EMPTY_BLOCKS: readonly ChatBlock[] = [];
 
@@ -103,6 +104,12 @@ export interface TranscriptListProps {
   onLoadEarlier?: () => void | Promise<unknown>;
   /** The repository is still being cloned / prepared: the active turn waits for it. */
   waitingForRepo?: string;
+  /** Collapsible "Setup environment" block rendered at the top of the transcript (TON-84). */
+  setupEnvironment?: React.ReactNode;
+  /** Phase of the setup block so empty-thread copy yields cleanly while running/errored. */
+  setupPhase?: SetupEnvironmentPhase | null;
+  /** True when the user already has a queued prompt waiting above the composer. */
+  hasQueuedMessages?: boolean;
   className?: string;
 }
 
@@ -125,6 +132,9 @@ export function TranscriptList({
   totalTurns,
   onLoadEarlier,
   waitingForRepo,
+  setupEnvironment,
+  setupPhase,
+  hasQueuedMessages = false,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -650,6 +660,15 @@ export function TranscriptList({
       ? totalTurns - turns.length
       : null;
 
+  // Show active/errored setup at the top even while earlier turns remain unloaded;
+  // once ready, show the quiet collapsed line right above turn 1 (when at the start of history).
+  const showSetupBlock = Boolean(
+    setupEnvironment &&
+      (setupPhase === "running" || setupPhase === "error" || !hasMoreTurns),
+  );
+  const setupReplacesEmpty =
+    showSetupBlock && (setupPhase === "running" || setupPhase === "error");
+
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
       <div
@@ -686,10 +705,32 @@ export function TranscriptList({
         )}
       >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[740px] flex-col pt-3 pb-14">
-          {turns.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
-              No messages in this thread yet. Send a prompt below to get started.
+          {showSetupBlock && (
+            <div
+              data-slot="transcript-setup-environment"
+              className={cn(
+                "pt-2",
+                turns.length > 0 && (setupPhase === "ready" ? "mb-1" : "mb-2.5"),
+              )}
+            >
+              {setupEnvironment}
             </div>
+          )}
+          {turns.length === 0 ? (
+            setupReplacesEmpty ? (
+              setupPhase === "running" && !hasQueuedMessages ? (
+                <p
+                  data-slot="transcript-setup-hint"
+                  className="px-[var(--conversation-text-inset)] pt-2.5 text-caption text-muted-foreground-3"
+                >
+                  Send a prompt below — it will start once the environment is ready.
+                </p>
+              ) : null
+            ) : (
+              <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
+                No messages in this thread yet. Send a prompt below to get started.
+              </div>
+            )
           ) : (
             <>
               {hasMoreTurns && (
