@@ -308,7 +308,11 @@ func main() {
 		Broadcast:        realtimeHub.BroadcastWorkspaceEvent,
 		Telemetry:        w5Telemetry,
 		StripeConfigured: cfg.Stripe.Enabled(),
+		NotEnforced:      !cfg.BillingEnforced,
 	})
+	if !cfg.BillingEnforced {
+		logger.Printf("billing: credits not enforced (self-hosted; TON618_BILLING=on to enforce)")
+	}
 	if err := billingLedger.SeedDefaultPlan(bootCtx, db.DefaultWorkspaceID, cfg.BillingDefaultPlan); err != nil {
 		logger.Printf("warning: billing default plan %q: %v", cfg.BillingDefaultPlan, err)
 	}

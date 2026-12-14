@@ -122,6 +122,8 @@ import {
 } from "./steer-queue";
 import { TargetFooterPopover } from "./target-footer-popover";
 import { ThreadTopBarActions } from "./thread-actions-menu";
+import { isOfficialSelection } from "../billing/credits-model";
+import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { FundingSheet, useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import {
   computeGitChangeStats,
@@ -792,8 +794,7 @@ function ThreadPageContent({
       // Pre-send funding check for cloud machine / official model turns.
       const currentTarget = (targetsQuery.data ?? []).find((t) => t.id === detail?.thread.targetId);
       const runsOnCloud = Boolean(currentTarget?.machineId);
-      const usesOfficialModel =
-        composer.routeId === "official" || composer.modelKey.startsWith("official/");
+      const usesOfficialModel = isOfficialSelection(composer.routeId, composer.modelKey);
       if (runsOnCloud || usesOfficialModel) {
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
         if (missing.length > 0) {
@@ -2669,7 +2670,14 @@ function ThreadPageContent({
                     }
                   />
 
-                  {/* 4. Composer Card */}
+                  {/* 4. Credits, only when this thread's model or machine is billed and the
+                      workspace can't pay for it (TON-92) */}
+                  <ComposerCreditsNotice
+                    usesOfficialModel={isOfficialSelection(routeId, modelKey)}
+                    runsOnCloud={Boolean(target?.machineId)}
+                  />
+
+                  {/* 5. Composer Card */}
                   <ComposerCard
                     threadId={threadId}
                     docked={threadLayout.isPhone}

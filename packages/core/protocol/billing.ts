@@ -37,7 +37,16 @@ export interface BillingAccount {
   operator?: boolean;
   /** Awake machine memory right now vs plan cap. */
   awakeMemoryGb: number;
-  /** True when included allowances and balance are exhausted. */
+  /**
+   * Whether this server charges credits (hosted ton618). False on a local or self-hosted
+   * server: nothing is gated and `outOfCredits` is always false. Older servers omit it.
+   */
+  billingEnforced?: boolean;
+  /**
+   * True when billing is enforced, the workspace doesn't overdraw, and included allowances and
+   * balance are exhausted. Only Official models and cloud machines are affected; a user's own
+   * subscription or key never is.
+   */
   outOfCredits: boolean;
   updatedAt: string;
 }

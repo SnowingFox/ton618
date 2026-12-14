@@ -135,8 +135,14 @@ type AccountView struct {
 	StripeCustomerID       string    `json:"-"`
 	StripeSubscriptionID   string    `json:"-"`
 	AwakeMemoryGB          int       `json:"awakeMemoryGb"`
-	OutOfCredits           bool      `json:"outOfCredits"`
-	UpdatedAt              time.Time `json:"updatedAt"`
+	// BillingEnforced: this server charges credits (hosted ton618). False on a self-hosted
+	// server, where nothing is gated and OutOfCredits is always false (TON-92).
+	BillingEnforced bool `json:"billingEnforced"`
+	// OutOfCredits: billing is enforced, the workspace doesn't overdraw, and included machine
+	// minutes, included model credits and balance are all used up. It only ever limits what
+	// ton618 bills (Official models and cloud machines), never a user's own subscription or key.
+	OutOfCredits bool      `json:"outOfCredits"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // UsageBucket is one group of a usage report (JSON: BillingUsageBucket).
@@ -179,6 +185,11 @@ type Options struct {
 	WindDown          time.Duration // default 2m
 	// StripeConfigured reports whether Stripe Checkout / Billing Portal is enabled.
 	StripeConfigured bool
+	// NotEnforced turns credit enforcement off (self-hosted servers; TON-92): the ledger still
+	// meters everything, but admits everything and never reports a workspace out of credits.
+	// The zero value enforces, as a hosted ton618 does: credits gate Official models and
+	// cloud machines.
+	NotEnforced bool
 }
 
 // Ledger implements Service on the billing tables: lazy monthly periods, drawdown
@@ -195,6 +206,7 @@ type Ledger struct {
 	now              func() time.Time
 	windDown         time.Duration
 	stripeConfigured bool
+	enforce          bool
 	notifier         *throttle
 }
 
@@ -210,6 +222,7 @@ func NewLedger(store *db.DB, opts Options) *Ledger {
 		now:              opts.Now,
 		windDown:         opts.WindDown,
 		stripeConfigured: opts.StripeConfigured,
+		enforce:          !opts.NotEnforced,
 	}
 	if l.sink == nil {
 		l.sink = telemetry.NoopSink{}
@@ -414,6 +427,15 @@ func (l *Ledger) current(ctx context.Context, workspaceID string) (db.BillingAcc
 	return outAcct, outPlan, err
 }
 
+// Enforced reports whether credits gate billed work on this server.
+func (l *Ledger) Enforced() bool { return l.enforce }
+
+// mayOverdraw reports whether a account may spend past its credits: always on a server that
+// doesn't enforce billing, else when the workspace chose allow_overdraft.
+func (l *Ledger) mayOverdraw(a db.BillingAccount) bool {
+	return !l.enforce || a.OutOfCreditsPolicy == PolicyAllowOverdraft
+}
+
 func remainingMinutes(a db.BillingAccount, p db.BillingPlan) int64 {
 	return max(0, p.IncludedMachineMinutes-a.MachineMinutesUsed)
 }
@@ -449,8 +471,10 @@ func (l *Ledger) view(ctx context.Context, a db.BillingAccount, p db.BillingPlan
 		StripeCustomerID:       a.StripeCustomerID,
 		StripeSubscriptionID:   a.StripeSubscriptionID,
 		AwakeMemoryGB:          awake,
-		OutOfCredits:           remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0,
-		UpdatedAt:              a.UpdatedAt,
+		BillingEnforced:        l.enforce,
+		OutOfCredits: !l.mayOverdraw(a) &&
+			remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0,
+		UpdatedAt: a.UpdatedAt,
 	}
 }
 
@@ -478,7 +502,9 @@ type credits struct {
 }
 
 // drawCredits pays cost from included model credits, then balance. Under the block policy
-// the balance never goes below zero; the shortfall is returned as unbilled.
+// the balance never goes below zero; the shortfall is returned as unbilled. (A server that
+// doesn't enforce billing still draws this way: usage is metered, the balance never goes
+// negative, and nothing is refused.)
 func drawCredits(a *db.BillingAccount, p db.BillingPlan, cost int64) credits {
 	var c credits
 	if cost <= 0 {
@@ -798,6 +824,11 @@ func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, a
 	if err != nil {
 		return Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
 	}
+	if !l.enforce {
+		// Self-hosted: machines run on the operator's own capacity and nothing is billed, so
+		// plans, size locks, memory caps and credits don't apply.
+		return Admission{Allowed: true}
+	}
 
 	rank, memCap, maxSize := planRank[plan.ID], plan.MemoryCapGB, plan.MaxSize
 	if plan.ID == PlanFree {
@@ -832,7 +863,7 @@ func (l *Ledger) AdmitMachine(ctx context.Context, workspaceID, sizeID string, a
 			map[string]any{"size": sizeID, "awakeMemoryGb": awakeMemoryGB, "memoryCapGb": memCap})
 	}
 
-	if acct.OutOfCreditsPolicy != PolicyAllowOverdraft &&
+	if !l.mayOverdraw(acct) &&
 		remainingMinutes(acct, plan) <= 0 && remainingModel(acct, plan) <= 0 && acct.BalanceMicros <= 0 {
 		return l.deny(workspaceID, CodeOutOfCredits,
 			fmt.Sprintf("Out of credits: included machine minutes and credits are used up until %s. Add balance to keep cloud machines running",
@@ -849,7 +880,7 @@ func (l *Ledger) AdmitModel(ctx context.Context, workspaceID string) Admission {
 	if err != nil {
 		return Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
 	}
-	if acct.OutOfCreditsPolicy == PolicyAllowOverdraft || remainingModel(acct, plan) > 0 || acct.BalanceMicros > 0 {
+	if l.mayOverdraw(acct) || remainingModel(acct, plan) > 0 || acct.BalanceMicros > 0 {
 		return Admission{Allowed: true}
 	}
 	return l.deny(workspaceID, CodeOutOfCredits,

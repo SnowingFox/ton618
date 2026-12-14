@@ -1,0 +1,117 @@
+import type { BillingAccount } from "@ton618/core";
+
+/**
+ * Credits only matter for what ton618 bills: Official models and cloud machines (TON-92).
+ * A user's own subscription or API key never needs ton618 credits, and a local or
+ * self-hosted server never enforces credits at all. This module decides when a credits
+ * message is worth showing, and what it says, so the UI never cries "Out of credits" at
+ * someone it doesn't affect.
+ */
+
+export type CreditsNeed = "official" | "cloud";
+
+export interface CreditsContext {
+  /** The chosen model runs on ton618's Official gateway (billed). */
+  usesOfficialModel: boolean;
+  /** The chosen target is a ton618 cloud machine (billed). */
+  runsOnCloud: boolean;
+}
+
+/** Whether the composer's model choice runs on ton618's Official gateway (billed). */
+export function isOfficialSelection(
+  routeId: string | undefined,
+  modelKey: string | undefined,
+  routeKind?: string,
+): boolean {
+  return routeKind === "official" || routeId === "official" || Boolean(modelKey?.startsWith("official/"));
+}
+
+/** Whether this server charges credits at all. Older servers omit the flag: infer it. */
+export function billingEnforced(account: BillingAccount | undefined): boolean {
+  if (!account) return false;
+  if (typeof account.billingEnforced === "boolean") return account.billingEnforced;
+  // Older servers: Stripe means hosted ton618; otherwise assume self-hosted (no warnings).
+  return Boolean(account.stripeConfigured);
+}
+
+/** True when the workspace genuinely can't pay for billed work on a hosted server. */
+export function creditsExhausted(account: BillingAccount | undefined): boolean {
+  if (!account || !billingEnforced(account)) return false;
+  if (account.outOfCreditsPolicy === "allow_overdraft") return false;
+  return account.outOfCredits;
+}
+
+/** True when cloud machines can't start: no plan and no balance, or out of credits. */
+export function cloudNeedsFunding(account: BillingAccount | undefined): boolean {
+  if (!account || !billingEnforced(account)) return false;
+  if (account.outOfCreditsPolicy === "allow_overdraft") return false;
+  return (account.planId === "free" && account.balanceMicros <= 0) || account.outOfCredits;
+}
+
+/** Which billed things the current choice needs and can't get. Empty = nothing to say. */
+export function creditsNeeds(
+  account: BillingAccount | undefined,
+  ctx: CreditsContext,
+): CreditsNeed[] {
+  const needs: CreditsNeed[] = [];
+  if (ctx.usesOfficialModel && creditsExhausted(account)) needs.push("official");
+  if (ctx.runsOnCloud && cloudNeedsFunding(account)) needs.push("cloud");
+  return needs;
+}
+
+export interface CreditsNoticeCopy {
+  title: string;
+  body: string;
+  /** The one action: add credits (or pick a plan when there is none). */
+  actionLabel: string;
+  /** A quiet alternative that avoids credits entirely. */
+  alternative?: { kind: "own-model" | "local"; label: string };
+}
+
+/** Calm, specific copy for the composer notice. Undefined when there's nothing to say. */
+export function creditsNoticeCopy(
+  account: BillingAccount | undefined,
+  needs: readonly CreditsNeed[],
+): CreditsNoticeCopy | undefined {
+  if (needs.length === 0) return undefined;
+  const official = needs.includes("official");
+  const cloud = needs.includes("cloud");
+  const noPlan = account?.planId === "free" && (account?.balanceMicros ?? 0) <= 0;
+  const actionLabel = cloud && noPlan && !official ? "Choose a plan" : "Add credits";
+
+  if (official && cloud) {
+    return {
+      title: "Official models and cloud machines need credits",
+      body: "Your workspace has used its credits. Add credits to send this, or switch to your own model and machine.",
+      actionLabel,
+      alternative: { kind: "own-model", label: "Use your own subscription" },
+    };
+  }
+  if (official) {
+    return {
+      title: "Official models need credits",
+      body: "Your workspace has used its credits. Your own subscriptions and API keys keep working.",
+      actionLabel,
+      alternative: { kind: "own-model", label: "Use your own subscription" },
+    };
+  }
+  return {
+    title: noPlan ? "Cloud machines need a plan or credits" : "Cloud machines need credits",
+    body: noPlan
+      ? "Pick a plan or add credits to start a cloud machine. Your own devices are free."
+      : "Your workspace has used its credits. Your own devices are free.",
+    actionLabel,
+    alternative: { kind: "local", label: "Run on your device" },
+  };
+}
+
+/** The Usage page line: only on hosted servers, only when something is actually blocked. */
+export function usageCreditsNotice(
+  account: BillingAccount | undefined,
+): { title: string; body: string } | undefined {
+  if (!creditsExhausted(account)) return undefined;
+  return {
+    title: "Credits used up",
+    body: "Official models and cloud machines pause until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.",
+  };
+}
