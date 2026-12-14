@@ -80,7 +80,7 @@ describe('ton login & logout', () => {
           url,
           auth: new Headers(init?.headers).get('Authorization'),
         });
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 });
       }
       return new Response('unexpected', { status: 404 });
     }) as typeof globalThis.fetch;
@@ -155,5 +155,76 @@ describe('ton login & logout', () => {
     >;
     expect(afterLogout.token).toBeUndefined();
     expect(afterLogout.apiUrl).toBe('https://remote.example.com');
+  });
+
+  test('logout reports revoked only when the server confirms it (TON-118)', async () => {
+    const cases: Array<{
+      name: string;
+      respond: () => Response | Promise<Response>;
+      revoked: boolean;
+      text: RegExp;
+    }> = [
+      {
+        name: 'confirmed',
+        respond: () => new Response(JSON.stringify({ ok: true, revoked: true }), { status: 200 }),
+        revoked: true,
+        text: /Signed out.*Session ended/,
+      },
+      {
+        // Servers before TON-118 answered 200 to a bearer logout and kept the session alive.
+        name: 'old server',
+        respond: () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        revoked: false,
+        text: /may still be active: the server did not confirm/,
+      },
+      {
+        name: 'server error',
+        respond: () => new Response('{}', { status: 503 }),
+        revoked: false,
+        text: /may still be active: the server answered 503/,
+      },
+      {
+        name: 'offline',
+        respond: () => Promise.reject(new TypeError('fetch failed')),
+        revoked: false,
+        text: /may still be active: the server could not be reached/,
+      },
+    ];
+    for (const c of cases) {
+      for (const json of [false, true]) {
+        const home = makeTempHome();
+        let stdout = '';
+        let saved: Record<string, unknown> = {
+          apiUrl: 'https://remote.example.com',
+          token: 'ton_ss_tok',
+        };
+        const runtime = createTonCommandRuntime('/repo', {
+          env: { HOME: home },
+          stdout: (chunk) => {
+            stdout += chunk;
+          },
+          stderr: () => {},
+          isTTY: false,
+          readConfig: () => saved,
+          writeConfig: (next) => {
+            saved = next as Record<string, unknown>;
+          },
+        });
+        const fakeFetch = (async () => c.respond()) as unknown as typeof globalThis.fetch;
+        const code = await runLogoutCommand(json ? { json: true } : {}, runtime, fakeFetch);
+        expect(code).toBe(0);
+        // The saved token is cleared whatever the server said.
+        expect(saved.token).toBeUndefined();
+        expect(saved.apiUrl).toBe('https://remote.example.com');
+        if (json) {
+          const out = JSON.parse(stdout) as { revoked: boolean; warning?: string };
+          expect(out.revoked).toBe(c.revoked);
+          expect(Boolean(out.warning)).toBe(!c.revoked);
+        } else {
+          expect(stdout).toMatch(c.text);
+          if (!c.revoked) expect(stdout).toContain('Settings > Account > Sessions');
+        }
+      }
+    }
   });
 });

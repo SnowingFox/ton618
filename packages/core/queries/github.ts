@@ -10,6 +10,7 @@ import { useApi } from "../platform/context";
 import type {
   AuthMe,
   AuthProviders,
+  AuthSession,
   GitHubAppInfo,
   GitHubAppManifestInput,
   GitHubAppStatus,
@@ -117,6 +118,49 @@ export function useAuthProviders(
     ...options,
     queryKey: queryKeys.auth.providers(),
     queryFn: ({ signal }) => api.getAuthProviders(signal),
+  });
+}
+
+/** Where the caller is signed in: browsers, the desktop app, the CLI (TON-118). */
+export function useAuthSessions(
+  options?: Overrides<AuthSession[], ReturnType<typeof queryKeys.auth.sessions>>,
+) {
+  const api = useApi();
+  return useQuery({
+    retry: false,
+    ...options,
+    queryKey: queryKeys.auth.sessions(),
+    queryFn: ({ signal }) => api.listAuthSessions(signal),
+  });
+}
+
+/** End one of the caller's sessions (the current one signs this client out). */
+export function useRevokeAuthSession() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: (id) => api.revokeAuthSession(id),
+    onSuccess: (_void, id) => {
+      queryClient.setQueryData<AuthSession[]>(queryKeys.auth.sessions(), (prev) =>
+        Array.isArray(prev) ? prev.filter((s) => s.id !== id) : prev,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth.sessions() });
+    },
+  });
+}
+
+/** Sign out everywhere else: end every session but the current one. */
+export function useRevokeOtherAuthSessions() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<{ revoked: number }, Error, void>({
+    mutationFn: () => api.revokeOtherAuthSessions(),
+    onSuccess: () => {
+      queryClient.setQueryData<AuthSession[]>(queryKeys.auth.sessions(), (prev) =>
+        Array.isArray(prev) ? prev.filter((s) => s.current) : prev,
+      );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.auth.sessions() });
+    },
   });
 }
 

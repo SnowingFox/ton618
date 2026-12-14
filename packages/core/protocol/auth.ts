@@ -189,6 +189,19 @@ export interface AuthMe extends WhoAmI {
   isMock?: boolean;
 }
 
+/** GET /api/auth/sessions: one place the caller is signed in (TON-118). */
+export interface AuthSession {
+  id: string;
+  /** web (a browser), desktop (the desktop app) or cli (`ton login`). */
+  clientKind: "web" | "desktop" | "cli";
+  userAgent?: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  /** The session making this request. */
+  current: boolean;
+}
+
 /** Provider a developer mock user pretends to sign in with. */
 export type DevMockProvider = "github" | "google" | "email";
 

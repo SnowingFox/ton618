@@ -18,6 +18,7 @@ import {
   type DaemonStatus,
   type DesktopAuthChangedPayload,
   type DesktopEnrollRelayResult,
+  type DesktopSignOutResult,
   type DesktopRuntimeConfig,
   type DesktopSetConnectionInput,
   type NotificationPayload,
@@ -286,7 +287,7 @@ export function registerIpcHandlers({
 
   ipcMain.handle(
     IPC_CHANNELS.AUTH_SIGN_OUT,
-    async (): Promise<void> => authManager.signOut(),
+    async (): Promise<DesktopSignOutResult> => authManager.signOut(),
   );
 
   ipcMain.handle(

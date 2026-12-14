@@ -17,6 +17,7 @@ import {
   type DesktopBrowserNavAction,
   type DesktopBrowserTab,
   type DesktopEnrollRelayResult,
+  type DesktopSignOutResult,
   type DesktopRuntimeConfig,
   type DesktopSetConnectionInput,
   type DesktopShortcutAction,
@@ -201,7 +202,7 @@ const ton618Desktop: Ton618DesktopAPI = {
     startBrowserSignIn: (): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.AUTH_START_BROWSER_SIGNIN),
 
-    signOut: (): Promise<void> =>
+    signOut: (): Promise<DesktopSignOutResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AUTH_SIGN_OUT),
 
     enrollRelay: (): Promise<DesktopEnrollRelayResult> =>

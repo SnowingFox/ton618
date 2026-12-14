@@ -290,6 +290,17 @@ type SessionRow struct {
 	// session user's users.is_mock (read only).
 	IsMock     bool
 	UserIsMock bool
+	// SupersededAt is set when the session was rotated (a new token replaced it); the old token
+	// resolves for a short grace period and is never renewed. RotatePending asks the next
+	// browser request to rotate (the user's role changed).
+	SupersededAt  *time.Time
+	RotatePending bool
+	// SuccessorUnused (read only): the session was superseded but its successor was never used,
+	// so the browser probably lost the new cookie; it may rotate again.
+	SuccessorUnused      bool
+	SuccessorWorkspaceID string
+	// Delivered: false on a rotated session until its token is first used (MarkSessionDelivered).
+	Delivered bool
 }
 
 // CreateSession stores a session (TokenHash is sha256 of the cookie/token value).
@@ -328,13 +339,20 @@ func (d *DB) GetSessionByTokenHash(ctx context.Context, tokenHash string) (Sessi
 	err := d.pool.QueryRow(ctx, `
 		SELECT s.id, COALESCE(NULLIF(s.sid, ''), s.id), s.user_id, s.workspace_id, COALESCE(s.active_workspace_id, s.workspace_id),
 			s.client_kind, s.token_hash, s.user_agent, s.created_at, s.last_seen_at, s.expires_at, s.revoked_at,
-			s.is_mock, COALESCE(u.is_mock, FALSE)
+			s.is_mock, COALESCE(u.is_mock, FALSE), s.superseded_at, s.rotate_pending, s.delivered,
+			COALESCE(succ.unused, FALSE), COALESCE(succ.ws, '')
 		FROM sessions s LEFT JOIN users u ON u.id = s.user_id
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*) FILTER (WHERE n.delivered) = 0
+					AND COUNT(*) BETWEEN 1 AND `+maxRotationSiblingsSQL+` - 1 AS unused,
+				(array_agg(COALESCE(n.active_workspace_id, n.workspace_id) ORDER BY n.created_at DESC))[1] AS ws
+			FROM sessions n WHERE s.superseded_at IS NOT NULL AND n.rotated_from = s.id AND n.revoked_at IS NULL
+		) succ ON TRUE
 		WHERE s.token_hash = $1
 	`, tokenHash).Scan(
 		&s.ID, &s.SID, &s.UserID, &s.WorkspaceID, &s.ActiveWorkspaceID,
 		&s.ClientKind, &s.TokenHash, &s.UserAgent, &s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.RevokedAt,
-		&s.IsMock, &s.UserIsMock,
+		&s.IsMock, &s.UserIsMock, &s.SupersededAt, &s.RotatePending, &s.Delivered, &s.SuccessorUnused, &s.SuccessorWorkspaceID,
 	)
 	if err != nil {
 		return SessionRow{}, mapNotFound(err)
@@ -350,7 +368,7 @@ func (d *DB) TouchSession(ctx context.Context, id string, at time.Time) error {
 
 // ExtendSession slides a session's expiry forward during active use.
 func (d *DB) ExtendSession(ctx context.Context, id string, lastSeen, expiresAt time.Time) error {
-	_, err := d.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3 WHERE id = $1 AND revoked_at IS NULL`, id, lastSeen.UTC(), expiresAt.UTC())
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3 WHERE id = $1 AND revoked_at IS NULL AND superseded_at IS NULL`, id, lastSeen.UTC(), expiresAt.UTC())
 	return err
 }
 
@@ -360,10 +378,220 @@ func (d *DB) UpdateSessionActiveWorkspace(ctx context.Context, id, workspaceID s
 	return err
 }
 
-// RevokeSession ends a session by its token hash.
+// RevokeSession ends a session by its token hash, with every row of its rotation chain (rows
+// sharing its sid), so signing out with a rotated cookie also ends the token it replaced.
 func (d *DB) RevokeSession(ctx context.Context, tokenHash string, at time.Time) error {
-	_, err := d.pool.Exec(ctx, `UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL`, tokenHash, at.UTC())
+	_, err := d.pool.Exec(ctx, `
+		UPDATE sessions SET revoked_at = $2
+		WHERE revoked_at IS NULL AND (token_hash = $1 OR (sid <> '' AND sid = (SELECT sid FROM sessions WHERE token_hash = $1)))
+	`, tokenHash, at.UTC())
 	return err
+}
+
+// ListUserSessions returns the user's live sessions (not revoked, not expired), one row per
+// session (sid; rotation siblings collapse into the most recently used), most recently used
+// first. The token hash is never returned.
+func (d *DB) ListUserSessions(ctx context.Context, userID string, now time.Time) ([]SessionRow, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT * FROM (
+			SELECT DISTINCT ON (COALESCE(NULLIF(sid, ''), id))
+				id, COALESCE(NULLIF(sid, ''), id) AS chain, user_id, workspace_id, COALESCE(active_workspace_id, workspace_id),
+				client_kind, user_agent, created_at, last_seen_at, expires_at, is_mock
+			FROM sessions
+			WHERE user_id = $1 AND revoked_at IS NULL AND superseded_at IS NULL AND expires_at > $2
+			ORDER BY COALESCE(NULLIF(sid, ''), id), last_seen_at DESC
+		) one_per_session
+		ORDER BY last_seen_at DESC, created_at DESC
+		LIMIT 200
+	`, userID, now.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close()
+	out := []SessionRow{}
+	for rows.Next() {
+		var s SessionRow
+		if err := rows.Scan(&s.ID, &s.SID, &s.UserID, &s.WorkspaceID, &s.ActiveWorkspaceID, &s.ClientKind, &s.UserAgent,
+			&s.CreatedAt, &s.LastSeenAt, &s.ExpiresAt, &s.IsMock); err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// RevokeUserSession ends one of the user's sessions by id, with its rotation chain, and returns
+// the chain's sid (ErrNotFound when it is not theirs or already ended).
+func (d *DB) RevokeUserSession(ctx context.Context, userID, id string, at time.Time) (string, error) {
+	var chain string
+	err := d.pool.QueryRow(ctx, `
+		WITH ended AS (
+			UPDATE sessions SET revoked_at = $3
+			WHERE user_id = $2 AND revoked_at IS NULL
+				AND (id = $1 OR (sid <> '' AND sid = (SELECT sid FROM sessions WHERE id = $1 AND user_id = $2)))
+			RETURNING COALESCE(NULLIF(sid, ''), id) AS chain
+		)
+		SELECT chain FROM ended LIMIT 1
+	`, id, userID, at.UTC()).Scan(&chain)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("revoke session: %w", err)
+	}
+	return chain, nil
+}
+
+// RevokeOtherUserSessions ends every live session of the user except keepID and its rotation
+// chain ("" ends all). It returns how many sessions ended (a rotation chain counts once).
+func (d *DB) RevokeOtherUserSessions(ctx context.Context, userID, keepID string, at time.Time) (int64, error) {
+	var n int64
+	err := d.pool.QueryRow(ctx, `
+		WITH ended AS (
+			UPDATE sessions SET revoked_at = $3
+			WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $3 AND id <> $2
+				AND COALESCE(NULLIF(sid, ''), id) <> COALESCE((SELECT COALESCE(NULLIF(sid, ''), id) FROM sessions WHERE id = $2), '')
+			RETURNING COALESCE(NULLIF(sid, ''), id) AS chain
+		)
+		SELECT COUNT(DISTINCT chain) FROM ended
+	`, userID, keepID, at.UTC()).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions: %w", err)
+	}
+	return n, nil
+}
+
+// RevokeUserSessionsForWorkspace ends the user's sessions whose active workspace is workspaceID
+// (the user was removed from it). Sessions pointed at the user's other workspaces stay.
+func (d *DB) RevokeUserSessionsForWorkspace(ctx context.Context, userID, workspaceID string, at time.Time) (int64, error) {
+	ct, err := d.pool.Exec(ctx, `
+		UPDATE sessions SET revoked_at = $3
+		WHERE user_id = $1 AND revoked_at IS NULL AND COALESCE(active_workspace_id, workspace_id) = $2
+	`, userID, workspaceID, at.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("revoke workspace sessions: %w", err)
+	}
+	return ct.RowsAffected(), nil
+}
+
+// MaxRotationSiblings bounds how many successors one superseded session may get (see
+// RotateSession): the first rotation plus retries when the new cookie never arrived.
+const MaxRotationSiblings = 3
+
+const maxRotationSiblingsSQL = "3" // MaxRotationSiblings, inlined into SQL
+
+// RotateSession replaces session oldID with a new row (new id and token hash) pointed at
+// workspaceID ("" keeps the session's stored active workspace), in one transaction. The new row
+// keeps the old row's sid (CSRF tokens of open tabs stay valid; the sessions list shows one row
+// per sid), created_at (the absolute lifetime counts from the first sign-in), client kind, user
+// agent and expiry. The old row is marked superseded: it keeps resolving until graceUntil
+// (requests already in flight) and is never renewed.
+//
+// A superseded row may rotate again while none of its successors has been used (the browser
+// lost the response that carried the new cookie), up to MaxRotationSiblings successors. The
+// earlier successors are not revoked: an in-flight response may still deliver one of them, and
+// whichever cookie the browser ends up holding must work. ErrNotFound when oldID is not live, or
+// is superseded by a successor that has been used.
+func (d *DB) RotateSession(ctx context.Context, oldID, newID, newTokenHash, workspaceID string, at, graceUntil time.Time) (time.Time, error) {
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("rotate session: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var exp time.Time
+	var supersededAt *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT expires_at, superseded_at FROM sessions
+		WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2
+		FOR UPDATE
+	`, oldID, at.UTC()).Scan(&exp, &supersededAt)
+	if err != nil {
+		return time.Time{}, mapNotFound(err)
+	}
+	if supersededAt != nil {
+		var used bool
+		var n int
+		var succWS string
+		var succExp *time.Time
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(bool_or(delivered), FALSE), COUNT(*),
+				COALESCE((array_agg(COALESCE(active_workspace_id, workspace_id) ORDER BY created_at DESC))[1], ''),
+				MAX(expires_at)
+			FROM sessions WHERE rotated_from = $1 AND revoked_at IS NULL
+		`, oldID).Scan(&used, &n, &succWS, &succExp); err != nil {
+			return time.Time{}, fmt.Errorf("rotate session: %w", err)
+		}
+		if used || n == 0 || n >= MaxRotationSiblings || succExp == nil {
+			return time.Time{}, ErrNotFound
+		}
+		if workspaceID == "" {
+			workspaceID = succWS
+		}
+		exp = *succExp // the superseded row itself only has its grace left
+	}
+	if exp.Before(graceUntil) {
+		exp = graceUntil
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO sessions (id, sid, user_id, workspace_id, active_workspace_id, client_kind, token_hash, user_agent,
+			created_at, last_seen_at, expires_at, is_mock, rotated_from, delivered)
+		SELECT $2, COALESCE(NULLIF(sid, ''), id), user_id,
+			COALESCE(NULLIF($4, ''), active_workspace_id, workspace_id), COALESCE(NULLIF($4, ''), active_workspace_id, workspace_id),
+			client_kind, $3, user_agent, created_at, $5, $6, is_mock, id, FALSE
+		FROM sessions WHERE id = $1
+	`, oldID, newID, newTokenHash, workspaceID, at.UTC(), exp.UTC()); err != nil {
+		return time.Time{}, fmt.Errorf("rotate session: %w", err)
+	}
+	// The first rotation starts the grace period; a retry never extends it.
+	if _, err := tx.Exec(ctx, `
+		UPDATE sessions SET superseded_at = COALESCE(superseded_at, $2), rotate_pending = FALSE, expires_at = LEAST(expires_at, $3)
+		WHERE id = $1
+	`, oldID, at.UTC(), graceUntil.UTC()); err != nil {
+		return time.Time{}, fmt.Errorf("rotate session: %w", err)
+	}
+	return exp.UTC(), tx.Commit(ctx)
+}
+
+// MarkSessionDelivered records that a rotated session's token reached its client (first use).
+func (d *DB) MarkSessionDelivered(ctx context.Context, id string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE sessions SET delivered = TRUE WHERE id = $1 AND NOT delivered`, id)
+	return err
+}
+
+// MarkUserSessionsForRotation asks every live browser session of userID to rotate on its next
+// request (their role changed).
+func (d *DB) MarkUserSessionsForRotation(ctx context.Context, userID string) error {
+	_, err := d.pool.Exec(ctx, `
+		UPDATE sessions SET rotate_pending = TRUE
+		WHERE user_id = $1 AND revoked_at IS NULL AND superseded_at IS NULL AND client_kind = 'web'
+	`, userID)
+	return err
+}
+
+// UserHasMemberships reports whether userID belongs to any workspace (workspace_members).
+func (d *DB) UserHasMemberships(ctx context.Context, userID string) (bool, error) {
+	var ok bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = $1)`, userID).Scan(&ok)
+	return ok, err
+}
+
+// FallbackWorkspaceForUser is the workspace a session falls back to when its active workspace
+// is no longer one of the user's: their default workspace when they are still a member, else
+// the first workspace they joined. ErrNotFound when they belong to none.
+func (d *DB) FallbackWorkspaceForUser(ctx context.Context, userID string) (string, string, error) {
+	var ws, role string
+	err := d.pool.QueryRow(ctx, `
+		SELECT m.workspace_id, m.role
+		FROM workspace_members m LEFT JOIN users u ON u.id = m.user_id
+		WHERE m.user_id = $1
+		ORDER BY (m.workspace_id = COALESCE(u.default_workspace_id, '')) DESC,
+			(m.workspace_id = COALESCE(u.workspace_id, '')) DESC, m.joined_at ASC
+		LIMIT 1
+	`, userID).Scan(&ws, &role)
+	if err != nil {
+		return "", "", mapNotFound(err)
+	}
+	return ws, role, nil
 }
 
 // --- installations ---

@@ -364,9 +364,16 @@ function DesktopServerConnectionSection({
                       onClick={async () => {
                         setBusy(true);
                         try {
-                          await desktopAuth.signOut();
+                          const res = await desktopAuth.signOut();
                           await refresh();
-                          toast.success("Signed out of Desktop");
+                          if (res && !res.revoked) {
+                            // Signed out here, but the server did not confirm the session ended.
+                            toast.warning("Signed out on this computer", {
+                              description: `${res.error ?? "The session may still be active."} End it in Settings → Account.`,
+                            });
+                          } else {
+                            toast.success("Signed out of Desktop");
+                          }
                         } finally {
                           setBusy(false);
                         }

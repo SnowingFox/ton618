@@ -71,6 +71,12 @@ type Principal struct {
 	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
 	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
 	IsMock bool `json:"-"`
+	// SessionRotate: the session's user had a role change; a cookie session gets a new token on
+	// this request (TON-118).
+	SessionRotate bool `json:"-"`
+	// SessionSuperseded: the session token was rotated and only works for its grace period. It
+	// may rotate again (its successor was never delivered) but never mints new credentials.
+	SessionSuperseded bool `json:"-"`
 }
 
 // HasScope reports whether p may use scope s.
