@@ -422,7 +422,10 @@ export const runLogoutCommand = async (
     runtime.env.TON618_TOKEN?.trim() ||
     config.token?.trim();
 
+  // The token is revoked only when the server says so (TON-118: older servers answered 200 to a
+  // bearer logout and left the session alive). `revoked: true` needs `{ "revoked": true }`.
   let revoked = false;
+  let failure: string | undefined;
   if (serverUrl && token) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), LOGOUT_TIMEOUT_MS);
@@ -431,17 +434,28 @@ export const runLogoutCommand = async (
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
         },
         signal: controller.signal,
       });
-      revoked = res.ok;
-    } catch {
-      // Best-effort remote session revocation; always clear local credentials.
+      const body = (await res.json().catch(() => null)) as { revoked?: unknown } | null;
+      revoked = res.ok && body?.revoked === true;
+      if (!revoked) {
+        failure = res.ok
+          ? 'the server did not confirm it ended the session'
+          : `the server answered ${res.status}`;
+      }
+    } catch (error) {
+      failure =
+        error instanceof Error && error.name === 'AbortError'
+          ? 'the server did not answer in time'
+          : 'the server could not be reached';
     } finally {
       clearTimeout(timer);
     }
   }
 
+  // Local credentials are cleared either way: this computer stops using the token.
   const nextConfig: TonConfigFile = {};
   if (config.apiUrl?.trim()) {
     nextConfig.apiUrl = config.apiUrl.trim();
@@ -453,12 +467,26 @@ export const runLogoutCommand = async (
       ok: true,
       ...(serverUrl ? { apiUrl: serverUrl } : {}),
       revoked,
+      ...(failure ? { warning: `Session not revoked: ${failure}.` } : {}),
     });
+  } else if (!token) {
+    writeLine(runtime, 'Not signed in. Nothing to sign out of.');
+  } else if (revoked) {
+    writeLine(
+      runtime,
+      `${paint('Signed out', 'good', colorize)}${serverUrl ? ` (${serverUrl})` : ''}. Session ended and saved CLI token cleared.`
+    );
   } else {
     writeLine(
       runtime,
-      `${paint('Signed out', 'good', colorize)}${serverUrl ? ` (${serverUrl})` : ''}. Saved CLI token cleared.`
+      `${paint('Saved CLI token cleared', 'warn', colorize)}, but the session may still be active: ${failure ?? 'no server to sign out of'}.`
     );
+    if (serverUrl) {
+      writeLine(
+        runtime,
+        `End it in Settings > Account > Sessions (${serverUrl}/settings/account).`
+      );
+    }
   }
 
   return 0;

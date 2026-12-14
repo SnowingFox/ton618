@@ -260,10 +260,15 @@ export const runAuthCommand = async (
       case 'logout': {
         const res = await client.logout();
         if (json) writeJson(runtime, res);
+        else if (res.revoked === false)
+          writeLine(
+            runtime,
+            `No session to end for this client (it signs in with an API key or the local secret). Manage sessions in Settings > Account (${base}/settings/account).`
+          );
         else
           writeLine(
             runtime,
-            `Signed out this client. Browser sessions end with "Sign out" in the account menu (${base}).`
+            `Signed out this client. Other sessions: Settings > Account > Sessions (${base}/settings/account).`
           );
         return 0;
       }

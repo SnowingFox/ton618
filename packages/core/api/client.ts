@@ -167,6 +167,7 @@ import type {
   WhoAmI,
   AuthMe,
   AuthProviders,
+  AuthSession,
   DevAuthLoginInput,
   DevAuthLoginResult,
   DevPersonasResponse,
@@ -205,7 +206,7 @@ import type {
   IntegrationSummary,
   SyncGitHubIntegrationResult,
 } from "../protocol/integrations";
-import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
+import { getActiveWorkspaceId, getCsrfToken, useWorkspaceStore } from "../stores/workspace-store";
 import { notifyApiRequestListeners } from "./request-listeners";
 
 export interface HealthResponse {
@@ -875,6 +876,8 @@ interface RequestOptions {
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
+  /** Internal: this is the one retry after a csrf_rejected (never retried again). */
+  csrfRetried?: boolean;
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -1048,6 +1051,18 @@ export class Ton618ApiClient {
       } catch {
         // Response body was not JSON; keep default message.
       }
+      // The session's CSRF token is stale (a deploy that changed the CSRF key, or a rotated
+      // session): fetch a fresh one from /api/auth/me and retry the mutation once (TON-118).
+      if (
+        response.status === 403 &&
+        code === "csrf_rejected" &&
+        method !== "GET" &&
+        method !== "HEAD" &&
+        !options.csrfRetried &&
+        (await this.refreshCsrfToken(options.signal))
+      ) {
+        return this.request<T>(path, { ...options, csrfRetried: true });
+      }
       throw new Ton618ApiError(message, {
         status: response.status,
         code,
@@ -1064,6 +1079,23 @@ export class Ton618ApiClient {
       return undefined as T;
     }
     return JSON.parse(text) as T;
+  }
+
+  /**
+   * Re-read the session's CSRF token from /api/auth/me into the workspace store. True when a
+   * different token was stored (worth retrying a refused mutation with it).
+   */
+  private async refreshCsrfToken(signal?: AbortSignal): Promise<boolean> {
+    const before = getCsrfToken();
+    try {
+      const me = await this.request<AuthMe>("/api/auth/me", { signal });
+      const next = me?.csrfToken?.trim();
+      if (!next || next === before) return false;
+      useWorkspaceStore.getState().setCsrfToken(next);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   // Health & Bootstrap
@@ -2341,9 +2373,28 @@ export class Ton618ApiClient {
     return this.request<AuthProviders>("/api/auth/providers", { signal });
   }
 
-  /** End the browser session. */
-  logout(): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  /** End the caller's session (cookie or session bearer token). `revoked` says one was ended. */
+  logout(): Promise<{ ok: boolean; revoked?: boolean }> {
+    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST" });
+  }
+
+  /** Where the caller is signed in (browsers, desktop app, CLI), most recently used first. */
+  async listAuthSessions(signal?: AbortSignal): Promise<AuthSession[]> {
+    const data = await this.request<unknown>("/api/auth/sessions", { signal });
+    return asArray<AuthSession>(data);
+  }
+
+  /** End one of the caller's sessions. */
+  revokeAuthSession(id: string): Promise<void> {
+    return this.request<void>(`/api/auth/sessions/${enc(id)}`, { method: "DELETE" });
+  }
+
+  /** End every session of the caller except the current one. */
+  revokeOtherAuthSessions(): Promise<{ revoked: number }> {
+    return this.request<{ revoked: number }>("/api/auth/sessions/revoke-others", {
+      method: "POST",
+      body: {},
+    });
   }
 
   // Developer mock sign-in (TON618_DEV_AUTH servers only; 404 elsewhere)
