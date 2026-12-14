@@ -558,10 +558,10 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
-      /** A thread's project checkout moved on (cloning → preparing → ready | error). */
+      /** A thread's project checkout moved on (cloning → preparing → ready | error), or cleared on cancel. */
       type: "thread.checkout";
       threadId: string;
-      checkout: import("./targets").ThreadCheckoutStatus;
+      checkout?: import("./targets").ThreadCheckoutStatus;
       ts?: string;
     }
   | {

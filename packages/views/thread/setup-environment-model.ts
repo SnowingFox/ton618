@@ -1,0 +1,364 @@
+import type {
+  CheckoutFix,
+  CheckoutPhase,
+  CheckoutStep,
+  CheckoutStepStatus,
+  ThreadCheckoutStatus,
+} from "@ton618/core";
+import { formatDuration } from "@ton618/ui";
+import { CHECKOUT_STALE_MS } from "./checkout-status-model";
+
+export type SetupEnvironmentPhase = "running" | "ready" | "error";
+
+export interface SetupEnvironmentStep {
+  id: string;
+  label: string;
+  status: CheckoutStepStatus;
+  /** Muted monospace detail line ("Receiving objects", branch name, etc.). */
+  detail?: string;
+  /** Determinate progress 0-100 for this step; undefined when indeterminate/none. */
+  percent?: number;
+  /** Optional command snippet (e.g. from setup.json or project setup script). */
+  command?: string;
+  /** Optional streamed output lines for future sandbox / setup.json logs. */
+  output?: string;
+  durationMs?: number;
+}
+
+export interface SetupEnvironmentView {
+  phase: SetupEnvironmentPhase;
+  rawPhase: CheckoutPhase;
+  /** Display repository name ("acme/web", else project name). */
+  repo: string;
+  /** Optional target label ("MacBook", "Cloud machine"). */
+  targetName?: string;
+  /** Primary title: "Setup environment" (running/error) or "Environment ready" (ready). */
+  title: string;
+  /** Concise active step summary in header while running (e.g. "Cloning acme/web…", "Creating worktree"). */
+  activeLabel?: string;
+  /** Active determinate percent 0-100 while running. */
+  percent?: number;
+  /** Compact checkout path once ready (e.g. "~/.ton618/workbench/acme/web"). */
+  path?: string;
+  /** Concise one-line error reason when phase === "error". */
+  error?: string;
+  /** Single inline fix action when phase === "error". */
+  fix?: { kind: CheckoutFix; label: string };
+  /** ISO timestamp when setup began (used for live elapsed timer while running). */
+  startedAt?: string;
+  /** Settled or last-reported elapsed duration in ms. */
+  elapsedMs?: number;
+  /** Ordered initialization step timeline (extensible for future sandbox init steps). */
+  steps: SetupEnvironmentStep[];
+}
+
+export interface SetupEnvironmentOptions {
+  /** Thread runs on a cloud machine ("Use a cloud machine" fix is replaced by "Retry"). */
+  isCloud?: boolean;
+  /** Thread branch name (used for worktree step detail when synthesizing fallback steps). */
+  branch?: string;
+  /** Project setup script (previews a pending "Run setup" step when applicable). */
+  setupScript?: string;
+  /** Current epoch ms for staleness checks (defaults to Date.now()). */
+  now?: number;
+}
+
+const FIX_LABELS: Record<CheckoutFix, string> = {
+  retry: "Retry",
+  connect_github: "Connect GitHub",
+  add_repo_access: "Add repository access",
+  use_cloud: "Use a cloud machine",
+};
+
+function clampPercent(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function firstCommandLine(script: string | undefined): string | undefined {
+  if (!script) return undefined;
+  for (const raw of script.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (trimmed && !trimmed.startsWith("#")) return trimmed;
+  }
+  return undefined;
+}
+
+/** Shorten absolute home paths ("/Users/alice/.ton618/…" → "~/.ton618/…") for display. */
+export function compactCheckoutPath(rawPath?: string): string | undefined {
+  const s = rawPath?.trim();
+  if (!s) return undefined;
+  return s.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+}
+
+/**
+ * Format a settled setup duration: crisp tenth-of-a-second under 10s ("3.4s", "0.6s")
+ * and delegates to `formatDuration` at 10s+ ("14s", "1m 4s", "1h 0m 5s").
+ */
+export function formatSettledSetupDuration(ms?: number): string | undefined {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return undefined;
+  if (ms < 10_000) {
+    const tenths = Math.max(1, Math.round(ms / 100));
+    if (tenths >= 100) return formatDuration(10_000);
+    return `${(tenths / 10).toFixed(1)}s`;
+  }
+  return formatDuration(ms);
+}
+
+/** Format a step's monospace detail + optional percent into one clean line. */
+export function formatSetupStepDetail(
+  step: Pick<SetupEnvironmentStep, "detail" | "percent" | "status">,
+): string | undefined {
+  const detail = step.detail?.trim();
+  const pct = step.status === "running" ? step.percent : undefined;
+  if (detail && pct !== undefined) {
+    // Avoid doubling "%" if a custom sandbox step already embedded one.
+    return detail.includes("%") ? detail : `${detail}: ${pct}%`;
+  }
+  if (detail) return detail;
+  if (pct !== undefined) return `${pct}%`;
+  return undefined;
+}
+
+function normalizeServerSteps(
+  raw: readonly CheckoutStep[],
+  phase: SetupEnvironmentPhase,
+): SetupEnvironmentStep[] {
+  const out: SetupEnvironmentStep[] = [];
+  for (const s of raw) {
+    if (!s || !s.label?.trim()) continue;
+    let status: CheckoutStepStatus = s.status;
+    if (phase === "ready") {
+      if (status === "pending") continue;
+      if (status === "running") status = "completed";
+    } else if (phase === "error") {
+      if (status === "pending") continue;
+    }
+    out.push({
+      id: s.id || `step-${out.length}`,
+      label: s.label.trim(),
+      status,
+      detail: s.detail?.trim() || undefined,
+      percent: status === "running" ? clampPercent(s.percent) : undefined,
+      command: s.command?.trim() || undefined,
+      output: s.output?.trim() || undefined,
+      durationMs:
+        typeof s.durationMs === "number" && Number.isFinite(s.durationMs) && s.durationMs > 0
+          ? s.durationMs
+          : undefined,
+    });
+  }
+  return out;
+}
+
+function synthesizeSteps(
+  status: ThreadCheckoutStatus,
+  repo: string,
+  opts: SetupEnvironmentOptions,
+): SetupEnvironmentStep[] {
+  const branch = opts.branch?.trim() || undefined;
+  const setupCmd = firstCommandLine(opts.setupScript);
+  const pct = clampPercent(status.percent);
+
+  if (status.phase === "cloning") {
+    const steps: SetupEnvironmentStep[] = [
+      {
+        id: "clone",
+        label: `Clone ${repo}`,
+        status: "running",
+        detail: status.step?.trim() || "Cloning repository",
+        percent: pct,
+      },
+    ];
+    if (branch) {
+      steps.push({ id: "worktree", label: "Create worktree", status: "pending", detail: branch });
+    }
+    if (setupCmd) {
+      steps.push({ id: "setup", label: "Run setup", status: "pending", command: setupCmd });
+    }
+    return steps;
+  }
+
+  if (status.phase === "preparing") {
+    const low = (status.step ?? "").trim().toLowerCase();
+    const steps: SetupEnvironmentStep[] = [];
+    if (low === "fetching" || low.startsWith("fetch")) {
+      steps.push({
+        id: "fetch",
+        label: `Fetch ${repo}`,
+        status: "running",
+        detail: "Updating origin refs",
+      });
+      if (branch) {
+        steps.push({ id: "worktree", label: "Create worktree", status: "pending", detail: branch });
+      }
+      if (setupCmd) {
+        steps.push({ id: "setup", label: "Run setup", status: "pending", command: setupCmd });
+      }
+      return steps;
+    }
+    if (low.includes("worktree")) {
+      steps.push({ id: "clone", label: `Clone ${repo}`, status: "completed" });
+      steps.push({
+        id: "worktree",
+        label: "Create worktree",
+        status: "running",
+        detail: branch,
+      });
+      if (setupCmd) {
+        steps.push({ id: "setup", label: "Run setup", status: "pending", command: setupCmd });
+      }
+      return steps;
+    }
+    steps.push({ id: "clone", label: `Clone ${repo}`, status: "completed" });
+    steps.push({
+      id: "prepare",
+      label: status.step?.trim() || "Prepare environment",
+      status: "running",
+      command: setupCmd,
+    });
+    return steps;
+  }
+
+  if (status.phase === "ready") {
+    const steps: SetupEnvironmentStep[] = [
+      { id: "clone", label: `Clone ${repo}`, status: "completed" },
+    ];
+    if (branch || status.path?.includes("/worktrees/")) {
+      steps.push({ id: "worktree", label: "Create worktree", status: "completed", detail: branch });
+    }
+    if (setupCmd) {
+      steps.push({ id: "setup", label: "Run setup", status: "completed", command: setupCmd });
+    }
+    return steps;
+  }
+
+  return [{ id: "clone", label: `Clone ${repo}`, status: "error" }];
+}
+
+function resolveActiveHeaderLabel(
+  status: ThreadCheckoutStatus,
+  repo: string,
+  steps: readonly SetupEnvironmentStep[],
+): string {
+  if (status.phase === "cloning") {
+    return `Cloning ${repo}…`;
+  }
+  const running = steps.find((s) => s.status === "running");
+  if (running) {
+    if (running.id === "clone") return `Cloning ${repo}…`;
+    if (running.id === "fetch") return `Fetching ${repo}…`;
+    if (running.id === "worktree") return "Creating worktree";
+    if (running.id === "setup") return running.detail || "Running setup";
+    return running.label;
+  }
+  const step = status.step?.trim();
+  if (step) {
+    if (step.toLowerCase() === "fetching") return `Fetching ${repo}…`;
+    return step;
+  }
+  return "Preparing environment";
+}
+
+function resolveElapsedMs(status: ThreadCheckoutStatus): number | undefined {
+  if (typeof status.elapsedMs === "number" && Number.isFinite(status.elapsedMs) && status.elapsedMs > 0) {
+    return status.elapsedMs;
+  }
+  if (status.startedAt && status.updatedAt) {
+    const delta = Date.parse(status.updatedAt) - Date.parse(status.startedAt);
+    if (Number.isFinite(delta) && delta > 0) return delta;
+  }
+  return undefined;
+}
+
+/**
+ * Pure view model for the transcript's `SetupEnvironmentBlock`.
+ * Returns null for threads without a setup/checkout phase or stale abandoned live phases.
+ * Accepts server-supplied `status.steps` directly (so future sandbox steps plug straight in)
+ * and synthesizes a clean step list from `phase`/`step`/`percent` when `steps` is absent.
+ */
+export function setupEnvironmentView(
+  status: ThreadCheckoutStatus | undefined | null,
+  opts: SetupEnvironmentOptions = {},
+): SetupEnvironmentView | null {
+  if (!status) return null;
+
+  const repo = status.repo?.trim() || "the repository";
+  const targetName = status.targetName?.trim() || undefined;
+  const elapsedMs = resolveElapsedMs(status);
+
+  if (status.phase === "ready") {
+    const hasMetadata = Boolean(
+      status.repo?.trim() ||
+        status.path?.trim() ||
+        (status.steps && status.steps.length > 0) ||
+        (elapsedMs !== undefined && elapsedMs > 0),
+    );
+    if (!hasMetadata) return null;
+    const steps =
+      status.steps && status.steps.length > 0
+        ? normalizeServerSteps(status.steps, "ready")
+        : synthesizeSteps(status, repo, opts);
+    return {
+      phase: "ready",
+      rawPhase: "ready",
+      repo,
+      targetName,
+      title: "Environment ready",
+      path: compactCheckoutPath(status.path),
+      startedAt: status.startedAt,
+      elapsedMs,
+      steps: steps.length > 0 ? steps : synthesizeSteps(status, repo, opts),
+    };
+  }
+
+  if (status.phase === "error") {
+    let fix = status.fix;
+    if (fix === "use_cloud" && opts.isCloud) fix = "retry";
+    const kind = fix ?? "retry";
+    const serverSteps =
+      status.steps && status.steps.length > 0 ? normalizeServerSteps(status.steps, "error") : [];
+    const steps = serverSteps.length > 0 ? serverSteps : synthesizeSteps(status, repo, opts);
+    if (!steps.some((s) => s.status === "error")) {
+      const last = steps[steps.length - 1];
+      if (last) last.status = "error";
+    }
+    return {
+      phase: "error",
+      rawPhase: "error",
+      repo,
+      targetName,
+      title: "Setup environment",
+      error: status.error?.trim() || `Couldn't clone ${repo}`,
+      fix: { kind, label: FIX_LABELS[kind] },
+      startedAt: status.startedAt,
+      elapsedMs,
+      steps,
+    };
+  }
+
+  // Live phase (cloning / preparing): hide if stale (e.g. server restarted mid-clone).
+  const updated = status.updatedAt ? Date.parse(status.updatedAt) : NaN;
+  if (Number.isFinite(updated) && (opts.now ?? Date.now()) - updated > CHECKOUT_STALE_MS) {
+    return null;
+  }
+
+  const serverSteps =
+    status.steps && status.steps.length > 0 ? normalizeServerSteps(status.steps, "running") : [];
+  const steps = serverSteps.length > 0 ? serverSteps : synthesizeSteps(status, repo, opts);
+  const runningStep = steps.find((s) => s.status === "running");
+  const percent = runningStep?.percent ?? clampPercent(status.percent);
+
+  return {
+    phase: "running",
+    rawPhase: status.phase,
+    repo,
+    targetName,
+    title: "Setup environment",
+    activeLabel: resolveActiveHeaderLabel(status, repo, steps),
+    percent,
+    startedAt: status.startedAt,
+    elapsedMs,
+    steps,
+  };
+}

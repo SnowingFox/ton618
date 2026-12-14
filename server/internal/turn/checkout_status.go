@@ -28,24 +28,28 @@ const checkoutStatusPersistEvery = 2 * time.Second
 type checkoutReporter struct {
 	c       *Coordinator
 	thread  protocol.Thread
+	project protocol.Project
 	base    protocol.ThreadCheckoutStatus
 	started time.Time
 
 	mu          sync.Mutex
 	cur         *protocol.ThreadCheckoutStatus
+	stepStarted map[string]time.Time
 	persistedAt time.Time
 	persistedPh string
 }
 
 func (c *Coordinator) newCheckoutReporter(thread protocol.Thread, project protocol.Project, tgtCfg protocol.ExecutionTarget) *checkoutReporter {
 	return &checkoutReporter{
-		c:      c,
-		thread: thread,
+		c:       c,
+		thread:  thread,
+		project: project,
 		base: protocol.ThreadCheckoutStatus{
 			Repo:       protocol.RepoDisplayName(project),
 			TargetID:   tgtCfg.ID,
 			TargetName: strings.TrimSpace(tgtCfg.Name),
 		},
+		stepStarted: make(map[string]time.Time),
 	}
 }
 
@@ -63,7 +67,7 @@ func (r *checkoutReporter) progress(phase, step string, pct *int) {
 	if r == nil {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus) {
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step = phase, step
 		if pct != nil {
 			v := *pct
@@ -71,6 +75,7 @@ func (r *checkoutReporter) progress(phase, step string, pct *int) {
 		} else if phase != protocol.CheckoutPhaseCloning || step == "" {
 			st.Percent = nil
 		}
+		r.updateStepsLocked(st, phase, step, pct, now)
 	})
 }
 
@@ -78,32 +83,210 @@ func (r *checkoutReporter) ready(path string) {
 	if r == nil || !r.reported() {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus) {
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent, st.Path = protocol.CheckoutPhaseReady, "", nil, path
+		r.finishStepsLocked(st, protocol.CheckoutStepCompleted, now)
 	})
 }
 
-// cancelled hides a phase this reporter left behind when its turn was cancelled mid-checkout.
+// cancelled clears a phase this reporter left behind when its turn was cancelled mid-checkout,
+// so a cancelled setup never lingers as "running" or falsely claims "ready".
 func (r *checkoutReporter) cancelled() {
 	if r == nil || !r.reported() {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus) {
-		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseReady, "", nil
-	})
+	r.mu.Lock()
+	r.cur = nil
+	r.stepStarted = make(map[string]time.Time)
+	r.persistedPh = ""
+	r.persistedAt = time.Time{}
+	r.mu.Unlock()
+
+	if store, ok := r.c.store.(CheckoutStore); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = store.SetThreadCheckoutStatus(ctx, r.thread.ID, nil)
+		cancel()
+	}
+	if r.c.broadcaster != nil {
+		ev := protocol.WorkspaceEvent{
+			WorkspaceID: r.thread.WorkspaceID,
+			Type:        "thread.checkout",
+			ThreadID:    r.thread.ID,
+			Checkout:    nil,
+		}
+		if r.thread.Visibility == "private" {
+			ev.OnlyUserID = r.thread.CreatedByUserID
+			if ev.OnlyUserID == "" {
+				return
+			}
+		}
+		r.c.broadcaster.BroadcastWorkspaceEvent(ev)
+	}
 }
 
 func (r *checkoutReporter) fail(message, fix string) {
 	if r == nil {
 		return
 	}
-	r.publish(func(st *protocol.ThreadCheckoutStatus) {
+	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
 		st.Error, st.Fix = message, fix
+		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }
 
-func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus)) {
+func (r *checkoutReporter) updateStepsLocked(st *protocol.ThreadCheckoutStatus, phase, step string, pct *int, now time.Time) {
+	repo := strings.TrimSpace(st.Repo)
+	if repo == "" {
+		repo = "repository"
+	}
+	var stepID, label, detail string
+	switch phase {
+	case protocol.CheckoutPhaseCloning:
+		stepID = "clone"
+		label = "Clone " + repo
+		detail = strings.TrimSpace(step)
+	default:
+		low := strings.ToLower(strings.TrimSpace(step))
+		switch {
+		case low == "fetching" || strings.HasPrefix(low, "fetch"):
+			stepID = "fetch"
+			label = "Fetch " + repo
+			detail = "Updating origin refs"
+		case strings.Contains(low, "worktree"):
+			stepID = "worktree"
+			label = "Create worktree"
+			detail = strings.TrimSpace(r.thread.Branch)
+		case strings.TrimSpace(step) != "":
+			stepID = "prepare"
+			label = strings.TrimSpace(step)
+		default:
+			stepID = "prepare"
+			label = "Prepare environment"
+		}
+	}
+
+	nowStr := now.Format(time.RFC3339Nano)
+	for i := range st.Steps {
+		if st.Steps[i].Status == protocol.CheckoutStepRunning && st.Steps[i].ID != stepID {
+			st.Steps[i].Status = protocol.CheckoutStepCompleted
+			st.Steps[i].Percent = nil
+			if st.Steps[i].ID == "clone" {
+				st.Steps[i].Detail = ""
+			}
+			st.Steps[i].CompletedAt = nowStr
+			if started, ok := r.stepStarted[st.Steps[i].ID]; ok {
+				st.Steps[i].DurationMS = now.Sub(started).Milliseconds()
+			}
+		}
+	}
+
+	idx := -1
+	for i := range st.Steps {
+		if st.Steps[i].ID == stepID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		st.Steps = append(st.Steps, protocol.CheckoutStep{
+			ID:        stepID,
+			Label:     label,
+			Status:    protocol.CheckoutStepRunning,
+			StartedAt: nowStr,
+		})
+		idx = len(st.Steps) - 1
+		r.stepStarted[stepID] = now
+	} else if st.Steps[idx].Status != protocol.CheckoutStepRunning {
+		st.Steps[idx].Status = protocol.CheckoutStepRunning
+		st.Steps[idx].Label = label
+		st.Steps[idx].StartedAt = nowStr
+		r.stepStarted[stepID] = now
+	}
+	if detail != "" {
+		st.Steps[idx].Detail = detail
+	}
+	if pct != nil {
+		v := *pct
+		st.Steps[idx].Percent = &v
+	} else if phase != protocol.CheckoutPhaseCloning || step == "" {
+		st.Steps[idx].Percent = nil
+	}
+
+	// Preview the upcoming worktree step when this thread needs one so the timeline doesn't jump.
+	if strings.TrimSpace(r.thread.Branch) != "" && strings.TrimSpace(r.thread.WorktreePath) == "" && stepID != "worktree" {
+		hasWT := false
+		for _, s := range st.Steps {
+			if s.ID == "worktree" {
+				hasWT = true
+				break
+			}
+		}
+		if !hasWT {
+			st.Steps = append(st.Steps, protocol.CheckoutStep{
+				ID:     "worktree",
+				Label:  "Create worktree",
+				Status: protocol.CheckoutStepPending,
+				Detail: strings.TrimSpace(r.thread.Branch),
+			})
+		}
+	}
+}
+
+func (r *checkoutReporter) finishStepsLocked(st *protocol.ThreadCheckoutStatus, terminalStatus string, now time.Time) {
+	nowStr := now.Format(time.RFC3339Nano)
+	marked := false
+	kept := make([]protocol.CheckoutStep, 0, len(st.Steps))
+	for _, s := range st.Steps {
+		if s.Status == protocol.CheckoutStepPending {
+			// Drop unstarted preview steps once setup settles.
+			continue
+		}
+		if s.Status == protocol.CheckoutStepRunning {
+			s.Status = terminalStatus
+			s.Percent = nil
+			if s.ID == "clone" && terminalStatus == protocol.CheckoutStepCompleted {
+				s.Detail = ""
+			}
+			s.CompletedAt = nowStr
+			if started, ok := r.stepStarted[s.ID]; ok {
+				s.DurationMS = now.Sub(started).Milliseconds()
+			}
+			marked = true
+		}
+		kept = append(kept, s)
+	}
+	if terminalStatus == protocol.CheckoutStepError && !marked {
+		repo := strings.TrimSpace(st.Repo)
+		if repo == "" {
+			repo = "repository"
+		}
+		kept = append(kept, protocol.CheckoutStep{
+			ID:          "clone",
+			Label:       "Clone " + repo,
+			Status:      protocol.CheckoutStepError,
+			CompletedAt: nowStr,
+		})
+	}
+	st.Steps = kept
+}
+
+func cloneCheckoutSteps(steps []protocol.CheckoutStep) []protocol.CheckoutStep {
+	if len(steps) == 0 {
+		return nil
+	}
+	out := make([]protocol.CheckoutStep, len(steps))
+	for i, s := range steps {
+		if s.Percent != nil {
+			v := *s.Percent
+			s.Percent = &v
+		}
+		out[i] = s
+	}
+	return out
+}
+
+func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time.Time)) {
 	now := time.Now().UTC()
 	r.mu.Lock()
 	if r.cur == nil {
@@ -112,7 +295,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus)) {
 		cp.StartedAt = now.Format(time.RFC3339Nano)
 		r.cur = &cp
 	}
-	mut(r.cur)
+	mut(r.cur, now)
 	r.cur.UpdatedAt = now.Format(time.RFC3339Nano)
 	r.cur.ElapsedMS = now.Sub(r.started).Milliseconds()
 	snap := *r.cur
@@ -120,6 +303,7 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus)) {
 		v := *snap.Percent
 		snap.Percent = &v
 	}
+	snap.Steps = cloneCheckoutSteps(r.cur.Steps)
 	persist := snap.Phase != r.persistedPh || now.Sub(r.persistedAt) >= checkoutStatusPersistEvery
 	if persist {
 		r.persistedPh, r.persistedAt = snap.Phase, now

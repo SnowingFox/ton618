@@ -59,14 +59,14 @@ When ton618 clones a project's repository onto one of your own devices (a paired
 
 ## While a repository gets ready
 
-The first time a thread runs where the project isn't checked out yet, the thread says what it is doing in one quiet line above the composer:
+The first time a thread runs where the project isn't checked out yet, the top of the thread transcript shows a collapsible **Setup environment** block:
 
 | Phase | What you see |
 | --- | --- |
-| Cloning | **Cloning acme/web…** with a thin progress bar (git's own percentage when it reports one) |
-| Preparing | **Preparing environment…** while it fetches, creates the thread's worktree, or (on a cloud machine) runs setup |
-| Ready | The line goes away |
-| Error | One line, such as *Couldn't clone acme/web: permission denied*, with one fix: **Retry**, **Connect GitHub**, **Add repository access** or **Use a cloud machine** |
+| Cloning | **Setup environment · Cloning acme/web…** with a structured step list and inline progress (git's own percentage when it reports one) |
+| Preparing | **Setup environment · Creating worktree** (or **Preparing environment**) as each initialization step completes |
+| Ready | Auto-collapses into a single quiet line (**Environment ready · acme/web · 3.4s**) that you can click to inspect the completed steps |
+| Error | Stays expanded with one concise line, such as *Couldn't clone acme/web: permission denied*, and one inline fix: **Retry**, **Connect GitHub**, **Add repository access** or **Use a cloud machine** |
 
 The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. Private GitHub repositories clone with the ton618 GitHub App's short-lived token for that one repository, so the device needs no git login of its own.
 
