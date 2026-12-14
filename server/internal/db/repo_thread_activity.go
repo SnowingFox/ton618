@@ -18,6 +18,8 @@ type ActivityToolStep struct {
 	Input    map[string]any
 	// Paths are the files of a multi-file change (Codex file_change), without their diffs.
 	Paths []string
+	// Partial is the head of the streamed input JSON while the call is still being written.
+	Partial string
 }
 
 // ActivityPendingRow is an approval, question or plan block of a turn that waits on the owner.
@@ -94,7 +96,8 @@ func (d *DB) GetThreadActivitySource(ctx context.Context, threadID string, stepL
 	rows, err := d.pool.Query(ctx, `
 		SELECT COALESCE(payload->>'toolName', ''), COALESCE(payload->>'status', ''), `+activityInputSQL+`,
 			CASE WHEN jsonb_typeof(payload->'input'->'changes') = 'array'
-				THEN jsonb_path_query_array(payload->'input'->'changes', '$[*].path') ELSE '[]'::jsonb END
+				THEN jsonb_path_query_array(payload->'input'->'changes', '$[*].path') ELSE '[]'::jsonb END,
+			COALESCE(left(payload->'input'->>'_partialInput', 400), '')
 		FROM thread_blocks
 		WHERE thread_id = $1 AND turn_id = $2 AND kind = 'tool_call'
 			AND lower(COALESCE(payload->>'toolName', '')) NOT IN `+activityTodoToolsSQL+`
@@ -107,7 +110,7 @@ func (d *DB) GetThreadActivitySource(ctx context.Context, threadID string, stepL
 	for rows.Next() {
 		var step ActivityToolStep
 		var rawInput, rawPaths []byte
-		if err := rows.Scan(&step.ToolName, &step.Status, &rawInput, &rawPaths); err != nil {
+		if err := rows.Scan(&step.ToolName, &step.Status, &rawInput, &rawPaths, &step.Partial); err != nil {
 			rows.Close()
 			return src, fmt.Errorf("scan activity step: %w", err)
 		}
@@ -221,7 +224,9 @@ type ThreadNowDoing struct {
 	TextSeq  int64
 	ToolName string
 	Input    map[string]any
-	ToolSeq  int64
+	// Partial is the head of the streamed input JSON while the call is still being written.
+	Partial string
+	ToolSeq int64
 	// ToolRunning is true while the newest tool call has not finished.
 	ToolRunning bool
 }
@@ -235,7 +240,7 @@ func (d *DB) ListThreadNowDoing(ctx context.Context, threadIDs []string) (map[st
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT t.id, COALESCE(tx.content, ''), COALESCE(tx.seq, 0), COALESCE(tc.tool_name, ''), tc.input,
-			COALESCE(tc.seq, 0), COALESCE(tc.status, '')
+			COALESCE(tc.seq, 0), COALESCE(tc.status, ''), COALESCE(tc.partial, '')
 		FROM unnest($1::text[]) AS t(id)
 		LEFT JOIN LATERAL (
 			SELECT left(payload->>'content', 400) AS content, seq
@@ -246,7 +251,8 @@ func (d *DB) ListThreadNowDoing(ctx context.Context, threadIDs []string) (map[st
 		) tx ON TRUE
 		LEFT JOIN LATERAL (
 			SELECT COALESCE(payload->>'toolName', '') AS tool_name, `+activityInputSQL+` AS input,
-				seq, COALESCE(payload->>'status', '') AS status
+				seq, COALESCE(payload->>'status', '') AS status,
+				left(payload->'input'->>'_partialInput', 400) AS partial
 			FROM thread_blocks
 			WHERE thread_id = t.id AND kind = 'tool_call'
 				AND lower(COALESCE(payload->>'toolName', '')) NOT IN `+activityTodoToolsSQL+`
@@ -262,7 +268,7 @@ func (d *DB) ListThreadNowDoing(ctx context.Context, threadIDs []string) (map[st
 		var id, toolStatus string
 		var nd ThreadNowDoing
 		var rawInput []byte
-		if err := rows.Scan(&id, &nd.Text, &nd.TextSeq, &nd.ToolName, &rawInput, &nd.ToolSeq, &toolStatus); err != nil {
+		if err := rows.Scan(&id, &nd.Text, &nd.TextSeq, &nd.ToolName, &rawInput, &nd.ToolSeq, &toolStatus, &nd.Partial); err != nil {
 			return nil, fmt.Errorf("scan thread now doing: %w", err)
 		}
 		nd.Input = decodeJSONObject(rawInput)

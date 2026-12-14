@@ -150,6 +150,18 @@ func TestThreadActivityEndpoint(t *testing.T) {
 		t.Fatalf("AddIssueLink: %v", err)
 	}
 
+	// An older, finished issue of the same thread: listed after the open one, its PR not shown.
+	oldIss, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, ProjectID: proj.ID, CaptainID: bot.ID,
+		Title: "Earlier piece", AssignedThreadID: crew.ID, Status: protocol.IssueStatusDone})
+	if err != nil {
+		t.Fatalf("CreateIssue old: %v", err)
+	}
+	t.Cleanup(func() { _ = store.DeleteIssue(context.Background(), db.DefaultWorkspaceID, oldIss.ID) })
+	if _, err := store.AddIssueLink(ctx, protocol.IssueLink{IssueID: oldIss.ID, Kind: protocol.IssueLinkPR,
+		PRURL: "https://github.com/example-org/demo/pull/3", Repo: "example-org/demo", PRNumber: 3}); err != nil {
+		t.Fatalf("AddIssueLink old: %v", err)
+	}
+
 	router := NewServer(Dependencies{Config: config.Load(), DB: store}).Router()
 	get := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -196,7 +208,7 @@ func TestThreadActivityEndpoint(t *testing.T) {
 		if len(act.Tasks) != 1 || act.Tasks[0].Title != "Explore callers" {
 			t.Fatalf("tasks: %+v", act.Tasks)
 		}
-		if len(act.Issues) != 1 || act.Issues[0].Code != iss.Code || !act.Issues[0].Assigned {
+		if len(act.Issues) != 2 || act.Issues[0].Code != iss.Code || !act.Issues[0].Assigned || act.Issues[1].Code != oldIss.Code {
 			t.Fatalf("issues: %+v", act.Issues)
 		}
 		if act.PR == nil || act.PR.Number != 9 {
@@ -393,5 +405,25 @@ func TestNowDoingLine(t *testing.T) {
 	}
 	if got := nowDoingLine(db.ThreadNowDoing{ToolName: "Read", Input: map[string]any{"file_path": "/a/b.go"}}, false); got != "Read: b.go" {
 		t.Fatalf("tool only: %q", got)
+	}
+}
+
+func TestWithPartialInput(t *testing.T) {
+	// A call still being written: only the streamed head of its JSON input, cut mid-string.
+	cut := withPartialInput(map[string]any{}, `{"command": "go test ./internal/api -run TestX && echo \"done`)
+	if got := activityStepSummary("Bash", cut, nil); got != `Bash: go test ./internal/api -run TestX && echo "done` {
+		t.Fatalf("cut partial: %q", got)
+	}
+	whole := withPartialInput(nil, `{"file_path": "/repo/a/b.go", "content": "x"}`)
+	if got := activityStepSummary("Write", whole, nil); got != "Write: b.go" {
+		t.Fatalf("complete partial: %q", got)
+	}
+	// A parsed input wins over the partial.
+	in := map[string]any{"command": "ls"}
+	if got := withPartialInput(in, `{"command": "rm -rf /"}`); got["command"] != "ls" {
+		t.Fatalf("parsed input must win: %v", got)
+	}
+	if got := withPartialInput(in, ""); got["command"] != "ls" {
+		t.Fatalf("no partial: %v", got)
 	}
 }

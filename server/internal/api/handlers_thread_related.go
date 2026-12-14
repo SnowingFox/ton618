@@ -306,7 +306,7 @@ func (s *Server) buildRelatedThreads(ctx context.Context, th protocol.Thread, op
 func nowDoingLine(nd db.ThreadNowDoing, running bool) string {
 	tool := ""
 	if nd.ToolName != "" {
-		tool = activityStepSummary(nd.ToolName, nd.Input, nil)
+		tool = activityStepSummary(nd.ToolName, withPartialInput(nd.Input, nd.Partial), nil)
 	}
 	text := truncatePreview(nd.Text, relatedNowDoingMax)
 	switch {

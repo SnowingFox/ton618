@@ -36,7 +36,7 @@ export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown =
 
   if (isMissingEndpoint(error)) {
     return new SilentError(
-      `This ton618-server has no ${ctx.feature} API (404 endpoint not found). Update ton618-server to a build with cloud machines, or check --api-url.`,
+      `This ton618-server has no ${ctx.feature} API (404 endpoint not found). Update ton618-server to a newer build, or check --api-url.`,
       { cause: error }
     );
   }
