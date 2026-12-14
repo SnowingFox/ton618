@@ -107,6 +107,11 @@ type FleetSnapshotProvider func(ctx context.Context, workspaceID string) (*proto
 // OpenIssuesProvider returns open issues relevant to a bot or its project for preamble injection.
 type OpenIssuesProvider func(ctx context.Context, workspaceID, projectID, captainID string) ([]protocol.Issue, error)
 
+// RelatedThreadsProvider returns up to limit threads related to a thread (its captain, fellow
+// crew, threads on the same/parent/child issues and branch), running first, for the crew turn
+// brief.
+type RelatedThreadsProvider func(ctx context.Context, thread protocol.Thread, limit int) ([]protocol.RelatedThread, error)
+
 // GatewayRelayURLResolver resolves a server gateway relay URL when running Magpie on remote SSH/Docker targets.
 type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.TargetKind) string
 
@@ -255,6 +260,7 @@ type Coordinator struct {
 	machineURL         string // SetMachineServerURL: the machine listener as machines reach it
 	fleetProvider      FleetSnapshotProvider
 	openIssuesProvider OpenIssuesProvider
+	relatedProvider    RelatedThreadsProvider
 	relayResolver      GatewayRelayURLResolver
 	onTurnStarted      func(threadID, turnID string)
 	onTurnFinished     func(threadID string)
@@ -451,6 +457,14 @@ func (c *Coordinator) SetCaptainConfig(serverAPIURL string, fleetProvider FleetS
 func (c *Coordinator) SetOpenIssuesProvider(fn OpenIssuesProvider) {
 	c.cfgMu.Lock()
 	c.openIssuesProvider = fn
+	c.cfgMu.Unlock()
+}
+
+// SetRelatedThreadsProvider configures the provider of related threads injected into crew turn
+// instructions (a short "Related threads" section).
+func (c *Coordinator) SetRelatedThreadsProvider(fn RelatedThreadsProvider) {
+	c.cfgMu.Lock()
+	c.relatedProvider = fn
 	c.cfgMu.Unlock()
 }
 
@@ -1374,6 +1388,9 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 				crewExtras = append(crewExtras, isb.String())
 			}
 		}
+	}
+	if section := c.relatedThreadsSection(ctx, thread); section != "" {
+		crewExtras = append(crewExtras, section)
 	}
 	routeIDForCreds := strings.TrimSpace(routeInfo.Meta.RouteID)
 	if routeIDForCreds == "" {

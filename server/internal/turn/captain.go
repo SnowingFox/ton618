@@ -31,6 +31,7 @@ func BuildCaptainSystemBrief(captain protocol.Thread, summary *protocol.FleetSum
 	sb.WriteString("### Primary Interface: `ton` CLI\n")
 	sb.WriteString("Use the `ton` CLI (pass `--ai` for plain non-interactive output or `--json` for structured JSON; short thread ID prefixes work everywhere) instead of ad-hoc `curl`, direct PostgreSQL (`psql`) queries, OS process sampling, or reading Ton618 internal source code (only inspect server internals if the user explicitly asks you to debug Ton618 itself):\n")
 	sb.WriteString("- Fleet & workspace overview: `ton fleet` (or `ton status`, `ton fleet --attention`, `ton fleet --json`)\n")
+	sb.WriteString("- What a thread is doing now (status, last prompt and reply, last steps, todos, issue, PR): `ton threads peek <id|TH-n>`; its related threads: `ton threads related <id|TH-n>`\n")
 	sb.WriteString("- Inspect a thread (turns, recent messages, pending approvals/questions/plans, tasks, liveActive): `ton threads show <id>` (add `--tail 20` or `--full`)\n")
 	sb.WriteString("- List / filter threads: `ton threads list [--status running] [--captain me] [--project <id>]`\n")
 	sb.WriteString("- Spawn a crew thread assigned to you: `ton threads create --crew --title \"...\" --message \"...\" [--project <id>] [--harness claude-code|codex|opencode]`\n")
@@ -152,7 +153,7 @@ func BuildWorkspaceCLIBriefWithOptions(thread protocol.Thread, apiURL string, op
 		sb.WriteString(fmt.Sprintf("You are running inside Ton618 thread `%s` (`$TON618_THREAD_ID`); `$TON618_API_URL` (`%s`) is exported in your shell.\n", thread.ID, apiURL))
 	}
 	sb.WriteString("- Git & worktrees: plain `git` works (UI updates live); `ton worktree list|current|create --branch <b> [--new]|switch <b>|rm <path>` (`create` moves this thread into the new worktree, so `cd` there); `ton threads whoami`.\n")
-	sb.WriteString("- Fleet & sessions (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|tell|send|steer|cancel`.\n")
+	sb.WriteString("- Fleet & peers (`--ai` or `--json`): `ton fleet` / `ton status`, `ton threads list`, `ton threads show <id>`, `ton threads create|tell|send|steer|cancel`. Before starting work or editing files another agent may touch, run `ton threads related` (your captain, fellow crew, threads on your issue or branch) and `ton threads peek TH-n` (what one is doing now); coordinate with `ton threads tell TH-n \"...\"` instead of duplicating work.\n")
 	sb.WriteString("- Issues (ton618's own tracker, not GitHub Issues) & PRs: `ton issues list|show|create|update|comment|events`, `ton prs list|create|stack|restack|land` (`ton prs create` links the PR to `$TON618_ISSUE_CODE` and moves that issue to `in_review`); `ton tasks list`, `ton projects list`, `ton targets list`, `ton help`.\n")
 	sb.WriteString("- Cloud machines & browser: `ton machines list|show <id>|keep-awake <id>`, `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
