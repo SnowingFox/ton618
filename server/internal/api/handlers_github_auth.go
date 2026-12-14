@@ -771,6 +771,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		revoke(tok)
 		clearMockSessionCookie(w)
 	}
+	// TON-124: the signed-out session's open sockets (browser tabs, desktop) close now; only
+	// sessions that are actually revoked by now are closed, whoever revoked them.
+	s.closeRevokedSessionSockets(r.Context(), auth.BearerToken(r), auth.SessionToken(r), auth.MockSessionToken(r))
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	// Attachments and images are kept in the browser for a year (TON-93, private immutable);
 	// signing out drops this origin's HTTP cache so they never outlive the session on a shared

@@ -257,6 +257,10 @@ func (s *Server) handleUpdateWorkspaceMember(w http.ResponseWriter, r *http.Requ
 		// TON-118: a role change rotates the member's browser sessions on their next request.
 		_ = s.authSvc.MarkSessionsForRotation(r.Context(), targetUserID)
 	}
+	if s.realtimeHub != nil && newRole != auth.Role(curRole) {
+		// TON-124: their open sockets were authorized with the old role; they reconnect.
+		s.realtimeHub.DisconnectUser(wsID, targetUserID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"userId": targetUserID, "role": string(newRole)})
 }
 
