@@ -2,24 +2,10 @@ import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
   ArrowUp,
-  Cloud,
   CornerDownLeft,
-  Crown,
-  FileCode2,
-  GitPullRequest,
-  ImagePlus,
   ListTodo,
-  ListTree,
-  MessageCircle,
-  MessageCircleQuestion,
-  Minimize2,
-  Paperclip,
   Plus,
   Square,
-  Trash2,
-  UserRound,
-  X,
-  Zap,
 } from "lucide-react";
 import {
   useComposerStore,
@@ -35,9 +21,6 @@ import {
   type TurnAttachment,
 } from "@ton618/core";
 import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -46,15 +29,18 @@ import {
 } from "@ton618/ui";
 import { ModelPicker } from "../model-picker/model-picker";
 import {
+  filterCompatibleModels,
   findModelEntry,
   isModelSelectable,
   pickCompatibleModel,
 } from "../model-picker/model-compat";
+import { useAttachmentIntake } from "./attachment-intake";
 import {
-  extractClipboardFiles,
-  formatFileSize,
-  processAttachmentFiles,
-} from "./attachments";
+  AttachmentDropOverlay,
+  AttachmentFileInput,
+  AttachmentLightbox,
+  ComposerAttachmentStrip,
+} from "./composer-attachments";
 import {
   filterSkills,
   filterSlashCommands,
@@ -66,6 +52,10 @@ import {
   resolveComposerPrimaryControl,
   resolveComposerSubmitAction,
   stripLeadingPlanToken,
+  mentionTokenOf,
+  mentionTokensFromAttachments,
+  pruneMentionAttachments,
+  splitMentionSegments,
   tokenizeComposerText,
   type ComposerSubmitMeta,
   type SlashCommandItem,
@@ -74,6 +64,8 @@ import {
 import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
 import { MentionMenu } from "./mention-menu";
+import { EFFORT_OPTIONS, SlashMenu, type SlashRow } from "./slash-menu";
+import { useNavigation } from "../navigation";
 import {
   buildMentionRows,
   mentionInsertText,
@@ -81,6 +73,9 @@ import {
   type MentionEntity,
   type MentionRow,
 } from "./mention-model";
+import { MentionHoverCard } from "./mention-hover-card";
+import { loadRecentMentions, rememberMention } from "./recent-mentions";
+import { isMentionAttachmentKind } from "./mention-model";
 import { useMentionEntities } from "./use-mention-entities";
 
 export interface ComposerCardProps {
@@ -186,6 +181,7 @@ export function ComposerCard({
 }: ComposerCardProps): React.JSX.Element {
   const { threadId: routeThreadId } = useParams<{ threadId?: string }>();
   const resolvedThreadId = threadId !== undefined ? threadId : routeThreadId;
+  const nav = useNavigation();
   const enterToSend = useThemeStore((s) => s.enterToSend);
   const favorites = useComposerStore((s) => s.favorites);
   const storeDraft = useComposerStore((s) =>
@@ -204,9 +200,7 @@ export function ComposerCard({
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const backdropRef = React.useRef<HTMLDivElement>(null);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const slashMenuRef = React.useRef<HTMLDivElement>(null);
-  const dragDepthRef = React.useRef(0);
 
   const [caretPos, setCaretPos] = React.useState(0);
   const [menuIndex, setMenuIndex] = React.useState(0);
@@ -214,7 +208,9 @@ export function ComposerCard({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
   const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
-  const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
+  const [mentionHover, setMentionHover] = React.useState<{ att: TurnAttachment; rect: DOMRect } | null>(null);
+  const mentionHoverTimer = React.useRef<number | undefined>(undefined);
+  const cardHovered = React.useRef(false);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
 
   const slashToken = React.useMemo(
@@ -235,6 +231,10 @@ export function ComposerCard({
   React.useEffect(() => {
     if (!mentionToken) setMentionCategory(null);
   }, [mentionToken]);
+  const [recentMentions, setRecentMentions] = React.useState<MentionEntity[]>(() => loadRecentMentions());
+  React.useEffect(() => {
+    setMentionHover(null);
+  }, [value]);
   const mentionData = useMentionEntities({
     open: Boolean(mentionToken),
     category: mentionCategory,
@@ -253,9 +253,13 @@ export function ComposerCard({
     [availableSkills],
   );
 
+  const mentionTokens = React.useMemo(
+    () => mentionTokensFromAttachments(attachments),
+    [attachments],
+  );
   const segments = React.useMemo(
-    () => tokenizeComposerText(value, knownSkillNames),
-    [value, knownSkillNames],
+    () => splitMentionSegments(tokenizeComposerText(value, knownSkillNames), mentionTokens),
+    [value, knownSkillNames, mentionTokens],
   );
   const hasHighlightedTokens = React.useMemo(
     () => segments.some((seg) => seg.kind !== "text"),
@@ -298,9 +302,10 @@ export function ComposerCard({
             query: mentionToken.query,
             category: mentionCategory,
             entities: mentionData.entities,
+            recent: mentionCategory ? undefined : recentMentions,
           })
         : [],
-    [mentionToken, mentionCategory, mentionData.entities],
+    [mentionToken, mentionCategory, mentionData.entities, recentMentions],
   );
   const mentionLoading = Boolean(
     mentionToken &&
@@ -309,24 +314,45 @@ export function ComposerCard({
         : mentionToken.query.trim() && Object.values(mentionData.loading).some(Boolean)),
   );
 
-  const slashOpen = Boolean(slashToken && slashEntries.length > 0);
+  const [slashSubmenu, setSlashSubmenu] = React.useState<"model" | "reasoning" | null>(null);
+  React.useEffect(() => {
+    if (!slashToken) setSlashSubmenu(null);
+  }, [slashToken]);
+  const slashRows = React.useMemo<SlashRow[]>(() => {
+    if (slashSubmenu === "model") {
+      const q = (slashToken?.query ?? "").replace(/^model\s*/, "").trim().toLowerCase();
+      // One row per model name: the current route wins, then a featured one, then the first.
+      const byName = new Map<string, ModelCatalogEntry>();
+      for (const m of filterCompatibleModels(models ?? [], harness)) {
+        if (m.older) continue;
+        if (q && !m.name.toLowerCase().includes(q) && !m.key.toLowerCase().includes(q)) continue;
+        const key = m.name.trim().toLowerCase();
+        const prev = byName.get(key);
+        const isCurrent = m.key === modelKey && m.routeId === routeId;
+        if (!prev || isCurrent || (!(prev.key === modelKey && prev.routeId === routeId) && m.featured && !prev.featured)) {
+          byName.set(key, m);
+        }
+      }
+      return [...byName.values()]
+        .slice(0, 40)
+        .map((m) => ({ kind: "model" as const, model: m, active: m.key === modelKey && m.routeId === routeId }));
+    }
+    if (slashSubmenu === "reasoning") {
+      const current = findModelEntry(models ?? [], modelKey, routeId);
+      const allowed = current?.efforts && current.efforts.length > 0 ? new Set(current.efforts) : null;
+      return EFFORT_OPTIONS.filter((o) => !allowed || allowed.has(o.id)).map((o) => ({
+        kind: "effort" as const,
+        effort: o.id,
+        label: o.label,
+        active: o.id === effort,
+      }));
+    }
+    return slashEntries.map((e): SlashRow => (e.kind === "command" ? { kind: "command", command: e.command } : { kind: "skill", skill: e.skill }));
+  }, [slashSubmenu, slashToken?.query, models, harness, modelKey, routeId, effort, slashEntries]);
+
+  const slashOpen = Boolean(slashToken && (slashRows.length > 0 || slashSubmenu));
   const mentionOpen = Boolean(mentionToken);
 
-  const imageAttachments = React.useMemo(
-    () => attachments.filter((att) => att.kind === "image" && Boolean(att.dataUrl)),
-    [attachments],
-  );
-  const nonImageAttachments = React.useMemo(
-    () =>
-      attachments.filter(
-        (att) =>
-          !(att.kind === "image" && Boolean(att.dataUrl)) &&
-          att.kind !== "skill",
-      ),
-    [attachments],
-  );
-  const hasVisibleAttachments =
-    imageAttachments.length > 0 || nonImageAttachments.length > 0;
   const hasUploadAttachments = React.useMemo(
     () => attachments.some((att) => att.kind === "image" || att.kind === "file"),
     [attachments],
@@ -434,7 +460,7 @@ export function ComposerCard({
 
   React.useEffect(() => {
     setMenuIndex(0);
-  }, [slashToken?.query, mentionToken?.query, mentionCategory]);
+  }, [slashToken?.query, mentionToken?.query, mentionCategory, slashSubmenu]);
 
   React.useEffect(() => {
     if (!slashOpen) return;
@@ -485,76 +511,37 @@ export function ComposerCard({
     if (hit !== hoveredTokenIndex) {
       setHoveredTokenIndex(hit);
     }
+    // Hovering a blue @mention opens its card (after a short intent delay).
+    const seg = hit !== null ? segments[hit] : undefined;
+    window.clearTimeout(mentionHoverTimer.current);
+    if (seg && seg.kind === "mention") {
+      const token = seg.text.slice(1);
+      const att = attachments.find((a) => mentionTokenOf(a) === token);
+      const node = backdropRef.current.querySelector<HTMLElement>(`[data-token-index="${hit}"]`);
+      if (att && node) {
+        const rect = node.getBoundingClientRect();
+        mentionHoverTimer.current = window.setTimeout(() => setMentionHover({ att, rect }), 220);
+        return;
+      }
+    }
+    mentionHoverTimer.current = window.setTimeout(() => {
+      if (!cardHovered.current) setMentionHover(null);
+    }, 160);
   };
 
   // ---- File / Image Attachments -------------------------------------------
-  const addIncomingFiles = React.useCallback(
-    async (files: readonly File[]) => {
-      if (!onAddAttachment || files.length === 0) return;
-      const result = await processAttachmentFiles(files, attachments.length);
-      for (const att of result.attachments) {
-        onAddAttachment(att);
-      }
-      for (const msg of result.errors) {
-        toast.error(msg);
-      }
-    },
-    [attachments.length, onAddAttachment],
-  );
-
-  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
-    if (files.length > 0) {
-      void addIncomingFiles(files);
-    }
-    textareaRef.current?.focus();
-  };
-
-  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!onAddAttachment) return;
-    const files = extractClipboardFiles(event.clipboardData);
-    if (files.length === 0) return;
-    const hasText = Boolean(event.clipboardData?.getData("text/plain"));
-    if (!hasText) {
-      event.preventDefault();
-    }
-    void addIncomingFiles(files);
-  };
-
-  const handleDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDraggingFiles(true);
-  };
-
-  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  };
-
-  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
-      setIsDraggingFiles(false);
-    }
-  };
-
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDraggingFiles(false);
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length > 0) {
-      void addIncomingFiles(files);
-    }
-    textareaRef.current?.focus();
-  };
+  const {
+    isDraggingFiles,
+    fileInputRef,
+    openFilePicker,
+    onPaste: handlePaste,
+    onFileInputChange: handleFileInputChange,
+    dropZoneProps,
+  } = useAttachmentIntake({
+    attachments,
+    onAdd: onAddAttachment,
+    focusInput: () => textareaRef.current?.focus(),
+  });
 
   // ---- Commands, Skills & Input -------------------------------------------
   const syncPlanModeFromText = (nextText: string) => {
@@ -628,6 +615,45 @@ export function ComposerCard({
     }
   };
 
+  /** Clears the active `/…` token and returns focus to the composer. */
+  const clearSlashToken = () => {
+    const start = slashToken?.start ?? 0;
+    const before = value.slice(0, start);
+    const after = value.slice(caretPos);
+    onChange(`${before}${after.replace(/^\s/, "")}`);
+    setSlashSubmenu(null);
+    focusInputAt(before.length);
+  };
+
+  const selectSlashRow = (row: SlashRow) => {
+    switch (row.kind) {
+      case "command":
+        if (row.command.id === "model" || row.command.id === "reasoning") {
+          setSlashSubmenu(row.command.id);
+          setMenuIndex(0);
+          return;
+        }
+        if (row.command.id === "new") {
+          clearSlashToken();
+          nav.push("/new");
+          return;
+        }
+        executeSlash(row.command);
+        return;
+      case "skill":
+        selectSkill(row.skill);
+        return;
+      case "model":
+        applyModel(row.model);
+        clearSlashToken();
+        return;
+      case "effort":
+        onEffortChange(row.effort);
+        clearSlashToken();
+        return;
+    }
+  };
+
   const insertMention = (entity: MentionEntity) => {
     if (!mentionToken) return;
     const before = value.slice(0, mentionToken.start);
@@ -635,6 +661,8 @@ export function ComposerCard({
     const text = mentionInsertText(entity);
     onChange(`${before}${text}${after}`);
     if (onAddAttachment) onAddAttachment(entity.attachment);
+    rememberMention(entity);
+    setRecentMentions(loadRecentMentions());
     setMentionCategory(null);
     focusInputAt(before.length + text.length);
   };
@@ -657,8 +685,19 @@ export function ComposerCard({
     insertMention(row.entity);
   };
 
+  const pruneMentions = useStableCallback((text: string) => {
+    if (!onRemoveAttachment) return;
+    const kept = new Set(pruneMentionAttachments(text, attachments).map((a) => a.id));
+    for (const att of attachments) {
+      if (!kept.has(att.id)) onRemoveAttachment(att.id);
+    }
+  });
+
   const handleInputChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = event.target.value;
+    pruneMentions(next);
+    window.clearTimeout(mentionHoverTimer.current);
+    setMentionHover(null);
     const caret = event.target.selectionStart ?? next.length;
     onChange(next);
     syncPlanModeFromText(next);
@@ -734,27 +773,45 @@ export function ComposerCard({
     }
 
     if (slashOpen) {
-      if (event.key === "ArrowDown") {
+      const count = slashRows.length;
+      if (event.key === "ArrowDown" && count > 0) {
         event.preventDefault();
-        setMenuIndex((i) => (i + 1) % slashEntries.length);
+        setMenuIndex((i) => (i + 1) % count);
         return;
       }
-      if (event.key === "ArrowUp") {
+      if (event.key === "ArrowUp" && count > 0) {
         event.preventDefault();
-        setMenuIndex(
-          (i) => (i - 1 + slashEntries.length) % slashEntries.length,
-        );
+        setMenuIndex((i) => (i - 1 + count) % count);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if ((event.key === "Enter" || event.key === "Tab") && count > 0) {
         event.preventDefault();
-        const item = slashEntries[menuIndex];
-        if (item) executeSlashEntry(item);
+        const row = slashRows[Math.min(menuIndex, count - 1)];
+        if (row) selectSlashRow(row);
+        return;
+      }
+      if (event.key === "ArrowRight" && count > 0) {
+        const row = slashRows[Math.min(menuIndex, count - 1)];
+        if (row?.kind === "command" && row.command.submenu) {
+          event.preventDefault();
+          selectSlashRow(row);
+          return;
+        }
+      }
+      if (slashSubmenu && event.key === "ArrowLeft") {
+        event.preventDefault();
+        setSlashSubmenu(null);
+        setMenuIndex(0);
         return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setMenuDismissed(true);
+        if (slashSubmenu) {
+          setSlashSubmenu(null);
+          setMenuIndex(0);
+        } else {
+          setMenuDismissed(true);
+        }
         return;
       }
     }
@@ -841,10 +898,7 @@ export function ComposerCard({
       data-side-mode={hasSideText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      {...dropZoneProps}
       className={cn(
         "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
         "max-sm:rounded-2xl max-sm:border max-sm:border-border-2 max-sm:shadow-[0_2px_10px_oklch(0%_0_0/0.06),0_1px_2px_oklch(0%_0_0/0.05)] max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-2),0_2px_10px_oklch(0%_0_0/0.07)]",
@@ -853,142 +907,42 @@ export function ComposerCard({
     >
       {/* Hidden file picker for "+" attach button */}
       {onAddAttachment && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/gif,image/webp,*/*"
-          tabIndex={-1}
-          aria-hidden="true"
-          data-slot="composer-file-input"
-          onChange={handleFileInputChange}
-          className="hidden"
-        />
+        <AttachmentFileInput inputRef={fileInputRef} onChange={handleFileInputChange} />
       )}
 
       {/* Subtle Drag & Drop Overlay (absolute — zero layout shift) */}
-      {isDraggingFiles && (
-        <div
-          data-slot="composer-drop-overlay"
-          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border border-dashed border-foreground/30 bg-card/90 backdrop-blur-[2px]"
-        >
-          <div className="inline-flex items-center gap-2 rounded-full bg-secondary px-3.5 py-1.5 text-caption font-medium text-foreground shadow-plate">
-            <ImagePlus className="size-4 text-muted-foreground-1" />
-            <span>Drop images or files to attach</span>
-          </div>
-        </div>
-      )}
+      {isDraggingFiles && <AttachmentDropOverlay />}
 
       {/* Floating Slash Commands & Skills Popup */}
       {slashOpen && (
-        <div
-          ref={slashMenuRef}
-          data-slot="composer-slash-menu"
-          className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-72 overflow-y-auto rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover p-1 shadow-[var(--sh-overlay)]"
-        >
-          {filteredCommands.length > 0 && (
-            <>
-              <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
-                Commands
-              </div>
-              {filteredCommands.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-slash-idx={idx}
-                  onMouseEnter={() => setMenuIndex(idx)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    executeSlash(item);
-                  }}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                    idx === menuIndex
-                      ? "bg-popover-hover text-foreground"
-                      : "text-foreground/85",
-                  )}
-                >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
-                    {item.id === "plan" && <ListTodo className="size-3" />}
-                    {item.id === "side" && (
-                      <MessageCircleQuestion className="size-3" />
-                    )}
-                    {item.id === "compact" && <Minimize2 className="size-3" />}
-                    {item.id === "fast" && <Zap className="size-3" />}
-                    {item.id === "clear" && <Trash2 className="size-3" />}
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 font-medium",
-                      item.id === "plan"
-                        ? "text-token-plan"
-                        : item.id === "side"
-                          ? "text-token-btw"
-                          : "font-mono text-foreground",
-                    )}
-                  >
-                    {item.command}
-                  </span>
-                  <span className="truncate text-muted-foreground-2">
-                    {item.description}
-                  </span>
-                </button>
-              ))}
-            </>
-          )}
+        <SlashMenu
+          menuRef={slashMenuRef}
+          rows={slashRows}
+          highlighted={Math.min(menuIndex, Math.max(0, slashRows.length - 1))}
+          submenuTitle={slashSubmenu === "model" ? "Model" : slashSubmenu === "reasoning" ? "Reasoning" : undefined}
+          onHighlight={setMenuIndex}
+          onSelect={selectSlashRow}
+          onBack={() => {
+            setSlashSubmenu(null);
+            setMenuIndex(0);
+            textareaRef.current?.focus();
+          }}
+        />
+      )}
 
-          {filteredSkills.length > 0 && (
-            <>
-              <div
-                className={cn(
-                  "flex items-center justify-between px-2 py-1 text-micro font-medium text-muted-foreground-2",
-                  filteredCommands.length > 0 &&
-                    "mt-1 border-t-[0.5px] border-border-1 pt-1.5",
-                )}
-              >
-                <span>Skills</span>
-                <span className="tabular-nums opacity-70">
-                  {filteredSkills.length}
-                </span>
-              </div>
-              {filteredSkills.map((skill, skillIdx) => {
-                const idx = filteredCommands.length + skillIdx;
-                return (
-                  <button
-                    key={`${skill.scope}:${skill.name}`}
-                    type="button"
-                    data-slash-idx={idx}
-                    onMouseEnter={() => setMenuIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      selectSkill(skill);
-                    }}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                      idx === menuIndex
-                        ? "bg-popover-hover text-foreground"
-                        : "text-foreground/85",
-                    )}
-                  >
-                    <span className="shrink-0 font-medium text-token-skill">
-                      /{skill.name}
-                    </span>
-                    {skill.description && (
-                      <span className="min-w-0 flex-1 truncate text-muted-foreground-2">
-                        {skill.description}
-                      </span>
-                    )}
-                    {skill.scope !== "user" && (
-                      <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
-                        {skill.scope}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </>
-          )}
-        </div>
+      {mentionHover && !mentionOpen && !slashOpen && (
+        <MentionHoverCard
+          attachment={mentionHover.att}
+          anchor={mentionHover.rect}
+          onMouseEnter={() => {
+            cardHovered.current = true;
+            window.clearTimeout(mentionHoverTimer.current);
+          }}
+          onMouseLeave={() => {
+            cardHovered.current = false;
+            setMentionHover(null);
+          }}
+        />
       )}
 
       {/* Floating categorized @ mention menu */}
@@ -1009,82 +963,11 @@ export function ComposerCard({
       )}
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
-      {hasVisibleAttachments && (
-        <div
-          data-slot="composer-attachments"
-          className="flex flex-col gap-2 px-3.5 pt-3"
-        >
-          {imageAttachments.length > 0 && (
-            <div
-              data-slot="composer-image-thumbnails"
-              className="flex flex-wrap items-center gap-2"
-            >
-              {imageAttachments.map((att) => (
-                <div
-                  key={att.id}
-                  data-slot="composer-image-thumb"
-                  className="group/thumb relative size-12 shrink-0"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setLightboxAttachment(att)}
-                    aria-label={`Preview ${att.name}`}
-                    className="block size-12 cursor-pointer overflow-hidden rounded-lg border border-border-2 bg-secondary outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40"
-                  >
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      className="size-full object-cover"
-                    />
-                  </button>
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveAttachment(att.id);
-                      }}
-                      aria-label={`Remove ${att.name}`}
-                      className="absolute -top-1.5 -right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-full border border-card bg-foreground text-background shadow-plate transition-opacity hover:opacity-85 focus-visible:ring-1 focus-visible:ring-ring/40"
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {nonImageAttachments.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {nonImageAttachments.map((att) => (
-                <span
-                  key={att.id}
-                  className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-full border border-border-1 bg-secondary px-2 font-mono text-micro text-foreground"
-                >
-                  <AttachmentKindIcon kind={att.kind} />
-                  <span className="truncate">{att.name}</span>
-                  {att.size !== undefined && att.kind === "file" && (
-                    <span className="shrink-0 text-[10px] text-muted-foreground-2">
-                      {formatFileSize(att.size)}
-                    </span>
-                  )}
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveAttachment(att.id)}
-                      aria-label={`Remove ${att.name}`}
-                      className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground-2 hover:text-foreground"
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <ComposerAttachmentStrip
+        attachments={attachments}
+        onRemove={onRemoveAttachment}
+        onPreview={setLightboxAttachment}
+      />
 
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight */}
       <div className="relative overflow-hidden">
@@ -1112,6 +995,8 @@ export function ComposerCard({
                     seg.kind === "plan" && "text-token-plan",
                     seg.kind === "btw" && "text-token-btw",
                     seg.kind === "skill" && "text-token-skill",
+                    seg.kind === "mention" &&
+                      "rounded-[3px] bg-[var(--text-link)]/10 text-[var(--text-link)] [box-decoration-break:clone]",
                     hoveredTokenIndex === idx &&
                       "underline decoration-[1.5px] underline-offset-[3px]",
                   )}
@@ -1134,6 +1019,10 @@ export function ComposerCard({
           onMouseMove={handleTextareaMouseMove}
           onMouseLeave={() => {
             if (hoveredTokenIndex !== null) setHoveredTokenIndex(null);
+            window.clearTimeout(mentionHoverTimer.current);
+            mentionHoverTimer.current = window.setTimeout(() => {
+              if (!cardHovered.current) setMentionHover(null);
+            }, 160);
           }}
           onSelect={(e) => {
             setCaretPos(e.currentTarget.selectionStart ?? 0);
@@ -1161,7 +1050,7 @@ export function ComposerCard({
                 render={
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={openFilePicker}
                     aria-label="Attach images or files"
                     data-slot="composer-attach-button"
                     className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -1288,84 +1177,11 @@ export function ComposerCard({
         </div>
       </div>
 
-      {/* Image Lightbox Dialog */}
-      <Dialog
-        open={lightboxAttachment !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setLightboxAttachment(null);
-        }}
-      >
-        <DialogContent
-          data-slot="composer-image-lightbox"
-          className="w-fit min-w-[min(320px,92vw)] max-w-[min(92vw,960px)] gap-2 p-2 sm:max-w-[min(92vw,960px)]"
-        >
-          <DialogTitle className="sr-only">
-            {lightboxAttachment?.name ?? "Image preview"}
-          </DialogTitle>
-          {lightboxAttachment?.dataUrl && (
-            <>
-              <div className="flex max-h-[78dvh] items-center justify-center overflow-hidden rounded-lg bg-section">
-                <img
-                  src={lightboxAttachment.dataUrl}
-                  alt={lightboxAttachment.name}
-                  className="max-h-[78dvh] w-auto max-w-full object-contain"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 px-1.5 pb-0.5 text-caption text-muted-foreground-1">
-                <span className="min-w-0 truncate font-medium text-foreground">
-                  {lightboxAttachment.name}
-                </span>
-                <div className="flex shrink-0 items-center gap-2">
-                  {lightboxAttachment.size !== undefined && (
-                    <span className="font-mono text-micro tabular-nums text-muted-foreground-2">
-                      {formatFileSize(lightboxAttachment.size)}
-                    </span>
-                  )}
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const id = lightboxAttachment.id;
-                        setLightboxAttachment(null);
-                        onRemoveAttachment(id);
-                      }}
-                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-destructive"
-                    >
-                      <Trash2 className="size-3" />
-                      <span>Remove</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      <AttachmentLightbox
+        attachment={lightboxAttachment}
+        onClose={() => setLightboxAttachment(null)}
+        onRemove={onRemoveAttachment}
+      />
     </div>
   );
-}
-
-/** Leading icon of a composer attachment chip, by attachment kind. */
-function AttachmentKindIcon({ kind }: { kind: TurnAttachment["kind"] }): React.JSX.Element {
-  const cls = "size-3 shrink-0 text-muted-foreground-2";
-  switch (kind) {
-    case "mention":
-      return <FileCode2 className={cls} />;
-    case "thread":
-      return <MessageCircle className={cls} />;
-    case "captain":
-      return <Crown className={cls} />;
-    case "issue":
-      return <ListTree className={cls} />;
-    case "pr":
-      return <GitPullRequest className={cls} />;
-    case "person":
-      return <UserRound className={cls} />;
-    case "device":
-      return <Cloud className={cls} />;
-    case "subagent":
-      return <ListTree className={cls} />;
-    default:
-      return <Paperclip className={cls} />;
-  }
 }

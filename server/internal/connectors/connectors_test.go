@@ -90,6 +90,12 @@ func (s *memStore) UpsertExternalConversation(_ context.Context, e protocol.Exte
 	for id, cur := range s.convs {
 		if cur.ConnectorID == e.ConnectorID && cur.ExternalKey == e.ExternalKey {
 			cur.Meta = e.Meta
+			if e.ThreadID != "" {
+				cur.ThreadID = e.ThreadID
+			}
+			if e.DisplayName != "" {
+				cur.DisplayName = e.DisplayName
+			}
 			s.convs[id] = cur
 			return cur, nil
 		}
@@ -514,29 +520,29 @@ func TestLarkGroupNeedsMentionAndAllowedSender(t *testing.T) {
 	// Mentioned by an allowed sender: delivered with the bot mention stripped and others spelled out.
 	stream.push(t, larkEvent("ev-g3", "om_g3", "oc_grp", "group", "ou_me", "text", `{"text":"@_user_1 ask @_user_2 about the deploy"}`, botMention))
 	got := h.sender.wait(t)
-	conv, ok := h.store.convByKey("lark:oc_grp:om_g3")
+	conv, ok := h.store.convByKey("lark:oc_grp")
 	if !ok {
-		t.Fatalf("group conversation not keyed by its root message")
+		t.Fatalf("group conversation not keyed by its chat")
 	}
 	want := fmt.Sprintf("[via lark · conversation %s · from ou_me · group chat oc_grp]\n[lark ids: chat_id=oc_grp chat_type=group message_id=om_g3 sender_open_id=ou_me]\n\nask @Ann about the deploy", conv.ID)
 	if got.message != want {
 		t.Fatalf("message:\n got %q\nwant %q", got.message, want)
 	}
 
-	// A threaded reply under that root joins the same conversation; the bot answers in the thread.
+	// A reply under that message stays in the group's one conversation; the bot answers it.
 	ev := larkEvent("ev-g4", "om_g4", "oc_grp", "group", "ou_me", "text", `{"text":"@_user_1 and staging?"}`, botMention)
 	ev = strings.Replace(ev, `"message_id": "om_g4",`, `"message_id": "om_g4", "root_id": "om_g3", "parent_id": "om_g3",`, 1)
 	stream.push(t, ev)
 	h.sender.wait(t)
-	conv2, _ := h.store.convByKey("lark:oc_grp:om_g3")
+	conv2, _ := h.store.convByKey("lark:oc_grp")
 	if conv2.ID != conv.ID || conv2.Meta.ReplyToMessageID != "om_g4" {
-		t.Fatalf("threaded reply did not join the conversation: %+v", conv2)
+		t.Fatalf("reply did not join the group conversation: %+v", conv2)
 	}
 	if _, err := h.m.Reply(context.Background(), conv.ID, "On it."); err != nil {
 		t.Fatalf("reply: %v", err)
 	}
-	if r := h.api.replies[len(h.api.replies)-1]; r.messageID != "om_g4" || !r.inThread {
-		t.Fatalf("group reply should go to the latest message in its thread: %+v", r)
+	if r := h.api.replies[len(h.api.replies)-1]; r.messageID != "om_g4" || r.inThread {
+		t.Fatalf("group reply should quote the latest message, outside any topic: %+v", r)
 	}
 }
 

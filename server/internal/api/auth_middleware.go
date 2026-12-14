@@ -252,11 +252,25 @@ func (s *Server) turnScope(ctx context.Context, p auth.Principal) TurnScope {
 			return false
 		}
 		th, err := s.db.GetThread(ctx, threadID)
-		return err == nil && th.WorkspaceID == own.WorkspaceID && th.CaptainID == p.ThreadID
+		if err != nil || th.WorkspaceID != own.WorkspaceID {
+			return false
+		}
+		// An integration thread (TON-75) drives the crew it started for its captain.
+		if own.IntegrationBotID != "" && th.CaptainID == own.IntegrationBotID && th.OriginThreadID == own.ID {
+			return true
+		}
+		return th.CaptainID == p.ThreadID
 	}
 	sc.Teammate = func(threadID string) bool {
 		self, ok := load()
-		if !ok || self.CaptainID == "" {
+		if !ok {
+			return false
+		}
+		if self.IntegrationBotID != "" {
+			// An integration thread may message its captain's main thread.
+			return threadID == self.IntegrationBotID
+		}
+		if self.CaptainID == "" {
 			return false
 		}
 		if threadID == self.CaptainID {

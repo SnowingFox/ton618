@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -170,6 +171,52 @@ func (a *sdkLarkAPI) ResolveEmails(ctx context.Context, emails []string) (map[st
 		}
 	}
 	return out, nil
+}
+
+// ChatName returns a chat's name (GET /open-apis/im/v1/chats/{chat_id}).
+func (a *sdkLarkAPI) ChatName(ctx context.Context, chatID string) (string, error) {
+	resp, err := a.client.Get(ctx, "/open-apis/im/v1/chats/"+url.PathEscape(chatID), nil, larkcore.AccessTokenTypeTenant)
+	if err != nil {
+		return "", err
+	}
+	var body struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
+		return "", err
+	}
+	if body.Code != 0 {
+		return "", fmt.Errorf("chat info: %s (code %d)", body.Msg, body.Code)
+	}
+	return body.Data.Name, nil
+}
+
+// UserName returns a user's name (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
+func (a *sdkLarkAPI) UserName(ctx context.Context, openID string) (string, error) {
+	resp, err := a.client.Get(ctx, "/open-apis/contact/v3/users/"+url.PathEscape(openID)+"?user_id_type=open_id", nil, larkcore.AccessTokenTypeTenant)
+	if err != nil {
+		return "", err
+	}
+	var body struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			User struct {
+				Name string `json:"name"`
+			} `json:"user"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
+		return "", err
+	}
+	if body.Code != 0 {
+		return "", fmt.Errorf("user info: %s (code %d)", body.Msg, body.Code)
+	}
+	return body.Data.User.Name, nil
 }
 
 // newLarkEventDispatcher routes the events a QR-created app is subscribed to. Reactions arrive
@@ -523,6 +570,11 @@ type ReplyFile struct {
 type ReplyInput struct {
 	Text  string
 	Files []ReplyFile
+	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
+	// captain's turn; SenderID / SenderName say who, for the conversation log.
+	FromOwner  bool
+	SenderID   string
+	SenderName string
 }
 
 // isReplyImage reports whether a reply file can go out as an inline image (type and size).
