@@ -51,6 +51,39 @@ function syncAuthMeToWorkspaceStore(me: AuthMe): void {
   }
 }
 
+/**
+ * The caller's role in their active workspace: the membership row for that workspace, else the
+ * principal's own role (API keys and sessions carry the membership role since TON-105).
+ */
+export function activeWorkspaceRole(me: AuthMe | undefined | null): string | undefined {
+  if (!me) return undefined;
+  const wsId = me.activeWorkspaceId || me.workspaceId;
+  return me.workspaces?.find((w) => w.id === wsId)?.role ?? me.role;
+}
+
+/**
+ * Whether the caller may change workspace-wide configuration that runs inside other members'
+ * agents (TON-126): shared MCP servers and skills, project environments, instructions, setup
+ * scripts, default model and device, shared providers and targets. Owners, admins and the local
+ * owner may; members read it and keep their personal config. Unknown (still loading) is false,
+ * so a member never sees an enabled control flip to disabled.
+ */
+export function canChangeWorkspaceConfig(me: AuthMe | undefined | null): boolean {
+  if (!me) return false;
+  if (me.kind === "local_owner") return true;
+  const role = activeWorkspaceRole(me);
+  return role === "owner" || role === "admin";
+}
+
+/** canChangeWorkspaceConfig for the signed-in caller; `loading` while /auth/me is in flight. */
+export function useCanChangeWorkspaceConfig(): { canChange: boolean; loading: boolean } {
+  const me = useAuthMe();
+  return { canChange: canChangeWorkspaceConfig(me.data), loading: me.isLoading };
+}
+
+/** Copy shown next to a workspace setting a member can read but not change (TON-126). */
+export const ADMIN_ONLY_HINT = "Only admins can change this";
+
 /** The caller with their GitHub link (401 → signed out on a remote server). */
 export function useAuthMe(options?: Overrides<AuthMe, ReturnType<typeof queryKeys.auth.me>>) {
   const api = useApi();

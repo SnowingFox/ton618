@@ -23,6 +23,8 @@ import {
   useProbeQuotas,
   useUpdateProvider,
   SECRET_MASK_PREFIX,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type ProbeProviderResult,
   type ProviderConfig,
   type ProviderWireApi,
@@ -149,6 +151,8 @@ export function AddConnectionSheet({
   const isDesktop = platform.isDesktop;
   const createProvider = useCreateProvider();
   const updateProvider = useUpdateProvider();
+  // TON-126: a workspace connection is in every member's model routes; members keep personal ones.
+  const { canChange: canShare } = useCanChangeWorkspaceConfig();
   const probeProvider = useProbeProvider();
   const discoverProviders = useDiscoverProviders();
   const probeQuotas = useProbeQuotas();
@@ -881,6 +885,9 @@ export function AddConnectionSheet({
                           );
                         })}
                       </div>
+                      {!canShare && (
+                        <span className="text-[11.5px] text-muted-foreground-3">{ADMIN_ONLY_HINT}</span>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1505,15 +1512,22 @@ export function AddConnectionSheet({
                           ] as const
                         ).map((opt) => {
                           const active = scope === opt.value;
+                          // Members can't share; a saved shared connection stays shared (no owner).
+                          const locked =
+                            !active &&
+                            ((opt.value === "workspace" && !canShare) ||
+                              (opt.value === "personal" && editingProvider?.scope === "workspace"));
                           return (
                             <button
                               key={opt.value}
                               type="button"
                               role="radio"
                               aria-checked={active}
+                              disabled={locked}
+                              title={locked ? ADMIN_ONLY_HINT : undefined}
                               onClick={() => setScope(opt.value)}
                               className={cn(
-                                "flex cursor-pointer items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
+                                "flex cursor-pointer items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50",
                                 active
                                   ? "bg-secondary/85 text-foreground ring-1 ring-foreground/20"
                                   : "bg-secondary/35 text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",

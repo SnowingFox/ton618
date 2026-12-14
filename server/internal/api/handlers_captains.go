@@ -358,6 +358,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
+	if !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+		return
+	}
 	cwd := strings.TrimSpace(in.Cwd)
 	branch := strings.TrimSpace(in.Branch)
 	harnessID := in.Harness
@@ -603,6 +606,15 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		existing.Pinned = *in.Pinned
 	}
 	if in.BotConfig != nil {
+		// Only a changed crew target is checked: a form that sends the whole config back keeps
+		// saving when the bot's owner picked their own device earlier.
+		prevCrew := ""
+		if existing.BotConfig != nil {
+			prevCrew = strings.TrimSpace(existing.BotConfig.CrewTargetID)
+		}
+		if strings.TrimSpace(in.BotConfig.CrewTargetID) != prevCrew && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
+			return
+		}
 		existing.BotConfig = in.BotConfig
 	}
 	demoted := false
@@ -768,4 +780,20 @@ func (s *Server) handleFleetSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+// botConfigTargetsUsable 404s when a bot's crew defaults name a target the caller may not use
+// (another workspace's, or a teammate's personal device: TON-126). Crew threads would otherwise
+// be spawned there by the bot, outside the per-thread target checks. Machines are checked when
+// a crew thread starts on them (machineTargetForThread).
+func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, cfg *protocol.BotConfig) bool {
+	if cfg == nil || strings.TrimSpace(cfg.CrewTargetID) == "" {
+		return true
+	}
+	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(cfg.CrewTargetID))
+	if err != nil || !s.canAccessTarget(r.Context(), auth.FromContext(r.Context()), tgt) {
+		writeError(w, http.StatusNotFound, "not_found", "crew target not found")
+		return false
+	}
+	return true
 }
