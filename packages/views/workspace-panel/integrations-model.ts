@@ -5,6 +5,24 @@ import type {
   PullRequestInfo,
 } from "@ton618/core";
 
+/** Sub-views of a connection, in order: Progress first and selected by default (TON-90). */
+export const INTEGRATION_VIEWS = ["Progress", "Conversations"] as const;
+export type IntegrationView = (typeof INTEGRATION_VIEWS)[number];
+export const DEFAULT_INTEGRATION_VIEW: IntegrationView = INTEGRATION_VIEWS[0];
+
+/**
+ * The quiet second line of a conversation row: what is running and the issues, else for a DM
+ * the ton618 account the person linked (a hint; the row itself shows their Lark name).
+ */
+export function conversationSubtitle(
+  c: Pick<IntegrationConversation, "kind" | "workingThreadCount" | "activeCrewCount" | "issueCount" | "linkedUserName">,
+): string {
+  const meta = conversationMetaLine(c);
+  if (meta) return meta;
+  const linked = c.linkedUserName?.trim();
+  return c.kind === "dm" && linked ? `Linked to ${linked}` : "";
+}
+
 /** Filter chips of the Integrations view. */
 export type IntegrationFilter = "all" | "dms" | "groups" | "needs_you";
 

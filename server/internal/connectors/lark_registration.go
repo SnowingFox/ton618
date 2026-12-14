@@ -55,9 +55,11 @@ const (
 
 // larkRegistrationAddons pre-fills what the connector needs on the app creation page: read direct
 // messages and group @-mentions, read a chat's recent messages (group context) and their images
-// and files, reply as the bot (text, cards, images, files), the "Typing" reaction, and the message
-// event. All are standard app scopes that need no admin review; im:message.group_msg (every group
-// message) is left out on purpose because it is a sensitive scope.
+// and files, reply as the bot (text, cards, images, files), the "Typing" reaction, people's names
+// and avatars (contact:user.base:readonly, plus contact:user.basic_profile:readonly for names
+// outside the app's contact data range), group names (im:chat:readonly), and the message event.
+// All are standard ("普通") app scopes that need no admin review; im:message.group_msg (every
+// group message) is left out on purpose because it is a sensitive scope.
 var larkRegistrationAddons = map[string]any{
 	"scopes": map[string][]string{
 		"tenant": LarkQRScopes,
@@ -75,6 +77,20 @@ var LarkQRScopes = []string{
 	"im:message:send_as_bot",
 	"im:resource",
 	"im:message.reactions:write_only",
+	// TON-90: names and avatars of people and group chats.
+	"contact:user.base:readonly",
+	"contact:user.basic_profile:readonly",
+	"im:chat:readonly",
+}
+
+// LarkProfileScopes are the scopes added in TON-90 for names and avatars. Bots created before
+// then lack them; LarkScopeGrantURL opens the console page that adds them in one step.
+var LarkProfileScopes = []string{"contact:user.base:readonly", "contact:user.basic_profile:readonly", "im:chat:readonly"}
+
+// LarkScopeGrantURL is the developer-console page that pre-selects scopes for an app (the link
+// Feishu itself puts in "scope required" errors). The app owner confirms and publishes a version.
+func LarkScopeGrantURL(region, appID string, scopes []string) string {
+	return LarkConsoleURL(region, appID) + "/auth?q=" + strings.Join(scopes, ",") + "&op_from=openapi&token_type=tenant"
 }
 
 // LarkConsoleURL is the developer-console page of a Feishu or Lark app.

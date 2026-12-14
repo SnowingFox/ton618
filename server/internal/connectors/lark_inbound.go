@@ -268,11 +268,18 @@ func (r *larkRunner) handle(ctx context.Context, msg LarkMessage) error {
 }
 
 // identify returns the ton618 user behind a message. ok=false means the message stops here (a
-// link was sent or the sender was refused).
+// link was sent or the sender was refused). Every message runs the whole check again: the
+// group-chat switch, the account link, workspace membership, and the connector's access policy
+// (TON-90), so a change to any of them applies to the very next message.
 func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, bool, error) {
 	ids := r.m.deps.Identities
+	policy := r.m.currentLarkAccess(ctx, r.conn.ID, r.cfg)
+	if msg.ChatType != "p2p" && !*policy.GroupChats {
+		r.replyNotice(ctx, msg, "I only answer direct messages here. Message me directly instead.")
+		return "", false, nil
+	}
 	if r.isAllowListed(msg) {
-		return "", true, nil // allow-listed: the workspace owner speaks for them
+		return "", true, nil // legacy allow-list: the workspace owner speaks for them
 	}
 	if ids == nil {
 		r.setNotice(fmt.Sprintf("Ignored a message from %s (not in allowed users).", firstNonEmpty(msg.SenderOpen, "an unknown sender")))
@@ -293,7 +300,45 @@ func (r *larkRunner) identify(ctx context.Context, msg LarkMessage) (string, boo
 		r.replyNotice(ctx, msg, "Sorry, your ton618 account is no longer a member of the workspace this bot belongs to, so it can't take requests from you. Ask a workspace admin to invite you again.")
 		return "", false, nil
 	}
+	if !LarkAccessAllows(policy, userID, msg) {
+		r.replyNotice(ctx, msg, "Sorry, this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
+		return "", false, nil
+	}
 	return userID, true, nil
+}
+
+// currentLarkAccess reads the connector's access policy from the store, so an edit applies to
+// the next message even before its runner restarts; it falls back to the runner's copy.
+func (m *Manager) currentLarkAccess(ctx context.Context, connectorID string, cfg protocol.LarkConnectorConfig) protocol.LarkAccessPolicy {
+	if fresh, err := m.deps.Store.GetConnector(ctx, connectorID); err == nil && fresh.Lark != nil {
+		return fresh.Lark.EffectiveLarkAccess()
+	}
+	return cfg.EffectiveLarkAccess()
+}
+
+// LarkAccessAllows applies a connector's access policy to a linked workspace member (userID)
+// writing msg. Members mode lets every member in; allowlist mode only listed people, or anyone
+// writing from a listed group chat. The group-chat switch is checked before linking.
+func LarkAccessAllows(p protocol.LarkAccessPolicy, userID string, msg LarkMessage) bool {
+	if msg.ChatType != "p2p" && p.GroupChats != nil && !*p.GroupChats {
+		return false
+	}
+	if p.Mode != protocol.LarkAccessAllowlist {
+		return true
+	}
+	for _, id := range p.People {
+		if strings.TrimSpace(id) == userID && userID != "" {
+			return true
+		}
+	}
+	if msg.ChatType != "p2p" {
+		for _, g := range p.Groups {
+			if strings.TrimSpace(g) == msg.ChatID && msg.ChatID != "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sendBindLink DMs an unlinked sender a one-time link to connect their ton618 account. The link
@@ -529,8 +574,12 @@ func (m *Manager) deliverLark(ctx context.Context, c protocol.Connector, msg Lar
 	body = append(body, text)
 	in.text = strings.TrimSpace(strings.Join(body, "\n\n"))
 	in.preview = msg.Text
-	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen, userID)
-	in.senderName = senderProf.Name
+	senderProf := m.larkSenderProfile(ctx, c, api, msg.SenderOpen)
+	in.senderName = firstNonEmpty(senderProf.Name, m.larkLinkedName(ctx, c, msg.SenderOpen, userID))
+	in.metaSender = firstNonEmpty(msg.SenderOpen, "unknown")
+	if senderProf.Name != "" {
+		in.metaSender = senderProf.Name + " (" + in.metaSender + ")"
+	}
 	if msg.ChatType == "p2p" {
 		in.displayName = senderProf.Name
 		in.avatarURL = senderProf.AvatarURL
@@ -711,6 +760,11 @@ func (m *Manager) DeliverLinkedLark(ctx context.Context, connectorID string, p L
 	r := &larkRunner{m: m, conn: c, rep: &reporter{m: m, id: c.ID}}
 	if c.Lark != nil {
 		r.cfg = *c.Lark
+	}
+	// The held message faces the same access policy as any other (TON-90).
+	if !LarkAccessAllows(r.cfg.EffectiveLarkAccess(), userID, msg) {
+		r.replyNotice(ctx, msg, "You're linked, but this bot is limited to specific people and groups, and you're not on the list. Ask whoever manages it in ton618 to add you.")
+		return nil
 	}
 	r.replyNotice(ctx, msg, "You're linked. Working on your message now.")
 	if handled, err := r.command(ctx, msg, userID); handled || err != nil {

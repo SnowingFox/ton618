@@ -161,6 +161,8 @@ type Manager struct {
 	convLocks conversationLocks
 	// profiles caches Lark display names and avatars (people and chats) for conversation titles.
 	profiles larkProfileCache
+	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
+	scopes scopeFlags
 }
 
 type runnerHandle struct {
@@ -499,8 +501,12 @@ type inbound struct {
 	displayName string
 	// avatarURL is the resolved person (DM) or group chat avatar URL.
 	avatarURL string
-	// senderName is the sender's display name for the conversation log.
+	// senderName is the sender's display name for the conversation log and the turn header.
 	senderName string
+	// metaSender is what the conversation remembers as its latest sender (meta.sender). For Lark
+	// it is only ever the Lark name, never a linked ton618 account's, because a DM falls back to
+	// meta.sender for its title (TON-90). Empty means use sender.
+	metaSender string
 	// onPaused runs instead of delivery when the conversation is paused.
 	onPaused func()
 }
@@ -518,7 +524,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		return "", err
 	}
 	meta := in.meta
-	meta.Sender = in.sender
+	meta.Sender = firstNonEmpty(in.metaSender, in.sender)
 	meta.Where = in.where
 	meta.LastMessageID = in.externalID
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)

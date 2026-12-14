@@ -221,8 +221,20 @@ func TestLarkBindLinkFlow(t *testing.T) {
 	if rec := as(outsider, http.MethodGet, "/api/connectors/"+conn.ID+"/identities", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("outsider listed identities: %d", rec.Code)
 	}
-	if rec := as(member, http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID, ""); rec.Code != http.StatusNoContent {
-		t.Fatalf("unlink: %d %s", rec.Code, rec.Body.String())
+	// TON-90: a plain member can see links but not remove them on a captain they don't own.
+	if rec := as(member, http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("member unlinked on someone else's captain: %d %s", rec.Code, rec.Body.String())
+	}
+	admin := member
+	asAdmin := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, nil)
+		req = req.WithContext(auth.WithPrincipal(req.Context(), auth.Principal{Kind: auth.PrincipalUser, UserID: admin.ID, WorkspaceID: admin.WorkspaceID, Role: auth.RoleAdmin, Scopes: []auth.Scope{auth.ScopeAll}}))
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := asAdmin(http.MethodDelete, "/api/connectors/"+conn.ID+"/identities/"+linked[0].ID); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlink as admin: %d %s", rec.Code, rec.Body.String())
 	}
 	if _, err := store.GetConnectorIdentity(ctx, conn.ID, "ou_ada"); err == nil {
 		t.Fatal("identity still linked")

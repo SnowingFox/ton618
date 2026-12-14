@@ -1,8 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import type { Connector } from "@ton618/core";
 import {
+  LARK_PROFILE_SCOPES,
+  LARK_REQUIRED_SCOPES,
   botLarkConnectors,
+  effectiveLarkAccess,
+  larkAccessSummary,
   larkBotChatUrl,
+  larkChatUrl,
+  larkScopeGrantUrl,
+  parseLarkGroupIds,
   larkConnectionPhase,
   larkConnectionView,
   larkConsoleUrl,
@@ -138,5 +145,44 @@ describe("larkQrPhase (TON-72)", () => {
     expect(captainLarkSummary([c("a", "b1")], "b1")).toBe("Connected · bot-a");
     expect(captainLarkSummary([c("a", "b1", { enabled: false })], "b1")).toBe("Disabled · bot-a");
     expect(captainLarkSummary([c("a", "b1"), c("b", "b1")], "b1")).toBe("2 bots connected");
+  });
+});
+
+describe("TON-90: names, links and access", () => {
+  test("QR setup asks for names and group names", () => {
+    for (const scope of ["contact:user.base:readonly", "contact:user.basic_profile:readonly", "im:chat:readonly"]) {
+      expect(LARK_REQUIRED_SCOPES).toContain(scope as (typeof LARK_REQUIRED_SCOPES)[number]);
+      expect(LARK_PROFILE_SCOPES).toContain(scope as (typeof LARK_PROFILE_SCOPES)[number]);
+    }
+  });
+
+  test("scope grant and chat links", () => {
+    expect(larkScopeGrantUrl("feishu", "cli_x")).toBe(
+      "https://open.feishu.cn/app/cli_x/auth?q=contact:user.base:readonly,contact:user.basic_profile:readonly,im:chat:readonly&op_from=openapi&token_type=tenant",
+    );
+    expect(larkScopeGrantUrl("lark", "cli_x", ["im:chat:readonly"])).toBe(
+      "https://open.larksuite.com/app/cli_x/auth?q=im:chat:readonly&op_from=openapi&token_type=tenant",
+    );
+    expect(larkChatUrl("feishu", "oc_1")).toBe("https://applink.feishu.cn/client/chat/open?openChatId=oc_1");
+    expect(larkChatUrl("lark", "oc_1")).toBe("https://applink.larksuite.com/client/chat/open?openChatId=oc_1");
+  });
+
+  test("access defaults to linked members in DMs and groups", () => {
+    const a = effectiveLarkAccess(lark({}));
+    expect(a).toEqual({ mode: "members", people: [], groups: [], groupChats: true });
+    expect(larkAccessSummary(a)).toBe("Linked workspace members");
+    expect(larkAccessSummary({ ...a, groupChats: false })).toBe("Linked workspace members · direct messages only");
+  });
+
+  test("allowlist summary counts people and groups", () => {
+    const base = effectiveLarkAccess(lark({ lark: { appId: "cli", domain: "feishu", allowedUsers: [], access: { mode: "allowlist", people: ["u1"], groups: [] } } }));
+    expect(larkAccessSummary(base)).toBe("1 person");
+    expect(larkAccessSummary({ ...base, people: ["u1", "u2"], groups: ["oc_1"] })).toBe("2 people, 1 group");
+    expect(larkAccessSummary({ ...base, people: [] })).toBe("Nobody yet");
+  });
+
+  test("group ids are parsed from pasted text", () => {
+    expect(parseLarkGroupIds("oc_a1, oc_b2\noc_a1  nope")).toEqual({ ids: ["oc_a1", "oc_b2"], invalid: ["nope"] });
+    expect(parseLarkGroupIds("  ")).toEqual({ ids: [], invalid: [] });
   });
 });
