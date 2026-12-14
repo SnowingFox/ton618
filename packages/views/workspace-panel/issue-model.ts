@@ -612,65 +612,250 @@ function prRef(data: Record<string, unknown> | undefined): string {
   return dataString(data, "prUrl") || "a pull request";
 }
 
-/** One human line per event ("changed status from Todo to In progress"). */
-export function describeIssueEvent(ev: IssueEvent): string {
+/** Thread target referenced by an issue event (assignee, linked/unlinked thread). */
+export interface IssueEventThreadRef {
+  id?: string;
+  code?: string;
+  title?: string;
+}
+
+/** One styled fragment of a human-readable issue event description. */
+export interface IssueEventPart {
+  text: string;
+  /** Entity or value text renders at normal weight (action words stay muted). */
+  emphasis?: boolean;
+  /** When this fragment names a thread, callers can render a clickable/hoverable thread chip. */
+  threadRef?: IssueEventThreadRef;
+}
+
+function threadRefMeta(
+  data: Record<string, unknown> | undefined,
+  fallbackId?: string,
+): IssueEventThreadRef | undefined {
+  const id = dataString(data, "threadId") || fallbackId || undefined;
+  const code = dataString(data, "threadCode") || undefined;
+  const title = dataString(data, "threadTitle") || undefined;
+  if (!id && !code && !title) return undefined;
+  return { id, code, title };
+}
+
+/** Structured human description for an event so callers can style action vs entity text. */
+export function describeIssueEventParts(ev: IssueEvent): IssueEventPart[] {
   const data = ev.data;
   switch (ev.kind) {
     case "created":
-      return "created the issue";
+      return [{ text: "created the issue" }];
     case "status_changed":
       return ev.from
-        ? `changed status from ${statusLabel(ev.from)} to ${statusLabel(ev.to)}`
-        : `set status to ${statusLabel(ev.to)}`;
+        ? [
+            { text: "changed status from " },
+            { text: statusLabel(ev.from), emphasis: true },
+            { text: " to " },
+            { text: statusLabel(ev.to), emphasis: true },
+          ]
+        : [
+            { text: "set status to " },
+            { text: statusLabel(ev.to), emphasis: true },
+          ];
     case "priority_changed":
       return ev.from
-        ? `changed priority from ${priorityLabel(ev.from)} to ${priorityLabel(ev.to)}`
-        : `set priority to ${priorityLabel(ev.to)}`;
+        ? [
+            { text: "changed priority from " },
+            { text: priorityLabel(ev.from), emphasis: true },
+            { text: " to " },
+            { text: priorityLabel(ev.to), emphasis: true },
+          ]
+        : [
+            { text: "set priority to " },
+            { text: priorityLabel(ev.to), emphasis: true },
+          ];
     case "assignee_changed": {
-      if (!ev.to) return "removed the assignee";
+      if (!ev.to) return [{ text: "removed the assignee" }];
       const who = threadRef(data, ev.to);
-      return who ? `assigned ${who}` : "changed the assignee";
+      return who
+        ? [
+            { text: "assigned " },
+            { text: who, emphasis: true, threadRef: threadRefMeta(data, ev.to) },
+          ]
+        : [{ text: "changed the assignee" }];
     }
     case "title_changed":
-      return ev.to ? `renamed the issue to “${ev.to}”` : "changed the title";
+      return ev.to
+        ? [{ text: "renamed the issue to " }, { text: `“${ev.to}”`, emphasis: true }]
+        : [{ text: "changed the title" }];
     case "description_edited":
-      return "edited the description";
+      return [{ text: "edited the description" }];
     case "due_changed":
-      return ev.to ? `set the due date to ${formatDueDate(ev.to)}` : "cleared the due date";
+      return ev.to
+        ? [{ text: "set the due date to " }, { text: formatDueDate(ev.to), emphasis: true }]
+        : [{ text: "cleared the due date" }];
     case "labels_changed": {
       const added = dataList(data, "added");
       const removed = dataList(data, "removed");
-      const parts: string[] = [];
-      if (added.length) parts.push(`added ${added.join(", ")}`);
-      if (removed.length) parts.push(`removed ${removed.join(", ")}`);
-      return parts.length ? `${parts.join(" and ")} label${added.length + removed.length === 1 ? "" : "s"}` : "updated the labels";
+      const out: IssueEventPart[] = [];
+      if (added.length) {
+        out.push({ text: "added " }, { text: added.join(", "), emphasis: true });
+      }
+      if (removed.length) {
+        if (out.length) out.push({ text: " and " });
+        out.push({ text: "removed " }, { text: removed.join(", "), emphasis: true });
+      }
+      if (out.length) {
+        out.push({ text: ` label${added.length + removed.length === 1 ? "" : "s"}` });
+        return out;
+      }
+      return [{ text: "updated the labels" }];
     }
     case "parent_set": {
       const parent = ev.to || dataString(data, "parentCode");
-      return parent ? `set the parent to ${parent}` : "removed the parent";
+      return parent
+        ? [{ text: "set the parent to " }, { text: parent, emphasis: true }]
+        : [{ text: "removed the parent" }];
     }
     case "sub_issue_added": {
       const code = dataString(data, "subIssueCode") || ev.to;
-      return code ? `added sub-issue ${code}` : "added a sub-issue";
+      return code
+        ? [{ text: "added sub-issue " }, { text: code, emphasis: true }]
+        : [{ text: "added a sub-issue" }];
     }
     case "sub_issue_removed": {
       const code = dataString(data, "subIssueCode") || ev.from;
-      return code ? `removed sub-issue ${code}` : "removed a sub-issue";
+      return code
+        ? [{ text: "removed sub-issue " }, { text: code, emphasis: true }]
+        : [{ text: "removed a sub-issue" }];
     }
     case "linked":
       if (dataString(data, "prNumber") || dataString(data, "prUrl")) {
-        return `linked PR ${prRef(data)}`;
+        return [{ text: "linked PR " }, { text: prRef(data), emphasis: true }];
       }
-      return `linked ${threadRef(data) || "a thread"}`;
+      {
+        const ref = threadRef(data);
+        return ref
+          ? [
+              { text: "linked " },
+              { text: ref, emphasis: true, threadRef: threadRefMeta(data, ev.to) },
+            ]
+          : [{ text: "linked a thread" }];
+      }
     case "unlinked":
       if (dataString(data, "prNumber") || dataString(data, "prUrl")) {
-        return `unlinked PR ${prRef(data)}`;
+        return [{ text: "unlinked PR " }, { text: prRef(data), emphasis: true }];
       }
-      return `unlinked ${threadRef(data) || "a thread"}`;
+      {
+        const ref = threadRef(data);
+        return ref
+          ? [
+              { text: "unlinked " },
+              { text: ref, emphasis: true, threadRef: threadRefMeta(data, ev.from) },
+            ]
+          : [{ text: "unlinked a thread" }];
+      }
     case "commented":
-      return "commented";
+      return [{ text: "commented" }];
     default:
-      return String(ev.kind).replace(/_/g, " ");
+      return [{ text: String(ev.kind).replace(/_/g, " ") }];
+  }
+}
+
+/** One human line per event ("changed status from Todo to In progress"). */
+export function describeIssueEvent(ev: IssueEvent): string {
+  return describeIssueEventParts(ev)
+    .map((p) => p.text)
+    .join("");
+}
+
+/**
+ * Index of the first unread activity entry where the "New" divider belongs, or null.
+ * - When `lastReadAt` is known: first non-user entry newer than `lastReadAt`.
+ * - On first visit (no `lastReadAt`): only when the issue needs the owner (`needsYou`),
+ *   place the divider above the first non-user entry after the last user entry.
+ */
+export function findUnreadActivityIndex(
+  entries: readonly ActivityEntry[],
+  opts: { lastReadAt?: string | null; needsYou?: boolean } = {},
+): number | null {
+  if (entries.length === 0) return null;
+  const lastReadMs = opts.lastReadAt ? timeMs(opts.lastReadAt) : 0;
+  if (lastReadMs > 0) {
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      if (entry.actor.kind === "user") continue;
+      if (timeMs(entry.createdAt) > lastReadMs) return i;
+    }
+    return null;
+  }
+  if (!opts.needsYou) return null;
+  let lastUserIdx = -1;
+  for (let i = 0; i < entries.length; i++) {
+    if (entries[i]!.actor.kind === "user") lastUserIdx = i;
+  }
+  for (let i = lastUserIdx + 1; i < entries.length; i++) {
+    if (entries[i]!.actor.kind !== "user") return i;
+  }
+  return null;
+}
+
+export const ISSUE_ACTIVITY_SEEN_KEY = "ton618.issue-activity-seen";
+const ISSUE_ACTIVITY_SEEN_MAX = 500;
+
+function getActivitySeenStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readSeenMap(storage: Storage): Record<string, string> {
+  try {
+    const raw = storage.getItem(ISSUE_ACTIVITY_SEEN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Last ISO timestamp the owner saw activity for `issueId` in this browser, or null. */
+export function readIssueActivitySeen(issueId: string): string | null {
+  if (!issueId) return null;
+  const storage = getActivitySeenStorage();
+  if (!storage) return null;
+  return readSeenMap(storage)[issueId] ?? null;
+}
+
+/** Persist the latest seen activity timestamp for `issueId` (monotonic, LRU-capped). */
+export function writeIssueActivitySeen(issueId: string, iso: string): void {
+  if (!issueId || !iso) return;
+  const nextMs = timeMs(iso);
+  if (nextMs <= 0) return;
+  const storage = getActivitySeenStorage();
+  if (!storage) return;
+  try {
+    const map = readSeenMap(storage);
+    const prevMs = timeMs(map[issueId]);
+    if (prevMs >= nextMs) return;
+    map[issueId] = iso;
+    const keys = Object.keys(map);
+    if (keys.length > ISSUE_ACTIVITY_SEEN_MAX) {
+      keys.sort((a, b) => timeMs(map[b]) - timeMs(map[a]));
+      const trimmed: Record<string, string> = {};
+      for (const k of keys.slice(0, ISSUE_ACTIVITY_SEEN_MAX)) {
+        trimmed[k] = map[k]!;
+      }
+      storage.setItem(ISSUE_ACTIVITY_SEEN_KEY, JSON.stringify(trimmed));
+    } else {
+      storage.setItem(ISSUE_ACTIVITY_SEEN_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Storage quota or private mode; ignore silently.
   }
 }
 

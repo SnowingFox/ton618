@@ -4,7 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  MessageCircle,
+  MessageSquare,
   Search,
   Tag,
   X,
@@ -372,7 +372,7 @@ export function BotAvatar({
   );
 }
 
-/** A thread's glyph: a soft round chat bubble (titled with the thread's code for hover). */
+/** A thread's canonical glyph: the crisp square MessageSquare icon (titled with code for hover). */
 export function ThreadChip({
   code,
   title,
@@ -385,7 +385,7 @@ export function ThreadChip({
   className?: string;
 }): React.JSX.Element {
   return (
-    <MessageCircle
+    <MessageSquare
       aria-hidden="true"
       data-slot="thread-chip"
       data-thread-code={code}
@@ -394,7 +394,7 @@ export function ThreadChip({
       style={{ width: size, height: size }}
     >
       {title || code ? <title>{[code, title].filter(Boolean).join(" ")}</title> : null}
-    </MessageCircle>
+    </MessageSquare>
   );
 }
 
@@ -405,7 +405,7 @@ function userInitials(name: string | undefined): string {
   return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
 }
 
-/** Avatar for an activity actor: bot tile, thread chip, user initials or a system dot. */
+/** Avatar for an activity actor: bot tile, canonical square thread glyph, user initials or a system dot. */
 export function ActorAvatar({
   kind,
   name,
@@ -423,7 +423,19 @@ export function ActorAvatar({
     return <BotAvatar bot={bot ?? { name: name || "Captain" }} size={size} />;
   }
   if (kind === "thread") {
-    return <ThreadChip code={threadCode} title={name} size={size} />;
+    const iconSize = Math.max(11, Math.round(size * 0.75));
+    return (
+      <span
+        aria-hidden="true"
+        data-slot="actor-thread-glyph"
+        data-thread-code={threadCode}
+        title={[threadCode, name].filter(Boolean).join(" ") || undefined}
+        className="inline-grid shrink-0 place-items-center text-muted-foreground-2"
+        style={{ width: size, height: size }}
+      >
+        <MessageSquare strokeWidth={1.75} style={{ width: iconSize, height: iconSize }} />
+      </span>
+    );
   }
   if (kind === "user") {
     return (
