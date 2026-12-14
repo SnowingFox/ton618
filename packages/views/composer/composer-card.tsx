@@ -4,12 +4,8 @@ import {
   ArrowUp,
   CornerDownLeft,
   ListTodo,
-  MessageCircleQuestion,
-  Minimize2,
   Plus,
   Square,
-  Trash2,
-  Zap,
 } from "lucide-react";
 import {
   useComposerStore,
@@ -33,6 +29,7 @@ import {
 } from "@ton618/ui";
 import { ModelPicker } from "../model-picker/model-picker";
 import {
+  filterCompatibleModels,
   findModelEntry,
   isModelSelectable,
   pickCompatibleModel,
@@ -67,6 +64,8 @@ import {
 import { ContextUsageButton } from "./context-usage-popover";
 import { HarnessMenu } from "./harness-menu";
 import { MentionMenu } from "./mention-menu";
+import { EFFORT_OPTIONS, SlashMenu, type SlashRow } from "./slash-menu";
+import { useNavigation } from "../navigation";
 import {
   buildMentionRows,
   mentionInsertText,
@@ -182,6 +181,7 @@ export function ComposerCard({
 }: ComposerCardProps): React.JSX.Element {
   const { threadId: routeThreadId } = useParams<{ threadId?: string }>();
   const resolvedThreadId = threadId !== undefined ? threadId : routeThreadId;
+  const nav = useNavigation();
   const enterToSend = useThemeStore((s) => s.enterToSend);
   const favorites = useComposerStore((s) => s.favorites);
   const storeDraft = useComposerStore((s) =>
@@ -311,7 +311,33 @@ export function ComposerCard({
         : mentionToken.query.trim() && Object.values(mentionData.loading).some(Boolean)),
   );
 
-  const slashOpen = Boolean(slashToken && slashEntries.length > 0);
+  const [slashSubmenu, setSlashSubmenu] = React.useState<"model" | "reasoning" | null>(null);
+  React.useEffect(() => {
+    if (!slashToken) setSlashSubmenu(null);
+  }, [slashToken]);
+  const slashRows = React.useMemo<SlashRow[]>(() => {
+    if (slashSubmenu === "model") {
+      const q = (slashToken?.query ?? "").replace(/^model\s*/, "").trim().toLowerCase();
+      return filterCompatibleModels(models ?? [], harness)
+        .filter((m) => !m.older)
+        .filter((m) => !q || m.name.toLowerCase().includes(q) || m.key.toLowerCase().includes(q))
+        .slice(0, 40)
+        .map((m) => ({ kind: "model" as const, model: m, active: m.key === modelKey && m.routeId === routeId }));
+    }
+    if (slashSubmenu === "reasoning") {
+      const current = findModelEntry(models ?? [], modelKey, routeId);
+      const allowed = current?.efforts && current.efforts.length > 0 ? new Set(current.efforts) : null;
+      return EFFORT_OPTIONS.filter((o) => !allowed || allowed.has(o.id)).map((o) => ({
+        kind: "effort" as const,
+        effort: o.id,
+        label: o.label,
+        active: o.id === effort,
+      }));
+    }
+    return slashEntries.map((e): SlashRow => (e.kind === "command" ? { kind: "command", command: e.command } : { kind: "skill", skill: e.skill }));
+  }, [slashSubmenu, slashToken?.query, models, harness, modelKey, routeId, effort, slashEntries]);
+
+  const slashOpen = Boolean(slashToken && (slashRows.length > 0 || slashSubmenu));
   const mentionOpen = Boolean(mentionToken);
 
   const hasUploadAttachments = React.useMemo(
@@ -421,7 +447,7 @@ export function ComposerCard({
 
   React.useEffect(() => {
     setMenuIndex(0);
-  }, [slashToken?.query, mentionToken?.query, mentionCategory]);
+  }, [slashToken?.query, mentionToken?.query, mentionCategory, slashSubmenu]);
 
   React.useEffect(() => {
     if (!slashOpen) return;
@@ -576,6 +602,45 @@ export function ComposerCard({
     }
   };
 
+  /** Clears the active `/…` token and returns focus to the composer. */
+  const clearSlashToken = () => {
+    const start = slashToken?.start ?? 0;
+    const before = value.slice(0, start);
+    const after = value.slice(caretPos);
+    onChange(`${before}${after.replace(/^\s/, "")}`);
+    setSlashSubmenu(null);
+    focusInputAt(before.length);
+  };
+
+  const selectSlashRow = (row: SlashRow) => {
+    switch (row.kind) {
+      case "command":
+        if (row.command.id === "model" || row.command.id === "reasoning") {
+          setSlashSubmenu(row.command.id);
+          setMenuIndex(0);
+          return;
+        }
+        if (row.command.id === "new") {
+          clearSlashToken();
+          nav.push("/new");
+          return;
+        }
+        executeSlash(row.command);
+        return;
+      case "skill":
+        selectSkill(row.skill);
+        return;
+      case "model":
+        applyModel(row.model);
+        clearSlashToken();
+        return;
+      case "effort":
+        onEffortChange(row.effort);
+        clearSlashToken();
+        return;
+    }
+  };
+
   const insertMention = (entity: MentionEntity) => {
     if (!mentionToken) return;
     const before = value.slice(0, mentionToken.start);
@@ -693,27 +758,45 @@ export function ComposerCard({
     }
 
     if (slashOpen) {
-      if (event.key === "ArrowDown") {
+      const count = slashRows.length;
+      if (event.key === "ArrowDown" && count > 0) {
         event.preventDefault();
-        setMenuIndex((i) => (i + 1) % slashEntries.length);
+        setMenuIndex((i) => (i + 1) % count);
         return;
       }
-      if (event.key === "ArrowUp") {
+      if (event.key === "ArrowUp" && count > 0) {
         event.preventDefault();
-        setMenuIndex(
-          (i) => (i - 1 + slashEntries.length) % slashEntries.length,
-        );
+        setMenuIndex((i) => (i - 1 + count) % count);
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if ((event.key === "Enter" || event.key === "Tab") && count > 0) {
         event.preventDefault();
-        const item = slashEntries[menuIndex];
-        if (item) executeSlashEntry(item);
+        const row = slashRows[Math.min(menuIndex, count - 1)];
+        if (row) selectSlashRow(row);
+        return;
+      }
+      if (event.key === "ArrowRight" && count > 0) {
+        const row = slashRows[Math.min(menuIndex, count - 1)];
+        if (row?.kind === "command" && row.command.submenu) {
+          event.preventDefault();
+          selectSlashRow(row);
+          return;
+        }
+      }
+      if (slashSubmenu && event.key === "ArrowLeft") {
+        event.preventDefault();
+        setSlashSubmenu(null);
+        setMenuIndex(0);
         return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setMenuDismissed(true);
+        if (slashSubmenu) {
+          setSlashSubmenu(null);
+          setMenuIndex(0);
+        } else {
+          setMenuDismissed(true);
+        }
         return;
       }
     }
@@ -817,114 +900,19 @@ export function ComposerCard({
 
       {/* Floating Slash Commands & Skills Popup */}
       {slashOpen && (
-        <div
-          ref={slashMenuRef}
-          data-slot="composer-slash-menu"
-          className="absolute right-0 bottom-full left-0 z-30 mb-2 max-h-72 overflow-y-auto rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover p-1 shadow-[var(--sh-overlay)]"
-        >
-          {filteredCommands.length > 0 && (
-            <>
-              <div className="px-2 py-1 text-micro font-medium text-muted-foreground-2">
-                Commands
-              </div>
-              {filteredCommands.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-slash-idx={idx}
-                  onMouseEnter={() => setMenuIndex(idx)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    executeSlash(item);
-                  }}
-                  className={cn(
-                    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                    idx === menuIndex
-                      ? "bg-popover-hover text-foreground"
-                      : "text-foreground/85",
-                  )}
-                >
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-secondary text-muted-foreground-1">
-                    {item.id === "plan" && <ListTodo className="size-3" />}
-                    {item.id === "side" && (
-                      <MessageCircleQuestion className="size-3" />
-                    )}
-                    {item.id === "compact" && <Minimize2 className="size-3" />}
-                    {item.id === "fast" && <Zap className="size-3" />}
-                    {item.id === "clear" && <Trash2 className="size-3" />}
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 font-medium",
-                      item.id === "plan"
-                        ? "text-token-plan"
-                        : item.id === "side"
-                          ? "text-token-btw"
-                          : "font-mono text-foreground",
-                    )}
-                  >
-                    {item.command}
-                  </span>
-                  <span className="truncate text-muted-foreground-2">
-                    {item.description}
-                  </span>
-                </button>
-              ))}
-            </>
-          )}
-
-          {filteredSkills.length > 0 && (
-            <>
-              <div
-                className={cn(
-                  "flex items-center justify-between px-2 py-1 text-micro font-medium text-muted-foreground-2",
-                  filteredCommands.length > 0 &&
-                    "mt-1 border-t-[0.5px] border-border-1 pt-1.5",
-                )}
-              >
-                <span>Skills</span>
-                <span className="tabular-nums opacity-70">
-                  {filteredSkills.length}
-                </span>
-              </div>
-              {filteredSkills.map((skill, skillIdx) => {
-                const idx = filteredCommands.length + skillIdx;
-                return (
-                  <button
-                    key={`${skill.scope}:${skill.name}`}
-                    type="button"
-                    data-slash-idx={idx}
-                    onMouseEnter={() => setMenuIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      selectSkill(skill);
-                    }}
-                    className={cn(
-                      "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-caption transition-colors",
-                      idx === menuIndex
-                        ? "bg-popover-hover text-foreground"
-                        : "text-foreground/85",
-                    )}
-                  >
-                    <span className="shrink-0 font-medium text-token-skill">
-                      /{skill.name}
-                    </span>
-                    {skill.description && (
-                      <span className="min-w-0 flex-1 truncate text-muted-foreground-2">
-                        {skill.description}
-                      </span>
-                    )}
-                    {skill.scope !== "user" && (
-                      <span className="ml-auto shrink-0 text-[10.5px] text-muted-foreground-3">
-                        {skill.scope}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </>
-          )}
-        </div>
+        <SlashMenu
+          menuRef={slashMenuRef}
+          rows={slashRows}
+          highlighted={Math.min(menuIndex, Math.max(0, slashRows.length - 1))}
+          submenuTitle={slashSubmenu === "model" ? "Model" : slashSubmenu === "reasoning" ? "Reasoning" : undefined}
+          onHighlight={setMenuIndex}
+          onSelect={selectSlashRow}
+          onBack={() => {
+            setSlashSubmenu(null);
+            setMenuIndex(0);
+            textareaRef.current?.focus();
+          }}
+        />
       )}
 
       {mentionHover && !mentionOpen && (
