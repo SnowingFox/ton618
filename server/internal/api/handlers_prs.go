@@ -515,6 +515,11 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
 		return
 	}
+	// gh on the project's device: never on a teammate's personal device (TON-126).
+	if !s.callerMayAccessTarget(r, proj.TargetID) {
+		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
+		return
+	}
 	prs, repo := s.fetchRepoPRs(r.Context(), proj.TargetID, proj.Cwd, refresh)
 	writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{
 		ProjectID:    proj.ID,
@@ -829,6 +834,10 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {
+		// gh runs on each root's device: skip a teammate's personal device (TON-126).
+		if !s.callerMayAccessTarget(r, root.targetID) {
+			continue
+		}
 		prs, repo := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
 		rootRepo[root.targetID+"\x00"+root.cwd] = repo
 		for _, pr := range prs {

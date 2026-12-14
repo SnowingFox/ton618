@@ -19,6 +19,8 @@ import {
   useStartPrebuild,
   useSyncEnvironmentRepo,
   useUpdateProjectEnvironment,
+  useCanChangeWorkspaceConfig,
+  ADMIN_ONLY_HINT,
   type Environment,
   type Prebuild,
   type Project,
@@ -46,6 +48,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { AdminOnlyNote } from "../common/admin-only-note";
 import { formatSizeSpec } from "../machines/machine-model";
 import { LineStrut } from "../machines/machine-status";
 import { useNow, useSkeletonCount } from "../machines/use-live-ui";
@@ -116,7 +119,10 @@ function EnvironmentEditor({
     lastSaved.current = saved;
   }, [saved]);
 
-  const readOnly = env.source === "repo";
+  // TON-126: env vars and setup scripts run in every member's machines; members read them only.
+  const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
+  const repoOwned = env.source === "repo";
+  const readOnly = repoOwned || !isAdmin;
   const dirty = !readOnly && !draftsEqual(draft, saved);
   const validation = validateDraft(draft);
   const errors = showErrors ? validation.errors : {};
@@ -151,7 +157,8 @@ function EnvironmentEditor({
 
   return (
     <div className="flex flex-col gap-6">
-      {readOnly && (
+      {!isAdmin && !repoOwned && <AdminOnlyNote className="-mb-3 px-0.5" />}
+      {repoOwned && (
         <div className="flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-3 shadow-card">
           <FileCode2 className="size-4 shrink-0 text-muted-foreground-2" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -161,12 +168,14 @@ function EnvironmentEditor({
             <span className="text-caption text-muted-foreground-2">
               The repository's file owns this setup, so it is read-only here. Edit
               the file on the default branch, then sync.
+              {!isAdmin && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
             </span>
           </div>
           <Button
             size="sm"
             variant="outline"
-            disabled={sync.isPending}
+            hidden={!isAdmin}
+            disabled={!isAdmin || sync.isPending}
             onClick={() =>
               sync.mutate(env.id, {
                 onSuccess: (next) => toast.success(`Synced version ${next.currentVersion}`),
@@ -435,7 +444,7 @@ function EnvironmentEditor({
       </form>
 
       <PrebuildsPanel env={env} />
-      <VersionHistory env={env} readOnly={readOnly} />
+      <VersionHistory env={env} readOnly={readOnly} repoOwned={repoOwned} />
     </div>
   );
 }
@@ -1013,9 +1022,11 @@ function PrebuildRowSkeleton(): React.JSX.Element {
 function VersionHistory({
   env,
   readOnly,
+  repoOwned,
 }: {
   env: Environment;
   readOnly: boolean;
+  repoOwned: boolean;
 }): React.JSX.Element {
   const versionsQuery = useEnvironmentVersions(env.id);
   const rollback = useRollbackEnvironment();
@@ -1063,7 +1074,13 @@ function VersionHistory({
                     variant="ghost"
                     className="w-[84px] shrink-0"
                     disabled={readOnly || rollback.isPending}
-                    title={readOnly ? "This environment is owned by .ton618/setup.json" : undefined}
+                    title={
+                      repoOwned
+                        ? "This environment is owned by .ton618/setup.json"
+                        : readOnly
+                          ? ADMIN_ONLY_HINT
+                          : undefined
+                    }
                     onClick={() =>
                       rollback.mutate(
                         { environmentId: env.id, version: v.version },

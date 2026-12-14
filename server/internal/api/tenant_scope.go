@@ -321,7 +321,41 @@ func (s *Server) canModifyProvider(p auth.Principal, cfg protocol.ProviderConfig
 	if cfg.Scope == "personal" {
 		return true
 	}
-	return p.Kind == auth.PrincipalLocalOwner || p.Role.AtLeast(auth.RoleAdmin) || (p.Kind == auth.PrincipalAnonymous && s.cfg.AuthMode != "jwt")
+	return s.canChangeWorkspaceConfig(p)
+}
+
+// adminOnlyMessage is the 403 copy (code "admin_only") for workspace-wide config a plain member
+// may read but not change; the UI shows the same line next to the disabled control.
+const adminOnlyMessage = "Only admins can change this"
+
+// canChangeWorkspaceConfig reports whether p may change workspace-wide configuration that runs
+// inside other members' agents (TON-126): workspace and project MCP servers, workspace skills,
+// project environments, instructions, setup scripts, default model/route, the project's device,
+// shared providers and shared targets. Owners and admins (role from the workspace membership,
+// see resolveCallerWorkspace) and the local owner may; plain members, turn tokens and node
+// tokens may not. Anonymous callers pass only in local mode, where the only human is the owner.
+func (s *Server) canChangeWorkspaceConfig(p auth.Principal) bool {
+	switch p.Kind {
+	case auth.PrincipalLocalOwner:
+		return true
+	case auth.PrincipalAnonymous:
+		return s.cfg.AuthMode != "jwt"
+	case auth.PrincipalUser:
+		return p.Role.AtLeast(auth.RoleAdmin)
+	}
+	return false
+}
+
+// requireWorkspaceConfigAdmin writes 403 "Only admins can change this" unless the caller may
+// change workspace-wide configuration (canChangeWorkspaceConfig).
+func (s *Server) requireWorkspaceConfigAdmin(w http.ResponseWriter, r *http.Request) bool {
+	p := auth.FromContext(r.Context())
+	if s.canChangeWorkspaceConfig(p) {
+		return true
+	}
+	s.auditDenied(r, p, "workspace config change needs owner/admin")
+	writeError(w, http.StatusForbidden, "admin_only", adminOnlyMessage)
+	return false
 }
 
 // canAccessNode checks whether caller may see or execute on a node row.

@@ -24,6 +24,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   useApi,
   useAuthMe,
+  canChangeWorkspaceConfig,
   useAuthProviders,
   useBillingPlans,
   useCheckoutPlan,
@@ -331,8 +332,11 @@ export function OnboardingPage(): React.JSX.Element {
   const [discoveryAttempted, setDiscoveryAttempted] = React.useState(false);
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
   const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
+  // TON-126: sharing into the active workspace needs owner/admin there (an invited member
+  // onboards into the team they joined); everyone else imports to their personal library.
+  const canShareImport = canChangeWorkspaceConfig(authMe.data);
   const [importScope, setImportScope] = React.useState<"workspace" | "personal">(
-    workspaceKind === "team" ? "workspace" : "personal",
+    workspaceKind === "team" && canShareImport ? "workspace" : "personal",
   );
   const [importDone, setImportDone] = React.useState<{
     skills: number;
@@ -367,9 +371,9 @@ export function OnboardingPage(): React.JSX.Element {
   // Sync default import scope with workspace kind before user touches it
   React.useEffect(() => {
     if (!discoveryAttempted) {
-      setImportScope(workspaceKind === "team" ? "workspace" : "personal");
+      setImportScope(workspaceKind === "team" && canShareImport ? "workspace" : "personal");
     }
-  }, [workspaceKind, discoveryAttempted]);
+  }, [workspaceKind, discoveryAttempted, canShareImport]);
 
   // Step 3: Probe local desktop subscriptions
   const runLocalAuthProbe = React.useCallback(async () => {
@@ -1386,6 +1390,7 @@ export function OnboardingPage(): React.JSX.Element {
                           <SegmentedControlItem
                             key={opt.id}
                             active={importScope === opt.id}
+                            disabled={opt.id === "workspace" && !canShareImport}
                             onClick={() => setImportScope(opt.id)}
                           >
                             {opt.label}

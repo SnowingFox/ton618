@@ -118,6 +118,10 @@ func (s *Server) handleUpdateProjectEnvironment(w http.ResponseWriter, r *http.R
 	if _, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id")); !ok {
 		return
 	}
+	// TON-126: env vars and setup/startup scripts run in every member's machines and prebuilds.
+	if !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 	cur, err := s.envs.GetForProject(r.Context(), chi.URLParam(r, "id"))
 	if err != nil {
 		writeEnvError(w, err, "project not found")
@@ -153,6 +157,9 @@ func (s *Server) handleRollbackEnvironment(w http.ResponseWriter, r *http.Reques
 	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
 		return
 	}
+	if !s.requireWorkspaceConfigAdmin(w, r) {
+		return
+	}
 	var in struct {
 		Version int `json:"version"`
 	}
@@ -177,6 +184,9 @@ func (s *Server) handleSyncEnvironmentRepo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !s.requireAccessibleEnvironment(w, r, chi.URLParam(r, "id")) {
+		return
+	}
+	if !s.requireWorkspaceConfigAdmin(w, r) {
 		return
 	}
 	// Returns the (possibly new) Environment like the other environment writes (the TS client
