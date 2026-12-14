@@ -223,6 +223,11 @@ func NewServer(deps Dependencies) *Server {
 	s.modelGateway = deps.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP, Mailer, Stripe & WS thread isolation.
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
+	if s.coordinator != nil {
+		// TON-77: device and machine clones of GitHub repos use the App's one-shot tokens, and a
+		// failed clone's fix action knows whether GitHub is connected / covers the repository.
+		s.coordinator.SetCloneTokenSource(s.cloneAuthFor)
+	}
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
@@ -706,6 +711,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
+		api.Post("/threads/{id}/checkout/retry", s.handleRetryCheckout)
 		api.Post("/threads/{id}/steer", s.handleSteerTurn)
 		api.Delete("/threads/{id}/steers/{steerId}", s.handleCancelSteer)
 		api.Post("/threads/{id}/btw", s.handleAskBtw)

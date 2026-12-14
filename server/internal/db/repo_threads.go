@@ -42,13 +42,13 @@ const threadSelectCols = `id, code, workspace_id, project_id, target_id, created
 	is_captain, captain_id, captain_description, captain_avatar, bot_home, bot_config,
 	last_activity_at, created_at, updated_at,
 	COALESCE((SELECT c.is_captain FROM threads c WHERE c.id = threads.captain_id), FALSE) AS crew_of_captain,
-	integration_bot_id, origin_thread_id`
+	integration_bot_id, origin_thread_id, checkout_status`
 
 func scanThread(row pgx.Row) (protocol.Thread, error) {
 	var t protocol.Thread
 	var projectID, createdBy, captainID, integrationBotID, originThreadID *string
 	var harness, effort, status string
-	var rawLastUsage, rawAvatar, rawBotConfig []byte
+	var rawLastUsage, rawAvatar, rawBotConfig, rawCheckout []byte
 	var lastActivityAt, createdAt, updatedAt time.Time
 
 	err := row.Scan(
@@ -58,13 +58,19 @@ func scanThread(row pgx.Row) (protocol.Thread, error) {
 		&t.LastSeq, &rawLastUsage, &t.TotalCostUSD, &t.MessageCount, &t.Pinned, &t.Archived,
 		&t.IsCaptain, &captainID, &t.CaptainDescription, &rawAvatar, &t.BotHome, &rawBotConfig,
 		&lastActivityAt, &createdAt, &updatedAt, &t.CrewOfCaptain,
-		&integrationBotID, &originThreadID,
+		&integrationBotID, &originThreadID, &rawCheckout,
 	)
 	if err != nil {
 		return protocol.Thread{}, err
 	}
 	t.IntegrationBotID = derefString(integrationBotID)
 	t.OriginThreadID = derefString(originThreadID)
+	if len(rawCheckout) > 0 && string(rawCheckout) != "null" {
+		var cs protocol.ThreadCheckoutStatus
+		if json.Unmarshal(rawCheckout, &cs) == nil && cs.Phase != "" {
+			t.CheckoutStatus = &cs
+		}
+	}
 	return hydrateThread(t, projectID, createdBy, captainID, harness, effort, status, rawLastUsage, rawAvatar, rawBotConfig, lastActivityAt, createdAt, updatedAt), nil
 }
 

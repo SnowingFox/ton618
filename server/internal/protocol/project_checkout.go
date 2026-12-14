@@ -65,3 +65,125 @@ func MachineCheckoutName(p Project) string {
 func MachineCheckoutPathFor(p Project) string {
 	return MachineWorkspaceRoot + "/" + MachineCheckoutName(p)
 }
+
+// WorkbenchRoot is where ton618 clones project repositories on the user's own devices (paired
+// desktops, SSH devboxes, the embedded local node). "~" is expanded on the device, never on the
+// server. Thread worktrees stay under ~/.ton618/worktrees.
+const WorkbenchRoot = "~/.ton618/workbench"
+
+// WorkbenchCheckoutRel is a project's directory under WorkbenchRoot: "<owner>/<repo>" from its
+// git remote (github.com/acme/web → acme/web), else the sanitized project name.
+func WorkbenchCheckoutRel(p Project) string {
+	if owner, repo := RepoOwnerAndName(p.RepoURL); owner != "" && repo != "" {
+		o, r := checkoutSlug(owner), checkoutSlug(repo)
+		if o != "" && r != "" {
+			return o + "/" + r
+		}
+	}
+	return MachineCheckoutName(p)
+}
+
+// WorkbenchCheckoutPath is the default device checkout of p ("~/.ton618/workbench/acme/web").
+func WorkbenchCheckoutPath(p Project) string {
+	return WorkbenchRoot + "/" + WorkbenchCheckoutRel(p)
+}
+
+// WorkbenchPathForRepo is WorkbenchCheckoutPath for a repository URL alone (Add project).
+func WorkbenchPathForRepo(repoURL, fallbackName string) string {
+	return WorkbenchCheckoutPath(Project{Name: fallbackName, RepoURL: repoURL})
+}
+
+// RepoOwnerAndName splits a hosted git remote (https, ssh://, scp-like git@host:owner/repo) into
+// its last two path segments. Local paths and file:// URLs have no owner ("", "").
+func RepoOwnerAndName(repoURL string) (string, string) {
+	s := strings.TrimSpace(repoURL)
+	if s == "" {
+		return "", ""
+	}
+	var path string
+	switch {
+	case strings.Contains(s, "://"):
+		rest := s[strings.Index(s, "://")+3:]
+		if strings.HasPrefix(strings.ToLower(s), "file://") {
+			return "", ""
+		}
+		slash := strings.Index(rest, "/")
+		if slash <= 0 {
+			return "", ""
+		}
+		path = rest[slash+1:]
+	default:
+		// scp-like: [user@]host:path (a local path has no colon before its first slash).
+		i := strings.Index(s, ":")
+		if i <= 0 || strings.Contains(s[:i], "/") {
+			return "", ""
+		}
+		path = s[i+1:]
+	}
+	if q := strings.IndexAny(path, "?#"); q >= 0 {
+		path = path[:q]
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) < 2 {
+		return "", ""
+	}
+	owner, repo := parts[len(parts)-2], parts[len(parts)-1]
+	if owner == "" || repo == "" || owner == "." || owner == ".." || repo == "." || repo == ".." {
+		return "", ""
+	}
+	return owner, repo
+}
+
+// RepoDisplayName is how a project's repository is named in status copy: "acme/web", else the
+// project name.
+func RepoDisplayName(p Project) string {
+	if owner, repo := RepoOwnerAndName(p.RepoURL); owner != "" && repo != "" {
+		return owner + "/" + repo
+	}
+	if n := strings.TrimSpace(p.Name); n != "" {
+		return n
+	}
+	return repoNameFromURL(p.RepoURL)
+}
+
+// Checkout phases a thread shows while its project's repository isn't ready on its target.
+const (
+	CheckoutPhaseCloning   = "cloning"
+	CheckoutPhasePreparing = "preparing"
+	CheckoutPhaseReady     = "ready"
+	CheckoutPhaseError     = "error"
+)
+
+// Fix actions for a failed checkout (one per error; the UI renders one button).
+const (
+	CheckoutFixRetry         = "retry"
+	CheckoutFixConnectGitHub = "connect_github"
+	CheckoutFixRepoAccess    = "add_repo_access"
+	CheckoutFixUseCloud      = "use_cloud"
+)
+
+// ThreadCheckoutStatus is the last known state of a thread's project checkout on its target
+// (cloning → preparing → ready | error). Stored on the thread so a reload shows it, and pushed
+// live as "thread.checkout" workspace events.
+type ThreadCheckoutStatus struct {
+	Phase      string `json:"phase"`
+	Repo       string `json:"repo,omitempty"`
+	TargetID   string `json:"targetId,omitempty"`
+	TargetName string `json:"targetName,omitempty"`
+	// Step is the current sub-step ("Receiving objects", "Creating worktree", ...).
+	Step string `json:"step,omitempty"`
+	// Percent is git's own progress (0-100), when it reports any.
+	Percent   *int   `json:"percent,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Fix       string `json:"fix,omitempty"`
+	StartedAt string `json:"startedAt,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	ElapsedMS int64  `json:"elapsedMs,omitempty"`
+}
+
+// Active reports whether the checkout is still in progress.
+func (s *ThreadCheckoutStatus) Active() bool {
+	return s != nil && (s.Phase == CheckoutPhaseCloning || s.Phase == CheckoutPhasePreparing)
+}

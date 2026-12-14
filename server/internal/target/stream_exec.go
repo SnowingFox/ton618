@@ -78,3 +78,8 @@ func startStreamingCmd(ctx context.Context, cmd *exec.Cmd) (*StreamProcess, erro
 
 	return NewStreamProcess(stdoutR, stderrR, stdinW, waitFn, cancelFn), nil
 }
+
+// StartStreamingCmdForTest exposes startStreamingCmd to other packages' tests (fake targets).
+func StartStreamingCmdForTest(ctx context.Context, cmd *exec.Cmd) (*StreamProcess, error) {
+	return startStreamingCmd(ctx, cmd)
+}

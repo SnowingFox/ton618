@@ -456,6 +456,26 @@ export function applyWorkspaceEventToQueryClient(
       break;
     }
 
+    case "thread.checkout": {
+      // Live clone / prepare progress: patch the thread in place (no refetch per percent).
+      const checkoutStatus = event.checkout;
+      queryClient.setQueryData<ThreadDetail>(
+        queryKeys.threads.detail(event.threadId),
+        (prev) =>
+          prev ? { ...prev, thread: { ...prev.thread, checkoutStatus } } : prev,
+      );
+      queryClient.setQueriesData<Thread[]>(
+        { queryKey: ["threads", "list"] },
+        (prev) => {
+          if (!Array.isArray(prev)) return prev;
+          return prev.map((item) =>
+            item.id === event.threadId ? { ...item, checkoutStatus } : item,
+          );
+        },
+      );
+      break;
+    }
+
     case "thread.deleted": {
       queryClient.removeQueries({
         queryKey: queryKeys.threads.detail(event.threadId),

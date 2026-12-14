@@ -32,7 +32,7 @@ Aliases: `project`, `proj`.
 | --- | --- |
 | `--name <name>` | Project name |
 | `--target <id>` | Execution target ID or name, or `cloud`. A `--repo-url` without `--cwd` defaults to `cloud`: a cloud project checked out on cloud machines through the GitHub App |
-| `--cwd <path>` | Project directory on target |
+| `--cwd <path>` | Project directory on target. With `--repo-url --clone` and no `--cwd`, the clone goes to `~/.ton618/workbench/<owner>/<repo>` on the device |
 | `--repo-url <url>` | Git remote URL |
 | `--clone` | Clone repository if missing |
 | `--branch <name>` | Default branch |
