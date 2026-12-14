@@ -92,6 +92,8 @@ type pairStartRequest struct {
 	Arch     string `json:"arch"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
+	// SetupKey (from the app's Add a device dialog) approves the pairing on the spot.
+	SetupKey string `json:"setupKey,omitempty"`
 }
 
 type pairStartResponse struct {
@@ -100,6 +102,7 @@ type pairStartResponse struct {
 	PollSecret string `json:"pollSecret"`
 	ExpiresAt  string `json:"expiresAt"`
 	ApproveURL string `json:"approveUrl"`
+	Approved   bool   `json:"approved"`
 }
 
 type pairPollResponse struct {
@@ -151,15 +154,19 @@ func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollRespo
 	if err := p.post(ctx, "/api/devices/pair/start", start, &started); err != nil {
 		return pairPollResponse{}, err
 	}
-	fmt.Fprintf(p.out, "\nPairing code: %s\n", started.Code)
-	if started.ApproveURL != "" {
-		fmt.Fprintf(p.out, "Approve it at %s\n", started.ApproveURL)
+	if started.Approved {
+		fmt.Fprintln(p.out, "\nApproved by your setup key. Connecting…")
+	} else {
+		fmt.Fprintf(p.out, "\nPairing code: %s\n", started.Code)
+		if started.ApproveURL != "" {
+			fmt.Fprintf(p.out, "Approve it at %s\n", started.ApproveURL)
+		}
+		fmt.Fprintf(p.out, "or run `ton devices approve %s` on a computer signed in to the server.\n", started.Code)
+		if started.ExpiresAt != "" {
+			fmt.Fprintf(p.out, "The code expires at %s.\n", started.ExpiresAt)
+		}
+		fmt.Fprintln(p.out, "\nWaiting for approval…")
 	}
-	fmt.Fprintf(p.out, "or run `ton devices approve %s` on a computer signed in to the server.\n", started.Code)
-	if started.ExpiresAt != "" {
-		fmt.Fprintf(p.out, "The code expires at %s.\n", started.ExpiresAt)
-	}
-	fmt.Fprintln(p.out, "\nWaiting for approval…")
 
 	interval := p.interval
 	if interval <= 0 {
@@ -203,6 +210,7 @@ func runPair(args []string) int {
 	server := fs.String("server", "", "Server URL, e.g. https://ton618.example.com or http://192.168.1.5:8618")
 	name := fs.String("name", hostname, "Display name for this computer")
 	pool := fs.Bool("pool", false, "Pair as a docker pool node that hosts cloud machines")
+	key := fs.String("key", os.Getenv("TON618_SETUP_KEY"), "Setup key from the app's Add a device dialog (connects without a code)")
 	configPath := fs.String("config", defaultConfigPath(), "Where to save the pairing")
 	noRun := fs.Bool("no-run", false, "Save the pairing and exit instead of running")
 	if err := fs.Parse(args); err != nil {
@@ -232,6 +240,7 @@ func runPair(args []string) int {
 		Arch:     runtime.GOARCH,
 		Name:     strings.TrimSpace(*name),
 		Kind:     kind,
+		SetupKey: strings.TrimSpace(*key),
 	})
 	if err != nil {
 		return fatalf("pair: %v", err)

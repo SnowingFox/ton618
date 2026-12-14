@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -251,7 +252,7 @@ func (s *Server) approveURL(r *http.Request, code string) string {
 		}
 		base = scheme + "://" + r.Host
 	}
-	return base + "/machines?pair=" + url.QueryEscape(code)
+	return base + "/devices?pair=" + url.QueryEscape(code)
 }
 
 // POST /api/devices/pair/start (unauthenticated)
@@ -266,6 +267,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		Arch     string `json:"arch"`
 		Name     string `json:"name"`
 		Kind     string `json:"kind"`
+		SetupKey string `json:"setupKey"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -286,7 +288,23 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 	for _, p := range expired {
 		s.broadcastPairing(p)
 	}
-	if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
+	// A setup key (minted in the Add a device dialog) carries who is adding the device, to
+	// which workspace and with what scope: the pairing is approved on the spot.
+	var key *setupKeyGrant
+	pairWS := s.workspaceID
+	if raw := strings.TrimSpace(in.SetupKey); raw != "" {
+		grant, err := s.consumeSetupKey(ctx, raw)
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "invalid_setup_key", "this setup key expired or was already used; copy a fresh command from Add a device")
+			return
+		}
+		if kind == "pool" && !grant.Admin {
+			writeError(w, http.StatusForbidden, "forbidden", "only admins can add hosts for cloud machines")
+			return
+		}
+		key = &grant
+		pairWS = grant.WorkspaceID
+	} else if pending, err := s.db.ListPendingDevicePairings(ctx, s.workspaceID, now); err == nil && len(pending) >= maxPendingPairings {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many pending pairings")
 		return
 	}
@@ -305,7 +323,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		}
 		created, err = s.db.CreateDevicePairing(ctx, db.DevicePairing{
 			ID:             uuid.NewString(),
-			WorkspaceID:    s.workspaceID,
+			WorkspaceID:    pairWS,
 			Code:           code,
 			PollSecretHash: sha256Hex(pollSecret),
 			Hostname:       clip(in.Hostname, 255),
@@ -323,6 +341,25 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		break
+	}
+	if key != nil {
+		access := key.Access
+		if kind == "pool" {
+			access = deviceAccessShared // pool hosts run everyone's machines
+		}
+		caller := auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: key.WorkspaceID, UserID: key.UserID}
+		if _, err := s.approvePairing(ctx, caller, created, key.WorkspaceID, "", access); err != nil {
+			writePairingDecisionError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"pairingId":  created.ID,
+			"code":       created.Code,
+			"pollSecret": pollSecret,
+			"expiresAt":  created.ExpiresAt.UTC().Format(time.RFC3339),
+			"approved":   true,
+		})
+		return
 	}
 	s.broadcastPairing(created)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -479,31 +516,44 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "forbidden", "only admins can add shared devices and pool hosts")
 		return
 	}
+	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access)
+	if err != nil {
+		writePairingDecisionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+type approvedPairing struct {
+	Pairing db.DevicePairing `json:"pairing"`
+	Device  pairedDevice     `json:"device"`
+}
+
+// approvePairing approves pending pairing p into targetWS as caller: it mints the node token
+// (held in memory until the daemon's next poll), registers the device node and, for a device
+// (not a pool host), its execution target. Callers check permissions and the access first.
+func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string) (approvedPairing, error) {
 	now := time.Now().UTC()
 	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
-		writePairingDecisionError(w, db.ErrPairingNotPending)
-		return
+		return approvedPairing{}, db.ErrPairingNotPending
 	}
 
 	nodeID, err := newDeviceNodeID(p.Kind)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		return approvedPairing{}, err
 	}
 	token, err := s.auth.IssueNodeToken(ctx, targetWS, nodeID, p.Kind, "", 0, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "token_issue_failed", err.Error())
-		return
+		return approvedPairing{}, fmt.Errorf("issue node token: %w", err)
 	}
 	decided, err := s.db.DecideDevicePairing(ctx, p.ID, db.PairingApproved, nodeID, caller.UserID, now)
 	if err != nil {
 		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
-		writePairingDecisionError(w, err)
-		return
+		return approvedPairing{}, err
 	}
 	s.pairing.putToken(decided.ID, nodeID, token, decided.ExpiresAt)
 
-	name := clip(in.Name, 255)
+	name := clip(requestedName, 255)
 	if name == "" {
 		name = decided.RequestedName
 	}
@@ -525,16 +575,49 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		OwnerUserID: caller.UserID,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
-		return
+		return approvedPairing{}, err
 	}
+	s.ensureDeviceTarget(ctx, device)
 	s.telemetry.Audit(telemetry.AuditEntry{
-		Time: now, WorkspaceID: decided.WorkspaceID, ActorKind: string(caller.Kind), ActorID: caller.UserID,
+		Time: now, WorkspaceID: targetWS, ActorKind: string(caller.Kind), ActorID: caller.UserID,
 		Action: "node.pair", Resource: "node:" + nodeID, Outcome: "allowed",
 		Detail: map[string]any{"kind": decided.Kind, "access": access, "hostname": decided.Hostname, "pairingId": decided.ID},
 	})
 	s.broadcastPairing(decided)
-	writeJSON(w, http.StatusOK, map[string]any{"pairing": decided, "device": s.pairedDeviceJSON(device)})
+	return approvedPairing{Pairing: decided, Device: s.pairedDeviceJSON(device)}, nil
+}
+
+// ensureDeviceTarget gives a device node its execution target (best effort: the device is
+// paired either way, and the next approve/enroll/rename retries).
+func (s *Server) ensureDeviceTarget(ctx context.Context, device db.PairedDeviceRow) {
+	if device.Kind != "device" || s.db == nil {
+		return
+	}
+	tgt, err := s.db.EnsureDeviceTarget(ctx, device)
+	if err != nil {
+		return
+	}
+	s.broadcastDeviceTarget(tgt, device)
+}
+
+// broadcastDeviceTarget tells clients a device target changed. A personal device's target
+// goes only to its owner.
+func (s *Server) broadcastDeviceTarget(tgt protocol.ExecutionTarget, device db.PairedDeviceRow) {
+	if s.realtimeHub == nil {
+		return
+	}
+	cp := tgt
+	ev := protocol.WorkspaceEvent{
+		WorkspaceID: tgt.WorkspaceID,
+		Type:        "target.status",
+		TargetID:    tgt.ID,
+		Status:      string(tgt.Status),
+		Target:      &cp,
+	}
+	if device.Access != deviceAccessShared {
+		ev.OnlyUserID = device.OwnerUserID
+	}
+	s.realtimeHub.BroadcastWorkspaceEvent(ev)
 }
 
 // POST /api/devices/pairings/{id}/reject
@@ -675,6 +758,7 @@ func (s *Server) handleEnrollDesktopDevice(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "enroll_failed", err.Error())
 		return
 	}
+	s.ensureDeviceTarget(ctx, dev)
 	_ = s.auth.RevokeNodeTokens(ctx, dev.NodeID)
 	token, err := s.auth.IssueNodeToken(ctx, dev.WorkspaceID, dev.NodeID, "device", "", 0, 0)
 	if err != nil {
@@ -757,6 +841,11 @@ func (s *Server) handleUpdateDevice(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		handleDBError(w, err, "device not found")
 		return
+	}
+	if updated.Kind == "device" {
+		// The device's target follows its name; access changes who sees it.
+		_ = s.db.RenameDeviceTarget(r.Context(), updated.NodeID, name)
+		s.ensureDeviceTarget(r.Context(), updated)
 	}
 	writeJSON(w, http.StatusOK, s.pairedDeviceJSON(updated))
 }

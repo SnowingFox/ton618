@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -24,7 +25,7 @@ func (s *Server) handleListTargets(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "list targets failed")
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, s.visibleTargets(r.Context(), auth.FromContext(r.Context()), items))
 }
 
 func (s *Server) handleCreateTarget(w http.ResponseWriter, r *http.Request) {
