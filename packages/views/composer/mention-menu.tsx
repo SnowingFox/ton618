@@ -36,7 +36,7 @@ const CATEGORY_ICONS: Record<MentionCategoryId, React.ComponentType<{ className?
 
 function CategoryIcon({ id }: { id: MentionCategoryId }): React.JSX.Element {
   const Icon = CATEGORY_ICONS[id];
-  return <Icon strokeWidth={1.75} className="size-4 shrink-0 text-muted-foreground-1" />;
+  return <Icon strokeWidth={1.6} className="size-3.5 shrink-0 text-muted-foreground-1" />;
 }
 
 function initials(name: string): string {
@@ -51,9 +51,9 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
     case "people": {
       const url = typeof meta.avatarUrl === "string" ? meta.avatarUrl : undefined;
       return url ? (
-        <img src={url} alt="" className="size-5 shrink-0 rounded-full object-cover" />
+        <img src={url} alt="" className="size-4 shrink-0 rounded-full object-cover" />
       ) : (
-        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-secondary text-[9px] font-semibold text-muted-foreground-1">
+        <span className="grid size-4 shrink-0 place-items-center rounded-full bg-secondary text-[8px] font-semibold text-muted-foreground-1">
           {initials(String(meta.name ?? entity.label))}
         </span>
       );
@@ -64,7 +64,7 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
           avatar={meta.avatar as CaptainAvatarValue | undefined}
           name={String(meta.name ?? entity.label)}
           seed={String(meta.captainId ?? entity.key)}
-          size={20}
+          size={16}
         />
       );
     case "files":
@@ -131,7 +131,7 @@ export function MentionMenu({
   return (
     <div
       data-slot="composer-mention-menu"
-      className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(360px,50vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover shadow-[var(--sh-overlay)] sm:right-auto sm:w-[400px]"
+      className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,55vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover shadow-[var(--sh-overlay)] sm:right-auto sm:w-[360px]"
     >
       {current && (
         <button
@@ -146,9 +146,15 @@ export function MentionMenu({
           <span>{current.label}</span>
         </button>
       )}
-      <div ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto p-1">
+      <div ref={listRef} role="listbox" className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-1">
         {rows.map((row, idx) => {
           const active = idx === highlighted;
+          const header =
+            row.kind === "entity" && row.section && (idx === 0 || rows[idx - 1]?.kind !== "entity" || (rows[idx - 1] as { section?: string }).section !== row.section)
+              ? row.section
+              : row.kind === "category" && idx > 0 && rows[idx - 1]?.kind === "entity" && (rows[idx - 1] as { section?: string }).section
+                ? "divider"
+                : null;
           const common = {
             key: row.kind === "category" ? `cat:${row.category.id}` : row.entity.key,
             type: "button" as const,
@@ -161,31 +167,45 @@ export function MentionMenu({
               onSelectRow(row);
             },
             className: cn(
-              "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-colors",
+              "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors",
               active ? "bg-popover-hover" : "",
             ),
           };
+          const headerNode =
+            header === "divider" ? (
+              <div key={`hdr-${idx}`} className="mx-2 my-1 h-px bg-border-1" />
+            ) : header ? (
+              <div key={`hdr-${idx}`} className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-muted-foreground-3">
+                {header}
+              </div>
+            ) : null;
           if (row.kind === "category") {
             return (
+              <React.Fragment key={common.key}>
+              {headerNode}
               <button {...common}>
                 <CategoryIcon id={row.category.id} />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-label text-foreground">{row.category.label}</span>
-                  <span className="truncate text-caption text-muted-foreground-2">{row.category.description}</span>
+                  <span className="truncate text-[13px] leading-[18px] text-foreground">{row.category.label}</span>
+                  <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{row.category.description}</span>
                 </span>
                 <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
               </button>
+              </React.Fragment>
             );
           }
           const e = row.entity;
           return (
+            <React.Fragment key={common.key}>
+            {headerNode}
             <button {...common}>
               <EntityIcon entity={e} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-label text-foreground">{e.label}</span>
-                {e.subtitle && <span className="truncate text-caption text-muted-foreground-2">{e.subtitle}</span>}
+                <span className="truncate text-[13px] leading-[18px] text-foreground">{e.label}</span>
+                {e.subtitle && <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{e.subtitle}</span>}
               </span>
             </button>
+            </React.Fragment>
           );
         })}
         {loading && (

@@ -113,6 +113,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onOpenIssue={props.onOpenIssue ?? (() => undefined)}
         onOpenSubagent={props.onOpenSubagent}
         onNavigateThread={props.onNavigateThread}
+        onOpenTab={props.onOpenTab}
         className={props.className}
       />
     );

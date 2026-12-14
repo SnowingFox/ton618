@@ -4,6 +4,8 @@ import {
   ISSUE_STATUS_ORDER,
   botOverviewSections,
   describeIssueEvent,
+  describeIssueEventParts,
+  findUnreadActivityIndex,
   formatDueDate,
   groupActivity,
   groupIssues,
@@ -340,6 +342,70 @@ describe("event descriptions", () => {
     expect(
       describeIssueEvent(ev("4", "x", { kind: "sub_issue_added", data: { subIssueCode: "TON-3" } })),
     ).toBe("added sub-issue TON-3");
+  });
+
+  test("describeIssueEventParts separates muted actions from emphasized entities", () => {
+    expect(describeIssueEventParts(ev("1", "x"))).toEqual([
+      { text: "changed status from " },
+      { text: "Todo", emphasis: true },
+      { text: " to " },
+      { text: "In progress", emphasis: true },
+    ]);
+    expect(
+      describeIssueEventParts(
+        ev("2", "x", {
+          kind: "assignee_changed",
+          to: "th-12",
+          data: { threadCode: "TH-12", threadTitle: "Fix login" },
+        }),
+      ),
+    ).toEqual([
+      { text: "assigned " },
+      {
+        text: "TH-12 Fix login",
+        emphasis: true,
+        threadRef: { id: "th-12", code: "TH-12", title: "Fix login" },
+      },
+    ]);
+    expect(
+      describeIssueEventParts(
+        ev("3", "x", { kind: "linked", data: { repo: "acme/repo", prNumber: 42 } }),
+      ),
+    ).toEqual([
+      { text: "linked PR " },
+      { text: "acme/repo#42", emphasis: true },
+    ]);
+  });
+
+  test("findUnreadActivityIndex locates the New divider boundary accurately", () => {
+    const entries = groupActivity({
+      events: [
+        ev("1", "2026-12-10T10:00:00Z"),
+        ev("2", "2026-12-10T10:20:00Z", {
+          actorKind: "thread",
+          actorId: "th-1",
+          actorName: "TH-1",
+        }),
+      ],
+      comments: [
+        comment("cm1", "2026-12-10T10:05:00Z", { authorKind: "user", authorName: "You" }),
+        comment("cm2", "2026-12-10T10:25:00Z", { authorKind: "bot", authorId: BOT }),
+        comment("cm3", "2026-12-10T10:30:00Z", { authorKind: "user", authorName: "You" }),
+      ],
+    });
+    // Order: [ev1 10:00 (bot), cm1 10:05 (user), ev2 10:20 (thread), cm2 10:25 (bot), cm3 10:30 (user)]
+    expect(findUnreadActivityIndex(entries, { lastReadAt: "2026-12-10T09:55:00Z" })).toBe(0);
+    expect(findUnreadActivityIndex(entries, { lastReadAt: "2026-12-10T10:10:00Z" })).toBe(2);
+    // Only user activity after 10:26 → no New divider.
+    expect(findUnreadActivityIndex(entries, { lastReadAt: "2026-12-10T10:26:00Z" })).toBeNull();
+    // First visit without needsYou → no New divider.
+    expect(findUnreadActivityIndex(entries, { lastReadAt: null, needsYou: false })).toBeNull();
+    // First visit with needsYou: entries after last user comment (cm3 is last, so null).
+    expect(findUnreadActivityIndex(entries, { lastReadAt: null, needsYou: true })).toBeNull();
+    // First visit with needsYou where bot replied after last user comment → index 2.
+    expect(
+      findUnreadActivityIndex(entries.slice(0, 4), { lastReadAt: null, needsYou: true }),
+    ).toBe(2);
   });
 
   test("due dates format as month day", () => {

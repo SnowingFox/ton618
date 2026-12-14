@@ -1,6 +1,14 @@
 import type { SkillEntry, TurnAttachment } from "@ton618/core";
 
-export type SlashCommandId = "plan" | "side" | "compact" | "clear" | "fast";
+export type SlashCommandId =
+  | "plan"
+  | "side"
+  | "model"
+  | "reasoning"
+  | "new"
+  | "compact"
+  | "fast"
+  | "clear";
 
 export interface SlashCommandItem {
   id: SlashCommandId;
@@ -9,6 +17,8 @@ export interface SlashCommandItem {
   description: string;
   /** Other words that find this command in the slash menu (e.g. `btw` finds `/side`). */
   aliases?: readonly string[];
+  /** Opens a nested list (models, reasoning levels) instead of running directly. */
+  submenu?: boolean;
 }
 
 export type SlashMenuEntry =
@@ -31,14 +41,43 @@ export type ComposerTextSegment =
       skillName: string;
       start: number;
       end: number;
+    }
+  /** An `@token` that matches a mention attachment (thread, issue, PR, file, person...). */
+  | {
+      kind: "mention";
+      text: string;
+      mentionKind: string;
+      start: number;
+      end: number;
     };
 
 export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: "plan",
     command: "/plan",
-    label: "Plan Mode",
-    description: "Ask the agent to propose a structured plan before editing files",
+    label: "Plan mode",
+    description: "Propose a plan before editing files",
+  },
+  {
+    id: "model",
+    command: "/model",
+    label: "Model",
+    description: "Switch the model for this thread",
+    submenu: true,
+  },
+  {
+    id: "reasoning",
+    command: "/reasoning",
+    label: "Reasoning",
+    description: "Change how hard the model thinks",
+    aliases: ["effort", "think"],
+    submenu: true,
+  },
+  {
+    id: "new",
+    command: "/new",
+    label: "New thread",
+    description: "Start a new thread",
   },
   {
     id: "side",
@@ -50,20 +89,20 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
   {
     id: "compact",
     command: "/compact",
-    label: "Compact Context",
-    description: "Summarize earlier conversation turns to reclaim context window",
+    label: "Compact",
+    description: "Summarize earlier turns to free up context",
   },
   {
     id: "fast",
     command: "/fast",
-    label: "Toggle Fast Mode",
-    description: "Prefer lower-latency inference when supported by the model",
+    label: "Fast mode",
+    description: "Prefer lower latency when the model supports it",
   },
   {
     id: "clear",
     command: "/clear",
-    label: "Clear Draft",
-    description: "Clear the composer input and start fresh",
+    label: "Clear draft",
+    description: "Clear the composer",
   },
 ];
 
@@ -272,6 +311,83 @@ export function tokenizeComposerText(
   }
 
   return segments;
+}
+
+/**
+ * Splits plain-text segments on `@token`s that are known mentions (`tokens` maps the token,
+ * without `@`, to its attachment kind). Plan/side/skill segments are kept as they are.
+ */
+export function splitMentionSegments(
+  segments: readonly ComposerTextSegment[],
+  tokens: ReadonlyMap<string, string>,
+): ComposerTextSegment[] {
+  if (tokens.size === 0) return [...segments];
+  const out: ComposerTextSegment[] = [];
+  const re = /(^|\s)@([^\s@]+)/g;
+  for (const seg of segments) {
+    if (seg.kind !== "text") {
+      out.push(seg);
+      continue;
+    }
+    let last = 0;
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(seg.text)) !== null) {
+      const token = m[2] ?? "";
+      const kind = tokens.get(token);
+      if (!kind) continue;
+      const at = m.index + (m[1] ?? "").length;
+      const end = at + 1 + token.length;
+      if (at > last) {
+        out.push({ kind: "text", text: seg.text.slice(last, at), start: seg.start + last, end: seg.start + at });
+      }
+      out.push({ kind: "mention", text: seg.text.slice(at, end), mentionKind: kind, start: seg.start + at, end: seg.start + end });
+      last = end;
+    }
+    if (last === 0) {
+      out.push(seg);
+    } else if (last < seg.text.length) {
+      out.push({ kind: "text", text: seg.text.slice(last), start: seg.start + last, end: seg.end });
+    }
+  }
+  return out;
+}
+
+/** Map of `@token` (without `@`) to attachment kind for the mention attachments in a draft. */
+export function mentionTokensFromAttachments(
+  attachments: readonly TurnAttachment[] | undefined,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const att of attachments ?? []) {
+    if (att.kind === "image" || att.kind === "skill" || att.kind === "file") continue;
+    const token = mentionTokenOf(att);
+    if (token) map.set(token, att.kind);
+  }
+  return map;
+}
+
+/** The `@token` text a mention attachment was inserted as (file path, code, or dashed name). */
+export function mentionTokenOf(att: TurnAttachment): string {
+  if (att.kind === "mention") return (att.path || att.name || "").trim();
+  if (att.kind === "pr") return (att.name || "").replace(/\s+/g, "");
+  if (att.kind === "thread" || att.kind === "captain" || att.kind === "issue") {
+    const ref = (att.ref || "").trim();
+    if (/^[A-Z][A-Z0-9]*-\d+$/i.test(ref)) return ref;
+  }
+  return (att.name || "").trim().replace(/\s+/g, "-");
+}
+
+/** Drops mention attachments whose `@token` is no longer in `text` (the user deleted it). */
+export function pruneMentionAttachments(
+  text: string,
+  attachments: readonly TurnAttachment[],
+): TurnAttachment[] {
+  return attachments.filter((att) => {
+    if (att.kind === "image" || att.kind === "skill" || att.kind === "file") return true;
+    const token = mentionTokenOf(att);
+    if (!token) return true;
+    return new RegExp(`(^|\\s)@${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`).test(text);
+  });
 }
 
 /**

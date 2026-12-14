@@ -66,6 +66,8 @@ type rawGHPR struct {
 	Additions         int          `json:"additions"`
 	Deletions         int          `json:"deletions"`
 	UpdatedAt         string       `json:"updatedAt"`
+	MergedAt          string       `json:"mergedAt"`
+	ClosedAt          string       `json:"closedAt"`
 	StatusCheckRollup []rawGHCheck `json:"statusCheckRollup"`
 }
 
@@ -188,6 +190,8 @@ func parseGHPRListJSON(raw []byte, fallbackRepo string) ([]protocol.PullRequestI
 			Additions:      it.Additions,
 			Deletions:      it.Deletions,
 			UpdatedAt:      strings.TrimSpace(it.UpdatedAt),
+			MergedAt:       ghTimestamp(it.MergedAt),
+			ClosedAt:       ghTimestamp(it.ClosedAt),
 			ChecksState:    deriveChecksState(it.StatusCheckRollup),
 		})
 	}
@@ -430,9 +434,18 @@ func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh
 }
 
 const (
-	ghPRFieldsFull   = "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt,statusCheckRollup"
+	ghPRFieldsFull   = "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt,mergedAt,closedAt,statusCheckRollup"
 	ghPRFieldsLegacy = "number,title,url,state,isDraft,headRefName,baseRefName,reviewDecision,additions,deletions,updatedAt"
 )
+
+// ghTimestamp drops gh's zero time ("0001-01-01T00:00:00Z" for a PR that was never merged).
+func ghTimestamp(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.HasPrefix(v, "0001-01-01") {
+		return ""
+	}
+	return v
+}
 
 func runGHPRList(ctx context.Context, execTarget target.ExecutionTarget, cwd, fullRepo string) string {
 	buildArgs := func(fields string) []string {

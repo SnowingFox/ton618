@@ -138,27 +138,9 @@ export function IssueRing({ state, size = 14, className }: { state: IssueState; 
 
 /* ── Live state ──────────────────────────────────────────────────────────── */
 
-/**
- * The app's pixel 3×3 sweep loader in CSS: the center stays lit while an arc
- * turns clockwise around the ring.
- */
+/** The app's pixel 3×3 sweep loader: one masked element stepped by CSS (.ha-loader). */
 export function PixelLoader({ className }: { className?: string }) {
-  // Ring order, clockwise from top-left; grid order for rendering.
-  const ring = [0, 1, 2, 5, 8, 7, 6, 3]
-  return (
-    <span className={cn("grid size-[11px] shrink-0 grid-cols-3 gap-[1px]", className)}>
-      {Array.from({ length: 9 }, (_, i) => {
-        const pos = ring.indexOf(i)
-        return (
-          <span
-            key={i}
-            className={cn("size-[3px] bg-current", pos >= 0 ? "ha-sweep" : "opacity-90")}
-            style={pos >= 0 ? { animationDelay: `${pos * 110 - 880}ms` } : undefined}
-          />
-        )
-      })}
-    </span>
-  )
+  return <span className={cn("ha-loader size-[11px] shrink-0 bg-current", className)} />
 }
 
 export function DoneCheck({ className }: { className?: string }) {
@@ -235,9 +217,17 @@ export function PriorityBars({ filled = 3 }: { filled?: number }) {
 }
 
 /** The arrow pointer that clicks Approve. */
-export function Pointer({ className, style }: { className?: string; style?: React.CSSProperties }) {
+export function Pointer({
+  className,
+  style,
+  ref,
+}: {
+  className?: string
+  style?: React.CSSProperties
+  ref?: React.Ref<SVGSVGElement>
+}) {
   return (
-    <svg width="18" height="22" viewBox="0 0 18 22" className={className} style={style}>
+    <svg ref={ref} width="18" height="22" viewBox="0 0 18 22" className={className} style={style}>
       <path
         d="M2 1.5v16.2l4.2-3.9 2.7 6.2 2.9-1.3-2.7-6.1 5.8-.2z"
         fill="black"

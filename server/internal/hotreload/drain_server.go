@@ -29,7 +29,7 @@ type TurnController interface {
 	DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error
 	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
 	StopTask(ctx context.Context, threadID, taskID string) error
-	AskBtw(ctx context.Context, threadID, question string) (protocol.BtwAnswer, error)
+	AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error)
 }
 
 // peerStatusResponse is returned by GET /status on a draining peer socket.
@@ -384,13 +384,14 @@ func (d *DrainServer) handleStopTask(w http.ResponseWriter, r *http.Request) {
 func (d *DrainServer) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := chi.URLParam(r, "id")
 	var req struct {
-		Question string `json:"question"`
+		Question    string                    `json:"question"`
+		Attachments []protocol.TurnAttachment `json:"attachments"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writePeerErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	ans, err := d.ctrl.AskBtw(r.Context(), threadID, req.Question)
+	ans, err := d.ctrl.AskBtw(r.Context(), threadID, req.Question, req.Attachments)
 	if err != nil {
 		writePeerTurnErr(w, err)
 		return

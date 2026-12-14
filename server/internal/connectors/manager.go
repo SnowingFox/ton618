@@ -157,6 +157,10 @@ type Manager struct {
 	workspaces map[string]string
 	larkAPIs   map[string]cachedLarkAPI
 	closed     bool
+	// convLocks serializes integration-thread creation per conversation.
+	convLocks conversationLocks
+	// names caches Lark display names (people and chats) for conversation titles.
+	names larkNameCache
 }
 
 type runnerHandle struct {
@@ -239,6 +243,15 @@ func (m *Manager) Start(ctx context.Context) {
 	for _, c := range list {
 		m.apply(c)
 	}
+	// Conversations that ran in a captain's main thread before integration threads get one of
+	// their own now (migration 031 detached them), off the request path.
+	go func(list []protocol.Connector) {
+		mctx, cancel := context.WithTimeout(m.baseCtx, 2*time.Minute)
+		defer cancel()
+		for _, c := range list {
+			m.MigrateLegacyConversations(mctx, c)
+		}
+	}(list)
 	m.broadcast("", "")
 }
 
@@ -482,7 +495,17 @@ type inbound struct {
 	attachments []protocol.TurnAttachment
 	// preview is the conversation's "last message" text when text carries extra context.
 	preview string
+	// displayName is the person (DM) or chat (group) name shown for the conversation.
+	displayName string
+	// senderName is the sender's display name for the conversation log.
+	senderName string
+	// onPaused runs instead of delivery when the conversation is paused.
+	onPaused func()
 }
+
+// ErrConversationPaused is returned by deliver when the owner paused the conversation: the
+// message is logged but the captain does not answer it.
+var ErrConversationPaused = errors.New("conversation is paused")
 
 // deliver upserts the conversation and sends the message into the bot thread, retrying briefly
 // while the bot's live turn cannot take input. It returns the conversation id.
@@ -498,29 +521,69 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	meta.LastMessageID = in.externalID
 	meta.LastMessageText = truncateRunes(firstNonEmpty(in.preview, in.text), 280)
 	meta.LastMessageAt = time.Now().UTC().Format(time.RFC3339Nano)
+	integration := m.integrationsEnabled(c)
+	threadID := c.BotID
+	if integration {
+		threadID = "" // linked to the conversation's integration thread below
+	}
 	conv, err := m.deps.Store.UpsertExternalConversation(ctx, protocol.ExternalConversation{
 		ConnectorID: c.ID,
 		ExternalKey: in.externalKey,
-		ThreadID:    c.BotID,
+		ThreadID:    threadID,
 		Meta:        meta,
+		DisplayName: in.displayName,
 	})
 	if err != nil {
 		return "", err
 	}
-	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, strings.ReplaceAll(in.text, "<conversationId>", conv.ID))
+	m.logMessage(ctx, protocol.ConversationMessage{
+		ConversationID: conv.ID,
+		Direction:      "in",
+		SenderKind:     "external",
+		SenderID:       meta.SenderOpenID,
+		SenderName:     firstNonEmpty(in.senderName, in.sender),
+		Text:           firstNonEmpty(in.preview, in.text),
+		ExternalID:     in.externalID,
+	})
+	if conv.Paused {
+		if in.onPaused != nil {
+			in.onPaused()
+		}
+		m.broadcast(c.ID, "")
+		return conv.ID, ErrConversationPaused
+	}
+	text := strings.ReplaceAll(in.text, "<conversationId>", conv.ID)
+	if integration {
+		th, _, err := m.conversationThread(ctx, c, conv)
+		if err != nil {
+			return conv.ID, err
+		}
+		threadID = th.ID
+		legacyCode := ""
+		if conv.LegacyThreadID != "" {
+			if lt, err := m.deps.Store.(ThreadGetter).GetThread(ctx, conv.LegacyThreadID); err == nil {
+				legacyCode = lt.Code
+			}
+		}
+		if note := legacyHistoryNote(conv, th, legacyCode); note != "" {
+			text = note + "\n\n" + text
+		}
+	}
+	msg := FormatInboundMessage(c.Kind, conv.ID, in.sender, in.where, text)
 	userID := in.userID
 	if userID == "" {
 		userID = m.connectorOwner(ctx, c)
 	}
+	defer m.broadcast(c.ID, "")
 	for attempt := 0; ; attempt++ {
-		_, err = m.deps.Sender.SendOrSteer(ctx, c.BotID, turn.StartTurnInput{
+		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, turn.StartTurnInput{
 			Message:     msg,
 			Attachments: in.attachments,
 			UserID:      userID,
 			Source: &protocol.MessageSource{
 				Kind:   protocol.MessageSourceConnector,
 				Via:    string(c.Kind),
-				Author: oneLine(in.sender, ""),
+				Author: oneLine(firstNonEmpty(in.senderName, in.sender), ""),
 				Title:  oneLine(in.where, ""),
 			},
 		})
@@ -528,7 +591,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			return conv.ID, nil
 		}
 		if !errors.Is(err, turn.ErrTurnAlreadyActive) || attempt >= 10 {
-			return conv.ID, fmt.Errorf("deliver to bot %s: %w", c.BotID, err)
+			return conv.ID, fmt.Errorf("deliver to bot %s (thread %s): %w", c.BotID, threadID, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -615,6 +678,28 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	}
 	res.OK = true
 	res.ConversationID = conv.ID
+	logged := text
+	if logged == "" && len(in.Files) > 0 {
+		names := make([]string, 0, len(in.Files))
+		for _, f := range in.Files {
+			names = append(names, firstNonEmpty(f.Name, "file"))
+		}
+		logged = "[sent " + strings.Join(names, ", ") + "]"
+	}
+	kind := "bot"
+	if in.FromOwner {
+		kind = "owner"
+	}
+	m.logMessage(ctx, protocol.ConversationMessage{
+		ConversationID: conv.ID,
+		Direction:      "out",
+		SenderKind:     kind,
+		SenderID:       in.SenderID,
+		SenderName:     in.SenderName,
+		Text:           logged,
+		ExternalID:     res.ExternalMessageID,
+	})
+	m.broadcast(c.ID, "")
 	return res, nil
 }
 

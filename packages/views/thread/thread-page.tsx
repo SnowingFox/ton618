@@ -50,6 +50,7 @@ import {
 } from "@ton618/core";
 import {
   ErrorBoundary,
+  LarkLogo,
   MarkdownImageResolverProvider,
   Skeleton,
   cn,
@@ -79,6 +80,7 @@ import {
   getSideChatStore,
   getWorkspacePanelStore,
   sendSideChatQuestion,
+  sideChatUploadAttachments,
   type PendingNeedsYou,
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
@@ -97,6 +99,7 @@ import {
   useBrowserWorkspace,
 } from "./browser-workspace";
 import { ComposerChangesPill } from "./changes-pill";
+import { IntegrationNeedsYouPill, useIntegrationNeedsYou } from "./integration-needs-you";
 import {
   WorkspaceFileTabView,
   WorkspaceFilesBrowser,
@@ -1466,14 +1469,17 @@ function ThreadPageContent({
     (question: string) => {
       if (!threadId) return;
       const trimmed = question.trim();
-      if (!trimmed) return;
+      // Images pasted into the main composer go with the side question, not the next turn.
+      const sideAttachments = sideChatUploadAttachments(attachments);
+      if (!trimmed && sideAttachments.length === 0) return;
       const sideChat = getSideChatStore().createSideChat(threadId, trimmed);
       getWorkspacePanelStore().openSideTab(threadId, sideChat.id, panelDefaults);
       openWorkspacePanel();
       clearDraft(threadId);
-      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed);
+      for (const att of sideAttachments) removeAttachment(att.id, threadId);
+      void sendSideChatQuestion(api, threadId, sideChat.id, trimmed, sideAttachments);
     },
-    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft],
+    [api, threadId, panelDefaults, openWorkspacePanel, clearDraft, attachments, removeAttachment],
   );
 
   const handleOpenDiff = React.useCallback(
@@ -1832,8 +1838,22 @@ function ThreadPageContent({
     hasActivityPill ? true : null,
     presenceExitMs,
   );
+  // Integration chats (Lark) run off the main chat; it only gets this one-line notice.
+  const integrationNotice = useIntegrationNeedsYou(
+    threadId,
+    Boolean(thread?.isCaptain && threadId),
+  );
+  const openIntegrationNotice = () => {
+    if (!threadId || !integrationNotice) return;
+    if (integrationNotice.threadId) {
+      nav.push(`/threads/${integrationNotice.threadId}`);
+      return;
+    }
+    getWorkspacePanelStore().openTab(threadId, "integrations", panelDefaults);
+    openWorkspacePanel();
+  };
   const showOtherPills = Boolean(
-    hasMinimizedPill || jumpPresence.value || activityPillPresence.value,
+    hasMinimizedPill || jumpPresence.value || activityPillPresence.value || integrationNotice,
   );
   const showPillStrip = Boolean(diffStats.hasChanges || showOtherPills);
 
@@ -1964,6 +1984,16 @@ function ThreadPageContent({
                     aria-label="Private thread (only visible to you)"
                     className="size-3 shrink-0 text-muted-foreground-2"
                   />
+                )}
+                {thread?.integrationBotId && (
+                  <span
+                    data-slot="integration-thread-chip"
+                    title="A Lark conversation, answered by its captain off the main chat"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-secondary/80 px-1 py-px text-[10.5px] font-medium text-muted-foreground-1"
+                  >
+                    <LarkLogo size={10} />
+                    Lark
+                  </span>
                 )}
                 <span
                   key={thread?.title ?? "loading"}
@@ -2434,6 +2464,13 @@ function ThreadPageContent({
                               onTabChange={handleActivityTabChange}
                             />
                           </ErrorBoundary>
+
+                          {integrationNotice && (
+                            <IntegrationNeedsYouPill
+                              notice={integrationNotice}
+                              onOpen={openIntegrationNotice}
+                            />
+                          )}
 
                           {activeApproval && approvalMinimized && (
                             <button

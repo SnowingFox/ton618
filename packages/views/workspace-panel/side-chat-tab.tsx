@@ -4,11 +4,12 @@ import {
   Check,
   Copy,
   CornerDownRight,
+  Plus,
   RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
-import { useApi, usePlatform } from "@ton618/core";
+import { useApi, usePlatform, type TurnAttachment } from "@ton618/core";
 import {
   DotGridLoader,
   Markdown,
@@ -19,11 +20,19 @@ import {
   toast,
   ModelName,
 } from "@ton618/ui";
+import { useAttachmentIntake } from "../composer/attachment-intake";
+import {
+  AttachmentDropOverlay,
+  AttachmentFileInput,
+  AttachmentLightbox,
+  ComposerAttachmentStrip,
+} from "../composer/composer-attachments";
+import { AttachmentThumbnails } from "../thread/turn-view";
 import { shortModelLabel } from "./issue-model";
 import { PanelIconButton } from "./issue-primitives";
 import {
-  buildSideChatPrompt,
   getSideChatStore,
+  retrySideChatAnswer,
   sendSideChatQuestion,
   useSideChat,
   type SideChatMessage,
@@ -58,7 +67,7 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function SideMessageItem({
+export function SideMessageItem({
   message,
   onRetry,
 }: {
@@ -68,11 +77,22 @@ function SideMessageItem({
   const platform = usePlatform();
 
   if (message.role === "user") {
+    const attachments = message.attachments ?? [];
     return (
-      <div data-slot="side-chat-user-msg" className="ton-row-enter flex justify-end">
-        <div className="max-w-[88%] rounded-lg border-[0.5px] border-border-1 bg-secondary/75 px-3 py-2 text-label leading-[1.5] whitespace-pre-wrap break-words text-foreground">
-          {message.content}
-        </div>
+      <div
+        data-slot="side-chat-user-msg"
+        className="ton-row-enter flex flex-col items-end"
+      >
+        {attachments.length > 0 && (
+          <div data-slot="side-chat-user-attachments" className="flex max-w-[88%] justify-end">
+            <AttachmentThumbnails attachments={attachments} />
+          </div>
+        )}
+        {message.content && (
+          <div className="max-w-[88%] rounded-lg border-[0.5px] border-border-1 bg-secondary/75 px-3 py-2 text-label leading-[1.5] whitespace-pre-wrap break-words text-foreground">
+            {message.content}
+          </div>
+        )}
       </div>
     );
   }
@@ -146,7 +166,18 @@ export function SideChatTab({
   const api = useApi();
   const chat = useSideChat(threadId, sideId);
   const [draft, setDraft] = React.useState("");
+  const [attachments, setAttachments] = React.useState<TurnAttachment[]>([]);
+  const [lightbox, setLightbox] = React.useState<TurnAttachment | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const removeAttachment = React.useCallback(
+    (id: string) => setAttachments((prev) => prev.filter((a) => a.id !== id)),
+    [],
+  );
+  const intake = useAttachmentIntake({
+    attachments,
+    onAdd: (att) => setAttachments((prev) => [...prev, att]),
+    focusInput: () => textareaRef.current?.focus(),
+  });
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
   const messages = chat?.messages ?? [];
@@ -167,61 +198,32 @@ export function SideChatTab({
 
   const submit = () => {
     const text = draft.trim();
-    if (!text || hasPending) return;
+    if ((!text && attachments.length === 0) || hasPending) return;
+    const outgoing = attachments;
     setDraft("");
-    void sendSideChatQuestion(api, threadId, sideId, text);
+    setAttachments([]);
+    void sendSideChatQuestion(api, threadId, sideId, text, outgoing);
   };
 
-  const retryMessage = (errorMsgIndex: number) => {
+  const retryMessage = (errorMsgId: string) => {
     if (hasPending) return;
-    const errorMsg = messages[errorMsgIndex];
-    if (!errorMsg) return;
-    // Find the user question right before this error assistant message.
-    let question = "";
-    let priorSlice: SideChatMessage[] = [];
-    for (let i = errorMsgIndex - 1; i >= 0; i -= 1) {
-      if (messages[i]?.role === "user") {
-        question = messages[i]!.content;
-        priorSlice = messages.slice(0, i);
-        break;
-      }
-    }
-    if (!question) return;
-    const store = getSideChatStore();
-    store.updateMessage(threadId, sideId, errorMsg.id, {
-      status: "pending",
-      error: undefined,
+    void retrySideChatAnswer(api, threadId, sideId, errorMsgId).then((ok) => {
+      if (!ok) toast.error("This image is no longer stored. Attach it again to ask.");
     });
-    const prompt = buildSideChatPrompt(priorSlice, question);
-    void api
-      .askBtw(threadId, { question: prompt })
-      .then((res) => {
-        getSideChatStore().updateMessage(threadId, sideId, errorMsg.id, {
-          content: res.answer,
-          model: res.model,
-          durationMs: res.durationMs,
-          status: "done",
-          error: undefined,
-        });
-      })
-      .catch((err: unknown) => {
-        const msg =
-          err instanceof Error ? err.message : "Couldn't answer side question";
-        getSideChatStore().updateMessage(threadId, sideId, errorMsg.id, {
-          status: "error",
-          error: msg,
-        });
-      });
   };
 
-  const canSend = Boolean(draft.trim()) && !hasPending;
+  const canSend = (Boolean(draft.trim()) || attachments.length > 0) && !hasPending;
 
   return (
     <div
       data-slot="side-chat-tab"
       data-side-id={sideId}
-      className={cn("ton-tab-enter flex min-h-0 flex-1 flex-col", className)}
+      className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
+      {...intake.dropZoneProps}
     >
+      {intake.isDraggingFiles && (
+        <AttachmentDropOverlay slot="side-chat-drop-overlay" className="rounded-none" />
+      )}
       {/* Header hint */}
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-border-1 px-3">
         <div className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
@@ -262,11 +264,11 @@ export function SideChatTab({
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            {messages.map((msg, idx) => (
+            {messages.map((msg) => (
               <SideMessageItem
                 key={msg.id}
                 message={msg}
-                onRetry={msg.status === "error" ? () => retryMessage(idx) : undefined}
+                onRetry={msg.status === "error" ? () => retryMessage(msg.id) : undefined}
               />
             ))}
           </div>
@@ -280,41 +282,74 @@ export function SideChatTab({
             e.preventDefault();
             submit();
           }}
-          className="flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-1 bg-card px-2.5 py-1.5 transition-colors focus-within:border-border-3"
+          data-slot="side-chat-composer"
+          className="flex flex-col rounded-lg border-[0.5px] border-border-1 bg-card transition-colors focus-within:border-border-3"
         >
-          <textarea
-            ref={textareaRef}
-            autoFocus={messages.length === 0}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={1}
-            placeholder={messages.length > 0 ? "Ask a follow-up…" : "Ask on the side…"}
-            aria-label="Side chat question"
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            className="max-h-36 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-label text-foreground outline-none placeholder:text-muted-foreground-3"
+          <AttachmentFileInput
+            inputRef={intake.fileInputRef}
+            onChange={intake.onFileInputChange}
+            slot="side-chat-file-input"
           />
-          <button
-            type="submit"
-            disabled={!canSend}
-            aria-label="Send side question"
-            title="Send (Enter)"
-            className={cn(
-              "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
-              canSend
-                ? "bg-primary text-primary-foreground hover:opacity-90"
-                : "bg-secondary text-muted-foreground-3",
-            )}
-          >
-            <ArrowUp className="size-3.5" />
-          </button>
+          <ComposerAttachmentStrip
+            attachments={attachments}
+            onRemove={removeAttachment}
+            onPreview={setLightbox}
+            slotPrefix="side-chat"
+            className="px-2.5 pt-2.5"
+          />
+          <div className="flex items-end gap-1.5 px-1.5 py-1.5">
+            <button
+              type="button"
+              onClick={intake.openFilePicker}
+              aria-label="Attach images or files"
+              title="Attach images or files"
+              data-slot="side-chat-attach-button"
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
+            >
+              <Plus className="size-3.5" />
+            </button>
+            <textarea
+              ref={textareaRef}
+              autoFocus={messages.length === 0}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onPaste={intake.onPaste}
+              rows={1}
+              placeholder={messages.length > 0 ? "Ask a follow-up…" : "Ask on the side…"}
+              aria-label="Side chat question"
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              className="max-h-36 min-h-6 flex-1 resize-none bg-transparent py-0.5 text-label text-foreground outline-none placeholder:text-muted-foreground-3"
+            />
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label="Send side question"
+              title="Send (Enter)"
+              className={cn(
+                "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed",
+                canSend
+                  ? "bg-primary text-primary-foreground hover:opacity-90"
+                  : "bg-secondary text-muted-foreground-3",
+              )}
+            >
+              <ArrowUp className="size-3.5" />
+            </button>
+          </div>
         </form>
       </div>
+
+      <AttachmentLightbox
+        attachment={lightbox}
+        onClose={() => setLightbox(null)}
+        onRemove={removeAttachment}
+        slot="side-chat-image-lightbox"
+      />
     </div>
   );
 }

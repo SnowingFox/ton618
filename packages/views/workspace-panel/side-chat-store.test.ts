@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import type { BtwQuestionInput, TurnAttachment } from "@ton618/core";
 import {
+  IMAGE_ONLY_QUESTION,
   SIDE_CHAT_MAX_PER_THREAD,
+  SIDE_CHAT_PERSIST_IMAGE_BUDGET,
   buildSideChatPrompt,
+  buildSideChatRequest,
+  retrySideChatAnswer,
   deriveSideChatTitle,
   getSideChatStore,
   partializeSideChatState,
@@ -148,5 +153,169 @@ describe("side-chat-store", () => {
     expect(sanitized["th-9"]).toHaveLength(1);
     expect(sanitized["th-9"]?.[0]?.messages).toHaveLength(1);
     expect(sanitized["th-9"]?.[0]?.messages[0]?.status).toBe("error");
+  });
+
+  describe("image attachments", () => {
+    const image = (id: string, bytes = 64): TurnAttachment => ({
+      id,
+      kind: "image",
+      name: `${id}.png`,
+      mimeType: "image/png",
+      dataUrl: `data:image/png;base64,${"A".repeat(bytes)}`,
+      size: bytes,
+    });
+
+    function recordingApi(answer = "A red square.", fail = false) {
+      const calls: BtwQuestionInput[] = [];
+      const api: SideChatApiLike = {
+        async askBtw(threadId, input) {
+          calls.push(input);
+          if (fail) throw new Error("boom");
+          return {
+            id: "btw",
+            threadId,
+            question: input.question,
+            answer,
+            createdAt: new Date().toISOString(),
+          };
+        },
+      };
+      return { api, calls };
+    }
+
+    test("buildSideChatRequest sends uploads only and omits attachments when there are none", () => {
+      const mention: TurnAttachment = { id: "m", kind: "mention", name: "a.ts", path: "src/a.ts" };
+      const skill: TurnAttachment = { id: "s", kind: "skill", name: "tdd" };
+      const req = buildSideChatRequest([], "What is this?", [image("i1"), mention, skill]);
+      expect(req).toEqual({ question: "What is this?", attachments: [image("i1")] });
+      expect(buildSideChatRequest([], "Plain?")).toEqual({ question: "Plain?" });
+      expect("attachments" in buildSideChatRequest([], "Plain?", [])).toBe(false);
+    });
+
+    test("an image-only question gets a default prompt", () => {
+      expect(buildSideChatRequest([], "  ", [image("i1")]).question).toBe(IMAGE_ONLY_QUESTION);
+    });
+
+    test("sendSideChatQuestion posts the images to /btw and keeps them on the user message", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      const { api, calls } = recordingApi();
+      await sendSideChatQuestion(api, "th-img", chat.id, "What is in this screenshot?", [
+        image("i1"),
+        image("i2"),
+      ]);
+
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.question).toBe("What is in this screenshot?");
+      expect(calls[0]?.attachments?.map((a) => a.id)).toEqual(["i1", "i2"]);
+      expect(calls[0]?.attachments?.[0]?.dataUrl).toBe(image("i1").dataUrl);
+
+      const msgs = getSideChatStore().byThread["th-img"]![0]!.messages;
+      expect(msgs[0]?.role).toBe("user");
+      expect(msgs[0]?.attachments?.map((a) => a.name)).toEqual(["i1.png", "i2.png"]);
+      expect(msgs[1]?.content).toBe("A red square.");
+    });
+
+    test("an image-only send is allowed, titles the chat after the image and notes it in follow-ups", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      const { api, calls } = recordingApi();
+      await sendSideChatQuestion(api, "th-img", chat.id, "", [image("only")]);
+      expect(calls[0]?.question).toBe(IMAGE_ONLY_QUESTION);
+      const snap = getSideChatStore().byThread["th-img"]![0]!;
+      expect(snap.title).toBe("only.png");
+      expect(snap.messages[0]?.content).toBe("");
+
+      await sendSideChatQuestion(api, "th-img", chat.id, "And the colour?");
+      expect(calls[1]?.attachments).toBeUndefined();
+      expect(calls[1]?.question).toContain("[1 image attached]");
+      expect(calls[1]?.question).toContain("Follow-up question: And the colour?");
+    });
+
+    test("an empty send with no images is a no-op", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      const { api, calls } = recordingApi();
+      await sendSideChatQuestion(api, "th-img", chat.id, "   ", []);
+      expect(calls).toHaveLength(0);
+      expect(getSideChatStore().byThread["th-img"]![0]!.messages).toHaveLength(0);
+    });
+
+    test("retry re-sends the failed question with its images", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      const failing = recordingApi("", true);
+      await sendSideChatQuestion(failing.api, "th-img", chat.id, "Why red?", [image("i1")]);
+      const errMsg = getSideChatStore().byThread["th-img"]![0]!.messages[1]!;
+      expect(errMsg.status).toBe("error");
+
+      const ok = recordingApi("Because.");
+      expect(await retrySideChatAnswer(ok.api, "th-img", chat.id, errMsg.id)).toBe(true);
+      expect(ok.calls[0]).toEqual({ question: "Why red?", attachments: [image("i1")] });
+      const after = getSideChatStore().byThread["th-img"]![0]!.messages;
+      expect(after).toHaveLength(2);
+      expect(after[1]?.status).toBe("done");
+      expect(after[1]?.content).toBe("Because.");
+    });
+
+    test("retry refuses when the image pixels are gone from storage", async () => {
+      const chat = getSideChatStore().createSideChat("th-img");
+      getSideChatStore().appendMessage("th-img", chat.id, {
+        role: "user",
+        content: "q",
+        attachments: [{ ...image("i1"), dataUrl: undefined }],
+        status: "done",
+      });
+      const err = getSideChatStore().appendMessage("th-img", chat.id, {
+        role: "assistant",
+        content: "",
+        status: "error",
+      })!;
+      const { api, calls } = recordingApi();
+      expect(await retrySideChatAnswer(api, "th-img", chat.id, err.id)).toBe(false);
+      expect(calls).toHaveLength(0);
+    });
+
+    test("persistence keeps the newest image pixels within budget and sanitizes attachments", () => {
+      const big = Math.floor(SIDE_CHAT_PERSIST_IMAGE_BUDGET * 0.6);
+      const chat = getSideChatStore().createSideChat("th-img");
+      for (const id of ["old", "new"]) {
+        getSideChatStore().appendMessage("th-img", chat.id, {
+          role: "user",
+          content: id,
+          attachments: [image(id, big)],
+          status: "done",
+        });
+      }
+      const persisted = partializeSideChatState(getSideChatStore().byThread);
+      const msgs = persisted.byThread["th-img"]![0]!.messages;
+      expect(msgs[0]?.attachments?.[0]?.dataUrl).toBeUndefined();
+      expect(msgs[0]?.attachments?.[0]?.name).toBe("old.png");
+      expect(msgs[1]?.attachments?.[0]?.dataUrl).toBe(image("new", big).dataUrl);
+      // The live store is untouched.
+      expect(getSideChatStore().byThread["th-img"]![0]!.messages[0]?.attachments?.[0]?.dataUrl).toBeDefined();
+
+      const restored = sanitizePersistedSideChats({
+        byThread: {
+          "th-img": [
+            {
+              id: "side-x",
+              messages: [
+                {
+                  id: "u1",
+                  role: "user",
+                  content: "q",
+                  attachments: [
+                    image("ok"),
+                    { id: "js", kind: "image", name: "x", dataUrl: "javascript:alert(1)" },
+                    { id: "sk", kind: "skill", name: "tdd" },
+                    "junk",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const atts = restored["th-img"]![0]!.messages[0]!.attachments!;
+      expect(atts.map((a) => a.id)).toEqual(["ok", "js"]);
+      expect(atts[1]?.dataUrl).toBeUndefined();
+    });
   });
 });
