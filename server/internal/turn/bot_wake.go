@@ -462,6 +462,40 @@ func (c *Coordinator) crewStackState(ctx context.Context, thread protocol.Thread
 	return stackStateFor(branch, layers)
 }
 
+// isBranchInStack reports whether branch actually has a recorded parent layer or child layer in
+// cwd, so stacked-diff hints are only injected into crew threads that are part of a stack.
+func (c *Coordinator) isBranchInStack(ctx context.Context, execTarget target.ExecutionTarget, cwd, branch string) bool {
+	branch = strings.TrimSpace(branch)
+	cwd = strings.TrimSpace(cwd)
+	if branch == "" || cwd == "" || execTarget == nil {
+		return false
+	}
+	reader, ok := target.Git(execTarget).(interface {
+		StackLayers(ctx context.Context, cwd string, branches []string) ([]protocol.BranchLayer, error)
+	})
+	if !ok {
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	layers, err := reader.StackLayers(checkCtx, cwd, nil)
+	if err != nil {
+		return false
+	}
+	for _, l := range layers {
+		if l.LandedInto != "" {
+			continue
+		}
+		if l.Branch == branch && l.Parent != "" {
+			return true
+		}
+		if l.Parent == branch {
+			return true
+		}
+	}
+	return false
+}
+
 // stackStateFor picks branch's own layer and its behind children out of every recorded layer.
 func stackStateFor(branch string, layers []protocol.BranchLayer) (string, int, []string) {
 	var parent string
