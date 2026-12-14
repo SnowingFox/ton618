@@ -15,6 +15,30 @@ Production runs on one Tencent Lighthouse host (`170.106.106.170`, Ubuntu 24.04,
 The tunnel (`cloudflared.service`, `/etc/cloudflared/config.yml`) is managed outside this
 directory. See `apps/site/ROUTING.md` for the routing.
 
+### Sign-in: GitHub + Google, email codes off (TON-81)
+
+Production sets `TON618_EMAIL_SIGNIN=off` in `/etc/ton618/env`: the server builds no email
+code service, `/api/auth/providers` reports `"email": false`, and `POST /api/auth/email/start`
+and `/verify` answer 404 from the server itself. (Before TON-81 the dev_log mailer printed
+sign-in codes to the journal, so anyone who could read the log could sign in as anyone.)
+
+The tunnel also keeps a rule, added as a stopgap on 2026-12-14, that answers 404 for
+`^/api/auth/email(/|$)` on `ton618.ai-skills.sh` before the request reaches the server
+(backup of the earlier config: `/etc/cloudflared/config.yml.bak-ton81`). **We keep it as
+defense in depth**: it costs nothing, and if someone turns email back on by mistake (or a
+future build regresses the switch) the endpoints stay closed at the edge. When email sign-in
+is turned back on deliberately (a real mail provider and `TON618_EMAIL_SIGNIN=auto|on`), remove
+that ingress rule from `config.yml` and `sudo systemctl restart cloudflared` in the same change.
+
+Check both layers:
+
+```sh
+curl -s https://ton618.ai-skills.sh/api/auth/providers                          # "email":false
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://ton618.ai-skills.sh/api/auth/email/start   # 404 (tunnel)
+ssh … 'curl -s -o /dev/null -w "%{http_code}\n" -X POST http://127.0.0.1:8000/api/auth/email/start'  # 404 (server)
+sudo journalctl -u ton618-server | grep 'email sign-in'                         # off (TON618_EMAIL_SIGNIN=off)
+```
+
 ## Redeploy
 
 ```sh

@@ -15,7 +15,7 @@ make dev-web
 ```
 
 In `dev-auth` mode:
-- **Email 6-digit OTP** works out of the box using `TON618_EMAIL_PROVIDER=dev_log` (the 6-digit login code is printed to server stderr).
+- **Email 6-digit OTP** works out of the box using `TON618_EMAIL_PROVIDER=dev_log` (the 6-digit login code is printed to server stderr). `make dev-auth` sets `TON618_EMAIL_SIGNIN=on` for that; see "Email sign-in" below.
 - **GitHub Sign-In** works via either:
   1. Platform GitHub App (`ton github-app create` — supports both Sign-In and repo installation tokens), OR
   2. Standalone GitHub OAuth App (`TON618_GITHUB_CLIENT_ID` + `TON618_GITHUB_CLIENT_SECRET`), callback URL:
@@ -29,6 +29,32 @@ In `dev-auth` mode:
 - **Google Sign-In** activates automatically when `TON618_GOOGLE_CLIENT_ID` and `TON618_GOOGLE_CLIENT_SECRET` are set, callback URL:
   - Local: `http://localhost:5178/api/auth/google/callback`
   - Production: `https://ton618.ai-skills.sh/api/auth/google/callback`
+
+### Email sign-in (`TON618_EMAIL_SIGNIN`)
+
+| Value | Email-code sign-in |
+| --- | --- |
+| `auto` (default) | On with a real mail provider (`cf_email`, `resend`, `smtp`). With the `dev_log` fallback only on a local-auth-mode server that binds loopback and has no public URL (`make server`). |
+| `on` | On with a real provider, or with `dev_log` on a loopback developer server (`make dev-auth`, `make dev-mock`). Still refused with `dev_log` on an internet-facing server. |
+| `off` | Never. Production runs this way (sign-in is GitHub + Google). |
+
+An internet-facing server is one with `TON618_ENV=production`, a non-loopback `TON618_ADDR`, or
+a `TON618_PUBLIC_URL` whose host isn't loopback. When email sign-in is off the server doesn't
+build the code service at all: `GET /api/auth/providers` reports `"email": false` and no
+`emailProvider`, `POST /api/auth/email/start` and `/verify` answer 404, and no code is generated,
+stored or logged. The sign-in page then shows only GitHub and Google. The server logs its
+decision at startup (`email sign-in: on|off (...)`).
+
+`dev_log` prints message bodies (and so codes) only on a local development server; anywhere
+else it logs that a message was dropped, without its content.
+
+**Account linking.** People who sign in with Google and with GitHub land on the same user when
+both providers vouch for the same address: Google's `email_verified`, and GitHub's primary
+*verified* address from `/user/emails` (the GitHub App needs the *Email addresses: read*
+permission; the standalone OAuth app asks for `user:email`). GitHub's public profile email is
+never used to link. A GitHub account without a verified primary address gets its own user with
+the `…@users.noreply.github.com` address, and a verified sign-in never takes over an existing
+account whose own address was never verified (`/signin?error=email_in_use`).
 
 ### Developer mock sign-in (`make dev-mock`)
 
