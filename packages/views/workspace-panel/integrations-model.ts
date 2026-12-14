@@ -56,10 +56,11 @@ export function countIntegrationFilters(
 }
 
 /** The tab badge: conversations that need you or have unread messages. */
+/** The Integrations tab badge: conversations waiting on the owner. Unread or busy chats don't count. */
 export function integrationAttentionCount(
-  list: readonly Pick<IntegrationConversation, "status" | "unread" | "muted">[],
+  list: readonly Pick<IntegrationConversation, "status" | "muted">[],
 ): number {
-  return list.filter((c) => !c.muted && (c.status === "needs_you" || c.unread)).length;
+  return list.filter((c) => !c.muted && c.status === "needs_you").length;
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {

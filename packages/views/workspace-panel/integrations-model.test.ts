@@ -48,8 +48,10 @@ describe("integration filters", () => {
     expect(countIntegrationFilters(list)).toEqual({ all: 4, dms: 2, groups: 2, needs_you: 2 });
   });
 
-  test("attention badge skips muted conversations", () => {
-    expect(integrationAttentionCount(list)).toBe(2);
+  test("tab badge counts only conversations that need the owner", () => {
+    // alice is unread and running, eng-topic needs you but is muted: only bob counts.
+    expect(integrationAttentionCount(list)).toBe(1);
+    expect(integrationAttentionCount([conv({ id: "quiet", unread: true }), conv({ id: "busy", status: "running" })])).toBe(0);
   });
 });
 
