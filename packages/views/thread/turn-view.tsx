@@ -238,7 +238,7 @@ export function AttachmentThumbnailImage({
 }
 
 /** Image attachments as rounded thumbnails; click opens a lightbox. */
-function AttachmentThumbnails({
+export function AttachmentThumbnails({
   attachments,
 }: {
   attachments: readonly TurnAttachment[];

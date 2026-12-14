@@ -273,12 +273,18 @@ func RewindClaudeFiles(ctx context.Context, execTarget target.ExecutionTarget, r
 
 // AskClaudeSideQuestion answers a /btw question on an existing Claude session via `side_question` control_request,
 // falling back to an ephemeral `--resume <session> --fork-session --no-session-persistence --output-format json` call.
+// Image attachments (req.Attachments) skip the text-only control_request and go in as a stream-json user frame.
 func AskClaudeSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, question string) (string, error) {
 	if execTarget == nil {
 		return "", errors.New("execution target is required")
 	}
+	images, err := ExtractImageAttachments(req.Attachments)
+	if err != nil {
+		return "", err
+	}
+	hasImages := len(images) > 0
 	// First try the native in-band `side_question` control_request on a short-lived --no-session-persistence process.
-	if strings.TrimSpace(req.ProviderSessionID) != "" {
+	if strings.TrimSpace(req.ProviderSessionID) != "" && !hasImages {
 		raw, err := runClaudeControlOnce(ctx, execTarget, req, map[string]any{
 			"subtype":  "side_question",
 			"question": question,
@@ -298,13 +304,18 @@ func AskClaudeSideQuestion(ctx context.Context, execTarget target.ExecutionTarge
 	}
 
 	// Fallback: ephemeral forked one-shot `claude -p` with no tools & no session persistence.
-	args := []string{
-		"-p",
-		"--output-format", "json",
+	args := []string{"-p"}
+	if hasImages {
+		// Images need a structured user message, which `-p` only takes as stream-json on stdin.
+		args = append(args, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+	} else {
+		args = append(args, "--output-format", "json")
+	}
+	args = append(args,
 		"--no-session-persistence",
 		"--permission-mode", "plan",
 		"--tools", "",
-	}
+	)
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--resume", sid, "--fork-session")
 	}
@@ -315,13 +326,30 @@ func AskClaudeSideQuestion(ctx context.Context, execTarget target.ExecutionTarge
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" && strings.TrimSpace(req.ProviderSessionID) == "" {
 		prompt = "<conversation_context>\n" + instr + "\n</conversation_context>\n\n" + prompt
 	}
-	args = append(args, prompt)
+	var stdin []byte
+	if hasImages {
+		content, err := BuildClaudeUserContent(prompt, req.Attachments)
+		if err != nil {
+			return "", err
+		}
+		frame, err := json.Marshal(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": content},
+		})
+		if err != nil {
+			return "", err
+		}
+		stdin = append(frame, '\n')
+	} else {
+		args = append(args, prompt)
+	}
 
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
 		Command: "claude",
 		Args:    args,
 		Cwd:     req.Cwd,
 		Env:     BuildRouteEnv(protocol.HarnessClaudeCode, req),
+		Stdin:   stdin,
 		Timeout: 110 * time.Second,
 	})
 	if err != nil {

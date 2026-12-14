@@ -1,5 +1,5 @@
 import type { BackgroundTask, HarnessId } from "./blocks";
-import type { PullRequestInfo, Thread, ThreadStatus } from "./targets";
+import type { PullRequestInfo, Thread, ThreadStatus, TurnAttachment } from "./targets";
 
 // ---------------------------------------------------------------------------
 // Captains (bot mode) & fleet supervision — mirrors server/internal/protocol
@@ -407,6 +407,8 @@ export interface RewindTurnResult {
 
 export interface BtwQuestionInput {
   question: string;
+  /** Images (and files) for the side question; same limits and validation as turn attachments. */
+  attachments?: TurnAttachment[];
 }
 
 /** A side question answered from the thread's context without touching the main conversation. */

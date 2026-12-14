@@ -111,10 +111,15 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 		return "", errors.New("execution target is required")
 	}
 	prompt := "Answer this side question concisely from the conversation context. Do not edit files or run commands.\n\nQuestion: " + question
+	imgPaths, cleanupImgs, err := WriteTempImageFiles(req.Attachments)
+	if err != nil {
+		return "", fmt.Errorf("prepare codex btw images: %w", err)
+	}
+	defer cleanupImgs()
 
 	// Try ephemeral `thread/fork` + read-only `turn/start` on app-server when we have a session ID.
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
-		if ans, err := askCodexAppServerSideQuestion(ctx, execTarget, req, sid, prompt); err == nil && strings.TrimSpace(ans) != "" {
+		if ans, err := askCodexAppServerSideQuestion(ctx, execTarget, req, sid, prompt, imgPaths); err == nil && strings.TrimSpace(ans) != "" {
 			return strings.TrimSpace(ans), nil
 		}
 	}
@@ -124,6 +129,9 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	args = append(args, codexRouteProviderArgs(req)...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
+	}
+	for _, fp := range imgPaths {
+		args = append(args, "-i", fp)
 	}
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" {
 		prompt = "<conversation_context>\n" + instr + "\n</conversation_context>\n\n" + prompt
@@ -166,7 +174,7 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	return "", errors.New("empty response from codex")
 }
 
-func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, sessionID, prompt string) (string, error) {
+func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, sessionID, prompt string, imgPaths []string) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 
@@ -242,9 +250,13 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 		_ = conn.Respond(id, map[string]any{"decision": "decline"}, nil)
 	})
 
+	input := []map[string]any{{"type": "text", "text": prompt}}
+	for _, fp := range imgPaths {
+		input = append(input, map[string]any{"type": "localImage", "path": fp})
+	}
 	turnParams := map[string]any{
 		"threadId":       forkID,
-		"input":          []map[string]any{{"type": "text", "text": prompt}},
+		"input":          input,
 		"cwd":            req.Cwd,
 		"approvalPolicy": "on-request",
 		"sandboxPolicy":  map[string]any{"type": "readOnly"},
@@ -328,6 +340,14 @@ func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTar
 	args := []string{"run", "--format", "json", "--agent", "plan", "--archived"}
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--session", sid, "--fork")
+	}
+	imgPaths, cleanupImgs, err := WriteTempImageFiles(req.Attachments)
+	if err != nil {
+		return "", fmt.Errorf("prepare opencode btw images: %w", err)
+	}
+	defer cleanupImgs()
+	for _, fp := range imgPaths {
+		args = append(args, "-f", fp)
 	}
 	if model := EffectiveModelID(req); model != "" {
 		args = append(args, "--model", model)

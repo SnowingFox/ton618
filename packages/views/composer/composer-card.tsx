@@ -2,23 +2,13 @@ import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
   ArrowUp,
-  Cloud,
   CornerDownLeft,
-  Crown,
-  FileCode2,
-  GitPullRequest,
-  ImagePlus,
   ListTodo,
-  ListTree,
-  MessageCircle,
   MessageCircleQuestion,
   Minimize2,
-  Paperclip,
   Plus,
   Square,
   Trash2,
-  UserRound,
-  X,
   Zap,
 } from "lucide-react";
 import {
@@ -35,9 +25,6 @@ import {
   type TurnAttachment,
 } from "@ton618/core";
 import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -50,11 +37,13 @@ import {
   isModelSelectable,
   pickCompatibleModel,
 } from "../model-picker/model-compat";
+import { useAttachmentIntake } from "./attachment-intake";
 import {
-  extractClipboardFiles,
-  formatFileSize,
-  processAttachmentFiles,
-} from "./attachments";
+  AttachmentDropOverlay,
+  AttachmentFileInput,
+  AttachmentLightbox,
+  ComposerAttachmentStrip,
+} from "./composer-attachments";
 import {
   filterSkills,
   filterSlashCommands,
@@ -204,9 +193,7 @@ export function ComposerCard({
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const backdropRef = React.useRef<HTMLDivElement>(null);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const slashMenuRef = React.useRef<HTMLDivElement>(null);
-  const dragDepthRef = React.useRef(0);
 
   const [caretPos, setCaretPos] = React.useState(0);
   const [menuIndex, setMenuIndex] = React.useState(0);
@@ -214,7 +201,6 @@ export function ComposerCard({
   const [scrollTop, setScrollTop] = React.useState(0);
   const [scrollbarGutter, setScrollbarGutter] = React.useState(0);
   const [hoveredTokenIndex, setHoveredTokenIndex] = React.useState<number | null>(null);
-  const [isDraggingFiles, setIsDraggingFiles] = React.useState(false);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<TurnAttachment | null>(null);
 
   const slashToken = React.useMemo(
@@ -312,21 +298,6 @@ export function ComposerCard({
   const slashOpen = Boolean(slashToken && slashEntries.length > 0);
   const mentionOpen = Boolean(mentionToken);
 
-  const imageAttachments = React.useMemo(
-    () => attachments.filter((att) => att.kind === "image" && Boolean(att.dataUrl)),
-    [attachments],
-  );
-  const nonImageAttachments = React.useMemo(
-    () =>
-      attachments.filter(
-        (att) =>
-          !(att.kind === "image" && Boolean(att.dataUrl)) &&
-          att.kind !== "skill",
-      ),
-    [attachments],
-  );
-  const hasVisibleAttachments =
-    imageAttachments.length > 0 || nonImageAttachments.length > 0;
   const hasUploadAttachments = React.useMemo(
     () => attachments.some((att) => att.kind === "image" || att.kind === "file"),
     [attachments],
@@ -488,73 +459,18 @@ export function ComposerCard({
   };
 
   // ---- File / Image Attachments -------------------------------------------
-  const addIncomingFiles = React.useCallback(
-    async (files: readonly File[]) => {
-      if (!onAddAttachment || files.length === 0) return;
-      const result = await processAttachmentFiles(files, attachments.length);
-      for (const att of result.attachments) {
-        onAddAttachment(att);
-      }
-      for (const msg of result.errors) {
-        toast.error(msg);
-      }
-    },
-    [attachments.length, onAddAttachment],
-  );
-
-  const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    event.target.value = "";
-    if (files.length > 0) {
-      void addIncomingFiles(files);
-    }
-    textareaRef.current?.focus();
-  };
-
-  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!onAddAttachment) return;
-    const files = extractClipboardFiles(event.clipboardData);
-    if (files.length === 0) return;
-    const hasText = Boolean(event.clipboardData?.getData("text/plain"));
-    if (!hasText) {
-      event.preventDefault();
-    }
-    void addIncomingFiles(files);
-  };
-
-  const handleDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current += 1;
-    setIsDraggingFiles(true);
-  };
-
-  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  };
-
-  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
-      setIsDraggingFiles(false);
-    }
-  };
-
-  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddAttachment || !event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    dragDepthRef.current = 0;
-    setIsDraggingFiles(false);
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length > 0) {
-      void addIncomingFiles(files);
-    }
-    textareaRef.current?.focus();
-  };
+  const {
+    isDraggingFiles,
+    fileInputRef,
+    openFilePicker,
+    onPaste: handlePaste,
+    onFileInputChange: handleFileInputChange,
+    dropZoneProps,
+  } = useAttachmentIntake({
+    attachments,
+    onAdd: onAddAttachment,
+    focusInput: () => textareaRef.current?.focus(),
+  });
 
   // ---- Commands, Skills & Input -------------------------------------------
   const syncPlanModeFromText = (nextText: string) => {
@@ -841,10 +757,7 @@ export function ComposerCard({
       data-side-mode={hasSideText || undefined}
       data-streaming={isStreaming || undefined}
       data-docked={docked || undefined}
-      onDragEnter={handleDragEnter}
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      {...dropZoneProps}
       className={cn(
         "@container/composer relative flex flex-col rounded-[var(--radius-card)] border-[0.5px] border-border-2 bg-[var(--composer-surface,var(--card))] shadow-[var(--sh-composer)] transition-[box-shadow,border-color] duration-150 focus-within:border-border-3 focus-within:shadow-[0_0_0_1px_var(--border-1),var(--sh-composer)]",
         "max-sm:rounded-2xl max-sm:border max-sm:border-border-2 max-sm:shadow-[0_2px_10px_oklch(0%_0_0/0.06),0_1px_2px_oklch(0%_0_0/0.05)] max-sm:focus-within:border-border-3 max-sm:focus-within:shadow-[0_0_0_1px_var(--border-2),0_2px_10px_oklch(0%_0_0/0.07)]",
@@ -853,31 +766,11 @@ export function ComposerCard({
     >
       {/* Hidden file picker for "+" attach button */}
       {onAddAttachment && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/gif,image/webp,*/*"
-          tabIndex={-1}
-          aria-hidden="true"
-          data-slot="composer-file-input"
-          onChange={handleFileInputChange}
-          className="hidden"
-        />
+        <AttachmentFileInput inputRef={fileInputRef} onChange={handleFileInputChange} />
       )}
 
       {/* Subtle Drag & Drop Overlay (absolute — zero layout shift) */}
-      {isDraggingFiles && (
-        <div
-          data-slot="composer-drop-overlay"
-          className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-2xl border border-dashed border-foreground/30 bg-card/90 backdrop-blur-[2px]"
-        >
-          <div className="inline-flex items-center gap-2 rounded-full bg-secondary px-3.5 py-1.5 text-caption font-medium text-foreground shadow-plate">
-            <ImagePlus className="size-4 text-muted-foreground-1" />
-            <span>Drop images or files to attach</span>
-          </div>
-        </div>
-      )}
+      {isDraggingFiles && <AttachmentDropOverlay />}
 
       {/* Floating Slash Commands & Skills Popup */}
       {slashOpen && (
@@ -1009,82 +902,11 @@ export function ComposerCard({
       )}
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
-      {hasVisibleAttachments && (
-        <div
-          data-slot="composer-attachments"
-          className="flex flex-col gap-2 px-3.5 pt-3"
-        >
-          {imageAttachments.length > 0 && (
-            <div
-              data-slot="composer-image-thumbnails"
-              className="flex flex-wrap items-center gap-2"
-            >
-              {imageAttachments.map((att) => (
-                <div
-                  key={att.id}
-                  data-slot="composer-image-thumb"
-                  className="group/thumb relative size-12 shrink-0"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setLightboxAttachment(att)}
-                    aria-label={`Preview ${att.name}`}
-                    className="block size-12 cursor-pointer overflow-hidden rounded-lg border border-border-2 bg-secondary outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-ring/40"
-                  >
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      className="size-full object-cover"
-                    />
-                  </button>
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveAttachment(att.id);
-                      }}
-                      aria-label={`Remove ${att.name}`}
-                      className="absolute -top-1.5 -right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-full border border-card bg-foreground text-background shadow-plate transition-opacity hover:opacity-85 focus-visible:ring-1 focus-visible:ring-ring/40"
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {nonImageAttachments.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {nonImageAttachments.map((att) => (
-                <span
-                  key={att.id}
-                  className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-full border border-border-1 bg-secondary px-2 font-mono text-micro text-foreground"
-                >
-                  <AttachmentKindIcon kind={att.kind} />
-                  <span className="truncate">{att.name}</span>
-                  {att.size !== undefined && att.kind === "file" && (
-                    <span className="shrink-0 text-[10px] text-muted-foreground-2">
-                      {formatFileSize(att.size)}
-                    </span>
-                  )}
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveAttachment(att.id)}
-                      aria-label={`Remove ${att.name}`}
-                      className="ml-0.5 cursor-pointer rounded-full p-0.5 text-muted-foreground-2 hover:text-foreground"
-                    >
-                      <X className="size-2.5" />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      <ComposerAttachmentStrip
+        attachments={attachments}
+        onRemove={onRemoveAttachment}
+        onPreview={setLightboxAttachment}
+      />
 
       {/* Editable textarea with pixel-aligned inline color/underline syntax highlight */}
       <div className="relative overflow-hidden">
@@ -1161,7 +983,7 @@ export function ComposerCard({
                 render={
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={openFilePicker}
                     aria-label="Attach images or files"
                     data-slot="composer-attach-button"
                     className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground-2 transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
@@ -1288,84 +1110,11 @@ export function ComposerCard({
         </div>
       </div>
 
-      {/* Image Lightbox Dialog */}
-      <Dialog
-        open={lightboxAttachment !== null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setLightboxAttachment(null);
-        }}
-      >
-        <DialogContent
-          data-slot="composer-image-lightbox"
-          className="w-fit min-w-[min(320px,92vw)] max-w-[min(92vw,960px)] gap-2 p-2 sm:max-w-[min(92vw,960px)]"
-        >
-          <DialogTitle className="sr-only">
-            {lightboxAttachment?.name ?? "Image preview"}
-          </DialogTitle>
-          {lightboxAttachment?.dataUrl && (
-            <>
-              <div className="flex max-h-[78dvh] items-center justify-center overflow-hidden rounded-lg bg-section">
-                <img
-                  src={lightboxAttachment.dataUrl}
-                  alt={lightboxAttachment.name}
-                  className="max-h-[78dvh] w-auto max-w-full object-contain"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 px-1.5 pb-0.5 text-caption text-muted-foreground-1">
-                <span className="min-w-0 truncate font-medium text-foreground">
-                  {lightboxAttachment.name}
-                </span>
-                <div className="flex shrink-0 items-center gap-2">
-                  {lightboxAttachment.size !== undefined && (
-                    <span className="font-mono text-micro tabular-nums text-muted-foreground-2">
-                      {formatFileSize(lightboxAttachment.size)}
-                    </span>
-                  )}
-                  {onRemoveAttachment && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const id = lightboxAttachment.id;
-                        setLightboxAttachment(null);
-                        onRemoveAttachment(id);
-                      }}
-                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-micro font-medium text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-destructive"
-                    >
-                      <Trash2 className="size-3" />
-                      <span>Remove</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      <AttachmentLightbox
+        attachment={lightboxAttachment}
+        onClose={() => setLightboxAttachment(null)}
+        onRemove={onRemoveAttachment}
+      />
     </div>
   );
-}
-
-/** Leading icon of a composer attachment chip, by attachment kind. */
-function AttachmentKindIcon({ kind }: { kind: TurnAttachment["kind"] }): React.JSX.Element {
-  const cls = "size-3 shrink-0 text-muted-foreground-2";
-  switch (kind) {
-    case "mention":
-      return <FileCode2 className={cls} />;
-    case "thread":
-      return <MessageCircle className={cls} />;
-    case "captain":
-      return <Crown className={cls} />;
-    case "issue":
-      return <ListTree className={cls} />;
-    case "pr":
-      return <GitPullRequest className={cls} />;
-    case "person":
-      return <UserRound className={cls} />;
-    case "device":
-      return <Cloud className={cls} />;
-    case "subagent":
-      return <ListTree className={cls} />;
-    default:
-      return <Paperclip className={cls} />;
-  }
 }
