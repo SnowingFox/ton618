@@ -23,6 +23,14 @@ function frozenTime(): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+/**
+ * Runs inline right after the server HTML of the window is parsed: if the
+ * site fonts are not loaded yet, the window waits for them (at most 2.5 s)
+ * before it shows, so its text never reflows under the reader (no layout
+ * shift from the font swap). With fonts cached, or without JS, it shows at once.
+ */
+const HOLD_FOR_FONTS = `(function(){try{var s=document.currentScript,w=s&&s.parentElement.querySelector(".ha-window"),f=document.fonts;if(!w||!f||!f.load)return;var m=w.querySelector(".font-mono"),fams=[getComputedStyle(w).fontFamily,m&&getComputedStyle(m).fontFamily].filter(Boolean);if(fams.every(function(x){return f.check("13px "+x)}))return;w.setAttribute("data-fonts","pending");var done=function(){w.removeAttribute("data-fonts")};Promise.race([Promise.all(fams.map(function(x){return f.load("13px "+x)})),new Promise(function(r){setTimeout(r,2500)})]).then(done,done)}catch(e){}})()`
+
 /** Run `fn` once the main thread is idle (after hydration and first paint). */
 function whenIdle(fn: () => void): () => void {
   if (typeof window.requestIdleCallback === "function") {
@@ -195,6 +203,7 @@ export function HeroApp({ className }: { className?: string }) {
         <div
           ref={windowEl}
           data-paused
+          suppressHydrationWarning
           className="ha-window absolute top-0 left-0 origin-top-left overflow-hidden rounded-[14px]"
         >
           <StoryClockProvider value={clock}>
@@ -203,6 +212,7 @@ export function HeroApp({ className }: { className?: string }) {
             </StoryLayer>
           </StoryClockProvider>
         </div>
+        <script dangerouslySetInnerHTML={{ __html: HOLD_FOR_FONTS }} />
       </div>
     </figure>
   )
