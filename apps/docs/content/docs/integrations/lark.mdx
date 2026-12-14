@@ -42,7 +42,11 @@ The pane now shows the bot with **Waiting for first message**. Under **Message i
 
 **Connected** means a message has reached ton618 through this bot at least once. It doesn't promise that the long connection is up right now or that the ton618 bot can run; check the status dot and the bot's runtime for that.
 
-Once connected, the pane shows the bot and how to message it. Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations and their threads stay.
+Once connected, the pane shows the bot, how to message it, and **Access** (who can use it, see below). Its **⋯** menu has **Test connection**, **Pause**, **Linked accounts**, **Edit details**, **Manage in Feishu** (the developer console, to rename it, change its avatar or adjust permissions) and **Disconnect**, which asks to confirm. Disconnecting stops new messages; past conversations and their threads stay.
+
+### Who can manage it
+
+Workspace owners and admins can connect, change, pause and disconnect any captain's bots. A captain's owner (the person who created it) can do the same for that captain's bots. Everyone else in the workspace sees the connection and its access settings read-only, and can use the bot if access allows.
 
 You can also connect from **Settings → Integrations → Lark / Feishu**, which lists every Lark bot in the workspace by the captain it answers as (click a row to open that captain's Integrations pane). **Connect a bot** asks which captain the new bot binds to (or lets you create a new one) and the region, then shows the QR code; it never creates a bot without a captain. When it's done, **Done** takes you to the captain's Integrations pane. Choose **Use an existing app** if you already have a custom app and want to paste its App ID and App Secret.
 
@@ -70,6 +74,15 @@ Linking only confirms who is writing. It doesn't add anyone to your workspace: i
 
 Connectors set up before account linking keep their **Allowed users** list (open_ids or emails). People on it skip linking and talk to the bot as the workspace owner.
 
+### Access
+
+**Captain settings › Integrations › Access** narrows who can use a bot:
+
+- **Who can use it**: **Members** (the default) lets in anyone in the workspace who has linked their account. **Only some** lets in only the people you pick from the workspace, plus anyone in the Lark groups you list by chat id (`oc_…`, for example from the `lark ids` line a conversation's thread receives).
+- **Group chats**: turn off to make the bot answer direct messages only. In a group it then says so once instead of answering, and sends no sign-in links there.
+
+The server checks every message, in order: group chats allowed, account linked, still a workspace member, then access. A change applies to the next message. Someone the bot turns away gets a short reply saying they're not on the list.
+
 ## Conversations
 
 Lark traffic never fills the captain's main chat. Each conversation runs in its own **integration thread**, owned by the captain:
@@ -86,14 +99,16 @@ Conversations from before integration threads (which ran in the captain's main c
 
 ### The Integrations view
 
-Open a captain's workspace panel and choose **Integrations** (from the tabs or the **+** "Jump to view" menu). It lists every conversation: a DM or group icon, the person or chat name, the last message, when, its state (working, needs you, idle, paused) and an unread dot. Filter by **All**, **DMs**, **Groups** or **Needs you**.
+Open a captain's workspace panel and choose **Integrations** (from the tabs or the **+** "Jump to view" menu). It opens on **Progress**: what's working, what needs you, the issues these conversations opened, and their pull requests. **Conversations** lists every chat: the person's or group's name and avatar from Lark, what's running and how many issues, and when it was last active. Filter by **All**, **DMs**, **Groups** or **Needs you**.
 
-Click a conversation to expand it: the messages, the crew threads it started, the issues it opened with `/issue`, their pull requests, and what the thread is doing right now. From there you can:
+It isn't a chat client: people reply in Feishu, and the captain replies with its own tools. Click a conversation to open its integration thread. Its **⋯** menu has:
 
 - **Open thread** to watch or steer the integration thread.
-- **Reply** from ton618; the reply goes to the Lark chat.
+- **Open in Feishu** to jump to the chat itself.
 - **Mute** it (no unread dot, no main-chat notice) or **Pause** it (messages are kept but the captain doesn't answer; the chat is told once).
-- Jump to an issue or a crew thread.
+- **Earlier history**, for conversations that used to run in the captain's main chat.
+
+A direct message is named after the person in Lark. When the bot can't read names yet, it reads **Feishu user**, with the ton618 account they linked underneath (*Linked to Ada*), and the view shows one line to add contact access (see [Permissions](#permissions)).
 
 The captain's **Overview** has a one-line **Integrations** summary (for example *Feishu · 2 DMs · 1 group · 3 active · 1 issue today*) linking to this view. It's hidden while no integration is connected. In the sidebar, a captain's integration threads sit under one collapsible **Integrations** item instead of its crew list.
 
@@ -159,6 +174,9 @@ A bot created by QR asks for these app permissions, all of which a regular membe
 | `im:message:send_as_bot` | Reply as the bot |
 | `im:resource` | Upload the images and files the bot sends |
 | `im:message.reactions:write_only` | Show and clear the Typing reaction |
+| `contact:user.base:readonly` | People's names and avatars |
+| `contact:user.basic_profile:readonly` | People's names, also outside the app's contact range |
+| `im:chat:readonly` | Group chats' names and avatars |
 
 ### Group context
 
@@ -176,5 +194,6 @@ plus the `im.message.receive_v1` event, delivered over the long connection. ton6
 - **No group context.** The bot needs `im:message:readonly`. Bots created before this permission was added: add it in the console under **Permissions & Scopes** and publish a version.
 - **Images or files don't come through.** Add `im:resource` (sending) and `im:message:readonly` (receiving) the same way.
 - **No Typing reaction.** Add `im:message.reactions:write_only`. Everything else works without it.
+- **Conversations show "Feishu user" instead of names.** Bots created before December 2026 lack the name permissions. Open the link in the Integrations view (or **Manage in Feishu › Permissions & Scopes**), add `contact:user.base:readonly`, `contact:user.basic_profile:readonly` and `im:chat:readonly`, and publish a version. Names and avatars fill in within a few minutes, on the next message or when you open the view.
 - **The bot doesn't answer in a group.** Add the bot to the group and @-mention it; it ignores messages that don't mention it.
 - **The bot is connected but nothing happens.** The ton618 bot itself has to be able to run: open it and check that its runtime (machine or computer) is online and that it isn't archived.

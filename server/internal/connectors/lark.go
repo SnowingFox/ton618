@@ -196,6 +196,9 @@ func (a *sdkLarkAPI) ChatProfile(ctx context.Context, chatID string) (LarkProfil
 	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
 		return LarkProfile{}, err
 	}
+	if isLarkScopeCode(body.Code) {
+		return LarkProfile{}, ErrLarkChatScope
+	}
 	if body.Code != 0 {
 		return LarkProfile{}, fmt.Errorf("chat info: %s (code %d)", body.Msg, body.Code)
 	}
@@ -211,8 +214,12 @@ func (a *sdkLarkAPI) ChatName(ctx context.Context, chatID string) (string, error
 	return p.Name, err
 }
 
-// UserProfile returns a user's display name and avatar URL
-// (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
+// UserProfile returns a user's display name and avatar URL. GET /open-apis/contact/v3/users/{open_id}
+// answers with code 0 even without a contact scope, but then leaves name and avatar out; those
+// fields need contact:user.base:readonly (and the user inside the app's contact data range). When
+// they are missing it falls back to POST /open-apis/contact/v3/users/basic_batch, which returns
+// just the name, ignores the data range, and needs contact:user.basic_profile:readonly. With
+// neither scope the error is ErrLarkContactScope.
 func (a *sdkLarkAPI) UserProfile(ctx context.Context, openID string) (LarkProfile, error) {
 	resp, err := a.client.Get(ctx, "/open-apis/contact/v3/users/"+url.PathEscape(openID)+"?user_id_type=open_id", nil, larkcore.AccessTokenTypeTenant)
 	if err != nil {
@@ -237,14 +244,84 @@ func (a *sdkLarkAPI) UserProfile(ctx context.Context, openID string) (LarkProfil
 	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
 		return LarkProfile{}, err
 	}
+	var p LarkProfile
+	if body.Code == 0 {
+		u := body.Data.User
+		p = LarkProfile{
+			Name:      strings.TrimSpace(firstNonEmpty(u.Name, u.EnName)),
+			AvatarURL: strings.TrimSpace(firstNonEmpty(u.Avatar.Avatar240, u.Avatar.Avatar72, u.Avatar.Avatar640, u.Avatar.AvatarOrigin)),
+		}
+	}
+	if p.Name != "" {
+		return p, nil
+	}
+	name, berr := a.basicUserName(ctx, openID)
+	if berr == nil && name != "" {
+		p.Name = name
+		return p, nil
+	}
+	// A missing scope is the actionable answer (adding it fixes the name), even when the full
+	// lookup failed for another reason such as the user being outside the contact data range.
+	if errors.Is(berr, ErrLarkContactScope) || isLarkScopeCode(body.Code) {
+		return LarkProfile{}, ErrLarkContactScope
+	}
 	if body.Code != 0 {
 		return LarkProfile{}, fmt.Errorf("user info: %s (code %d)", body.Msg, body.Code)
 	}
-	u := body.Data.User
-	return LarkProfile{
-		Name:      strings.TrimSpace(firstNonEmpty(u.Name, u.EnName)),
-		AvatarURL: strings.TrimSpace(firstNonEmpty(u.Avatar.Avatar240, u.Avatar.Avatar72, u.Avatar.Avatar640, u.Avatar.AvatarOrigin)),
-	}, nil
+	if berr != nil {
+		return LarkProfile{}, berr
+	}
+	return LarkProfile{}, ErrLarkContactScope
+}
+
+// basicUserName returns a user's name (POST /open-apis/contact/v3/users/basic_batch).
+func (a *sdkLarkAPI) basicUserName(ctx context.Context, openID string) (string, error) {
+	resp, err := a.client.Post(ctx, "/open-apis/contact/v3/users/basic_batch?user_id_type=open_id",
+		map[string][]string{"user_ids": {openID}}, larkcore.AccessTokenTypeTenant)
+	if err != nil {
+		return "", err
+	}
+	var body struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+		Data struct {
+			Users []struct {
+				UserID string `json:"user_id"`
+				Name   string `json:"name"`
+			} `json:"users"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.RawBody, &body); err != nil {
+		return "", err
+	}
+	if isLarkScopeCode(body.Code) {
+		return "", ErrLarkContactScope
+	}
+	if body.Code != 0 {
+		return "", fmt.Errorf("user name: %s (code %d)", body.Msg, body.Code)
+	}
+	for _, u := range body.Data.Users {
+		if name := strings.TrimSpace(u.Name); name != "" {
+			return name, nil
+		}
+	}
+	return "", nil
+}
+
+// ErrLarkContactScope means the app may not read people's names: it lacks
+// contact:user.base:readonly and contact:user.basic_profile:readonly (LarkContactScopes).
+var ErrLarkContactScope = errors.New("lark app lacks a contact scope to read user names")
+
+// ErrLarkChatScope means the app may not read group chats' names (it lacks im:chat:readonly).
+var ErrLarkChatScope = errors.New("lark app lacks im:chat:readonly to read chat names")
+
+// LarkContactScopes are the scopes that let a bot show people's names and avatars.
+var LarkContactScopes = []string{"contact:user.base:readonly", "contact:user.basic_profile:readonly"}
+
+// isLarkScopeCode reports whether a Lark error code means a missing app scope
+// (99991672: "Access denied. One of the following scopes is required", 99991679: user scope).
+func isLarkScopeCode(code int) bool {
+	return code == 99991672 || code == 99991679
 }
 
 // UserName returns a user's name (GET /open-apis/contact/v3/users/{open_id}); needs a contact scope.
