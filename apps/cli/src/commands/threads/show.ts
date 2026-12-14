@@ -71,6 +71,8 @@ export const formatThreadDetailText = (
     `${bold('Location:')} target=${t.targetId}  cwd=${t.worktreePath || t.cwd || '-'}` +
       (t.branch ? `  branch=${t.branch}` : '')
   );
+  const checkoutLine = formatCheckoutStatusLine(t.checkoutStatus);
+  if (checkoutLine) lines.push(`${bold('Checkout:')} ${checkoutLine}`);
   const roleInfo = t.isCaptain
     ? `bot${t.captainDescription ? ` (${t.captainDescription})` : ''}`
     : t.captainId
@@ -309,3 +311,15 @@ export const runThreadsShowCommand = async (
   );
   return 0;
 };
+
+/** One line for a thread's project checkout (TON-77); null once it is ready. */
+export function formatCheckoutStatusLine(
+  st: { phase: string; repo?: string; step?: string; percent?: number; path?: string; error?: string; fix?: string } | undefined
+): string | null {
+  if (!st || st.phase === 'ready') return null;
+  const repo = st.repo || 'repository';
+  if (st.phase === 'error') return `${st.error || `couldn't clone ${repo}`}${st.fix ? `  fix=${st.fix}` : ''}`;
+  const pct = typeof st.percent === 'number' ? ` ${Math.round(st.percent)}%` : '';
+  const step = st.step ? ` (${st.step})` : '';
+  return st.phase === 'cloning' ? `cloning ${repo}${pct}${step}` : `preparing ${repo}${step}`;
+}

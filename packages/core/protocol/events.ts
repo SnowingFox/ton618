@@ -558,6 +558,13 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
+      /** A thread's project checkout moved on (cloning → preparing → ready | error). */
+      type: "thread.checkout";
+      threadId: string;
+      checkout: import("./targets").ThreadCheckoutStatus;
+      ts?: string;
+    }
+  | {
       /** An issue was created, updated, or deleted. */
       type: "issue.created" | "issue.updated" | "issue.deleted";
       issueId?: string;

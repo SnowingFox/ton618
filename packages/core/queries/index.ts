@@ -1229,6 +1229,14 @@ export function useCancelTurn() {
   });
 }
 
+/** Retry a thread's failed project checkout (re-runs its last message once the repo is ready). */
+export function useRetryCheckout() {
+  const api = useApi();
+  return useMutation<TurnRecord | undefined, Error, string>({
+    mutationFn: (threadId) => api.retryCheckout(threadId),
+  });
+}
+
 export function useSteerTurn() {
   const api = useApi();
   return useMutation<

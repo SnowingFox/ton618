@@ -449,6 +449,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 
+	// TON-77: a thread on a device whose project isn't checked out there yet starts cloning now
+	// (with its cloning / preparing status), so the first message rarely waits on it.
+	if s.coordinator != nil && foreignCheckout && strings.TrimSpace(in.InitialMessage) == "" && len(in.Attachments) == 0 {
+		go s.coordinator.PrepareThreadCheckout(context.WithoutCancel(ctx), created.ID)
+	}
+
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
 		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
@@ -1230,6 +1236,32 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, receipt)
+}
+
+// handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).
+func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
+	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if _, ok := s.loadAccessibleThread(w, r, threadID); !ok {
+		return
+	}
+	if s.coordinator.IsTurnActive(threadID) {
+		writeError(w, http.StatusConflict, "turn_already_active", "the thread is already running")
+		return
+	}
+	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
+	if err != nil {
+		if errors.Is(err, turn.ErrNothingToRetry) {
+			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "retry_failed", err.Error())
+		return
+	}
+	if rec.ID == "" {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, rec)
 }
 
 func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {

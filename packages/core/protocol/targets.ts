@@ -537,9 +537,40 @@ export interface Thread {
   /** Bot (captain) home folder on its target: SOUL.md, MEMORY.md, memory/. */
   botHome?: string;
   botConfig?: BotConfig;
+  /**
+   * The project's repository on this thread's target is being cloned or prepared (or failed
+   * to be): the last phase, kept so a reload shows it. Live updates arrive as
+   * "thread.checkout" workspace events.
+   */
+  checkoutStatus?: ThreadCheckoutStatus;
   lastActivityAt: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type CheckoutPhase = "cloning" | "preparing" | "ready" | "error";
+
+/** One fix action for a failed checkout; the thread shows a single button for it. */
+export type CheckoutFix = "retry" | "connect_github" | "add_repo_access" | "use_cloud";
+
+/** Progress of a thread's project checkout on its device or cloud machine (TON-77). */
+export interface ThreadCheckoutStatus {
+  phase: CheckoutPhase;
+  /** "acme/web" (owner/repo), else the project name. */
+  repo?: string;
+  targetId?: string;
+  targetName?: string;
+  /** git's current step ("Receiving objects") or ours ("Creating worktree"). */
+  step?: string;
+  /** Overall clone progress 0-100 when git reports one; absent = indeterminate. */
+  percent?: number;
+  path?: string;
+  /** One line: "Couldn't clone acme/web: permission denied". */
+  error?: string;
+  fix?: CheckoutFix;
+  startedAt?: string;
+  updatedAt?: string;
+  elapsedMs?: number;
 }
 
 export type TurnStatus =

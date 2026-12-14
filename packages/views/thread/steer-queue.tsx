@@ -8,6 +8,7 @@ import {
   TooltipTrigger,
   cn,
 } from "@ton618/ui";
+import { queuedForCheckoutHint } from "./checkout-status-model";
 
 export type QueuedSteerStatus = "sending" | "queued" | "delivered";
 
@@ -135,6 +136,11 @@ export interface SteerQueueProps {
   onSendNow: (item: QueuedSteer) => void;
   onRemove: (item: QueuedSteer) => void;
   interruptPending?: boolean;
+  /**
+   * Set while the thread's repository is still being cloned or prepared ("acme/web"): queued
+   * rows say they start when it is ready, and there is no running turn to interrupt.
+   */
+  waitingFor?: string;
 }
 
 function QueueIconButton({
@@ -179,12 +185,14 @@ function QueueRow({
   onSendNow,
   onRemove,
   interruptPending,
+  waitingFor,
 }: {
   item: QueuedSteer;
   onEdit: (item: QueuedSteer) => void;
   onSendNow: (item: QueuedSteer) => void;
   onRemove: (item: QueuedSteer) => void;
   interruptPending: boolean;
+  waitingFor?: string;
 }): React.JSX.Element {
   // Grow from 0 → full height on mount and back to 0 when leaving, so the
   // composer below never jumps.
@@ -198,18 +206,23 @@ function QueueRow({
   // Local-only items and server-queued items with a receipt id can be edited/removed.
   const cancellable = (Boolean(item.localOnly) || Boolean(item.steerId)) && item.status === "queued";
   const imageCount = (item.attachments ?? []).filter((a) => a.kind === "image").length;
+  const waiting = waitingFor !== undefined && item.status !== "delivered";
   const label =
     item.status === "sending"
       ? "Sending"
       : item.status === "delivered"
         ? "Injected"
-        : "Next step";
+        : waiting
+          ? "Queued"
+          : "Next step";
   const statusHint =
     item.status === "sending"
       ? "Sending steer to the running agent…"
       : item.status === "delivered"
         ? "Picked up by the agent"
-        : item.localOnly
+        : waiting
+          ? queuedForCheckoutHint(waitingFor)
+          : item.localOnly
           ? "Queued — will combine and send automatically as soon as the thread is ready"
           : "Will steer the running turn at the next step (multiple queued messages merge together)";
 
@@ -252,6 +265,14 @@ function QueueRow({
                 {imageCount === 1 ? "1 image" : `${imageCount} images`}
               </span>
             )}
+            {waiting && (
+              <span
+                data-slot="steer-queue-waiting"
+                className="mt-0.5 block truncate text-[11.5px] leading-4 text-muted-foreground-3"
+              >
+                {queuedForCheckoutHint(waitingFor)}
+              </span>
+            )}
           </div>
           <div className="-my-0.5 flex shrink-0 items-center gap-0.5">
             <QueueIconButton
@@ -263,6 +284,7 @@ function QueueRow({
             >
               <Pencil className="size-3.5" />
             </QueueIconButton>
+            {!waiting && (
             <QueueIconButton
               slot="steer-send-now"
               label="Send now"
@@ -272,6 +294,7 @@ function QueueRow({
             >
               <ArrowUp className="size-3.5" />
             </QueueIconButton>
+            )}
             <QueueIconButton
               slot="steer-remove"
               label="Remove queued message"
@@ -299,6 +322,7 @@ export function SteerQueue({
   onSendNow,
   onRemove,
   interruptPending = false,
+  waitingFor,
 }: SteerQueueProps): React.JSX.Element | null {
   if (items.length === 0) return null;
   const allLeaving = items.every((item) => item.acknowledgedAt !== undefined);
@@ -319,6 +343,7 @@ export function SteerQueue({
             onSendNow={onSendNow}
             onRemove={onRemove}
             interruptPending={interruptPending}
+            waitingFor={waitingFor}
           />
         ))}
       </div>

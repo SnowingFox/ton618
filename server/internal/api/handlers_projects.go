@@ -107,7 +107,8 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		cwd = ""
 	} else {
 		if cwd == "" && repoURL != "" {
-			cwd = "~/dev/" + target.RepoNameFromURL(repoURL)
+			// TON-77: ton618's own clones on a device live under ~/.ton618/workbench/<owner>/<repo>.
+			cwd = protocol.WorkbenchPathForRepo(repoURL, name)
 		}
 		if cwd == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
